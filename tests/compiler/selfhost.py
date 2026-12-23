@@ -152,16 +152,10 @@ def driver(stages):
     bootstrap.main(path)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--measure", action="store_true", help="measure ten seed/native pairs per revision and stop after the rebuild")
-    args = parser.parse_args()
-    initial, changed = rebuild(args.measure)
-    if args.measure:
-        return
-    driver(initial[1:])
+def language(initial, changed):
     inputs = list(frontend.fixtures((), False, True))
     cases = list(snapshot.fixtures())
+    refusals = []
     for stages, matches in ((initial, operator.eq), (changed, narrow)):
         def scanners(check):
             reference = None
@@ -175,14 +169,34 @@ def main():
                 assert checker.read_bytes() == reference, stage
                 test.session(lambda peer: frontend.check(peer, inputs),
                              parent=checker, batch=True, memory_mib=4096)
-                test.session(lex.check, parent=stage, batch=True)
-                test.session(syntax.check, parent=stage, batch=True)
-                test.session(lambda peer: snapshot.check(peer, cases), parent=stage, batch=True)
-                test.session(lambda peer: check(peer, matches), parent=stage, batch=True)
+                # Some malformed packs specify only an error code or site.
+                # Compare the complete replies across revisions as well.
+                replies = []
+                for action in (lex.check, syntax.check, lambda p: snapshot.check(p, cases),
+                               lambda p: check(p, matches)):
+                    test.session(action, parent=stage, batch=True, diagnostics=replies)
+                if stage == initial[0]:
+                    assert replies
+                    refusals.extend(replies)
+                else:
+                    for i, (expected, got) in enumerate(zip(refusals, replies, strict=True)):
+                        assert expected == got, (stage, i, expected, got)
+                print(len(replies), "complete refusal replies")
 
         # Require identical executables and diagnostics across all three
         # compilers, then run each distinct set of executables once.
         entry.main(scanners)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--measure", action="store_true", help="measure ten seed/native pairs per revision and stop after the rebuild")
+    args = parser.parse_args()
+    initial, changed = rebuild(args.measure)
+    if args.measure:
+        return
+    driver(initial[1:])
+    language(initial, changed)
     rows = corpus.run(set(), initial, changed)
     for profile in (Path(), Path("web")):
         differences = 0

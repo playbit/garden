@@ -1900,9 +1900,11 @@ rebuild driver from frozen source. Require identical driver bytes and
 run that driver alongside the checked stages on the N8.0 jobs and linker
 cases. Each of the six stages builds a raw frontend driver and runs
 the same frozen file and tree checks, including the project. Each also
-runs the lexer, parser, snapshot and application comparisons and compiles
-the full corpus above for both target profiles. The Noto and web build
-prerequisites apply here too.
+runs the lexer, parser, snapshot and application comparisons. Require
+the same sequence of complete diagnostic replies across all six stages,
+even for malformed inputs whose fixture specifies just the error code
+or site. All six compile the full corpus above for both target profiles.
+The Noto and web build prerequisites apply here too.
 
 Require identical complete replies within a revision before sharing an
 execution. Run each revision's outputs once per profile on the Mac runner.
