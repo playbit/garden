@@ -1778,8 +1778,9 @@ python3 -Bu tests/source-runtime.py
    Source pack, root and target to both builds of the G scanner. The G
    checker feeds the three leaves directly to SSA. Compare complete
    Mac and web pages with the checked-export control from step 1.
-   Execute the C pages and the source-built native pages on Mac and
-   check replacement, rollback and offline restart.
+   Execute the C pages and the source-built native pages on Mac.
+   Also run a fill starting at index one through the boundary corpus.
+   Check replacement, rollback and offline restart.
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
@@ -2122,6 +2123,9 @@ corpus, use `python3 -Bu tests/compiler/execution.py --source` to
 compare its prebuilt images with the ones from `gmake`. The execution
 test alternates the order and prints ten pairs after warm-up. Use
 `python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
+It reports the change in median cycles per byte from the C control to
+pass 4 for each operation and size, and lists any cases above the
+[proposed 10% budget](native_compiler_plan.md#measurements-and-decision-to-switch).
 
 ### Sketch
 

@@ -69,9 +69,11 @@ handshake. The image omits the LLVM tools. The frozen-source variant
 builds Home and the compiler from stored records. Source still computes
 admission data independently in C and supplies checked runtime input.
 The [installed compiler qualification](measurements/native-installed.md)
-compares both compilers on the same stored graph. The runner can
-restore the installed Source and compiler after a failed trial, rebuild
-an edit and reopen its saved state. A staged parent and child also
+compares both compilers on the same stored graph. The
+[runtime loop measurements](measurements/native-loops.md) repeat
+the execution comparison after changing the AArch64 loop layout.
+The runner can restore the installed Source and compiler after a failed
+trial, rebuild an edit and reopen its saved state. A staged parent and child also
 boot from the store with no compiler in the image. The test uses the
 installed admission checks with a separate manifest for the test binaries.
 Production Source continues to send jobs to the existing worker.

@@ -192,11 +192,11 @@ def decode(artifact, target, *, control=False):
         for pc in range(lo, hi, 4):
             ins = insns[pc // 4]
             op = ins.split()[0]
-            allowed = ("mov", "movk", "movn", "movz", "uxtb", "ldrb", "strb", "adds", "add",
+            allowed = ("mov", "movk", "movn", "movz", "uxtb", "ldrb", "strb", "adds", "add", "sub",
                        "cmp", "cset", "cbz", "b", "ret", "brk")
             cond = op in ("b.eq", "b.ne", "b.lo", "b.hs", "b.vs", "b.vc", "b.ge", "b.lt", "b.gt", "b.le")
             if control:
-                allowed += ("ands", "and", "subs", "sub", "cneg", "sturb")
+                allowed += ("ands", "and", "subs", "cneg", "sturb")
                 cond |= op == "b.ls"
             assert op in allowed or cond, (pc, ins)
             for r in re.findall(r"\b([a-z]+\d+|sp|wsp|[xw]zr)\b", ins):
