@@ -66,7 +66,7 @@ def typed():
 
 def main():
     subprocess.run([*source.MAKE, test.BUILD / "snapshot"], check=True)
-    with source.fixture(frozen=True) as (runtime, build):
+    with source.fixture(target="guest-frozen") as (runtime, build):
         typed()
         toolchain = source.image(build, source.MAC, "normal")
         native = launcher(runtime, build, toolchain)

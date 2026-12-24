@@ -1754,10 +1754,23 @@ The selected runtime still uses the checked stream. Change the compiler
 on one store, repeat the selection and roll back. Verify a miss on change
 and zero jobs on hits. Build Home and the source compiler with the full
 graph resident and verify both images after reboot. Exercise runtime
-edits and rollback with both application compilers. Pair the new reader
-with an incompatible compiler, require a failed launch, then restore
-the previous image on the same disk. The edited app must rebuild and
-increment its saved counter.
+edits and rollback with both application compilers.
+
+For N8.7 the same test boots the installed image on a disposable disk,
+imports a program and then removes its input tree. Keep the runtime
+page and store fixed. Switch to the G compiler, edit the stored program
+and restart. Reorder just the native support objects and require one
+new job, then a verified hit. Pair the reader with an incompatible
+compiler and check that failure leaves the previous launch pin intact.
+Restore the installed reader and LLVM compiler, rebuild the edit,
+roll back to the original program and restart with the build port off.
+The same label must reopen its counter at each step.
+
+On another disk, stage the G4 root and a persistent child using the
+G compiler. Boot that trial twice with an empty share, no network
+or build port and an initramfs containing only Bedrock, the cell
+launcher and the required directories and console. Check the selected
+root, program, executable, readiness and the child's two visits.
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
@@ -1991,8 +2004,16 @@ verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
 installed and frozen-source compilers on the same Hello and Home
 snapshots. Sample zero warms the two images and seeds their separate
 authenticated caches. Each compiler gets ten cold builds, ten first
-hits after reboot and ten immediate repeats per program. Keep the
-profile outside the shared checkout for the installed runner.
+hits after reboot and ten immediate repeats per program. Time the runtime
+build separately on each cold disk. The installed runner needs a
+profile outside the shared checkout.
+
+Run `python3 -Bu tests/compiler/execution.py --installed` after the
+comparison. It runs the verified Hello and Home outputs saved in
+`_build/native/qualification`, using identical companion cells. Measure
+Hello's ring loops and the boot request through Home's first frame.
+Read Home's memory charge after the frame. The [qualification results](measurements/native-installed.md)
+include the compiler payloads and the runtime loop comparison.
 
 After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. After the source

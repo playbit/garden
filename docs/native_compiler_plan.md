@@ -68,12 +68,15 @@ request and a reply channel. The Linux worker still performs its startup
 handshake. The image omits the LLVM tools. The frozen-source variant
 builds Home and the compiler from stored records. Source still computes
 admission data independently in C and supplies checked runtime input.
-The runner can restore an earlier compiler and reader after a failed
-launch, then reopen the edit and saved state. The test uses the installed
-admission checks with a separate manifest for the test binaries.
+The [installed compiler qualification](measurements/native-installed.md)
+compares both compilers on the same stored graph. The runner can
+restore the installed Source and compiler after a failed trial, rebuild
+an edit and reopen its saved state. A staged parent and child also
+boot from the store with no compiler in the image. The test uses the
+installed admission checks with a separate manifest for the test binaries.
 Production Source continues to send jobs to the existing worker.
-Switching requires the remaining cost checks and separate integration
-review. Physical recovery still depends on the [Bedrock port](bedrock_plan.md#track-c-the-core-in-g)
+Switching requires separate review of the trusted integration and
+the measured costs. Physical recovery still depends on the [Bedrock port](bedrock_plan.md#track-c-the-core-in-g)
 and D6. See the
 [run recipes](running.md#native-g-compiler),
 [runtime measurements](measurements/native-runtime.md) and

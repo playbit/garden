@@ -1,12 +1,13 @@
 """Exercise Source's production cache protocol in a disposable test image.
 
-Keep init, Bedrock and the runner's manifest checks. The existing Linux
-worker supplies its normal startup grant and receives no compiler input.
-The test image omits LLVM and its SDK. Source starts a G compiler child for
-each actual job. Only the private test bundle signs this image.
+Keep init, Bedrock and the runner's manifest checks. The native image
+uses the Linux worker only for its startup grant. It omits LLVM and
+its SDK. Source starts a G child per job. Recovery also boots the
+installed LLVM image.
 """
 from contextlib import contextmanager
 import hashlib
+import os
 from pathlib import Path
 import re
 import runpy
@@ -27,13 +28,16 @@ for script in ("hello", "linker", "source"):
     MAKE.extend(["-f", f"tests/compiler/{script}.mk"])
 
 
-def sdk(directory):
+def sdk(directory, reorder):
     manifest = directory.parent / "linker"
 
     def read(name):
         return [Path(p).read_bytes() for p in (manifest / name).read_text().splitlines()]
 
-    files = read("objects") + [b""] + read("support")
+    support = read("support")
+    if reorder:
+        support.reverse()
+    files = read("objects") + [b""] + support
     (directory / "sdk").write_bytes(b"".join(struct.pack("<I", len(b)) + b for b in files))
     (directory / "sdk.S").write_text(f"""\
 .section .rodata
@@ -50,6 +54,10 @@ def digest(blob):
     return hashlib.sha256(blob).digest()
 
 
+def toolchain(reader, identity):
+    return digest(b"garden-g2-v1" + digest(reader) + identity)
+
+
 def sdk_id(sdk, service, manifest):
     objects = [service, manifest, (sdk / "sdk").read_bytes(), (sdk.parent / "target.bin").read_bytes(),
                (sdk.parent / "linker/runtime.bin").read_bytes()]
@@ -60,6 +68,9 @@ def image(build, sdk, version, *, measured=False):
     """Repack the private image with the exact init and Source test binaries."""
     init = (BUILD / "apps/init.bin").read_bytes()
     source = (sdk / (version + ".bin")).read_bytes()
+    # The three incbins in sdk.S must be the inputs we are about to sign.
+    support = (sdk / "sdk").read_bytes() + (sdk.parent / "linker/runtime.bin").read_bytes()
+    assert support + (sdk.parent / "target.bin").read_bytes() in source
     (build / "apps/init.bin").write_bytes(init)
     (build / "apps/source.bin").write_bytes(source)
     grants = (BUILD / "build-grants").read_bytes()
@@ -91,7 +102,7 @@ def image(build, sdk, version, *, measured=False):
     with (build / "initramfs.cpio").open("wb") as out:
         subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
     sign(build)
-    return digest(b"garden-g2-v1" + digest(source) + identity)
+    return toolchain(source, identity)
 
 
 def sign(build):
@@ -267,57 +278,163 @@ def identities(runtime, build, profile):
 
 
 def recovery(runtime, build, profile):
-    """A bad compiler must leave the edit and the saved value recoverable."""
-    tree = profile / "src"
-    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
-    (tree / "probe.g").write_text(runtime["APP"])
+    """Exercise both toolchains against a single offline store and cache key."""
     edit = runtime["APP"].replace("garden runtime sentinel", "Garden runtime sentinel")
     app = "probe.main"
     with runtime["instance"](profile, build) as (_, console, garden):
-        def boot(version):
-            tool = image(build, MAC, version)
+        def boot(version, sdk=MAC):
+            if version == "installed":
+                for path in ("apps/source.bin", "apps/init.bin", "initramfs.cpio"):
+                    shutil.copyfile(BUILD / path, build / path)
+                sign(build)
+                reader = (build / "apps/source.bin").read_bytes()
+                tool = toolchain(reader, (BUILD / "cc-files.digest").read_bytes())
+            else:
+                tool = image(build, sdk, version)
             garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                    "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+            print(version, tool.hex(), flush=True)
             return tool
 
-        def run(snapshot, output):
+        def run(snapshot, visit, byte, tool, miss):
+            code = re.findall(runtime["HASH"], garden("src", "hash", snapshot, app))[1]
             at = console.stat().st_size
-            garden("start", app, "edit", selected, "at=" + snapshot)
-            runtime["wait"](lambda: output in console.read_bytes()[at:], output.decode())
+            result = garden("start", app, "edit", selected, "at=" + snapshot)
+            binary = re.search("linked (" + runtime["HASH"] + ")", result)[1]
+            output = f"runtime visit {visit} byte {byte}"
+            runtime["wait"](lambda: output.encode() in console.read_bytes()[at:], output)
             log = console.read_bytes()[at:]
-            assert log.count(b"native: build ") == 1 and b"cc-service: build " not in log
+            linked = digest(b"garden-link-v1" + tool + bytes.fromhex(page))
+            jobs = re.findall(rb"native: build (\w+) (\w+)", log)
+            expected = [(code.encode(), linked.hex().encode())]
+            assert jobs == (expected if miss and tool != installed else []), log[-1000:]
+            assert log.count(b"cc-service: build ") == int(miss and tool == installed), log[-1000:]
+            print(output, binary, "miss" if miss else "hit", flush=True)
+            return binary
 
-        previous = boot("frozen")
-        garden("src", "import", tree)
-        selected = "runtime=" + garden("src", "runtime")
-        run("main", b"runtime visit 1 byte 103")
+        installed = boot("installed")
+        # Leave only the stored graph for editing and recovery.
+        with tempfile.TemporaryDirectory(dir=profile) as tmp:
+            tree = Path(tmp) / "src"
+            shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+            (tree / "probe.g").write_text(runtime["APP"])
+            garden("src", "import", tree)
+        page = garden("src", "runtime")
+        selected = "runtime=" + page
+        original = run("main", 1, 103, installed, True)
+        garden("pin", "rollback", original)
+        garden("halt")
+        candidate = boot("frozen")
+        assert candidate != installed
+        first = run("main", 2, 103, candidate, True)
+        assert first != original
         garden("src", "open", "main", "trial")
         garden("src", "put", "trial", "probe", stdin=edit)
         changed = garden("src", "hash", "trial", app)
         assert changed != garden("src", "hash", "main", app)
+        second = run("trial", 3, 71, candidate, True)
+        assert second != first
         garden("halt")
 
-        candidate = boot("incompatible")
-        assert candidate != previous
+        assert boot("frozen") == candidate
+        assert run("trial", 4, 71, candidate, False) == second
+        garden("halt")
+        alternate = MAC.with_name("reordered")
+        old, new = (MAC / "sdk").read_bytes(), (alternate / "sdk").read_bytes()
+        assert old != new
+        assert (MAC / "frozen.bin").read_bytes().replace(old, new) == (alternate / "frozen.bin").read_bytes()
+        reordered = boot("frozen", alternate)
+        assert reordered not in (candidate, installed)
+        other = run("trial", 5, 71, reordered, True)
+        assert other != second
+        assert run("trial", 6, 71, reordered, False) == other
+        garden("halt")
+        broken = boot("incompatible")
+        assert broken not in (candidate, installed, reordered)
         failure = garden("start", app, "edit", selected, "at=trial", ok=False)
         assert "bad checked input header" in failure, failure
-        assert console.read_bytes().count(b"native: build ") == 1
-        assert b"cc-service: build " not in console.read_bytes()
+        assert "pin app/edit: " + other in garden("binaries")
+        log = console.read_bytes()
+        code = re.findall(runtime["HASH"], changed)[1]
+        linked = digest(b"garden-link-v1" + broken + bytes.fromhex(page))
+        assert re.findall(rb"native: build (\w+) (\w+)", log) == [(code.encode(), linked.hex().encode())]
+        assert b"cc-service: build " not in log
         garden("halt")
 
-        restored = boot("frozen")
-        assert restored == previous
+        assert boot("installed") == installed
         assert garden("src", "hash", "trial", app) == changed
-        run("trial", b"runtime visit 2 byte 71")
-        print("Recovered the edited program and its saved count", flush=True)
+        rebuilt = run("trial", 7, 71, installed, True)
+        assert rebuilt != second
+        assert run("trial", 8, 71, installed, False) == rebuilt
+        assert run("main", 9, 103, installed, False) == original
+        garden("collect")
+        assert "pin app/edit: " + original in garden("binaries")
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "buildport=0",
+               "_build/apps/gateway.g.bin")
+        garden("start", original, "edit")
+        runtime["wait"](lambda: b"runtime visit 10 byte 103" in console.read_bytes(), "offline rollback")
+        assert b"cc-service:" not in console.read_bytes() and b"native: build " not in console.read_bytes()
+        print("Recovered the edit, saved count and pinned original", flush=True)
+
+
+def appliance(runtime, build, profile):
+    """Stage with the G compiler, then boot with only the retained selection."""
+    tree = profile / "src"
+    tree.mkdir()
+    shutil.copy("src/prelude.g", tree)
+    shutil.copy("src/sys/platform.g", tree)
+    shutil.copy("tests/fixtures/g4/system.g", tree)
+    shutil.copy("tests/fixtures/bootstrap/offline/child.g", tree)
+    shutil.copyfile(BUILD / "bedrock", build / "bedrock")
+    tool = image(build, MAC, "frozen")
+    with runtime["instance"](profile, build) as (_, console, garden):
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        garden("src", "import", tree)
+        root, code = re.findall(runtime["HASH"], garden("src", "hash", "main", "system.main"))
+        child = re.findall(runtime["HASH"], garden("src", "hash", "main", "child.main"))[1]
+        trial = garden("stage", root)
+        assert f"trial: root {root}, attempts 0" in trial and code in trial, trial
+        binary = re.search(f"G root code and binary: {code} (" + runtime["HASH"] + ")", trial)[1]
+        garden("halt")
+        log = console.read_text()
+        assert sorted(re.findall(r"native: build (\w+) (\w+)", log)) == sorted(
+            [(code, tool.hex()), (child, tool.hex())]), log[-1500:]
+        assert "cc-service: build" not in log
+
+        # Leave the staging image, CLI and source tree outside the share.
+        # Neither a compiler service nor a fallback application is present.
+        listing = profile / "appliance.list"
+        keep = {"/init", "/cell", "/dev", "/dev/console", "/garden", "/proc"}
+        lines = (BUILD / "initramfs.list").read_text().splitlines()
+        listing.write_text("".join(row + "\n" for row in lines if row.split()[1] in keep))
+        ramdisk = profile / "appliance.cpio"
+        with ramdisk.open("wb") as out:
+            subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
+        share = profile / "empty"
+        share.mkdir()
+        for visit in (1, 2):
+            result = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", ramdisk,
+                                     "console=hvc0 share=garden driver_async_probe=virtio-pci system=" + root,
+                                     "2048", "4", f"share={share}", f"disk={profile}/disk.img"],
+                                    env=dict(os.environ, GARDEN_BUILD_PORT="0"),
+                                    text=True, capture_output=True, timeout=60)
+            log = result.stdout + result.stderr
+            assert result.returncode == 0 and f"the root {root} in slot trial" in log, log
+            assert f"G root code {code}, binary {binary}" in log, log
+            assert re.findall(r"offline: visit (\d+)", log) == [str(visit)], log
+            assert "init: G root ready" in log, log
+            assert "cc-service:" not in log and "native: " not in log and ": fault:" not in log, log
+            print("appliance", root, "visit", visit, flush=True)
 
 
 @contextmanager
-def fixture(*, measured=False, frozen=False):
+def fixture(*, measured=False, target="guest-compiler"):
     targets = ["_build/native/measure-bedrock"] if measured else []
     subprocess.run([*MAKE, "_build/native/export", "guest-input", *targets], check=True)
     subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
-    subprocess.run([*MAKE, "guest-frozen" if frozen else "guest-compiler"], check=True)
+    subprocess.run([*MAKE, target], check=True)
     sys.path.insert(0, str(ROOT / "tests"))
     runtime = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
     with tempfile.TemporaryDirectory(dir=BUILD) as private:
@@ -331,7 +448,7 @@ def fixture(*, measured=False, frozen=False):
 
 
 def main():
-    with fixture(frozen=True) as (runtime, build):
+    with fixture(target="guest-reordered") as (runtime, build):
         with tempfile.TemporaryDirectory() as tmp:
             dependencies.check(Path(tmp))
         # The disposable profile must be outside the runner's file share
@@ -340,6 +457,8 @@ def main():
             identities(runtime, build, Path(profile))
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             recovery(runtime, build, Path(profile))
+        with tempfile.TemporaryDirectory(dir=BUILD) as profile:
+            appliance(runtime, build, Path(profile))
         for version in ("normal", "frozen"):
             image(build, MAC, version)
             with tempfile.TemporaryDirectory(dir=BUILD) as profile:
@@ -347,8 +466,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["sdk"]:
-        sdk(Path(sys.argv[2]))
+    if len(sys.argv) == 3 and sys.argv[1] in ("sdk", "reorder"):
+        sdk(Path(sys.argv[2]), sys.argv[1] == "reorder")
     elif sys.argv[1:] == ["browser"]:
         browser()
     else:
