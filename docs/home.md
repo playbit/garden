@@ -84,6 +84,10 @@ arrows to select a window and Return to enter it. Escape cancels an
 unfinished drag and returns to the previous view. See
 [rail controls](running.md#try-the-home-rail).
 
+Skyview shows the time in its lower left corner and includes the date
+when space permits. Change the clock's display offset in
+**My Garden → Settings → Date & Time**.
+
 Closing an ordinary client hides its presentation. **Show Window** in
 the inspector or the **+** menu brings it back. Terminate is a separate
 inspector action. A named drawing follows its program's save and close
@@ -1598,6 +1602,11 @@ to manage. Children sharing Home's memory budget, including the Personal
 file service, stay view-only. Pause first, then choose **Stop...** and
 confirm to end the cell and its children. Closing an inspector leaves
 the cell running.
+
+**Option-Command-Space** opens [Settings](../src/sys/home/settings.g)
+in the primary browser. Network, Storage, Date & Time and Account are
+children of Settings in the outline. The Settings page also links to
+each child so they remain accessible with the sidebar hidden.
 
 **Caption → Sources** opens the source graph in the same two-pane browser.
 Choose **Garden → Refs → main → tide_clock → next_high**. Open the

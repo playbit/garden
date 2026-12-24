@@ -372,7 +372,7 @@ fn outside x f32, y f32 -> bool = {
 
 -- Match the same logical keys at the display and in the rail, including
 -- when an embedded client or a text field owns the rest of the keyboard.
-type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | ChangeSpace#4 | ToggleMap#5 | Browse#6 | Dive#7
+type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | ChangeSpace#4 | ToggleMap#5 | Browse#6 | Dive#7 | OpenSettings#8
 
 fn shortcut logical u32, mods u32 -> Shortcut = {
   use std.scene std.ui
@@ -383,11 +383,12 @@ fn shortcut logical u32, mods u32 -> Shortcut = {
     if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT || logical == ui.KEY_UP || logical == ui.KEY_DOWN then return Browse
     return Unbound
   }
+  if logical == 32 && mods == scene.MOD_ALT | scene.MOD_META && files.available () then return OpenSettings
   if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT then {
     if mods == scene.MOD_META | scene.MOD_ALT then return Step
   }
   if logical == ui.KEY_UP || logical == ui.KEY_DOWN then {
-    if mods == scene.MOD_CTRL || mods == scene.MOD_CTRL | scene.MOD_ALT then return ChangeSpace
+    if mods == scene.MOD_META | scene.MOD_ALT || mods == scene.MOD_CTRL || mods == scene.MOD_CTRL | scene.MOD_ALT then return ChangeSpace
   }
   if logical == ui.edit.KEY_TAB && mods & (0xFFFFFFFF ^ scene.MOD_SHIFT) == scene.MOD_META then return Step
   if mods == scene.MOD_META && logical == u32 "w"[0] then return Close
@@ -504,6 +505,7 @@ fn navigation = {
     }
     if overview () && action == Unbound then continue
     match action {
+      OpenSettings => files.home files.SETTINGS
       ToggleMap => if mapping then dive active false else climb ()
       Browse => browse (k.logical == ui.KEY_LEFT || k.logical == ui.KEY_RIGHT) step
       Dive => dive mapchoice true
@@ -830,10 +832,15 @@ global holdstart MonoTime
 const HOLD Duration = 500ms
 
 fn deadline other opt MonoTime -> opt MonoTime = {
-  if holdkey == 0 || std.ui.inflight then return other
-  let end = holdstart + HOLD
-  if let t = other then { if t < end then return other }
-  Some end
+  if std.ui.inflight then return other
+  var end = other
+  if let t = settings.tick then {
+    if let earlier = end then { if t < earlier then end = Some t } else end = Some t
+  }
+  if !mapping || holdkey == 0 then return end
+  let hold = holdstart + HOLD
+  if let t = end then { if t < hold then return end }
+  Some hold
 }
 
 global fromx f32
@@ -1241,26 +1248,31 @@ fn name id int -> buffer 64 byte = {
   frame.label id
 }
 
+-- Figma trims Inter to its caps. The 24dp numeral and a list start
+-- at the tile top. A single title starts 8dp lower.
 fn legend n int, m Map = {
   use std.ui
   let space = spaces[n]
-  let height = int (16 / zoom)
-  let label = int (57 / zoom)
+  let size = int (33 / zoom + 0.5)
   let number = look.num "" (n + 1)
-  ui.box { offsetx = 12 / zoom, offsety = -6 / zoom, w = int (34 / zoom), h = ui.winh, across = ui.Center } {
-    ui.label number look.WHITE (int (33 / zoom)) false
+  ui.box { offsety = 12 / zoom - f32 (size / 2), w = int (58 / zoom + 0.5), h = ui.winh, across = ui.Center } {
+    ui.label number look.WHITE size false
   }
-  ui.box { offsetx = f32 label, w = ui.max 1 (int m.left - label - int (10 / zoom)), h = ui.winh, clip = true } {
-    if space.full || rails[space.id].last == frame.NONE then {
+  let first = if space.full then -1 else neighbor space.id (-1) 1
+  let single = first < 0 || neighbor space.id first 1 < 0
+  let height = int (16 / zoom + 0.5)
+  let label = 57 / zoom
+  let top = (if single then f32 13 else f32 5) / zoom - f32 (height / 2)
+  ui.box { offsetx = label, offsety = top, w = ui.max 1 (int (m.left - label - 10 / zoom)), h = ui.winh, clip = true } {
+    var i = first
+    loop {
+      let title = if space.full then name space.id else if i < 0 then look.words "Empty rail" else name frame.stack[i].id
       ui.box { w = ui.FILL, h = height, along = ui.Center } {
-        let title = if space.full then name space.id else look.words "Empty rail"
-        ui.cutat title look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom))
+        ui.cutat title look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom + 0.5))
       }
-    } else for i in 0..frame.count {
-      if !onrail i space.id then continue
-      ui.box { w = ui.FILL, h = height, along = ui.Center } {
-        ui.cutat (name frame.stack[i].id) look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom))
-      }
+      if single then break
+      i = neighbor space.id i 1
+      if i < 0 then break
     }
   }
 }
@@ -1388,6 +1400,25 @@ fn actions m Map = {
   if context == frame.NONE then ui.again ()
 }
 
+fn dp units int -> int = int (f32 units / zoom + 0.5)
+
+-- Keep the clock in display units as the map zooms. The passive
+-- badge absorbs presses so they cannot activate the space behind it.
+-- Reserve 160 dp for the widest dates after padding, mark and gap.
+fn clock m Map = {
+  use std.ui
+  let pad = dp (ui.min 20 (ui.winw / 24))
+  let width = ui.min (m.wide - 2 * pad) (dp (ui.max 96 (ui.min 219 (ui.winw / 5 - 28))))
+  let height = ui.min (dp 36) (m.tall - 2 * pad)
+  ui.key 61001
+  ui.box { overlay = true, offsetx = f32 pad, offsety = f32 (m.tall - pad - height), fade = 1 - m.fade } {
+    ui.press 1 { row = true, w = width, h = height, padx = dp 8, gap = dp 8, across = ui.Center, clip = true, radius = dp 12, color = 0x35E63C003B2C39E7, border = 0.5 / zoom, bordercolor = look.WHITE } { _ =>
+      ui.sizedicon ui.icons.Garden false (dp 20)
+      ui.cutat (settings.now (width < dp 204)) look.BLACK ui.Start (ui.latin.medium ()) (dp (16 * 64))
+    }
+  }
+}
+
 -- Pan vertically between windows, leaving the previews themselves
 -- available for rearranging with the same primary pointer.
 fn atlas = {
@@ -1482,8 +1513,9 @@ fn atlas = {
         if add.clicked then { let _ = addrail () }
       }
     }
-    if context != frame.NONE then actions m
   }
+  if mapping then clock m
+  if context != frame.NONE then actions m
   if ui.held == 0 then {
     holdkey = 0
     if movingrow >= 0 then moveplace (gap m).rank else if carried != frame.NONE then place (gap m)

@@ -279,6 +279,7 @@ fn main = {
   filenames "a" 248 3200
   filenames "i⌚" 2 3200
   filenames "i⌚" 2 1200
+  settingsvisit ()
   pixels ()
   defaults ()
   nestedtrial ()
@@ -543,13 +544,50 @@ fn separators = {
   assert found && ui.lost == 0
 }
 
+-- Settings are ordinary browser visits. Pressing a child selects it
+-- immediately and only in the browser that received the press.
+fn settingsvisit = {
+  use sys.home.files sys.home std.ui
+  let pane = files.bywindow home.frame.FILES
+  files.visit pane files.SETTINGS files.SETTINGS
+  let _ = files.makeoutline pane
+  assert files.outline.len == 5 && files.outline[1] == files.NETWORK && files.outline[4] == files.ACCOUNT
+  ui.describe { files.browser pane 771 800 }
+  var storage = u64 0
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Storage" && ui.els[e.parent].press then storage = ui.els[e.parent].key
+  }
+  assert storage != 0
+  ui.enqueue { kind = ui.PressInput, owner = storage } 2
+  ui.describe { files.browser pane 771 800 }
+  var highlighted = false
+  var details = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.key == storage then highlighted = e.b.color == home.look.DARKGREY
+    if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Volume" then details = true
+  }
+  assert highlighted && details
+  assert pane.place.id == files.STORAGE && files.makeoutline pane == 2
+  assert (files.bywindow (home.frame.FILES - 1)).place.id == files.DRAWINGS
+  ui.enqueue { kind = ui.ReleaseInput, owner = storage } 1
+  ui.describe { files.browser pane 771 800 }
+  files.travel pane (-1)
+  assert pane.place.id == files.SETTINGS
+  files.travel pane 1
+  assert pane.place.id == files.STORAGE
+  files.disclose pane files.SETTINGS
+  assert pane.place.id == files.SETTINGS && !files.expanded pane files.SETTINGS
+}
+
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
 -- An ordinary client at cell zero cannot restore another client's space.
 -- The same horizontal position targets a tile on a rail, or a
 -- fullscreen insertion in the gap immediately above it.
 fn pixels = {
-  use sys.home.rail sys.home sys.home.frame sys.home.trial sys.desktop std.ui
+  use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial sys.desktop
   for pixel in 0..3072 {
     let axis = (pixel * 32767 + 1536) / 3072
     let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
@@ -596,7 +634,16 @@ fn pixels = {
   let second = rail.desk
   assert second != 0 && rail.spaceof frame.HOME == 1 && !rail.fullscreen
   assert rail.rails[0].last == 0 && rail.rails[second].last == frame.HOME
+  let chord = std.scene.MOD_ALT | std.scene.MOD_META
+  assert rail.shortcut ui.KEY_UP chord == rail.ChangeSpace
+  assert rail.shortcut ui.KEY_DOWN chord == rail.ChangeSpace
+  assert said (home.settings.clock 29966296 false) "Tue Dec 22, 22:16"
+  assert said (home.settings.clock 28486080 false) "Thu Feb 29, 00:00"
+  assert said (home.settings.clock (-1) false) "Wed Dec 31, 23:59"
   rail.climb ()
+  assert rail.shortcut ui.KEY_UP chord == rail.Unbound
+  assert rail.shortcut ui.KEY_DOWN chord == rail.Unbound
+  assert rail.shortcut ui.KEY_DOWN 0 == rail.Browse
   rail.browse false (-1)
   assert rail.mapchoice == 0
   rail.browse true 1

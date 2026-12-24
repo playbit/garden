@@ -831,8 +831,9 @@ Control-Command-F for the Mac window's own fullscreen mode.
 Hold Option and swipe vertically with two fingers to switch spaces.
 Pause to hold both spaces in view. Lift past halfway or flick toward
 the next space to finish. Drag back before lifting to stay put.
-Control-Up/Down switches spaces. If macOS takes the shortcut, use
-Option-Control-Up/Down. Each space holds a rail or a fullscreen
+Outside Skyview, Option-Command-Up/Down switches spaces.
+Control-Up/Down and Option-Control-Up/Down also work when macOS
+passes them through. Each space holds a rail or a fullscreen
 window. Each rail remembers its active window and scroll position. A pull
 past either end stretches the space and springs back on release.
 
@@ -844,6 +845,14 @@ window or hold it for half a second to open its menu. Escape dismisses the menu.
 With the menu closed, Escape or Option-Space restores the original
 view. Scroll vertically or drag the background to see more than
 four spaces. Scroll horizontally over a long rail to see its other windows.
+
+Skyview's clock is informational. From a window, press
+**Option-Command-Space** or select **Settings** in My Garden.
+Choose **Date & Time** to adjust the clock's UTC offset for this Home
+session. **Storage** shows the local drawing catalog and lets you
+refresh files. **Account** opens Home's sign-in dialog. **Network**
+demonstrates interface switches with sample data. Changing a switch
+has no effect on the computer's connections.
 
 Drag a space's number or the names beside it up or down to move the
 whole space. Hold near the top or bottom to scroll while dragging.

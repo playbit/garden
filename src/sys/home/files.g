@@ -646,7 +646,11 @@ const DRAFTS int = -18
 const AGENT int = -19
 const NEW_CHAT int = -20
 const SETTINGS int = -21
-const BUILTINS int = -SETTINGS
+const NETWORK int = -22
+const STORAGE int = -23
+const DATE_TIME int = -24
+const ACCOUNT int = -25
+const BUILTINS int = -ACCOUNT
 const TOGGLES int = BUILTINS + sources.LIMIT + 1
 
 type Place = rec root int, id int, target running.Target
@@ -726,9 +730,12 @@ fn findfile id int -> int = {
   -1
 }
 
+fn setting id int -> bool = id <= NETWORK && id >= ACCOUNT
+
 fn parent id int -> int = {
   if running.item id then return CELLS
   if sources.dynamic id then return (sources.node id).parent
+  if setting id then return SETTINGS
   if id == NEW_CHAT then return AGENT
   if id == AGENT || id == PROJECT || id == DRAFTS then return SOURCES
   if id == REFS then return PROJECT
@@ -768,6 +775,10 @@ fn title id int -> str = {
   if id == REFS then return "Refs"
   if id == DRAFTS then return "Private branches"
   if id == SETTINGS then return "Settings"
+  if id == NETWORK then return "Network"
+  if id == STORAGE then return "Storage"
+  if id == DATE_TIME then return "Date & Time"
+  if id == ACCOUNT then return "Account"
   "My Garden"
 }
 
@@ -803,6 +814,10 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   }
   if id == PROJECT || sources.dynamic id then return if expanded pane id then icons.FolderOpen else icons.Folder
   if id == SETTINGS then return icons.Table1d
+  if id == NETWORK then return icons.Globe
+  if id == STORAGE then return icons.DiskDrive
+  if id == DATE_TIME then return icons.Garden
+  if id == ACCOUNT then return icons.Person
   icons.Finder
 }
 
@@ -812,7 +827,7 @@ fn folder id int -> bool = {
     return kind == sources.Code || kind == sources.Work || kind == sources.Namespace || kind == sources.Branch
   }
   if sources.here id then return id != NEW_CHAT
-  id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == CELLS || id == PROGRAMS
+  id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == CELLS || id == PROGRAMS || id == SETTINGS
 }
 
 fn expanded pane ref Browser, id int -> bool = folder id && pane.toggled[-id] != (id >= DRAWINGS)
@@ -839,7 +854,7 @@ fn showplace pane ref Browser, target Place = {
   if running.item target.id then running.selectcell pane
   if target.id == CELLS then expand pane CELLS
   (work.page pane).focus = target.id == NEW_CHAT
-  if target.id == AGENT || sources.dynamic target.id && (sources.node target.id).kind == sources.Work then expand pane target.id
+  if target.id == SETTINGS || target.id == AGENT || sources.dynamic target.id && (sources.node target.id).kind == sources.Work then expand pane target.id
   if target.id == SKETCH || target.id == SOURCES || target.id == PROGRAMS then programs.refresh ()
   if target.id == SOURCES then {
     expand pane SOURCES
@@ -1038,7 +1053,7 @@ fn sidebar pane ref Browser, width int = {
       let selectedcolor = if active then look.DARKGREY else if marked then look.SELCHROME else 0
       let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 26, across = ui.Center, radius = 4, color = selectedcolor, hover = (if marked then selectedcolor else look.BUTTON) } { _ =>
         if ui.pressin.owner == ui.els[ui.current].key then {
-          if !marked then sources.press id
+          if setting id then reveal pane id else if !marked then sources.press id
           if ui.pressin.clicks == 2 && marked then activate pane
         }
         ui.rect { w = 2 + 14 * look.min (look.max 0 (depth id pane.place.root)) (look.max 0 ((width - 132) / 14)) }
@@ -1070,7 +1085,7 @@ fn sidebar pane ref Browser, width int = {
         if id == SESSIONS && !opening then ui.label (look.num "" (split ())) (if active then look.WHITE else look.GREY) 11 false
         ui.rect { w = 9 }
       }
-      if p.clicked then reveal pane id
+      if p.clicked && !setting id then reveal pane id
     }
   }
 }
@@ -1290,7 +1305,7 @@ fn directory pane ref Browser, id int = {
   }
 }
 
-fn category pane ref Browser, id int = {
+fn category pane ref Browser, id int, w int = {
   use std.ui
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
     if id == SYSTEMS then link pane PERSONAL (devices.summary ()) "Local" else if id == PERSONAL then {
@@ -1300,19 +1315,7 @@ fn category pane ref Browser, id int = {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (if data.cellsstate == data.Filled then look.num "" data.ncells else look.words "")
     } else if id == PROGRAMS then finder.programslist pane else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
-      if id == SETTINGS then {
-        heading "Browser"
-        if button 42 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") ui.icons.Table2d false then {
-          pane.hidden = !pane.hidden
-          ui.again ()
-        }
-        rule ()
-        ui.title "Storage" look.BLACK
-        look.kv "Volume" "Personal" 100 look.GREY
-        look.kv "Device" "This computer" 100 look.GREY
-        link pane DEVICES "Offline drawings" ""
-        if !busy && button 43 "Refresh Files" ui.icons.Reload false then ask pane Browse
-      }
+      settings.view pane id (w - 40)
     }
   }
 }
@@ -1386,7 +1389,7 @@ fn detail pane ref Browser, w int = {
       if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
-      } else if i >= 0 then session pane i w else category pane id
+      } else if i >= 0 then session pane i w else category pane id w
     }
   }
   if requester == pane.window then if offer then return

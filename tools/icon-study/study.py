@@ -176,7 +176,7 @@ def client(name, data, ids=None):
         edit('std/ui.g')
         edit('std/ui/icons.g',
              ('const ROWS int = 5', 'const ROWS int = ' + ('5' if name == 'stock' else '3')),
-             ('EcchDfvWnXutKPnTMhDMQxRzXcAbBaX9gEHfBS1ZfVep', base58(blob_id(data))),
+             (base58(blob_id(Path('src/std/ui/icons.bin').read_bytes())), base58(blob_id(data))),
              ('  atlas px', '''  let t = cpuTicks ()
   atlas px
   let h = cpuTicks ()
