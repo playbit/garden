@@ -25,6 +25,47 @@ a personal editor, edit a Playbit document and play music from a family
 collection. Grant the editor the document's subtree. It can see the
 document and its children while its siblings stay private.
 
+## One tree to browse
+
+I keep a floor plan, a Weather station project and the Raspberry Pi
+running it together under House. I can move the project beside my
+other software and keep an alias in House. Opening the Pi shows its
+selected system, devices and running cells. I can follow a running
+program back to the exact source it started with. Moving House changes
+neither the program nor what the Pi boots.
+
+Home, an editor and a shell should be able to navigate the same tree
+under their respective grants. Start with ordinary files, which can
+have both contents and children. A file can also describe a resource
+whose owner supplies a view. Keep the [FileRef](#what-a-fileref-names)
+of the description, the identity of the target and the grant to use it
+distinct. Keep Back on the revision or run I visited. An ended run stays
+ended even if another cell takes its slot.
+
+Try inspection, listing children, opening a selection and observing
+changes in ordinary G. Reuse [file sessions](file_system.md#3-names-and-client-operations)
+where their semantics fit. Share a smaller browsing interface only when
+two owners and their callers need it. Keep typed operations for merge,
+deployment and Cell control. Browsing or copying a description cannot
+run its target. No kernel mount table or reserved paths are required.
+
+### Settings as documents
+
+Keep a preference with its owner. Appearance can be a document in my
+personal Space, formatting conventions in a shared project and display
+calibration on a particular device. A Settings window can bring these
+together. An editor with a file grant can preview a change and save
+against the revision it opened. A reader observing a change reopens
+and validates the document before applying it. Keep the last usable
+value on error and show what needs repair.
+
+I can duplicate Appearance, try another editor or send a theme to a
+friend. Sharing project settings leaves my personal preferences behind.
+Window selection can stay local to that window. Live status belongs to
+the service, secrets to Vault and boot approval to the installation.
+Avoid a settings registry, a separate sync protocol and implicit
+inheritance across scopes.
+
 ## Direct communication
 
 Any two willing instances within reach of each other can establish a
@@ -285,8 +326,9 @@ after losing it needs a separately authorized method arranged in advance.
 3. **Open Home.** Transfer verified policy, keys wrapped for this device
    and the index. Fetch contents on demand from reachable replicas or
    retained storage. Other Spaces may require their own device approvals.
-   Source owns [ref history and merges](source.md#5-history-sync-and-merge).
-   A filesystem conflict winner cannot replace those semantics.
+   Today Source owns [ref history and merges](source.md#5-history-sync-and-merge).
+   [Versioned projects](source_plan.md#versioned-project-directories)
+   must preserve that merge behavior when the directory owns the edits.
 
 Linking a Playbit account requires approval from both sides. Playbit
 can attest to a binding, locate replicas and supply retention or compute.

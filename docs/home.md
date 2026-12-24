@@ -18,14 +18,18 @@ A desktop of someone's own or a full-screen game can hold the same grants.
 Ctrl-Alt-Space is reserved to flip the display between Home and the cell
 that last had it (not built here: it belongs under every display holder).
 
-Home shows three things, each a root of its sidebar:
+The [browser](#opening-work-and-programs) already shows files, Sources
+and Running Cells. The target is [one tree I can arrange](spaces.md#one-tree-to-browse).
+I can put a project beside its documents and a machine running it.
+Switching program revisions leaves my documents in place. An instance
+shows its live cell tree where inspection is allowed.
 
-- **Source**: the source graph, at one thread (section 3).
-- **Data**: what programs keep. It is the same whatever the source's
-  version, which is why it is a root of its own. Not built in this plan.
-- **Instances** lists the running instances signed in to this account.
-  Each has its own tree of cells where inspection is allowed. A cell
-  is under the cell that started it, and ending one ends those under it.
+Try a [settings document](spaces.md#settings-as-documents) with two
+readers and a second editor. Test a concurrent edit and a malformed
+replacement. As ordinary entries and owner-supplied views take over,
+retire the [browser's special ID ranges](../src/sys/home/files.g) and
+the [fixed list of ref names](../src/sys/home/sources.g). Keep each
+window's independent selection and history.
 
 In [one Garden across many instances](machines_plan.md#one-garden-across-many-instances),
 two VMs on one Mac and three hosted instances give every connected Home

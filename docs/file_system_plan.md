@@ -24,6 +24,78 @@ the closure after the filesystem retains every exported blob.
 [Launch tests](running.md#programs-with-blob-constants) ·
 [Offline installation](running.md#install-a-program-with-blob-constants-offline)
 
+## Versioned directories
+
+**M12–13 experiment D.** Keep small edits cheap in a
+[project](source_plan.md#versioned-project-directories), even for a
+definition like `const FOO int = 123`. Require a CRDT. Independent
+offline edits must converge after duplicate, reordered or relayed
+delivery. Use the [filesystem resolver](file_system.md#5-offline-facts-and-the-visible-namespace)
+as the semantic control. Keep the [stored format](store.md) unchanged
+in production during the experiment.
+
+### Editing and resolving
+
+Think of a path as a lookup key and a file body as a value. Internally
+keep placement separate from contents. Edit the stable File ID. If one
+person renames a file while another edits it, the new contents should
+appear at the new name. Delete and recreate must never retarget an edit.
+Keep both identities on a sibling name collision. Apply the existing
+cycle and observed deletion rules.
+
+1. Publish a complete group of changes atomically. Pin one consistent
+   subtree revision for a reader, including all selected descendants.
+   Preserve it through later edits, restart and collection while retained.
+   Test sharing unchanged records on branch and updating just changed
+   entries and their indexes. A local page address cannot identify a
+   portable revision.
+2. Merge authorized facts independently of message order. A change
+   observed by a later write can be superseded. For concurrent writes,
+   default to the deterministic last-writer-wins view per field and
+   retain the competing body heads. Preserve that evidence through
+   sync and compaction. An LWW write to a single directory root or
+   path would lose independent changes.
+3. Let an editor inspect the alternatives for one entry with
+   [`std.fs.head`](../src/std/fs.g), choose a version or supply merged
+   bytes. Record the resolution as a new edit observing
+   the reviewed heads. Recheck the base at publication. A third unseen
+   edit must survive. Peers can converge without running editor code or
+   waiting for human input.
+4. Keep [Source merge](source.md#5-history-sync-and-merge) for G. Test
+   two different definitions edited in one namespace, competing edits
+   to the same definition and a changed name binding. Preserve clean
+   edits and expose unresolved conflicts before publishing a merged
+   program. Retain enough common ancestry to do this. File visibility
+   alone does not resolve a source conflict.
+
+### Cost and convergence
+
+Compare today's Source and paired filesystem with a compact representation
+for small values. Try storing short bodies alongside entries and sharing
+packed pages. Measure a file per definition against a namespace file
+with independently addressable definitions. Preserve exact namespace
+order and comments. Keep large assets out of small edit traffic.
+
+- Use 32, 64 and 96 byte values at increasing counts, then a real G
+  tree with artwork. Include repeated writes to one key and sparse
+  changes to different keys. Report total bytes per live entry,
+  history and index bytes, bytes written and sent per edit, peak memory,
+  branch and cold reopen costs. Include IDs, clocks, causal metadata,
+  retained conflicts and tombstones. Report any capacity failures.
+- Test [connected edits and recovery](kvts.md#8-scope-of-synchronization).
+  Aim for **under 1 ms** from a small local edit to its merged value
+  being readable on a connected peer. This is a target inspired by
+  Archipelago, not a Garden measurement. Report p50, p95 and p99,
+  sample count, link RTT, machine load, clock uncertainty and durability
+  on both ends. Separate submit, local commit, peer visibility and
+  durable receipt. Report an acknowledged round trip as such when
+  cross-machine clocks cannot distinguish the interval.
+- Partition three replicas. Race edits, rename, deletion and a manual
+  resolution. Interrupt a multi-file publication and replay in different
+  orders. After repair compare directory contents, unresolved heads and
+  selected program hashes. Keep a missing asset explicitly unavailable.
+  No torn revisions or dependence on an always-online coordinator.
+
 ## Immutable executable storage
 
 [Cold boot, lifetime and storage comparison](measurements/immutable-executables.md)

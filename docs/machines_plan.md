@@ -3,15 +3,17 @@
 ## One Garden across many instances
 
 Sign in to Home in two VMs on the same Mac and approve both devices
-for the same personal Space. After sync both show the same Source refs
-and files. Both list two instances. Start three hosted instances
+for the same personal Space. After sync both show the same shared
+projects and files. Both list two instances. Start three hosted instances
 and sign them in to the same account. Every connected Home now lists five,
 including any that run without a desktop. Each display can show a
 different page. Each instance runs its own tree of cells.
 
-This is [one Garden](project.md#the-vision). The source graph is global.
-A personal [Space](spaces.md) can hold my index. Source owns ref history
-and merges. I can begin offline and add a Playbit account later.
+This is [one Garden](project.md#the-vision). A personal [Space](spaces.md)
+can hold my index. [Source hashes](sharing_plan.md#share-a-function-or-namespace)
+mean the same thing everywhere. Project names belong to the people
+sharing that collection. Each installation keeps its own system choice
+and device settings. I can begin offline and add a Playbit account later.
 Signing in can locate my Garden. A trusted device or recovery procedure
 must authorize access to its private data. I can run a hosted worker
 with just its job inputs.
