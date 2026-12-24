@@ -200,6 +200,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
   }
   var frames = 0
   loop {
+    use std.ui
     if sign_in.outgoing.len > 0 then {
       let sent = select {
         send services.deposits (copy sign_in.outgoing[0..sign_in.outgoing.len]) ok => ok
@@ -228,7 +229,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     devices.advance ()
     llm.pump ()
     real.pump g
-    if std.ui.due () then {
+    if ui.due () then {
       draw w
       carry w
       frames = frames + 1
@@ -237,11 +238,12 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       select {
         until (rail.deadline (files.deadline ())) => {
           let now = monotime ()
-          if rail.holdkey != 0 || rail.mapping && system_view.tick <= now then std.ui.again ()
+          if rail.holdkey != 0 then ui.again ()
+          if let t = settings.tick then { if t <= now then ui.again () }
           if let t = cell.deadline () then { if t <= now then cell.poll () }
           if let t = files.tick then { if t <= now then files.updateclock () }
         }
-        recv w.inbox m => std.ui.handle (try m)
+        recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
@@ -297,7 +299,7 @@ fn draw w ref std.ui.Window = {
     }
     ui.present w
   }
-  if rail.flying () || system_view.animating () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
+  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
 }
 
 -- ---- The window ----
@@ -316,6 +318,7 @@ global hadmodal bool
 -- A dialog may end in this description or between frames on a reply.
 fn screen = {
   use std.ui
+  settings.tick = None
   let modal = dialog ()
   let buffered = ui.keyn
   let grabbed = ui.grabbing

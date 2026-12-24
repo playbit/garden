@@ -366,11 +366,10 @@ fn outside x f32, y f32 -> bool = {
 
 -- Match the same logical keys at the display and in the rail, including
 -- when an embedded client or a text field owns the rest of the keyboard.
-type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | ChangeSpace#4 | ToggleMap#5 | Browse#6 | Dive#7 | ToggleSystem#8
+type Shortcut = enum#u32 Unbound#0 | Step#1 | Close#2 | Fullscreen#3 | ChangeSpace#4 | ToggleMap#5 | Browse#6 | Dive#7 | OpenSettings#8
 
 fn shortcut logical u32, mods u32 -> Shortcut = {
   use std.scene std.ui
-  if logical == 32 && mods == scene.MOD_ALT | scene.MOD_META && scene.host.own >= 0 then return ToggleSystem
   if logical == 32 && mods == scene.MOD_ALT && scene.host.own >= 0 || logical == ui.KEY_ESC && mapping then return ToggleMap
   if overview () then {
     if !mapping || mods != 0 && mods != scene.MOD_ALT then return Unbound
@@ -378,6 +377,7 @@ fn shortcut logical u32, mods u32 -> Shortcut = {
     if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT || logical == ui.KEY_UP || logical == ui.KEY_DOWN then return Browse
     return Unbound
   }
+  if logical == 32 && mods == scene.MOD_ALT | scene.MOD_META && files.available () then return OpenSettings
   if logical == ui.KEY_LEFT || logical == ui.KEY_RIGHT then {
     if mods == scene.MOD_META | scene.MOD_ALT then return Step
   }
@@ -407,7 +407,6 @@ fn advance = {
   panning = false
   scroll = None
   let now = monotime ()
-  system_view.advance now
   if flying () then {
     let step = f32 (now - sampled) / f32 SWITCH
     altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
@@ -429,7 +428,6 @@ fn advance = {
 }
 
 fn leave = {
-  system_view.reset ()
   carried = frame.NONE
   movingrow = -1
   context = frame.NONE
@@ -499,16 +497,9 @@ fn navigation = {
       context = frame.NONE
       if action == ToggleMap && k.logical == ui.KEY_ESC then continue
     }
-    if system_view.open && action != ToggleSystem then {
-      if action == ToggleMap then system_view.toggle () else if action == Browse && (k.logical == ui.KEY_UP || k.logical == ui.KEY_DOWN) then system_view.selectpage step
-      continue
-    }
     if overview () && action == Unbound then continue
     match action {
-      ToggleSystem => {
-        if !mapping then climb ()
-        if mapping then system_view.toggle ()
-      }
+      OpenSettings => files.home files.SETTINGS
       ToggleMap => if mapping then dive active false else climb ()
       Browse => browse (k.logical == ui.KEY_LEFT || k.logical == ui.KEY_RIGHT) step
       Dive => dive mapchoice true
@@ -829,11 +820,15 @@ global holdstart MonoTime
 const HOLD Duration = 500ms
 
 fn deadline other opt MonoTime -> opt MonoTime = {
-  if !mapping || std.ui.inflight then return other
-  var end = system_view.tick
-  if holdkey != 0 && holdstart + HOLD < end then end = holdstart + HOLD
-  if let t = other then { if t < end then return other }
-  Some end
+  if std.ui.inflight then return other
+  var end = other
+  if let t = settings.tick then {
+    if let earlier = end then { if t < earlier then end = Some t } else end = Some t
+  }
+  if !mapping || holdkey == 0 then return end
+  let hold = holdstart + HOLD
+  if let t = end then { if t < hold then return end }
+  Some hold
 }
 
 global fromx f32
@@ -892,7 +887,6 @@ fn showtile r int, id int = {
 
 fn dive id int, confirm bool = {
   if !mapping || id != frame.NONE && frame.index id < 0 then return
-  system_view.reset ()
   carried = frame.NONE
   movingrow = -1
   context = frame.NONE
@@ -1013,7 +1007,7 @@ fn layout -> Map = {
 -- Pointer and wheel coordinates come from the frame that was hit,
 -- including its zoom. Never scroll a client underneath Skyview.
 fn mapinput event sys.desktop.Pick = {
-  if !mapping || flying () || system_view.visible () || movingrow >= 0 || carried != frame.NONE then return
+  if !mapping || flying () || movingrow >= 0 || carried != frame.NONE then return
   let m = layout ()
   std.ui.again ()
   context = frame.NONE
@@ -1394,6 +1388,24 @@ fn actions m Map = {
   if context == frame.NONE then ui.again ()
 }
 
+fn dp units int -> int = int (f32 units / zoom + 0.5)
+
+-- Keep the clock in display units as the map zooms. The passive
+-- badge absorbs presses so they cannot activate the space behind it.
+fn clock m Map = {
+  use std.ui
+  let pad = dp (ui.min 20 (ui.winw / 24))
+  let width = ui.min (m.wide - 2 * pad) (dp (ui.max 96 (ui.min 219 (ui.winw / 5 - 28))))
+  let height = ui.min (dp 36) (m.tall - 2 * pad)
+  ui.key 61001
+  ui.box { overlay = true, offsetx = f32 pad, offsety = f32 (m.tall - pad - height), fade = 1 - m.fade } {
+    ui.press 1 { row = true, w = width, h = height, padx = dp 8, gap = dp 8, across = ui.Center, clip = true, radius = dp 12, color = 0x35E63C003B2C39E7, border = 0.5 / zoom, bordercolor = look.WHITE } { _ =>
+      ui.sizedicon ui.icons.Garden false (dp 20)
+      ui.cutat (settings.now (width < dp 182)) look.BLACK ui.Start (ui.latin.medium ()) (dp (16 * 64))
+    }
+  }
+}
+
 -- Pan vertically between windows, leaving the previews themselves
 -- available for rearranging with the same primary pointer.
 fn atlas = {
@@ -1489,7 +1501,7 @@ fn atlas = {
       }
     }
   }
-  if mapping then system_view.view m
+  if mapping then clock m
   if context != frame.NONE then actions m
   if ui.held == 0 then {
     holdkey = 0

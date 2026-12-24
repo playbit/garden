@@ -82,10 +82,8 @@ arrows to select a window and Return to enter it. Escape cancels an
 unfinished drag and returns to the previous view. See
 [rail controls](running.md#try-the-home-rail).
 
-The clock in the lower left of Skyview opens
-[System view](../src/sys/home/system_view.g). **Option-Command-Space**
-opens it directly. The panel stays anchored to the display as Skyview
-zooms. Escape closes the panel and preserves the selected window.
+Skyview shows the date and time in its lower left corner. Change the
+clock's display offset in **My Garden → Settings → Date & Time**.
 
 Closing an ordinary client hides its presentation. **Show Window** in
 the inspector or the **+** menu brings it back. Terminate is a separate
@@ -1574,6 +1572,11 @@ meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
 leads to the existing cell inspector.
+
+**Option-Command-Space** opens [Settings](../src/sys/home/settings.g)
+in the primary browser. Network, Storage, Date & Time and Account are
+children of Settings in the outline. The Settings page also links to
+each child so they remain accessible with the sidebar hidden.
 
 **Caption → Sources** opens the source graph in the same two-pane browser.
 Choose **Garden → Refs → main → tide_clock → next_high**. Open the

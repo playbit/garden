@@ -279,7 +279,7 @@ fn main = {
   filenames "a" 248 3200
   filenames "i⌚" 2 3200
   filenames "i⌚" 2 1200
-  systempress ()
+  settingsvisit ()
   pixels ()
   defaults ()
   nestedtrial ()
@@ -544,35 +544,41 @@ fn separators = {
   assert found && ui.lost == 0
 }
 
--- A single down must update the highlight and the page in the same
--- description, even if the pointer never moves or releases.
-fn systempress = {
-  use sys.home.system_view std.ui
+-- Settings are ordinary browser visits. Pressing a child selects it
+-- immediately and only in the browser that received the press.
+fn settingsvisit = {
+  use sys.home.files sys.home std.ui
+  let pane = files.bywindow home.frame.FILES
+  files.visit pane files.SETTINGS files.SETTINGS
+  let _ = files.makeoutline pane
+  assert files.outline.len == 5 && files.outline[1] == files.NETWORK && files.outline[4] == files.ACCOUNT
+  ui.describe { files.browser pane 771 800 }
   var storage = u64 0
-  for pass in 0..2 {
-    ui.describe {
-      system_view.sidebar ()
-      system_view.content 0
-    }
-    var personal = false
-    var selected = false
-    for i in 0..ui.count {
-      let e = ref ui.els[i]
-      if e.kind != ui.TextElement then continue
-      let name = ui.latin.lines[e.off].run.source
-      if said name "Personal" then personal = true
-      if said name "Storage" then {
-        storage = ui.els[e.parent].key
-        selected = ui.els[e.parent].b.color == system_view.INK
-      }
-    }
-    assert storage != 0 && selected == (pass == 1) && personal == selected
-    if pass == 0 then ui.enqueue { kind = ui.PressInput, owner = storage } 2
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Storage" && ui.els[e.parent].press then storage = ui.els[e.parent].key
   }
+  assert storage != 0
+  ui.enqueue { kind = ui.PressInput, owner = storage } 2
+  ui.describe { files.browser pane 771 800 }
+  var highlighted = false
+  var details = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.key == storage then highlighted = e.b.color == home.look.DARKGREY
+    if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Volume" then details = true
+  }
+  assert highlighted && details
+  assert pane.place.id == files.STORAGE && files.makeoutline pane == 2
+  assert (files.bywindow (home.frame.FILES - 1)).place.id == files.DRAWINGS
   ui.enqueue { kind = ui.ReleaseInput, owner = storage } 1
-  ui.describe { system_view.sidebar () }
-  assert system_view.page == 1
-  system_view.page = 0
+  ui.describe { files.browser pane 771 800 }
+  files.travel pane (-1)
+  assert pane.place.id == files.SETTINGS
+  files.travel pane 1
+  assert pane.place.id == files.STORAGE
+  files.disclose pane files.SETTINGS
+  assert pane.place.id == files.SETTINGS && !files.expanded pane files.SETTINGS
 }
 
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
@@ -581,7 +587,7 @@ fn systempress = {
 -- The same horizontal position targets a tile on a rail, or a
 -- fullscreen insertion in the gap immediately above it.
 fn pixels = {
-  use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial std.scene.host sys.desktop
+  use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial sys.desktop
   for pixel in 0..3072 {
     let axis = (pixel * 32767 + 1536) / 3072
     let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
@@ -631,13 +637,9 @@ fn pixels = {
   let chord = std.scene.MOD_ALT | std.scene.MOD_META
   assert rail.shortcut ui.KEY_UP chord == rail.ChangeSpace
   assert rail.shortcut ui.KEY_DOWN chord == rail.ChangeSpace
-  assert said (home.system_view.clock 29966296 false) "Tue Dec 22, 22:16"
-  assert said (home.system_view.clock 28486080 false) "Thu Feb 29, 00:00"
-  assert said (home.system_view.clock (-1) false) "Wed Dec 31, 23:59"
-  let owner = host.own
-  host.own = 0
-  assert rail.shortcut 32 chord == rail.ToggleSystem
-  host.own = owner
+  assert said (home.settings.clock 29966296 false) "Tue Dec 22, 22:16"
+  assert said (home.settings.clock 28486080 false) "Thu Feb 29, 00:00"
+  assert said (home.settings.clock (-1) false) "Wed Dec 31, 23:59"
   rail.climb ()
   assert rail.shortcut ui.KEY_UP chord == rail.Unbound
   assert rail.shortcut ui.KEY_DOWN chord == rail.Unbound

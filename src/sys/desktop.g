@@ -1535,11 +1535,6 @@ fn input c ref Caps, r InputRecord = {
     let moved = wheelunits r.value
     if rail.overview () then {
       if swiping then finishswipe c true
-      if home.system_view.visible () then {
-        let target = host.pick pointerx pointery (int r.code)
-        if target.slot == host.own && target.node == std.ui.find (std.ui.mix home.system_view.scrollkey 2) then wheel target (int r.code) moved r
-        return
-      }
       if moved != 0 then select {
         send c.picked Pick { kind = (if r.code == 0 then SkyVertical else SkyHorizontal), x = pointerx, y = pointery, delta = moved } _ => { }
         default => { }
