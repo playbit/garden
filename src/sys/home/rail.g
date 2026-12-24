@@ -44,6 +44,11 @@ global origin int = frame.NONE
 global after int = frame.NONE
 global reveal int = frame.NONE
 global moving int = frame.NONE
+
+-- The moving shell and its clipped body in this UI description.
+global shellindex int
+
+global bodyindex int
 global heldx f32
 global slide int = frame.NONE
 global resizing bool
@@ -667,6 +672,7 @@ fn tile i int, x int, amount f32 = {
     if ui.sunk == 0 then ui.els[ui.current].key = ui.mix (u64 (3000 + id)) frame.stack[i].inc
     ui.rect { w = x }
     ui.box { row = true, w = w + GAP, h = ui.winh, keepgroup = moving == id, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
+      if moving == id then shellindex = ui.current
       ui.box { w = w, h = full + GAP } {
         if amount == 1 || overview () then ui.rect { h = GAP } else if id <= frame.SHEET then caption i (files.sheetname (frame.SHEET - id)) else caption i (frame.label id)
         let first = ui.count
@@ -682,6 +688,7 @@ fn tile i int, x int, amount f32 = {
             ui.rect { w = w, h = h, radius = 4, spread = 0.5, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.15 << 48 }
           }
           ui.press 4 { w = w, h = h, clip = true, radius = radius, color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
+            if moving == id then bodyindex = ui.current
             frame.contents id w h
           }
         }

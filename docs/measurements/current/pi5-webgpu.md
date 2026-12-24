@@ -1,6 +1,15 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
-With native Dawn on V3D GLES, the first KMS flip took 3.845 s from
+With Home and tide_clock open on the physical Pi 5, caching the
+stationary scene and moving body separately and combining the edge
+shadows brought sustained clock drags from 15.0–15.7 to 59.9–60.0
+flips/s. Eight 12-second runs across both windows delivered 719 or
+720 flips each. After a resize the first flip on a new drag still
+took 51–61 ms to observe over Ethernet.
+
+- [Dec 22, multi-window drags on native GLES](../pi5-multi-window.md)
+
+With native Dawn on V3D GLES before this change, the first KMS flip took 3.845 s from
 Linux startup. One cached Home window sustained 60 flips/s across
 four five-second and two twelve-second drags. Moving the clock beside
 Home reached 15.1–15.8 flips/s. Under synthetic CPU contention the
