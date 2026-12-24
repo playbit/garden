@@ -289,8 +289,8 @@ fn preview = {
   home.finder.leave window
   let editor = window - 1
   let root = (sources.node code).parent
-  (files.bywindow window).place = files.Place { root, root - 1 }
-  (files.bywindow editor).place = files.Place { root, space }
+  (files.bywindow window).place = files.Place { root = root, id = root - 1 }
+  (files.bywindow editor).place = files.Place { root = root, id = space }
   frame.count = 2
   frame.stack[0].id = editor
   frame.stack[1].id = window

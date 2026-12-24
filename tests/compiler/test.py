@@ -54,6 +54,10 @@ def fixtures():
     return bodies
 
 
+class Peer(socket.socket):
+    diagnostics = None
+
+
 def receive(peer, n):
     data = bytearray()
     while len(data) < n:
@@ -75,6 +79,8 @@ def exchange(peer, payload, limit, error=None, *, diagnostic_limit=4096):
     n, = struct.unpack("<I", receive(peer, 4))
     assert n <= diagnostic_limit
     diagnostic = receive(peer, n)
+    if diagnostic and peer.diagnostics is not None:
+        peer.diagnostics.append(diagnostic)
     if isinstance(error, str):
         diagnostic = diagnostic.decode()
     if error:
@@ -164,7 +170,7 @@ def check(peer, bodies):
 
 
 def session(action, *, batch=False, parent="_build/tests/compiler.g.bin", selection="",
-            image="_build/initramfs.cpio", memory_mib=2048):
+            image="_build/initramfs.cpio", memory_mib=2048, diagnostics=None):
     # Only the parent test cell and init. No Source, build port or persistent disk.
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
@@ -178,7 +184,8 @@ def session(action, *, batch=False, parent="_build/tests/compiler.g.bin", select
             cmd.append("timeout=7200")
         vm = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            with Peer(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.diagnostics = diagnostics
                 peer.settimeout(300)
                 deadline = time.monotonic() + 15
                 while True:

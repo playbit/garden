@@ -16,7 +16,6 @@ import entry
 import lex
 import linker
 import models
-import selfhost
 import snapshot
 import source
 import suite
@@ -76,12 +75,11 @@ def programs(names):
                 for case, request in zip(cases, pool.map(lambda c: freeze(c, None), cases))}
 
 
-def link(parent, frozen, profile, directory, full):
-    directory.mkdir(exist_ok=True)
+def link(stages, frozen, profile, directory, controls, full):
+    directory.mkdir(parents=True, exist_ok=True)
     target, sdk, page = profile
     support = target + lex.unit(page) + sdk
     descriptor = target[:4] + hashlib.sha256(page).digest()
-    controls = (test.BUILD if directory == DIR else linker.WEB).parent
     manifest = (controls / "programs.mk.list").read_text().splitlines()
     installed = {"src." + name: controls / path for name, path in map(str.split, manifest)}
     if full:
@@ -101,11 +99,17 @@ def link(parent, frozen, profile, directory, full):
             try:
                 binary = test.exchange(peer, request + support, linker.PROGRAM_MAX + 16)
             except AssertionError as problem:
-                if not problem.args or not isinstance(problem.args[0], bytes):
+                if len(stages) > 1 or not problem.args or not isinstance(problem.args[0], bytes):
                     raise
                 rows[name] = dict(status="failed", reason=str(problem))
                 print("FAILED", name, problem, flush=True)
                 continue
+            # Compare the complete response, including the optional
+            # panic bounds. Only identical builds share an execution.
+            if name in reference:
+                assert binary == reference[name], (parent, name, "stage output")
+                continue
+            reference[name] = binary
             row = rows[name] = dict(status="linked", expected=case.output)
             if case.output and case.output[-1] == suite.PANIC:
                 row["entry"] = struct.unpack_from("<QQ", binary)
@@ -127,17 +131,19 @@ def link(parent, frozen, profile, directory, full):
     large = [name for name in frozen if name.startswith("src.sys.home.")]
     rest = [name for name in frozen if name not in large]
     for batch in chain((rest[i:i + 16] for i in range(0, len(rest), 16)), ([name] for name in large)):
-        test.session(build, parent=parent, batch=True)
+        reference = {}
+        for parent in stages:
+            test.session(build, parent=parent, batch=True)
     return rows
 
 
-def exercise(rows):
-    suite.OUT = DIR
+def exercise(rows, directory):
+    suite.OUT = directory
     for name, row in rows.items():
         if row["status"] != "linked" or name in suite.MIGRATIONS or name in catalog.CASES:
             continue
         expected = tuple(row["expected"])
-        binary = DIR / (name + ".bin")
+        binary = directory / (name + ".bin")
         try:
             if name.startswith("model.") or name.removeprefix("src.") in models.MAINS:
                 row["observation"] = models.run(name, binary, DIR)
@@ -159,9 +165,9 @@ def exercise(rows):
 
     linked = {name for name, row in rows.items() if row["status"] == "linked"}
     if suite.MIGRATIONS.keys() <= linked:
-        suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS}, rows)
+        suite.upgrade({name: [directory / (name + ".bin")] for name in suite.MIGRATIONS}, rows)
     if catalog.CASES <= linked:
-        for name, observation in catalog.run(DIR).items():
+        for name, observation in catalog.run(directory).items():
             rows[name]["observation"] = observation
         for name in catalog.CASES:
             if name in models.SERVICES:
@@ -170,20 +176,12 @@ def exercise(rows):
                 rows[name]["status"] = "ran"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler", type=Path, help="use an already rebuilt compiler")
-    parser.add_argument("names", nargs="*", help="restrict to named source cases")
-    args = parser.parse_args()
+def run(names, stages, edited=()):
     suite.OUT = DIR
     DIR.mkdir(parents=True, exist_ok=True)
-    if args.compiler:
-        subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot"], check=True)
-    parent = args.compiler or selfhost.rebuild()[0][-1]
     # The builds publish different sys.platform digests and C program
     # identities in src. Freeze installed programs while each graph is live.
     subprocess.run([*source.MAKE, "-j8", "src/sys/platform.g", "_build/c-entries.ok"], check=True)
-    names = set(args.names)
     common = fixtures(names)
     frozen = common | programs(names)
     assert not names - frozen.keys(), sorted(names - frozen.keys())
@@ -195,18 +193,19 @@ def main():
         catalog.prepare()
         # The catalog checks program dependencies against the C control.
         subprocess.run([*source.MAKE, test.BUILD / "export"], check=True)
-    if not args.names:
+    if not names:
         assert suite.MIGRATIONS.keys() <= frozen.keys()
         assert catalog.CASES <= frozen.keys()
         assert REFUSALS <= frozen.keys()
     print(len(frozen), "source cases frozen", flush=True)
 
-    def qualify(profile, directory, requests):
-        rows = link(parent, requests, profile, directory, not names)
+    def qualify(profile, target, requests):
+        directory = base if target == test.BUILD else base / "web"
+        rows = link(compilers, requests, profile, directory, target.parent, not names)
         report = directory / "results.json"
         report.write_text(json.dumps(rows, indent=2) + "\n")
-        if directory == DIR:
-            exercise(rows)
+        if target == test.BUILD:
+            exercise(rows, directory)
         else:
             rows = web_corpus.run(directory, rows)
         report.write_text(json.dumps(rows, indent=2) + "\n")
@@ -218,13 +217,33 @@ def main():
 
     # Each profile has its own share and disk. Only the immutable
     # requests, compiler and runner inputs are shared between the jobs.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        mac, web = pool.map(qualify, profiles, (DIR, DIR / "web"), (frozen, web_frozen))
-    for name in frozen:
-        for field in ("status", "admission", "scenario", "observation"):
-            assert mac[name].get(field) == web[name].get(field), (name, field)
-    failed = [name for name in frozen if mac[name]["status"] == "failed"]
-    assert not failed, failed
+    reference = None
+    for base, compilers in ((DIR, stages), (DIR / "edited", edited)):
+        if not compilers:
+            continue
+        print("Compiling with", *compilers, flush=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            mac, web = pool.map(qualify, profiles, (test.BUILD, linker.WEB), (frozen, web_frozen))
+        if reference is None:
+            reference = mac
+        for name in frozen:
+            for field in ("status", "admission", "scenario", "observation"):
+                assert reference[name].get(field) == mac[name].get(field) == web[name].get(field), (base, name, field)
+        failed = [name for name in frozen if mac[name]["status"] == "failed"]
+        assert not failed, failed
+    return reference
+
+
+def main():
+    import selfhost
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, help="use an already rebuilt compiler")
+    parser.add_argument("names", nargs="*", help="restrict to named source cases")
+    args = parser.parse_args()
+    if args.compiler:
+        subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot"], check=True)
+    parent = args.compiler or selfhost.rebuild()[0][-1]
+    run(set(args.names), [parent])
 
 
 if __name__ == "__main__":

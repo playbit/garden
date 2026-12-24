@@ -335,6 +335,7 @@ fn screen = {
   pursue ()
   arrive ()
   remember ()
+  for i in 0..cell.pages.len { cell.pages[i].visible = false }
   frame.desktop ()
   if modal then {
     ui.keyn = buffered
@@ -357,10 +358,10 @@ const HOMEKEYS int = -1
 
 global keywish int = NOWISH
 
--- A Run still selects the inspector. Its client has its own window.
+-- An arriving client should leave the workspace’s browser selections alone.
 fn arrive = {
   if data.showcell < 0 then return
-  opencell data.showcell data.showinc
+  if !files.available () then opencell data.showcell data.showinc
   let c = data.cellindex data.showcell
   if c >= 0 && data.cells[c].incarnation == data.showinc && data.cells[c].client && !data.cells[c].home then frame.open data.showcell
   data.showcell = -1
@@ -950,10 +951,9 @@ fn selectcell id int = {
 
 fn opencell id int, inc u64 = {
   choose PageCell
-  cell.openlog id inc
+  cell.selectpage (ref cell.pages[0]) id inc
   selinc = inc
   selcell = id
-  data.cellof = -1
 }
 
 -- What the next description brings into view in the columns, once: the

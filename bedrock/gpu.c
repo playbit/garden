@@ -292,7 +292,7 @@ static int64_t panel_card(void) {
 
 static void exec_gpu(void* arg) {
     int64_t           card = (intptr_t)arg;
-    const char* const argv[] = { gpu_kms ? "/gpu/panel" : "/gpu/node", "/gpu/service.mjs", NULL };
+    const char* const argv[] = { gpu_kms ? "/gpu/panel" : "/gpu/service", NULL };
     const char* const env[] = {
         "LD_LIBRARY_PATH=/lib",
         "LIBGL_DRIVERS_PATH=/lib/dri",

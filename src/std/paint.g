@@ -56,7 +56,7 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "BTMQCiVaLSJgC2ogbuxFybn7hrifVGvZr7sQ6KReQDhw"
+const SHADER str = blob "GdrR5XMp8Riu39XrNGfpWjwPdFu59cfM4YwaqH9ZzMfH"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -154,6 +154,7 @@ type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
+  canvaspixel wgpu.RenderPipeline,
   solidbox wgpu.RenderPipeline,
   contours wgpu.RenderPipeline,
   interior wgpu.RenderPipeline,
@@ -202,6 +203,7 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   renderer = Renderer { format = format, device = device, queue = queue, layout = layouts[0], plan = wgpu.device.createpipelinelayout g device layouts[0..1], screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
   if outline.gpu.compact g then {
     renderer.pipeline = pipeline g "" "imageBox"
+    renderer.canvaspixel = pipeline g "" "canvasPixel"
     renderer.contours = pipeline g "" "outlineInk"
     renderer.solidbox = pipeline g "" "solidBox"
     renderer.interior = makepipeline g "" "fillVertex" "fillInterior" false
@@ -509,7 +511,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "2XPamoTreV5Uc9PueLKqCQXeQtHri8eeAs5oRU6sZKXs"
+const BLEND str = blob "2812G5KHR6n4Ykt5k1JyKBRvsTJm2zzv6URTrXTsP87J"
 
 fn patchbounds k Clip, b Box, s Screen, x f32, y f32 -> int, int, int, int = {
   let area = cut k (edges b s.scale) s.scale 0

@@ -102,3 +102,19 @@ fn blendOver(q: Quad, s: vec4f) -> vec4f {
     let rgb = overlap(mode, b.rgb / b.a, s.rgb / s.a);
     return bounded(outside + both * rgb, alpha);
 }
+
+// Reconstruct the pixels under two adjacent black PlusDarker edges.
+// The only intervening draw over the opaque cached image is a soft
+// black shadow. source, box and limit are the three snapped rectangles.
+// Pack only their uniform radii, sigmas and opacities in the instance.
+@fragment
+fn shadowEdges(q: Quad) -> @location(0) vec4f {
+    let pos = q.position.xyxy;
+    let backdrop = textureLoad(image, vec2i(pos.xy), 0).rgb;
+    let soft = blurred(q.source - pos, vec4f(q.radii.x), q.params.x);
+    let near = blurred(q.box - pos, vec4f(q.radii.y), q.params.y);
+    let rim = cover(q.limit - pos, vec4f(q.radii.z));
+    let shadow = soft * unpack2x16float(q.colors.y).y;
+    let edge = near * unpack2x16float(q.colors.w).y + rim * q.radii.w;
+    return vec4f(max(vec3f(0.0), backdrop * (1.0 - shadow) - edge), 1.0);
+}

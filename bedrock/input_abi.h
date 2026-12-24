@@ -16,6 +16,9 @@
 
 /* The device's name, up to len bytes with its NUL. */
 #define EVIOCGNAME(len) EVIOC_READ(0x06, len)
+/* Device properties, one bit per INPUT_PROP_*. */
+#define EVIOCGPROP(len)   EVIOC_READ(0x09, len)
+#define INPUT_PROP_DIRECT 0x01
 /* Which event types the device has: a bit per EV_* in len bytes; ev 0. */
 #define EVIOCGBIT(ev, len) EVIOC_READ(0x20 + (ev), len)
 /* The first word names the axis, followed by one signed value per slot. */
@@ -72,5 +75,6 @@ _Static_assert(sizeof(struct input_absinfo) == 24, "input_absinfo is 24 bytes");
 _Static_assert(sizeof(struct input_event) == 24, "input_event is 24 bytes on arm64");
 _Static_assert(EVIOCGABS(ABS_X) == 0x80184540, "EVIOCGABS(ABS_X)");
 _Static_assert(EVIOCGBIT(0, 4) == 0x80044520, "EVIOCGBIT(0, 4)");
+_Static_assert(EVIOCGPROP(4) == 0x80044509, "EVIOCGPROP(4)");
 
 #endif /* BEDROCK_INPUT_ABI_H */

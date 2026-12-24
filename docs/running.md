@@ -225,6 +225,9 @@ normal. Connect a USB keyboard before boot so the Input scan can find
 it. On the Touch Display 2, tap or drag with one finger. Drag two
 fingers over a scroll view to scroll it. Drag three fingers sideways
 to pan the Home rail, including over a nested scroll view.
+Swipe four fingers up for Skyview, including from fullscreen, and
+down to dismiss it. To restore a fullscreen window, drag its preview
+onto a rail in Skyview.
 You can also use an absolute pointer. Bedrock does not translate
 relative mouse motion. The display target is the DSI panel, even with an HDMI
 capture device attached.
@@ -242,9 +245,18 @@ and the final frame count.
 For the **Home desktop** on the same panel use `gmake pi5-home`. The
 first build needs SSH to the trusted Pi OS installation at `rpi5.local`
 (override with `PI5_HOST`). It copies the Pi's ARM64 Mesa, EGL and loader
-libraries and downloads pinned Node and Dawn packages into `_build/pi-gpu`.
-After a Pi OS graphics upgrade, rebuild `_build/pi-gpu/runtime.gz` with
-`gmake -W host/pi5/runtime.sh pi5-home`. Keep this development image local.
+libraries into `_build/pi-gpu`. After a Pi OS graphics upgrade use
+`gmake -W host/pi5/runtime.sh pi5-home` or the same command with
+`pi5-kms`. Keep these development images local.
+
+Both targets cross-compile [native Dawn 7895](../host/pi5/kms/dawn.sh)
+and its wire server. Install CMake, Ninja and Go, and put a Debian
+trixie arm64 sysroot at `_build/kms/sysroot` with libc6-dev, linux-libc-dev,
+libstdc++-14-dev, libdrm-dev, libegl-dev, libgles-dev and dependencies.
+Preserve the sysroot's `lib -> usr/lib` symlink. The first build fetches
+Dawn and its pinned dependencies. The renderer uses OpenGL ES on V3D.
+The cross-build uses Clang's `-mcpu=cortex-a76 -O3` for the service,
+Dawn, the wire and Tint. This target is specific to the Pi 5.
 The graphics libraries run in a [separate process](m7.md#3-the-gpu-ring).
 
 The build also needs the musl cross tools above. During image preparation
@@ -259,7 +271,7 @@ run without an operator port. In that case it receives no input writer.
 The Pi image includes a compiler service for the ephemeral store.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
-Look for `gpu: Dawn OpenGL ES on v3d-`, `home: on screen` and
+Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
 `bedrock: display: first frame written to fb0`. Home stays up. On exit
 Bedrock requests a restart into the normal system.
 
@@ -267,15 +279,9 @@ Bedrock requests a restart into the normal system.
 
 `gmake pi5-kms` builds a separate Home trial with the same four boot
 filenames. Keep a copy of the previous files before building. Use the
-same one-shot installation below. The KMS target needs CMake, Ninja,
-Go, Zstandard (`brew install zstd`) and an arm64 Linux sysroot under
-`_build/kms/sysroot`. The KMS kernel unpacks Zstandard archives for
-the root, seed store and GPU runtime. The development
-build uses Debian trixie with libc6-dev, linux-libc-dev, libstdc++-14-dev,
-libdrm-dev, libegl-dev and their dependencies. Preserve the sysroot's
-`lib -> usr/lib` symlink. The [build script](../host/pi5/kms/dawn.sh)
-builds a private Dawn 7895 Node module with EGL image import. The
-standard `pi5-home` target keeps using the npm module.
+same one-shot installation below. The KMS target also needs
+Zstandard (`brew install zstd`) to compress the root, seed store
+and graphics libraries.
 
 With `panel=2`, the DSI presenter imports no cell memory. It exports
 two scanout buffers to the renderer, which converts the linear scene
@@ -293,17 +299,36 @@ it checks the GT911 at `11-005d` and asks Linux to probe once more
 if it has no driver. A USB pointer can register independently. Check
 for the Goodix input device when diagnosing missing touch.
 
+### Pi 5 serial console
+
+With the Pi powered off and the Raspberry Pi Debug Probe unplugged,
+connect the cable with a white three-pin plug at each end from **U**
+on the probe to **UART** between the Pi's two micro-HDMI ports.
+Leave **D** empty. Connect the probe to the Mac with a USB data
+cable, then power the Pi through its own USB-C supply. Keep the probe
+on a USB port that stays powered when the Pi restarts.
+
+Garden already sends the early console and ttyAMA10 to this header.
+Find the new device with `ls /dev/cu.usbmodem*` on the Mac. Open it
+before boot at 115200 baud, 8 data bits, no parity, one stop bit and
+no flow control. For example, substitute the device path in
+`screen /dev/cu.usbmodemXXXX 115200`. The console shows boot and
+shutdown messages. Use paired Ethernet for control and reboot.
+
 ### Paired Pi 5 development image
 
 Use a direct Ethernet cable. On the Mac, find the adapter's link-local
 IPv4 address with `ifconfig` and choose a different unused address in
 169.254/16 for the Pi. With the KMS prerequisites installed, run from
 the repository root, substituting your two addresses in Pi, Mac order.
-Use Node 25 on the Mac for the screenshot converter.
+Use Python 3.13 or later with `ssl.HAS_PSK` on the Mac. Install
+libssl-dev, zlib1g-dev, libzstd-dev and libbrotli-dev in the arm64
+sysroot for the paired build. Only this build links the TLS bridge.
+Existing pairing files work unchanged.
 
 ```sh
 mkdir -p _build/kms
-node host/pi5/debug.mjs pair 169.254.199.55 169.254.134.177
+python3 host/pi5/debug.py pair 169.254.199.55 169.254.134.177
 gmake pi5-kms PI5_DEBUG=1
 ```
 
@@ -321,28 +346,32 @@ startup. Retry while Ethernet comes back up. The optional kernel
 netconsole is a separate, unencrypted diagnostic and is unnecessary here.
 
 ```sh
-node host/pi5/debug.mjs ping
-node host/pi5/debug.mjs stats
-node host/pi5/debug.mjs cells
-node host/pi5/debug.mjs log 0
-node host/pi5/debug.mjs tree
-node host/pi5/debug.mjs shot _build/home.png
-node host/pi5/debug.mjs tap 120 163
-node host/pi5/debug.mjs drag 630 56 658 70
-node host/pi5/debug.mjs move 600 300
-node host/pi5/debug.mjs key 1
-node host/pi5/debug.mjs reboot
+python3 host/pi5/debug.py ping
+python3 host/pi5/debug.py stats
+python3 host/pi5/debug.py cells
+python3 host/pi5/debug.py log 0
+python3 host/pi5/debug.py tree
+python3 host/pi5/debug.py shot _build/home.png
+python3 host/pi5/debug.py tap 120 163
+python3 host/pi5/debug.py drag 630 56 658 70
+python3 host/pi5/debug.py move 600 300
+python3 host/pi5/debug.py key 1
+python3 host/pi5/debug.py reboot
 ```
 
 Coordinates are landscape pixels from the top left. A tap sends a
-left-button click. Keys use Linux input codes (1 is Escape). Screenshots
+left-button click marked as direct touch, hiding the arrow. Move and
+drag use mouse input and show it again. The tree reports visibility
+in `cursor`. Keys use Linux input codes (1 is Escape). Screenshots
 require a new filename. Stats count completed presentations, requested
-surface copies and up to 256 recent intervals under 500 ms. The logo
-check compares the centered fbdev pixels before KMS takes over.
+surface copies and up to 256 recent intervals under 500 ms. Check
+`p99Ms` and `maxMs` alongside the median during continuous motion.
+These intervals include pauses for input shorter than the cutoff.
+The logo check compares the centered fbdev pixels before KMS takes over.
 The paired renderer samples Linux uptime when its inspector starts
 (`readyMs`) and when the first two KMS presentations complete
-(`firstMs`, `secondMs`). These millisecond readings have 10 ms
-resolution and exclude firmware and time spent loading the kernel
+(`firstMs`, `secondMs`). These millisecond readings use the
+Linux monotonic clock and exclude firmware and time spent loading the kernel
 and initramfs before Linux starts. They don't time Ethernet setup.
 
 Reboot ends the temporary session and returns to Pi OS. The helper exits
@@ -356,10 +385,9 @@ A failure before it starts can still require a power cycle.
 
 Start with a Pi 5 that boots Raspberry Pi OS from an SD card, with the
 usual single boot partition mounted at `/boot/firmware`. Keep its firmware
-and board device tree. For a serial console, disconnect power and connect
-the Debug Probe's U port to the Pi's UART header between the HDMI ports
-using the three-pin cable. [Open the probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html)
-on the Mac at 115200 8N1 before rebooting the Pi.
+and board device tree. For a [serial console](#pi-5-serial-console), connect
+the [Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html)
+before powering the Pi.
 
 For the first installation, check that the four names below are unused
 and there is no `autoboot.txt` selecting alternate partitions. From the Mac
@@ -581,6 +609,20 @@ A standalone compositor takes the same scene binaries:
 ```sh
 ./run.sh compositor=0 gpu=2 frames=250 input=tests/clicker.input \
   _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.g.bin
+```
+
+For a continuous WebGPU workload, run [Balloons](../src/balloons.g).
+Three letters float at a time. When one pops or floats away, the next
+letter in A–Z takes its place. The sequence wraps and skips letters
+still in the other lanes. The app builds the alphabet's meshes at
+startup and draws the visible letters with a depth buffer
+and [reflective foil shader](../src/balloons.wgsl). Each frame
+acknowledgment lets it present another picture on the shared texture.
+In Home, open `balloons.main` in Source and choose Run.
+
+```sh
+./run.sh incognito=1 background=1 display=1280x720 compositor=0 gpu=2 \
+  _build/apps/compositor.g.bin _build/programs/balloons.g.bin _build/apps/gpu.g.bin
 ```
 
 For a running desktop that accepts new clients, use the CLI. The inspector's
@@ -1721,10 +1763,23 @@ The selected runtime still uses the checked stream. Change the compiler
 on one store, repeat the selection and roll back. Verify a miss on change
 and zero jobs on hits. Build Home and the source compiler with the full
 graph resident and verify both images after reboot. Exercise runtime
-edits and rollback with both application compilers. Pair the new reader
-with an incompatible compiler, require a failed launch, then restore
-the previous image on the same disk. The edited app must rebuild and
-increment its saved counter.
+edits and rollback with both application compilers.
+
+For N8.7 the same test boots the installed image on a disposable disk,
+imports a program and then removes its input tree. Keep the runtime
+page and store fixed. Switch to the G compiler, edit the stored program
+and restart. Reorder just the native support objects and require one
+new job, then a verified hit. Pair the reader with an incompatible
+compiler and check that failure leaves the previous launch pin intact.
+Restore the installed reader and LLVM compiler, rebuild the edit,
+roll back to the original program and restart with the build port off.
+The same label must reopen its counter at each step.
+
+On another disk, stage the G4 root and a persistent child using the
+G compiler. Boot that trial twice with an empty share, no network
+or build port and an initramfs containing only Bedrock, the cell
+launcher and the required directories and console. Check the selected
+root, program, executable, readiness and the child's two visits.
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
@@ -1901,15 +1956,33 @@ source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
 once. Starting with the C-built G seed, use each output as the next
 compiler in a fresh VM. Compare stages two and three of each revision,
 check a changed MOVZ for 42, then restore the stock inputs and require
-the original bytes. The harness prints input and executable hashes,
-elapsed times and compiler cell RSS bounds. See the
-[build trace](measurements/native-selfhost.md) for the measurement scope.
+the original bytes. Run the instruction probes in separate VMs so they
+do not contribute to the compiler's peak resident set.
+
 After rollback, use stock stages two and three to compile the typed
 rebuild driver from frozen source. Require identical driver bytes and
 run that driver alongside the checked stages on the N8.0 jobs and linker
-cases. Run lexer, parser, snapshot and application comparisons on all six
-source compiler stages. Execute each revision's identical application outputs
-once per target profile. The test uses the Mac runner for both profiles.
+cases. Each of the six stages builds a raw frontend driver and runs
+the same frozen file and tree checks, including the project. Each also
+runs the lexer, parser, snapshot and application comparisons. Require
+the same sequence of complete diagnostic replies across all six stages,
+even for malformed inputs whose fixture specifies just the error code
+or site. All six compile the full corpus above for both target profiles.
+The Noto and web build prerequisites apply here too.
+
+Require identical complete replies within a revision before sharing an
+execution. Run each revision's outputs once per profile on the Mac runner.
+Compare outcomes and deterministic observations across all four runs.
+Only the width bit of MOVZ for 42 may differ between revisions of a
+corpus binary. Stock reports use the paths above. Edited reports are in
+`_build/native/corpus/edited/{,web/}results.json`.
+
+To measure just the rebuild, run
+`python3 -Bu tests/compiler/selfhost.py --measure`. After rollback it
+alternates the seed and stage three for a warm-up and ten pairs per
+revision, verifying each result against the corresponding stage.
+See the [build trace](measurements/native-rebuild.md) for the input
+hashes, timing boundaries and resident memory bounds.
 
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
@@ -1940,8 +2013,16 @@ verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
 installed and frozen-source compilers on the same Hello and Home
 snapshots. Sample zero warms the two images and seeds their separate
 authenticated caches. Each compiler gets ten cold builds, ten first
-hits after reboot and ten immediate repeats per program. Keep the
-profile outside the shared checkout for the installed runner.
+hits after reboot and ten immediate repeats per program. Time the runtime
+build separately on each cold disk. The installed runner needs a
+profile outside the shared checkout.
+
+Run `python3 -Bu tests/compiler/execution.py --installed` after the
+comparison. It runs the verified Hello and Home outputs saved in
+`_build/native/qualification`, using identical companion cells. Measure
+Hello's ring loops and the boot request through Home's first frame.
+Read Home's memory charge after the frame. The [qualification results](measurements/native-installed.md)
+include the compiler payloads and the runtime loop comparison.
 
 After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. After the source

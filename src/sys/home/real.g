@@ -239,7 +239,7 @@ global fresh arr 64 data.Cell = arr 64 data.Cell
 
 global nfresh int = 0
 global stillrunning bool
-global freshcaps arr 64 data.Capability = arr 64 data.Capability
+global freshcaps arr home.cell.CAPS data.Capability
 global nfreshcaps int = 0
 global text buffer 65536 byte = buffer 65536 byte
 global cut bool = false
@@ -359,8 +359,11 @@ fn finish result int = {
   let name = a.name
   let here = data.same a.where data.listedat
   let redraw = a.kind != AskLog || home.cell.readlog a.cell a.inc result text
-  if a.kind == AskCells then cells result
-  if a.kind == AskCaps then caps a.cell result
+  if a.kind == AskCells then {
+    cells result
+    home.cell.verify result
+  }
+  if a.kind == AskCaps then home.cell.capabilitiesread a.cell a.inc result
   if a.kind == AskStop || a.kind == AskPause || a.kind == AskResume then {
     if result < 0 then {
       let i = data.cellindex a.cell
@@ -412,7 +415,7 @@ fn finish result int = {
   }
   if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   if a.kind == AskEditor then editor.answer result text err
-  sharing.answer a outcome text err
+  if a.kind == AskEntry && running.item a.cell then running.received a outcome text else sharing.answer a outcome text err
   if cut then print "home: a source operation's output exceeded its buffer\n"
   if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
     print "home: the source graph said: "
@@ -494,8 +497,9 @@ fn cell c std.gateway.Cell = {
     data.add (ref row.label) (look.num " (" row.id)
     data.add (ref row.label) ")"
   } else if starts whole "source-" && look.ishex whole[7..whole.len] then {
+    row.pin = look.words whole[7..whole.len]
     data.add (ref row.label) "source-"
-    data.add (ref row.label) (look.short (look.sourcehash whole[7..whole.len]))
+    data.add (ref row.label) (look.short (look.sourcehash row.pin))
   } else data.add (ref row.label) whole[s..e]
   if ends whole ".g.bin" then binaryprogram (ref row.program) whole[0..e]
   runlabel (ref row) whole
@@ -640,7 +644,9 @@ fn arrived first bool = {
   for i in 0..nfresh {
     while old < data.ncells && data.cells[old].id < fresh[i].id { old = old + 1 }
     let same = old < data.ncells && data.cells[old].id == fresh[i].id && data.cells[old].incarnation == fresh[i].incarnation
+    fresh[i].key = if same then data.cells[old].key else running.key fresh[i].id fresh[i].incarnation
     if same then {
+      fresh[i].entry = data.cells[old].entry
       if data.noted == fresh[i].id then noted = data.noted
       if data.cells[old].refusedrole then {
         fresh[i].refusedrole = true
@@ -665,7 +671,7 @@ fn arrived first bool = {
 
 -- A CAP: a row of the capabilities, its kind and rights in words.
 fn capability c std.gateway.Cap = {
-  if nfreshcaps == 64 then return
+  if nfreshcaps == freshcaps.len then return
   var row = data.Capability { handle = int c.slot }
   data.add (ref row.kind) (objectkind c.kind)
   rights (ref row.rights) c.rights
@@ -702,14 +708,6 @@ fn rights t ref buffer 64 byte, r u32 = {
 fn right t ref buffer 64 byte, word str = {
   if t.len > 0 then data.add t " + "
   data.add t word
-}
-
--- The capabilities' answer done: the table of cell id's page, if its page
--- is still the one shown.
-fn caps id int, result int = {
-  if result < 0 || data.cellof != id then return
-  for i in 0..nfreshcaps { data.caps[i] = freshcaps[i] }
-  data.ncaps = nfreshcaps
 }
 
 -- ---- The texts ----

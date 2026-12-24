@@ -26,7 +26,14 @@ type Scratch = rec label int, count int, values buffer int
 
 fn reset scratch ref Scratch, label int = { scratch = Scratch { label = label } }
 
+type Event = rec command opt arr byte
+
 fn main = {
+  var event = Event { }
+  let message = Some (copy "ok")
+  event.command = Some (try message)
+  let command = try event.command
+  assert command.len == 2 && command[1] == 107
   var scratch = Scratch { count = 3 }
   push scratch.values 4
   reset scratch 9

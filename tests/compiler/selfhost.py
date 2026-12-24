@@ -1,4 +1,5 @@
 """N8.6. Rebuild the source compiler from a frozen closure in isolated cells."""
+import argparse
 import operator
 from pathlib import Path
 import re
@@ -9,7 +10,9 @@ import tempfile
 import time
 
 import bootstrap
+import corpus
 import entry
+import frontend
 import lex
 import linker
 import snapshot
@@ -35,7 +38,27 @@ def narrow(stock, edited):
     return True
 
 
-def rebuild():
+def compile_once(parent, pack, image):
+    def build(peer):
+        nonlocal binary, elapsed
+        start = time.perf_counter_ns()
+        binary = test.exchange(peer, pack, linker.PROGRAM_MAX)
+        elapsed = time.perf_counter_ns() - start
+
+    binary = elapsed = None
+    log = test.session(build, parent=parent, image=image, batch=True)
+    assert f"cell 0: /garden/{parent}, ".encode() in log and b"cell 0: exit 0:" in log
+    compiler, init = map(int, re.findall(rb"reaped KiB (\d+)", log))
+    first, last = map(int, re.findall(rb"supervisor KiB (\d+)", log))
+    assert compiler > 0 and init > 0 and last >= first > 0
+    # Sum of process peaks bounds the total even when their peaks
+    # occur at different times. Shared pages can be counted twice.
+    print(parent, len(binary), source.digest(binary).hex(), elapsed, "ns",
+          compiler, "compiler KiB", compiler + init + last, "guest KiB")
+    return binary
+
+
+def rebuild(measure=False):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "syntax",
                     test.BUILD / "lex", test.BUILD / "measure-bedrock"], check=True)
     DIR.mkdir(exist_ok=True, parents=True)
@@ -65,24 +88,12 @@ def rebuild():
 
     # No host checker or exporter participates from here to the end of rollback.
     parent = SEED
-    probes = {}
 
     def stage(label, pack):
         nonlocal parent
         path = DIR / (label + ".bin")
-
-        def build(peer):
-            start = time.perf_counter_ns()
-            binary = test.exchange(peer, pack, linker.PROGRAM_MAX)
-            elapsed = time.perf_counter_ns() - start
-            print(parent, "built", label, len(binary), source.digest(binary).hex(), elapsed, "ns")
-            path.write_bytes(binary)
-            probes[parent] = test.exchange(peer, sample, linker.PROGRAM_MAX)
-
-        log = test.session(build, parent=parent, image=initrd, batch=True)
-        rss = re.findall(rb"reaped KiB (\d+)", log)
-        assert len(rss) == 2
-        print(label, "compiler peak", int(rss[0]), "KiB")
+        print("build", label, end=" ")
+        path.write_bytes(compile_once(parent, pack, initrd))
         parent = path
         return path
 
@@ -97,11 +108,29 @@ def rebuild():
         left, right = a.read_bytes(), b.read_bytes()
         assert left != right and narrow(left, right)
         print(a, b, sum(x != y for x, y in zip(left, right)), "changed MOVZ instructions")
+    # Keep the instruction probe out of the rebuild RSS measurements.
+    probes = {}
+    for compiler in [SEED, *initial, *changed, *restore]:
+        def probe_code(peer):
+            probes[compiler] = test.exchange(peer, sample, linker.PROGRAM_MAX)
+
+        test.session(probe_code, parent=compiler, image=initrd, batch=True)
     before, after = probes[SEED], probes[changed[0]]
     assert narrow(before, after) and sum(x != y for x, y in zip(before, after)) == 1
-    assert all(probes[p] == before for p in [*initial, restore[0]])
+    assert all(probes[p] == before for p in [*initial, *restore])
     assert all(probes[p] == after for p in changed)
     print("Rebuilt both revisions and reproduced the original compiler")
+    if measure:
+        # One warm-up and ten alternating pairs on each frozen request.
+        # The seed uses the old MOVZ rule even when building edited1.
+        for label, request, stages in (("stock", stock, initial), ("edited", edited, changed)):
+            pair = [(SEED, stages[0]), (stages[2], stages[2])]
+            for i in range(11):
+                for compiler, expected in pair:
+                    print("sample", label, i, end=" ")
+                    binary = compile_once(compiler, request, initrd)
+                    assert binary == expected.read_bytes()
+                pair.reverse()
     return initial, changed
 
 
@@ -123,22 +152,65 @@ def driver(stages):
     bootstrap.main(path)
 
 
-def main():
-    initial, changed = rebuild()
-    driver(initial[1:])
+def language(initial, changed):
+    inputs = list(frontend.fixtures((), False, True))
     cases = list(snapshot.fixtures())
+    refusals = []
     for stages, matches in ((initial, operator.eq), (changed, narrow)):
         def scanners(check):
+            reference = None
             for stage in stages:
                 print("Testing", stage)
-                test.session(lex.check, parent=stage, batch=True)
-                test.session(syntax.check, parent=stage, batch=True)
-                test.session(lambda peer: snapshot.check(peer, cases), parent=stage, batch=True)
-                test.session(lambda peer: check(peer, matches), parent=stage, batch=True)
+                # Compile the whole-file checker with this stage. A frozen
+                # program closure can omit diagnostics in unused declarations.
+                checker = frontend.build_driver(stage)
+                if reference is None:
+                    reference = checker.read_bytes()
+                assert checker.read_bytes() == reference, stage
+                test.session(lambda peer: frontend.check(peer, inputs),
+                             parent=checker, batch=True, memory_mib=4096)
+                # Some malformed packs specify only an error code or site.
+                # Compare the complete replies across revisions as well.
+                replies = []
+                for action in (lex.check, syntax.check, lambda p: snapshot.check(p, cases),
+                               lambda p: check(p, matches)):
+                    test.session(action, parent=stage, batch=True, diagnostics=replies)
+                if stage == initial[0]:
+                    assert replies
+                    refusals.extend(replies)
+                else:
+                    assert len(replies) == len(refusals), (stage, len(refusals), len(replies))
+                    for i, (expected, got) in enumerate(zip(refusals, replies)):
+                        assert expected == got, (stage, i, expected, got)
+                print(len(replies), "complete refusal replies")
 
         # Require identical executables and diagnostics across all three
         # compilers, then run each distinct set of executables once.
         entry.main(scanners)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--measure", action="store_true", help="measure ten seed/native pairs per revision and stop after the rebuild")
+    args = parser.parse_args()
+    initial, changed = rebuild(args.measure)
+    if args.measure:
+        return
+    driver(initial[1:])
+    language(initial, changed)
+    rows = corpus.run(set(), initial, changed)
+    for profile in (Path(), Path("web")):
+        differences = 0
+        for name, row in rows.items():
+            if "bytes" not in row:
+                continue
+            path = profile / (name + ".bin")
+            stock = (corpus.DIR / path).read_bytes()
+            edited = (corpus.DIR / "edited" / path).read_bytes()
+            assert narrow(stock, edited), path
+            differences += stock != edited
+        assert differences > 0
+        print(profile, differences, "programs changed MOVZ width")
     print("All six source-built stages passed")
 
 

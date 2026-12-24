@@ -32,16 +32,17 @@ frozen snapshots for all Garden programs. The [source entry
 suite](../tests/compiler/entry.py) builds and runs a subset directly
 from those packs. It compares complete Mac and web images with a
 checked-stream control. The [standalone source compiler](../tests/compiler/selfhost.py)
-can now rebuild its own frozen closure through the test port, including
-an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
+rebuilds its own frozen closure through the test port, including
+an edited backend and rollback. Each of the six stages builds the raw
+frontend and compiles the full executable corpus for both profiles.
+See the [rebuild trace and measurements](measurements/native-rebuild.md).
 The [build suite](../tests/compiler/corpus.py) feeds the same compiler
 stored records for both target profiles, compares complete diagnostics
 for four build refusals and runs both profiles' recorded scenarios on
 the Mac runner. The web runs use the browser test image with web
 companion binaries. Chromium separately builds and runs Hello.
-See the [peak memory measurements](measurements/native-corpus.md). The
-[N8 results](measurements/native-source.md) include the
-rebuild trace, remaining prebuilt objects and diagnostic coverage.
+See the [peak memory measurements](measurements/native-corpus.md) and
+[inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
 The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 184 check reports,
@@ -67,12 +68,15 @@ request and a reply channel. The Linux worker still performs its startup
 handshake. The image omits the LLVM tools. The frozen-source variant
 builds Home and the compiler from stored records. Source still computes
 admission data independently in C and supplies checked runtime input.
-The runner can restore an earlier compiler and reader after a failed
-launch, then reopen the edit and saved state. The test uses the installed
-admission checks with a separate manifest for the test binaries.
+The [installed compiler qualification](measurements/native-installed.md)
+compares both compilers on the same stored graph. The runner can
+restore the installed Source and compiler after a failed trial, rebuild
+an edit and reopen its saved state. A staged parent and child also
+boot from the store with no compiler in the image. The test uses the
+installed admission checks with a separate manifest for the test binaries.
 Production Source continues to send jobs to the existing worker.
-Switching requires the remaining cost checks and separate integration
-review. Physical recovery still depends on the [Bedrock port](bedrock_plan.md#track-c-the-core-in-g)
+Switching requires separate review of the trusted integration and
+the measured costs. Physical recovery still depends on the [Bedrock port](bedrock_plan.md#track-c-the-core-in-g)
 and D6. See the
 [run recipes](running.md#native-g-compiler),
 [runtime measurements](measurements/native-runtime.md) and

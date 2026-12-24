@@ -38,6 +38,9 @@ type ScreenState = enum#u32 NoScreen#0 | ScreenClient#1 | HoldsScreen#2
 -- Its program's share of memory: the cell whose share it is charged to,
 -- its own or its spawner's, what that share holds and its limit, in bytes.
 type Cell = rec
+  key int,
+  pin buffer 64 byte,
+  entry buffer 128 byte,
   id int,
   incarnation u64,
   share int,
@@ -85,32 +88,11 @@ fn cellindex id int -> int = {
 -- A capability of the cell: its handle, its kind and its rights.
 type Capability = rec handle int, kind buffer 64 byte, rights buffer 64 byte
 
-global cellof int = -1
-global caps arr 64 Capability = arr 64 Capability
-global ncaps int = 0
-
 -- What the last Pause, Resume or Terminate of cell noted was refused for,
 -- in a person's words: empty while none.
 global noted int = -1
 
 global cellnote buffer 128 byte = buffer 128 byte
-
--- The page of cell id, asked for: from the gateway its capabilities, at
--- a later description when the queue had no room (capsowed), and the
--- cells again, whose records the list keeps from when a cell last started
--- or ended, so that the memory the page shows is of when it was opened.
-fn wantcell id int = {
-  if cellof != id then {
-    cellof = id
-    ncaps = 0
-    capsowed = live
-    if !live then sample.cellpage id
-    cellsagain ()
-  }
-  if capsowed && real.ask real.AskCaps id "" then capsowed = false
-}
-
-global capsowed bool = false
 
 -- ---- Source ----
 
@@ -840,7 +822,6 @@ fn reload id int, atmain bool = {
     cells[i].follows = buffer 64 byte
     add (ref cells[i].follows) "main"
   }
-  cellof = -1
 }
 
 -- Cell actions remain pending through DONE until the updated cells record
@@ -938,7 +919,6 @@ fn remove id int = {
     }
   }
   ncells = w
-  cellof = -1
 }
 
 -- The card of message m answered: yes acts on its cell, at main; either

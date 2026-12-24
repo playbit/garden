@@ -54,17 +54,17 @@ fn cell id int, label str, parent int, m int, screen data.ScreenState, follows s
 }
 
 -- The page of cell id: the same for every cell, the design's.
-fn cellpage id int = {
-  capability 1 "Clock" "Read"
-  capability 2 "Channel" "Read + Write"
+fn cellpage p ref home.cell.Page = {
+  capability p 1 "Clock" "Read"
+  capability p 2 "Channel" "Read + Write"
 }
 
-fn capability handle int, kind str, rights str = {
-  let i = data.ncaps
-  data.caps[i] = data.Capability { handle = handle }
-  data.add (ref data.caps[i].kind) kind
-  data.add (ref data.caps[i].rights) rights
-  data.ncaps = i + 1
+fn capability p ref home.cell.Page, handle int, kind str, rights str = {
+  let i = p.ncaps
+  p.caps[i] = data.Capability { handle = handle }
+  data.add (ref p.caps[i].kind) kind
+  data.add (ref p.caps[i].rights) rights
+  p.ncaps = i + 1
 }
 
 -- ---- Source ----

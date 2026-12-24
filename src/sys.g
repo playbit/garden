@@ -5,8 +5,14 @@ type BootKind = enum#u32 BootDisplay#1 | BootClient#2 | BootGone#3 | BootInput#4
 
 type InputKind = enum#u32 Move#1 | Button#2 | Wheel#3 | Key#4 | Composition#5
 
+-- Move, Button and Wheel use the logical word for the pointer source.
+const POINTER_TOUCH u32 = 1
+
 -- Three-finger horizontal motion addressed to the desktop.
 const WHEEL_PAN u32 = 2
+
+-- Four-finger vertical motion addressed to the desktop.
+const WHEEL_SKY u32 = 3
 
 -- Wheel phases in InputRecord.gesture. A plain wheel has phase zero.
 const WHEEL_BEGIN u32 = 1

@@ -27,7 +27,7 @@ type Node = rec
 
 global nodes buffer LIMIT Node
 
-fn dynamic id int -> bool = id < -files.BUILTINS
+fn dynamic id int -> bool = id < -files.BUILTINS && id > -files.TOGGLES
 fn index id int -> int = -id - files.BUILTINS - 1
 fn key i int -> int = -files.BUILTINS - 1 - i
 fn node id int -> ref Node = ref nodes[index id]
@@ -490,7 +490,7 @@ fn returnto space int = {
   }
   let id = frame.FILES - slot
   files.windows[slot] = files.Browser { window = id }
-  files.showplace (files.bywindow id) files.Place { root, space }
+  files.showplace (files.bywindow id) { root = root, id = space }
   frame.open id
 }
 

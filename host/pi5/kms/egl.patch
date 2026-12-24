@@ -1,0 +1,11 @@
+--- a/src/dawn/native/opengl/DeviceGL.cpp
++++ b/src/dawn/native/opengl/DeviceGL.cpp
+@@ -426,5 +426,7 @@
+     // TODO(dawn:803): Validate the OpenGL texture format from the EGLImage against the format
+     // in the passed-in TextureDescriptor.
+-    auto result = AcquireRef(new Texture(this, textureDescriptor, tex, OwnsHandle::No));
++    // This GL name was allocated here by GenTextures. The EGL image is
++    // external, but its texture sibling belongs to the importing device.
++    auto result = AcquireRef(new Texture(this, textureDescriptor, tex, OwnsHandle::Yes));
+     result->SetIsSubresourceContentInitialized(descriptor->isInitialized,
+                                                result->GetAllSubresources());

@@ -45,6 +45,7 @@ struct device {
     uint32_t             have;
     int64_t              fd;
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
+    bool                 direct;  /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
@@ -178,10 +179,38 @@ static void say_device(uint32_t i, const char* name, const struct device* d) {
         print_u64(BEDROCK_STDERR, (uint64_t)d->y.minimum);
         print_str(BEDROCK_STDERR, "..");
         print_u64(BEDROCK_STDERR, (uint64_t)d->y.maximum);
+        if (d->contacts.enabled)
+            print_str(BEDROCK_STDERR, ", multitouch");
         print_str(BEDROCK_STDERR, "\n");
     } else {
         print_str(BEDROCK_STDERR, ", a keyboard\n");
     }
+}
+
+/* Linux input/event-codes.rst and input/multi-touch-protocol.rst.
+ * The Goodix name can include the I2C address. Identify a direct
+ * type B screen by its properties and axes, excluding trackpads. */
+static bool multitouch(struct device* d) {
+    int64_t  fd = d->fd;
+    uint32_t props = 0;
+    uint64_t axes = 0;
+    int64_t  rc = linux_ioctl(fd, EVIOCGPROP(sizeof props), &props);
+    if (rc == -LINUX_ENODEV)
+        return false;
+    if (rc < 0)
+        bedrock_die("input: EVIOCGPROP failed");
+    if (!(props & (1u << INPUT_PROP_DIRECT)))
+        return false;
+    d->direct = true;
+    rc = linux_ioctl(fd, EVIOCGBIT(EV_ABS, sizeof axes), &axes);
+    if (rc == -LINUX_ENODEV)
+        return false;
+    if (rc < 0)
+        bedrock_die("input: EVIOCGBIT(EV_ABS) failed");
+    const uint64_t required =
+        (1ull << ABS_MT_SLOT) | (1ull << ABS_MT_TRACKING_ID) | (1ull << ABS_MT_POSITION_X)
+        | (1ull << ABS_MT_POSITION_Y);
+    return (axes & required) == required;
 }
 
 /* Linux input/event-codes.rst, SYN_DROPPED, and linux/input.h,
@@ -196,9 +225,11 @@ static void contacts_restore(struct device* d) {
     int64_t              rc = linux_ioctl(d->fd, EVIOCGABS(ABS_MT_SLOT), &slots);
     if (rc == -LINUX_ENODEV)
         return;
-    if (rc < 0 || slots.minimum != 0 || slots.maximum < 2 || slots.maximum >= CONTACTS
-        || slots.value < 0 || slots.value > slots.maximum)
-        bedrock_die("input: invalid Goodix slots");
+    if (rc < 0 || slots.minimum != 0 || slots.value < 0 || slots.value > slots.maximum)
+        bedrock_die("input: invalid touch slots");
+    /* Keep pointer emulation when the complete set won't fit. */
+    if (slots.maximum < 1 || slots.maximum >= CONTACTS)
+        return;
     rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof x), x);
     if (rc >= 0)
         rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof y), y);
@@ -260,9 +291,7 @@ static void look(uint32_t i) {
     if (linux_ioctl(fd, EVIOCGNAME(sizeof name - 1), name) < 0) {
         bedrock_die("input: EVIOCGNAME failed");
     }
-    if (d->has_abs
-        && !memcmp(name, "Goodix Capacitive TouchScreen", sizeof "Goodix Capacitive TouchScreen"))
-    {
+    if (d->has_abs && multitouch(d)) {
         contacts_restore(d);
     }
     say_device(i, name, d);
@@ -506,6 +535,9 @@ static int32_t scaled(
  * under the same lock as INPUT_WRITE and the script. The caller holds
  * it across every record of a Quartz sample. */
 static void device_record(struct device* d, struct sys_input* r) {
+    if (d->direct
+        && (r->kind == SYS_INPUT_MOVE || r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_WHEEL))
+        r->pointer_source = SYS_POINTER_TOUCH;
     if (d->moved_x)
         pointer_x = scaled(d->x.value, &d->x, width, d->port, &fraction_x);
     if (d->moved_y)
@@ -538,12 +570,21 @@ static void contact_event(
     int32_t                value,
     uint32_t               phase) {
     struct sys_input r = {
-        .time_ns = now, .kind = kind, .code = code, .value = value, .wheel_phase = phase
+        .time_ns = now,
+        .kind = kind,
+        .code = code,
+        .value = value,
+        .wheel_phase = phase,
+        .pointer_source = SYS_POINTER_TOUCH
     };
     /* A KVM or paired input record can have moved the shared pointer. */
     input_pointer_set(t->pointer_x, t->pointer_y);
     input_pointer(&r.x, &r.y);
     input_inject(&r);
+}
+
+static uint32_t wheel_axis(uint32_t count) {
+    return count == 4 ? SYS_WHEEL_SKY : count == 3 ? SYS_WHEEL_PAN : 0;
 }
 
 /* The initial press waits for motion or lift so adding a second finger
@@ -566,11 +607,11 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
                 t,
                 now,
                 SYS_INPUT_WHEEL,
-                old == 3 ? SYS_WHEEL_PAN : 0,
+                wheel_axis(old),
                 0,
                 count ? SYS_WHEEL_CANCEL : SYS_WHEEL_END);
         t->pressed = t->scrolling = false;
-        t->lifted = count && (t->lifted || count < old || count > 3);
+        t->lifted = count && (t->lifted || count < old || count > 4);
         if (!count || t->lifted)
             return;
         t->x = x;
@@ -585,6 +626,8 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
     int32_t dx = x - t->x, dy = y - t->y;
     if (count == 3)
         dy = 0;
+    if (count == 4)
+        dx = 0;
     if (!dx && !dy)
         return;
     if (!t->pressed && !t->scrolling && dx > -5 && dx < 5 && dy > -5 && dy < 5)
@@ -601,7 +644,7 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
     } else {
         uint32_t phase = t->scrolling ? SYS_WHEEL_CHANGE : SYS_WHEEL_BEGIN;
         if (dy)
-            contact_event(t, now, SYS_INPUT_WHEEL, 0, dy, phase);
+            contact_event(t, now, SYS_INPUT_WHEEL, wheel_axis(count), dy, phase);
         if (dx)
             contact_event(
                 t,
@@ -637,8 +680,7 @@ static void contacts_cancel(struct contacts* t, uint64_t now) {
     if (t->pressed)
         contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
     if (t->scrolling)
-        contact_event(
-            t, now, SYS_INPUT_WHEEL, t->count == 3 ? SYS_WHEEL_PAN : 0, 0, SYS_WHEEL_CANCEL);
+        contact_event(t, now, SYS_INPUT_WHEEL, wheel_axis(t->count), 0, SYS_WHEEL_CANCEL);
     memset(t, 0, sizeof *t);
     t->enabled = t->dropped = true;
 }

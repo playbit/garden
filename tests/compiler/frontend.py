@@ -136,8 +136,10 @@ def build_driver(compiler):
     return driver
 
 
-def check(peer, names, trees, project):
-    counts = Counter()
+def fixtures(names, trees, project):
+    # Freeze the input while each temporary source directory still
+    # exists. Diagnostics include its path, so reuse the same bytes.
+    suite.OUT.mkdir(parents=True, exist_ok=True)
     missing = set(names)
     for case in cases(project):
         if trees and case.args[0].is_file():
@@ -145,17 +147,25 @@ def check(peer, names, trees, project):
         if names and case.name not in names:
             continue
         missing.discard(case.name)
-        reply = test.exchange(peer, request(case), 1 << 20)
-        got = reply[0], reply[1:].decode()
         expected = case.code, case.error or case.report
         if case.check_only and not case.report and not case.code:
             expected = 0, subprocess.check_output(["_build/lang", "check", *case.args], text=True)
+        kind = "diagnostic" if case.code else "checked" if case.check_only else "accepted"
+        yield case.name, kind, request(case), expected
+    assert not missing, missing
+
+
+def check(peer, inputs):
+    counts = Counter()
+    for name, kind, data, expected in inputs:
+        reply = test.exchange(peer, data, 1 << 20)
+        got = reply[0], reply[1:].decode()
         if got != expected:
             counts["different"] += 1
-            print(case.name, "got", got, "expected", expected, flush=True)
+            print(name, "got", got, "expected", expected, flush=True)
         else:
-            counts["diagnostic" if case.code else "checked" if case.check_only else "accepted"] += 1
-    assert counts and not missing, missing
+            counts[kind] += 1
+    assert counts
     print(dict(counts))
     assert not counts["different"]
 
@@ -169,8 +179,8 @@ if __name__ == "__main__":
     source.add_argument("--compiler", type=Path, default=Path("_build/tests/compiler/frontend.g.bin"))
     source.add_argument("--selfhost", action="store_true", help="build the driver with stock3")
     args = parser.parse_args()
-    suite.OUT.mkdir(parents=True, exist_ok=True)
+    inputs = list(fixtures(args.cases, args.trees, args.project))
     driver = build_driver(test.BUILD / "selfhost/stock3.bin") if args.selfhost else args.compiler
     # The full tree keeps all declarations and bodies live in one checker.
-    test.session(lambda peer: check(peer, args.cases, args.trees, args.project),
+    test.session(lambda peer: check(peer, inputs),
                  parent=driver, batch=True, memory_mib=4096 if args.project else 2048)

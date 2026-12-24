@@ -1,5 +1,14 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
+One headless VM pair measured 1,020 → 1,015 ns synchronous and
+5 → 5 ns batched.
+
+M5 Max, [Dec 22, native Dawn transport](../pi5-native-dawn.md#host-controls).
+One headless VM pair measured 1,144 → 1,229 ns synchronous and 6 → 7 ns
+batched. The after run overlapped the cross-build. A final control
+after removing the temporary scheduler trial measured 1,097 and 5 ns.
+
 M5 Max, [Dec 22, Pi touch input control](../pi5-rail.md#input-and-hello-control).
 One headless VM pair measured 1,098 → 1,019 ns synchronous and
 5 → 5 ns batched.
@@ -49,3 +58,6 @@ On the M5 Max with live Cell inspection, medians over three pairs were
 M5 Max with other builds active. The baseline measured 5,062 ns
 synchronous and 8 ns batched. Two subsequent smoke boots measured
 2,867 and 1,703 ns synchronous, 14 and 9 ns batched.
+
+M5 Max, [Pi event polling control](../pi5-native-dawn.md#ring-review-control).
+One headless pair measured 1,228 → 1,109 ns synchronous and 6 → 5 ns batched.
