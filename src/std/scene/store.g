@@ -2730,16 +2730,14 @@ type Layer = rec
 global stationary Target
 global retained Target
 global layer Layer
-global margin f32
 
-fn preparelayer g ref wgpu.Gpu, next Layer, pad f32 = {
+fn preparelayer g ref wgpu.Gpu, next Layer = {
   layer = next
   if stationary.w != 0 && (stationary.w != layer.sw || stationary.h != layer.sh) then {
     paint.release g stationary.t
     stationary = Target { }
   }
   if layer.split > 0 && stationary.w == 0 then stationary = Target { paint.target g (u32 layer.sw) (u32 layer.sh), layer.sw, layer.sh }
-  margin = pad
   let cached = layer.end > layer.start
   if cached && paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
   if retained.w != 0 && (!cached || retained.w != layer.w || retained.h != layer.h) then {
@@ -3038,7 +3036,18 @@ fn interior f ref Frame, k paint.Clip, b paint.Box -> paint.Clip = {
 
 fn drawpicture r ref Placed, f ref Frame, picture int, k paint.Clip, scale f32, dim u32 = {
   let group = showngroups[f.id % 2][picture - 1]
-  if group.id != 0 then paint.image k (snapbox r.tree.node r.x r.y f.scale scale) paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h } group (dim | paint.FLAG_PREMULTIPLIED)
+  if group.id == 0 then return
+  let b = snapbox r.tree.node r.x r.y f.scale scale
+  let src = paint.Source { 0, 0, f32 showing[picture - 1].w, f32 showing[picture - 1].h }
+  if paint.renderer.canvaspixel.id != 0 && f.scale == 1 && scale == 1 && dim == 0 && b.w == src.w && b.h == src.h && paint.room 5 then {
+    let p = interior f k b
+    if p.x0 < p.x1 && p.y0 < p.y1 && (p.x1 - p.x0) * (p.y1 - p.y0) > 16384 then {
+      if paint.quad p b { kind = u32 paint.ImageQuad } group then paint.batch.pipes[paint.batch.count - 1] = paint.renderer.canvaspixel
+      for side in 0..4 { paint.image (paint.strip k p side) b src group paint.FLAG_PREMULTIPLIED }
+      return
+    }
+  }
+  paint.image k b src group (dim | paint.FLAG_PREMULTIPLIED)
 }
 
 fn boxparts n ref scene.Node, pass int, i int, coverrow int -> int = if pass < 0 && i < coverrow && n.kind == Box && (n.paint == ColorPaint || n.paint == ImagePaint) then 4 else 1
@@ -3115,7 +3124,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var i = 0
     var end = f.drawn
     var screen = s
-    var px = -int margin
+    var px = 0
     var py = 0
     var outer = 0
     var pictured = false
@@ -3273,12 +3282,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if picture != 0 then {
         drawpicture r f picture k screen.scale dim
       } else if n.kind == Box then {
-        var b = snapbox n worldx worldy f.scale screen.scale
-        if margin > 0 && pass < 0 && k.x0 == 0 && k.x1 == s.w - 2 * margin then {
-          if b.w == k.x1 then b = paint.Box { x = -margin, w = s.w, h = s.h }
-          k.x0 = -margin
-          k.x1 = s.w - margin
-        }
+        let b = snapbox n worldx worldy f.scale screen.scale
         if pass < 0 && glass && listed < 0 && reads r f then unserved 32 "a backdrop's picture"
         drawbox r f n k b dim parts hidden
       } else if n.kind == Outline then {

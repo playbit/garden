@@ -73,7 +73,9 @@ slot. The active window has close and fullscreen controls above it.
 Click its caption for commands, including browser navigation, or **+**
 to open a window, switch windows or sign in. An empty rail still has **+**.
 
-**Option-Space** opens Skyview, a live map of the spaces. Drag the
+**Option-Space** opens Skyview, a live map of the spaces. On the Pi,
+swipe up with four fingers to open it, even from fullscreen. Swipe
+down with four fingers to return to the active window. Drag the
 number or names on the left to move a whole rail or fullscreen space.
 Click **+** or drop a window on it to start a rail. Drag a window
 within a rail or onto another rail. Drop between spaces for fullscreen.

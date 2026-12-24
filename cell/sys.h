@@ -1496,10 +1496,12 @@
 #define SYS_INPUT_WRITE_MAX  64    /* records one INPUT_WRITE may carry (docs/m6.md 4) */
 #define SYS_INPUT_SCRIPT_MAX 65536 /* bytes of input=<file> */
 
-#define SYS_INPUT_MOVE   1  /* x, y: the pointer */
-#define SYS_INPUT_BUTTON 2  /* code: SYS_BUTTON_*; value: 1 down, 0 up */
-#define SYS_INPUT_WHEEL  3  /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
-#define SYS_WHEEL_PAN    2u /* three-finger horizontal wheel, addressed to the desktop */
+#define SYS_INPUT_MOVE    1  /* x, y: the pointer */
+#define SYS_INPUT_BUTTON  2  /* code: SYS_BUTTON_*; value: 1 down, 0 up */
+#define SYS_INPUT_WHEEL   3  /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
+#define SYS_POINTER_TOUCH 1u /* move, button or wheel from a direct touchscreen */
+#define SYS_WHEEL_PAN     2u /* three-finger horizontal wheel, addressed to the desktop */
+#define SYS_WHEEL_SKY     3u /* four-finger vertical wheel, addressed to the desktop */
 /* Wheel phase is zero for unphased devices. Begin, end and cancel can
  * carry zero pixels. Momentum follows lift and belongs to the same scroll. */
 #define SYS_WHEEL_BEGIN    1u
@@ -2016,6 +2018,7 @@ struct sys_input {                     /* 240 bytes */
     union {
         uint32_t logical; /* layout character, or SYS_KEY_NAMED + code; 0 asks for the system map */
         uint32_t before;  /* composition: whole graphemes before the caret */
+        uint32_t pointer_source; /* move, button, wheel: zero for mouse or SYS_POINTER_TOUCH */
     };
     uint32_t text_size; /* counted UTF-8 for a key down, repeat or composition */
     union {

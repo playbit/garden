@@ -1839,8 +1839,8 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
                 }
                 break;
             case SYS_INPUT_WHEEL:
-                if (r->code > SYS_WHEEL_PAN || r->wheel_phase > SYS_WHEEL_MOMENTUM
-                    || (r->code == SYS_WHEEL_PAN
+                if (r->code > SYS_WHEEL_SKY || r->wheel_phase > SYS_WHEEL_MOMENTUM
+                    || (r->code >= SYS_WHEEL_PAN
                         && (!r->wheel_phase || r->wheel_phase == SYS_WHEEL_MOMENTUM))
                     || (r->value == 0 && r->wheel_phase != SYS_WHEEL_BEGIN
                         && r->wheel_phase != SYS_WHEEL_END && r->wheel_phase != SYS_WHEEL_CANCEL))

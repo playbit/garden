@@ -77,10 +77,10 @@ def u32(b, i=0):
     return struct.unpack_from("<I", b, i)[0]
 
 
-def event(kind, code, value, x, y):
+def event(kind, code, value, x, y, *, touch=False):
     if not (0 <= x < 1280 and 0 <= y < 720 and 0 <= code <= 767):
         raise ValueError("input out of range")
-    return struct.pack("<IIiii220x", kind, code, value, x, y)
+    return struct.pack("<IIiii12xI204x", kind, code, value, x, y, touch)
 
 
 def shot(path):
@@ -147,17 +147,18 @@ def main(cmd, *args):
                 label = b[240+n-count:240+n].decode(errors="replace") if 0 < count <= n <= 256 else ""
                 nodes.append(dict(cell=u32(b), id=u32(b, 48), parent=u32(b, 52), kind=u32(b, 56),
                                   rect=struct.unpack_from("<4f", b, 16), label=label))
-        return dict(frame=str(struct.unpack_from("<Q", h)[0]), pointer=struct.unpack_from("<ff", h, 32), nodes=nodes)
+        return dict(frame=str(struct.unpack_from("<Q", h)[0]), pointer=struct.unpack_from("<ff", h, 32),
+                    cursor=bool(u32(h, 40)), nodes=nodes)
     if cmd == "key":
         return request(INPUT, event(4, int(args[0]), 1, 0, 0) + event(4, int(args[0]), 0, 0, 0))
     if cmd in ("move", "tap", "drag"):
         x, y, *end = map(int, args)
-        move = event(1, 0, 0, x, y)
+        move = event(1, 0, 0, x, y, touch=cmd == "tap")
         if cmd == "move":
             return request(INPUT, move)
-        down = event(2, 1, 1, x, y)
+        down = event(2, 1, 1, x, y, touch=cmd == "tap")
         if cmd == "tap":
-            return request(INPUT, move + down + event(2, 1, 0, x, y))
+            return request(INPUT, move + down + event(2, 1, 0, x, y, touch=True))
         a, b = end
         event(1, 0, 0, a, b)
         u, v = x, y

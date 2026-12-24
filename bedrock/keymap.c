@@ -97,6 +97,8 @@ int input_key_valid(const struct sys_input* r) {
     uint32_t key = r->logical;
     if (r->start != 0 || r->end != 0)
         return 0;
+    if (r->kind == SYS_INPUT_MOVE || r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_WHEEL)
+        return size == 0 && (r->pointer_source == 0 || r->pointer_source == SYS_POINTER_TOUCH);
     if (r->kind != SYS_INPUT_KEY)
         return size == 0 && key == 0;
     if (size > SYS_KEY_TEXT_MAX || (size != 0 && (r->value == 0 || key == 0))

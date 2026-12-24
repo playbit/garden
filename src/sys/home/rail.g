@@ -45,10 +45,11 @@ global after int = frame.NONE
 global reveal int = frame.NONE
 global moving int = frame.NONE
 
--- The moving shell and its clipped body in this UI description.
-global shellindex int
+-- Remember the raised tile at rest too, so the first motion can
+-- reuse the picture that is already on screen.
+global shellindex int = -1
 
-global bodyindex int
+global bodyindex int = -1
 global heldx f32
 global slide int = frame.NONE
 global resizing bool
@@ -608,12 +609,13 @@ fn options id int, add bool, clicked bool = {
 
 -- The inset above each sheet carries the title. Only the active sheet
 -- owns close and expand hit targets. Tap its title for its commands.
+-- Fading the other titles would invalidate the stationary picture
+-- on every frame at the start and end of a drag.
 fn caption i int, name str = {
   use std.ui
   let id = frame.stack[i].id
   let selected = active == id
-  let hide = moving != frame.NONE && moving != id || transition
-  ui.box { w = ui.FILL, h = GAP, row = true, across = ui.Center, fade = (if hide then 1 else 0), curve = std.scene.EaseOut, duration = 100 } {
+  ui.box { w = ui.FILL, h = GAP, row = true, across = ui.Center, fade = (if transition then 1 else 0), curve = std.scene.EaseOut, duration = 100 } {
     if selected then {
       let close = ui.press 1 { w = BUTTON, h = GAP, along = ui.Center, across = ui.Center, pressed = look.PRESS } {
         ui.box { fade = 0.08 } { ui.sizedicon ui.icons.Cross false 14 }
@@ -667,12 +669,13 @@ fn tile i int, x int, amount f32 = {
   let animate = id != moving && id != carried && !resizing && !transition && !flying () && amount == 0
   let lift = phase * phase * (3 - 2 * phase)
   let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
+  let raised = (if moving != frame.NONE then moving else active) == id && amount == 0 && !overview ()
   origin = id
   ui.box { row = true, h = ui.winh } {
     if ui.sunk == 0 then ui.els[ui.current].key = ui.mix (u64 (3000 + id)) frame.stack[i].inc
     ui.rect { w = x }
-    ui.box { row = true, w = w + GAP, h = ui.winh, keepgroup = moving == id, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
-      if moving == id then shellindex = ui.current
+    ui.box { row = true, w = w + GAP, h = ui.winh, keepgroup = raised, offsetx = dx, offsety = f32 (inset - GAP) + dy, curve = (if animate then std.scene.EaseOut else std.scene.NoCurve), duration = SLIDE } {
+      if raised then shellindex = ui.current
       ui.box { w = w, h = full + GAP } {
         if amount == 1 || overview () then ui.rect { h = GAP } else if id <= frame.SHEET then caption i (files.sheetname (frame.SHEET - id)) else caption i (frame.label id)
         let first = ui.count
@@ -688,7 +691,7 @@ fn tile i int, x int, amount f32 = {
             ui.rect { w = w, h = h, radius = 4, spread = 0.5, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.15 << 48 }
           }
           ui.press 4 { w = w, h = h, clip = true, radius = radius, color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
-            if moving == id then bodyindex = ui.current
+            if raised then bodyindex = ui.current
             frame.contents id w h
           }
         }
@@ -731,6 +734,8 @@ fn tile i int, x int, amount f32 = {
 -- saved map position. An explicit scroll offset would mask ui.reveal.
 fn desktop = {
   use std.ui
+  shellindex = -1
+  bodyindex = -1
   navigation ()
   zoom = 1
   if overview () then return atlas ()
