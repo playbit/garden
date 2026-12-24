@@ -602,16 +602,24 @@ fn pixels = {
   frame.stack[1] = frame.Window { id = frame.HOME, width = 470 }
   rail.active = frame.HOME
   rail.rails[0].last = rail.active
+  rail.scroll = Some 120
   for step in 0..2 {
     ui.enqueue { kind = ui.PressInput, owner = 1, clicks = 2 } 2
     ui.describe { rail.drag 1 true }
     assert !rail.fullscreen && rail.nspaces == 0 && rail.width 0 == 650
+    assert rail.fitting && rail.width 1 == (if step == 0 then 470 else 1216)
+    let start = rail.fit.start
+    rail.advancefit (start + rail.SLIDE / 2 * 1ms)
+    assert rail.width 1 == 843 && rail.viewport () == (if step == 0 then 401 else 485)
+    rail.advancefit (start + rail.SLIDE * 1ms)
     if step == 0 then {
       assert rail.width 1 == 1216 && rail.viewport () == 682
       ui.winw = 1024
       assert rail.width 1 == 960
       ui.winw = 1280
-    } else assert rail.width 1 == 470
+    } else assert rail.width 1 == 470 && rail.viewport () == 288
+    rail.advancefit (start + rail.SLIDE * 1ms)
+    assert !rail.fitting
     ui.enqueue { kind = ui.ReleaseInput, owner = 1 } 1
     ui.describe { rail.drag 1 true }
   }

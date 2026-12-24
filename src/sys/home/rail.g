@@ -53,6 +53,8 @@ global bodyindex int = -1
 global heldx f32
 global slide int = frame.NONE
 global resizing bool
+global fitting bool
+global fit Fit
 global dropping bool
 global revealing bool
 global transition bool
@@ -137,6 +139,7 @@ fn settle velocity f32 = {
 -- Exchange the roles of two visible pages without moving either.
 fn visit id int, r int = {
   if active == id && desk == r then return
+  fitting = false
   let old = spaceof active
   let next = if id == frame.NONE then railindex r else spaceof id
   if old != next && !transition && !dialog () then {
@@ -353,7 +356,9 @@ fn edge = {
 
 fn width i int -> int = {
   let room = std.ui.max 1 (std.ui.winw - 2 * GAP)
-  if frame.stack[i].zoomed then room else std.ui.min room frame.stack[i].width
+  let target = if frame.stack[i].zoomed then room else std.ui.min room frame.stack[i].width
+  if !fitting || frame.stack[i].id != active then return target
+  int (f32 fit.width + f32 (target - fit.width) * fit.amount + 0.5)
 }
 
 -- The caption strip, gutters and the empty end of the rail all pan
@@ -404,6 +409,36 @@ const ZOOM Duration = 260ms
 const SLIDE int = 180
 const SWITCH Duration = 320ms
 
+-- The grip, neighboring tiles and scroll position share one curve.
+-- Measure the final scroll limit at the target width, especially when
+-- restoring the last tile. A reversal starts at the displayed size.
+type Fit = rec
+  start MonoTime,
+  width int,
+  initial f32,
+  target f32,
+  amount f32
+
+fn fitwindow i int = {
+  let w = width i
+  let off = viewport ()
+  fitting = false
+  frame.stack[i].zoomed = !frame.stack[i].zoomed
+  fit = Fit { start = monotime (), width = w, initial = off, target = std.ui.clampf (f32 (left i)) 0 (limit desk) }
+  fitting = true
+  std.ui.again ()
+}
+
+fn advancefit now MonoTime = {
+  if fit.amount == 1 then {
+    fitting = false
+    return
+  }
+  let t = std.ui.clampf (f32 (now - fit.start) / f32 (SLIDE * 1ms)) 0 1
+  fit.amount = t * t * (3 - 2 * t)
+  scroll = Some (fit.initial + (fit.target - fit.initial) * fit.amount)
+}
+
 fn advance = {
   use std.ui
   if !overview () && !fullscreen && !transition then {
@@ -414,6 +449,7 @@ fn advance = {
   panning = false
   scroll = None
   let now = monotime ()
+  if fitting then advancefit now
   if flying () then {
     let step = f32 (now - sampled) / f32 SWITCH
     altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
@@ -470,6 +506,7 @@ fn restore id int = {
 fn toggle = {
   if fullscreen then return leave ()
   if active == frame.NONE then return
+  fitting = false
   stopslide ()
   moving = frame.NONE
   slide = frame.NONE
@@ -550,9 +587,7 @@ fn drag i int, resize bool = {
     frame.focus id
     if resize && ui.pressin.clicks == 2 then {
       resizing = false
-      tile.zoomed = !tile.zoomed
-      scroll = Some (f32 (left i))
-      ui.again ()
+      fitwindow i
     }
   }
   if ui.dragin.owner != key || resize && !resizing then return
@@ -564,6 +599,7 @@ fn drag i int, resize bool = {
     let w = width i
     let next = int (ui.clampf (f32 w + dx + 0.5) 240 (f32 room))
     if next == w then return
+    fitting = false
     tile.zoomed = false
     tile.width = next
   } else {
@@ -680,7 +716,7 @@ fn tile i int, x int, amount f32 = {
   let panel = if amount == 0 && id <= frame.SHEET then trial.panel (frame.SHEET - id) w full else 0
   let h = full - panel
   let dx = if moving == id then heldx - f32 x else if amount == 1 && !transition then -f32 GAP else if amount > 0 then (viewport () - f32 (x + GAP)) * amount else 0
-  let animate = id != moving && id != carried && !resizing && !transition && !flying () && amount == 0
+  let animate = id != moving && id != carried && !resizing && !fitting && !transition && !flying () && amount == 0
   let lift = phase * phase * (3 - 2 * phase)
   let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
   let raised = (if moving != frame.NONE then moving else active) == id && amount == 0 && !overview ()
@@ -871,6 +907,7 @@ fn flying -> bool = if mapping then altitude < 1 else altitude > 0
 
 fn climb = {
   if dialog () || moving != frame.NONE || resizing || transition then return
+  fitting = false
   for i in 0..rails.len { rails[i].choice = rails[i].last }
   stopslide ()
   seek = true
