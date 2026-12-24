@@ -320,15 +320,17 @@ shutdown messages. Use paired Ethernet for control and reboot.
 Use a direct Ethernet cable. On the Mac, find the adapter's link-local
 IPv4 address with `ifconfig` and choose a different unused address in
 169.254/16 for the Pi. With the KMS prerequisites installed, run from
-the repository root, substituting your two addresses in Pi, Mac order.
+the repository root, substituting the Pi's address.
 Use Python 3.13 or later with `ssl.HAS_PSK` on the Mac. Install
 libssl-dev, zlib1g-dev, libzstd-dev and libbrotli-dev in the arm64
 sysroot for the paired build. Only this build links the TLS bridge.
-Existing pairing files work unchanged.
+The client binds to the Mac's current link-local address on each
+request. With several such adapters, select the cable by setting
+`PI5_INTERFACE=en7` (use the interface from `ifconfig`).
 
 ```sh
 mkdir -p _build/kms
-python3 host/pi5/debug.py pair 169.254.199.55 169.254.134.177
+python3 host/pi5/debug.py pair 169.254.199.55
 gmake pi5-kms PI5_DEBUG=1
 ```
 
@@ -338,7 +340,8 @@ initramfs contains the same key in plaintext, including its copy on
 the Pi's FAT boot partition. Anyone who can read it can impersonate
 either end. Use a trusted Pi and cable. To retire a pairing, replace
 the trial on the card with an ordinary build and discard the private
-build and key. Pair again if the adapter address changes.
+build and key. A change of Mac address needs no rebuild. Wait for
+the adapter to regain a link-local address after reboot.
 
 Follow the one-shot installation below with `_build/linux-pi5/debug/boot`
 as the source directory. Run the ping within three minutes of bridge

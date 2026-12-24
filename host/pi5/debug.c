@@ -244,14 +244,13 @@ int main(void) {
         fail("debug: watchdog timeout");
     if (setgroups(0, NULL) || setgid(65533) || setuid(65533))
         fail("debug: drop privilege");
-    char               pi[16], mac[16], hex[65];
+    char               pi[16], hex[65];
     struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(47155) };
-    struct in_addr     peer;
     FILE*              config = fopen("/debug.key", "r");
-    if (!config || fscanf(config, "%15s %15s %64[0-9a-f]", pi, mac, hex) != 3 || fclose(config)
+    char               extra;
+    if (!config || fscanf(config, "%15s %64[0-9a-f] %c", pi, hex, &extra) != 2 || fclose(config)
         || strlen(hex) != 64 || inet_pton(AF_INET, pi, &local.sin_addr) != 1
-        || inet_pton(AF_INET, mac, &peer) != 1 || (ntohl(peer.s_addr) >> 16) != 0xa9fe
-        || (ntohl(local.sin_addr.s_addr) >> 16) != 0xa9fe || peer.s_addr == local.sin_addr.s_addr)
+        || (ntohl(local.sin_addr.s_addr) >> 16) != 0xa9fe)
         fail("debug: pairing");
     for (size_t i = 0; i < sizeof secret; i++)
         if (sscanf(hex + 2 * i, "%2hhx", &secret[i]) != 1)
@@ -266,7 +265,8 @@ int main(void) {
     SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
     int       fd = socket(AF_INET, SOCK_STREAM, 0);
     pthread_t worker;
-    if (fd < 0 || bind(fd, (struct sockaddr*)&local, sizeof local) || listen(fd, 4)
+    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, "eth0", sizeof "eth0")
+        || bind(fd, (struct sockaddr*)&local, sizeof local) || listen(fd, 4)
         || signal(SIGPIPE, SIG_IGN) == SIG_ERR || pthread_create(&worker, NULL, keep_alive, NULL))
         fail("debug: start");
     fprintf(stderr, "debug: paired link ready\n");
@@ -280,7 +280,10 @@ int main(void) {
             fail("debug: accept");
         }
         struct timeval timeout = { 4, 0 };
-        if (remote.sin_addr.s_addr == peer.s_addr
+        /* The direct cable can come back with a different host address.
+         * Only the paired TLS client can send a gateway request. */
+        if ((ntohl(remote.sin_addr.s_addr) >> 16) == 0xa9fe
+            && remote.sin_addr.s_addr != local.sin_addr.s_addr
             && !setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)
             && !setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout))
         {
