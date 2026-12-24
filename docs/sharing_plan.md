@@ -71,6 +71,34 @@ The AP relays source from an online publisher. A first fetch needs an
 available peer. An installed pin can be used after every publisher
 disconnects. [Source availability](sharing.md#follow-one-hash)
 
+## Share a function or namespace
+
+**M13 target.** I send my friend a hash. It identifies public immutable
+source everywhere, even in a Garden where the same symbolic name means
+something else. No global index lists the objects. Project and branch
+names stay local to their collection.
+Publishing a function exposes its exact reachable definitions and assets.
+Publishing a namespace also exposes its members and their dependencies.
+Show the extent before publication. Exclude unrelated files, history,
+drafts and grants. Refuse an unavailable or private dependency until its
+owner explicitly makes a shareable version available.
+
+Use the [verified transfer](source-pack.md) as the function control.
+Test namespace roots separately. The recipient can inspect a read-only
+snapshot without merging it into their own project. Editing starts a
+copy-on-write branch in their project. Only changed definitions and
+their dependents need new source identities. The branch name is local.
+Anyone with a public node's hash can read it. Both parties can keep the
+original by hash. Initial retrieval still needs a provider
+and offline use needs retained objects and assets. Sharing an editable
+[project](source_plan.md#versioned-project-directories) instead uses
+filesystem membership for ongoing collaboration.
+
+Test a recipient with a conflicting local name. Retain the selection,
+disconnect the author, reboot, edit one definition and verify that the
+original still opens and the recipient's existing binding never moved.
+Check exactly which objects crossed the link.
+
 ## After paste works
 
 Deliver `https://garden.playbit.app/s#HASH` as a macOS universal link. Configure

@@ -15,6 +15,9 @@ desktop I have customized.
 ## Scope
 
 This describes one instance's part of the [global graph](project.md#the-vision).
+Immutable source hashes have global meaning. The proposed
+[project directories](source_plan.md#versioned-project-directories)
+give editable names a local scope and keep those hashes shareable.
 For text and history see [names](#2-the-language-namespaces-and-files),
 [identity](#3-identity-text-code-and-source-hashes), [storage](#4-the-graph),
 [merge](#5-history-sync-and-merge), [operations](#6-the-operations) and the
@@ -376,10 +379,11 @@ store from boot to boot and the same tree in every Garden.
   A session costs the objects it writes and nothing else. It has a
   name its opener gives it, an agent's or a task's, and lasts until it
   is aborted: a commit leaves it open on the new commit, and nothing
-  expires it. A session that is never committed is a root beside the
-  ref's, which is where private art, a person's settings and an
-  experiment live: an export takes a session as it takes a commit
-  (section 7), so a build can be made from one.
+  expires it. A session can hold an experiment indefinitely. Export
+  accepts a session as well as a commit (section 7), so a build can
+  be made from either. A local session name alone gives no privacy
+  guarantee for root 0 objects. Keep [personal preferences](spaces.md#settings-as-documents)
+  with their owner.
 - **Nothing is reclaimed.** A deletion in a tree is a tombstone that
   wins over the other Garden's copy, so sweeping an object here could
   take it from a Garden that still names it. The objects of abandoned

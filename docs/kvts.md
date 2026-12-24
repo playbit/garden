@@ -342,6 +342,16 @@ The peer engine synchronizes tree roots. Pushed transaction deltas,
 journaled pulls across disconnect and leases for raw spaces remain open.
 [Replicator scope](kvr.md#9-replication-limits)
 
+For [versioned directories](file_system_plan.md#versioned-directories),
+measure the existing paired inventory pull first. Compare sending just
+the complete committed edit group over an already open link, using the
+same owner validation, causal dependencies and merge on both paths.
+Keep pull for initial sync, missing groups, overflow and reconnect.
+Bound queued work and let a slow peer catch up by pull. Avoid a second
+durable journal or a new wire operation unless measurements justify it.
+An absent entry in a delta says nothing about deletion. Never coalesce
+away a concurrent head or part of a group.
+
 ## 9) Decisions
 
 What else was considered is in parentheses.
