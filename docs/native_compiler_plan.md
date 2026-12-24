@@ -76,8 +76,15 @@ boot from the store with no compiler in the image. The test uses the
 installed admission checks with a separate manifest for the test binaries.
 Production Source continues to send jobs to the existing worker.
 Switching requires separate review of the trusted integration and
-the measured costs. Physical recovery still depends on the [Bedrock port](bedrock_plan.md#track-c-the-core-in-g)
-and D6. See the
+the measured costs.
+
+The [offline recovery test](running.md#offline-compiler-recovery) rebuilds
+the G compiler, runtime code, bootstrap and an edited program from stored
+inputs. It exercises both a Bedrock failure before the first cell and a
+compiler failure. The Mac boots separate kernels. The Pi 5 restarts
+Bedrock under one kernel with a RAM store. N8.8 still needs the
+[Bedrock port](bedrock_plan.md#track-c-the-core-in-g), the installed
+system and independent recovery across a device reset under D6. See the
 [run recipes](running.md#native-g-compiler),
 [runtime measurements](measurements/native-runtime.md) and
 [N6 and N7 results](measurements/native-qualification.md) for coverage,

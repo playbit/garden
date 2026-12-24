@@ -3431,6 +3431,7 @@ fn read_sequence f ref Func, s ref Builder, tree ref types.Source, t ref types.T
 -- before the outgoing scope releases its other locals.
 -- A local whose address was borrowed keeps a pointer to its
 -- owner slot. Transfer the handle, never the slot, into Some.
+-- Standalone runtime bodies have no ownership or placement tables.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -3465,7 +3466,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       }
       return ""
     }
-    if stack.len > 0 && writes[int id] != BORROW_HANDLE && (handle_role item != 0 || owns_fields t item) && targets[int id] != instance.NARROWED then {
+    if writes.len != 0 && stack.len > 0 && writes[int id] != BORROW_HANDLE && (handle_role item != 0 || owns_fields t item) && targets[int id] != instance.NARROWED then {
       let finish = stack[stack.len - 1]
       let next = -3 - finish.phase
       if finish.node == 0 && next > 0 && next < t.items.len && (optional_handle t (instance.outer t (u32 next)) || optional_record t (instance.outer t (u32 next))) then {
