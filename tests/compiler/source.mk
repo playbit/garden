@@ -47,6 +47,17 @@ ifneq ($(TARGET),web)
 # stream where the new reader supplies a frozen source closure.
 	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,guest.o export.o late.o reader.o sdk.o) -o $(GUEST)/incompatible.elf
 	@$(OBJCOPY) -O binary $(GUEST)/incompatible.elf $(GUEST)/incompatible.bin
+
+# Keep the compiler and reader objects fixed. Vary only the link order
+# of the support objects handed to the compiler.
+REORDERED := $(B)/native/reordered
+.PHONY: guest-reordered
+guest-reordered: guest-frozen
+	@mkdir -p $(REORDERED)
+	@python3 tests/compiler/source.py reorder $(REORDERED)
+	@$(APP_CC) -c $(REORDERED)/sdk.S -o $(REORDERED)/sdk.o
+	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,frozen.o export.o late.o reader.o) $(REORDERED)/sdk.o -o $(REORDERED)/frozen.elf
+	@$(OBJCOPY) -O binary $(REORDERED)/frozen.elf $(REORDERED)/frozen.bin
 endif
 
 # Build the same grant service as the web image with its existing musl

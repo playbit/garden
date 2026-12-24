@@ -8,8 +8,10 @@ import time
 
 import source
 
+OUT = source.BUILD / "native/qualification"
 
-def compare(profile, build, runtime):
+
+def compare(profile, build, runtime, tool):
     tree = profile / "src"
     shutil.copytree(source.ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     disk = profile / "disk.img"
@@ -41,6 +43,8 @@ def compare(profile, build, runtime):
             # The instance helper creates a new disk exclusively. Keep the
             # private profile and its key across both authenticated boots.
             disk.unlink(missing_ok=True)
+            directory = OUT / version
+            directory.mkdir(parents=True, exist_ok=True)
             with runtime["instance"](profile, build if native else source.BUILD) as (_, console, garden):
                 def run(case, mode):
                     start = console.stat().st_size
@@ -53,8 +57,13 @@ def compare(profile, build, runtime):
                     assert outputs.setdefault((case, version), digest) == digest
                     ns = time.perf_counter_ns() - then
                     log = console.read_bytes()[start:]
-                    assert log.count(b"native: build ") == int(mode == "build" and native), log[-1000:]
+                    jobs = re.findall(rb"native: build (\w+) (\w+)", log)
+                    expected = [(keys[case].encode(), tool.hex().encode())]
+                    assert jobs == (expected if mode == "build" and native else []), log[-1000:]
                     assert log.count(b"cc-service: build ") == int(mode == "build" and not native), log[-1000:]
+                    assert b"native: runtime" not in log
+                    if not sample and mode == "build":
+                        (directory / (case + ".bin")).write_bytes(data)
                     rss = re.findall(rb"reaped KiB (\d+)", log)
                     assert len(rss) == int(native and mode == "build")
                     row = dict(case=case, version=version, sample=sample, mode=mode,
@@ -70,17 +79,36 @@ def compare(profile, build, runtime):
                         run(case, mode)
                         if mode == "hit":
                             run(case, "warm")
+                    if mode == "build":
+                        # Runtime requests always compile. Init returns the
+                        # content hash after verifying and saving the page.
+                        start = console.stat().st_size
+                        then = time.perf_counter_ns()
+                        digest = garden("src", "runtime")
+                        ns = time.perf_counter_ns() - then
+                        assert re.fullmatch(runtime["HASH"], digest)
+                        assert outputs.setdefault(("runtime", version), digest) == digest
+                        log = console.read_bytes()[start:]
+                        assert log.count(b"native: runtime") == int(native)
+                        assert log.count(b"cc-service: build ") == int(not native)
+                        assert b"native: build " not in log
+                        print(json.dumps(dict(case="runtime", version=version, sample=sample,
+                                              mode=mode, ns=ns, digest=digest)), flush=True)
                     garden("halt")
                     if mode == "build" and not sample:
                         shutil.copyfile(disk, cached)
 
 
 if __name__ == "__main__":
-    with source.fixture(measured=True, frozen=True) as (runtime, build):
+    with source.fixture(measured=True, target="guest-frozen") as (runtime, build):
         tool = source.image(build, source.MAC, "frozen", measured=True)
-        print("toolchain", tool.hex(), "image", (build / "initramfs.cpio").stat().st_size,
-              "compiler", (source.MAC / "frozen.bin").stat().st_size)
+        for path, sdk in ((source.BUILD, "cc-files.digest"), (build, "identity")):
+            reader = (path / "apps/source.bin").read_bytes()
+            identity = source.toolchain(reader, (path / sdk).read_bytes())
+            assert (identity == tool) == (path == build)
+            print("toolchain", identity.hex(), "image", (path / "initramfs.cpio").stat().st_size,
+                  "Source", len(reader))
         # The installed runner cannot authenticate a profile inside
         # the checkout it shares with the guest.
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-            compare(Path(tmp).resolve(), build, runtime)
+            compare(Path(tmp).resolve(), build, runtime, tool)
