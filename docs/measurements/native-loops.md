@@ -6,11 +6,14 @@ on this machine. Before this change, comparison and fill exceeded the
 
 ## Method
 
-Apple M5 Max, Darwin 27.2.0, macOS 27.2 (26B123), 16 KiB pages,
-no nesting. Homebrew Clang 23.1.5 built the C control for the Mac cell.
+Apple M5 Max, 18 logical CPUs, 128 GiB RAM, Darwin 27.2.0,
+macOS 27.2 (26B123), 16 KiB pages, no nesting. The three
+[stock code graph hashes](native-runtime.md) and Mac cell ISA
+`0x001097fb` match N0. Homebrew Clang 23.1.5 built the C control.
 Apple Clang 21.0.0 built the [Darwin harness](../../tests/compiler/cycles.c).
-Only the leaf code runs in the timing loop. The compiler, guest kernel
-and store are outside the measurement.
+Darwin `/usr/bin/time -l` counts cycles for the entire process, including
+startup, the calling loop and return checks. The VM, compiler and store
+are outside the measurement.
 
 After `gmake`, run `python3 -Bu tests/compiler/test.py` and
 `python3 -Bu tests/compiler/cycles.py` on Apple silicon. The harness
@@ -23,9 +26,9 @@ The last column uses unrounded medians.
 
 ## Results
 
-The first pair of columns uses `91505bca5`. The second pair uses the
-updated compiler on the same source. Run-to-run variation affects the
-control too.
+The first pair of columns uses `91505bca5`. The second pair uses
+`03f1d0f1b` on the same runtime source. Run-to-run variation affects
+the control too.
 
 | Operation and bytes | C before | G before | C after | G after | G vs C after |
 |---|---:|---:|---:|---:|---:|
