@@ -496,9 +496,9 @@ restart recovers A with the latest data. With erased variables, EDK II
 finds A if only A has the fallback name. With that name on both volumes,
 it can run B without a trial. Keep unattended updates deferred until
 local approval of the exact pair, independent reset on the target and
-durable writes are demonstrated. Keep direct Mac loading and test the Pi's
-[tryboot](https://www.raspberrypi.com/documentation/computers/config_txt.html#tryboot_a_b)
-before adding a loader. Keep the [toolkit](lang_plan.md#where-to-compile)
+durable writes are demonstrated. Keep direct Mac loading. On Pi 5,
+[tryboot tests both Garden and Pi OS recovery](running.md#standalone-pi-5-and-recovery)
+before changing the default. Keep the [toolkit](lang_plan.md#where-to-compile)
 optional, with no compiler partition.
 
 ### Upgrading a foundation
