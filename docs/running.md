@@ -820,8 +820,10 @@ moving it keeps that axis through momentum, even over a scrolling view.
 Drag a caption to reorder. Hold the pointer near either edge to scroll
 the rail, faster as you get closer. Release to settle the tile into place.
 The rail has a quarter screen of extra room after the last tile. Drag the
-grip to resize or tap the caption for commands. Use **+** to insert a
-browser or show an existing window, even when the rail is empty.
+grip to resize or double-click it to zoom the window on its left within
+the rail. Double-click again to restore its width. Tap the caption for
+commands. Use **+** to insert a browser or show an existing window,
+even when the rail is empty.
 
 Only the active tile shows controls. The cross or Command-W closes it.
 The square or Shift-Command-F expands it into its own fullscreen space.

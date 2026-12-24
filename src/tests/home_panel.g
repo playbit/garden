@@ -586,6 +586,7 @@ fn settingsvisit = {
 -- An ordinary client at cell zero cannot restore another client's space.
 -- The same horizontal position targets a tile on a rail, or a
 -- fullscreen insertion in the gap immediately above it.
+-- Zoom the second tile, even when the first takes up most of the view.
 fn pixels = {
   use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial sys.desktop
   for pixel in 0..3072 {
@@ -601,6 +602,30 @@ fn pixels = {
   frame.stack[1] = frame.Window { id = frame.HOME, width = 470 }
   rail.active = frame.HOME
   rail.rails[0].last = rail.active
+  for step in 0..2 {
+    ui.enqueue { kind = ui.PressInput, owner = 1, clicks = 2 } 2
+    ui.describe { rail.drag 1 true }
+    assert !rail.fullscreen && rail.nspaces == 0 && rail.width 0 == 650
+    if step == 0 then {
+      assert rail.width 1 == 1216 && rail.viewport () == 682
+      ui.winw = 1024
+      assert rail.width 1 == 960
+      ui.winw = 1280
+    } else assert rail.width 1 == 470
+    ui.enqueue { kind = ui.ReleaseInput, owner = 1 } 1
+    ui.describe { rail.drag 1 true }
+  }
+  rail.scroll = None
+  ui.enqueue { kind = ui.PressInput, owner = 1, clicks = 1 } 2
+  ui.describe { rail.drag 1 true }
+  ui.enqueue { kind = ui.MoveInput, owner = 1, x = 50 } 1
+  ui.enqueue { kind = ui.ReleaseInput, owner = 1 } 1
+  ui.describe {
+    rail.sync ()
+    rail.drag 1 true
+  }
+  assert rail.width 1 == 520
+  frame.stack[1].width = 470
   rail.carried = frame.HOME
   rail.place { full = true, rank = 1 }
   assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.rails[0].last == frame.FILES

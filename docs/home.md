@@ -68,8 +68,10 @@ flowchart TB
 Home [manages windows](scene.md#who-manages-windows) in G. Each window
 occupies a slot on a horizontal [rail](../src/sys/home/rail.g). Its
 content fills the available height. Drag its caption to move it, or
-drag the grip on its right to resize it. Selecting a window keeps its
-slot. The active window has close and fullscreen controls above it.
+drag the grip on its right to resize it. Double-click that grip to fill
+the rail's visible width, then double-click again to restore the previous
+width. The window keeps its slot. The active window has close and fullscreen
+controls above it.
 Click its caption for commands, including browser navigation, or **+**
 to open a window, switch windows or sign in. An empty rail still has **+**.
 

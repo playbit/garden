@@ -268,6 +268,7 @@ fn insert window frame.Window = {
 -- in their relative order, including clients which have keyboard focus.
 -- The midpoint between two possible left edges is the same in
 -- either direction, even for unequal tiles. A move can skip slots.
+-- A final move and release can arrive in the same description.
 fn sync = {
   after = frame.NONE
   if trial.arrange then {
@@ -279,7 +280,7 @@ fn sync = {
     let i = files.attached trial.origin.id
     if i >= 0 then frame.bring (frame.SHEET - i)
   }
-  if std.ui.held == 0 then resizing = false
+  if std.ui.held == 0 && std.ui.dragin.owner == 0 then resizing = false
   if moving == frame.NONE then return
   let i = frame.index moving
   if i < 0 || fullscreen then {
@@ -352,7 +353,7 @@ fn edge = {
 
 fn width i int -> int = {
   let room = std.ui.max 1 (std.ui.winw - 2 * GAP)
-  std.ui.min room frame.stack[i].width
+  if frame.stack[i].zoomed then room else std.ui.min room frame.stack[i].width
 }
 
 -- The caption strip, gutters and the empty end of the rail all pan
@@ -532,28 +533,39 @@ fn navigation = {
 -- starts moving, use the display position so that motion of the captured
 -- caption cannot feed back into the drag.
 -- A nested Home only receives coordinates relative to its caption.
+-- Keep the manual width. Moving the grip under capture isn't a drag.
 fn drag i int, resize bool = {
   use std.ui std.scene
   if ui.sunk != 0 then return
   let key = ui.els[ui.current].key
   ui.els[ui.current].drags = true
+  let tile = ref frame.stack[i]
   if ui.pressin.owner == key then {
     anchor = ui.pressin.x
     resizing = resize
     slide = frame.NONE
-    let id = frame.stack[i].id
+    let id = tile.id
     tap = active == id
     activate id
     frame.focus id
+    if resize && ui.pressin.clicks == 2 then {
+      resizing = false
+      tile.zoomed = !tile.zoomed
+      scroll = Some (f32 (left i))
+      ui.again ()
+    }
   }
-  if ui.dragin.owner != key then return
+  if ui.dragin.owner != key || resize && !resizing then return
   let dx = ui.dragin.x - anchor
   if dx > scene.CLICKNEAR || dx < -scene.CLICKNEAR then tap = false
-  let tile = ref frame.stack[i]
   if resize then {
     let room = ui.winw - 2 * GAP
     if room <= 240 then return
-    tile.width = int (ui.clampf (f32 (width i) + dx + 0.5) 240 (f32 room))
+    let w = width i
+    let next = int (ui.clampf (f32 w + dx + 0.5) 240 (f32 room))
+    if next == w then return
+    tile.zoomed = false
+    tile.width = next
   } else {
     if moving != tile.id && dx <= scene.CLICKNEAR && dx >= -scene.CLICKNEAR then return
     tap = false

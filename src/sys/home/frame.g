@@ -30,6 +30,7 @@ type Window = rec
   id int,
   inc u64,
   width int,
+  zoomed bool,
   rail int
 
 const WINDOWS int = 65 + files.BROWSERS + 2 * files.VIEWS + revision.WINDOWS
