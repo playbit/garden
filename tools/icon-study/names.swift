@@ -8,7 +8,7 @@ var tiles = [Int]()
 for run in runs {
     tiles.append(contentsOf: repeatElement(Int(run >> 4) * 17, count: Int(run & 15) + 1))
 }
-precondition(tiles.count == 71 * 4096)
+precondition(tiles.count == 72 * 4096)
 
 for (name, tile) in [("open-book", 25), ("trash-bin", 5), ("trash-wipe", 5)] {
     let image = NSImage(contentsOf: folder.appendingPathComponent("concept=\(name).svg"))!
