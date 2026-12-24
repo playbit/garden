@@ -25,7 +25,7 @@ def run(directory, rows):
     with tempfile.TemporaryDirectory(dir=source.BUILD) as tmp:
         root = Path(tmp)
         build = root / "_build"
-        dest = build / directory.parent.relative_to("_build")
+        dest = build / "native/corpus"
         dest.mkdir(parents=True)
         shutil.copytree("tests", root / "tests", symlinks=True)
         shutil.copytree("lang/test", root / "lang/test", symlinks=True)
@@ -71,5 +71,5 @@ if __name__ == "__main__":
     import corpus
     report = corpus.DIR / "results.json"
     rows = json.loads(report.read_text())
-    corpus.exercise(rows)
+    corpus.exercise(rows, corpus.DIR)
     report.write_text(json.dumps(rows))

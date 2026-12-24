@@ -32,16 +32,17 @@ frozen snapshots for all Garden programs. The [source entry
 suite](../tests/compiler/entry.py) builds and runs a subset directly
 from those packs. It compares complete Mac and web images with a
 checked-stream control. The [standalone source compiler](../tests/compiler/selfhost.py)
-can now rebuild its own frozen closure through the test port, including
-an edited backend and rollback. See the [stage measurements](measurements/native-selfhost.md).
+rebuilds its own frozen closure through the test port, including
+an edited backend and rollback. Each of the six stages builds the raw
+frontend and compiles the full executable corpus for both profiles.
+See the [rebuild trace and measurements](measurements/native-rebuild.md).
 The [build suite](../tests/compiler/corpus.py) feeds the same compiler
 stored records for both target profiles, compares complete diagnostics
 for four build refusals and runs both profiles' recorded scenarios on
 the Mac runner. The web runs use the browser test image with web
 companion binaries. Chromium separately builds and runs Hello.
-See the [peak memory measurements](measurements/native-corpus.md). The
-[N8 results](measurements/native-source.md) include the
-rebuild trace, remaining prebuilt objects and diagnostic coverage.
+See the [peak memory measurements](measurements/native-corpus.md) and
+[inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
 The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 184 check reports,
