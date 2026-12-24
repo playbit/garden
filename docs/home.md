@@ -84,8 +84,9 @@ arrows to select a window and Return to enter it. Escape cancels an
 unfinished drag and returns to the previous view. See
 [rail controls](running.md#try-the-home-rail).
 
-Skyview shows the date and time in its lower left corner. Change the
-clock's display offset in **My Garden → Settings → Date & Time**.
+Skyview shows the time in its lower left corner and includes the date
+when space permits. Change the clock's display offset in
+**My Garden → Settings → Date & Time**.
 
 Closing an ordinary client hides its presentation. **Show Window** in
 the inspector or the **+** menu brings it back. Terminate is a separate
