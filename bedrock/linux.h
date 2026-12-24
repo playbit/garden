@@ -61,7 +61,7 @@
 #define LINUX_O_CREAT       0x40    /* <asm-generic/fcntl.h>, 0100 octal */
 #define LINUX_O_TRUNC       0x200   /* <asm-generic/fcntl.h>, 01000 octal */
 #define LINUX_O_CLOEXEC     0x80000 /* <asm-generic/fcntl.h>, 02000000 octal */
-#define LINUX_O_NOFOLLOW    0x20000 /* <asm-generic/fcntl.h> */
+#define LINUX_O_NOFOLLOW    0x8000  /* arm64 <asm/fcntl.h> */
 #define LINUX_O_NONBLOCK    0x800   /* <asm-generic/fcntl.h>, 04000 octal */
 #define LINUX_PROT_READ     1       /* <asm-generic/mman-common.h> */
 #define LINUX_PROT_WRITE    2       /* <asm-generic/mman-common.h> */
