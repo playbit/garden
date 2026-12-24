@@ -697,7 +697,9 @@ beyond the clone rights decision remains open.
 - **Raspberry Pi 5** boots a [one-shot image](running.md#raspberry-pi-5)
   from the SD card using `tryboot.txt`. The kernel comes from the Raspberry
   Pi tree. The initramfs carries Bedrock, the launcher and either hello,
-  the panel test with init, or the Home desktop with init and a GPU service. The store lives in RAM. Keep the
+  the panel test with init, or the Home desktop with init and a GPU service.
+  The store lives in RAM by default. KMS can use a
+  [persistent file](running.md#persistent-pi-5-store) on the SD card. Keep the
   [foundation reusable](system.md#reusable-boot-media)
   across root changes.
 - **Toolchain:** clang, lld, llvm-objcopy. See the [build dependencies](running.md#build-dependencies)

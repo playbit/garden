@@ -366,7 +366,8 @@ static _Noreturn void refuse(const char* path) {
 
 void store_open(const char* path, uint64_t hwcap) {
     uint64_t size = 0;
-    device = host_store_open(path, hwcap, &size);
+    bool     format_empty;
+    device = host_store_open(path, hwcap, &size, &format_empty);
     print_str(BEDROCK_STDERR, "bedrock: store: ");
     print_str(BEDROCK_STDERR, path);
     print_str(BEDROCK_STDERR, ", ");
@@ -400,6 +401,8 @@ void store_open(const char* path, uint64_t hwcap) {
     uint64_t start_ns = bedrock_now_ns();
     int64_t  e = ostore_open(&st, device, pages);
     if (e == OSTORE_E_EMPTY) {
+        if (!format_empty)
+            bedrock_die("store: refusing to format an empty SD store");
         uint64_t id[2];
         store_random_id(id);
         uint64_t volume = STORE_FIRST_PAGES;

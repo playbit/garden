@@ -84,6 +84,7 @@ _Noreturn void bedrock_exit(int64_t code) {
         }
         /* A one-shot panel desktop returns to the regular system on exit. */
         if (gpu_local) {
+            host_store_close_sd();
             (void)linux_call6(
                 LINUX_NR_reboot,
                 LINUX_REBOOT_MAGIC1,

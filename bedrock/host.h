@@ -24,8 +24,9 @@ int64_t host_reserve(uint64_t size);
 int64_t host_discard(void* addr, uint64_t size);
 /* Pool tables use an ordinary private mapping, without MAP_NORESERVE. */
 uint8_t* host_map_zero(uint64_t size);
-/* The device passed to ostore_host_read/write/sync and its size in bytes. */
-void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size);
+/* Only a device that permits initialization may be formatted when blank. */
+void  host_store_close_sd(void);
+void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* format_empty);
 /* The file at path, at most max bytes, in a new Memory object of Bedrock's own
  * of whole pages: its index, and its bytes at *size. UINT32_MAX for an
  * optional file that does not exist. Ends Bedrock with a message for a file it

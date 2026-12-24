@@ -216,8 +216,9 @@ Garden's shmem hook, [board drivers](../linux/pi5.config) and the same
 Bedrock, launcher and C hello as the Mac image. The Pi kernel starts
 from the same tiny configuration with built-in drivers and loadable
 modules disabled. Bedrock runs as PID 1.
-The store starts fresh in RAM on each boot, with 256 MiB of space.
-No trial includes an SD driver or an SSH server. The hello test is headless.
+By default the 256 MiB store starts fresh in RAM on every boot.
+Only the [persistent KMS build](#persistent-pi-5-store) includes an SD driver.
+No trial includes an SSH server. The hello test is headless.
 
 The Pi kernel uses the board's temperature thresholds for the Active
 Cooler, with the first step at 50°C. A stationary fan on a cool Pi is
@@ -261,14 +262,14 @@ The graphics libraries run in a [separate process](m7.md#3-the-gpu-ring).
 
 The build also needs the musl cross tools above. During image preparation
 a disposable, headless Garden on the Mac imports a private copy of
-`src/` into an empty 256 MiB store. The Pi boots from the SD card and
+`src/` into an empty 256 MiB store. By default the Pi boots from the SD card and
 uses the copy of that store in the initramfs, `/initial.store`. Edits
 and files made on the Pi disappear on reboot. There is no sync.
 
 Init starts Home with its compositor, GPU, clipboard, filesystem,
 local gateway and source cell. A gateway with Home as a client can
 run without an operator port. In that case it receives no input writer.
-The Pi image includes a compiler service for the ephemeral store.
+The Pi image includes a compiler service.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
 Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
@@ -298,6 +299,44 @@ The desktop expects the Touch Display 2 on DSI1. After display setup
 it checks the GT911 at `11-005d` and asks Linux to probe once more
 if it has no driver. A USB pointer can register independently. Check
 for the Goodix input device when diagnosing missing touch.
+
+### Persistent Pi 5 store
+
+Keep Raspberry Pi OS as the normal boot. For a one-shot KMS desktop
+that keeps data, use the Pi OS layout with an ext4 root on
+`/dev/mmcblk0p2`. Allow 2 GiB free there. After pairing as below,
+build on the Mac and run the installer **once**, with Pi OS running.
+
+```sh
+gmake pi5-kms PI5_DEBUG=1 PI5_STORE=1
+sh host/pi5/provision.sh
+```
+
+The installer checks the layout, verifies the seed digest and allocates
+a private 1 GiB `/garden.store` over SSH (`PI5_HOST` defaults to
+`rpi5.local`). It refuses to replace an existing path. Install the four
+trial files from `_build/linux-pi5/debug/boot` as for the paired trial.
+Use `sudo -n reboot '0 tryboot'` on Pi OS. Omit `PI5_DEBUG=1` for a
+persistent build without remote control and use `_build/linux-pi5/boot`.
+
+```mermaid
+flowchart LR
+  P[Pi OS] -->|tryboot| B[Bedrock]
+  B -->|open private file then detach ext4| H[Home]
+  H -->|commit and fsync| S["/garden.store"]
+  H -->|orderly reboot| P
+  B -->|missing or invalid store| P
+```
+
+This shares Pi OS's filesystem and SD card. There is no repartitioning.
+Before starting cells, Bedrock mounts it read-write with device files,
+executables and setuid disabled, opens just the store and detaches the
+mount. A missing or blank store stops the trial without formatting.
+On a paired build, `python3 host/pi5/debug.py reboot` flushes the store
+and returns to Pi OS.
+Back up the file from Pi OS while Garden is stopped. Rebuilding the
+image leaves stored source and data alone. There is no automatic source
+sync. Booting the default RAM build leaves the file untouched.
 
 ### Pi 5 serial console
 
@@ -405,7 +444,8 @@ COPYFILE_DISABLE=1 tar -C _build/linux-pi5/boot -cf - garden8.img garden.cpio ga
 After successful installation, run `ssh rpi5.local "sudo -n reboot '0 tryboot'"`.
 The [one-shot boot](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#fail-safe-os-updates-tryboot)
 loads `tryboot.txt` in place of `config.txt`. Look for `7.3.10-garden-pi5`
-and the store path (`/initial.store` for Home or `/dev/ram0` for a test).
+and the store path (`/initial.store` for disposable Home, `/sd/garden.store`
+for persistent Home or `/dev/ram0` for a test).
 For hello, check for `hello from cell`, both timings and
 `cell 0: exit 0`.
 The hello and panel tests power off. Start the Pi normally to return to Pi OS, or power

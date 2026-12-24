@@ -1511,9 +1511,10 @@ static int64_t charged(struct cell* c, int64_t h) {
 
 /* A smallest volume with room for exactly one doubling. */
 #define MODEL_PAGES (2 * OSTORE_DEVICE_MIN)
-void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
+void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* format_empty) {
     (void)path;
     (void)hwcap;
+    *format_empty = true;
     static uint8_t* media;
     *size = (uint64_t)MODEL_PAGES * OSTORE_PAGE_SIZE;
     if (!media) {
