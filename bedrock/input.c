@@ -44,8 +44,9 @@ struct device {
     uint8_t              partial[216]; /* longest garden-input record, including its header */
     uint32_t             have;
     int64_t              fd;
-    int                  has_abs; /* a pointer: ABS_X and ABS_Y */
-    bool                 direct;  /* touchscreen, including single-contact fallback */
+    int                  has_abs;  /* a pointer: ABS_X and ABS_Y */
+    bool                 recovery; /* the Pi 5 board button */
+    bool                 direct;   /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
@@ -182,6 +183,8 @@ static void say_device(uint32_t i, const char* name, const struct device* d) {
         if (d->contacts.enabled)
             print_str(BEDROCK_STDERR, ", multitouch");
         print_str(BEDROCK_STDERR, "\n");
+    } else if (d->recovery) {
+        print_str(BEDROCK_STDERR, ", Pi OS recovery button\n");
     } else {
         print_str(BEDROCK_STDERR, ", a keyboard\n");
     }
@@ -283,14 +286,22 @@ static void look(uint32_t i) {
         }
         d->has_abs = 1;
         pointer = 1;
-    } else {
-        keyboard = 1;
     }
     char name[NAME_MAX];
     memset(name, 0, sizeof name);
     if (linux_ioctl(fd, EVIOCGNAME(sizeof name - 1), name) < 0) {
         bedrock_die("input: EVIOCGNAME failed");
     }
+    /* bcm2712-rpi-5-b.dts pwr_button, driven by gpio-keys. A USB
+     * keyboard can have both the same name and a power key. */
+    if (!memcmp(name, "pwr_button", sizeof "pwr_button")) {
+        struct input_id id;
+        if (linux_ioctl(fd, EVIOCGID, &id) < 0)
+            bedrock_die("input: EVIOCGID failed");
+        d->recovery = id.bustype == BUS_HOST;
+    }
+    if (!d->has_abs && !d->recovery)
+        keyboard = 1;
     if (d->has_abs && multitouch(d)) {
         contacts_restore(d);
     }
@@ -933,7 +944,16 @@ static void input_read(struct device* d) {
     }
     for (int64_t k = 0; k < n / (int64_t)sizeof events[0]; k++) { /* Bound: EVENTS_MAX */
         bedrock_lock();
-        event(d, &events[k], now);
+        if (d->recovery) {
+            /* A fresh press on the board, never the Mac or injected input.
+             * Flush through the same path as a gateway halt. */
+            if (events[k].type == EV_KEY && events[k].code == KEY_POWER && events[k].value == 1) {
+                print_str(BEDROCK_STDERR, "bedrock: power button, restarting into Pi OS\n");
+                bedrock_halt(0);
+            }
+        } else {
+            event(d, &events[k], now);
+        }
         bedrock_unlock();
     }
 }

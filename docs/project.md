@@ -1,9 +1,8 @@
 # Garden architecture and milestones
 
 Garden is an aarch64 operating system for building desktops, games and apps.
-It runs on Apple silicon through Virtualization.framework and in a browser
-through unkernel. A [trial image](running.md#raspberry-pi-5) boots
-natively on Raspberry Pi 5.
+It runs on Apple silicon through Virtualization.framework, in a browser
+through unkernel and [natively on Raspberry Pi 5](running.md#raspberry-pi-5).
 
 ## The vision
 
@@ -695,7 +694,8 @@ beyond the clone rights decision remains open.
   run under Virtualization.framework. The store is a disk image.
   Bedrock and the launcher are static arm64 Linux executables.
 - **Raspberry Pi 5** boots a [one-shot image](running.md#raspberry-pi-5)
-  from the SD card using `tryboot.txt`. The kernel comes from the Raspberry
+  from the SD card using `tryboot.txt` or [starts Garden by default](running.md#standalone-pi-5-and-recovery)
+  with Raspberry Pi OS for recovery. The kernel comes from the Raspberry
   Pi tree. The initramfs carries Bedrock, the launcher and either hello,
   the panel test with init, or the Home desktop with init and a GPU service.
   The store lives in RAM by default. KMS can use a

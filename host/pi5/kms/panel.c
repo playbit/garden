@@ -127,6 +127,13 @@ int main(void) {
         if (write(fd, &index, 1) != 1)
             fail("panel: flip acknowledgement");
         ++frames;
+        /* The paired bridge can accept a normal boot without a client
+         * after a real page flip. /metrics is private to this initramfs. */
+        if (frames == 2 && access("/metrics", F_OK) == 0) {
+            int ready = open("/metrics/presented", O_WRONLY | O_CREAT | O_EXCL, 0600);
+            if (ready < 0 || close(ready))
+                fail("panel: signal first flip");
+        }
         if (frames <= 3 || frames % 30 == 0)
             fprintf(stderr, "panel: KMS frame %u, stride %u\n", frames, pitch);
     }
