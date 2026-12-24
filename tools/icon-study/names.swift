@@ -8,7 +8,11 @@ var tiles = [Int]()
 for run in runs {
     tiles.append(contentsOf: repeatElement(Int(run >> 4) * 17, count: Int(run & 15) + 1))
 }
-precondition(tiles.count == 72 * 4096)
+let list = try String(contentsOfFile: "tools/ui-assets/icons.txt", encoding: .utf8)
+let icons = list.split(separator: "\n").filter {
+    !$0.hasPrefix("#") && !$0.trimmingCharacters(in: .whitespaces).isEmpty
+}
+precondition(tiles.count == icons.count * 4096)
 
 for (name, tile) in [("open-book", 25), ("trash-bin", 5), ("trash-wipe", 5)] {
     let image = NSImage(contentsOf: folder.appendingPathComponent("concept=\(name).svg"))!
