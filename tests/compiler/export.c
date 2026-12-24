@@ -1267,6 +1267,7 @@ static bool address(struct writer* w, uint32_t n, uint32_t ref) {
 }
 
 static uint32_t temporary(struct writer* w, uint32_t n);
+static bool     checked_try(struct writer* w, const struct node* e, enum kind type, bool keep_tag);
 
 static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest, bool callback);
 static bool conditional(struct writer* w, uint32_t n, uint32_t result, uint32_t dest);
@@ -1329,6 +1330,11 @@ static bool some(struct writer* w, uint32_t n, uint32_t t) {
     if (nullable(w->ck, t))
         return expression(w, n);
     enum kind inner = wire_type(w, w->ck->types[t].a);
+    /* Some (try x) can forward the checked option to its destination.
+     * A variable tail has no fixed-size MAKE and no spare stack here. */
+    if (is_varsize(w->st, t) && e->kind == N_PREFIX && w->ck->u->toks[e->tok].kind == T_TRY
+        && w->ck->ntype[e->a] == t)
+        return checked_try(w, e, inner, true);
     return record(w, e, LITERAL, BOOL, 0, 1) && record(w, e, INIT_FIELD, BOOL, 1, 0)
         && value(w, n, w->ck->types[t].a, false) && record(w, e, INIT_FIELD, inner, 2, 0)
         && record(w, e, MAKE, wire_type(w, t), 2, 0);
@@ -3560,7 +3566,7 @@ static bool condition(struct writer* w, uint32_t n) {
         && (w->ck->types[t].kind != TY_OPT || present(w, &w->ck->u->nodes[n], t));
 }
 
-static bool checked_try(struct writer* w, const struct node* e, enum kind type) {
+static bool checked_try(struct writer* w, const struct node* e, enum kind type, bool keep_tag) {
     uint32_t    t = w->ck->ntype[e->a];
     uint32_t    b = w->ck->u->nodes[e->a].kind == N_CALL ? builtin_of(w->ck, e->a) : 0;
     const char* name = b ? sys_at(b)->name : "";
@@ -3579,7 +3585,7 @@ static bool checked_try(struct writer* w, const struct node* e, enum kind type) 
     enum kind v = wire_type(w, t);
     return tmp && record(w, e, LOCAL, v, tmp, 0) && present(w, e, t)
         && record(w, e, BUILTIN, UNIT, op, 1) && record(w, e, LOCAL, v, tmp, 0)
-        && (nullable(w->ck, t) || record(w, e, FIELD, type, 2, v));
+        && (keep_tag || nullable(w->ck, t) || record(w, e, FIELD, type, 2, v));
 }
 
 static bool arm_test(struct writer* w, const struct node* a, uint32_t t, uint32_t id) {
@@ -4494,7 +4500,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                          ? spawn_program(w, n)
                          : spawn_task(w, n);
             if (u->toks[e->tok].kind == T_TRY)
-                return checked_try(w, e, type);
+                return checked_try(w, e, type, false);
             if (u->toks[e->tok].kind == T_REF)
                 return address(w, e->a, ck->ntype[n]);
             if (u->toks[e->tok].kind != T_COPY || ck->types[ck->ntype[e->a]].kind != TY_REF)
