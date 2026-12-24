@@ -84,6 +84,10 @@ _Noreturn void bedrock_exit(int64_t code) {
         }
         /* A one-shot panel desktop returns to the regular system on exit. */
         if (gpu_local) {
+            /* Only store_flush above waits for the lock-free writer.
+             * A fatal exit can itself be on that writer's thread. */
+            if (code != BEDROCK_EXIT_BEDROCK_ERROR)
+                host_store_close_sd();
             (void)linux_call6(
                 LINUX_NR_reboot,
                 LINUX_REBOOT_MAGIC1,

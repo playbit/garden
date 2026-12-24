@@ -946,6 +946,7 @@ pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/se
 	@sh linux/build.sh pi5 $(@:pi5-%=%)
 
 pi5-home: $(B)/pi-gpu/runtime.gz
+export PI5_STORE
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
 ifneq ($(PI5_DEBUG),)
 pi5-kms: $(B)/kms/debug

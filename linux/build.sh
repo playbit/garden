@@ -58,6 +58,10 @@ case ${1-} in
       umask 077
       test -f "$REPO/_build/kms/debug.key" || { echo 'Run python3 host/pi5/debug.py pair first' >&2; exit 1; }
     fi
+    if [ -n "${PI5_STORE-}" ] && { [ "$PI5_STORE" != 1 ] || [ "${2-}" != kms ]; }; then
+      echo 'PI5_STORE=1 requires pi5-kms' >&2
+      exit 1
+    fi
     TARBALL="$OUT/linux-$VERSION.tar.gz"
     CONFIG="$OUT/pi5.config"
     ;;
@@ -216,6 +220,10 @@ if [ "${1-}" = pi5 ]; then
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
       devices="panel=$panel home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
       disk=/initial.store
+      if [ "${PI5_STORE-}" = 1 ]; then
+        disk=/sd/garden.store
+        echo "dir /sd 0700 0 0" >> "$OUT/root.list"
+      fi
       awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/pi-gpu/cc-files" >> "$OUT/root.list"
       cat >> "$OUT/root.list" <<EOF
 dir /sys 0755 0 0
@@ -254,6 +262,9 @@ EOF
   grep -Ev '^# CONFIG_RD_(GZIP|ZSTD) |^CONFIG_(.*VIRTIO.*|HVC_DRIVER|PCI_HOST_GENERIC|FUSE_FS|IP_PNP.*)=' \
     "$REPO/linux/garden.config" > "$CONFIG"
   cat "$REPO/linux/pi5.config" >> "$CONFIG"
+  if [ "${PI5_STORE-}" = 1 ]; then
+    cat "$REPO/linux/pi5-store.config" >> "$CONFIG"
+  fi
 elif [ "${1-}" = virt ]; then
   # Use the board UART so the kernel banner and Bedrock share one console.
   # The only block device on virt is this disk, with the store second.
@@ -340,13 +351,18 @@ EOF
   if [ "${2-}" = home ] || [ "${2-}" = kms ]; then
     # Compress the compiler and system assets too. Keep the cached GPU
     # runtime in its own compressed stream so a new Home needn't recompress it.
-    echo "file /initial.store $REPO/_build/pi-gpu/initial.store 0600 0 0" > "$OUT/store.list"
-    "$REPO/_build/linux/gen_init_cpio" "$OUT/store.list" > "$OUT/store.cpio"
-    if [ "$2" = kms ]; then
-      /opt/homebrew/bin/zstd -q -T4 -8 -c "$OUT/root.cpio" "$OUT/store.cpio" > "$OUT/boot/garden.cpio"
+    mode=$2
+    set -- "$OUT/root.cpio"
+    if [ "$disk" = /initial.store ]; then
+      echo "file /initial.store $REPO/_build/pi-gpu/initial.store 0600 0 0" > "$OUT/store.list"
+      "$REPO/_build/linux/gen_init_cpio" "$OUT/store.list" > "$OUT/store.cpio"
+      set -- "$@" "$OUT/store.cpio"
+    fi
+    if [ "$mode" = kms ]; then
+      /opt/homebrew/bin/zstd -q -T4 -8 -c "$@" > "$OUT/boot/garden.cpio"
       cat "$REPO/_build/kms/runtime.zst" >> "$OUT/boot/garden.cpio"
     else
-      gzip -c "$OUT/root.cpio" "$OUT/store.cpio" > "$OUT/boot/garden.cpio"
+      gzip -c "$@" > "$OUT/boot/garden.cpio"
       cat "$REPO/_build/pi-gpu/runtime.gz" >> "$OUT/boot/garden.cpio"
     fi
   else

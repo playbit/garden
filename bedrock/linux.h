@@ -15,6 +15,7 @@
 #define LINUX_NR_epoll_pwait            22
 #define LINUX_NR_dup3                   24
 #define LINUX_NR_ioctl                  29
+#define LINUX_NR_umount2                39
 #define LINUX_NR_mount                  40
 #define LINUX_NR_openat                 56
 #define LINUX_NR_close                  57
@@ -51,6 +52,7 @@
 #define LINUX_NR_madvise                233
 #define LINUX_NR_prlimit64              261
 #define LINUX_NR_getrandom              278
+#define LINUX_NR_statx                  291
 
 #define LINUX_AT_FDCWD      (-100)  /* <linux/fcntl.h> */
 #define LINUX_O_RDONLY      0       /* <asm-generic/fcntl.h> */
@@ -59,6 +61,7 @@
 #define LINUX_O_CREAT       0x40    /* <asm-generic/fcntl.h>, 0100 octal */
 #define LINUX_O_TRUNC       0x200   /* <asm-generic/fcntl.h>, 01000 octal */
 #define LINUX_O_CLOEXEC     0x80000 /* <asm-generic/fcntl.h>, 02000000 octal */
+#define LINUX_O_NOFOLLOW    0x8000  /* arm64 <asm/fcntl.h> */
 #define LINUX_O_NONBLOCK    0x800   /* <asm-generic/fcntl.h>, 04000 octal */
 #define LINUX_PROT_READ     1       /* <asm-generic/mman-common.h> */
 #define LINUX_PROT_WRITE    2       /* <asm-generic/mman-common.h> */

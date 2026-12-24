@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Paired Pi 5 development images. One authenticated request per TCP connection."""
+import errno
+import fcntl
 import ipaddress
 import json
 import os
@@ -17,9 +19,35 @@ STATS, PING, INPUT, CELLS, TREE, HALT, SHOT, LOG = 0, 1, 2, 5, 7, 8, 20, 36
 PONG, CELL, HEADER, NODE, DONE, ERROR, LOG_DATA = 101, 102, 104, 105, 107, 108, 127
 
 
-def addresses(pi, mac):
-    if pi == mac or not all(ipaddress.IPv4Address(ip).is_link_local for ip in (pi, mac)):
-        raise ValueError("expected two distinct link-local IPv4 addresses")
+def check_address(ip):
+    if not ipaddress.IPv4Address(ip).is_link_local:
+        raise ValueError("expected a link-local IPv4 address")
+
+
+def source_address(pi):
+    # macOS may route 169.254/16 over Wi-Fi even with the cable up.
+    # Query current IPv4 addresses, then bind the socket to the direct link.
+    interface = os.getenv("PI5_INTERFACE")
+    names = [interface] if interface else [name for _, name in socket.if_nameindex()]
+    candidates = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        for name in names:
+            # Darwin sys/sockio.h SIOCGIFADDR, struct ifreq.ifr_addr.sin_addr.
+            req = struct.pack("16s16x", name.encode())
+            try:
+                addr = fcntl.ioctl(sock, 0xc0206921, req)
+            except OSError as e:
+                if e.errno not in (errno.EADDRNOTAVAIL, errno.ENXIO, errno.ENODEV):
+                    raise
+                continue
+            ip = ipaddress.IPv4Address(addr[20:24])
+            if ip.is_link_local and str(ip) != pi:
+                candidates.append(str(ip))
+    if not candidates:
+        raise OSError("waiting for a link-local IPv4 address on the Pi cable")
+    if len(candidates) != 1:
+        raise ValueError("multiple link-local addresses, select the cable with PI5_INTERFACE=enN")
+    return candidates[0]
 
 
 def new_file(path):
@@ -27,8 +55,9 @@ def new_file(path):
 
 
 def request(kind, data=b""):
-    pi, mac, key = KEY.read_text().split()
-    addresses(pi, mac)
+    pi, key = KEY.read_text().split()
+    check_address(pi)
+    mac = source_address(pi)
     secret = bytes.fromhex(key)
     if len(secret) != 32 or not getattr(ssl, "HAS_PSK", False):
         raise ValueError("requires a paired key and Python 3.13+ with OpenSSL PSK support")
@@ -113,10 +142,10 @@ def shot(path):
 
 def main(cmd, *args):
     if cmd == "pair":
-        pi, mac = args
-        addresses(pi, mac)
+        pi, = args
+        check_address(pi)
         with new_file(KEY) as out:
-            out.write(f"{pi} {mac} {secrets.token_hex(32)}\n".encode())
+            out.write(f"{pi} {secrets.token_hex(32)}\n".encode())
         return True
     if cmd == "stats":
         return request(STATS)
