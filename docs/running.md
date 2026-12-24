@@ -1772,6 +1772,55 @@ or build port and an initramfs containing only Bedrock, the cell
 launcher and the required directories and console. Check the selected
 root, program, executable, readiness and the child's two visits.
 
+#### Offline compiler recovery
+
+After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
+[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery-and-retire-the-worker)
+test boots five kernels against one disposable disk on the Mac. It repeats
+the sequence on a second disk by replacing PID 1 within one kernel.
+There is no shared directory, network, build port or compiler service.
+
+```mermaid
+flowchart LR
+  I[Install] -->|Store sources and compiler| T[Trial]
+  T -->|Save edit and visit 2| B[Broken Bedrock]
+  B -->|Fails before first cell| C[Working Bedrock with broken compiler]
+  C -->|Compiler exits 42| R[Recover with retained seed]
+  R -->|Rebuild stored edit| V[Visit 3]
+```
+
+Only installation gets the input catalog. A test first cell saves the
+requests, starts a seed compiler and runs the compiler it produces.
+The trial uses the stored compiler to reproduce itself, changes the text
+of one definition, rehashes its records and runs the edited program.
+Recovery must reproduce the edited bytes and reopen the same counter.
+The harness controls restarts. It cannot recover a hung kernel or PID 1.
+
+The host prepares frozen records and traces the prebuilt inputs and image
+digests. Linux, C and assembly Bedrock, the cell launcher, the test first
+cell, seed and native link objects still come from the host. The rebuilt
+compiler generates runtime code and builds `sys.bootstrap.main`. The test
+compares their digests. Cells still use the supplied runtime page, and
+the test launches a small persistent program in place of the desktop.
+
+For a Pi 5 run, prepare a private copy of the `gmake pi5-hello` boot files.
+Use `_build/native/foundation/sequence.cpio` as `garden.cpio` and replace
+`garden.txt` with this single line.
+
+```text
+earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200 loglevel=7 panic=10 store=/dev/ram0 first=1 -- /seed /owner
+```
+
+Follow the [one-shot installation](#one-shot-installation) with those
+files and capture the [serial console](#pi-5-serial-console). The trial
+replaces PID 1 four times and reboots at the end. The RAM store lasts
+only for that kernel boot. With the same build, run
+`python3 -Bu tests/compiler/foundation.py --serial /path/to/log` to
+check the Bedrock identities, compiler launches, failures, visits and
+output hashes against fresh Mac runs.
+
+#### Compiler preparation and bootstrap
+
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
 and all nine [explicit preparation](system.md#preparing-and-starting-software)
