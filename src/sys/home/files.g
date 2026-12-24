@@ -1305,7 +1305,7 @@ fn directory pane ref Browser, id int = {
   }
 }
 
-fn category pane ref Browser, id int = {
+fn category pane ref Browser, id int, w int = {
   use std.ui
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
     if id == SYSTEMS then link pane PERSONAL (devices.summary ()) "Local" else if id == PERSONAL then {
@@ -1315,7 +1315,7 @@ fn category pane ref Browser, id int = {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (if data.cellsstate == data.Filled then look.num "" data.ncells else look.words "")
     } else if id == PROGRAMS then finder.programslist pane else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
-      settings.view pane id
+      settings.view pane id (w - 40)
     }
   }
 }
@@ -1389,7 +1389,7 @@ fn detail pane ref Browser, w int = {
       if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
-      } else if i >= 0 then session pane i w else category pane id
+      } else if i >= 0 then session pane i w else category pane id w
     }
   }
   if requester == pane.window then if offer then return

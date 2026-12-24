@@ -44,7 +44,7 @@ fn clock minutes int, compact bool -> buffer 64 byte = {
   s
 }
 
-fn view pane ref files.Browser, id int = {
+fn view pane ref files.Browser, id int, w int = {
   use std.ui
   if id == files.SETTINGS then {
     files.heading "Browser"
@@ -67,16 +67,21 @@ fn view pane ref files.Browser, id int = {
     files.link pane files.DEVICES "Offline drawings" ""
     if !files.busy && files.button 43 "Refresh Files" ui.icons.Reload false then files.ask pane files.Browse
   } else if id == files.DATE_TIME then {
-    look.kv "Clock" (now false) 100 look.GREY
+    let narrow = w < 240
+    if narrow then ui.text (now false) look.BLACK else look.kv "Clock" (now false) 100 look.GREY
     var zone = look.words (if offset < 0 then "UTC-" else "UTC+")
     data.add (ref zone) (hours (if offset < 0 then -offset else offset))
     look.kv "Display offset" zone 100 look.GREY
-    ui.box { row = true, gap = 6 } {
-      if look.button 1 "-1 h" false then adjust (-60)
-      if look.button 2 "-15 m" false then adjust (-15)
-      if look.button 3 "UTC" false then adjust (-offset)
-      if look.button 4 "+15 m" false then adjust 15
-      if look.button 5 "+1 h" false then adjust 60
+    ui.box { row = !narrow, gap = 6 } {
+      ui.box { row = true, gap = 6 } {
+        if look.button 1 "-1 h" false then adjust (-60)
+        if look.button 2 "-15 m" false then adjust (-15)
+        if look.button 3 "UTC" false then adjust (-offset)
+      }
+      ui.box { row = true, gap = 6 } {
+        if look.button 4 "+15 m" false then adjust 15
+        if look.button 5 "+1 h" false then adjust 60
+      }
     }
     ui.para "This offset applies to the Skyview clock for this session." look.GREY
   } else if id == files.ACCOUNT then {

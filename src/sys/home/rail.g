@@ -1404,6 +1404,7 @@ fn dp units int -> int = int (f32 units / zoom + 0.5)
 
 -- Keep the clock in display units as the map zooms. The passive
 -- badge absorbs presses so they cannot activate the space behind it.
+-- Reserve 160 dp for the widest dates after padding, mark and gap.
 fn clock m Map = {
   use std.ui
   let pad = dp (ui.min 20 (ui.winw / 24))
@@ -1413,7 +1414,7 @@ fn clock m Map = {
   ui.box { overlay = true, offsetx = f32 pad, offsety = f32 (m.tall - pad - height), fade = 1 - m.fade } {
     ui.press 1 { row = true, w = width, h = height, padx = dp 8, gap = dp 8, across = ui.Center, clip = true, radius = dp 12, color = 0x35E63C003B2C39E7, border = 0.5 / zoom, bordercolor = look.WHITE } { _ =>
       ui.sizedicon ui.icons.Garden false (dp 20)
-      ui.cutat (settings.now (width < dp 182)) look.BLACK ui.Start (ui.latin.medium ()) (dp (16 * 64))
+      ui.cutat (settings.now (width < dp 204)) look.BLACK ui.Start (ui.latin.medium ()) (dp (16 * 64))
     }
   }
 }
