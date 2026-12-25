@@ -535,10 +535,11 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
 -- Keep the last complete listing, including entries being edited
 -- in another browser. The next request must see the same catalog.
 fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
+  use std.fs
   trim files.catalog
   for i in 0..2 {
     let status = list s (i == 1)
-    if status != std.fs.Ok then {
+    if status != fs.Ok then {
       files.catalog = files.rows
       files.catalogvalid = false
       return status
@@ -546,7 +547,11 @@ fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
   }
   for i in 0..files.catalog.len {
     let row = ref files.catalog[i]
-    if combine && row.pair && recovery.reconcile s (copy row) files.Browse == std.fs.Ok then {
+    if combine && row.pair && recovery.reconcile s (copy row) files.Browse == fs.Ok then {
+      let status, merged = selection s row.id
+      if status != fs.Ok || merged.target.file != row.id then continue
+      row.revision = merged.revision
+      row.program = merged.entry
       row.conflict = false
       row.pair = false
       row.combined = true
@@ -554,7 +559,7 @@ fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
   }
   remember ()
   files.catalogvalid = true
-  std.fs.Ok
+  fs.Ok
 }
 
 -- A trial owner can still write after answering Save. Copy the checked

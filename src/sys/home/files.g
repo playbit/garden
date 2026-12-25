@@ -85,6 +85,8 @@ fn current pane ref Browser -> int = {
   if i < 0 then -1 else attached (target rows[i])
 }
 
+fn duplicable t int -> bool = t >= 0 && !rows[t].conflict && !std.ap.equal rows[t].program (arr 32 byte)
+
 fn unsaved pane ref Browser -> bool = {
   let i = current pane
   i >= 0 && sheets[i].unsaved
@@ -248,7 +250,7 @@ fn ask pane ref Browser, action Action = {
   }
   if action == Duplicate then {
     let i = original pane.place.id
-    if i < 0 || rows[i].conflict then return
+    if !duplicable i then return
     choice = rows[findfile pane.place.id]
     choice.revision = rows[i].revision
     creating = if working >= 0 then sheets[working].entry else rows[i].program
@@ -383,11 +385,9 @@ fn done result opt std.fs.Status = {
 fn checkeditors = {
   for i in 0..BROWSERS {
     let pane = ref windows[i]
-    if pane.editing == Duplicate then {
-      let t = original pane.place.id
-      if t >= 0 && !rows[t].conflict then continue
-    }
-    if pane.editing != Browse && pane.editing != Create && current pane < 0 then {
+    if pane.editing == Browse || pane.editing == Create then continue
+    let valid = if pane.editing == Duplicate then duplicable (original pane.place.id) else current pane >= 0
+    if !valid then {
       pane.editing = Browse
       if frame.front () == pane.window then std.ui.letgo ()
     }
@@ -1339,7 +1339,7 @@ fn footer pane ref Browser, id int, i int, w int = {
         if button 51 "Keep Both" icons.Copy true then ask pane Keep
       } else if button 52 "Review Changes..." icons.Window true then ask pane Review
     } else if i >= 0 then {
-      if t >= 0 && !std.ap.equal rows[t].program (arr 32 byte) && (!rows[i].desktop || attached rows[t].id >= 0 || w >= 346) then {
+      if duplicable t && (!rows[i].desktop || attached rows[t].id >= 0 || w >= 346) then {
         if button 5 "Duplicate..." icons.Copy false then edit pane Duplicate (copyname pane)
       }
       if attached (target rows[i]) >= 0 then {

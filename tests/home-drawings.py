@@ -415,6 +415,8 @@ def review_existing(out, capture):
     # Use a saved blank as a template after reverting the default.
     # Only its copy should get the tested pen and the new stroke.
     inspect("Aspen")
+    caption_menu(garden)
+    assert '"Duplicate..."' in garden("tree").partition(" surface at ")[2]
     name("Duplicate", "Birch")
     wait('"Radius 5"')
     stroke((90, 210), (150, 170))
@@ -612,6 +614,7 @@ fn main = {{
     # A failed attempt must leave the destination available.
     boot(label)
     wait('"My Garden"')
+    assert CONSOLE.read_text(errors="replace").count("cc-service: build ") == 1  # Volume.
     inspect("Other")
     name("Duplicate", "Counter copy")
     wait("The saved program is unavailable")
@@ -818,7 +821,7 @@ def run(out, tree, origin):
     assert moved not in (pin, newer) and changed != code
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert log.count("cc-service: build ") == 3  # Volume, opener and its named view once each.
+    assert log.count("cc-service: build ") == 2  # Opener and view. The counter boot built the volume.
     garden("halt")
     boot()
     wait('"My Garden"')
