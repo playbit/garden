@@ -1,0 +1,34 @@
+# Scoped text editing
+
+2026-12-25. Five disposable boots on pbmini1, Apple M4 Pro, macOS
+27.0.1 (26A434), 16 KiB host pages, Linux 7.3.3 in Virtualization.framework,
+EL0 cells, no nesting. Shared machine, load averages 4.11 / 8.54 / 7.17
+before the build. Staged tree `b35cf376493023123b31c1c6afa4755a9f9065e4`
+on `0294abd90`, gmake -j3, GARDEN_TEST_JOBS=3. The standalone editor
+binary was 365,388 bytes. Hello ran at 1,108 ns synchronous and 5 ns batched.
+
+Run the [headless two-program test](../running.md#editing-a-supplied-text-file)
+five times. Each [guest](../../src/tests/text_editor/guest.g) times its
+first refresh after attachment and each successful save using monotime.
+Read includes lookup, head check, payload, close, validation and setting
+the field. Save includes a fresh request ID, conditional replacement, one
+write, synchronous close and updating the saved bytes. These are elapsed
+microseconds through the reply. They exclude launch, keystrokes, drawing
+and the other application's refresh. No separate visibility or physical
+disk flush latency was measured.
+
+| Operation in test order | Bytes | Median µs | Range µs |
+|---|---:|---:|---:|
+| Open SVG | 73 | 304 | 292–316 |
+| Replace SVG color | 73 | 9,592 | 9,371–9,671 |
+| Open settings sample | 20 | 418 | 373–2,729 |
+| Save malformed sample | 19 | 9,565 | 9,466–9,628 |
+| Repair | 20 | 9,529 | 9,465–10,456 |
+| Save after rename | 21 | 15,334 | 9,629–16,351 |
+
+Each row has five observations. The last save follows more publications
+in the same store. This sequence does not isolate the cost of rename.
+The caller and guest use two sessions at a time. There is no observer in
+this run. The SVG is an ordinary file. Matching its descriptor digest to
+the replacement checks the payload, without measuring a project commit
+or a build.
