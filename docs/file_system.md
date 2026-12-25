@@ -964,7 +964,8 @@ under way.
 Each session takes one of the filesystem's eight leases. Looking up a
 complete local grant or a range descriptor takes none. A pager for a
 nonempty v2 range outside the image catalog keeps its lease until the last table referencing it goes away. An ordinary
-start that requires another lease is refused while all eight are occupied.
+start that requires another lease is refused while all eight are occupied,
+unless one of them only holds a [spare wait](#waiting-for-a-change).
 A grant's capability is one object of
 the filesystem's share until init takes the answer, and one of init's
 until init has bound it and dropped it, one grant at a time
@@ -1247,10 +1248,14 @@ sequenceDiagram
 - **A spare wait gives its place away.** `std.fs.waitspare` is for a
   program that can connect again, for example from a `Root`. When all
   sessions are taken the service closes one such session to admit the
-  next, and the wait ends with `Offline`. Rest before connecting again and
-  read the file, since a change could have come in between. An ordinary
-  wait is never closed for this, so it is right for a program that was
-  handed one session.
+  next, and the wait ends with `Offline`. Its open handles and staged
+  edits go with it. Rest before connecting again and read the file, since
+  a change could have come in between. An ordinary wait is never closed
+  for this, so it is right for a program that was handed one session.
+  The caller that needs the place can still get `Full` for a moment. After
+  a change to any file each waiting session looks again, and on a private
+  mount it first checks its access, which takes a turn of the service.
+  Until it sleeps again it is not spare. Try once more.
 - **Dropping the waiting task ends the wait and closes its session**, as
   for any exchange whose reply is abandoned. The service releases the slot.
 - **A wake says nothing about durability.** The writer's `SYNC` receipt does.
