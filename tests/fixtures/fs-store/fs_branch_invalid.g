@@ -42,9 +42,16 @@ fn main boot rchan sys.fs.Mount = {
     store bytes (n - 8) (int 10003)
   } else if variant == 2 then {
     store bytes 64 (int 10000)
-  } else {
-    assert variant == 3
+  } else if variant == 3 then {
     store bytes 144 std.fs.Token { m.epoch, 16 }
+  } else {
+    -- Keep the move of Drafts/out, but omit the unrelated link birth it
+    -- observed. Each remaining stamp is known and in the right order.
+    assert variant == 5
+    store bytes 128 (u32 10)
+    let skip = 144 + 9 * 24
+    n = n - 24
+    for i in skip..n { bytes[i] = bytes[i + 24] }
   }
   assert recordstage n == 0 && recordwrite 0 bytes[0..n] == 0 && recordfinish (fs.key 17) > 0
   fs.run m std.fs.Ok
