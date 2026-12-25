@@ -49,3 +49,19 @@ Five fresh boots, same timer boundaries. No speed comparison intended.
 | Save malformed sample | 10,455 | 9,475–12,448 |
 | Repair | 10,502 | 10,410–23,204 |
 | Save after rename | 10,482 | 10,467–16,122 |
+
+## Opening through Home
+
+The [launch test](../running.md#editing-a-supplied-text-file) starts its
+timer just before Home asks for the file session and stops at the first
+Present from the editor. Includes a checked file lookup, startup of the
+preloaded starter and editor, the scene handshake, opening the document
+and issuing the first frame. The supplier answers scene messages. This
+excludes preparation, display, GPU work and rendering in the compositor.
+
+Five disposable boots on pbmini1 as above, staged tree
+`2472ec48dea83dd8b5fda8b7eb33bfe63ada5d81` on #774 with the launch changes.
+2,508, 2,580, 2,597, 2,649 and 2,524 µs, median 2,580 µs. Hello ran at
+1,192 ns synchronous and 6 ns batched. The starter was 80,692 bytes and
+the editor 367,916 bytes. This path uses a scoped session and one buffered
+close channel. Regular program launches receive their two scene endpoints.
