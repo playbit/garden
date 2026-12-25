@@ -172,7 +172,7 @@ class Storage(World):
         try:
             self.process.stdin.write(data)
         except BrokenPipeError:
-            self.ended()
+            pass  # the answer has what it said last, and its end
 
     def last_words(self):
         said = self.process.stderr.read().decode("utf-8", "replace").strip()
@@ -266,7 +266,7 @@ class Garden(World):
         try:
             self.source.sendall(data)
         except OSError:
-            self.ended()
+            pass  # as Storage's
 
     def last_words(self):
         return "\n".join(self.console.read_text(errors="replace").splitlines()[-15:])
@@ -446,7 +446,7 @@ class Run:
     def do_aim(self, ahead):
         """To the next moment from which a vblank is exactly that far ahead:
         a frame is then drawn that long after what is done now."""
-        state = self.state()
+        state = self.world.state()
         period, ahead = int(state["period"]), duration(ahead)
         first = self.marks["start"]  # the vblanks' grid begins there
         self.run_to(self.now + (first - self.now - ahead) % period)
@@ -454,7 +454,7 @@ class Run:
     def do_freeze(self, wait):
         """The host's time goes on and the run's stands: nothing may change."""
         def seen():
-            return self.state(), self.scene() if self.world.scene else ""
+            return self.world.state(), self.scene() if self.world.scene else ""
         before = seen()
         time.sleep(duration(wait) / UNITS["s"])
         if seen() != before:
@@ -531,14 +531,10 @@ class Run:
         try:
             return self.world.tree()
         except Broken:
-            self.state()  # the run may have ended while it was answered
+            self.world.state()  # the run may have ended or failed while it was answered
+            if self.broken:
+                raise Failed(self.broken) from None
             raise
-
-    def state(self):
-        seen = self.world.state()
-        if self.broken:
-            raise Failed(self.broken)
-        return seen
 
     def look(self, key):
         """A value of the world's state, or what a find's pattern has in its
@@ -548,7 +544,7 @@ class Run:
             if not found:
                 raise Failed(f"nothing in the scene tree matches {key}: {self.scenario.finds[key].pattern}")
             return found[1] if found.re.groups else found[0]
-        seen = self.state()
+        seen = self.world.state()
         if key not in seen:
             raise Broken(f"no state is called {key}: {' '.join(seen)}")
         return seen[key]
@@ -592,7 +588,7 @@ class Run:
         elif verb == "events":
             before = max(0, before - (whole(args[0]) if args else LAST))
         elif verb == "state":
-            print("\n".join(f"  {k} {v}" for k, v in self.state().items()))
+            print("\n".join(f"  {k} {v}" for k, v in self.world.state().items()))
         elif verb == "see" and args:
             print(f"  {args[0]} {self.look(args[0])}")
         elif verb == "tree" and args:
@@ -626,13 +622,15 @@ class Run:
                     raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
                 except Broken as e:
                     raise Broken(f"{self.scenario.name}:{self.at}: {e}") from None
+                if self.broken:  # while a look was answered
+                    raise Failed(self.broken)
             self.result = "passed"
         except Ended as e:
             if not self.records:
                 raise Broken(f"{e} before its first event") from None
-            self.result = f"failed at line {self.at}: {e}"
+            self.result = f"failed at line {self.at}: {self.broken or e}"
         except Failed as e:
-            self.result = f"failed at line {self.at}: {e}"
+            self.result = f"failed at line {self.at}: {self.broken or e}"
         finally:
             self.world.close()
         if self.recorded is not None and len(self.records) < len(self.recorded):
@@ -761,7 +759,8 @@ def main():
     if getattr(args, "repeat", 1) < 1:
         parser.error("--repeat is 1 or more")
     for s in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, lambda number, _: sys.exit(128 + number))  # closes the world on the way out
+        if signal.getsignal(s) != signal.SIG_IGN:  # as nohup leaves it
+            signal.signal(s, lambda number, _: sys.exit(128 + number))  # closes the world on the way out
     args.file = Path(args.file).resolve()
     os.chdir(ROOT)
     if args.seed is not None and not 0 <= args.seed < 2**64 if hasattr(args, "seed") else False:

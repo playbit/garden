@@ -193,8 +193,10 @@ void sim_exited(const struct cell* c) {
     }
     how.s[how.n] = 0;
     event_cell("exit", c, how.s);
-    if (c->index == gpu_slot)
-        gpu_slot = -1; /* what the host has yet to say to it goes nowhere */
+    if (c->index == gpu_slot) {
+        gpu_slot = -1;               /* what the host has yet to say to it goes nowhere */
+        parties[c->index].steps = 0; /* how many it took was the host's doing */
+    }
 }
 
 void sim_packet(const char* what, uint32_t way, uint64_t number, uint32_t size) {
