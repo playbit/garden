@@ -312,7 +312,7 @@ fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall b
     assign c l.plan.loc[i] l.plan.loc[src]
   }
   moves p l c
-  if !l.app && l.optimize && can_rotate f l pred block then {
+  if l.optimize && target < pred && can_rotate f l pred block then {
     value p f l block.ctrl
     fixup p l block.yes (scalar.predicate f block.ctrl)
     if block.no != l.next then fixup p l block.no (-1)
@@ -416,37 +416,72 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   }
 }
 
--- Only the memory and index phis, the length test and a single store
--- of an invariant byte with a unit step. SSA verification proved the
--- index starts nonnegative and the bound is the borrowed byte count.
--- Subtract before adding so even a maximum length cannot wrap.
--- Use x16 between edges and leave the scalar loop for the tail.
--- Value numbering can reuse the step constant from before the loop.
+-- Walk one iteration from the true edge to the backedge. The only
+-- effect must be a byte store indexed by the induction variable.
+-- A bounds check can be bypassed only for the very same length.
+fn fill_operands f ref ssa.Func, head ssa.Block, test ssa.Value -> int, int = {
+  let step = f.values[test.a].b
+  let body_id = f.values[step].block
+  let body = f.blocks[body_id]
+  if body.q != 0 || body.first >= step then return 0, 0
+  if head.yes != body_id then {
+    let guard = f.blocks[head.yes]
+    if guard.q != 0 || guard.term != ssa.BRANCH || guard.yes != body_id || guard.ctrl != guard.end - 1 then return 0, 0
+    let check = f.values[guard.ctrl]
+    if check.op != ssa.INBOUNDS || check.a != test.a || check.b != test.b then return 0, 0
+    for id in guard.first..guard.ctrl { if f.values[id].op != ssa.CONST then return 0, 0 }
+  }
+  if body_id == head.q then {
+    if body.term != ssa.JUMP || body.end != step + 1 then return 0, 0
+  } else {
+    let latch = f.blocks[head.q]
+    if latch.q != 0 || latch.term != ssa.JUMP || latch.first != latch.end then return 0, 0
+    if body.term != ssa.BRANCH || body.no != head.q || body.ctrl != step + 1 || body.end != step + 2 then return 0, 0
+    let check = f.values[body.ctrl]
+    if check.op != ssa.OVERFLOW || check.a != step then return 0, 0
+  }
+  var id = body.first
+  while id < step && f.values[id].op == ssa.CONST { id = id + 1 }
+  let access = f.values[id]
+  if access.b != test.a then return 0, 0
+  var source = access.c
+  if access.op == ssa.ELEMENT && access.imm == 1 then {
+    let put = f.values[id + 1]
+    if put.op != ssa.UPDATE || put.a != id then return 0, 0
+    source = put.b
+    id = id + 1
+  } else if access.op != ssa.STORE then return 0, 0
+  let base = f.values[access.a]
+  if base.block == body_id || base.block == head.yes then return 0, 0
+  for k in id + 1..step { if f.values[k].op != ssa.CONST then return 0, 0 }
+  if f.values[source].ty != ssa.BYTE then return 0, 0
+  access.a, source
+}
+
+-- Only the memory and index phis can change across this loop. The
+-- nonnegative index and the length test prove each unit step fits.
+-- Leave the original scalar path, including its checks, for the tail.
 fn unroll_fill p ref Buffer, f ref ssa.Func, l ref Layout, head ssa.Block = {
-  if head.term != ssa.BRANCH || head.yes != head.q then return
-  if head.end - head.first != 3 || head.ctrl != head.end - 1 then return
-  let body = f.blocks[head.yes]
-  if body.term != ssa.JUMP || body.q != 0 then return
+  if head.term != ssa.BRANCH || head.q == 0 || head.end - head.first != 3 || head.ctrl != head.end - 1 then return
   let test = f.values[head.ctrl]
-  if test.op != ssa.LT || test.a != head.first + 1 || f.values[test.b].op != ssa.ARG then return
-  let index = f.values[test.a]
-  if f.values[head.first].ty != ssa.MEM || index.op != ssa.PHI || index.b != body.end - 1 then return
-  if index.b <= body.first then return
-  for id in body.first + 1..index.b { if f.values[id].op != ssa.CONST then return }
-  let put = f.values[body.first]
-  let step = f.values[index.b]
-  if put.op != ssa.STORE || put.b != test.a || f.values[put.c].op != ssa.ARG then return
-  if step.op != ssa.ADD || step.a != test.a then return
-  if f.values[step.b].op != ssa.CONST || f.values[step.b].imm != 1 then return
+  if test.op != ssa.LT || test.a != head.first + 1 || !ssa.unit_index f test.a then return
+  if f.values[head.first].ty != ssa.MEM then return
+  let base, source = fill_operands f head test
+  if base == 0 || l.fold[base] || l.fold[test.b] then return
   let batch = 8
   let i = l.plan.loc[test.a]
+  let n = l.plan.loc[test.b]
+  let dst = l.plan.loc[base]
+  let byte_reg = l.plan.loc[source]
+  if i >= reg.FIRST_SLOT || n >= reg.FIRST_SLOT || dst >= reg.FIRST_SLOT || byte_reg >= reg.FIRST_SLOT then return
   let start = p.size
-  word p (triple 0xcb000000 16 l.plan.loc[test.b] i)
+  word p (triple 0xcb000000 16 n i)
   word p (immediate 0xf100001f 0 16 batch)
   let tail = p.size
   word p (branch 0)
-  word p (triple 0x8b000000 16 l.plan.loc[put.a] i)
-  for k in 0..batch { word p (immediate 0x39000000 l.plan.loc[put.c] 16 k) }
+  if f.values[source].op == ssa.CONST then constant p byte_reg f.values[source].imm
+  word p (triple 0x8b000000 16 dst i)
+  for k in 0..batch { word p (immediate 0x39000000 byte_reg 16 k) }
   word p (immediate 0x91000000 i i batch)
   word p (branch (start - p.size))
   if p.error == 0 then store p.bytes tail (conditional (condition ssa.LT) (p.size - tail))
@@ -460,7 +495,7 @@ fn unroll_fill p ref Buffer, f ref ssa.Func, l ref Layout, head ssa.Block = {
 fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   let b = f.blocks[id]
   l.label[id] = p.size
-  if !l.app && l.optimize then unroll_fill p f l b
+  if l.optimize then unroll_fill p f l b
   for i in b.first..b.end {
     value p f l i
     if f.values[i].op != ssa.PHI && l.plan.loc[i] >= reg.FIRST_SLOT && !l.fold[i] && !l.flags[i] then transfer p l l.plan.loc[i] 14
@@ -560,9 +595,9 @@ fn body p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
       l.next = l.next + 1
     }
     let b = f.blocks[id]
-    if !l.app && l.optimize && b.term == ssa.BRANCH && b.no > l.next && l.label[b.no] == 0 then {
+    if l.optimize && b.term == ssa.BRANCH && b.no > l.next && l.label[b.no] == 0 then {
       let latch = f.blocks[b.no]
-      if latch.q == 0 && latch.term == ssa.JUMP && latch.yes == b.p then {
+      if latch.q == 0 && latch.term == ssa.JUMP && latch.yes < id && f.blocks[latch.yes].q == b.no then {
         let after = l.next
         l.next = b.no
         block p f l id

@@ -361,6 +361,16 @@ each prefix of the pipeline with N1 and rerun N3 with optimization on.
    condition flags where legal. Inspect the resulting loop, including
    which checks were removed and why.
 
+The AArch64 emitter shares loop rotation and byte-fill unrolling
+between applications and the runtime. After copying the incoming
+values, a backedge can repeat a simple header comparison and branch
+directly to the body. For a single invariant byte store, the emitter
+can group eight iterations when the index starts nonnegative, advances
+by one and the bound matches the destination length. The original loop
+handles the tail. A check against a different length must still run.
+The [application fixture](../tests/compiler/loops.g) exercises these
+rules independently of the three [runtime benchmarks](measurements/native-loops.md).
+
 **Pass when** all three stock loops have zero redundant per-byte bounds
 and increment checks, zero spills and zero calls. Retain the loop exit
 and mismatch branches. For unequal lengths, a shifted index, an

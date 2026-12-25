@@ -1772,7 +1772,10 @@ python3 -Bu tests/source-runtime.py
 ```
 
 1. Exercise the SSA evaluator, both runtime revisions and both ISA
-   profiles. Check a native G entry and a C caller. Inspect the linked
+   profiles. Check loop rotation and unrolled fills in the runtime
+   and in the [ordinary application](../tests/compiler/loops.g) before
+   linking it. Run the application and check the bytes around each
+   slice. Check a native G entry and a C caller. Inspect the linked
    objects in `_build/native/app/{main,checked}.map`.
 2. Freeze the stock and edited runtime definitions and send just the
    Source pack, root and target to both builds of the G scanner. The G

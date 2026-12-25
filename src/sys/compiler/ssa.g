@@ -1347,17 +1347,22 @@ fn compare op int, x int, y int -> bool = {
   x >= y
 }
 
--- A header phi starts nonnegative. Its only other input must be the
--- unit step on the true edge of i < limit. That edge proves i + 1 fits.
--- For byte indexing, limit must also be the wrapper's shared count.
--- Repeat the proof on the final graph when verifying removed checks.
-fn induction f ref Func, dom ref Dom, i int, block int, limit int, step int -> bool = {
+-- A nonnegative initial index and a unit step. The caller must also
+-- establish that the step is only reached on the true edge of i < limit.
+fn unit_index f ref Func, i int -> bool = {
   let v = f.values[i]
   if v.op != PHI || v.ty != INT then return false
   let lo = f.values[v.a]
   if lo.op != CONST || lo.imm < 0 then return false
   let next = f.values[v.b]
-  if next.op != ADD || next.a != i || f.values[next.b].op != CONST || f.values[next.b].imm != 1 then return false
+  next.op == ADD && next.a == i && f.values[next.b].op == CONST && f.values[next.b].imm == 1
+}
+
+-- For byte indexing, limit must also be the wrapper's shared count.
+-- Repeat the proof on the final graph when verifying removed checks.
+fn induction f ref Func, dom ref Dom, i int, block int, limit int, step int -> bool = {
+  if !unit_index f i then return false
+  let v = f.values[i]
   let head = f.blocks[v.block]
   let cond = f.values[head.ctrl]
   if head.term != BRANCH || cond.op != LT || cond.a != i then return false
@@ -1366,7 +1371,7 @@ fn induction f ref Func, dom ref Dom, i int, block int, limit int, step int -> b
     if bound.op != ARG || bound.imm != 2 || limit != 0 && cond.b != limit then return false
   } else if step != v.b then return false
   if f.blocks[head.yes].q != 0 then return false
-  dominates dom head.yes block && dominates dom head.yes next.block
+  dominates dom head.yes block && dominates dom head.yes f.values[v.b].block
 }
 
 -- Preserve the selected edge's phi operand, even if it was second.
