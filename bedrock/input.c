@@ -691,13 +691,21 @@ static void contacts_sync(struct device* d, uint64_t now) {
     contact_report(t, now, count, px, py);
 }
 
-/* A dropped report loses the association between slots and fingers.
- * Release any capture and wait for all fingers to leave the glass. */
-static void contacts_cancel(struct contacts* t, uint64_t now) {
+/* A review interrupts a gesture but evdev keeps reporting the same
+ * slots. Keep their coordinates and ignore held fingers until lift. */
+static void contacts_release(struct contacts* t, uint64_t now) {
     if (t->pressed)
         contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
     if (t->scrolling)
         contact_event(t, now, SYS_INPUT_WHEEL, wheel_axis(t->count), 0, SYS_WHEEL_CANCEL);
+    t->pressed = t->scrolling = false;
+    t->lifted = t->count != 0 || t->changed;
+}
+
+/* A dropped report loses the association between slots and fingers.
+ * Release any capture and wait for all fingers to leave the glass. */
+static void contacts_cancel(struct contacts* t, uint64_t now) {
+    contacts_release(t, now);
     memset(t, 0, sizeof *t);
     t->enabled = t->dropped = true;
 }
@@ -947,13 +955,24 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
                 toggles++;
                 for (uint32_t i = 0; i < count; i++) {
                     if (devices[i].contacts.enabled)
-                        contacts_cancel(&devices[i].contacts, now);
+                        contacts_release(&devices[i].contacts, now);
                 }
             }
             return true;
         }
     }
-    return toggles || stamp <= closed_at;
+    if (!toggles && stamp > closed_at)
+        return false;
+    /* Drain releases belonging to Home. Suppressing these would leave
+     * a modifier held after closing review. */
+    if (e->type == EV_KEY && e->value == 0 && e->code <= KEY_MAX && held_keys.logical[e->code])
+        return false;
+    if (d->contacts.enabled && (e->type == EV_ABS || e->type == EV_SYN)) {
+        if (e->type == EV_ABS && e->code == ABS_MT_TRACKING_ID && e->value >= 0)
+            d->contacts.lifted = true;
+        return false;
+    }
+    return true;
 }
 
 static void input_read(struct device* d) {
