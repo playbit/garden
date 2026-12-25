@@ -218,11 +218,27 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
             strcpy(old, name);
             if (!destination(p, name))
                 return false;
-            if (!strcmp(name, old)) {
-                char caller[DEF_STR_MAX], moved[DEF_STR_MAX];
-                if (!target(p, d, moved))
+            if (p->probe) {
+                /* The probe used @ even for an unchanged path. Its last
+                 * token tells us whether the original spelling still works. */
+                uint32_t first_word = e->a ? u->nodes[e->a].tok : i;
+                bool     full = u->toks[first_word].full;
+                probe_tok -= i - first_word + full;
+                probe_tok++;
+                for (const char* c = name; *c; c++)
+                    if (*c == '.')
+                        probe_tok += 2;
+                struct unit* v = p->probe->u;
+                if (probe_tok >= v->tok_count)
                     return false;
-                if (!strcmp(def_str(p->ck, d, caller), moved))
+                uint32_t path;
+                memcpy(&path, v->out + probe_tok * sizeof path, sizeof path);
+                if (!path || v->nodes[path].kind != N_NS_PATH)
+                    return false;
+                uint32_t bit = 1;
+                for (uint32_t q = e->a; q; q = u->nodes[q].next)
+                    bit <<= 1;
+                if (!strcmp(name, old) && (full || (v->nodes[path].d & bit)))
                     continue;
             }
             absolute = true;
@@ -262,14 +278,6 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
         start = t->off + t->len;
         if (start < end && u->src[start] == '`')
             start++;
-        if (e->kind == N_NS_PATH && p->probe) {
-            /* Align the token following a rewritten directive. */
-            probe_tok -= i - head;
-            probe_tok++; /* @ */
-            for (const char* c = name; *c; c++)
-                if (*c == '.')
-                    probe_tok += 2;
-        }
     }
     return start <= end && append(g, u->src + start, end - start);
 }
@@ -299,6 +307,8 @@ static bool write_files(struct plan* p) {
     struct unit*       u = p->ck->u;
     g->count = g->used = 0;
     index_refs(u);
+    if (p->probe)
+        index_refs(p->probe->u);
     bool add = p->text
             || (p->moving && ns_full(u, *p->dest ? p->dest : NULL) != p->ck->defs[p->moving].ns);
     uint32_t d = 1;

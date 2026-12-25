@@ -104,7 +104,7 @@ enum node_kind {
     N_ASSERT,  /* a = condition */
     N_PANIC,   /* a = message */
     N_USE,     /* a = namespace paths, in binding order */
-    N_NS_PATH, /* tok = last word, a = qualifier */
+    N_NS_PATH, /* tok = last word, a = qualifier, d bit i = visible suffix of i+1 words */
     /* The type of a field of an instance of a generic type, on a node the
      * checker makes and no file holds (lang/check.c type_instance): a = the
      * generic type's field, an N_PARAM, b = the instance, a definition's

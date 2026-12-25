@@ -614,6 +614,18 @@ static void bind_use(struct resolver* rs, uint32_t decl) {
             continue;
         }
         path->qualifier_ns = (uint16_t)ns;
+        path->d = 0;
+        /* A structural edit probes with absolute use paths. Record which
+         * suffixes still denote the same target before adding this alias. */
+        if (rs->u->toks[first].full) {
+            uint32_t bit = 1;
+            for (uint32_t k = ns; k > NS_ROOT; k = rs->u->nss[k].parent, bit <<= 1) {
+                const char* word = rs->u->paths + rs->u->nss[k].name;
+                uint32_t    found;
+                if (head_lookup(rs, word, (uint32_t)strlen(word), &found) == HEAD_NS && found == k)
+                    path->d |= bit;
+            }
+        }
         /* At most one visible binding for each namespace's leaf. */
         rs->aliases[rs->alias_count++] = ns;
     }

@@ -255,6 +255,23 @@ static void moves(struct graph* g) {
     compare_move(g, aliases, "lib.fs.Shape", "geo.Kind");
     expect_file("app.g", "fn draw -> geo.Kind = { use lib.fs; geo.Circle { 3 } }\n");
 
+    struct fixture uses[] = {
+        { "lib/fs.g", "fn f = 1\n" },
+        { "x.g", "fn e = { use lib.fs; fs.f () }\n" },
+        { "other.g", "fn other = { use lib.fs; fs.f () }\n" },
+        { NULL, NULL },
+    };
+    base = pin(0, 10, uses);
+    assert(edit_add(&base, "x", "fn lib = 2\n", overlay, uses, &group));
+    assert(group.count == 1);
+    expect_file("x.g", "fn e = { use @lib.fs; fs.f () }\n\nfn lib = 2\n");
+    assert(edit_add(&base, "x.lib.fs", "fn f = 2\n", overlay, uses, &group));
+    assert(group.count == 2);
+    expect_file("x.g", "fn e = { use @lib.fs; fs.f () }\n");
+    assert(edit_move(&base, "x.e", "x.next", overlay, uses, &group));
+    assert(group.count == 1);
+    expect_file("x.g", "fn next = { use lib.fs; fs.f () }\n");
+
     struct fixture hidden[] = {
         { "x.g", "fn a -> int = 1\n" },
         { "x/sub.g", "fn  e x int -> int = a () + x -- a ()\n" },
