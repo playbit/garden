@@ -1,6 +1,6 @@
-# Full Home builds in Garden on Raspberry Pi 5
+# 2026-12-25, native G on Raspberry Pi 5, full Home build time
 
-2026-12-25. On the 8 GiB Raspberry Pi 5 with Active Cooler, 7-inch
+On the 8 GiB Raspberry Pi 5 with Active Cooler, 7-inch
 Touch Display 2 and SD storage, an edited `sys.home.session` took
 **3.95 s** at the median in the native G compiler. The median from
 Prepare to the next review page was **8.79 s**. All three changes
