@@ -258,12 +258,8 @@ type Catalog = rec
   order arr layout.TYPES u32,
   ids buffer u16
 
-fn optional_array t ref types.Table, item types.Type -> bool = {
-  if item.kind != types.Optional then return false
-  let part = instance.outer t item.a
-  instance.stack_sequence part.kind && !split_buffer t part && stride_of t part != 0
-}
-
+fn sequence_payload t ref types.Table, part types.Type -> bool = instance.stack_sequence part.kind && !split_buffer t part && stride_of t part != 0
+fn optional_array t ref types.Table, item types.Type -> bool = item.kind == types.Optional && sequence_payload t (instance.outer t item.a)
 fn owns_fields t ref types.Table, item types.Type -> bool = (item.kind == types.Named || item.kind == types.Tuple && int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0) && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0
 
 fn stack_record t ref types.Table, item types.Type -> bool = {
@@ -3579,9 +3575,11 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       return ""
     }
     if targets.len != 0 && targets[int id] == instance.NARROWED then {
+      if choice != 0 && sequence_payload t item then {
+        return copy_choice f s imports t item choice (aggregate.address f s s.path.slots[local] 8)
+      }
       if item.kind == types.Array && (instance.outer t item.a).kind == types.Byte then {
         let header = aggregate.address f s s.path.slots[local] 8
-        if choice != 0 then return copy_choice f s imports t item choice header
         if !address && stack.len != 0 && stack[stack.len - 1].node == 0 then {
           let phase = stack[stack.len - 1].phase
           if phase >= 0 && (instance.outer t (u32 (phase / input.BINDINGS))).kind == types.Array then {
