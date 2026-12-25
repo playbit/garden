@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Run a simulated scenario, stop anywhere in it, and replay it exactly.
+
+    tools/sim.py run <scenario> [--seed N] [--repeat N] [--stop event:N|time:T [--then "step; state"]]
+    tools/sim.py replay <trace> [--stop ...]
+
+From the repository root after gmake. docs/sim.md has the scenario and trace
+formats, the order of events at one time and what is not deterministic. A
+scenario passes with status 0, fails with 1 and cannot run with 2. A replay
+returns 0 when every event and observation is the recorded one and 3 at the
+first that differs, which it prints.
+"""
+import argparse
+import hashlib
+import operator
+import re
+import select
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+OUT = BUILD / "sim"
+FOREVER = 2**64 - 1
+LAST = 12  # events shown with a failure
+SCENARIO_VERSION = "garden-sim 1"
+TRACE_VERSION = "garden-sim-trace 1"
+OPS = {"==": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+UNITS = {"ns": 1, "us": 1000, "ms": 1000000, "s": 1000000000}
+
+
+class Failed(Exception):
+    """The scenario ran and what it expects is not so."""
+
+
+class Broken(Exception):
+    """The scenario cannot run: the file, the build or the host."""
+
+
+class Diverged(Exception):
+    """A replay's first record that is not the recorded one."""
+
+
+class Quit(Exception):
+    """The person at the prompt is done."""
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while part := f.read(1 << 20):
+            h.update(part)
+    return h.hexdigest()
+
+
+def duration(text):
+    m = re.fullmatch(r"(\d+)(ns|us|ms|s)", text)
+    if not m:
+        raise Broken(f"{text}: a duration is a whole number and ns, us, ms or s")
+    return int(m[1]) * UNITS[m[2]]
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+
+
+# ---- Worlds ---------------------------------------------------------------
+
+
+class World:
+    """One simulated machine, and the line protocol every world answers.
+
+    A line to it is `run <until ns> <events>`, `do <order>`, `state` or
+    `halt`. It answers a run with an `event <n> <ns> <text>` a line and
+    `stop <n> <ns> <why>`, the rest with `ok`, `state <key>=<value>...`
+    or `error <why>`."""
+
+    patience = 60  # seconds without a byte before the world counts as stalled
+    fixtures = ()
+
+    def __init__(self):
+        self.pending = b""
+
+    def line(self):
+        while b"\n" not in self.pending:
+            if not select.select([self.source], [], [], self.patience)[0]:
+                raise Failed(f"stalled: no answer for {self.patience} s of the host's time")
+            part = self.receive()
+            if not part:
+                raise Failed("the simulated machine ended: " + self.last_words())
+            self.pending += part
+        line, self.pending = self.pending.split(b"\n", 1)
+        return line.decode("utf-8", "replace").rstrip("\r")
+
+    def ask(self, command, heard=None):
+        self.send(command.encode() + b"\n")
+        while True:
+            line = self.line()
+            kind, _, rest = line.partition(" ")
+            if kind == "event" and heard:
+                heard(rest)
+            elif kind == "error":
+                raise Broken(f"{command}: {rest}")
+            elif kind in ("stop", "ok", "state"):
+                return rest
+            else:
+                raise Broken(f"{command}: the world answered {line!r}")
+
+    def state(self):
+        return dict(part.split("=", 1) for part in self.ask("state").split())
+
+
+class Storage(World):
+    """The object store over a simulated drive, in a process of its own
+    (tests/sim/storage.c)."""
+
+    fixtures = ("_build/simstore",)
+
+    def __init__(self, scenario, seed):
+        super().__init__()
+        program = ROOT / self.fixtures[0]
+        self.process = subprocess.Popen([program, str(seed)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, bufsize=0)
+        self.source = self.process.stdout
+        self.line()  # its first stop: power on, nothing done
+
+    def receive(self):
+        return self.source.read(65536)
+
+    def send(self, data):
+        try:
+            self.process.stdin.write(data)
+        except BrokenPipeError:
+            raise Failed("the simulated machine ended: " + self.last_words()) from None
+
+    def last_words(self):
+        said = self.process.stderr.read().decode("utf-8", "replace").strip()
+        return f"status {self.process.wait()}{': ' if said else ''}{said[-2000:]}"
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+
+
+WORLDS = {"storage": Storage}
+
+
+# ---- Scenarios ------------------------------------------------------------
+
+
+class Scenario:
+    """The text of a scenario: its settings, then its steps in order."""
+
+    def __init__(self, text, name):
+        self.text, self.name = text, name
+        self.world, self.seed, self.limit, self.steps = None, None, 10000, []
+        lines = text.splitlines()
+        if not lines or lines[0].strip() != SCENARIO_VERSION:
+            raise Broken(f"{name}: the first line is not '{SCENARIO_VERSION}'")
+        for number, line in enumerate(lines[1:], 2):
+            try:
+                words = shlex.split(line, comments=True)
+            except ValueError as e:
+                raise Broken(f"{name}:{number}: {e}") from None
+            if not words:
+                continue
+            verb, args = words[0], words[1:]
+            if verb in ("world", "seed", "limit"):
+                if self.steps or len(args) != 1:
+                    raise Broken(f"{name}:{number}: {verb} takes one value, before the first step")
+                setattr(self, verb, args[0] if verb == "world" else int(args[0]))
+            elif hasattr(Run, "do_" + verb.replace("-", "_")):
+                self.steps.append((number, verb, args))
+            else:
+                raise Broken(f"{name}:{number}: no step is called {verb}")
+        if self.world not in WORLDS:
+            raise Broken(f"{name}: world is one of {', '.join(WORLDS)}")
+        if self.seed is None:
+            raise Broken(f"{name}: no seed")
+
+
+class Run:
+    """One run of a scenario in a fresh world. Its records, events and
+    observations in order, are what a trace saves and a replay compares."""
+
+    def __init__(self, scenario, seed, recorded=None, stop=None, then=None):
+        self.scenario, self.seed = scenario, seed
+        self.recorded, self.stop, self.then = recorded, stop, then
+        self.records, self.events, self.marks = [], [], {}
+        self.since = 0  # events before the last mark
+        self.now = self.count = 0
+        self.at = 0  # the scenario's line
+        self.result = None
+
+    # -- records
+
+    def record(self, kind, text):
+        entry = f"{kind} {text}"
+        if self.recorded is not None:
+            n = len(self.records)
+            expected = self.recorded[n] if n < len(self.recorded) else "nothing: the recording ends here"
+            if entry != expected:
+                before = "".join(f"      {r}\n" for r in self.records[-LAST:])
+                raise Diverged(f"record {n + 1} differs, at line {self.at} of {self.scenario.name}\n{before}"
+                               f"  expected {expected}\n  actual   {entry}")
+        self.records.append(entry)
+
+    def heard(self, rest):
+        number, at, text = rest.split(" ", 2)
+        self.count, self.now = int(number), int(at)
+        self.record("event", rest)
+        self.events.append(rest)
+        if text.startswith("FAIL "):
+            self.broken = self.broken or text[5:]
+
+    # -- time
+
+    def advance(self, until, events):
+        """Let the world run to a time or for a count of events, whichever is
+        first, and past the stop asked for on the command line."""
+        self.broken = None
+        last = self.count + events
+        while True:
+            limit, to = last - self.count, until
+            if self.stop:
+                limit = min(limit, self.stop[1] - self.count) if self.stop[0] == "event" else limit
+                to = min(to, self.stop[1]) if self.stop[0] == "time" else to
+            why = self.world.ask(f"run {to} {max(limit, 0)}", self.heard).split()
+            self.count, self.now = int(why[0]), int(why[1])
+            if self.broken:
+                raise Failed(self.broken)
+            if self.stop and (self.count >= self.stop[1] if self.stop[0] == "event" else self.now >= self.stop[1]):
+                self.stop = None
+                self.prompt()
+            elif why[2] == "events" and self.count < last:
+                continue
+            else:
+                return why[2]
+            if self.count >= last or self.now >= until:
+                return "events" if self.count >= last else "time"
+
+    def moment(self, text):
+        """<mark>, <mark>+<duration> or +<duration> from now, in nanoseconds."""
+        name, plus, more = text.partition("+")
+        if name and name not in self.marks:
+            raise Broken(f"no mark is called {name}")
+        return (self.marks[name] if name else self.now) + (duration(more) if plus else 0)
+
+    # -- the steps a scenario is made of
+
+    def do_do(self, *words):
+        self.world.ask("do " + " ".join(words))
+
+    def do_mark(self, name):
+        self.marks[name] = self.now
+        self.since = len(self.events)
+
+    def do_run(self, to):
+        until = FOREVER if to == "idle" else self.moment(to)
+        if until < self.now:
+            raise Broken(f"{to} is {self.now - until} ns ago")
+        if self.advance(until, self.scenario.limit) == "events":
+            raise Failed(f"runaway: {self.scenario.limit} events and {to} is not reached")
+
+    def do_step(self, count="1"):
+        self.advance(FOREVER, int(count))
+
+    def do_until(self, text):
+        for _ in range(self.scenario.limit):
+            before = len(self.events)
+            if self.advance(FOREVER, 1) == "idle" or len(self.events) == before:
+                raise Failed(f"idle, and no event says {text!r}")
+            if text in self.events[-1]:
+                return
+        raise Failed(f"runaway: {self.scenario.limit} events and none says {text!r}")
+
+    def do_expect(self, *words):
+        if words[0] in ("event", "no") and words[-2] == "event":
+            found = [e for e in self.events[self.since:] if words[-1] in e]
+            if bool(found) == (words[0] == "no"):
+                raise Failed(f"since the last mark {'an' if found else 'no'} event says {words[-1]!r}"
+                             + (f": {found[0]}" if found else ""))
+            return
+        if len(words) not in (3, 4):
+            raise Broken("expect <key> <op> <value>, expect <key> ~ <value> <tolerance>, or expect [no] event <text>")
+        key, op, value = words[:3]
+        actual = self.look(key)
+        self.record("see", f"{key} {actual}")
+        if op == "~" and len(words) == 4:
+            good = abs(float(actual) - float(value)) <= float(words[3])
+        elif op in OPS:
+            wanted = self.look(value[1:]) if value.startswith("$") else value
+            both = [actual, wanted]
+            if all(re.fullmatch(r"-?\d+(\.\d+)?", v) for v in both):
+                both = [float(v) for v in both]
+            good = OPS[op](*both)
+        else:
+            raise Broken(f"{op}: one of {' '.join(OPS)} or ~ with a tolerance")
+        if not good:
+            raise Failed(f"expected {' '.join(words)}: it is {actual}")
+
+    def look(self, key):
+        seen = self.world.state()
+        if key not in seen:
+            raise Broken(f"no state is called {key}: {' '.join(seen)}")
+        return seen[key]
+
+    # -- the prompt
+
+    def prompt(self):
+        """Stopped between two events: look, step, go on."""
+        script = [c.strip() for c in self.then.split(";")] if self.then is not None else None
+        print(f"stopped after event {self.count} at {self.now} ns, line {self.at} of {self.scenario.name}")
+        while True:
+            if script is not None:
+                if not script:
+                    raise Quit
+                line = script.pop(0)
+                print(f"(sim) {line}")
+            else:
+                try:
+                    line = input("(sim) ")
+                except EOFError:
+                    raise Quit from None
+            words = line.split()
+            verb, args = (words[0], words[1:]) if words else ("", [])
+            if verb == "continue":
+                return
+            if verb == "quit":
+                raise Quit
+            try:
+                self.command(verb, args)
+            except Broken as e:
+                print(e)
+
+    def command(self, verb, args):
+        before = len(self.events)
+        if verb == "step":
+            self.look_at(FOREVER, int(args[0]) if args else 1)
+        elif verb == "run" and args:
+            self.look_at(self.moment(args[0]), self.scenario.limit)
+        elif verb == "events":
+            before = max(0, before - (int(args[0]) if args else LAST))
+        elif verb == "state":
+            print("\n".join(f"  {k} {v}" for k, v in self.world.state().items()))
+        elif verb:
+            print("step [n], run <mark>+<duration> or +<duration>, events [n], state, continue, quit")
+        for event in self.events[before:]:
+            print(" ", event)
+
+    def look_at(self, until, events):
+        why = self.world.ask(f"run {until} {events}", self.heard).split()
+        self.count, self.now = int(why[0]), int(why[1])
+        print(f"  event {self.count}, {self.now} ns, stopped by {why[2]}")
+
+    # -- the whole
+
+    def go(self):
+        self.broken = None
+        self.world = WORLDS[self.scenario.world](self.scenario, self.seed)
+        try:
+            self.do_mark("start")
+            for self.at, verb, args in self.scenario.steps:
+                try:
+                    getattr(self, "do_" + verb.replace("-", "_"))(*args)
+                except TypeError as e:
+                    raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
+                except Broken as e:
+                    raise Broken(f"{self.scenario.name}:{self.at}: {e}") from None
+            self.result = "passed"
+        except Failed as e:
+            self.result = f"failed at line {self.at}: {e}"
+        finally:
+            self.world.close()
+        if self.recorded is not None and len(self.records) < len(self.recorded):
+            raise Diverged(f"the run ended after record {len(self.records)}\n"
+                           f"  expected {self.recorded[len(self.records)]}\n  actual   nothing: {self.result}")
+        return self.result
+
+
+# ---- Traces ---------------------------------------------------------------
+
+
+def shown(path):
+    path = Path(path).resolve()
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
+def save(run, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scenario = run.scenario
+    head = [TRACE_VERSION, f"scenario {scenario.name} {hashlib.sha256(scenario.text.encode()).hexdigest()}",
+            f"seed {run.seed}",
+            f"build {git('rev-parse', 'HEAD')}{' with changes' if git('status', '--porcelain') else ''}"]
+    head += [f"fixture {f} {digest(ROOT / f)}" for f in run.world.fixtures]
+    head += [f"replay python3 tools/sim.py replay {shown(path)}", f"result {run.result}"]
+    body = ["| " + line for line in scenario.text.splitlines()]
+    path.write_text("\n".join(head + body + run.records) + "\n")
+
+
+def load(path):
+    lines = Path(path).read_text().splitlines()
+    if not lines or lines[0] != TRACE_VERSION:
+        raise Broken(f"{path}: the first line is not '{TRACE_VERSION}'")
+    head = [l for l in lines[1:] if re.match(r"(scenario|seed|build|fixture|replay|result) ", l)]
+    text = "\n".join(l[2:] for l in lines if l.startswith("| ")) + "\n"
+    records = [l for l in lines if re.match(r"(event|see) ", l)]
+    first = {l.split(" ", 1)[0]: l.split(" ", 1)[1] for l in head}
+    name, identity = first["scenario"].rsplit(" ", 1)
+    if hashlib.sha256(text.encode()).hexdigest() != identity:
+        raise Broken(f"{path}: the scenario in it is not the one its header names")
+    fixtures = [l.split(" ")[1:] for l in head if l.startswith("fixture ")]
+    return Scenario(text, name), int(first["seed"]), fixtures, first["result"], records
+
+
+def report(run):
+    print(f"sim: {run.scenario.name}, seed {run.seed}: {run.result}")
+    if run.result != "passed":
+        print(f"last events of {run.count}, at {run.now} ns:")
+        for event in run.events[-LAST:]:
+            print(" ", event)
+
+
+def stop_at(text):
+    kind, _, value = text.partition(":")
+    if kind == "event" and value.isdigit():
+        return kind, int(value)
+    if kind == "time":
+        return kind, duration(value)
+    raise argparse.ArgumentTypeError("event:<number> or time:<duration>, as time:1090ms")
+
+
+def run_command(args):
+    text = Path(args.scenario).read_text()
+    text = text if text.endswith("\n") else text + "\n"
+    scenario = Scenario(text, shown(args.scenario))
+    seed = scenario.seed if args.seed is None else args.seed
+    first = None
+    for _ in range(args.repeat):
+        run = Run(scenario, seed, first and first.records, args.stop, args.then)
+        try:
+            run.go()
+        except Diverged as e:
+            print(f"sim: {scenario.name}, seed {seed}: not the same twice: {e}")
+            return 3
+        first = first or run
+    path = OUT / f"{Path(args.scenario).stem}-{seed}.trace"
+    save(first, path)
+    report(first)
+    print(f"{len(first.records)} records{f', the same {args.repeat} times' if args.repeat > 1 else ''}. Replay them with")
+    print(f"  python3 tools/sim.py replay {shown(path)}")
+    return 0 if first.result == "passed" else 1
+
+
+def replay_command(args):
+    scenario, seed, fixtures, result, records = load(args.trace)
+    for path, identity in fixtures:
+        if not (ROOT / path).exists() or digest(ROOT / path) != identity:
+            print(f"sim: {path} is not the build that was recorded")
+    run = Run(scenario, seed, records, args.stop, args.then)
+    try:
+        run.go()
+    except Diverged as e:
+        print(f"sim: {scenario.name}, seed {seed}: {e}")
+        return 3
+    report(run)
+    if run.result != result:
+        print(f"the recording {result}")
+        return 3
+    print(f"all {len(records)} records are the recorded ones")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(required=True)
+    one = commands.add_parser("run", help="run a scenario and save its trace")
+    one.add_argument("scenario")
+    one.add_argument("--seed", type=int)
+    one.add_argument("--repeat", type=int, default=1, help="run it so many times, each in a fresh world, and compare")
+    one.set_defaults(go=run_command)
+    again = commands.add_parser("replay", help="run a trace's scenario again and compare every record")
+    again.add_argument("trace")
+    again.set_defaults(go=replay_command)
+    for p in (one, again):
+        p.add_argument("--stop", type=stop_at, metavar="event:N|time:T", help="stop there and take commands")
+        p.add_argument("--then", metavar="COMMANDS", help="the commands, separated by ;, in place of a terminal's")
+    args = parser.parse_args()
+    if args.then is not None and not args.stop:
+        parser.error("--then goes with --stop")
+    if args.seed is not None and not 0 <= args.seed < 2**64 if hasattr(args, "seed") else False:
+        parser.error("a seed is 0 to 2^64 - 1")
+    try:
+        return args.go(args)
+    except Quit:
+        return 0
+    except (Broken, OSError) as e:
+        print(f"sim: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

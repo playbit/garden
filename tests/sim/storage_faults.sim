@@ -1,0 +1,61 @@
+garden-sim 1
+# One operation fails, by its number. Bedrock takes an interrupted or a
+# short operation again and stops at an error (bedrock/store_device.c). The
+# next boot finds what was acknowledged.
+world storage
+seed 11
+
+do boot
+do create notes
+do create drawing
+do commit notes 20
+do commit drawing 9
+do flush
+run idle
+
+mark retried
+do fault write +2 eintr
+do fault write +5 short
+do fault read +2 short
+do fault sync +1 eintr
+do commit notes 30
+do flush
+do check
+run idle
+expect event "eintr"
+expect event "short"
+expect event "acknowledged"
+expect no event "bedrock stopped"
+
+mark write
+do fault write +3 eio
+do commit notes 4
+do flush
+run idle
+expect event "bedrock stopped: store: write failed"
+expect power == off
+do boot
+run idle
+expect event "recovered: generation"
+
+mark sync
+do fault sync +1 eio
+do commit drawing 4
+do flush
+run idle
+expect event "bedrock stopped: store: fsync failed"
+expect no event "acknowledged"
+do boot
+run idle
+expect event "recovered: generation"
+
+mark read
+do power-cut
+do fault read +4 eio
+do boot
+run idle
+expect event "bedrock stopped: store: read failed"
+do boot
+do check
+run idle
+expect event "checked: generation"

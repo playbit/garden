@@ -1,0 +1,53 @@
+garden-sim 1
+# Power is lost on either side of a flush's two durability boundaries. What
+# was acknowledged is there after every reopen (docs/store.md, "Writing").
+world storage
+seed 7
+
+do boot
+do create notes
+do commit notes 12
+do flush
+run idle
+expect generation == $acked
+
+# Before the first sync: the flush in flight never happened.
+mark before
+do commit notes 5
+do fault sync +1 power-before
+do flush
+run idle
+expect power == off
+expect no event "acknowledged"
+do boot
+run idle
+expect event "recovered: generation"
+expect generation == $acked
+
+# After the second sync, before the caller hears of it: it did happen.
+mark after
+do commit notes 5
+do fault sync +2 power-after
+do flush
+run idle
+expect power == off
+expect no event "acknowledged"
+do boot
+run idle
+expect event "recovered: generation"
+
+# While the superblock's two copies are being written.
+mark between
+do commit notes 40
+do fault sync +2 power-before
+do flush
+run idle
+do boot
+run idle
+expect event "recovered: generation"
+do commit notes 3
+do flush
+do check
+run idle
+expect event "acknowledged"
+expect event "checked: generation"
