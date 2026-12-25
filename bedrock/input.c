@@ -48,7 +48,7 @@ struct device {
     bool                 recovery; /* the Pi 5 board button */
     bool                 review_down;
     uint32_t             buttons; /* presses delivered before local review */
-    bool                 direct; /* touchscreen, including single-contact fallback */
+    bool                 direct;  /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
