@@ -122,11 +122,12 @@ are ignored. So are blank lines and lines starting with `#`. Lines end
 with LF. A document that says anything else, repeats the setting or
 omits it is refused whole. Saved documents keep this meaning.
 
-[Home](../src/sys/home/clock.g) remembers the document by its file
-identity in the desktop's own persistent root. The first change creates
+A small [program](../src/sys/home/clock/document.g) in a cell of its own
+remembers the document by its file identity in the desktop's persistent
+state and does Home's reading and saving. The first change creates
 `Settings/Clock` in Personal, or the next free name up to `Clock 9`.
-After that the file can be renamed or moved. A second desktop has its
-own root and chooses its own document.
+After that the file can be renamed or moved. A second desktop runs its
+own and chooses its own document.
 
 - **Saving** replaces the revision last read, and only the number in it.
   Notes and spacing stay as they were.

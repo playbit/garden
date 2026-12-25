@@ -90,100 +90,105 @@ fn compose old str, value int -> buffer LIMIT byte = {
   out
 }
 
--- Which file this desktop uses. Before the first save there is none. A
--- request without a file is a creation whose receipt has yet to be read.
-type Choice = rec file std.fs.FileRef, request std.fs.RequestId
+-- What the document's cell last found. A draft keeps the edition it was
+-- made from, so it can never be saved over a text the page has not shown.
+type State = rec
+  offset int,
+  edition int,
+  file std.fs.FileRef,
+  status std.fs.Status,
+  problem Problem,
+  line int,
+  failure std.fs.Status,
+  unsettled bool
 
-persist choice Choice
+global now State
 
--- What the desktop shows: the last valid offset read or saved, else UTC.
-global offset int
-
--- The bytes behind it and the revision a save must replace.
-global text buffer LIMIT byte
-
-global revision std.fs.Token
-
--- Counts the texts read or saved. A draft keeps the one it was made
--- from, so it can never be saved over a text the person has not seen.
-global edition int
-
-global base int
-
--- Why the current file cannot be used. The offset above stays.
-global problem Problem
-
-global line int
-global status std.fs.Status
-
--- A change waits here until its save succeeds. The worker saves `wanted`
--- so another press during a save cannot be mistaken for the saved one.
+-- A change waits here until its save succeeds. `sent` is the one on its
+-- way, so another press meanwhile cannot be mistaken for the saved one.
 global draft opt int
 
+global sent opt int
+global base int
 global failure std.fs.Status
-global wanted int
 global busy bool
 
-type Ask = enum#u32 Read#0 | Save#1 | Replace#2
+type Kind = enum#u32 Read#0 | Save#1 | Replace#2 | Create#3
+type Ask = rec what Kind, value int, base int
 
 global asks opt wchan Ask
-global answers opt rchan bool
+global answers opt rchan State
+global child opt cell
+
+-- What the document's cell starts with. The first read is already asked
+-- for. When that cell cannot start or ends, its answers close.
+--
+-- A filesystem call takes more coroutine stacks than Home has to spare
+-- beside its open drawings, so the caller gives the document a cell.
+fn begin root std.fs.Root -> document.Start = {
+  let ask, requests = channel Ask 1
+  let reply, states = channel State 1
+  asks = Some ask
+  answers = Some states
+  busy = false
+  reread ()
+  document.Start { root, requests, reply }
+}
 
 fn available -> bool = if asks then true else false
 
-fn ask what Ask = {
-  if busy then return
+fn ask what Kind, value int = {
   select {
-    send asks what ok => busy = ok
+    send asks Ask { what, value, base } ok => busy = ok
     default => { }
   }
   std.ui.again ()
 }
 
-fn save = {
-  base = edition
-  submit Save
-}
+fn reread = { if !busy then ask Read 0 }
 
-fn submit what Ask = {
+fn submit what Kind = {
   if busy then return
   if let value = draft then {
-    wanted = value
-    ask what
+    sent = Some value
+    ask what value
   }
 }
 
-fn change minutes int = {
-  let now = if let value = draft then value else offset
-  choose_offset (look.max FIRST (look.min LAST (now + minutes)))
-}
-
-fn utc = choose_offset 0
-
-fn choose_offset minutes int = {
-  if draft then { } else base = edition
-  draft = Some minutes
-  failure = std.fs.Ok
-  submit Save
-  std.ui.again ()
-}
-
--- The file is out of reach. Give what the clock shows a new one.
-fn recreate = {
+fn save = {
   if busy then return
-  choice = Choice { }
-  trim text
-  problem = Fine
-  status = std.fs.Ok
-  replace ()
+  base = now.edition
+  submit Save
 }
 
 -- Write a whole new document over whatever this one says now.
 fn replace = {
   if busy then return
-  if draft then { } else draft = Some offset
-  base = edition
+  if draft then { } else draft = Some now.offset
+  base = now.edition
   submit Replace
+}
+
+-- The file is out of reach. Give what the clock shows a new one.
+fn recreate = {
+  if busy then return
+  if draft then { } else draft = Some now.offset
+  submit Create
+}
+
+fn change minutes int = {
+  let shown = if let value = draft then value else now.offset
+  choose_offset (look.max FIRST (look.min LAST (shown + minutes)))
+}
+
+fn utc = choose_offset 0
+
+fn choose_offset minutes int = {
+  if draft then { } else base = now.edition
+  draft = Some minutes
+  failure = std.fs.Ok
+  submit Save
+  std.ui.again ()
 }
 
 fn discard = {
@@ -192,172 +197,25 @@ fn discard = {
   std.ui.again ()
 }
 
--- A press made during the save goes out next. A failed save waits for
--- the person.
-fn answered message opt bool = {
+-- A press made during a save goes out next, from the text just saved. A
+-- failed save waits for the person.
+fn answered message opt State = {
   busy = false
-  if message then {
+  if let state = message then {
+    now = state
+    if let value = sent then {
+      failure = state.failure
+      if failure == std.fs.Ok then {
+        base = state.edition
+        if let latest = draft then { if latest == value then draft = None }
+      }
+    }
+    sent = None
     if failure == std.fs.Ok then submit Save
   } else {
     asks = None
     answers = None
-    status = std.fs.Offline
+    child = None
   }
   std.ui.again ()
-}
-
--- The task opens a session for each operation and gives it back. The
--- open drawings can hold all but one of the service's sessions. Settle a
--- creation of unknown outcome before saving again, or it makes two files.
--- A rename changes the revision too. When the text is still the one the
--- draft was made from there is nothing to ask, so save over it again.
-fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
-  var root = given
-  var what = Read
-  var reread = false
-  loop {
-    if what == Read || reread || unsettled () then read (ref root)
-    if what != Read then {
-      let known = base == edition && (problem == Fine || what == Replace)
-      failure = if status != std.fs.Ok then status else if known then write (ref root) else std.fs.Conflict
-      if failure == std.fs.Conflict && known && !reread then {
-        reread = true
-        continue
-      }
-    }
-    reread = false
-    if !send reply true then return
-    what = if let next = recv requests then next else return
-  }
-}
-
-fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
-
-fn read root ref std.fs.Root = {
-  use std.fs
-  let connected, access = fs.session root
-  status = connected
-  if let session = access then {
-    var s = session
-    if unsettled () then {
-      let made = fs.recover (ref s) choice.request
-      if made.status == fs.Ok then choose made.info else if made.status == fs.Missing then choice = Choice { } else {
-        status = made.status
-        return
-      }
-      commit choice
-    }
-    if choice.file.file == 0 then return
-    let file = fs.lookup (ref s) choice.file.file
-    status = file.status
-    if status != fs.Ok then return
-    var fresh = buffer LIMIT byte
-    let loaded = body (ref s) file (ref fresh)
-    let _ = fs.close (ref s) file.file 0 { }
-    if loaded == fs.Ok then return accept fresh file.info.revision
-    if loaded != fs.Invalid && loaded != fs.Conflict then status = loaded else {
-      trim text
-      edition = edition + 1
-      revision = file.info.revision
-      problem = if loaded == fs.Conflict then Both else Text
-    }
-  }
-}
-
-fn choose info std.fs.FileInfo = {
-  choice = Choice { file = std.fs.FileRef { info.filesystem, info.file } }
-}
-
--- Two unmerged versions of the file are a conflict to resolve in the
--- file, never a silent pick.
-fn body s ref std.fs.Session, file std.fs.Result, out ref buffer LIMIT byte -> std.fs.Status = {
-  use std.fs
-  if file.info.file != choice.file.file || !std.ap.equal file.info.filesystem choice.file.filesystem then return fs.CrossFilesystem
-  if !fs.hasblob file.info then return fs.Invalid
-  let second, _ = fs.head s file.file 1
-  if second != fs.End then return if second == fs.Ok then fs.Conflict else second
-  let size = load int file.info.descriptor 8
-  if size < 0 || size > LIMIT then return fs.Invalid
-  var bytes = arr fs.CHUNK byte
-  while out.len < size {
-    let got, n = fs.read s file.file out.len bytes
-    if got != fs.Ok then return got
-    if n <= 0 || n > size - out.len then return fs.Damaged
-    for c in bytes[0..n] { push out c }
-  }
-  fs.Ok
-}
-
-fn accept fresh str, at_revision std.fs.Token = {
-  let p = parse fresh
-  if !std.ap.equal text fresh then edition = edition + 1
-  trim text
-  for c in fresh { push text c }
-  revision = at_revision
-  problem = p.problem
-  line = p.line
-  if problem == Fine then offset = p.offset
-}
-
--- A reply lost after publication leaves its receipt. Read that before
--- telling the person the change was not saved.
-fn write root ref std.fs.Root -> std.fs.Status = {
-  use std.fs
-  let id = std.session.request ()
-  if id.client == 0 then return fs.Unavailable
-  let value = wanted
-  let fresh = compose text value
-  if fresh.len == 0 then return fs.Full
-  var result = fs.Result { }
-  for attempt in 0..2 {
-    let connected, access = fs.session root
-    if let session = access then {
-      var s = session
-      result = if attempt == 0 then publish (ref s) fresh id else fs.recover (ref s) id
-    } else return connected
-    if attempt == 1 && result.status == fs.Missing then return fs.Offline
-    if result.status != fs.Offline then break
-  }
-  if result.status == fs.Missing then status = fs.Missing
-  if result.status != fs.Ok then return result.status
-  if choice.file.file != result.info.file then {
-    choose result.info
-    commit choice
-  }
-  status = fs.Ok
-  accept fresh result.info.revision
-  base = edition
-  if let latest = draft then { if latest == value then draft = None }
-  fs.Ok
-}
-
-fn publish s ref std.fs.Session, fresh str, id std.fs.RequestId -> std.fs.Result = {
-  use std.fs
-  let w = if choice.file.file != 0 then fs.replace s choice.file revision else create s id
-  if w.status != fs.Ok then return w
-  var done = 0
-  while done < fresh.len {
-    let put, n = fs.write s w.file done fresh[done..fresh.len]
-    if put != fs.Ok || n <= 0 then {
-      let _ = fs.close s w.file fs.DISCARD ({ })
-      return fs.Result { status = (if put == fs.Ok then fs.Damaged else put) }
-    }
-    done = done + n
-  }
-  fs.close s w.file fs.SYNC id
-}
-
--- The name is only a place to put a new file. Keep the request first so
--- a restart can find the file it made. An existing Clock is someone's.
-fn create s ref std.fs.Session, id std.fs.RequestId -> std.fs.Result = {
-  use std.fs
-  choice = Choice { request = id }
-  commit choice
-  var made = fs.Result { status = fs.Occupied }
-  for n in 1..10 {
-    let name = if n == 1 then look.words "Settings/Clock" else look.num "Settings/Clock " n
-    made = fs.open s name (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
-    if made.status != fs.Occupied then break
-  }
-  made
 }

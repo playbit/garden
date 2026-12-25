@@ -152,11 +152,7 @@ fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.sce
     return
   }
   files.stage = files.Reading
-  let ask, asks = channel clock.Ask 1
-  let reply, answers = channel bool 1
-  clock.asks = Some ask
-  clock.answers = Some answers
-  let _ = spawn coro clock.follow std.fs.Root { clone root.tx } asks reply
+  clock.child = spawn prog clock.document.main "clock" (clock.begin std.fs.Root { clone root.tx })
   serve actions notify out (ref root) session
 }
 

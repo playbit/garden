@@ -15,41 +15,44 @@ type Shown = rec
   status std.fs.Status,
   problem sys.home.clock.Problem
 
--- Press again while the worker is finding out that the first press lost
--- to another editor, after it reads and before it answers.
-fn twice value int = {
-  use sys.home.clock
-  clock.change value
-  let known = clock.edition
-  while clock.edition == known { yield () }
-  clock.change value
-}
+fn hear = select { recv sys.home.clock.answers state => sys.home.clock.answered state }
 
--- Run the production task and its answers without a window. An early
--- press comes before the first read has found the document.
-fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId, early int = {
+-- Run the page's state and the production document cell, without a
+-- window. An early press comes before the first read has answered.
+fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
   use sys.home.clock
-  let ask, asks = channel clock.Ask 1
-  let reply, answers = channel bool 1
-  clock.asks = Some ask
-  clock.busy = true
-  if unsettled.client != 0 then clock.choice = clock.Choice { request = unsettled }
-  let _ = spawn coro clock.follow std.fs.Root { root } asks reply
+  clock.child = spawn cell clock.document.main "clock" (clock.begin std.fs.Root { root })
   if early != 0 then clock.change early
-  while clock.busy { clock.answered (recv answers) }
+  while clock.busy { hear () }
   for step in steps {
     match step.what {
-      Look => clock.ask clock.Read
+      Look => clock.reread ()
       Change => clock.change step.value
       Save => clock.save ()
       Replace => clock.replace ()
       Discard => clock.discard ()
       Recreate => clock.recreate ()
-      Twice => twice step.value
+      Twice => {
+        clock.change step.value
+        clock.change step.value
+      }
     }
-    while clock.busy { clock.answered (recv answers) }
-    try send step.reply Shown { clock.offset, clock.choice.file.file, (if clock.draft then true else false), clock.failure, clock.status, clock.problem }
+    while clock.busy { hear () }
+    try send step.reply Shown { clock.now.offset, clock.now.file.file, (if clock.draft then true else false), clock.failure, clock.now.status, clock.now.problem }
   }
+}
+
+-- A desktop that stopped after it asked for a new file and before it
+-- heard back. Its document's cell starts with only the request.
+fn stopped start sys.home.clock.document.Start, lost std.fs.RequestId = {
+  use sys.home.clock.document
+  document.choice = document.Choice { request = lost }
+  document.main start
+}
+
+fn asked ask wchan sys.home.clock.Ask, states rchan sys.home.clock.State -> sys.home.clock.State = {
+  assert send ask sys.home.clock.Ask { }
+  try recv states
 }
 
 fn tell desk ref Desk, what Kind, value int -> Shown = {
@@ -120,15 +123,15 @@ fn rename s ref std.fs.Session, id int, name str = {
 }
 
 fn main tx wchan std.fs.Attach = {
-  use std.fs sys.home.clock
+  use sys.home.clock std.fs
   formats ()
   print "home_clock: format accepts notes, refuses the rest, keeps other bytes\n"
   var root = fs.Root { tx = clone tx }
   var s = fs_client.connected (ref root)
   let first, a = channel Step
   let second, b = channel Step
-  let desk1 = try spawn cell desktop "first" (clone tx) a fs.RequestId { } 0
-  let _ = try spawn cell desktop "second" (clone tx) b fs.RequestId { } 0
+  let desk1 = try spawn cell desktop "first" (clone tx) a 0
+  let _ = try spawn cell desktop "second" (clone tx) b 0
   var one = Desk { first }
   var two = Desk { second }
   let fresh = tell (ref one) Look 0
@@ -201,7 +204,7 @@ fn main tx wchan std.fs.Attach = {
   drop one
   assert try await desk1 == 0
   let retry, c = channel Step
-  let _ = try spawn cell desktop "first" (clone tx) c fs.RequestId { } 60
+  let _ = try spawn cell desktop "first" (clone tx) c 60
   var three = Desk { retry }
   let early = tell (ref three) Look 0
   assert early.draft && early.failure == fs.Conflict
@@ -212,16 +215,16 @@ fn main tx wchan std.fs.Attach = {
   let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
   fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
   let made = fs.close (ref s) w.file fs.SYNC lost
-  let third, d = channel Step
-  let _ = try spawn cell desktop "third" (clone tx) d lost 0
-  var four = Desk { third }
-  let settled = tell (ref four) Look 0
-  assert settled.file == made.info.file && settled.offset == 45
-  let fourth, e = channel Step
-  let _ = try spawn cell desktop "fourth" tx e (std.session.request ()) 0
-  var five = Desk { fourth }
-  let unmade = tell (ref five) Look 0
-  assert unmade.file == 0 && unmade.offset == 0 && unmade.status == fs.Ok
+  let ask3, asks3 = channel clock.Ask 1
+  let reply3, states3 = channel clock.State 1
+  let _ = try spawn cell stopped "third" clock.document.Start { fs.Root { clone tx }, asks3, reply3 } lost
+  let settled = asked ask3 states3
+  assert settled.file.file == made.info.file && settled.offset == 45
+  let ask4, asks4 = channel clock.Ask 1
+  let reply4, states4 = channel clock.State 1
+  let _ = try spawn cell stopped "fourth" clock.document.Start { fs.Root { tx }, asks4, reply4 } (std.session.request ())
+  let unmade = asked ask4 states4
+  assert unmade.file.file == 0 && unmade.offset == 0 && unmade.status == fs.Ok
   print "home_clock: a creation without its reply was found by receipt\n"
   print "home_clock: both desktops reopened their own documents\n"
   print "home_clock: ok\n"
