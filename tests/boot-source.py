@@ -16,6 +16,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from compiler_checks import no_compiler
 from desktop.recovery import HOME, show_home
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -207,7 +208,7 @@ def exercise(tmp, name, packaged):
         report(returned)
         assert f"{first} in slot current, attempt 1" in returned, returned
         assert "G4 child: first edition" in returned and "current copied to good" in returned
-        assert "cc-service:" not in returned
+        assert no_compiler(returned)
         # A packaged owner can leave the old first -> second entry.
         # Reconfirming exactly first must forget that stale choice.
         manage()
@@ -476,7 +477,7 @@ fn finish = {
         assert "needs a GPU port" in headless and "G root ready" not in headless, headless
         warm = garden("boot", "network=0", "offscreen=1", "buildport=0", desktop)
         assert "home: on screen" in warm and "init: G root ready" in warm, warm
-        assert "cc-service:" not in warm and "no slot holds" not in warm, warm
+        assert no_compiler(warm) and "no slot holds" not in warm, warm
 
         def activate_offline(digest, halt=False):
             garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",

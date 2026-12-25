@@ -202,7 +202,8 @@ static int protect(struct graph* g, const uint8_t hash[32]) {
  * the reader, sharing marks but never its transfer or member budgets. */
 static int read_closure(
     struct graph*           g,
-    const uint8_t           root[32],
+    const uint8_t*          roots,
+    uint32_t                count,
     struct share_inventory* inv,
     char                    name[DEF_STR_MAX],
     bool                    collecting) {
@@ -213,8 +214,9 @@ static int read_closure(
     inv->count = inv->bytes = inv->max_group = 0;
     if (name)
         graph_model_clear(g->m);
-    if (!reference(g, inv, root))
-        return 0;
+    for (uint32_t i = 0; i < count; i++)
+        if (!reference(g, inv, roots + 32 * i))
+            return 0;
     uint32_t root_group = 0, index = 0;
     for (uint32_t i = 0; i < inv->count; i++) {
         const uint8_t* b = w->objects[i];
@@ -254,15 +256,17 @@ static int read_closure(
 }
 
 enum share_result share_source(
-    struct graph* g, const uint8_t root[32], struct share_inventory* inv) {
-    if (!read_closure(g, root, inv, NULL, false))
+    struct graph* g, const uint8_t* roots, uint32_t count, struct share_inventory* inv) {
+    if (!count || count > SHARE_OBJECTS)
+        return SHARE_ERROR;
+    if (!read_closure(g, roots, count, inv, NULL, false))
         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     return SHARE_OK;
 }
 
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
-    if (!read_closure(g, root, inv, name, false))
+    if (!read_closure(g, root, 1, inv, name, false))
         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
@@ -401,7 +405,7 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
             return graph_end(g, 2);
         if (flags == SHARE_ON_DEMAND) {
             char name[DEF_STR_MAX];
-            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name, false))
+            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, 1, inv, name, false))
                 count++;
             else {
                 if ((count < SHARE_PINS_MAX && !g->walk->missing) || dropped == 2 * SHARE_PINS_MAX)
@@ -704,7 +708,7 @@ static int collect(struct graph* g, struct share_inventory* inv, uint32_t* remov
     if (!share_roots(g, &roots))
         return 0;
     for (uint32_t i = 0; i < roots.count; i++)
-        if (!read_closure(g, roots.id[i], inv, NULL, true))
+        if (!read_closure(g, roots.id[i], 1, inv, NULL, true))
             return 0;
 
     /* A pending inventory may lack dependencies. Mark it last so it

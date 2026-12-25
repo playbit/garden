@@ -702,9 +702,9 @@ fn pixels = {
   let chord = std.scene.MOD_ALT | std.scene.MOD_META
   assert rail.shortcut ui.KEY_UP chord == rail.ChangeSpace
   assert rail.shortcut ui.KEY_DOWN chord == rail.ChangeSpace
-  assert said (home.settings.clock 29966296 false) "Tue Dec 22, 22:16"
-  assert said (home.settings.clock 28486080 false) "Thu Feb 29, 00:00"
-  assert said (home.settings.clock (-1) false) "Wed Dec 31, 23:59"
+  assert said (home.settings.words 29966296 false) "Tue Dec 22, 22:16"
+  assert said (home.settings.words 28486080 false) "Thu Feb 29, 00:00"
+  assert said (home.settings.words (-1) false) "Wed Dec 31, 23:59"
   rail.climb ()
   assert rail.shortcut ui.KEY_UP chord == rail.Unbound
   assert rail.shortcut ui.KEY_DOWN chord == rail.Unbound

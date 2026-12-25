@@ -1,14 +1,12 @@
--- Settings belong to the current browser visit. The clock offset and
--- demo interfaces are shared across browser windows for this session.
-global offset int
-
+-- The clock's offset is a document (sys.home.clock). The demo interfaces
+-- are shared across browser windows for this session.
 global tick opt MonoTime
 
 -- Only schedule a minute boundary while a clock is on screen.
 fn now compact bool -> buffer 64 byte = {
   let ns = walltime ()
   tick = Some (monotime () + 1minute - ns % int 1minute * 1ns)
-  clock (ns / int 1minute + offset) compact
+  words (ns / int 1minute + clock.offset) compact
 }
 
 fn hours minutes int -> buffer 64 byte = {
@@ -24,7 +22,7 @@ fn hours minutes int -> buffer 64 byte = {
 
 -- UTC minutes plus the chosen display offset. Count March-based years
 -- in a Gregorian 400-year cycle so leap days always end a year.
-fn clock minutes int, compact bool -> buffer 64 byte = {
+fn words minutes int, compact bool -> buffer 64 byte = {
   let minuteofday = (minutes % 1440 + 1440) % 1440
   let time = hours minuteofday
   if compact then return time
@@ -69,30 +67,103 @@ fn view pane ref files.Browser, id int, w int = {
   } else if id == files.DATE_TIME then {
     let narrow = w < 240
     if narrow then ui.text (now false) look.colors.text else look.kv "Clock" (now false) 100 look.colors.quiet
-    var zone = look.words (if offset < 0 then "UTC-" else "UTC+")
-    data.add (ref zone) (hours (if offset < 0 then -offset else offset))
-    look.kv "Display offset" zone 100 look.colors.quiet
-    ui.box { row = !narrow, gap = 6 } {
-      ui.box { row = true, gap = 6 } {
-        if look.button 1 "-1 h" false then adjust (-60)
-        if look.button 2 "-15 m" false then adjust (-15)
-        if look.button 3 "UTC" false then adjust (-offset)
-      }
-      ui.box { row = true, gap = 6 } {
-        if look.button 4 "+15 m" false then adjust 15
-        if look.button 5 "+1 h" false then adjust 60
-      }
-    }
-    ui.para "This offset applies to the Skyview clock for this session." look.colors.quiet
+    look.kv "Display offset" (zone clock.offset) 100 look.colors.quiet
+    date narrow
   } else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.colors.quiet
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
   }
 }
 
-fn adjust minutes int = {
-  offset = std.ui.max (-720) (std.ui.min 840 (offset + minutes))
-  std.ui.again ()
+fn zone minutes int -> buffer 64 byte = {
+  var s = look.words (if minutes < 0 then "UTC-" else "UTC+")
+  data.add (ref s) (hours (if minutes < 0 then -minutes else minutes))
+  s
+}
+
+fn joined a str, b str -> buffer 64 byte = {
+  var s = look.words a
+  data.add (ref s) b
+  s
+}
+
+-- The clock keeps its last valid offset whatever happens to the file.
+-- Every failure says what is shown now and offers the way out.
+fn date narrow bool = {
+  use std.ui std.fs
+  let drafting = if clock.draft then true else false
+  if !document.available (ref clock.link) then {
+    if clock.link.busy then return ui.para "Opening the Clock document..." look.colors.quiet
+    ui.para (joined "No files are available here. The clock shows " (zone clock.offset)) look.colors.quiet
+    if drafting then ui.para "Your offset has not been saved." look.colors.quiet
+    return
+  }
+  let failed = clock.link.failure != fs.Ok && !clock.link.busy
+  if clock.link.now.status != fs.Ok then {
+    ui.para (if clock.link.now.status == fs.Missing then "The Clock document was removed." else "The Clock document could not be opened.") look.colors.text
+    if drafting && failed then ui.para "Your offset has not been saved." look.colors.quiet
+    ui.box { row = true, gap = 6 } {
+      if clock.link.now.status != fs.Missing && look.button 9 "Try Again" true then document.reread (ref clock.link)
+      if !clock.link.now.unsettled && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.link.now.status == fs.Missing) then clock.recreate ()
+      if drafting && look.button 8 "Discard" false then clock.discard ()
+    }
+    return
+  }
+  if clock.problem != clock.Fine then {
+    ui.para (refused ()) look.colors.text
+    ui.para (if drafting && failed then "Your offset has not been saved. Repair the document, or replace all of it." else "Repair the document, or replace all of it.") look.colors.quiet
+    ui.box { row = true, gap = 6 } {
+      if look.button 9 "Read Again" true then document.reread (ref clock.link)
+      if look.button 10 (joined "Replace With " (zone (wish ()))) false then clock.replace ()
+      if drafting && look.button 8 "Discard" false then clock.discard ()
+    }
+    return
+  }
+  if let value = clock.draft then if failed then {
+    ui.para (unsaved ()) look.colors.text
+    ui.box { row = true, gap = 6 } {
+      if look.button 6 (joined "Save " (zone value)) true then clock.save ()
+      if look.button 8 "Discard" false then clock.discard ()
+    }
+    return
+  }
+  ui.box { row = !narrow, gap = 6 } {
+    ui.box { row = true, gap = 6 } {
+      if look.button 1 "-1 h" false then clock.change (-60)
+      if look.button 2 "-15 m" false then clock.change (-15)
+      if look.button 3 "UTC" false then clock.utc ()
+    }
+    ui.box { row = true, gap = 6 } {
+      if look.button 4 "+15 m" false then clock.change 15
+      if look.button 5 "+1 h" false then clock.change 60
+    }
+  }
+  ui.para (if drafting then "Saving..." else if clock.link.busy then "Reading your Clock document..." else if clock.link.now.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.colors.quiet
+}
+
+-- What a new or replaced document would say.
+fn wish -> int = if let value = clock.draft then value else clock.offset
+
+fn unsaved -> str = {
+  match clock.link.failure {
+    std.fs.Conflict => "The document changed first. Your offset has not been saved."
+    std.fs.Full => "Out of room, or too many files are open. Your offset has not been saved."
+    _ => "Your offset has not been saved."
+  }
+}
+
+fn refused -> buffer 64 byte = {
+  if clock.problem == clock.Absent then return look.words "The document has no offset_minutes."
+  if clock.problem == clock.Both then return look.words "The document has two versions from different computers."
+  if clock.problem == clock.Text then return look.words "The document is not a short text file."
+  var s = look.num "Line " clock.line
+  data.add (ref s) (match clock.problem {
+    clock.Unknown => " is not offset_minutes = a number."
+    clock.Range => " must be from -720 to 840."
+    clock.Repeated => " repeats offset_minutes."
+    _ => " needs a whole number of minutes."
+  })
+  s
 }
 
 -- Home has no grant to inspect or administer the host's interfaces.
