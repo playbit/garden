@@ -597,10 +597,12 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
   if src.status == fs.Ok then {
     if src.info.file != target.file || !std.ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
       result.status = fs.Conflict
-    } else if !rename then {
-      let expected = if action == files.KeepTrial then trial.hash else files.creating
+    } else if action == files.KeepTrial then {
+      let checked, record = std.session.inspect s src
+      if checked != fs.Ok || !std.ap.equal record.entry trial.hash then result.status = fs.Invalid
+    } else if action == files.Duplicate then {
       let checked, record = inspect s src
-      if checked != fs.Ok then result.status = checked else if !std.ap.equal record.entry expected then result.status = fs.Conflict
+      if checked != fs.Ok then result.status = checked else if !std.ap.equal record.entry files.creating then result.status = fs.Conflict
     }
     if result.status == fs.Ok then result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
     let _ = fs.close s src.file 0 { }
