@@ -15,9 +15,13 @@ desktop I have customized.
 ## Scope
 
 This describes one instance's part of the [global graph](project.md#the-vision).
-Immutable source hashes have global meaning. The proposed
+Immutable source hashes have global meaning. The sections below describe
+today's Source-owned refs and sessions. For new
 [project directories](source_plan.md#versioned-project-directories)
-give editable names a local scope and keep those hashes shareable.
+the target is filesystem-owned edits and history. Source retains binding,
+structural merge and immutable publication. A structural operation can
+[rewrite multiple files](source_plan.md#preserving-a-reference-across-a-structural-edit)
+to preserve an existing reference.
 For text and history see [names](#2-the-language-namespaces-and-files),
 [identity](#3-identity-text-code-and-source-hashes), [storage](#4-the-graph),
 [merge](#5-history-sync-and-merge), [operations](#6-the-operations) and the

@@ -13,9 +13,9 @@
 #include "bedrock/cell.h"
 #include "bedrock/display.h"
 
-#define INPUT_DEVICES_MAX 8         /* event nodes Bedrock looks at; the Mac gives two */
-#define INPUT_SCAN_NS     100000000 /* 100 ms between looks for devices */
-#define INPUT_SCAN_TRIES  30        /* 3 s: USB enumeration takes a fraction of one */
+#define INPUT_DEVICES_MAX SYS_TOUCH_DEVICES /* event nodes Bedrock looks at; the Mac gives two */
+#define INPUT_SCAN_NS     100000000         /* 100 ms between looks for devices */
+#define INPUT_SCAN_TRIES  30                /* 3 s: USB enumeration takes a fraction of one */
 
 /* Once on the Pi desktop after display setup, before evdev discovery. */
 void input_probe_panel(void);

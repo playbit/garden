@@ -696,9 +696,17 @@ fn inspect c ref Caps, t cap Memory = {
 -- grants that preceded that frame.
 -- A hidden client's nodes can stay alive. Discard its remaining
 -- gesture, including momentum, without retargeting the new space.
+-- Keep the tracking ID until lift and the recipient for a final empty
+-- report. A hidden node must never regain a stationary finger.
 fn forget k int, hiddenframe int = {
-  use std.scene.host std.scene
+  use std.scene std.scene.host
   if scene.selection.owner == k then scene.selection.clear ()
+  for d in 0..panels.len {
+    for i in 0..scene.TOUCH_SLOTS {
+      let finger = ref panels[d].fingers[i]
+      if finger.id != 0 && finger.hit.slot == k then finger.hit.node = 0
+    }
+  }
   for axis in 0..2 {
     let s = ref scrolls[axis]
     if s.hit.node == 0 || s.hit.slot != k then continue
@@ -1422,21 +1430,122 @@ fn skygesture c ref Caps, r InputRecord = {
   }
 }
 
+-- A finger belongs to the displayed target where it landed. Keep the
+-- tracking ID even for a miss so sliding onto a window never presses it.
+type Finger = rec id u32, gen int, hit std.scene.host.Hit
+
+type Panel = rec fingers arr std.scene.TOUCH_SLOTS Finger, direct bool
+
+global panels arr 9 Panel
+
+fn takefocus c ref Caps, h std.scene.host.Hit = {
+  focus = h
+  if h.slot != std.scene.host.home then select {
+    send c.picked Pick { scene = std.scene.host.cellof h, kind = Press } _ => { }
+    default => { }
+  }
+  grantafter = -1
+  keyswanted = false
+}
+
+type TouchBatch = rec first std.scene.host.Hit, recipients arr std.scene.host.CLIENTS bool, began u32
+
+-- Retire a capture on a lift, a new tracking ID or a change of owner.
+-- The old client gets an empty snapshot on its last lift. A client
+-- that inherited its slot gets nothing.
+-- Replacing every tracking ID in a single report starts a new gesture.
+fn touchframe panel ref Panel, samples TouchSamples -> TouchBatch = {
+  use std.scene.host
+  let frame = ref host.snapshots[host.visible]
+  var batch = TouchBatch { first = host.Hit { slot = -1 } }
+  var continued = false
+  for i in 0..std.scene.TOUCH_SLOTS {
+    let p = samples.points[i]
+    let finger = ref panel.fingers[i]
+    if finger.id != 0 && finger.hit.slot >= 0 then {
+      let k = finger.hit.slot
+      if host.clients[k].gen != finger.gen then finger.hit.slot = -1 else {
+        batch.recipients[k] = true
+        if !host.onscreen frame k || host.hitnode finger.hit < 0 then finger.hit.slot = -1
+      }
+    }
+    let fresh = p.id != finger.id
+    finger.id = p.id
+    if p.id == 0 then continue
+    if fresh then {
+      let x = coordinate (f32 p.x) frame.frame.ux frame.frame.scale displayw
+      let y = coordinate (f32 p.y) frame.frame.uy frame.frame.scale displayh
+      let h = chained (host.pick x y (-1))
+      finger.hit.slot = -1
+      if !h.touch || host.hitnode h < 0 then continue
+      finger.hit = h
+      finger.gen = host.clients[h.slot].gen
+      batch.recipients[h.slot] = true
+      batch.began = batch.began | u32 1 << u32 i
+      if batch.first.slot < 0 then batch.first = h
+    } else {
+      continued = true
+      if finger.hit.slot >= 0 then finger.hit = host.relocate frame finger.hit
+    }
+  }
+  if continued then batch.first.slot = -1 else panel.direct = batch.first.slot >= 0
+  batch
+}
+
+-- One message per client. Never pass another client's coordinates
+-- or the panel's tracking IDs to a scene.
+fn touchmessage panel ref Panel, samples TouchSamples, k int, began u32 -> std.scene.Touches = {
+  var msg = std.scene.Touches { kind = std.scene.MsgTouches }
+  for i in 0..std.scene.TOUCH_SLOTS {
+    let finger = ref panel.fingers[i]
+    let h = finger.hit
+    if finger.id == 0 || h.slot != k then continue
+    let p = samples.points[i]
+    msg.active = msg.active | u32 1 << u32 i
+    msg.points[i] = std.scene.Touch { h.node, coordinate (f32 p.x) h.ux h.scale displayw - h.ox, coordinate (f32 p.y) h.uy h.scale displayh - h.oy }
+  }
+  msg.began = msg.active & began
+  msg
+}
+
+fn touches c ref Caps, r InputRecord = {
+  let samples = try decode TouchSamples (inputpayload r)
+  let panel = ref panels[int r.code]
+  let batch = touchframe panel samples
+  if batch.first.slot >= 0 then {
+    use std.scene.selection
+    if selection.anchor != selection.head then std.scene.host.dirty = true
+    selection.clear ()
+    takefocus c batch.first
+    updatecaret c
+  }
+  for k in 0..std.scene.host.CLIENTS {
+    if !batch.recipients[k] then continue
+    var msg = touchmessage panel samples k batch.began
+    msg.device = r.code
+    msg.time = r.time
+    tellinput c k (encode msg)
+  }
+}
+
 -- A record from the Input: the pointer moved, so the cursor and the
 -- target follow; a button makes the target the grab and the focus; a key
 -- goes to the focus; the wheel to the target.
 -- A coalesced move may arrive after a newer queued button or wheel.
 fn oninput c ref Caps, r InputRecord = {
-  if (r.kind == Move || r.kind == Button || r.kind == Wheel) && r.time >= pointertime then {
+  let pointing = r.kind == Move || r.kind == Button || r.kind == Wheel || r.kind == Touch
+  if pointing && r.time >= pointertime then {
     pointertime = r.time
-    let show = r.logical != POINTER_TOUCH
+    let show = r.kind != Touch && r.logical == 0
     if show != cursorshown then {
       cursorshown = show
       movedcursor = true
       if inputdirtyns == 0 then inputdirtyns = r.time
     }
   }
+  if r.kind == Touch then return touches c r
   if r.kind == Wheel && r.code == WHEEL_SKY then return skygesture c r
+  if pointing && r.logical > POINTER_TOUCH && panels[int (r.logical - POINTER_TOUCH)].direct then return
   if r.kind == Button || r.kind == Wheel && (r.gesture == WHEEL_BEGIN || r.gesture == 0) then {
     releasepulls r
     scrolls = arr 2 Scroll
@@ -1463,7 +1572,7 @@ fn input c ref Caps, r InputRecord = {
   if r.kind == Composition then {
     if rail.overview () then return
     let action = if r.code == 0 then scene.Mark else if r.code == 1 then scene.Decide else scene.CancelMark
-    sendcomposition c r.gesture { kind = scene.MsgComposition, action = action, start = r.start, end = r.end, before = r.logical, textsize = r.textsize, text = compositiontext r }
+    sendcomposition c r.gesture { kind = scene.MsgComposition, action = action, start = r.start, end = r.end, before = r.logical, textsize = r.textsize, text = inputpayload r }
     return
   }
   let x = f32 r.x + f32 r.start / 65536
@@ -1521,15 +1630,7 @@ fn input c ref Caps, r InputRecord = {
         }
         repoint c grab r.time false
       }
-      if grab.slot >= 0 && grab.bar == 0 then {
-        focus = grab
-        if grab.slot != host.home then select {
-          send c.picked Pick { scene = host.cellof grab, kind = Press } _ => { }
-          default => { }
-        }
-        grantafter = -1
-        keyswanted = false
-      }
+      if grab.slot >= 0 && grab.bar == 0 then { takefocus c grab }
       if free && grab.bar != 0 && r.code == scene.BUTTON_LEFT then {
         barheld = true
         barpress ()

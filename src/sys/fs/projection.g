@@ -193,6 +193,7 @@ fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, co
     node.head = versions.len
   }
   push history (copy saved)
+  changed ()
 }
 
 -- Compare all mounted forward rows, including binding names, selected

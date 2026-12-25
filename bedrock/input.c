@@ -26,18 +26,11 @@
 /* Linux type B multitouch, Documentation/input/multi-touch-protocol.rst.
  * The Goodix controller reports up to ten contacts. Axis values belong
  * to a slot and can be omitted when unchanged, even across reports. */
-#define CONTACTS 10
-
-struct contact {
-    int32_t x, y;
-    bool    active;
-};
-
 struct contacts {
-    struct contact points[CONTACTS];
-    uint32_t       slot, count;
-    int32_t        x, y, pointer_x, pointer_y;
-    bool           enabled, pressed, scrolling, lifted, changed, dropped;
+    struct sys_touch points[SYS_TOUCH_SLOTS];
+    uint32_t         slot, count, device;
+    int32_t          x, y, pointer_x, pointer_y;
+    bool             enabled, pressed, scrolling, lifted, changed, dropped, blocked;
 };
 
 struct device {
@@ -224,16 +217,16 @@ static bool multitouch(struct device* d) {
 static void contacts_restore(struct device* d) {
     struct contacts*     t = &d->contacts;
     struct input_absinfo slots;
-    int32_t              x[CONTACTS + 1] = { ABS_MT_POSITION_X };
-    int32_t              y[CONTACTS + 1] = { ABS_MT_POSITION_Y };
-    int32_t              id[CONTACTS + 1] = { ABS_MT_TRACKING_ID };
+    int32_t              x[SYS_TOUCH_SLOTS + 1] = { ABS_MT_POSITION_X };
+    int32_t              y[SYS_TOUCH_SLOTS + 1] = { ABS_MT_POSITION_Y };
+    int32_t              id[SYS_TOUCH_SLOTS + 1] = { ABS_MT_TRACKING_ID };
     int64_t              rc = linux_ioctl(d->fd, EVIOCGABS(ABS_MT_SLOT), &slots);
     if (rc == -LINUX_ENODEV)
         return;
     if (rc < 0 || slots.minimum != 0 || slots.value < 0 || slots.value > slots.maximum)
         bedrock_die("input: invalid touch slots");
     /* Keep pointer emulation when the complete set won't fit. */
-    if (slots.maximum < 1 || slots.maximum >= CONTACTS)
+    if (slots.maximum < 1 || slots.maximum >= SYS_TOUCH_SLOTS)
         return;
     rc = linux_ioctl(d->fd, EVIOCGMTSLOTS(sizeof x), x);
     if (rc >= 0)
@@ -244,13 +237,16 @@ static void contacts_restore(struct device* d) {
         return;
     if (rc < 0)
         bedrock_die("input: EVIOCGMTSLOTS failed");
-    *t = (struct contacts){ .enabled = true, .slot = (uint32_t)slots.value };
+    *t = (struct contacts){
+        .enabled = true, .slot = (uint32_t)slots.value, .device = (uint32_t)(d - devices) + 1
+    };
     for (int32_t i = 0; i <= slots.maximum; i++) {
-        t->points[i] = (struct contact){ .x = x[i + 1], .y = y[i + 1], .active = id[i + 1] >= 0 };
-        if (t->points[i].active)
+        t->points[i] =
+            (struct sys_touch){ .x = x[i + 1], .y = y[i + 1], .id = (uint32_t)id[i + 1] + 1 };
+        if (t->points[i].id)
             t->count++;
     }
-    t->lifted = t->count != 0;
+    t->blocked = t->lifted = t->count != 0;
 }
 
 /* Event node i, if it is there and is something a person presses: opened,
@@ -464,6 +460,7 @@ static void say_record(const struct sys_input* r) {
     }
     print_str(BEDROCK_STDERR, "bedrock: input: ");
     switch (r->kind) {
+        case SYS_INPUT_TOUCH:       print_str(BEDROCK_STDERR, "touch"); break;
         case SYS_INPUT_MOVE:        print_str(BEDROCK_STDERR, "move"); break;
         case SYS_INPUT_COMPOSITION: print_str(BEDROCK_STDERR, "composition"); break;
         case SYS_INPUT_BUTTON:
@@ -575,11 +572,11 @@ static void device_record(struct device* d, struct sys_input* r) {
 static void contact_axis(struct contacts* t, uint16_t code, int32_t value) {
     if (code == ABS_MT_SLOT)
         t->slot = (uint32_t)value;
-    if (t->slot >= CONTACTS)
+    if (t->slot >= SYS_TOUCH_SLOTS)
         return;
-    struct contact* p = &t->points[t->slot];
+    struct sys_touch* p = &t->points[t->slot];
     if (code == ABS_MT_TRACKING_ID) {
-        p->active = value >= 0;
+        p->id = value < 0 ? 0 : (uint32_t)value + 1;
         t->changed = true;
     } else if (code == ABS_MT_POSITION_X) {
         p->x = value;
@@ -601,7 +598,7 @@ static void contact_event(
         .code = code,
         .value = value,
         .wheel_phase = phase,
-        .pointer_source = SYS_POINTER_TOUCH
+        .pointer_source = SYS_POINTER_TOUCH + t->device
     };
     /* A KVM or paired input record can have moved the shared pointer. */
     input_pointer_set(t->pointer_x, t->pointer_y);
@@ -685,19 +682,34 @@ static void contact_report(struct contacts* t, uint64_t now, uint32_t count, int
 
 static void contacts_sync(struct device* d, uint64_t now) {
     struct contacts* t = &d->contacts;
+    struct sys_input frame = { .kind = SYS_INPUT_TOUCH, .time_ns = now, .code = t->device };
+    uint32_t         fraction;
     int64_t          x = 0, y = 0;
     uint32_t         count = 0;
-    for (uint32_t i = 0; i < CONTACTS; i++) {
-        if (t->points[i].active) {
+    for (uint32_t i = 0; i < SYS_TOUCH_SLOTS; i++) {
+        if (t->points[i].id) {
+            frame.touches[i] = (struct sys_touch){
+                .id = t->points[i].id,
+                .x = scaled(t->points[i].x, &d->x, width, 0, &fraction),
+                .y = scaled(t->points[i].y, &d->y, height, 0, &fraction)
+            };
             x += t->points[i].x;
             y += t->points[i].y;
             count++;
         }
     }
-    uint32_t fraction;
-    int32_t  px = count ? scaled((int32_t)(x / count), &d->x, width, 0, &fraction) : 0;
-    int32_t  py = count ? scaled((int32_t)(y / count), &d->y, height, 0, &fraction) : 0;
+    int32_t px = count ? scaled((int32_t)(x / count), &d->x, width, 0, &fraction) : 0;
+    int32_t py = count ? scaled((int32_t)(y / count), &d->y, height, 0, &fraction) : 0;
+    /* The emulated release must precede the empty frame so the display
+     * owner can suppress the whole click for a direct-touch target. */
+    bool publish = !t->blocked && (count || t->count);
     contact_report(t, now, count, px, py);
+    if (!count)
+        t->blocked = false;
+    if (publish) {
+        input_pointer(&frame.x, &frame.y);
+        input_inject(&frame);
+    }
 }
 
 /* A review interrupts a gesture but evdev keeps reporting the same
@@ -708,7 +720,12 @@ static void contacts_release(struct contacts* t, uint64_t now) {
     if (t->scrolling)
         contact_event(t, now, SYS_INPUT_WHEEL, wheel_axis(t->count), 0, SYS_WHEEL_CANCEL);
     t->pressed = t->scrolling = false;
-    t->lifted = t->count != 0 || t->changed;
+    if (t->count && !t->blocked) {
+        struct sys_input end = { .kind = SYS_INPUT_TOUCH, .time_ns = now, .code = t->device };
+        input_pointer(&end.x, &end.y);
+        input_inject(&end);
+    }
+    t->blocked = t->lifted = t->count != 0 || t->changed;
 }
 
 /* A dropped report loses the association between slots and fingers.
@@ -998,7 +1015,7 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
     }
     if (d->contacts.enabled && (e->type == EV_ABS || e->type == EV_SYN)) {
         if (e->type == EV_ABS && e->code == ABS_MT_TRACKING_ID && e->value >= 0)
-            d->contacts.lifted = true;
+            d->contacts.blocked = d->contacts.lifted = true;
         return false;
     }
     return true;

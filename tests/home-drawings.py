@@ -413,8 +413,19 @@ def review_existing(out, capture):
     wait('"Radius 3"')
     assert capture("alder-reverted") == latest
     close_drawing()
+    # Use a saved blank as a template after reverting the default.
+    # Only its copy should get the tested pen and the new stroke.
+    inspect("Aspen")
+    caption_menu(garden)
+    assert '"Duplicate..."' in garden("tree").partition(" surface at ")[2]
+    name("Duplicate", "Birch")
+    wait('"Radius 5"')
+    stroke((90, 210), (150, 170))
+    assert capture("birch") != b"\xff" * (512 * 512 * 3)
+    close_drawing()
     open_drawing("Aspen")
     wait('"Radius 5"')
+    assert capture("aspen") == b"\xff" * (512 * 512 * 3)
     close_drawing()
     name("New Drawing", "Fern")
     wait('"Radius 3"')
@@ -467,20 +478,83 @@ def program(tree, name, destination):
 
 
 def other_opener(tree):
-    # Same executable, two different declarations. Use a distinctive
-    # refusal as the second program's observable reply to a valid open.
-    probe = tree.parent / "probe.bin"
+    # One opaque byte is the width of a bar. A click increments it.
+    # No Sketch code, fonts or other assets are needed to open this file.
     home = tree.parent / "home.bin"
-    (tree / "probe.g").write_text("""fn main request std.open_file.OpenFile = {
+    (tree / "probe.g").write_text("""type Counter = rec prefix std.session.Prefix, width byte
+type Bar = rec out wchan std.scene.Msg, inbox rchan std.scene.Msg, width byte, edit wchan byte
+
+fn show bar Bar = {
+  use std.scene
+  var b = bar
+  let ring = try memcreate scene.RING_SIZE
+  let bytes = try map ring
+  store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
+  try sendraw b.out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
+  loop {
+    scene.put bytes { id = 1, kind = scene.Box, w = f32 b.width, h = 43, color = 0x3C00338A38173058, flags = scene.NODE_INPUT } ""
+    try send b.out (encode scene.Up { kind = scene.MsgPresent })
+    loop {
+      let m = if let packet = recv b.inbox then packet else return
+      if try scene.kind m == scene.MsgPointer then {
+        let p = try decode scene.Pointer m
+        if p.what == scene.PointerDown && b.width < 255 then break
+      }
+    }
+    b.width = b.width + 1
+    try send b.edit b.width
+  }
+}
+
+fn save s ref std.fs.Session, r std.session.Record, width byte -> std.fs.Token = {
+  use std.fs std.session
+  let w = fs.replace s r.target r.revision
+  assert w.status == fs.Ok
+  let wrote, n = fs.write s w.file 0 (encode Counter { session.Prefix { session.VERSION, r.entry }, width })
+  assert wrote == fs.Ok && n == session.SIZE + 1
+  let saved = fs.close s w.file fs.SYNC (session.request ())
+  assert saved.status == fs.Ok
+  saved.info.revision
+}
+
+fn main request std.open_file.OpenFile = {
+  use std.fs std.session std.open_file
   var q = request
-  var s = std.fs.Session { q.grant.tx, q.grant.rx, false }
-  let file = std.fs.lookup s q.selected.target.file
-  let status, r = std.session.inspect (ref s) file
-  assert status == std.fs.Ok && std.fs.same r.revision q.selected.revision
+  var s = fs.Session { q.grant.tx, q.grant.rx, false }
+  let file = fs.lookup (ref s) q.selected.target.file
+  let status, r = session.inspect (ref s) file
+  assert status == fs.Ok && fs.same r.revision q.selected.revision
   assert std.ap.equal r.entry q.selected.entry
-  try send q.ready std.fs.Denied
+  var body = arr 1 byte
+  let read, n = fs.read (ref s) file.file session.SIZE body
+  assert read == fs.Ok && n == 1
+  assert (fs.close (ref s) file.file 0 { }).status == fs.Ok
+  try send q.ready fs.Ok
+  var current = r
+  let edit, edits = channel byte
+  loop {
+    select {
+      recv q.views view => {
+        var v = if let attached = view then attached else return
+        let child = try spawn cell show Bar { clone v.out, clone v.inbox, body[0], clone edit }
+        try send v.reply open_file.Result { fs.Ok, Some child }
+      }
+      recv edits value => {
+        body[0] = try value
+        current.revision = save (ref s) current body[0]
+      }
+      recv q.saves msg => {
+        var check = if let save = msg then save else return
+        try send check.reply open_file.Saved { fs.Ok, current.revision }
+      }
+    }
+  }
 }
 """)
+    def bar(width):
+        return wait(rf'box at \S+ {width}x43 visible (\d+),(\d+) {width}x43 .*?\[input\]', timeout=155)
+
+    probe = tree.parent / "probe.bin"
     program(tree, "probe", probe)
     library = tree / "std/open_file.g"
     original = library.read_text()
@@ -508,9 +582,10 @@ fn main = {{
   let status, grant = fs.session (ref root)
   assert status == fs.Ok
   var s = try grant
-  let a, _ = session.create (ref s) "Drawings/Original" (look.unhex "{valid[0]}") (session.request ())
+  let a, original = session.create (ref s) "Drawings/Original" (look.unhex "{valid[0]}") (session.request ())
   let b, _ = session.create (ref s) "Drawings/Other" (look.unhex "{other[0]}") (session.request ())
   assert a == fs.Ok && b == fs.Ok
+  let _ = probe.save (ref s) original 137
   print "seeded sessions\\n"
   std.time.sleep 60sec
 }}
@@ -533,9 +608,38 @@ fn main = {{
     open_drawing("Other")
     wait("The saved program is unavailable")
     open_drawing("Original")
-    wait("No permission to change this file")
+    bar(137)
+    garden("halt")
+
+    # Ask the preparation service for the incompatible program first.
+    # A failed attempt must leave the destination available.
+    boot(label)
+    wait('"My Garden"')
+    assert app_jobs(CONSOLE.read_text(errors="replace")) == 1  # Volume.
+    inspect("Other")
+    name("Duplicate", "Counter copy")
+    wait("The saved program is unavailable")
+    click("Cancel")
+    inspect("Original")
+    assert "137x43" not in garden("tree")
+    name("Duplicate", "Counter copy")
+    x, y = map(int, bar(137).groups())
+    tap(x + 20, y + 20)
+    bar(138)
+    garden("input", "key 125 down", "key 17 down", "key 17 up", "key 125 up")
+    wait(r'\A(?![\s\S]*box at \S+ 138x43 )')
     assert ": fault:" not in CONSOLE.read_text(errors="replace")
-    print("Home selected the second opener and refused its same-code lookalike")
+    garden("halt")
+    boot(label)
+    wait('"My Garden"')
+    assert garden("src", "status", valid[0]).startswith("installed ")
+    assert garden("src", "hash", "main", "probe.main").split()[0] == other[0]
+    open_drawing("Original")
+    bar(137)
+    open_drawing("Counter copy")
+    bar(138)
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    print("Home duplicated a closed counter, reopened both values offline and refused the same-code lookalike")
     library.write_text(original)
     (tree / "seed.g").unlink()
     (tree / "probe.g").unlink()
@@ -718,7 +822,7 @@ def run(out, tree, origin):
     assert moved not in (pin, newer) and changed != code
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert app_jobs(log) == 3  # Volume, opener and its named view once each.
+    assert app_jobs(log) == 2  # Opener and view. The counter boot built the volume.
     garden("halt")
     boot()
     wait('"My Garden"')
