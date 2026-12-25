@@ -681,18 +681,18 @@ fn pixels = {
   assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.spaceof 0 == 0
   frame.activate { kind = desktop.RestoreActive }
   assert !rail.fullscreen && rail.nspaces == 0
-  rail.advance (rail.expansion.start + 90ms)
+  rail.advance (rail.expansion.start + 125ms)
   assert rail.phase > 0.16 && rail.phase < 0.17
-  rail.advance (rail.expansion.start + 180ms)
+  rail.advance (rail.expansion.start + 250ms)
   assert !rail.transition && rail.phase == 0
   rail.toggle ()
-  rail.advance (rail.expansion.start + 90ms)
+  rail.advance (rail.expansion.start + 125ms)
   let halfway = rail.phase
   assert halfway > 0.83 && halfway < 0.84
   rail.toggle ()
   rail.advance rail.expansion.start
   assert rail.phase == halfway
-  rail.advance (rail.expansion.start + 180ms)
+  rail.advance (rail.expansion.start + 250ms)
   assert !rail.transition && rail.phase == 0 && rail.nspaces == 0
   rail.carried = frame.HOME
   rail.place { create = true }

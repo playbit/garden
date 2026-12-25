@@ -409,15 +409,16 @@ fn shortcut logical u32, mods u32 -> Shortcut = {
 type Zoom = rec start MonoTime, initial f32
 
 const ZOOM Duration = 180ms
+const FULLSCREEN Duration = 250ms
 const SLIDE int = 180
 const SWITCH Duration = 320ms
 
 -- UI Gallery's zero-bounce spring. Normalize its travel over one duration
 -- so the live layout reaches its exact endpoint without a final jump.
-fn spring age Duration, initial f32, target f32 -> f32 = {
+fn spring age Duration, duration Duration, initial f32, target f32 -> f32 = {
   if age <= 0 then return initial
-  if age >= ZOOM then return target
-  let now = std.scene.store.sprung 1 0 (float age / float ZOOM)
+  if age >= duration then return target
+  let now = std.scene.store.sprung 1 0 (float age / float duration)
   let end = std.scene.store.sprung 1 0 1
   initial + (target - initial) * f32 ((1 - now.p) / (1 - end.p))
 }
@@ -448,7 +449,7 @@ fn advancefit now MonoTime = {
   }
   fit.amount = 1
   let target = std.ui.clampf (f32 (left (frame.index active))) 0 (limit desk)
-  fit.amount = spring (now - fit.start) 0 1
+  fit.amount = spring (now - fit.start) ZOOM 0 1
   scroll = Some (fit.initial + (target - fit.initial) * fit.amount)
 }
 
@@ -475,7 +476,7 @@ fn advance now MonoTime = {
     if id != 0 then realign (int ui.sent[int id].n.w) (-ui.sent[int id].n.scrollx)
   }
   if flying () then {
-    altitude = spring (now - flight.start) flight.initial (if mapping then 1 else 0)
+    altitude = spring (now - flight.start) ZOOM flight.initial (if mapping then 1 else 0)
     if altitude == 0 then frame.focus active
   }
   std.scene.elastic.advance (ref band) now
@@ -488,7 +489,7 @@ fn advance now MonoTime = {
   }
   sampled = now
   if !transition then return
-  phase = spring (now - expansion.start) expansion.initial (if fullscreen then 1 else 0)
+  phase = spring (now - expansion.start) FULLSCREEN expansion.initial (if fullscreen then 1 else 0)
   transition = if fullscreen then phase < 1 else phase > 0
 }
 
