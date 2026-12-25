@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 25, a virtual clock behind `sim=`](../sim-clock.md). Eight
+alternating pairs of a boot without the word. Synchronous 1,045 → 1,032 ns
+and batched 5 → 5 ns, medians.
+
 M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
 One headless VM pair measured 1,020 → 1,015 ns synchronous and
 5 → 5 ns batched.
