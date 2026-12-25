@@ -193,6 +193,12 @@ static void index_refs(struct unit* u) {
     }
 }
 
+/* Only a quoted use lexes as an identifier. The neighboring
+ * byte alone could be the quote of an adjacent name. */
+static bool quoted(const struct checker* ck, uint32_t i) {
+    return ck->u->toks[i].kind == T_LOWER && tok_is(ck, i, "use");
+}
+
 /* Keep a spelling that reaches the intended definition in the probe.
  * The probe changed only declaration names and use paths. */
 static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
@@ -254,7 +260,7 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
                         continue;
                 }
                 uint32_t left = u->toks[first_word].off;
-                if (left > start && u->src[left - 1] == '`')
+                if (quoted(p->ck, first_word))
                     left--;
                 if (left < start || !append(g, u->src + start, left - start))
                     return false;
@@ -308,7 +314,7 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
                 head--;
         }
         uint32_t left = u->toks[head].off;
-        if (left > start && u->src[left - 1] == '`')
+        if (quoted(p->ck, head))
             left--;
         if (left < start || !append(g, u->src + start, left - start)
             || !write_name(g, name, absolute))
@@ -318,7 +324,7 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
             if (u->toks[k].kind == T_COMMENT)
                 return false;
         start = t->off + t->len;
-        if (start < end && u->src[start] == '`')
+        if (quoted(p->ck, i))
             start++;
     }
     return start <= end && append(g, u->src + start, end - start);
