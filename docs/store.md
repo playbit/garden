@@ -1195,6 +1195,56 @@ Readers verify bytes against the reconstructed descriptor. Whole MAP
 materializes a standalone blob on demand to keep names, grants and
 dependencies outside the granted Space. The inline record is retained.
 
+### Local project branches (GRDNBRN1)
+
+A plain project mount can select one local branch for every session.
+The all-zero 16-byte ID selects the trunk. A fork requires a fresh
+nonzero ID chosen by the operator. Opening an absent ID fails. Repeating
+a fork returns `Occupied`. After a lost reply, open the same ID to check
+whether creation committed. Keep branch IDs unique across restored disks
+and replicas, as for File ID reservations above.
+
+The mount selects the branch so an existing FileRef still resolves in the
+project, including through an alias. A durable reference to a particular
+branch must retain its selector alongside the FileRef. A fresh filesystem
+ID per fork would require rebinding inherited references or translating
+their domains. Use separate projects for different audiences. Signed
+mounts and paired sync cannot select a local branch.
+
+The branch key for slot *i* is SHA-256 of `GRDNBRN1`, the 16 ID bytes
+and the little-endian int64 slot. Slot zero holds one immutable 80-byte
+descriptor. Slots starting at one hold ordinary file publications.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNBRN1` |
+| 8 | 16 | Logical project filesystem ID |
+| 24 | 16 | Branch ID |
+| 40 | 8 | Trunk generation count *n*, nonnegative little-endian int64 |
+| 48 | 32 | Digest of exactly those *n* trunk records |
+
+Start with 32 zero bytes. In increasing generation order, replace the
+digest by SHA-256 of the digest followed by SHA-256 of the complete
+publication record. This includes every receipt and concurrent tip.
+After checking the trunk projection, publish the descriptor with one
+synchronous finish. It shares existing records and blobs. Reopen verifies
+the entire prefix before replaying any branch publications. A missing or
+mismatched dependency fails the mount.
+
+```mermaid
+flowchart LR
+    P["Trunk generations 1–5"] --> T["Trunk generation 6 · snow"]
+    P --> D["Branch descriptor · count 5 and prefix digest"]
+    D --> B["Branch slot 1 · generation 6 · cloud"]
+```
+
+Both histories resolve generation *g* through the original key up to
+*n*. Above *n* the branch uses slot *g − n*. Each view reconstructs its
+own indexes and receipts. The prefix counts toward the same journal
+limit. Keep the prefix and all later records. This format provides no
+merge, pruning, branch deletion or branch-of-branch operation.
+[Four-boot fixture](../tests/fixtures/fs-store/fs_local_branch.g)
+
 ### Private membership records
 
 An invitation is `GRDNINV1 || filesystem[16] || account[16] ||

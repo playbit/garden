@@ -47,6 +47,7 @@ program_paths() {
       boot["sys.fs.invite"] = "fsinvite"
       boot["sys.fs.invite.delivery"] = "fsdelivery"
       boot["sys.fs.invite.removal"] = "fsremoval"
+      boot["sys.fs.branch"] = "fsbranch"
       boot["sys.fs.peer"] = "fspeer"
       boot["sys.fs.transport"] = "fstransport"
       boot["sys.replicator"] = "replicator"

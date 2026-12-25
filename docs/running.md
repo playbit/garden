@@ -3263,6 +3263,31 @@ fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
 
+### Local project branches
+
+Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
+standalone project. For the first boot choose a fresh random branch ID
+(32 lowercase hex digits, excluding the all-zero ID) and pass
+`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+`fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
+interval for a boot without births. Use one disjoint File ID ledger for
+the whole project across all branches and writable replicas. Keep the
+branch selector alongside any FileRef that must resolve on that branch.
+
+The fork retains the verified trunk through the last complete publication.
+Each mount rebuilds the shared prefix and its own suffix. Creation commits
+before clients enter. If a reply is lost or the service dies during a
+fork boot, explicitly reopen that ID to check the result. A repeated fork
+refuses an occupied ID. A branch is local to the project audience. Use
+a separate filesystem when access differs. Paired sync, branch deletion
+and pruning are unavailable for these histories.
+
+`tests/fs-peer.py` selects both histories through Init and checks independent
+receipts for the same Weather replacement. `tests/fs-local.py` boots the
+[branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) four times
+on one disk. It exercises simultaneous tips, an alias, separate births,
+orphan suffix and damaged prefix checks, and a cold reopen of both views.
+
 ### Create a private filesystem
 
 On a development instance, sign in to the account that will own the
