@@ -808,6 +808,12 @@ and seeds the source graph on first use. Allow time for the first build
 of the files service. Use `background=1` or `offscreen=1` for tests with
 that profile and `_build/garden halt -n home2` to quit.
 
+This workspace starts the Garden AP client and uses Node.js to unlock
+the development vault for sign-in and **Share**. It creates a private
+`device.secret` in the profile on first use. Keep it with the profile.
+To use an existing device secret instead, set `GARDEN_VAULT_SECRET` to
+its path on every boot. **Copy Hash** works offline.
+
 Press a tile to activate it. Option-Command-Left/Right activates the
 neighboring tile. If needed, the rail scrolls just enough to reveal
 it with a 100 ms ease-out. Command-Tab cycles forward through the

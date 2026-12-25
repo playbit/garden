@@ -14,6 +14,7 @@ if [ "${1-}" = --help ]; then
 elif [ $# -eq 0 ] || [ "$1" = dev ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
   home=_build/apps/home.g.bin
+  instance=
   if [ "$#" -gt 0 ]; then
     shift
     . ./host/macos/dev.sh
@@ -21,9 +22,21 @@ elif [ $# -eq 0 ] || [ "$1" = dev ]; then
   # fs= holds the store's blobs, among them the G model's; llm= answers
   # Home's threads with it, and on a store without it init starts no llm
   # cell and the agent service answers (docs/llm_plan.md).
-  exec _build/garden boot "$@" home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
+  set -- "$@" home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
     "$home" _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin \
     _build/apps/fs.g.bin _build/apps/llm.g.bin
+  if [ "$instance" = home2 ]; then
+    # Share through the same account, vault and transport as the installed desktop.
+    secret=${GARDEN_VAULT_SECRET:-"$profile/device.secret"}
+    if [ -z "${GARDEN_VAULT_SECRET-}" ] && [ ! -e "$secret" ]; then
+      node -e 'const bytes = require("node:crypto").randomBytes(32)
+        require("node:fs").writeFileSync(process.argv[1], bytes, {flag: "wx", mode: 0o600})' "$secret"
+    fi
+    _build/garden boot "$@" quic=7 gardenap=8 vault=9 \
+      _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin
+    exec node host/macos/profile.mjs "_build/$instance.vault" "$secret"
+  fi
+  exec _build/garden boot "$@"
 fi
 
 # name=value words are Bedrock's options (fork=<cell>, docs/m2.md 5) and go
