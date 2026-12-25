@@ -226,6 +226,8 @@ normal. Connect a USB keyboard before boot so the Input scan can find
 it. On the Touch Display 2, tap or drag with one finger. Drag two
 fingers over a scroll view to scroll it. Drag three fingers sideways
 to pan the Home rail, including over a nested scroll view.
+In Balloons, tap several letters together to pop them. To pan the
+rail, start outside the game canvas.
 Swipe four fingers up for Skyview, including from fullscreen, and
 down to dismiss it. To restore a fullscreen window, drag its preview
 onto a rail in Skyview.
@@ -523,6 +525,7 @@ python3 host/pi5/debug.py log 0
 python3 host/pi5/debug.py tree
 python3 host/pi5/debug.py shot _build/home.png
 python3 host/pi5/debug.py tap 120 163
+python3 host/pi5/debug.py multitap 240 410 610 290 1050 460
 python3 host/pi5/debug.py drag 630 56 658 70
 python3 host/pi5/debug.py move 600 300
 python3 host/pi5/debug.py key 1
@@ -530,7 +533,10 @@ python3 host/pi5/debug.py reboot
 ```
 
 Coordinates are landscape pixels from the top left. A tap sends a
-left-button click marked as direct touch, hiding the arrow. Move and
+left-button click marked as direct touch, hiding the arrow.
+`multitap` takes 1–16 pairs of coordinates and sends all contacts
+together, then lifts them together. It exercises direct-touch clients
+without synthesizing pointer clicks or Home gestures. Move and
 drag use mouse input and show it again. The tree reports visibility
 in `cursor`. Keys use Linux input codes (1 is Escape). Screenshots
 require a new filename. Stats count completed presentations, requested

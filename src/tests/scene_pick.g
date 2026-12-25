@@ -146,14 +146,14 @@ fn main = {
   assert store.put 1 plain "" 0 scene.NoReason == scene.BadKind
   host.clients[1].cell = 12
   store.stamps[1].cell = 12
-  assert store.put 1 { id = 2, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 1 { id = 2, kind = scene.Box, w = 100, h = 100, flags = scene.NODE_INPUT | scene.NODE_TOUCH } "" 0 scene.NoReason == scene.NoReason
   assert store.put 0 { id = 7, kind = scene.Box, order = 8, w = 200, h = 200, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
   var mount = scene.Node { id = 8, kind = scene.Cell, order = 9, w = 100, h = 40, cell = 12 }
   mount.radii[0] = 1000
   mount.radii[2] = 10
   mount.radii[3] = 5
   assert store.put 0 mount "" 0 (host.cellcheck 0 mount) == scene.NoReason
-  assert store.put 0 { id = 9, kind = scene.Box, order = 10, x = 40, w = 20, h = 10, flags = scene.NODE_INPUT } "" 0 scene.NoReason == scene.NoReason
+  assert store.put 0 { id = 9, kind = scene.Box, order = 10, x = 40, w = 20, h = 10, flags = scene.NODE_INPUT | scene.NODE_TOUCH } "" 0 scene.NoReason == scene.NoReason
   store.mounts[1] = store.Mount { 0, 8 }
   host.compose 8 8 0 0 false 1 1 1 false
   let round = ref host.snapshots[0]
@@ -174,6 +174,7 @@ fn main = {
   let beside = host.pickframe round 150 150 (-1)
   assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
   assert store.put 0 { id = 1, kind = scene.Cell, w = 10, h = 10, cell = 13 } "" 0 scene.NoReason == scene.BadParent
+  multitouch ()
   print "scene_pick: sibling wheel and pointer hits, node replacement, slot reuse, focus across a pending hide, number and kind refusals, fractional picks and a rounded cell's corners passed\n"
 }
 
@@ -210,3 +211,40 @@ fn pull hit std.scene.host.Hit = {
 -- The f32 whose binary32 bits are v: a NaN or an infinity, which no
 -- literal names.
 fn bits v u32 -> f32 = if let f = decode f32 (encode v) then f else panic "scene_pick: FAILED: no f32 of bits\n"
+
+-- The overlay, the embedded cell and the ordinary background each
+-- receive only what started there, even as the fingers cross.
+fn multitouch = {
+  use sys.desktop std.scene.host
+  desktop.displayw = 200
+  desktop.displayh = 200
+  host.visible = 0
+  var panel = desktop.Panel { }
+  var samples = sys.TouchSamples { }
+  for i in 0..samples.points.len { samples.points[i] = sys.TouchSample { u32 (i + 1), 50, 20 } }
+  let full = desktop.touchframe (ref panel) samples
+  let allpoints = desktop.touchmessage (ref panel) samples 1 full.began
+  assert panel.direct && full.first.slot == 1 && allpoints.began == 0xFFFF && allpoints.active == 0xFFFF
+  samples.points[0].y = 5
+  samples.points[1] = sys.TouchSample { 44, 50, 5 }
+  samples.points[2] = sys.TouchSample { 45, 150, 150 }
+  samples.points[3].id = 0
+  let split = desktop.touchframe (ref panel) samples
+  let embedded = desktop.touchmessage (ref panel) samples 1 split.began
+  let overlay = desktop.touchmessage (ref panel) samples 0 split.began
+  assert embedded.began == 0 && embedded.active == 0xFFF1
+  assert embedded.points[0].node == 2 && embedded.points[1].node == 0
+  assert overlay.began == 2 && overlay.active == 2
+  assert overlay.points[1].node == 9 && overlay.points[1].x == 10 && overlay.points[0].x == 0
+  host.clients[1].gen = 4
+  samples = sys.TouchSamples { }
+  let ended = desktop.touchframe (ref panel) samples
+  assert ended.recipients[0] && (desktop.touchmessage (ref panel) samples 0 ended.began).active == 0 && !ended.recipients[1] && !panel.direct
+  samples.points[0] = sys.TouchSample { 99, 150, 150 }
+  let ordinary = desktop.touchframe (ref panel) samples
+  assert !panel.direct && ordinary.began == 0
+  samples.points[0].x = 50
+  samples.points[0].y = 5
+  let slide = desktop.touchframe (ref panel) samples
+  assert !slide.recipients[0] && !panel.direct
+}

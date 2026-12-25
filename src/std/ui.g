@@ -320,6 +320,7 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- through zero so a drag can cross its origin without reparenting
 -- the children. trimw/h take the unused fraction off the
 -- right and bottom of its paint, hit box, shadow and clip.
+-- On a press, touch requests scene.MsgTouches in the window inbox.
 type Box = rec
   row bool,
   w int,
@@ -349,6 +350,7 @@ type Box = rec
   pressed u64,
   keyed u64,
   watch bool,
+  touch bool,
   clip bool,
   scroll bool,
   scrollto opt f32,
@@ -2413,6 +2415,7 @@ fn emit i int = {
   if boxed then {
     let flags = if !els[i].press then 0 else if els[i].b.watch || els[i].drags then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
     var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = width, h = height, radii = radii, color = els[i].b.color, flags = flags }
+    if els[i].press && els[i].b.touch then n.flags = n.flags | scene.NODE_TOUCH
     if els[i].lit then n = shimmered n
     if els[i].b.backdrop > 0 then {
       n.paint = scene.BackdropPaint
