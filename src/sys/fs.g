@@ -1,7 +1,14 @@
 -- Each root attachment introduces a private request/reply pair. A worker
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
-const SESSIONS int = 8
+-- Two of the cell's fixed tables bound the sessions, and running out of
+-- either ends the service. Each session takes one of 64 data stacks, beside
+-- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
+-- adds up. Each also holds three of 68 channel records: its pair and one
+-- question to the custodian or the worker. The rest is at most 14 of main's
+-- own, 5 of a transfer, 3 of an attachment being admitted, 13 of installed
+-- inboxes and their faults, and 2 of waits: 67 with ten sessions.
+const SESSIONS int = 10
 
 const HANDLES int = 16
 const STAGE_BYTES int = 524288
@@ -804,15 +811,19 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   r
 }
 
--- Every waiting session holds a reader of the current Channel. Closing it
+-- Every sleeping session holds a reader of the current Channel. Closing it
 -- wakes them all, and a session that is slow to look leaves nothing behind.
 type Turn = rec open opt wchan bool, ended opt rchan bool
 
 global turn Turn
+global changes int
 
 -- Call after a change to the visible namespace, and to end the wait of a
 -- canceled session, whose select would sleep on.
-fn changed = { turn = Turn { } }
+fn changed = {
+  changes = changes + 1
+  turn = Turn { }
+}
 
 fn nextchange now ref Turn -> rchan bool = {
   if let current = now.ended then {
@@ -871,9 +882,8 @@ fn releasehandles owner int = {
 
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
--- A wait takes the next change before it compares, so anything published
--- after that point wakes it, even while the access check yields. Its select
--- is here because a function that suspends has data stacks above its
+-- A wait counts the changes before it compares and sleeps only if there was
+-- none since, as the access check can yield. Its select is here because a function that suspends has data stacks above its
 -- caller's, and a sleeping session must hold no more than an idle one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
@@ -946,11 +956,13 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if !waits then break
     var here = true
     loop {
-      let next = nextchange (ref turn)
+      let before = changes
       if let status = waited owner port.scope scope asked keeper then {
         here = send port.tx fs.Reply { status = status }
         break
       }
+      if changes != before then continue
+      let next = nextchange (ref turn)
       select {
         recv next _ => { }
         recv port.rx _ => here = false
