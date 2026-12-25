@@ -24,6 +24,36 @@ the closure after the filesystem retains every exported blob.
 [Launch tests](running.md#programs-with-blob-constants) ·
 [Offline installation](running.md#install-a-program-with-blob-constants-offline)
 
+## Waiting for a file to change
+
+**M12–13 proposal.** [Home's clock](home.md#editing-settings) and an
+editor showing an open document need to notice an external save.
+Try one suspending operation on an ordinary scoped session. Supply the
+resolved FileRef and the revision just read. Use the same comparison
+as [conditional replacement](file_system.md#publication).
+
+- Check and arm against the same published state. If the revision
+  already differs, return immediately. A commit between read and wait
+  must never leave a reader asleep. A merge on this instance counts
+  just like a local edit. Failed or unpublished writes do not count.
+- Wake to **reread**. Several changes can share a wakeup. Reopen by
+  identity, validate and wait against the revision actually read, even
+  after a parse error. A rename can change the token. Never follow a
+  replacement at the old path. Keep existing pinned readers stable.
+- End the wait on disappearance, loss of access or session closure
+  using existing visibility and error rules. Release resources when
+  the waiting task is cancelled. A wakeup reports a visible change.
+  Writers still use the ordinary close receipt to establish durability.
+
+Use the current [one exchange per session](../src/std/fs.g) as a
+constraint. Try a dedicated read session when the editor must continue
+saving. Measure session and waiter cost, cancellation and publication
+work with many idle readers. Prove no periodic work or unbounded queue,
+including for a stalled reader. Exercise changes on both sides of arming,
+burst writes, remote merge, deletion and recreation, revocation and
+repeated cancellation. Check for leaked slots. Avoid an event log,
+polling timer or a settings-specific notification service.
+
 ## Versioned directories
 
 **M12–13 experiment D.** Keep small edits cheap in a

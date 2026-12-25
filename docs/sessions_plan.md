@@ -205,6 +205,24 @@ filesystem operations, Channels and [view replacement](system.md#replace-a-view)
 A window manager arranges views. The compositor continues to compose
 scenes and route input. Neither has to interpret a session file.
 
+### Creating from a template
+
+**Experiment.** Can [New Drawing](home.md#opening-work-and-programs)
+be Duplicate followed by Open? Choose a saved blank drawing with the
+desired palette and exact opening program. Pin the reviewed revision,
+check availability and prepare the opener before creating the copy.
+Use the ordinary session format. A fresh FileRef starts independent work.
+Changing the template later leaves existing drawings alone.
+
+Compare with today's launcher default, which follows future updates
+until a person explicitly chooses a tested version. Preserve that choice
+and Revert. Receiving a template cannot select or run it. Test a changed
+template during preparation, cancellation, missing software and cold
+reopen. Check that no failed preparation reserves the new name.
+Try a second opener without teaching Home its format. Retire the
+Sketch-specific preference and creation path only if the same operations
+cover both. Keep trial history separate from the default.
+
 ## Change Sketch while June draws
 
 1. **Show Source** opens the [exact closure](source.md#sharing-source-by-hash)

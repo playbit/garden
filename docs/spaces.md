@@ -51,20 +51,41 @@ run its target. No kernel mount table or reserved paths are required.
 
 ### Settings as documents
 
-Keep a preference with its owner. Appearance can be a document in my
-personal Space, formatting conventions in a shared project and display
-calibration on a particular device. A Settings window can bring these
-together. An editor with a file grant can preview a change and save
-against the revision it opened. A reader observing a change reopens
-and validates the document before applying it. Keep the last usable
-value on error and show what needs repair.
+**A setting is an input to a program. A settings editor edits that
+input.** I duplicate Appearance, call the copy Evening, try different
+colors and send it to a friend. We can preview it with different
+editors. Choosing **Use this appearance** copies the reviewed values
+into my active file, preserving its identity. Later edits to Evening
+leave my desktop alone. Following a shared file is a separate choice.
 
-I can duplicate Appearance, try another editor or send a theme to a
-friend. Sharing project settings leaves my personal preferences behind.
-Window selection can stay local to that window. Live status belongs to
-the service, secrets to Vault and boot approval to the installation.
-Avoid a settings registry, a separate sync protocol and implicit
-inheritance across scopes.
+Keep together what people edit, validate, apply, share and restore
+together. A palette can be one file. A complete replacement switches
+all its colors at once. Use ordinary data the consumer understands.
+A G program can generate it. Reading it requires no compiler, execution
+of received code or system-wide serialization format.
+
+| Where I keep it | Who selects it |
+|---|---|
+| Appearance in my personal Space | Each desktop can use it or choose another |
+| Formatting in a shared project | The editor decides whether to use the project's conventions |
+| Calibration with a display | The program managing that device |
+
+The [caller supplies the selection](system.md#what-a-program-needs).
+Use ordinary filesystem grants and membership for access and sync.
+There is no reserved path, automatic inheritance between
+scopes, settings registry or separate replication protocol. Sharing a
+project leaves my personal preferences behind.
+
+Save against the revision opened. Preserve a draft after a conflicting
+save. For offline conflicts use the [ordinary alternatives](file_system_plan.md#editing-and-resolving).
+An editor that understands palettes can merge independent color changes
+and ask about competing ones. The filesystem never interprets colors.
+
+Use [persistent roots](lang.md#persistent-roots) for private state a
+program needs to resume. Window selection can stay in memory. Live
+status belongs to the service, secrets to Vault and boot approval to
+the installation. [Home](home.md#editing-settings) can present them
+alongside preferences without turning actions into file writes.
 
 ## Direct communication
 
