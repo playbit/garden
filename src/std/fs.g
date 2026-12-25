@@ -39,6 +39,7 @@ const SHARE_RANGE int = 42
 const SHARE_EXPORT_RANGE int = 43
 const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
+const SNAPSHOT int = 46
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -99,8 +100,8 @@ type PageReply = rec status Status, space opt cap Space
 type Page = rec offset int, reply wchan PageReply
 
 -- Keep the tag in the checked byte of Attach. A peer expecting a bool
--- rejects narrower grants instead of treating them as ordinary ones.
-type Access = enum#byte Ordinary#0 | Payload#1 | ReadOnly#2 | Snapshot#3
+-- rejects ReadOnly instead of treating a new grant as an ordinary one.
+type Access = enum#byte Ordinary#0 | Payload#1 | ReadOnly#2
 
 -- On the public root an acknowledged payload at scope zero queries one
 -- blob. Supplying pages binds a pager for its authenticated v2 descriptor.
@@ -138,7 +139,14 @@ fn readonly root ref Root, file int -> Status, opt Session = connect root ReadOn
 -- A read-only session over the subtree selected at admission. Opening,
 -- listing and looking up descendants all use that same generation. Drop
 -- the session to release it. Wait, recover and refs require a live session.
-fn snapshot root ref Root, file int -> Status, opt Session = connect root Snapshot (arr 32 byte) file
+fn snapshot root ref Root, file int -> Status, opt Session = {
+  let status, grant = readonly root file
+  if status != Ok then return status, None
+  var s = try grant
+  let pinned = call (ref s) { op = SNAPSHOT }
+  if pinned.status != Ok then return pinned.status, None
+  Ok, Some s
+}
 
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0
 

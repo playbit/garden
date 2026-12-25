@@ -20,6 +20,9 @@ fn main tx wchan std.fs.Attach = {
     let fresh = fs.lookup s input.info.file
     assert fresh.status == fs.Ok && fs.same fresh.info.revision input.info.revision
     fs_namespace.release (ref s) fresh.file
+    let again = fs.call (ref reader) { op = fs.SNAPSHOT }
+    let late = fs.call (ref s) { op = fs.SNAPSHOT }
+    assert again.status == fs.Denied && late.status == fs.Denied
     let prior = fs.lookup reader changed.file
     assert prior.status == fs.Ok && !fs.same prior.info.revision changed.revision
     let checked, head = fs.head reader prior.file 0

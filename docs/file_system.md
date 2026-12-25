@@ -1598,7 +1598,10 @@ and rights. A namespace mutation additionally checks current scope, even
 if the client originally obtained its handle before a move.
 
 `std.fs.snapshot(root, file)` selects the current generation once, before
-acknowledging the read-only session. The root capability selects the mount
+acknowledging the read-only session. Only its first request can ask to
+keep this generation with `SNAPSHOT`. The caller checks the reply before
+passing the session on. An older owner refuses the operation. The root
+capability selects the mount
 and the File ID selects the subtree. Paths, File ID lookup, child lists,
 alias targets, metadata, body heads and bytes agree on that generation,
 even for a grandchild first opened after a rename, replacement or deletion.

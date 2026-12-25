@@ -900,7 +900,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
   var cached = false
   if ready == fs.Ok && !source then ready = journal.check keeper port.scope payload false
   if ready == fs.Ok && !payload && !source then ready = resolvescope port.scope scope
-  let snapshot = port.access == fs.Snapshot
+  var snapshot = false
+  var first = true
   let generation = history.len
   if ready == fs.Ok && payload then {
     var found = blobs.descriptor port.blob port.blob
@@ -921,6 +922,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     var asked = Wait { }
     var waits = false
     for var request in port.rx {
+      let initial = first
+      first = false
       var reply = fs.Reply { status = ready }
       if prefix.len != 0 then {
         if request.op != fs.OPEN && request.op != fs.MOVE && request.op != fs.COPY && request.op != fs.COPY_PREPARE then break
@@ -933,11 +936,14 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
         let progress = if request.op == fs.SHARE_EXPORT_RANGE && request.mode == 1 then Some (clone port.tx) else None
         if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_HOLDS then reply.status = cache.holds request else reply = shared.call provider request progress
       } else if payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
-        let writing = writable owner request
+        let pin = request.op == fs.SNAPSHOT
+        let writing = !pin && writable owner request
         let live = request.op == fs.WAIT || request.op == fs.RECOVER || request.op == fs.REFS
         let access = if writing && port.access != fs.Ordinary || snapshot && live then fs.Denied else journal.check keeper port.scope payload writing
         if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-          if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else if request.op == fs.WAIT then {
+          if pin then {
+            if initial && port.access == fs.ReadOnly then snapshot = true else reply.status = fs.Denied
+          } else if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else if request.op == fs.WAIT then {
             asked = Wait { request.filesystem, request.offset, request.expected }
             waits = true
             break
