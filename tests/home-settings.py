@@ -55,7 +55,7 @@ EVENING = (("Windows", "#FFFFFF", "#1E1E1E"), ("Text", "#000000", "#F0F0F0"), ("
 
 
 def appearance(shot):
-    settings("Appearance")
+    click("Appearance")
     wait('"This desktop uses these colors."')
     shot("builtin")
     click("Duplicate...")
