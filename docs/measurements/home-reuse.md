@@ -47,3 +47,36 @@ never decides a pass. A missing commit, a fault and a timeout are failures.
 least two more distinct tasks than unchanged Home, fails no request that
 unchanged Home passes, and calls no helper where none fits. It must also pass
 the four Sketch requests. Otherwise leave Home unchanged.
+
+## Development, before the held-out run
+
+The first arms gave the generic sentence in the system prompt and in a paragraph
+after the request. Both failed all four Sketch requests, as unchanged Home
+did, and the experimenter's hint passed them. Generation is greedy and the
+repeat and the smaller paper have the first prompt, so the four are two
+distinct prompts. Two rounds then tried endings on the three distinct
+development prompts, in the person's paragraph unless noted:
+
+| Ending | Sketch | In other words | Neither fits |
+|---|---|---|---|
+| "Reuse existing functions in this namespace when they fit the request. Preserve their behavior." | pass | fail | pass |
+| "Use the functions above." | fail | fail | pass |
+| "Use the other functions in this namespace." | fail | fail | pass |
+| "Use the functions above where they fit." | fail | fail | pass |
+| "Use existing functions where they fit." | fail | fail | pass |
+| "Use the other functions in this namespace where they fit." | fail | fail | pass |
+| "Use dots and pair." | pass | pass | fail |
+| "Use dots and pair where they fit." | pass | pass | pass |
+| the same in its own paragraph | pass | fail | pass |
+| "Use pair and dots where they fit." | pass | fail | pass |
+| "Use dots where it fits." | pass | fail | pass |
+| "Use pair where it fits." | pass | fail | pass |
+
+The generic arm is therefore the first ending
+([after.patch](../../tests/home_reuse/arms/after.patch)) and the automatic arm
+([auto.patch](../../tests/home_reuse/arms/auto.patch)) ends the request with up
+to two names in source order. It takes the listed function the request
+mentions first as the one to write. It scores each other function two for the same result type
+and one for each word of four letters or more that its name, signature or comment
+shares with the request, and names the two best above zero. This rule was
+fixed on the development requests, before any held-out request was run.

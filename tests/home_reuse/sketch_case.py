@@ -118,7 +118,7 @@ def grade(vm, label, case, edit, execute):
     edit(vm, answer, *puts, ("reuse_check", WRITER))
     first = execute(vm, answer, "reuse_check.main")
     if "original saved" not in first:
-        return False, "the older drawing was not written", first
+        raise RuntimeError("the older drawing was not written: " + first)
     vm.src("merge", answer, label)
     edit(vm, answer, ("sketch.client", adapter(case.namespace, case.target, gap)), ("reuse_check", checker(side)))
     log = execute(vm, answer, "reuse_check.main")

@@ -31,6 +31,9 @@ MODEL_SHA = "39d58873891385c244be76ecc46e506301a753d286e00bd4e33656c2e81f254c"
 MODEL_BLOB = "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
 APPS = ("home.g", "gateway.g", "source", "gpu.g", "clipboard.g", "fs.g", "init")
 
+# The boot line without Home: the source graph and what runs its programs.
+BARE = ("fs=0", "gateway=1", "source=2", *(f"_build/apps/{a}.bin" for a in ("fs.g", "gateway.g", "source")))
+
 
 def build_root():
     """The disposable root: short, since a VM's Unix sockets are in it."""
@@ -140,14 +143,16 @@ def prepare(model):
     if not (OUT / "root").exists():
         (OUT / "root").write_text(tempfile.mkdtemp(prefix="garden-reuse.", dir="/private/tmp"))
     fill_root()
+    (build_root() / "model").unlink(missing_ok=True)
     tree = fixture_tree()
-    with Instance("base").boot("fs=0", "gateway=1", "source=2", "_build/apps/fs.g.bin", "_build/apps/gateway.g.bin",
-                               "_build/apps/source.bin") as vm:
+    with Instance("base").boot(*BARE) as vm:
         if model:
             digest = subprocess.run(["shasum", "-a", "256", model], capture_output=True, text=True, check=True).stdout.split()[0]
             assert digest == MODEL_SHA, digest
-            blob = vm.cli("blob", "put", model, timeout=1200)
+            # The command runs in the disposable root.
+            blob = vm.cli("blob", "put", Path(model).resolve(), timeout=1200)
             assert MODEL_BLOB in blob, blob
+            (build_root() / "model").touch()
         vm.src("import", tree, timeout=600)
         print("source", vm.src("hash", "main").split()[0])
 
@@ -225,7 +230,10 @@ def execute(vm, ref, name):
     size = vm.console.stat().st_size
     result = vm.cli("run", "-w", "15", name, ref, check=False)
     time.sleep(.1)
-    return result + "\n" + vm.since(size)
+    log = result + "\n" + vm.since(size)
+    if "cache commit failed" in log:
+        raise RuntimeError(log)
+    return log
 
 
 def edit(vm, ref, *puts):
@@ -299,8 +307,7 @@ def control(pattern):
     """Every grader accepts a right answer and refuses a wrong one, and an unchanged stub fails."""
     name = "control" + re.sub(r"\W", "", pattern)
     clone(name)
-    with Instance(name).boot("fs=0", "gateway=1", "source=2", "_build/apps/fs.g.bin", "_build/apps/gateway.g.bin",
-                                  "_build/apps/source.bin") as vm:
+    with Instance(name).boot(*BARE) as vm:
         seen, failed = set(), 0
         for case in cases.CASES:
             changed = case.name == "sketch-changed"
@@ -332,8 +339,10 @@ def home(arm, patch):
 
 
 def run(arm, patch, named, pattern):
-    clone(arm)
     b = build_root()
+    if not (b / "model").exists():
+        raise SystemExit("The store has no model. Run prepare with the GGUF first.")
+    clone(arm)
     shutil.copyfile(home(arm, patch), b / f"apps/home-{arm}.bin")
     record = OUT / f"{arm}.jsonl"
     record.unlink(missing_ok=True)
@@ -349,17 +358,22 @@ def run(arm, patch, named, pattern):
                 text = cases.message(case, named)
                 answers.append((case, text, reply(vm, *submit(vm, paste, text))))
                 print(arm, case.name, answers[-1][2]["seconds"], "s", flush=True)
+                # The source graph has 16 sessions, and Home keeps one open for each thread.
+                vm.src("abort", f"thread-{answers[-1][2]['thread']}-work", check=False)
         finally:
             paste.close()
-            for case, text, r in answers:
-                ref, target = f"thread-{r['thread']}", f"{case.namespace}.{case.target}"
-                changed = vm.src("hash", ref, target, check=False).split()[:1] != vm.src("hash", "main", target).split()[:1]
-                g = grade(vm, ref, case, f"grade-{r['thread']}") if changed else dict(passed=False, why="nothing committed", log="")
-                row = dict(arm=arm, case=case.name, split=case.split, message=text, **r, committed=changed,
-                           calls=called(vm, ref, case), body=definition(vm, ref, target), **g)
-                with record.open("a") as f:
-                    f.write(json.dumps(row) + "\n")
-                print(arm, case.name, "PASS" if row["passed"] else "FAIL", row["calls"], row["why"][:120], flush=True)
+    vm.console.rename(OUT / f"{arm}.console")
+    # Home, its windows and the model leave a build little memory, so the answers are graded without them.
+    with Instance(arm).boot(*BARE) as vm:
+        for case, text, r in answers:
+            ref, target = f"thread-{r['thread']}", f"{case.namespace}.{case.target}"
+            changed = vm.src("hash", ref, target, check=False).split()[:1] != vm.src("hash", "main", target).split()[:1]
+            g = grade(vm, ref, case, f"grade-{r['thread']}") if changed else dict(passed=False, why="nothing committed", log="")
+            row = dict(arm=arm, case=case.name, split=case.split, message=text, **r, committed=changed,
+                       calls=called(vm, ref, case), body=definition(vm, ref, target), **g)
+            with record.open("a") as f:
+                f.write(json.dumps(row) + "\n")
+            print(arm, case.name, "PASS" if row["passed"] else "FAIL", row["calls"], row["why"][:120], flush=True)
 
 
 def table(arms):
