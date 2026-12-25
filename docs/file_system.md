@@ -38,7 +38,7 @@ flowchart LR
   I[Init] -->|default| C[Clock archive]
   I -->|project selector| W[Weather archive]
   W -->|births 100 and 101| P[Empty Weather replica]
-  W -->|edit 101 with both parents| P
+  W -->|edit 101 with last birth as parent| P
 ```
 
 A subtree grant inside a mixed archive still cannot export history that

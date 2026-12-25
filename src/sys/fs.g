@@ -9,6 +9,10 @@ const STAGE_BYTES int = 524288
 -- A CLOSE that brings a whole body in one Memory takes at most this.
 const MAP_MAX int = 536870848
 
+-- Mount.error carries a negative failure or one of two successful results.
+-- Zero is the original mount. Keep the installed boot interface unchanged.
+const MOUNT_PROJECT int = 1
+
 type Mount = rec
   archive opt cap Space,
   root rchan std.fs.Attach,
@@ -22,8 +26,7 @@ type Mount = rec
   source opt rchan std.fs.Attach,
   websend opt wchan arr byte,
   webrecv opt rchan arr byte,
-  notices opt rchan std.vault.FsNotice,
-  project int
+  notices opt rchan std.vault.FsNotice
 
 type HashState = enum#byte Idle#0 | Hashing#1 | Retired#2
 
@@ -979,7 +982,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
 }
 
 fn initialize m ref Mount = {
-  project = m.project == 1
+  project = m.error == MOUNT_PROJECT
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last
@@ -1202,13 +1205,16 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   use membership.journal std.fs
   initialize m
   if admission != fs.Ok then return admission
+  if m.error > MOUNT_PROJECT || project && creating then return fs.Denied
   let pin = journal.restore ()
   if pin == fs.Ok then {
+    if project then return fs.Denied
     filesystem = journal.current.fs
     publication.domains[0] = filesystem
   } else if pin != fs.Missing then return pin
   let reserved, claim = journal.founding ()
   if reserved == fs.Ok then {
+    if project then return fs.Denied
     if !blobs.same claim.physical m.filesystem then return fs.Damaged
     if pin == fs.Ok then {
       if !blobs.same (journal.foundingid claim) journal.current.fs || !blobs.same claim.account.id journal.current.origin then return fs.Damaged
