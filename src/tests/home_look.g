@@ -57,7 +57,8 @@ fn dark accent u32 = {
   let c = look.derive { window = 0x1E1E1E, text = 0xF0F0F0, accent = accent, desktop = 0x101418, title = 0xC8CDD2, sky = 0x26323C, highlight = 0x00C8FF }
   assert look.light c.text && look.light c.title && look.light c.skytext
   assert look.light c.accenttext != look.light c.accent
-  assert look.contrast c.accenttext c.accent >= 4 && look.contrast c.accenttext c.strong >= 4.5
+  assert look.contrast c.accenttext c.accent >= 4 && look.contrast c.accenttext c.strong >= 4
+  assert look.contrast c.strong c.window >= 2.5
   assert look.contrast c.text c.window >= 4.5 && look.contrast c.quiet c.window >= 4.5
   assert look.contrast c.text c.chrome >= 4.5 && look.contrast c.text c.selected >= 4.5
   assert look.contrast c.text c.removed >= 4.5 && look.contrast c.text c.added >= 4.5

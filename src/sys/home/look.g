@@ -22,8 +22,8 @@ type Palette = rec
 -- plainest to the faintest, and a comment's prose. Fills of what can be
 -- pressed or is selected, path being on the way to what is, and the grip
 -- between windows. Lines, and the veil over an icon that is off. The
--- accent of a primary action or a selection, its stronger form, and the
--- ink that reads on both. The rail and its captions. Skyview, the words,
+-- accent of a primary action or a selection, its stronger form, which
+-- also stands out from the window, and the ink that reads on both. The rail and its captions. Skyview, the words,
 -- the empty places and a carried row on it, and its clock. The grounds of
 -- code taken out and put in.
 type Colors = rec
@@ -99,7 +99,7 @@ fn derive p Palette -> Colors = {
   c.veil = clear c.chrome 0.65625
   c.accent = opaque p.accent
   let onwindow = contrast c.window c.accent > contrast c.text c.accent
-  c.strong = if onwindow then c.text else c.window
+  c.strong = if onwindow then c.text else c.accent
   c.accenttext = if onwindow then c.window else c.text
   c.desktop = opaque p.desktop
   c.title = opaque p.title
