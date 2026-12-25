@@ -18,6 +18,7 @@
 #include "bedrock/mem.h"
 #include "bedrock/port.h"
 #include "bedrock/print.h"
+#include "bedrock/sim_link.h"
 #include "bedrock/store.h"
 
 #define START_NS UINT64_C(1000000000)          /* 0 is "no deadline" in a WAIT */
@@ -60,6 +61,7 @@ struct party {
 };
 static struct party      parties[PARTIES];
 static uint64_t          random_main;
+static uint64_t          random_link[2];
 static volatile uint32_t turn =
     1;                 /* a futex: 0 when nobody is ready and the main thread may look */
 static uint64_t round; /* events taken; with the seed, the order of the threads */
@@ -186,6 +188,18 @@ void sim_exited(const struct cell* c) {
     event_cell("exit", c, how.s);
 }
 
+void sim_packet(const char* what, uint32_t way, uint64_t number, uint32_t size) {
+    struct text t;
+    begin_event(&t);
+    put(&t, way == 0 ? "link 0>1 " : "link 1>0 ");
+    put(&t, what);
+    put(&t, " #");
+    put_u64(&t, number);
+    put(&t, " ");
+    put_u64(&t, size);
+    say(&t);
+}
+
 /* What a cell prints, a line an event, on its own thread. Not the GPU
  * cell's: it counts batches, which the host's GPU decides. */
 void sim_said(const uint8_t* bytes, uint64_t n) {
@@ -249,6 +263,10 @@ void sim_random(void* buf, uint64_t n) {
             word = mix(seed + mix(thread + 1) + GOLDEN * ++*s);
         p[i] = (uint8_t)(word >> i % 8 * 8);
     }
+}
+
+uint64_t sim_draw(uint32_t way) {
+    return mix(seed + mix(UINT64_MAX - way) + GOLDEN * ++random_link[way]);
 }
 
 void sim_timer_set(enum sim_timer which, uint64_t at) {
@@ -435,7 +453,9 @@ static uint64_t next_due(uint32_t* which) {
 }
 
 static void dispatch(uint32_t which) {
-    if (which == SIM_VBLANK) {
+    if (which == SIM_ARRIVAL) {
+        sim_link_arrive();
+    } else if (which == SIM_VBLANK) {
         timers[which] = 0;
         bedrock_vblank();
     } else if (which == SIM_TICK) {
@@ -488,6 +508,17 @@ static void answer(const char* s) {
     say(&t);
 }
 
+static void put_link(struct text* t) {
+    static const char* const names[SIM_LINK_COUNTS] = {
+        "sent=", "heard=", "full=", "lost=", "unheard=", "waiting="
+    };
+    for (uint32_t k = 0; sim_link_is_open() && k < 2 * SIM_LINK_COUNTS; k++) {
+        put(t, k < SIM_LINK_COUNTS ? " link0." : " link1.");
+        put(t, names[k % SIM_LINK_COUNTS]);
+        put_u64(t, sim_link_count(k / SIM_LINK_COUNTS, (enum sim_link_count)(k % SIM_LINK_COUNTS)));
+    }
+}
+
 static void state(void) {
     static const char* const names[] = { "free", "runnable", "waiting", "done" };
     struct text              t = { .n = 0 };
@@ -502,6 +533,7 @@ static void state(void) {
     put_u64(&t, display_frame(&when));
     put(&t, " shown_at=");
     put_u64(&t, when);
+    put_link(&t);
     bedrock_lock();
     for (uint32_t i = 0; i < bedrock_cell_count; i++) { /* Bound: the slots */
         const struct cell* c = bedrock_cell(i);
@@ -565,13 +597,40 @@ static void order_input(const char* line) {
     end_instant();
 }
 
+/* "<0, 1 or both> <setting> <value>": for the packets sent from now on. */
+static bool order_link(const char* s) {
+    static const char* const names[SIM_LINK_SETTINGS] = {
+        "latency", "jitter", "rate", "queue", "loss", "reorder"
+    };
+    uint64_t i = 0;
+    uint64_t value;
+    bool     both = word(&s, "both");
+    if (!both && (!number(&s, &i) || i > 1))
+        return false;
+    for (uint32_t k = 0; k < SIM_LINK_SETTINGS; k++) {
+        if (!word(&s, names[k]))
+            continue;
+        return number(&s, &value) && *s == 0
+            && sim_link_set((uint32_t)i, (enum sim_link_setting)k, value)
+            && (!both || sim_link_set(1, (enum sim_link_setting)k, value));
+    }
+    return false;
+}
+
+static bool order_do(const char* s) {
+    if (word(&s, "input") && *s != 0) {
+        order_input(s);
+        return true;
+    }
+    return word(&s, "link") && order_link(s);
+}
+
 static void order(const char* s) {
     uint64_t until, count;
     if (word(&s, "run") && number(&s, &until) && number(&s, &count) && *s == 0) {
         stop(run(until, count));
-    } else if (word(&s, "do") && word(&s, "input") && *s != 0) {
-        order_input(s);
-        answer("ok");
+    } else if (word(&s, "do")) {
+        answer(order_do(s) ? "ok" : "error the world does not take that order");
     } else if (word(&s, "state") && *s == 0) {
         state();
     } else if (word(&s, "halt") && *s == 0) {

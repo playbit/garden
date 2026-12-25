@@ -45,6 +45,7 @@
 #include "bedrock/print.h"
 #include "bedrock/room.h"
 #include "bedrock/sim.h"
+#include "bedrock/sim_link.h"
 #include "bedrock/linux.h"
 #include "bedrock/space.h"
 #include "bedrock/store.h"
@@ -2916,6 +2917,38 @@ static void boot_memory(
     bedrock_die("the machine's memory does not hold the cells of the boot");
 }
 
+/* Cells 0 and 1 of a line start with these endpoints. */
+static void boot_pair_give(uint32_t e0, uint32_t e1) {
+    const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
+    int64_t        h0 = cell_cap_give(bedrock_cell(0), e0, rights);
+    int64_t        h1 = cell_cap_give(bedrock_cell(1), e1, rights);
+    if (h0 < 0 || h1 < 0) {
+        bedrock_die("no room for the boot channel capabilities");
+    }
+    cell_set_boot_cap(bedrock_cell(0), h0);
+    cell_set_boot_cap(bedrock_cell(1), h1);
+}
+
+/* simlink=1: in place of the boot Channel between them, cells 0 and 1 each
+ * get a UDP Channel, and the simulated link joins the two. */
+static void boot_link(void) {
+    uint32_t cells[2];
+    uint32_t device;
+    for (uint32_t i = 0; i < 2; i++) {
+        if (!object_create_channel(
+                SYS_CHANNEL_DEPTH,
+                CHANNEL_TO_SECOND,
+                OBJECT_OWNER_BEDROCK,
+                NULL,
+                &device,
+                &cells[i]))
+            bedrock_die("no room for a boot Channel");
+        bedrock_holds(device);
+        sim_link_open(i, cells[i], device);
+    }
+    boot_pair_give(cells[0], cells[1]);
+}
+
 /* The bare form: a cell per binary, and the boot Channel (docs/m1.md 2.1,
  * section 3) between cells 0 and 1, each holding its endpoint with SEND
  * and RECV. A binary whose store has one writer that a cell before it on
@@ -2924,7 +2957,11 @@ static void boot_memory(
  * snapshot= or discard= that names it is a word that means nothing on
  * the line, which ends the boot. */
 static void boot_bare(
-    const char** argv, uint64_t fork_cell, uint64_t snapshot_cell, uint64_t discard_cell) {
+    const char** argv,
+    uint64_t     fork_cell,
+    uint64_t     snapshot_cell,
+    uint64_t     discard_cell,
+    bool         simlink) {
     for (uint32_t i = 0; i < bedrock_cell_count; i++) {
         struct cell* c = slot_make(i);
         uint64_t     size;
@@ -2961,6 +2998,13 @@ static void boot_bare(
     if (bedrock_cell_count < 2 || bedrock_cell(0)->state == CELL_FREE
         || bedrock_cell(1)->state == CELL_FREE)
     {
+        if (simlink) {
+            bedrock_die("simlink=1: it joins the line's first two cells");
+        }
+        return;
+    }
+    if (simlink) {
+        boot_link();
         return;
     }
     uint32_t e0;
@@ -2968,15 +3012,7 @@ static void boot_bare(
     if (!object_create_channel(
             SYS_CHANNEL_DEPTH, CHANNEL_BOTH, OBJECT_OWNER_BEDROCK, NULL, &e0, &e1))
         bedrock_die("no room for a boot Channel");
-    int64_t h0 = cell_cap_give(
-        bedrock_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-    int64_t h1 = cell_cap_give(
-        bedrock_cell(1), e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-    if (h0 < 0 || h1 < 0) {
-        bedrock_die("no room for the boot channel capabilities");
-    }
-    cell_set_boot_cap(bedrock_cell(0), h0);
-    cell_set_boot_cap(bedrock_cell(1), h1);
+    boot_pair_give(e0, e1);
     print_str(
         BEDROCK_STDERR,
         "bedrock: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
@@ -3150,6 +3186,12 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     if (discard_word != NULL && discard_cell >= argc - 1) {
         bedrock_die("discard=: no such cell");
     }
+    /* simlink=1: a simulated link between the first two (bedrock/sim_link.c). */
+    const char* link_word = env_value(envp, "simlink=");
+    bool        simlink = link_word != NULL;
+    if (simlink && (!bedrock_sim || parse_u64(link_word, "simlink=") != 1)) {
+        bedrock_die("simlink=1: only with sim=");
+    }
     uint64_t first = first_cell(envp, argc);
     if (first != UINT64_MAX && (fork_word != NULL || snapshot_word != NULL || discard_word != NULL))
     {
@@ -3159,8 +3201,11 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     bedrock_cell_count = (uint32_t)(argc - 1);
     boot_programs_load(bedrock_cell_count, first != UINT64_MAX);
     if (first == UINT64_MAX) {
-        boot_bare(argv, fork_cell, snapshot_cell, discard_cell);
+        boot_bare(argv, fork_cell, snapshot_cell, discard_cell, simlink);
     } else {
+        if (simlink) {
+            bedrock_die("simlink=1: only on a line without init");
+        }
         boot_first(envp, argv, (uint32_t)first);
     }
 }

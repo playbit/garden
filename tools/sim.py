@@ -355,6 +355,8 @@ class Run:
     # -- the steps a scenario is made of
 
     def do_do(self, *words):
+        """The world counts time in nanoseconds: 20ms reaches it as 20000000."""
+        words = [str(duration(w)) if re.fullmatch(r"\d+(ns|us|ms|s)", w) else w for w in words]
         self.world.ask("do " + " ".join(words), self.heard)
         if self.broken:
             raise Failed(self.broken)

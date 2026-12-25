@@ -27,10 +27,12 @@ uint64_t sim_now(void);
 uint64_t sim_wall(void);
 /* Bytes of the calling thread's stream of the seed. */
 void sim_random(void* buf, uint64_t n);
+/* The next of the link's stream for one direction. */
+uint64_t sim_draw(uint32_t way);
 
 /* The Bedrock timers that are not a cell's deadline, in the order they are
  * served in at one time. at is a reading of the clock, 0 for off. */
-enum sim_timer { SIM_VBLANK, SIM_TICK, SIM_TIMERS };
+enum sim_timer { SIM_ARRIVAL, SIM_VBLANK, SIM_TICK, SIM_TIMERS };
 void sim_timer_set(enum sim_timer which, uint64_t at);
 
 /* The turn. A thread is made known by the one that starts it, and begins
@@ -47,6 +49,8 @@ void sim_presented(uint64_t frame);
 void sim_shown(uint64_t frame);
 void sim_exited(const struct cell* c);
 void sim_said(const uint8_t* bytes, uint64_t n);
+/* What became of a packet from cell way (bedrock/sim_link.c). */
+void sim_packet(const char* what, uint32_t way, uint64_t number, uint32_t size);
 
 /* The main thread, once every thread is made. */
 _Noreturn void sim_main(void);

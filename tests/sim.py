@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "_build/sim"
-PASS = {"storage": {"storage_power_loss": 7, "storage_faults": 11}, "garden": {"clock": 1}}
+PASS = {"storage": {"storage_power_loss": 7, "storage_faults": 11}, "garden": {"clock": 1, "network_congestion": 5}}
 FAIL = {"storage": ("storage_lying_drive", 3, "recovered generation 2, acknowledged 3, in flight 3"),
         "garden": ("polled_clock", 1, "runaway: many steps and the instant does not end. Last to run: 0 sim_poll.g.bin")}
 SWEEP = {"storage": range(100, 108), "garden": range(100, 103)}

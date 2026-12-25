@@ -137,7 +137,7 @@ sequenceDiagram
 - **Clock.** Monotonic time starts at 1,000,000,000 ns and the wall clock at
   2026-01-01T00:00:00Z. Both stand while a cell runs, so work takes no time.
 - **Order at one time.** Input goes first, since it is given while the clock
-  stands. Then the vblank, the flush tick, and the cells' deadlines by slot. Each
+  stands. Then a packet's arrival, the vblank, the flush tick, and the cells' deadlines by slot. Each
   is an instant of its own: all it makes runnable runs before the next.
 - **Order of the threads.** The seed and the number of the event order them. One
   that runs on goes behind the others every 1024 steps. The GPU's cell is behind
@@ -153,11 +153,51 @@ sequenceDiagram
 | `input <line>` | the scenario's input |
 | `say <slot> <line>` | a line a cell printed |
 | `exit <slot> <binary> <code>` | a cell ended, by itself, by a `fault`, or `stopped` |
+| `link <0>1 or 1>0> send\|hear\|drop <why> #<n> <bytes>` | what became of a packet of the simulated link |
 | `FAIL <why>` | the run cannot go on |
 
 `do input <line>` gives one line of an [input script](../bedrock/input_script.c)
 without its time. `state` has `now`, `presented`, `shown`, `shown_at`, `live` and
 `cell<slot>`.
+
+### The link
+
+`simlink=1` on a line without init gives cells 0 and 1 a UDP Channel each, as init
+gets with `quic=`, at 10.0.0.1 and 10.0.0.2. What one sends the other hears
+([bedrock/sim_link.c](../bedrock/sim_link.c)). No socket is opened.
+
+```mermaid
+flowchart LR
+  A["cell 0<br/>std.quic.transport"] -->|datagram| Q["queue<br/>bytes"]
+  Q -->|full| D["drop full"]
+  Q -->|rate| W["wire<br/>latency, jitter, reorder"]
+  W -->|loss| L["drop lost"]
+  W -->|"arrival, an event"| B["cell 1<br/>std.quic.transport"]
+```
+
+Each direction has its own settings, changed with
+`do link <0|1|both> <setting> <value>` for the packets sent from then on:
+
+| Setting | Unit | At first |
+|---|---|---|
+| `latency` | a duration | 10 ms |
+| `jitter` | the most a packet is late by, a duration | 0 |
+| `rate` | bytes a second | 12,500,000 |
+| `queue` | bytes that may wait for the wire | 65,536 |
+| `loss` | packets of a thousand | 0 |
+| `reorder` | packets of a thousand that take the latency twice | 0 |
+
+`state` counts what a direction did, `link0` being cell 0's: `.sent`, `.heard`,
+`.full` (dropped at the queue), `.lost`, `.unheard` (the receiver's Channel was
+full or gone) and `.waiting`, the bytes in the queue now. Bytes are the
+datagram's, without IP and UDP headers. At most 512 packets are under way in a
+direction. The rest are dropped as by a full queue.
+
+[network_congestion.sim](../tests/sim/network_congestion.sim) runs two ends of
+`std.quic.transport` over it ([tests.sim_link](../src/tests/sim_link.g)). They skip
+the handshake and hold keys they were given, so packet protection, loss recovery,
+congestion control and streams are the shipped ones and the TLS exchange is not
+in it.
 
 ### What is the same in each run, and what is not
 
