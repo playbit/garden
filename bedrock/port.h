@@ -15,6 +15,7 @@
 #ifndef BEDROCK_PORT_H
 #define BEDROCK_PORT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define PORT_AGENT 0 /* /dev/vport<n>p1: the agent's records (docs/m6.md 2) */
@@ -39,6 +40,9 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
 void port_boot_report(void);
 /* One-shot KMS debug image only. Give the gateway a local agent peer. */
 extern int port_debug;
+extern int port_review;
+bool       port_review_key(uint16_t key, uint64_t stamp);
+uint64_t   port_review_closed(void);
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
 int port_open(uint32_t which);

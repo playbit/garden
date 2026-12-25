@@ -10,9 +10,11 @@
 
 /* <asm-generic/ioctl.h>: an ioctl's number is nr in bits 0..7, the
  * type in 8..15, the size in 16..29, the direction in 30..31. evdev's type
- * is 'E', 0x45, and its ioctls read into the argument: direction 2. */
+ * is 'E', 0x45, read direction 2, write direction 1. */
 #define EVIOC_READ(nr, size) \
     (((uint64_t)2 << 30) | ((uint64_t)(size) << 16) | ((uint64_t)0x45 << 8) | (uint64_t)(nr))
+
+#define EVIOCSCLOCKID 0x400445a0 /* <linux/input.h> _IOW('E', 0xa0, int) */
 
 /* <linux/input.h> struct input_id and the platform bus. */
 struct input_id {

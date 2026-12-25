@@ -402,6 +402,70 @@ If neither system starts, power off and use another computer to copy
 Restore leaves the store and saved image in place. Keep the directory
 private if paired. Archive it off the card before staging a replacement.
 
+### Edit and restart the Pi desktop locally
+
+This is a separate development installation for the [standalone
+Pi](#standalone-pi-5-and-recovery). First set up and test recovery there.
+Keep its working `garden/`, `config.txt`, `tryboot.txt` and `/garden.store`.
+With the Pi running Raspberry Pi OS, prepare the development desktop once
+on the Mac.
+
+```sh
+gmake pi5-kms PI5_STORE=installed
+sh host/pi5/provision.sh installed
+COPYFILE_DISABLE=1 tar -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt |
+  ssh rpi5.local 'cd /boot/firmware && grep -qx set_reboot_arg1=71 tryboot.txt && sudo -n tar -xf - && sync'
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+```
+
+The last two commands replace the three **trial** files and start the
+trial. Keep the firmware marker in the existing `tryboot.txt`. A short
+press of the board button or an ordinary restart returns to Pi OS. From
+Pi OS, `sudo reboot '0 tryboot'` reopens the installed development
+desktop. A cold power-on still starts the standalone image.
+
+The bootstrap imports a private copy of the checkout, commits
+`sys.garden.main` to current and confirms it. Provisioning refuses to
+replace an existing `/garden-dev`. Its two private files are the 1 GiB
+store and its compiler authentication key. Provisioning creates both
+outside the checkout and removes the temporary Mac profile on exit.
+Keep the installed compiler and native services matched to the seed.
+Subsequent G edits need neither reprovisioning nor a new Linux image.
+
+1. In Home, open **Source**, edit a definition on main, save and commit
+   the draft. For example, change the value of `sys.home.frame.BAR`.
+2. Return to main and select **Use this system on…** then **This instance**.
+   The request identifies the commit even if main later moves.
+3. On a USB keyboard, press **F12**. Compare the commit on the Pi's
+   review screen with the one in Home. **F11** prepares that source on the
+   Pi and replaces the trial slot. The running desktop stays selected.
+   During a build, use **F12** to return to Home and **F12** again to
+   inspect the result.
+4. Review the resulting build. **F10** selects it for the next start.
+   **F12** closes the review without changing a saved choice.
+5. Hold **F12** and press **F9** to flush the store and restart the
+   development desktop. Save open work first.
+
+```mermaid
+flowchart LR
+    H[Home] -->|commit| G[Gateway]
+    K[USB keyboard] -->|F12| O[Local review]
+    O -->|inspect| G
+    G -->|commit and slots| O
+    O -->|F11 source| I[Init via gateway]
+    I -->|build| C[Local compiler]
+    C -->|trial build| I
+    O -->|F10 build| I
+    I -->|current| S[SD store]
+    K -->|F12 + F9| B[Restart via tryboot]
+    B -->|read selection| S
+```
+
+The unpaired image has no Ethernet operator. The optional
+[paired image](#paired-pi-5-development-image) accepts the same limited
+debug commands as before. Injected input cannot approve a build or
+invoke the restart chord.
+
 ### Pi 5 serial console
 
 With the Pi powered off and the Raspberry Pi Debug Probe unplugged,

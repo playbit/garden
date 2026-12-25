@@ -7,6 +7,7 @@
 #include <grp.h>
 #include <linux/watchdog.h>
 #include <net/if.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 
 #include "cell/agent.h"
+#include "review.h"
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <pthread.h>
@@ -132,6 +134,8 @@ static int allowed(struct agent_header h) {
         case AGENT_PING:  return h.size == 8;
         case AGENT_LOG:   return h.size == sizeof(struct agent_target);
         case AGENT_INPUT:
+            if (review_visible())
+                return 0;
             return h.size && h.size <= SYS_INPUT_WRITE_MAX * sizeof(struct sys_input)
                 && h.size % sizeof(struct sys_input) == 0;
         default: return 0;
@@ -250,7 +254,8 @@ static void serve(SSL* ssl) {
         (void)SSL_shutdown(ssl);
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+    int review = argc == 2 && !strcmp(argv[1], "review");
     logo = logo_matches();
     link_up();
     watchdog = open("/dev/watchdog0", O_WRONLY);
@@ -289,6 +294,15 @@ int main(void) {
         fail("debug: start");
     fprintf(stderr, "debug: paired link ready\n");
     for (;;) {
+        if (review) {
+            struct pollfd inputs[] = { { fd, POLLIN, 0 }, { 0, POLLIN, 0 } };
+            if (poll(inputs, 2, -1) < 0)
+                fail("debug: poll");
+            if (inputs[1].revents) {
+                review_key();
+                continue;
+            }
+        }
         struct sockaddr_in remote;
         socklen_t          len = sizeof remote;
         int                client = accept(fd, (struct sockaddr*)&remote, &len);

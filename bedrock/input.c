@@ -46,7 +46,9 @@ struct device {
     int64_t              fd;
     int                  has_abs;  /* a pointer: ABS_X and ABS_Y */
     bool                 recovery; /* the Pi 5 board button */
-    bool                 direct;   /* touchscreen, including single-contact fallback */
+    bool                 review_down;
+    uint32_t             buttons; /* presses delivered before local review */
+    bool                 direct;  /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
@@ -275,6 +277,11 @@ static void look(uint32_t i) {
     struct device* d = &devices[count];
     memset(d, 0, sizeof *d);
     d->fd = fd;
+    /* Match the panel acknowledgement clock even when an event waited
+     * in evdev across a page flip. Changing clocks clears older events. */
+    int32_t clock = LINUX_CLOCK_MONOTONIC;
+    if (port_review && linux_ioctl(fd, EVIOCSCLOCKID, &clock) < 0)
+        bedrock_die("input: cannot select monotonic event times");
     if ((types & (1u << EV_ABS)) != 0) {
         if (linux_ioctl(fd, EVIOCGABS(ABS_X), &d->x) < 0
             || linux_ioctl(fd, EVIOCGABS(ABS_Y), &d->y) < 0)
@@ -546,6 +553,14 @@ static int32_t scaled(
  * under the same lock as INPUT_WRITE and the script. The caller holds
  * it across every record of a Quartz sample. */
 static void device_record(struct device* d, struct sys_input* r) {
+    if (port_review && r->kind == SYS_INPUT_BUTTON && r->code <= SYS_BUTTON_RIGHT) {
+        if (r->value)
+            d->buttons |= 1u << r->code;
+        else if (d->buttons & (1u << r->code))
+            d->buttons &= ~(1u << r->code);
+        else
+            return; /* review already released this device's button */
+    }
     if (d->direct
         && (r->kind == SYS_INPUT_MOVE || r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_WHEEL))
         r->pointer_source = SYS_POINTER_TOUCH;
@@ -685,13 +700,21 @@ static void contacts_sync(struct device* d, uint64_t now) {
     contact_report(t, now, count, px, py);
 }
 
-/* A dropped report loses the association between slots and fingers.
- * Release any capture and wait for all fingers to leave the glass. */
-static void contacts_cancel(struct contacts* t, uint64_t now) {
+/* A review interrupts a gesture but evdev keeps reporting the same
+ * slots. Keep their coordinates and ignore held fingers until lift. */
+static void contacts_release(struct contacts* t, uint64_t now) {
     if (t->pressed)
         contact_event(t, now, SYS_INPUT_BUTTON, SYS_BUTTON_LEFT, 0, 0);
     if (t->scrolling)
         contact_event(t, now, SYS_INPUT_WHEEL, wheel_axis(t->count), 0, SYS_WHEEL_CANCEL);
+    t->pressed = t->scrolling = false;
+    t->lifted = t->count != 0 || t->changed;
+}
+
+/* A dropped report loses the association between slots and fingers.
+ * Release any capture and wait for all fingers to leave the glass. */
+static void contacts_cancel(struct contacts* t, uint64_t now) {
+    contacts_release(t, now);
     memset(t, 0, sizeof *t);
     t->enabled = t->dropped = true;
 }
@@ -915,6 +938,72 @@ static void port_read(struct device* d, uint64_t now) {
     }
 }
 
+/* End any capture before covering the desktop, even if the release
+ * arrives on the review page. Discard unfinished single-touch taps. */
+static void review_interrupt(struct device* d, uint64_t now) {
+    if (d->contacts.enabled)
+        contacts_release(&d->contacts, now);
+    d->touch_pending = d->moved_x = d->moved_y = 0;
+    for (uint32_t code = SYS_BUTTON_LEFT; code <= SYS_BUTTON_RIGHT; code++) {
+        if (d->buttons & (1u << code)) {
+            struct sys_input release = { .time_ns = now, .kind = SYS_INPUT_BUTTON, .code = code };
+            device_record(d, &release);
+        }
+    }
+}
+
+/* Reserve physical function keys only on an installed panel. Hold
+ * ordinary input until the local review has actually left the screen. */
+static bool review_event(struct device* d, const struct input_event* e, uint64_t now) {
+    static uint32_t toggles;
+    static uint64_t closed_at;
+    if (toggles >= 2) {
+        uint64_t ack = port_review_closed();
+        if (ack) {
+            toggles -= 2;
+            closed_at = ack;
+        }
+    }
+    uint64_t stamp = (uint64_t)e->sec * 1000000000 + (uint64_t)e->usec * 1000;
+    if (e->type == EV_SYN && e->code == SYN_DROPPED)
+        d->review_down = false;
+    if (!d->has_abs && e->type == EV_KEY) {
+        enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
+        if (e->code == F9 && d->review_down && e->value == 1)
+            bedrock_tryboot();
+        if (e->code == F12 || e->code == F11 || e->code == F10) {
+            if (e->code == F12 && e->value != 2)
+                d->review_down = e->value == 1;
+            if (e->value == 1 && port_review_key(e->code, stamp) && e->code == F12) {
+                toggles++;
+                for (uint32_t i = 0; i < count; i++)
+                    review_interrupt(&devices[i], now);
+            }
+            return true;
+        }
+    }
+    if (!toggles && stamp > closed_at)
+        return false;
+    /* Drain releases belonging to Home. Suppressing these would leave
+     * a modifier held after closing review. */
+    if (e->type == EV_KEY && e->value == 0 && e->code <= KEY_MAX && held_keys.logical[e->code])
+        return false;
+    /* evdev can omit an unchanged axis on the next touch. Retain the
+     * sample locally without moving Home's pointer. */
+    if (d->has_abs && e->type == EV_ABS) {
+        if (e->code == ABS_X)
+            d->x.value = e->value;
+        if (e->code == ABS_Y)
+            d->y.value = e->value;
+    }
+    if (d->contacts.enabled && (e->type == EV_ABS || e->type == EV_SYN)) {
+        if (e->type == EV_ABS && e->code == ABS_MT_TRACKING_ID && e->value >= 0)
+            d->contacts.lifted = true;
+        return false;
+    }
+    return true;
+}
+
 static void input_read(struct device* d) {
     static struct input_event events[EVENTS_MAX];
     uint64_t                  now = bedrock_now_ns();
@@ -951,7 +1040,7 @@ static void input_read(struct device* d) {
                 print_str(BEDROCK_STDERR, "bedrock: power button, restarting into Pi OS\n");
                 bedrock_halt(0);
             }
-        } else {
+        } else if (!port_review || !review_event(d, &events[k], now)) {
             event(d, &events[k], now);
         }
         bedrock_unlock();

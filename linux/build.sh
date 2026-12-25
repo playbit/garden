@@ -58,10 +58,10 @@ case ${1-} in
       umask 077
       test -f "$REPO/_build/kms/debug.key" || { echo 'Run python3 host/pi5/debug.py pair first' >&2; exit 1; }
     fi
-    if [ -n "${PI5_STORE-}" ] && { [ "$PI5_STORE" != 1 ] || [ "${2-}" != kms ]; }; then
-      echo 'PI5_STORE=1 requires pi5-kms' >&2
-      exit 1
-    fi
+    case "${PI5_STORE-}:${2-}" in
+      :*|1:kms|installed:kms) ;;
+      *) echo 'PI5_STORE=1 or installed requires pi5-kms' >&2; exit 1 ;;
+    esac
     TARBALL="$OUT/linux-$VERSION.tar.gz"
     CONFIG="$OUT/pi5.config"
     ;;
@@ -219,12 +219,24 @@ if [ "${1-}" = pi5 ]; then
       fi
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
       devices="panel=$panel home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
+      compiler=pi-gpu/cc-files
       disk=/initial.store
-      if [ "${PI5_STORE-}" = 1 ]; then
+      if [ -n "${PI5_STORE-}" ]; then
         disk=/sd/garden.store
+        if [ "$PI5_STORE" = installed ]; then
+          disk=/sd/garden-dev/store
+          compiler=cc-files
+          bins=
+          devices="panel=2 buildworker=1"
+          echo "dir /review 0750 65534 65533" >> "$OUT/root.list"
+          echo "file /review/type $REPO/_build/kms/type 0444 0 0" >> "$OUT/root.list"
+          if [ "${PI5_DEBUG-}" != 1 ]; then
+            echo "file /operator $REPO/_build/kms/local 0700 0 0" >> "$OUT/root.list"
+          fi
+        fi
         echo "dir /sd 0700 0 0" >> "$OUT/root.list"
       fi
-      awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/pi-gpu/cc-files" >> "$OUT/root.list"
+      awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/$compiler" >> "$OUT/root.list"
       cat >> "$OUT/root.list" <<EOF
 dir /sys 0755 0 0
 dir /tmp 1777 0 0
@@ -262,7 +274,7 @@ EOF
   grep -Ev '^# CONFIG_RD_(GZIP|ZSTD) |^CONFIG_(.*VIRTIO.*|HVC_DRIVER|PCI_HOST_GENERIC|FUSE_FS|IP_PNP.*)=' \
     "$REPO/linux/garden.config" > "$CONFIG"
   cat "$REPO/linux/pi5.config" >> "$CONFIG"
-  if [ "${PI5_STORE-}" = 1 ]; then
+  if [ -n "${PI5_STORE-}" ]; then
     cat "$REPO/linux/pi5-store.config" >> "$CONFIG"
   fi
 elif [ "${1-}" = virt ]; then
@@ -380,7 +392,7 @@ EOF
   if [ -n "${PI5_NETCONSOLE-}" ]; then
     console="$console console=ttyprintk netpoll.carrier_timeout=15 netconsole=$PI5_NETCONSOLE"
   fi
-  echo "$console loglevel=7 panic=10 store=$disk${devices:+ $devices} -- $bins" > "$OUT/boot/garden.txt"
+  echo "$console loglevel=7 panic=10 store=$disk${devices:+ $devices}${bins:+ -- $bins}" > "$OUT/boot/garden.txt"
   echo "linux/build.sh: Pi 5 trial files in $OUT/boot"
   exit 0
 fi

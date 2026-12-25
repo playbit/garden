@@ -59,6 +59,17 @@ static bool          build_granted;
 static uint32_t      init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int           is_init;                    /* PID 1 of the Garden image */
 uint64_t             bedrock_start_ns;
+static bool          tryboot;
+
+/* The dedicated development image lives in tryboot.txt. Only the
+ * physical keyboard can request another boot of it. A normal HALT
+ * or a failure still returns to the recovery OS. */
+_Noreturn void bedrock_tryboot(void) {
+    if (!bedrock_locked() || !port_review)
+        bedrock_die("operator: no installed desktop");
+    tryboot = true;
+    bedrock_halt(0);
+}
 
 _Noreturn void bedrock_exit(int64_t code) {
     if (code
@@ -88,6 +99,17 @@ _Noreturn void bedrock_exit(int64_t code) {
              * A fatal exit can itself be on that writer's thread. */
             if (code != BEDROCK_EXIT_BEDROCK_ERROR)
                 host_store_close_sd();
+            /* <linux/reboot.h>, drivers/firmware/raspberrypi.c:
+             * RESTART2 sets the firmware's one-shot flag. */
+            if (tryboot && !code)
+                (void)linux_call6(
+                    LINUX_NR_reboot,
+                    LINUX_REBOOT_MAGIC1,
+                    LINUX_REBOOT_MAGIC2,
+                    0xa1b2c3d4,
+                    (intptr_t)"0 tryboot",
+                    0,
+                    0);
             (void)linux_call6(
                 LINUX_NR_reboot,
                 LINUX_REBOOT_MAGIC1,
@@ -3178,11 +3200,16 @@ static void init_start(uint64_t argc, const char** envp) {
     }
     mount_proc();
     const char* panel = env_value(envp, "panel=");
-    gpu_local = panel != NULL && env_value(envp, "gpu=") != NULL;
+    /* An installed root chooses its own GPU and gateway. Its command
+     * line cannot contain the numbered roles of a checkout boot. */
+    bool installed_panel = argc == 1 && panel && panel[0] == '2';
+    gpu_local = installed_panel || (panel != NULL && env_value(envp, "gpu=") != NULL);
     gpu_kms = gpu_local && panel[0] == '2';
+    port_review = installed_panel;
     const char* debug = env_value(envp, "pi5debug=");
     if (debug != NULL) {
-        if (!gpu_kms || debug[0] != '1' || debug[1] || !env_value(envp, "gateway="))
+        if (!gpu_kms || debug[0] != '1' || debug[1]
+            || (!installed_panel && !env_value(envp, "gateway=")))
             bedrock_die("pi5debug=1 requires the KMS desktop and gateway");
         port_debug = 1;
     }

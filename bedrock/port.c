@@ -238,16 +238,42 @@ static int64_t open_worker(int64_t* writer) {
     return p.reply[0];
 }
 
-int port_debug;
+int            port_debug;
+int            port_review;
+static int32_t review_keys[2];
+
+/* Only physical function keys reach the Pi operator. Never wait behind
+ * a build or replay a dropped press. Timestamp before the review begins. */
+bool port_review_key(uint16_t key, uint64_t now) {
+    uint64_t packet[2] = { now, key };
+    int64_t  n = linux_write(review_keys[1], packet, sizeof packet);
+    if (n != sizeof packet && n != -LINUX_EAGAIN)
+        bedrock_die("operator: key socket failed");
+    return n == sizeof packet;
+}
+
+/* Wait for the presenter to restore Home before passing input to it. */
+uint64_t port_review_closed(void) {
+    uint64_t stamp;
+    int64_t  n = linux_read(review_keys[1], &stamp, sizeof stamp);
+    if (n == -LINUX_EAGAIN)
+        return 0;
+    if (n != sizeof stamp)
+        bedrock_die("operator: close acknowledgement failed");
+    return stamp;
+}
 
 /* The debug helper gets an anonymous byte stream and the console.
  * It sets up Ethernet and drops privilege before serving any client.
  * No network descriptor or network parser in Bedrock. */
 static void exec_debug(void* arg) {
-    const char* const argv[] = { "/debug", NULL };
+    const char* const argv[] = {
+        port_debug ? "/debug" : "/operator", port_review ? "review" : NULL, NULL
+    };
     const char* const env[] = { "LD_LIBRARY_PATH=/lib", NULL };
     int64_t           fd = (intptr_t)arg;
-    if (fd > 3 && linux_dup3(fd, 3, 0) == 3
+    if ((!port_review || linux_dup3(review_keys[0], 0, 0) == 0) && fd > 3
+        && linux_dup3(fd, 3, 0) == 3
         && linux_call6(436 /* close_range */, 4, UINT32_MAX, 0, 0, 0, 0) == 0)
         (void)linux_execve(argv[0], argv, env);
     linux_exit_thread(1);
@@ -256,6 +282,17 @@ static void exec_debug(void* arg) {
 static int64_t open_debug(void) {
     static _Alignas(16) uint8_t stack[8192];
     int32_t                     pair[2];
+    if (port_review
+        && linux_call6(
+               199 /* socketpair */,
+               1 /* AF_UNIX */,
+               5 /* SOCK_SEQPACKET */ | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC,
+               0,
+               (intptr_t)review_keys,
+               0,
+               0)
+               < 0)
+        bedrock_die("operator: cannot create key socket");
     if (linux_call6(
             199 /* socketpair */,
             1 /* AF_UNIX */,
@@ -273,7 +310,7 @@ static int64_t open_debug(void) {
                exec_debug,
                (void*)(intptr_t)pair[1])
                < 0
-        || linux_close(pair[1]) < 0)
+        || linux_close(pair[1]) < 0 || (port_review && linux_close(review_keys[0]) < 0))
         bedrock_die("cannot start the Pi debug helper");
     return pair[0];
 }
@@ -288,7 +325,7 @@ static int open_node(uint32_t which, uint32_t node) {
     int     local = which == PORT_BUILD;
     if (local) {
         r = open_worker(&p->writer);
-    } else if (which == PORT_AGENT && port_debug) {
+    } else if (which == PORT_AGENT && (port_review || port_debug)) {
         r = open_debug();
         memcpy(path, "/dev/debug", sizeof "/dev/debug");
     } else if (which == PORT_GPU && gpu_local) {
@@ -534,7 +571,8 @@ int port_readable(int64_t which, uint32_t events) {
         bedrock_lock();
         if (i == PORT_GPU && gpu_local && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
             bedrock_die("gpu: local service disconnected");
-        if (i == PORT_AGENT && port_debug && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
+        if (i == PORT_AGENT && (port_review || port_debug)
+            && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
             bedrock_die("agent: Pi debug helper exited");
         if ((events & LINUX_EPOLLOUT) != 0) {
             flush_out(p);

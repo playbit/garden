@@ -1,7 +1,12 @@
 /* Pi 5 DSI presenter. Bedrock supplies an RP1 primary node on fd 5.
  * libdrm, Linux UAPI drm_mode.h: allocate on the display device, export
  * through PRIME, then alternate only after DRM_EVENT_FLIP_COMPLETE.
- * Neither this process nor the renderer maps the scanout on the CPU. */
+ * Only the separate local review screen uses a CPU mapping. */
+#define _GNU_SOURCE
+#include "../review.h"
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -105,13 +110,120 @@ static void flip(uint32_t id) {
         fail("panel: page flip");
 }
 
+// Private buffers for the operator. The renderer never gets their
+// handles. Wait for a real scanout before accepting a confirmation key.
+static uint32_t      review_fb[2], *mapping[2];
+static unsigned      next_review;
+static unsigned char glyphs[32][96 * 16];
+
+static int review_open(void) {
+    if (access("/review", F_OK) < 0)
+        return -1;
+    int                fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    struct sockaddr_un address = { .sun_family = AF_UNIX, .sun_path = REVIEW_PATH };
+    if (fd < 0 || bind(fd, (struct sockaddr*)&address, sizeof address) || chmod(REVIEW_PATH, 0666)
+        || listen(fd, 1))
+        fail("panel: review socket");
+    return fd;
+}
+
+static void draw_review(const struct review_page* page) {
+    unsigned index = next_review;
+    next_review ^= 1;
+    if (!mapping[index]) {
+        uint32_t handles[4] = { 0 }, strides[4] = { 0 }, offsets[4] = { 0 };
+        uint64_t size, offset;
+        int      file = open("/review/type", O_RDONLY | O_CLOEXEC);
+        if (file < 0 || read(file, glyphs, sizeof glyphs) != sizeof glyphs || close(file)
+            || drmModeCreateDumbBuffer(CARD, WIDTH, HEIGHT, 32, 0, handles, strides, &size)
+            || strides[0] != pitch || size < pitch * HEIGHT
+            || drmModeAddFB2(
+                CARD,
+                WIDTH,
+                HEIGHT,
+                DRM_FORMAT_ABGR8888,
+                handles,
+                strides,
+                offsets,
+                &review_fb[index],
+                0)
+            || drmModeMapDumbBuffer(CARD, handles[0], &offset))
+            fail("panel: review buffer");
+        mapping[index] = mmap(NULL, size, PROT_WRITE, MAP_SHARED, CARD, offset);
+        if (mapping[index] == MAP_FAILED)
+            fail("panel: review mapping");
+    }
+    uint32_t* pixels = mapping[index];
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++)
+            pixels[y * (pitch / 4) + x] = 0xff221c16;
+    for (int row = 0; row < 15; row++) {
+        for (int col = 0; col < 72; col++) {
+            unsigned c = page->lines[row][col];
+            if (c < 33 || c > 126)
+                continue;
+            for (int j = 0; j < 32; ++j) {
+                for (int i = 0; i < 16; ++i) {
+                    int      x = 64 + col * 16 + i, y = 48 + row * 42 + j;
+                    unsigned a = glyphs[j][(c - 32) * 16 + i];
+                    unsigned color = row == 0 || row == 13 ? 0xffb4ffc0 : 0xfffafafa;
+                    if (!a)
+                        continue;
+                    unsigned pixel = 0xff000000;
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        unsigned fg = (color >> shift) & 255, bg = (0x221c16 >> shift) & 255;
+                        pixel |= ((fg * a + bg * (255 - a)) / 255) << shift;
+                    }
+                    pixels[x * (pitch / 4) + WIDTH - 1 - y] = pixel;
+                }
+            }
+        }
+    }
+    flip(review_fb[index]);
+}
+
+static int review_update(int listener, uint32_t desktop, int shown) {
+    int                client = accept(listener, NULL, NULL);
+    struct ucred       peer;
+    socklen_t          size = sizeof peer;
+    struct review_page page;
+    if (client < 0 || getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size))
+        fail("panel: operator credentials");
+    if (peer.uid == 65533) {
+        if (recv(client, &page, sizeof page, MSG_TRUNC) != sizeof page)
+            fail("panel: review request");
+        if (page.lines[0][0]) {
+            draw_review(&page);
+            shown = 1;
+        } else if (shown) {
+            flip(desktop);
+            shown = 0;
+        }
+        if (write(client, "K", 1) != 1)
+            fail("panel: review acknowledgement");
+    }
+    if (close(client))
+        fail("panel: close operator");
+    return shown;
+}
+
 int main(void) {
     setup();
     int fd = launch();
     if (write(fd, &pitch, sizeof pitch) != sizeof pitch)
         fail("panel: send stride");
+    int      review = review_open(), shown = 0;
     unsigned frames = 0;
     for (;;) {
+        if (review >= 0 && frames >= 1) {
+            struct pollfd fds[] = { { fd, POLLIN, 0 }, { review, POLLIN, 0 } };
+            if (poll(fds, 2, -1) < 0)
+                fail("panel: poll");
+            if (fds[1].revents) {
+                shown = review_update(review, fb[(frames - 1) & 1], shown);
+                continue;
+            }
+        }
         uint8_t index;
         ssize_t n = recv(fd, &index, 1, MSG_TRUNC);
         if (n == 0)
@@ -121,7 +233,7 @@ int main(void) {
         if (!frames) {
             if (drmModeSetCrtc(CARD, crtc, fb[0], 0, 0, &connector, 1, &mode))
                 fail("panel: set CRTC");
-        } else {
+        } else if (!shown) {
             flip(fb[index]);
         }
         if (write(fd, &index, 1) != 1)

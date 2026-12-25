@@ -118,8 +118,11 @@ still answers competing requests with BUSY and leaves unrelated events
 queued. A premature reply cannot overwrite the unit during upload.
 
 A translation unit can span many fills of the 4 KiB output ring.
-The first header byte starts a single 120-second
-monotonic deadline for input, compilation and linking. Garden's Linux
+The first header byte starts a single monotonic deadline for input,
+compilation and linking. The budget is 120 seconds. The
+[installed Pi 5](running.md#edit-and-restart-the-pi-desktop-locally)
+uses 900 seconds because a cold Home build exceeded 360 seconds on
+the board. Its seed uses the same worker and budget. Garden's Linux
 kernel omits `setitimer`, so the service polls the pipes and each child's
 pidfd with the remaining time. It kills and reaps an overdue child and
 discards the job's scratch files. The reply pipe has one extra second
@@ -203,7 +206,8 @@ a compositor client drew Clicker's first frame and exited 0.
 3. **Miss.** The source cell resolves the requested P against a retained
    graph snapshot. A hash-only request checks installed and on-demand closures
    before main, live edit sessions and historical commits. Init gives Source
-   its absolute 150-second deadline. Source reserves the 120-second worker job
+   an absolute deadline of the worker budget plus 30 seconds.
+   Source reserves the full worker budget
    and its one-second terminal reply allowance before submitting any C.
    An expired lookup releases its graph readers and leaves the port available.
    Recompute P before

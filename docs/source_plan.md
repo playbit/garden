@@ -400,9 +400,9 @@ seeds a separate profile once and reopens its selected system.
 A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
 while applications run. Home can [request local review](running.md#boot-a-local-g-system)
-of a commit on main. Today the operator approves preparation and selection
-through the CLI. An independent on-device approval surface is still needed
-for the whole interaction without host commands. First installation uses management.
+of a commit on main. The operator approves preparation and selection
+through the CLI or on the [Pi's local review screen](running.md#edit-and-restart-the-pi-desktop-locally).
+First installation uses management.
 
 #### The installed development Garden
 

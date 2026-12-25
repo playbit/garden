@@ -921,18 +921,39 @@ $(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 $(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
 	@gzip -c $< > $@.tmp && mv $@.tmp $@
 
-# The disposable store needs the same ephemeral compiler service as the web
-# host. Reuse the native ARM64 compiler and generate its actual SDK digest.
-$(B)/pi-gpu/garden-cc-service: linux/compiler/service.c linux/compiler/confine.c lib/sha256.c $(B)/cc-files
+# The installed Pi seeds its profile with the same bounded worker it
+# boots. Rebuild both ends of the deadline when switching targets.
+PI5_INSTALLED := $(filter installed,$(PI5_STORE))
+.PHONY: force-compiler-mode
+$(B)/compiler-mode: force-compiler-mode
 	@mkdir -p $(@D)
+	@echo "$(PI5_INSTALLED)" > $@.tmp
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+
+PI5_CLIENTS := $(B)/obj/apps/init.o $(B)/obj/apps/source.o
+$(PI5_CLIENTS) $(B)/cc-files: $(B)/compiler-mode
+ifneq ($(PI5_INSTALLED),)
+$(PI5_CLIENTS): private CELL_FLAGS += -DGARDEN_PI5_BUILD
+$(B)/cc-files: private GUEST_CC_PACKAGE := $(B)/pi-gpu/installed-cc
+$(B)/cc-files: $(B)/pi-gpu/installed-cc/garden-cc-service
+endif
+
+# Reuse the packaged native LLVM. A disposable store gets an ephemeral
+# service, an installed store the profile service with the Pi deadline.
+$(B)/pi-gpu/garden-cc-service: private PI5_CC_FLAGS := -DGARDEN_EPHEMERAL_CC
+$(B)/pi-gpu/installed-cc/garden-cc-service: private PI5_CC_FLAGS := -DGARDEN_PI5_BUILD
+$(B)/pi-gpu/garden-cc-service $(B)/pi-gpu/installed-cc/garden-cc-service: \
+    linux/compiler/service.c linux/compiler/confine.c lib/sha256.c cell/build.h cell/build_cache.h Makefile
+	@mkdir -p $(@D)
+	@cp $(GUEST_LLVM_PKG)/garden-llvm $(@D)/
 	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
 	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror \
-	  -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
+	  $(PI5_CC_FLAGS) -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
 	  $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
 	  -Wl,--gc-sections $(filter %.c,$^) -o $@
 
 $(B)/pi-gpu/cc-files: $(B)/pi-gpu/garden-cc-service $(B)/cc-files
-	@cp $(GUEST_CC_PACKAGE)/garden-llvm $(B)/guest-start.o $(B)/guest.ld $(@D)/
+	@cp $(B)/guest-start.o $(B)/guest.ld $(@D)/
 	@python3 linux/compiler/image.py $@ $(@D) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
 
 $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
@@ -942,19 +963,32 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 .PHONY: pi5-home pi5-kms
 pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
-    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/pi-gpu/cc-files $(B)/pi-gpu/initial.store
+    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
+    $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
 	@sh linux/build.sh pi5 $(@:pi5-%=%)
 
 pi5-home: $(B)/pi-gpu/runtime.gz
 export PI5_STORE
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
+ifeq ($(PI5_STORE),installed)
+pi5-kms: $(B)/kms/type
+ifneq ($(PI5_DEBUG),1)
+pi5-kms: $(B)/kms/local
+endif
+endif
 ifneq ($(PI5_DEBUG),)
 pi5-kms: $(B)/kms/debug
 export PI5_DEBUG
 endif
-$(B)/kms/debug: host/pi5/debug.c cell/agent.h cell/sys.h
+PI5_REVIEW := host/pi5/review.c lib/sha256.c
+PI5_REVIEW_DEPS := $(PI5_REVIEW) host/pi5/review.h cell/agent.h cell/source.h cell/init.h cell/sys.h lib/sha256.h
+$(B)/kms/local: host/pi5/local.c $(PI5_REVIEW_DEPS)
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
-	  -Wall -Wextra -Werror -I. -O2 -fuse-ld=lld $< -Wl,-Bstatic -lssl -lcrypto -lz -lzstd \
+	  -Wall -Wextra -Werror -I. -mcpu=cortex-a76 -O2 -fuse-ld=lld $< $(PI5_REVIEW) -o $@
+
+$(B)/kms/debug: host/pi5/debug.c $(PI5_REVIEW_DEPS)
+	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
+	  -Wall -Wextra -Werror -I. -mcpu=cortex-a76 -O2 -fuse-ld=lld $< $(PI5_REVIEW) -Wl,-Bstatic -lssl -lcrypto -lz -lzstd \
 	  -lbrotlienc -lbrotlidec -lbrotlicommon -Wl,-Bdynamic -ldl -pthread -o $@
 
 $(B)/kms/out/build.ninja: host/pi5/kms/dawn.sh host/pi5/kms/egl.patch host/pi5/kms/service.cmake
@@ -965,7 +999,10 @@ $(B)/kms/service: $(B)/kms/out/build.ninja host/pi5/service.cc host/macos/gpurin
 	@ninja -C $(B)/kms/out -j8 garden_gpu
 	@$(LLVM_BIN)/llvm-strip --strip-unneeded -o $@ $(@D)/out/garden_gpu
 
-$(B)/kms/panel: host/pi5/kms/panel.c
+$(B)/kms/type: host/pi5/kms/type.swift
+	@xcrun swift $< $@
+
+$(B)/kms/panel: host/pi5/kms/panel.c host/pi5/review.h
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
 	  -I$(B)/kms/sysroot/usr/include/libdrm -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -ldrm -o $@
 
@@ -1260,6 +1297,7 @@ ifneq ($(MACOS),)
 include deps/llvm/build.mk
 include host/macos/package.mk
 include linux/compiler/worker.mk
+$(B)/pi-gpu/garden-cc-service $(B)/pi-gpu/installed-cc/garden-cc-service: $(GUEST_LLVM_PKG)/package.ok
 endif
 
 # ---- clangd --------------------------------------------------------------
