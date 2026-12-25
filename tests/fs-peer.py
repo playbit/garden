@@ -139,7 +139,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                         assert recovered is not None and "fspeer: peer restarted" in logs[1 - cut_side]
                     return recovered
                 break
-            # The merge waits in the sender's port until the observer sleeps.
+            # The merge waits in the sender's port until the observer is about to wait.
             held = observer and "fspeer: waiting for a merge" not in logs[1]
             ready = [sock for sock in open_ports if not held or sock is not peers[0][1]]
             for sock in select.select(ready, [], [], .04)[0]:

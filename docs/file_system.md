@@ -1220,7 +1220,7 @@ sequenceDiagram
 | `Ok` | The revision differs. Reread the file by identity. |
 | `Missing` | The file was deleted or left the grant. A new file at the old name has another identity. |
 | `DanglingAlias`, `AliasLoop` | The file is an alias that no longer leads to one. |
-| `Denied` | The session lost its access, for example after sign-out. |
+| `Denied` | The file is an alias that leads outside the grant or the filesystem, or the session lost its access, for example after sign-out. |
 | `Offline` | The session closed. Reconnect through its grantor. |
 | `Invalid`, `CrossFilesystem` | The FileRef or revision cannot come from a read of this filesystem. |
 

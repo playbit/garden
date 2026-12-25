@@ -2,7 +2,9 @@
 
 Garden VM with 2 GiB and four vCPUs on a Mac mini, Apple M4 Pro, macOS
 27.0.1, [EL0 cells](README.md#november-2026-mac-setups). The Mac also ran
-other builds. All closes here are without `SYNC`.
+other builds. All closes here are without `SYNC`, on an unencrypted
+mount. An encrypted mount also checks membership with the vault for each
+woken session. That cost is not measured here.
 
 **A close with nobody waiting costs what it did.** 256 saves of one small
 file per boot, four boots of each build, turn about, on a fresh disk.
@@ -36,4 +38,5 @@ neither a message nor a timer is due.
 waiting. By the compiler's count the peak stays at 63 of 64 with all eight sessions
 open. One wait holds one of the eight.
 
-`python3 -B tests/fs-wait.py --measure` repeats the last three results.
+`python3 -B tests/fs-wait.py --measure` repeats the results for seven
+waits, the woken reader and the sleeping wait.
