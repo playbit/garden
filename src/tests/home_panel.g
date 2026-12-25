@@ -478,7 +478,7 @@ fn shimmers -> int = {
     if e.kind != ui.TextElement then continue
     if !e.lit then {
       if said ui.latin.lines[e.off].run.source "Waiting for agent..." || said ui.latin.lines[e.off].run.source "No agent connected" then {
-        assert e.color == look.DIMCHROME
+        assert e.color == look.colors.quiet
         notes = notes + 1
       }
       continue
@@ -491,7 +491,7 @@ fn shimmers -> int = {
   for i in 0..ui.nout {
     let o = ui.outs[i].n
     if o.paint != std.scene.EffectPaint then continue
-    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.ONCHROME
+    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.colors.text
     runs = runs + 1
   }
   assert runs == 0 == (n == 0)
@@ -565,7 +565,7 @@ fn settingsvisit = {
   var details = false
   for i in 0..ui.count {
     let e = ref ui.els[i]
-    if e.key == storage then highlighted = e.b.color == home.look.DARKGREY
+    if e.key == storage then highlighted = e.b.color == home.look.colors.accent
     if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Volume" then details = true
   }
   assert highlighted && details
