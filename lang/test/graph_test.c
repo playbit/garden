@@ -2779,6 +2779,12 @@ static void namespace_case(void) {
             && share_walk(&gb, play, &closure, name) == SHARE_OK,
         "only the member can be prepared");
     graph_end(&gb, 0);
+    struct into buf = { serial_a, 0 };
+    struct out  sink = { into_write, &buf };
+    gb.out = &sink;
+    expect(share_list_installed(&gb), 0, "list programs with only a namespace pinned");
+    gb.out = &log_out;
+    need(!buf.len, "Home offers no launch action for a namespace");
     need(
         share_pin(&gb, ns, SHARE_ON_DEMAND, &closure) == SHARE_ERROR && share_drop(&recipient, ns)
             && share_collect(&gb, &closure, &removed) && removed == 12,

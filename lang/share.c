@@ -550,8 +550,8 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
     return finish(g, ok) ? 0 : 2;
 }
 
-/* A pin names a singleton group or selects a member of a recursive
- * group. Its display name needs neither the text nor the dependencies. */
+/* Home lists programs. Return an empty name for a namespace, NULL
+ * for an unavailable program. Naming a program needs only its group. */
 static const char* installed_name(struct graph* g, const uint8_t root[32]) {
     const uint8_t* b;
     int            len = share_lookup(g, root, &b);
@@ -560,7 +560,7 @@ static const char* installed_name(struct graph* g, const uint8_t root[32]) {
     if (*b == KIND_NS) {
         struct ns_object ns;
         return graph_ns_parse(g, b + 1, (uint32_t)len - 1, &ns, "installed") && !ns.children
-                 ? "<namespace>"
+                 ? ""
                  : NULL;
     }
     uint32_t index = 0;
@@ -592,7 +592,8 @@ int share_list_installed(struct graph* g) {
             char hash[65];
             graph_hex(c.key + 1, hash);
             const char* name = installed_name(g, c.key + 1);
-            out_printf(g->out, "%s %s\n", hash, name ? name : "<unavailable>");
+            if (!name || *name)
+                out_printf(g->out, "%s %s\n", hash, name ? name : "<unavailable>");
         }
         r = kv_next(g->s, &c);
     }

@@ -313,8 +313,9 @@ flowchart LR
   N --> I
 ```
 
-Home lists installed pins by source hash. Source verifies the object at
-that hash in the authored store or the local cache. A namespace displays as `<namespace>`. A singleton group
+Home lists installed programs by source hash, skipping namespace pins.
+Source verifies the object at that hash in the authored store or the local
+cache. A singleton group
 gives the entry name directly. A selector names a recursive group and
 the member's position in it. Source verifies the entire group's encoding
 before showing the name. If either object is missing or malformed, the
@@ -725,14 +726,15 @@ reply object, waiting for each `PART` to be taken before reuse. See
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
 [Home's saved program window](home.md#opening-work-and-programs) supplies
-a function or namespace source hash in `base` with `SOURCE_BASE` on LIST, SHOW or OPEN.
+a function source hash in `base` with `SOURCE_BASE` on LIST, SHOW or OPEN.
+These requests also accept a namespace hash with an explicit name on SHOW.
 Source verifies the closure of an installed or on-demand pin locally.
 LIST and SHOW read it without creating a session or following a ref.
 OPEN requires fresh session and ref names. The new session starts with
 that closure as its working tree and an unborn base.
 
 SHOW with `SOURCE_DEFINITION` returns editable text for one definition,
-omitting the heads of the definitions it uses. For a pinned SHOW, an
+omitting the heads of the definitions it uses. For a function pin, an
 empty name requests the entry and its full name on a line before the text.
 PUT with `SOURCE_DEFINITION | SOURCE_IF_SESSION` takes the full name
 of an existing definition. It rejects a rename or additional definitions.
