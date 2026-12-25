@@ -74,8 +74,9 @@ const SHADOW u64 = 0x34CD000000000000
 const SHADE u64 = 0x2E66000000000000
 
 -- A weight given to tone is the color it makes in the built-in palette.
--- Words on the sky are the lighter of window and text. They are white on
--- the built-in sky, where black would have more contrast.
+-- Words on the sky are the lighter of window and text, unless that one is
+-- lost on it. They are white on the built-in sky, where black would have
+-- more contrast.
 fn derive p Palette -> Colors = {
   var c = Colors { }
   c.window = opaque p.window
@@ -106,14 +107,16 @@ fn derive p Palette -> Colors = {
   c.grip = clear (against c.desktop) 0.2
   c.dimtitle = opaque (mix p.desktop p.title 0x9B9FA1)
   c.sky = opaque p.sky
-  c.skytext = if luminance c.window > luminance c.text then c.window else c.text
+  let lightwindow = light c.window
+  let lighter = if luminance c.window > luminance c.text then c.window else c.text
+  c.skytext = if contrast lighter c.sky >= 2 then lighter else if lighter == c.window then c.text else c.window
   c.skyfill = clear c.skytext 0.2
   c.skyrow = clear c.skytext 0.15625
   c.skypressed = clear (against c.sky) 0.3
   c.clock = clear (tone p 0xDFF3FF) 0.3687
   c.highlight = opaque p.highlight
-  c.removed = tint c.window 0x3AA03AA03C00
-  c.added = tint c.window 0x3AD03BA039F0
+  c.removed = if lightwindow then tint c.window 0x3AA03AA03C00 else opaque (mix p.window 0xFF4040 0xC0C0C0)
+  c.added = if lightwindow then tint c.window 0x3AD03BA039F0 else opaque (mix p.window 0x40FF60 0xC0C0C0)
   c
 }
 

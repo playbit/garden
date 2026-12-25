@@ -81,5 +81,6 @@ fn reads p sys.home.look.Palette = {
   assert look.contrast c.text c.chrome >= 4.5 && look.contrast c.text c.selected >= 4.5
   assert look.contrast c.text c.removed >= 4.5 && look.contrast c.text c.added >= 4.5
   assert look.light c.grip != look.light c.desktop && look.light c.pressed != look.light c.desktop
+  assert look.contrast c.skytext c.sky >= 2 && look.contrast c.removed c.window >= 1.05 && look.contrast c.added c.window >= 1.05
   assert look.light c.skypressed != look.light c.sky
 }

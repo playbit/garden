@@ -508,9 +508,9 @@ fn packetend r ref std.text.Run, start int, end int, told int -> int, int = {
   last, upto
 }
 
--- The colour behind a field's selection, and a secret's dots: how wide
--- one is and how far apart they are, in units.
-const SELECTED u64 = 0x3C003B0039003500
+-- The colour behind a field's selection, the program's to change, and a
+-- secret's dots: how wide one is and how far apart they are, in units.
+global selected u64 = 0x3C003B0039003500
 
 const DOT int = 5
 const DOTS int = 8
@@ -590,7 +590,7 @@ fn emit i int, parent u32, x0 i32, y i32 = {
   let high = els[i].lineheight
   let x = x0 - i32 els[i].shift
   if els[i].selw > 0 then {
-    let n = scene.Node { kind = scene.Box, flags = scene.NODE_SELECTABLE, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = SELECTED }
+    let n = scene.Node { kind = scene.Box, flags = scene.NODE_SELECTABLE, parent = parent, x = f32 (x + i32 els[i].selx), y = f32 y, w = f32 els[i].selw, h = f32 high, color = selected }
     let _ = queue (claim (mix me 2) me) n 0 0
   }
   let slot = els[i].off
