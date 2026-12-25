@@ -2186,7 +2186,7 @@ Root 1, a plain map:
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`) prefix | reserved for retired local app data. Leave existing bytes untouched and ignore them. |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
-| `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
+| `p` and a 32-byte program or namespace root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
 | `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
@@ -2207,7 +2207,7 @@ Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
-program check permits the pin transaction to clear that root's pending
+program or namespace check permits the pin transaction to clear that root's pending
 entry. Both revisions read installed and published pins in the original `p`
 format. Source reads both run pin versions. Systems that restore `q`
 at startup cannot walk larger closures, so the separate `r` key keeps
@@ -2220,6 +2220,12 @@ Run can fetch those revisions again. An on-demand pin requires verified v2
 descriptors and complete v1 blobs. An installed pin also requires every
 v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory.
+
+A [namespace pin](source-pack.md#namespace-roots) uses the same `p`
+record with the hash of an existing kind-2 object. Its members carry
+bound source hashes. Readers that only walk function pins can still
+list and drop that hash, but report it as unavailable and refuse
+collection before sweeping while it is pinned.
 
 Collection traces the union of the pinned source graphs in one reader
 snapshot. It marks object locations in scratch memory, including a cached

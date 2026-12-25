@@ -295,8 +295,26 @@ A person could pin the resolved hash or follow the name for updates.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Published symbols](source_plan.md#sharing-and-boot-from-a-source-root)
 
+A namespace can be shared by its own hash when it has definitions and
+no child namespaces or binaries. Use `garden src hash main display` to
+obtain the first word, then publish and add it like a function. Inspect
+either installed snapshot with `garden src list --pin HASH display`.
+The [pack](source-pack.md) retains the namespace comment, free comments,
+member order and all members' dependencies. To run one of its programs,
+add that member by its hash locally and run the resulting function pin.
+
+```mermaid
+flowchart LR
+  N["display hash"] --> M["display.main"]
+  N --> U["display.unused"]
+  M --> F["display.FOO"]
+  M --> I["display.ICON and its Blob ID"]
+  N --> F
+  N --> I
+```
+
 Home lists installed pins by source hash. Source verifies the object at
-that hash in the authored store or the local cache. A singleton group
+that hash in the authored store or the local cache. A namespace displays as `<namespace>`. A singleton group
 gives the entry name directly. A selector names a recursive group and
 the member's position in it. Source verifies the entire group's encoding
 before showing the name. If either object is missing or malformed, the
@@ -667,7 +685,7 @@ reply object, waiting for each `PART` to be taken before reuse. See
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
+| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition or namespace |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
 - **An explicit check** verifies resolution and types across the tree.
@@ -707,7 +725,7 @@ reply object, waiting for each `PART` to be taken before reuse. See
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
 [Home's saved program window](home.md#opening-work-and-programs) supplies
-a function source hash in `base` with `SOURCE_BASE` on LIST, SHOW or OPEN.
+a function or namespace source hash in `base` with `SOURCE_BASE` on LIST, SHOW or OPEN.
 Source verifies the closure of an installed or on-demand pin locally.
 LIST and SHOW read it without creating a session or following a ref.
 OPEN requires fresh session and ref names. The new session starts with
