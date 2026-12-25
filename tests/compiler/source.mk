@@ -33,12 +33,14 @@ endif
 
 # Compare an application compiled from the stored closure with the
 # checked-stream build, using the same service, support objects and store.
-.PHONY: guest-frozen
-guest-frozen: guest-support
+.PHONY: guest-frozen guest-reader-code
+guest-reader-code: guest-support
 	@$(APP_LANG) build $(APP_SRC) tests.compiler.guest.frozen > $(GUEST)/frozen.c
-	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -DNATIVE_FROZEN -c apps/source.c -o $(GUEST)/reader.o
 	@$(APP_CC) -Dcell_starts_itself=native_starts_itself -Dcell_main=native_main -c $(GUEST)/frozen.c -o $(GUEST)/frozen.o
 	@$(OBJCOPY) --remove-section=.garden.program $(GUEST)/frozen.o
+
+guest-frozen: guest-reader-code
+	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -DNATIVE_FROZEN -c apps/source.c -o $(GUEST)/reader.o
 	@$(APP_LD) -Wl,--wrap=cell_main $(APP_OBJS) $(SOURCE_OBJS) $(addprefix $(GUEST)/,frozen.o export.o late.o reader.o sdk.o) -o $(GUEST)/frozen.elf
 	@$(OBJCOPY) -O binary $(GUEST)/frozen.elf $(GUEST)/frozen.bin
 

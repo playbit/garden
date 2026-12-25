@@ -1,10 +1,10 @@
-/* Included only by the disposable Source test variant. Build input is
+/* Used by the native compiler tests and editable Pi image. Build input is
  * a checked stream or frozen closure, the optional runtime and pinned
  * support objects. The child has no endpoint to init or the service. */
 extern const uint8_t sdk[], sdk_end[], page[], page_end[], target[];
 
 /* Enter the bootstrap G driver with the fork payload as its ordinary boot
- * argument. This wrapper is absent from the installed Source link. */
+ * argument. This wrapper is absent from the LLVM Source link. */
 void __real_cell_main(const struct sys_boot_info*);
 void native_main(const struct sys_boot_info*);
 void __wrap_cell_main(const struct sys_boot_info* boot) {

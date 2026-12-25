@@ -3,33 +3,27 @@
 $(B)/native/suite/%.control.o: $(B)/native/suite/%.control.c tests/compiler/hello.mk Makefile
 	@$(APP_CC) -c $< -o $@
 
-$(B)/native/support.o: tests/compiler/hello.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
-	@mkdir -p $(@D)
-	@$(APP_CC) -c $< -o $@
+$(B)/native/support.o: tests/compiler/hello.c tests/compiler/hello.mk Makefile
+	$(call compile,$(CELL_FLAGS))
 
 $(B)/native/observe.o: tests/compiler/observe.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h cell/task.h
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 
-$(B)/native/codec.o: tests/compiler/codec.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h lib/schema.h
-	@mkdir -p $(@D)
-	@$(APP_CC) -c $< -o $@
+$(B)/native/codec.o: tests/compiler/codec.c tests/compiler/hello.mk Makefile
+	$(call compile,$(CELL_FLAGS))
 
-$(B)/native/stack.o: tests/compiler/stack.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
-	@mkdir -p $(@D)
-	@$(APP_CC) -c $< -o $@
+$(B)/native/stack.o: tests/compiler/stack.c tests/compiler/hello.mk Makefile
+	$(call compile,$(CELL_FLAGS))
 
-$(B)/native/persist.o: tests/compiler/persist.c tests/compiler/hello.mk Makefile cell/obj.h cell/cell.h cell/sys.h lib/schema.h lib/kvt.h lib/sha256.h
-	@mkdir -p $(@D)
-	@$(APP_CC) -c $< -o $@
+$(B)/native/persist.o: tests/compiler/persist.c tests/compiler/hello.mk Makefile
+	$(call compile,$(CELL_FLAGS))
 
-$(B)/native/coro.o: tests/compiler/coro.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h cell/kvr.h lang/co.h
-	@mkdir -p $(@D)
-	@$(APP_CC) -c $< -o $@
+$(B)/native/coro.o: tests/compiler/coro.c tests/compiler/hello.mk Makefile
+	$(call compile,$(CELL_FLAGS))
 
 $(B)/native/context.o: tests/compiler/context.S tests/compiler/hello.mk Makefile
-	@mkdir -p $(@D)
-	@$(APP_CC) -c $< -o $@
+	$(call compile,$(CELL_FLAGS))
 
 $(B)/native/offer.bin: tests/compiler/offer.c $(APP_OBJS) tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
 	@mkdir -p $(@D)
@@ -39,6 +33,7 @@ $(B)/native/offer.bin: tests/compiler/offer.c $(APP_OBJS) tests/compiler/hello.m
 
 # The C control already has the strong definition of cell_stack_count.
 NATIVE_SUPPORT := $(if $(NATIVE_CONTROL),,$(B)/native/support.o $(B)/native/stack.o $(B)/native/codec.o $(B)/native/persist.o $(B)/native/coro.o $(B)/native/context.o)
+-include $(NATIVE_SUPPORT:.o=.d)
 .PHONY: native-link
 native-link: $(APP_OBJS) $(NATIVE_SUPPORT) $(NATIVE_OBJ)
 	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(NATIVE_SUPPORT) -Wl,-Map=$(NATIVE_OBJ:.o=.map) -o $(NATIVE_OBJ:.o=.elf)

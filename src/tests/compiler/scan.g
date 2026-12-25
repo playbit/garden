@@ -156,6 +156,7 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
   use sys.compiler sys.compiler.parse sys.compiler.instance sys.compiler.bind sys.compiler.fold
   use sys.compiler.reach sys.compiler.snapshot sys.compiler.ssa
   var s = snapshot.create ()
+  let started_at = monotime ()
   let direct = job.len != 0
   let span = request == 0xfffffff7
   let standalone = request == 0xfffffff6
@@ -189,6 +190,7 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
     diagnostic direct (clone tx) why
     return
   }
+  let parsed = monotime ()
   var count = s.definitions.len
   for n in parser.nodes { if n.kind == parse.Variant then count = count + 1 }
   if count > 65535 then {
@@ -315,11 +317,13 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
       if positions.len != 0 then {
         for slot in positions { scope.refs[int slot.token] = slot.position }
       }
+      let checked_at = monotime ()
       let failure = compiler.program.entry obj pool types tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
       if failure.len != 0 then {
         diagnostic direct (clone tx) failure
         return
       }
+      let encoded = monotime ()
       let prefix = if span then 16 else 0
       let output = try memcreate (linker.PROGRAM_MAX + (if span then 4096 else 0))
       let dst = try map output
@@ -340,6 +344,8 @@ fn packed_source input str, request u32, tx wchan arr byte, job str = {
         return
       }
       if direct then {
+        let linked_at = monotime ()
+        print "native us parse " (int ((parsed - started_at) / 1us)) " check " (int ((checked_at - parsed) / 1us)) " code " (int ((encoded - checked_at) / 1us)) " link " (int ((linked_at - encoded) / 1us)) " bytes " link.size "\n"
         store header 0 (u32 link.size)
         var reply = clone tx
         var result = clone output
