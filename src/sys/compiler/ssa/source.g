@@ -4267,6 +4267,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     if member < 0 || imports.offsets[member].offset == 0 then return "unsupported application global"
     let addr, _ = global_place f s imports.offsets[member] false
     base = addr
+    if owns_fields t item && !release_value f s imports tree t item base then return "global release capacity"
     if target.kind == types.View then {
       if item.kind != types.View || s.extra[s.count] == 0 || !global_view tree t inferred n.b then return "unsupported global view assignment"
       aggregate.store_value f s base value
