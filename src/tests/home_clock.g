@@ -135,12 +135,12 @@ fn rename s ref std.fs.Session, id int, name str = {
   fs_namespace.release s folder.file
 }
 
--- Home's drawings can hold seven sessions, and another document waits as
--- the second desktop does here. A save must still find a session while
--- the one that waited is on its way out.
+-- Home's drawings can hold seven sessions, and the clock waits with the
+-- last. A save must find a session while the one that waited is on its
+-- way out. The test and the other desktop's wait hold two of the seven.
 fn crowded root ref std.fs.Root, desk ref Desk = {
-  var held = buffer 6 std.fs.Session
-  for _ in 0..6 {
+  var held = buffer 5 std.fs.Session
+  for _ in 0..5 {
     let status, session = std.fs.session root
     assert status == std.fs.Ok
     push held (try session)

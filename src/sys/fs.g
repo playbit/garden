@@ -1,9 +1,7 @@
 -- Each root attachment introduces a private request/reply pair. A worker
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
--- Home alone can hold eleven: seven for drawings, one that waits on each
--- of two settings documents and one more while each hands over to a save.
-const SESSIONS int = 12
+const SESSIONS int = 8
 
 const HANDLES int = 16
 const STAGE_BYTES int = 524288

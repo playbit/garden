@@ -268,11 +268,21 @@ fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
 
 fn watch given std.fs.Root, target std.fs.FileRef, known std.fs.Token, woke wchan std.fs.Status = {
   var root = given
-  let status, access = std.fs.readonly (ref root) target.file
+  let status, access = connect (ref root) std.fs.ReadOnly target.file
   let _ = send woke (if let session = access then {
     var s = session
     std.fs.wait (ref s) target known
   } else status)
+}
+
+-- The session this task just dropped can be the last one the service has.
+-- It is free again on the service's next turn, so ask a few times.
+fn connect root ref std.fs.Root, access std.fs.Access, file int -> std.fs.Status, opt std.fs.Session = {
+  for _ in 0..8 {
+    let status, session = std.fs.connect root access (arr 32 byte) file
+    if status != std.fs.Full then return status, session
+  }
+  return std.fs.Full, None
 }
 
 fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
@@ -284,7 +294,7 @@ global seen opt std.fs.Token
 fn read root ref std.fs.Root = {
   use std.fs
   seen = None
-  let connected, access = fs.session root
+  let connected, access = connect root fs.Ordinary 1
   status = connected
   if let session = access then {
     var s = session
@@ -360,7 +370,7 @@ fn write root ref std.fs.Root -> std.fs.Status = {
   if fresh.len == 0 then return fs.Full
   var result = fs.Result { }
   for attempt in 0..2 {
-    let connected, access = fs.session root
+    let connected, access = connect root fs.Ordinary 1
     if let session = access then {
       var s = session
       result = if attempt == 0 then publish (ref s) fresh id else fs.recover (ref s) id
