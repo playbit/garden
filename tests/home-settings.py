@@ -22,24 +22,18 @@ def date_and_time():
     wait('"Display offset"')
 
 
-CODES = {c: k for row, k in (("1234567890-=", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44))
-         for k, c in enumerate(row, k)} | {" ": 57, "\n": 28}
-
-
-def chord(key):
-    garden("input", "key 125 down", f"key {CODES[key]} down {ord(key)}", f"key {CODES[key]} up {ord(key)}", "key 125 up")
+def command(code, letter):
+    garden("input", "key 125 down", f"key {code} down {ord(letter)}", f"key {code} up {ord(letter)}", "key 125 up")
 
 
 def rewrite(text):
     """Replace the text editor's whole document and save it."""
-    chord("a")
+    command(30, "a")
     for c in text:
-        shift = c in "_#"
-        key = {"_": "-", "#": "3"}.get(c, c)
-        keys = [f"key {CODES[key]} down" + ("" if c == "\n" else f" {ord(c)}"), f"key {CODES[key]} up"]
-        garden("input", *(["key 42 down"] if shift else []), *keys, *(["key 42 up"] if shift else []))
+        down = "key 28 down" if c == "\n" else f"key 30 down {ord(c)} {c.encode().hex()}"
+        garden("input", down, "key 28 up" if c == "\n" else f"key 30 up {ord(c)}")
     wait('"Unsaved changes"')
-    chord("s")
+    command(31, "s")
     wait('"Saved"')
 
 
