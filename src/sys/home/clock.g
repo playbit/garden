@@ -233,32 +233,33 @@ fn answered message opt bool = {
 -- creation of unknown outcome before saving again, or it makes two files.
 -- A rename changes the revision too. When the text is still the one the
 -- draft was made from there is nothing to ask, so save over it again.
+-- Sleep until the page asks or the file changes. Dropping the wait
+-- gives its session back before the next operation opens one.
 fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
   var root = given
   var what = Read
   var reread = false
   loop {
-    if what == Read || what == Changed && status == std.fs.Ok || reread || unsettled () then read (ref root)
+    use std.fs
+    if what == Read || what == Changed && status == fs.Ok || reread || unsettled () then read (ref root)
     if what == Save || what == Replace then {
       let known = base == edition && (problem == Fine || what == Replace)
-      failure = if status != std.fs.Ok then status else if known then write (ref root) else std.fs.Conflict
-      if failure == std.fs.Conflict && known && !reread then {
+      failure = if status != fs.Ok then status else if known then write (ref root) else fs.Conflict
+      if failure == fs.Conflict && known && !reread then {
         reread = true
         continue
       }
     }
     reread = false
     if !send reply (what != Changed) then return
-    -- Sleep until the page asks or the file changes. Dropping the wait
-    -- gives its session back before the next operation opens one.
-    let woke, wakes = channel std.fs.Status 1
-    let task = if let found = seen then Some (spawn coro watch std.fs.Root { clone root.tx } choice.file found (clone woke)) else None
+    let woke, wakes = channel fs.Status 1
+    let task = if let found = seen then Some (spawn coro watch fs.Root { clone root.tx } choice.file found (clone woke)) else None
     what = select {
       recv requests next => if let asked = next then asked else return
       recv wakes why => {
         let reason = try why
         seen = None
-        status = if reason == std.fs.Missing then std.fs.Ok else reason
+        status = if reason == fs.Missing then fs.Ok else reason
         Changed
       }
     }

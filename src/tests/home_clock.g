@@ -19,29 +19,31 @@ type Shown = rec
 -- A press can come before the first read has found the document.
 -- Press again while the worker is finding out that the first press
 -- lost to another editor, after it reads and before it answers.
+-- Nobody asks for these. The desktop hears of the edit by itself.
+-- Another editor's save was read after the press, before the save.
+-- Another editor's save has not been read at all.
 fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId, early int = {
-  use sys.home.clock
+  use sys.home.clock std.fs
   let ask, asks = channel clock.Ask 1
   let reply, answers = channel bool 1
   clock.asks = Some ask
   clock.busy = true
   if unsettled.client != 0 then clock.choice = clock.Choice { request = unsettled }
-  let _ = spawn coro clock.follow std.fs.Root { root } asks reply
+  let _ = spawn coro clock.follow fs.Root { root } asks reply
   if early != 0 then clock.change early
   while clock.busy { clock.answered (recv answers) }
   var before = clock.revision
   for step in steps {
     match step.what {
-      -- Nobody asks for these. The desktop hears of the edit by itself.
-      Hears => while clock.offset != step.value || clock.problem != clock.Fine { clock.answered (recv answers) }
+      Hears => while clock.offset != step.value || clock.problem != clock.Fine {
+        clock.answered (recv answers)
+      }
       Breaks => while clock.problem == clock.Fine { clock.answered (recv answers) }
-      Vanishes => while clock.status != std.fs.Missing { clock.answered (recv answers) }
-      -- Another editor's save was read after the press, before the save.
+      Vanishes => while clock.status != fs.Missing { clock.answered (recv answers) }
       Late => {
         clock.change step.value
         clock.base = clock.base - 1
       }
-      -- Another editor's save has not been read at all.
       Stale => {
         trim clock.text
         clock.revision = before
@@ -139,15 +141,16 @@ fn rename s ref std.fs.Session, id int, name str = {
 -- last. A save must find a session while the one that waited is on its
 -- way out. The test and the other desktop's wait hold two of the seven.
 fn crowded root ref std.fs.Root, desk ref Desk = {
-  var held = buffer 5 std.fs.Session
+  use std.fs
+  var held = buffer 5 fs.Session
   for _ in 0..5 {
-    let status, session = std.fs.session root
-    assert status == std.fs.Ok
+    let status, session = fs.session root
+    assert status == fs.Ok
     push held (try session)
   }
   for i in 0..100 {
     let step = tell desk Change (if i % 2 == 0 then 15 else -15)
-    assert step.failure == std.fs.Ok && step.status == std.fs.Ok && !step.draft
+    assert step.failure == fs.Ok && step.status == fs.Ok && !step.draft
   }
   print "home_clock: 100 saves beside a desktop's worth of open drawings\n"
 }
