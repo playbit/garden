@@ -60,7 +60,8 @@ static uint32_t entries(
         uint32_t           next = edit_start(u, file, e->next);
         bool               free = e->kind == N_FREE;
         const char*        key = u->src + (free ? start : t->off);
-        uint32_t           len = free ? next - start : t->len;
+        struct span        part = span(u, start, next, 0);
+        uint32_t           len = free ? part.end - start : t->len;
         uint32_t           id = 0;
         for (; id < *n; id++) {
             const struct row* r = &rows[id];
@@ -71,8 +72,9 @@ static uint32_t entries(
             rows[id] = (struct row){ .key = key, .len = len };
             (*n)++;
         }
-        uint32_t def = free ? 0 : names_entry(ck, file->ns, key, len);
-        rows[id].part[side] = span(u, start, next, def);
+        if (!free)
+            part.def = names_entry(ck, file->ns, key, len);
+        rows[id].part[side] = part;
         order[side][count++] = id;
         start = next;
     }
@@ -106,6 +108,12 @@ static enum edit_result choose(struct merge* m, struct row* r, const char* path)
         if (both < 0 || ours < 0 || theirs < 0)
             return EDIT_INVALID;
         if (!both && !ours && !theirs) {
+            /* Headings are identified by their text and occurrence.
+             * A spacing change cannot resurrect a removed heading. */
+            if (!path && !r->part[BASE].def && !r->part[OURS].def && !r->part[THEIRS].def) {
+                r->gap = m->lo;
+                continue;
+            }
             struct edit_conflict* c = m->conflict;
             c->header = path != NULL;
             if (path)
@@ -193,12 +201,11 @@ static enum edit_result merge_file(struct merge* m, const struct file* f[3], con
         bool              heading = !r->part[r->body].def;
         if (!i && heading && !comment && !append(g, "--\n\n", 4))
             return EDIT_INVALID;
-        /* Only separating a former last entry can need a new newline.
-         * Keep explicit semicolons and same-line definitions intact. */
-        uint32_t           end = r->part[r->gap].next;
-        const struct file* source = f[r->gap];
-        bool               last = !source || !end || end == source->src_off + source->src_len;
-        uint32_t           breaks = !last || i + 1 == total ? 0 : heading ? 2 : 1;
+        /* A gap taken from a line with a semicolon can follow a
+         * body that lost it. Separate the actual entries we chose. */
+        uint32_t end = r->part[r->body].end;
+        bool     semi = m->ck[r->body]->u->src[end - 1] == ';';
+        uint32_t breaks = i + 1 == total ? 0 : heading ? 2 : semi ? 0 : 1;
         if (!write_row(m, r, breaks))
             return EDIT_INVALID;
     }

@@ -392,6 +392,23 @@ static void placement(void) {
     expect_file("m.g", result);
     assert(edit_merge(&base, &b, &a, NULL, 0, &c, overlay, later, &group) == EDIT_CLEAN);
     expect_file("m.g", result);
+    common[0].text = "fn a = 1\n\n-- End";
+    earlier[0].text = "fn a = 1\n\n-- End\n\nfn b = 2\n";
+    later[0].text = "fn a = 1\n\n-- New";
+    base = pin(0, 4, common);
+    a = pin(1, 5, earlier);
+    b = pin(2, 6, later);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
+    expect_file("m.g", "fn a = 1\n\nfn b = 2\n-- New");
+
+    common[0].text = "fn a = 1;\nfn b = 2\n";
+    earlier[0].text = "fn a = 1; fn b = 2\n";
+    later[0].text = "fn a = 1\nfn b = 2\n";
+    base = pin(0, 7, common);
+    a = pin(1, 8, earlier);
+    b = pin(2, 9, later);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
+    expect_file("m.g", "fn a = 1\n fn b = 2\n");
 }
 
 void edit_test(struct graph* g, struct out* err) {
