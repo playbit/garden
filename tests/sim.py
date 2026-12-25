@@ -18,7 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "_build/sim"
-PASS = {"storage": {"storage_power_loss": 7, "storage_faults": 11}, "garden": {"clock": 1, "network_congestion": 5},
+PASS = {"storage": {"storage_power_loss": 7, "storage_faults": 11}, 
+        "garden": {"clock": 1, "network_congestion": 5, "link_delays": 2, "gpu_end": 1},
         "home": {"home_motion": 1}}
 FAIL = {"storage": ("storage_lying_drive", 3, "recovered generation 2, acknowledged 3, in flight 3"),
         "garden": ("polled_clock", 1, "runaway: many steps and the instant does not end. Last to run: 0 sim_poll.g.bin")}
@@ -45,6 +46,23 @@ def together(f, items):
         list(pool.map(f, items))
 
 
+def cannot():
+    """What is no scenario or no trace ends with 2, and a name of a look
+    stays in _build/sim."""
+    boot = "do boot\nrun idle\n"
+    bad = {"seed": "seed abc\n", "range": f"seed {2**64}\n", "limit": "seed 1\nlimit x\n",
+           "step": "seed 1\nstep x\n", "expect": "seed 1\nexpect\n", "event": "seed 1\nexpect event\n",
+           "near": f"seed 1\n{boot}expect power ~ 1 1\n", "shot": f"seed 1\n{boot}shot a\n",
+           "tree": f"seed 1\n{boot}tree ../a\n"}
+    for name, text in bad.items():
+        scenario = OUT / f"cannot-{name}.sim"
+        scenario.write_text(f"garden-sim 1\nworld storage\n{text}")
+        sim("run", scenario, status=2)
+    trace = OUT / "cannot-trace.trace"
+    trace.write_text("garden-sim-trace 1\nscenario a b\n")
+    sim("replay", trace, status=2)
+
+
 def refusals():
     """What reaches a person, a network, a secret or a used store."""
     def refused(word):
@@ -53,6 +71,8 @@ def refusals():
         said = subprocess.run([sys.executable, ROOT / "tools/sim.py", "run", scenario], cwd=ROOT,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
         need(said.stdout + said.stderr, f"{word.split('=')[0]}= does not go with sim=", word)
+        if said.returncode != 2:
+            sys.exit(f"sim.py: FAILED: {word}: status {said.returncode}, not 2")
     together(refused, ("quic=0", "vault=0", "window=1", "input=_build/x", "dhcp=1", "peer=0", "panel=1"))
     used = subprocess.run(["./run.sh", "incognito=1", "timeout=20", "sim=1", "_build/tests/hello.bin"], cwd=ROOT,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -73,13 +93,33 @@ def pictures():
 
 
 def looks():
-    """Looking in the middle changes nothing after it, nor do the pixels change."""
+    """Looking in the middle changes nothing after it, however often, nor do
+    the pixels change. 40 trees take more steps than an instant has free."""
     first = pictures()
     said = sim("replay", "_build/sim/home_motion-1.trace", "--stop", "event:62",
-               "--then", "state; see width; tree looked; shot looked; step; continue")
+               "--then", "state; see width; shot looked; " + "tree looked; " * 40 + "state; step; continue")
     need(said, "records are the recorded ones", "a replay that was looked at")
+    clock = [l for l in said.splitlines() if l.startswith("  now ")]
+    if len(clock) != 2 or clock[0] != clock[1]:
+        sys.exit(f"sim.py: FAILED: looks moved the clock: {clock}")
     if len(first) != 3 or pictures() != first:
         sys.exit("sim.py: FAILED: the pictures of two runs differ")
+
+
+def dumped():
+    """A shot has the pixels Bedrock dumped when that frame was presented,
+    and not those of the next, which is presented by then."""
+    text = (ROOT / "tests/sim/home_motion.sim").read_text()
+    scenario = OUT / "home_frames.sim"
+    scenario.write_text(text[:text.index("shot maximize")].replace("boot home=0", "boot frames=14 home=0")
+                        + "shot dumped\nexpect presented == 14\nexpect shown == 13\n")
+    frames = [ROOT / f"_build/frames/{n}.png" for n in (13, 14)]
+    for f in frames:
+        f.unlink(missing_ok=True)
+    sim("run", scenario)
+    shot, shown, presented = (f.read_bytes() for f in (OUT / "dumped.png", *frames))
+    if shot != shown or shown == presented:
+        sys.exit("sim.py: FAILED: the shot is not the shown frame, or the next frame is the same")
 
 
 def main():
@@ -96,10 +136,12 @@ def main():
             for b in busy:
                 b.kill()
                 b.wait()
+        if world == "home":
+            looks()  # before other seeds write pictures of the same names
         together(lambda other: sim("run", scenario, "--seed", other), SWEEP[world])
 
     if world == "home":
-        looks()
+        dumped()
         print("tests/sim.py: home: 1 scenario repeats, with its trees and pictures")
         return
     name, seed, message = FAIL[world]
@@ -123,6 +165,8 @@ def main():
     need(said, f"  expected {middle} altered\n  actual   {middle}\n", "the first divergence")
     if world == "garden":
         refusals()
+    else:
+        cannot()
     print(f"tests/sim.py: {world}: {len(PASS[world])} scenarios repeat, 1 failure replays")
 
 

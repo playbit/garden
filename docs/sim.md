@@ -20,10 +20,14 @@ python3 tools/sim.py run tests/sim/storage_power_loss.sim
 Where a run is stopped it takes `state`, `see <key>`, `events [n]`, `step [n]`,
 `run +5ms`, `tree <name>`, `shot <name>`, `continue` and `quit`. Looking changes
 nothing that comes after. A `step` or `run` past the scenario's next order does. A
-stop is after a whole instant, or where one failed.
+stop is after a whole instant, or where one failed. `quit`, or the end of `--then`
+without `continue`, leaves the run there: the status is 0, whatever would have
+followed, and no trace is written.
 
 `run` ends with status 0 when the scenario passes, 1 when it fails and 2 when
-it cannot run. `replay` ends with 0 when every record is the recorded one,
+it cannot run: a mistake in the scenario or trace, or a machine that does not
+start or that refuses its line. With `--repeat` it ends with 3 when two runs differ
+in a record or in how they end. `replay` ends with 0 when every record is the recorded one,
 the recorded failure among them, and 3 at the first that differs. It prints
 that record as expected and as it is, after the records before it.
 
@@ -56,7 +60,7 @@ The steps follow, in order:
 | `expect event "<text>"`, `expect no event "<text>"` | looks at the events since the last mark |
 | `tree <name>` | writes the shown frame's scene to `_build/sim/<name>.tree` |
 | `shot <name>` | writes the same frame's pixels to `_build/sim/<name>.png` |
-| `freeze <duration>` | lets that much of the host's time pass and fails if state or scene changed |
+| `freeze <duration>` | lets that much of the host's time pass and fails if the state changed, or the scene in a world that has one |
 
 Seeds, times and limits are integers. A run that reaches its limit fails as a
 runaway. A world that says nothing for a minute of the host's time fails as
@@ -64,7 +68,7 @@ stalled. Both print the last events.
 
 ## Traces
 
-Every run writes `_build/sim/<name>-<seed>.trace`: the version, the scenario
+A run that ends writes `_build/sim/<name>-<seed>.trace`: the version, the scenario
 with its hash and its text, the seed, the commit, the SHA-256 of each fixture,
 the replay command and the result, then the records. An `event` line has a
 number, the time in nanoseconds and what happened. A `see` line is a value the
@@ -91,7 +95,7 @@ as much again by the seed.
 | `create <name>` | makes an object of one block |
 | `commit <name> <pages>` | a transaction that writes that many pages, chosen by the seed |
 | `flush` | makes the transactions durable. Its end is the acknowledgement |
-| `check` | reads everything back and runs `ostore_verify` |
+| `check` | reads everything back and, unless a commit waits for its flush, runs `ostore_verify` |
 | `power-cut` | the power is lost between operations |
 | `fault <read\|write\|sync> <n> <action>` | arms a fault for the nth operation of that kind, or with `+n` the nth from here |
 
@@ -127,7 +131,8 @@ boot _build/tests/sim_clock.g.bin
 
 Each run has a blank store of its own under `_build/`, which is deleted after
 it, no window and no network device. Its console is
-`_build/sim/sim<process>.console`.
+`_build/sim/<name>-<seed>.console`. A scene tree needs a boot with `gateway=`.
+Only a kill the driver cannot catch leaves its VM and store behind.
 
 ### How Bedrock runs on virtual time
 
@@ -158,6 +163,8 @@ sequenceDiagram
   microsecond, so that a program that loops until the clock moves goes on, as Home
   does until a motion moves a pixel. A step is what a cell does between two calls to
   Bedrock.
+- **Looks.** What the cells do to answer one while a run is stopped takes no time
+  at all, so however many there are the clock stays.
 - **Order at one time.** Input goes first, since it is given while the clock
   stands. Then a packet's arrival, the vblank, the flush tick, and the cells' deadlines by slot. Each
   is an instant of its own: all it makes runnable runs before the next.
@@ -246,7 +253,12 @@ Each direction has its own settings, changed with
 | `loss` | packets of a thousand | 0 |
 | `reorder` | packets of a thousand that take the latency twice | 0 |
 
+The cells run before the first order, so what they send at the start goes by the
+"At first" values. The packet on the wire is not in the queue: on a free wire one
+goes however short the queue is.
+
 `state` counts what a direction did, `link0` being cell 0's: `.sent`, `.heard`,
+`.overtaken` (of those heard, the ones that came after one sent later),
 `.full` (dropped at the queue), `.lost`, `.unheard` (the receiver's Channel was
 full or gone) and `.waiting`, the bytes in the queue now. Bytes are the
 datagram's, without IP and UDP headers. At most 512 packets are under way in a
@@ -272,8 +284,11 @@ build, on any load of the host. Outside that:
   after 20 s of the host's time.
 - **The host's GPU** works in host time. An instant ends only once it has
   answered all it was asked, so when it finishes does not show. How many batches
-  the GPU's cell took does, so what that cell prints is no event. Pixels are
-  compared on one machine only.
+  the GPU's cell took does, so what that cell prints is no event. Pixels differ
+  between machines, so a trace has only the number of a `shot`'s frame.
+- **The machine's memory.** How many cells may run and how large Bedrock's tables
+  are come from what Linux says is free at the start. A run that reaches one of
+  those limits may be refused at another cell or page the next time.
 - **Building source.** The Mac's compiler runs on the host's time, so a simulated
   run has none.
 - **The host itself** is simulated nowhere: its scheduler decides how long a run

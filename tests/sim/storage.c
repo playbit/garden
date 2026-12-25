@@ -118,12 +118,14 @@ static uint64_t digest(const struct object* o) { /* FNV-1a of the page seeds */
 }
 
 static void state(void) {
-    uint32_t unsynced = 0;
+    uint32_t unsynced = 0, armed = 0;
     for (uint32_t i = 0; i < PAGES; i++)
         unsynced += pending[i];
+    for (uint32_t i = 0; i < FAULTS_MAX; i++)
+        armed += faults[i].armed;
     printf(
         "state time=%" PRIu64 " events=%" PRIu64 " power=%s generation=%" PRIu64 " acked=%" PRIu64
-        " reads=%" PRIu64 " writes=%" PRIu64 " syncs=%" PRIu64 " pending=%u orders=%u",
+        " reads=%" PRIu64 " writes=%" PRIu64 " syncs=%" PRIu64 " pending=%u armed=%u orders=%u",
         now,
         events,
         on ? "on" : "off",
@@ -133,6 +135,7 @@ static void state(void) {
         done[WRITE],
         done[SYNC],
         unsynced,
+        armed,
         order_count);
     for (uint32_t i = 0; i < live.count; i++)
         printf(" %s=%016" PRIx64, live.object[i].name, digest(&live.object[i]));
@@ -436,7 +439,8 @@ static const struct object* differs(const struct model* m) {
     return NULL;
 }
 
-/* The check of a store against a model, outside the drive's time. */
+/* The check of a store against a model, outside the drive's time. The
+ * store's own check needs one with no commit since its last flush. */
 static void check(const struct model* m, const char* what) {
     quiet = true;
     const struct object* bad = differs(m);
@@ -447,7 +451,12 @@ static void check(const struct model* m, const char* what) {
     else if (problems)
         event("FAIL %s: the store has %" PRIu64 " problems", what, problems);
     else
-        event("%s: generation %" PRIu64 ", %u objects, 0 problems", what, m->generation, m->count);
+        event(
+            "%s: generation %" PRIu64 ", %u objects, %s",
+            what,
+            m->generation,
+            m->count,
+            st.changed ? "read back only, a commit waits" : "0 problems");
 }
 
 static void boot(void) {

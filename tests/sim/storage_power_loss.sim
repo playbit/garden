@@ -9,7 +9,8 @@ do create notes
 do commit notes 12
 do flush
 run idle
-expect generation == $acked
+expect generation == 2
+expect acked == 2
 
 # Before the first sync: the flush in flight never happened.
 mark before
@@ -21,8 +22,8 @@ expect power == off
 expect no event "acknowledged"
 do boot
 run idle
-expect event "recovered: generation"
-expect generation == $acked
+expect event "recovered: generation 2,"
+expect generation == 2
 
 # After the second sync, before the caller hears of it: it did happen.
 mark after
@@ -34,9 +35,10 @@ expect power == off
 expect no event "acknowledged"
 do boot
 run idle
-expect event "recovered: generation"
+expect event "recovered: generation 3,"
+expect generation == 3
 
-# While the superblock's two copies are being written.
+# While the superblock's two copies are being written: either may be found.
 mark between
 do commit notes 40
 do fault sync +2 power-before
@@ -50,4 +52,4 @@ do flush
 do check
 run idle
 expect event "acknowledged"
-expect event "checked: generation"
+expect event "0 problems"
