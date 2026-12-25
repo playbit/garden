@@ -26,6 +26,27 @@ bytes and names, including work that raced with deletion.
 Every file belongs to exactly one filesystem and has one containment parent,
 except the root. Only the root lacks a parent and name. A person's desktop
 may present several roots together. Opening a root requires a grant.
+
+For [standalone projects](running.md#paired-filesystem-sync), create the
+filesystem at the intended sharing boundary. Give Weather its own
+root before the first edit. The default filesystem can keep Clock private.
+All dependencies are recorded at publication, including a required
+parent that another peer may still need to fetch.
+
+```mermaid
+flowchart LR
+  I[Init] -->|default| C[Clock archive]
+  I -->|project selector| W[Weather archive]
+  W -->|births 100 and 101| P[Empty Weather replica]
+  W -->|edit 101 with both parents| P
+```
+
+A subtree grant inside a mixed archive still cannot export history that
+depends on private edits outside the grant. Never drop those parents.
+An independent history at an authorized checkpoint would need verifiable
+initial bindings, identities, concurrent heads, grants and evidence for
+a writer returning with an older base. A copy into a new filesystem
+assigns new FileRefs and cannot establish that history.
 Filesystem membership is the unit of inter-account sharing and end-to-end
 encryption (E2EE). Moving a file inside it preserves the audience. A move
 between roots of different filesystems fails with `CrossFilesystem`.

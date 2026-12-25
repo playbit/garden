@@ -874,7 +874,17 @@ publishes the decoded revision. [Encoder and reader](../src/sys/fs/private_blob.
 
 In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
 value, the ID of an init-owned PRIVATE archive space. Init commits the space
-and its ID synchronously on creation. The archive ID is the filesystem ID.
+and its ID synchronously on creation. The archive ID remains the filesystem
+ID for this default plain mount. Reading it requires no conversion.
+
+An explicitly selected plain project has its own version 1 key in the same
+root, the twelve ASCII bytes `fs.project.1` followed by the 16 selector bytes
+in input order. Its value and creation transaction are the same as above.
+The first 16 bytes of SHA-256 of the complete 28-byte key identify the
+logical filesystem. Each replica creates its own physical archive. The
+selector never serves as a space ID. Neither lookup falls back to the other.
+Earlier boots continue to use `fs.mount.1` and ignore project keys.
+
 Each boot receives 16 fresh random bytes from Bedrock. Init derives
 each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and
 the little-endian uint64 mount count starting at 1. Tokens pair this epoch

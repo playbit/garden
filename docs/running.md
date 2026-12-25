@@ -3210,7 +3210,26 @@ gmake _build/storeverify
 python3 -B tests/fs-peer.py
 ```
 
-The harness seeds a 256 MiB disk, forks it, and boots the two writable
+For a new plain project choose a random nonzero 16-byte selector once
+and keep it with its allocation ledger. In an explicit filesystem boot,
+use `fsids=project:HEX:first-last`, with 32 lowercase hex digits,
+or `fsids=project:HEX` for no births. Use the same selector on each replica.
+Init creates a separate archive on first use, including on a blank disk.
+A typo can select an empty archive. Omitting the prefix selects the
+original default filesystem. These standalone boots exclude installed
+roots, Source, the replicator and the vault. Use the signed invitation
+flow below for account sharing. The selector identifies a filesystem
+and confers no peer authority. The plain link relies on trusted operators
+and transport at both ends.
+
+The project test sends Weather to an empty recipient and to a peer with
+its first two edits. The owner also writes Clock to the default filesystem
+using the same File ID and request number. It checks the wire for Clock's
+name and epoch, tries a missing parent, reconnects and verifies the
+reopened receipts. A plain paired group can arrive before its blob.
+The test checks this case as `Unavailable`.
+
+The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
