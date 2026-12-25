@@ -1402,7 +1402,7 @@ fn targets n int, m Map -> bool = {
       ui.key (11000 + r)
       let size = ui.min ui.winh (int (32 / zoom))
       ui.box { overlay = true, offsetx = m.left + f32 (ui.winw - size), offsety = y } {
-        let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } {
+        let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.colors.skypressed } {
           look.sizedicon ui.icons.Cross look.colors.skytext (size / 2)
         }
         closing = close.clicked
@@ -1424,7 +1424,7 @@ fn targets n int, m Map -> bool = {
 
 fn contextitem k int, icon std.ui.icons.Icon, text str -> bool = {
   use std.ui
-  let hit = ui.press k { row = true, w = ui.FILL, h = int (26 / zoom), padx = int (10 / zoom), gap = int (6 / zoom), across = ui.Center, hover = look.colors.hover, pressed = look.colors.pressed } {
+  let hit = ui.press k { row = true, w = ui.FILL, h = int (26 / zoom), padx = int (10 / zoom), gap = int (6 / zoom), across = ui.Center, hover = look.colors.hover, pressed = look.colors.outline } {
     look.sizedicon icon look.colors.text (int (16 / zoom))
     ui.label text look.colors.text (int (13 / zoom + 0.5)) false
   }
@@ -1577,7 +1577,7 @@ fn atlas = {
     if canadd () then {
       ui.key 5008
       ui.box { overlay = true, offsetx = m.left, offsety = m.button } {
-        let add = ui.press 1 { w = int (40 / zoom), h = int (24 / zoom), radius = int (4 / zoom), along = ui.Center, across = ui.Center, color = (if slot.create then look.colors.highlight else look.colors.skyfill), pressed = look.colors.pressed } {
+        let add = ui.press 1 { w = int (40 / zoom), h = int (24 / zoom), radius = int (4 / zoom), along = ui.Center, across = ui.Center, color = (if slot.create then look.colors.highlight else look.colors.skyfill), pressed = look.colors.skypressed } {
           look.sizedicon ui.icons.Plus look.colors.skytext (int (16 / zoom))
         }
         if add.clicked then { let _ = addrail () }

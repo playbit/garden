@@ -21,6 +21,7 @@ fn main = {
   is "path" c.path 0x3C0039C939C939C9
   is "hover" c.hover 0x2E66000000000000
   is "pressed" c.pressed 0x34CD000000000000
+  is "skypressed" c.skypressed 0x34CD000000000000
   is "grip" c.grip 0x3266000000000000
   is "rule" c.rule 0x3C0039C939C939C9
   is "chromerule" c.chromerule 0x3C0038AC38AC38AC
@@ -54,6 +55,11 @@ fn main = {
   reads p
   p.accent = 0xE0E0E0
   reads p
+  p.window = 0x1E1E1E
+  p.text = 0xF0F0F0
+  p.desktop = 0xDADFE2
+  p.title = 0x3E4549
+  reads p
   print "home_look: ok\n"
 }
 
@@ -75,4 +81,5 @@ fn reads p sys.home.look.Palette = {
   assert look.contrast c.text c.chrome >= 4.5 && look.contrast c.text c.selected >= 4.5
   assert look.contrast c.text c.removed >= 4.5 && look.contrast c.text c.added >= 4.5
   assert look.light c.grip != look.light c.desktop && look.light c.pressed != look.light c.desktop
+  assert look.light c.skypressed != look.light c.sky
 }

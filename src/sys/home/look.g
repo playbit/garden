@@ -21,12 +21,11 @@ type Palette = rec
 -- In order: the grounds, with titlebar a dialog's top. Words, from the
 -- plainest to the faintest, and a comment's prose. Fills of what can be
 -- pressed or is selected, path being on the way to what is. The veil of
--- a button pressed on the rail or in Skyview, and the grip between
--- windows. Lines, and the veil over an icon that is off. The accent of a
+-- a button pressed on the rail, and the grip between windows. Lines, and the veil over an icon that is off. The accent of a
 -- primary action or a selection, its stronger form, which also stands
 -- out from the window, and the ink that reads on both. The rail and its
--- captions. Skyview, the words, the empty places and a carried row on
--- it, and its clock. The grounds of code taken out and put in.
+-- captions. Skyview, the words, the empty places, a carried row and the
+-- veil of a pressed button on it, and its clock. The grounds of code taken out and put in.
 type Colors = rec
   window u64,
   chrome u64,
@@ -58,6 +57,7 @@ type Colors = rec
   skytext u64,
   skyfill u64,
   skyrow u64,
+  skypressed u64,
   clock u64,
   highlight u64,
   removed u64,
@@ -102,20 +102,23 @@ fn derive p Palette -> Colors = {
   c.accenttext = if onwindow then c.window else c.text
   c.desktop = opaque p.desktop
   c.title = opaque p.title
-  let onrail = if light c.title then 0x3C003C003C003C00 else u64 0x3C00000000000000
-  c.pressed = clear onrail 0.3
-  c.grip = clear onrail 0.2
+  c.pressed = clear (against c.desktop) 0.3
+  c.grip = clear (against c.desktop) 0.2
   c.dimtitle = opaque (mix p.desktop p.title 0x9B9FA1)
   c.sky = opaque p.sky
   c.skytext = if luminance c.window > luminance c.text then c.window else c.text
   c.skyfill = clear c.skytext 0.2
   c.skyrow = clear c.skytext 0.15625
+  c.skypressed = clear (against c.sky) 0.3
   c.clock = clear (tone p 0xDFF3FF) 0.3687
   c.highlight = opaque p.highlight
   c.removed = tint c.window 0x3AA03AA03C00
   c.added = tint c.window 0x3AD03BA039F0
   c
 }
+
+-- What shows over a color, black or white.
+fn against color u64 -> u64 = if light color then 0x3C00000000000000 else 0x3C003C003C003C00
 
 fn tone p Palette, weight u32 -> u64 = opaque (mix p.window p.text weight)
 
