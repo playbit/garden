@@ -910,7 +910,11 @@ grouped birth receives `Conflict` and can read the selected file again.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-The mount reads generations containing any mix of v1 through v7. New local publications use v7. The following legacy layouts remain readable. V2 recorded births and content replacements through the permanent root grant.
+The mount reads generations containing any mix of v1 through v7.
+New plain publications use v7 except for
+[inline project closes](#inline-plain-project-close-grdnfil8).
+The following legacy layouts remain readable. V2 recorded births and
+content replacements through the permanent root grant.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
