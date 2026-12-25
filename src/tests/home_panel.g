@@ -586,6 +586,7 @@ fn settingsvisit = {
 -- An ordinary client at cell zero cannot restore another client's space.
 -- The same horizontal position targets a tile on a rail, or a
 -- fullscreen insertion in the gap immediately above it.
+-- Zoom the second tile, even when the first takes up most of the view.
 fn pixels = {
   use sys.home.rail sys.home sys.home.frame std.ui sys.home.trial sys.desktop
   for pixel in 0..3072 {
@@ -601,6 +602,55 @@ fn pixels = {
   frame.stack[1] = frame.Window { id = frame.HOME, width = 470 }
   rail.active = frame.HOME
   rail.rails[0].last = rail.active
+  rail.scroll = Some 120
+  for step in 0..2 {
+    ui.enqueue { kind = ui.PressInput, owner = 1, clicks = 2 } 2
+    ui.describe { rail.drag 1 true }
+    assert !rail.fullscreen && rail.nspaces == 0 && rail.width 0 == 650
+    assert rail.fitting && rail.width 1 == (if step == 0 then 470 else 1216)
+    let start = rail.fit.start
+    rail.advancefit (start + rail.SLIDE / 2 * 1ms)
+    assert rail.width 1 == 843 && rail.viewport () == (if step == 0 then 401 else 485)
+    rail.advancefit (start + rail.SLIDE * 1ms)
+    if step == 0 then {
+      assert rail.width 1 == 1216 && rail.viewport () == 682
+      ui.winw = 1024
+      assert rail.width 1 == 960
+      ui.winw = 1280
+    } else assert rail.width 1 == 470 && rail.viewport () == 288
+    rail.advancefit (start + rail.SLIDE * 1ms)
+    assert !rail.fitting
+    ui.enqueue { kind = ui.ReleaseInput, owner = 1 } 1
+    ui.describe { rail.drag 1 true }
+  }
+  rail.scroll = None
+  ui.enqueue { kind = ui.PressInput, owner = 1, clicks = 1 } 2
+  ui.describe { rail.drag 1 true }
+  ui.enqueue { kind = ui.MoveInput, owner = 1, x = 50 } 1
+  ui.enqueue { kind = ui.ReleaseInput, owner = 1 } 1
+  ui.describe {
+    rail.sync ()
+    rail.drag 1 true
+  }
+  assert rail.width 1 == 520
+  frame.stack[0].zoomed = true
+  rail.fitwindow 1
+  ui.winw = 1600
+  rail.advancefit (rail.fit.start + 180ms)
+  assert rail.width 1 == 1536 && rail.viewport () == 1568
+  rail.advancefit (rail.fit.start + 180ms)
+  ui.winw = 1024
+  rail.realign 1600 1568
+  assert rail.width 1 == 960 && rail.viewport () == 992
+  ui.winw = 1280
+  rail.realign 1024 992
+  assert rail.viewport () == 1248
+  rail.scroll = None
+  rail.realign 1024 900
+  if let _ = rail.scroll then assert false
+  frame.stack[0].zoomed = false
+  frame.stack[1].zoomed = false
+  frame.stack[1].width = 470
   rail.carried = frame.HOME
   rail.place { full = true, rank = 1 }
   assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.rails[0].last == frame.FILES

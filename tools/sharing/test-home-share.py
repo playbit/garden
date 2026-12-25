@@ -171,6 +171,9 @@ def run(host, native, first_action):
         # Wait for Clicker's definitions. The branch selector also says "main".
         label(author, "CLICKER")
         click(author, "main")
+        click(author, "Copy Hash")
+        assert clipboard.read_hash(author) == base58(bytes.fromhex(root))
+        assert "serving" not in pong.src(author, "status", root)
         click(author, "Share")
         # Move main after the Share click, while its hash is waiting for sign-in.
         label(author, "Email")

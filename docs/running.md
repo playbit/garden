@@ -938,6 +938,12 @@ and seeds the source graph on first use. Allow time for the first build
 of the files service. Use `background=1` or `offscreen=1` for tests with
 that profile and `_build/garden halt -n home2` to quit.
 
+This workspace starts the Garden AP client and uses Node.js to unlock
+the development vault for sign-in and **Share**. It creates a private
+`device.secret` in the profile on first use. Keep it with the profile.
+To use an existing device secret instead, set `GARDEN_VAULT_SECRET` to
+its path on every boot. **Copy Hash** works offline.
+
 Press a tile to activate it. Option-Command-Left/Right activates the
 neighboring tile. If needed, the rail scrolls just enough to reveal
 it with a 100 ms ease-out. Command-Tab cycles forward through the
@@ -950,8 +956,10 @@ moving it keeps that axis through momentum, even over a scrolling view.
 Drag a caption to reorder. Hold the pointer near either edge to scroll
 the rail, faster as you get closer. Release to settle the tile into place.
 The rail has a quarter screen of extra room after the last tile. Drag the
-grip to resize or tap the caption for commands. Use **+** to insert a
-browser or show an existing window, even when the rail is empty.
+grip to resize or double-click it to zoom the window on its left within
+the rail. Double-click again to restore its width. Tap the caption for
+commands. Use **+** to insert a browser or show an existing window,
+even when the rail is empty.
 
 Only the active tile shows controls. The cross or Command-W closes it.
 The square or Shift-Command-F expands it into its own fullscreen space.

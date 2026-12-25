@@ -476,13 +476,13 @@ fn availability = {
 -- Local search shows window entries, independent of the active Source ref.
 -- A late answer for a different selection cannot change what Open uses.
 fn discovery = {
-  use sys.home.finder sys.home sys.home.real sys.home.sharing
+  use sys.home sys.home.finder sys.home.real sys.home.sharing sys.home.frame
   real.nasks = 0
   real.nsent = 0
   finder.received 0 "fn notes.main grants std.start.Grants\nfn tests.reader.main request std.open_file.OpenFile\nfn tide_clock.main startup std.start.Grants\nfn other.main\n"
   assert finder.local.len == 2 && home.data.same (finder.title finder.local[1].name) "Tide clock"
   assert finder.matches finder.local[1].name "TIDE c" && !finder.matches finder.local[0].name "Tide"
-  let window = home.frame.FILES
+  let window = frame.FILES
   let p = finder.page window
   let _ = std.ui.set (ref p.field) p.input "note"
   finder.filter window
@@ -503,6 +503,23 @@ fn discovery = {
   finder.leave window
   sharing.answer old 0 "installed 0 objects" ""
   assert sharing.phase == sharing.Closed && home.launch.owner == 0 && real.nasks == 3
+  finder.begin window sharing.Read
+  sharing.answer real.asks[3] 0 "on-demand 0 objects" ""
+  assert sharing.phase == sharing.Closed && frame.iscode frame.opening
+  let code = home.revision.page frame.opening
+  assert code.step == home.revision.Entry && std.ap.equal code.pin p.item.hash
+  finder.begin window sharing.Read
+  let check = real.nasks - 1
+  sharing.answer real.asks[check] 0 "failed 1 objects" "Missing asset"
+  assert real.asks[check + 1].kind == real.AskEntry
+  sharing.answer real.asks[check + 1] 0 "tide_clock.main\nfn main startup std.start.Grants" ""
+  assert sharing.phase == sharing.Closed && real.asks[check + 2].kind == real.AskCode
+  finder.begin window sharing.Read
+  let absent = real.nasks - 1
+  sharing.answer real.asks[absent] 0 "failed 0 objects" ""
+  sharing.answer real.asks[absent + 1] 2 "" "No local source"
+  assert real.asks[absent + 2].kind == real.AskOnDemand
+  finder.leave window
   print "home_source: program selection and cancelled requests keep their revisions separate\n"
 }
 

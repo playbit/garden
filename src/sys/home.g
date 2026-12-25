@@ -299,7 +299,7 @@ fn draw w ref std.ui.Window = {
     }
     ui.present w
   }
-  if rail.flying () || rail.transition || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
+  if rail.flying () || rail.transition || rail.fitting || rail.panning || (rail.direction != 0 || rail.band.shift != 0) && !rail.tracking then ui.again ()
 }
 
 -- ---- The window ----

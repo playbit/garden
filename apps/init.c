@@ -1086,6 +1086,7 @@ static int64_t check_argument(
  * handle, or Bedrock's error. */
 static int64_t cell_start(
     uint64_t                   slot,
+    uint8_t                    role,
     uint32_t                   flags,
     int64_t                    mem,
     uint64_t                   size,
@@ -1135,7 +1136,9 @@ static int64_t cell_start(
         store_kind != SYS_SPACE_OPEN_PRIVATE_STORE
         && (slot == SYS_CELL_ANY
             || ((int64_t)slot != fs && (int64_t)slot != quic && (int64_t)slot != quic_client));
-    int64_t assets = program ? 0 : binary_assets(mem, size, 0, remote, remote);
+    /* Home's optional model must be present locally. A remote lookup here
+     * would wait for the AP client that wire_session starts after the model. */
+    int64_t assets = program ? 0 : binary_assets(mem, size, 0, remote && role != ROLE_LLM, remote);
     if (assets < 0) {
         if (resource_refused)
             *resource_refused = true;
@@ -1302,6 +1305,7 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot, uint8_t rol
     bool           resource_refused;
     int64_t        r = cell_start(
         dynamic ? SYS_CELL_ANY : (uint64_t)k,
+        role,
         flags,
         binaries[k].mem,
         binaries[k].size,
@@ -6292,6 +6296,7 @@ static int64_t restart_slot(
             struct launch* b = &r->launch;
             result = cell_start(
                 k,
+                b->role,
                 b->flags,
                 b->mem,
                 b->size,
@@ -6837,6 +6842,7 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
         bool resource_refused;
         r = cell_start(
             SYS_CELL_ANY,
+            ROLE_PLAIN,
             q->flags,
             objects[o].mem,
             objects[o].size,

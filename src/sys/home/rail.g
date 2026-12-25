@@ -53,6 +53,8 @@ global bodyindex int = -1
 global heldx f32
 global slide int = frame.NONE
 global resizing bool
+global fitting bool
+global fit Fit
 global dropping bool
 global revealing bool
 global transition bool
@@ -137,6 +139,7 @@ fn settle velocity f32 = {
 -- Exchange the roles of two visible pages without moving either.
 fn visit id int, r int = {
   if active == id && desk == r then return
+  fitting = false
   let old = spaceof active
   let next = if id == frame.NONE then railindex r else spaceof id
   if old != next && !transition && !dialog () then {
@@ -268,6 +271,7 @@ fn insert window frame.Window = {
 -- in their relative order, including clients which have keyboard focus.
 -- The midpoint between two possible left edges is the same in
 -- either direction, even for unequal tiles. A move can skip slots.
+-- A final move and release can arrive in the same description.
 fn sync = {
   after = frame.NONE
   if trial.arrange then {
@@ -279,7 +283,7 @@ fn sync = {
     let i = files.attached trial.origin.id
     if i >= 0 then frame.bring (frame.SHEET - i)
   }
-  if std.ui.held == 0 then resizing = false
+  if std.ui.held == 0 && std.ui.dragin.owner == 0 then resizing = false
   if moving == frame.NONE then return
   let i = frame.index moving
   if i < 0 || fullscreen then {
@@ -314,14 +318,14 @@ fn sync = {
 fn visible i int, r int -> bool = transition && r == desk && frame.stack[i].id == active || onrail i r
 
 -- Positions are relative to the start of the padded scroll content.
-fn before r int, i int -> int = {
+fn before r int, i int, view int -> int = {
   var x = 0
-  for j in 0..i { if visible j r then x = x + width j + GAP }
+  for j in 0..i { if visible j r then x = x + widthat j view + GAP }
   x
 }
 
-fn left i int -> int = before desk i
-fn extent r int -> int = before r frame.count + std.ui.winw / 4
+fn left i int -> int = before desk i std.ui.winw
+fn extent r int -> int = before r frame.count std.ui.winw + std.ui.winw / 4
 fn limit r int -> f32 = f32 (std.ui.max 0 (extent r + 2 * GAP - std.ui.winw))
 
 fn viewport -> f32 = {
@@ -350,9 +354,13 @@ fn edge = {
   panning = true
 }
 
-fn width i int -> int = {
-  let room = std.ui.max 1 (std.ui.winw - 2 * GAP)
-  std.ui.min room frame.stack[i].width
+fn width i int -> int = widthat i std.ui.winw
+
+fn widthat i int, view int -> int = {
+  let room = std.ui.max 1 (view - 2 * GAP)
+  let target = if frame.stack[i].zoomed then room else std.ui.min room frame.stack[i].width
+  if !fitting || frame.stack[i].id != active then return target
+  int (f32 fit.width + f32 (target - fit.width) * fit.amount + 0.5)
 }
 
 -- The caption strip, gutters and the empty end of the rail all pan
@@ -403,6 +411,45 @@ const ZOOM Duration = 260ms
 const SLIDE int = 180
 const SWITCH Duration = 320ms
 
+-- The grip, neighboring tiles and scroll position share one curve.
+-- Measure the final scroll limit at the target width, especially when
+-- restoring the last tile. A reversal starts at the displayed size.
+type Fit = rec
+  start MonoTime,
+  width int,
+  initial f32,
+  amount f32
+
+fn fitwindow i int = {
+  let w = width i
+  let off = viewport ()
+  frame.stack[i].zoomed = !frame.stack[i].zoomed
+  fit = Fit { start = monotime (), width = w, initial = off }
+  fitting = true
+  std.ui.again ()
+}
+
+-- Earlier tiles and the scroll limit can also change during a resize.
+fn advancefit now MonoTime = {
+  if fit.amount == 1 then {
+    fitting = false
+    return
+  }
+  fit.amount = 1
+  let target = std.ui.clampf (f32 (left (frame.index active))) 0 (limit desk)
+  let t = std.ui.clampf (f32 (now - fit.start) / f32 (SLIDE * 1ms)) 0 1
+  fit.amount = t * t * (3 - 2 * t)
+  scroll = Some (fit.initial + (target - fit.initial) * fit.amount)
+}
+
+-- Keep a maximized window aligned across display changes, unless the
+-- person has scrolled away. Compare before clamping to the new extent.
+fn realign view int, off f32 = {
+  if view == std.ui.winw then return
+  let i = frame.index active
+  if i >= 0 && frame.stack[i].zoomed && off == f32 (before desk i view) then scroll = Some (f32 (left i))
+}
+
 fn advance = {
   use std.ui
   if !overview () && !fullscreen && !transition then {
@@ -413,6 +460,11 @@ fn advance = {
   panning = false
   scroll = None
   let now = monotime ()
+  if fitting then advancefit now
+  if !fitting && !overview () && !fullscreen && !transition then {
+    let id = ui.find (ui.mix scrollkey 2)
+    if id != 0 then realign (int ui.sent[int id].n.w) (-ui.sent[int id].n.scrollx)
+  }
   if flying () then {
     let step = f32 (now - sampled) / f32 SWITCH
     altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
@@ -469,6 +521,7 @@ fn restore id int = {
 fn toggle = {
   if fullscreen then return leave ()
   if active == frame.NONE then return
+  fitting = false
   stopslide ()
   moving = frame.NONE
   slide = frame.NONE
@@ -532,28 +585,38 @@ fn navigation = {
 -- starts moving, use the display position so that motion of the captured
 -- caption cannot feed back into the drag.
 -- A nested Home only receives coordinates relative to its caption.
+-- Keep the manual width. Moving the grip under capture isn't a drag.
 fn drag i int, resize bool = {
   use std.ui std.scene
   if ui.sunk != 0 then return
   let key = ui.els[ui.current].key
   ui.els[ui.current].drags = true
+  let tile = ref frame.stack[i]
   if ui.pressin.owner == key then {
     anchor = ui.pressin.x
     resizing = resize
     slide = frame.NONE
-    let id = frame.stack[i].id
+    let id = tile.id
     tap = active == id
     activate id
     frame.focus id
+    if resize && ui.pressin.clicks == 2 then {
+      resizing = false
+      fitwindow i
+    }
   }
-  if ui.dragin.owner != key then return
+  if ui.dragin.owner != key || resize && !resizing then return
   let dx = ui.dragin.x - anchor
   if dx > scene.CLICKNEAR || dx < -scene.CLICKNEAR then tap = false
-  let tile = ref frame.stack[i]
   if resize then {
     let room = ui.winw - 2 * GAP
     if room <= 240 then return
-    tile.width = int (ui.clampf (f32 (width i) + dx + 0.5) 240 (f32 room))
+    let w = width i
+    let next = int (ui.clampf (f32 w + dx + 0.5) 240 (f32 room))
+    if next == w then return
+    fitting = false
+    tile.zoomed = false
+    tile.width = next
   } else {
     if moving != tile.id && dx <= scene.CLICKNEAR && dx >= -scene.CLICKNEAR then return
     tap = false
@@ -668,7 +731,7 @@ fn tile i int, x int, amount f32 = {
   let panel = if amount == 0 && id <= frame.SHEET then trial.panel (frame.SHEET - id) w full else 0
   let h = full - panel
   let dx = if moving == id then heldx - f32 x else if amount == 1 && !transition then -f32 GAP else if amount > 0 then (viewport () - f32 (x + GAP)) * amount else 0
-  let animate = id != moving && id != carried && !resizing && !transition && !flying () && amount == 0
+  let animate = id != moving && id != carried && !resizing && !fitting && !transition && !flying () && amount == 0
   let lift = phase * phase * (3 - 2 * phase)
   let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
   let raised = (if moving != frame.NONE then moving else active) == id && amount == 0 && !overview ()
@@ -859,6 +922,7 @@ fn flying -> bool = if mapping then altitude < 1 else altitude > 0
 
 fn climb = {
   if dialog () || moving != frame.NONE || resizing || transition then return
+  fitting = false
   for i in 0..rails.len { rails[i].choice = rails[i].last }
   stopslide ()
   seek = true
@@ -891,10 +955,11 @@ fn browse horizontal bool, step int = {
 }
 
 fn showtile r int, id int = {
+  use std.ui
   let i = frame.index id
   var off = rails[r].off
-  if i >= 0 then off = -std.ui.shown (f32 (before r i)) (f32 (width i + 2 * GAP)) (-off) (f32 std.ui.winw)
-  rails[r].off = std.ui.clampf off 0 (limit r)
+  if i >= 0 then off = -ui.shown (f32 (before r i ui.winw)) (f32 (width i + 2 * GAP)) (-off) (f32 ui.winw)
+  rails[r].off = ui.clampf off 0 (limit r)
 }
 
 fn dive id int, confirm bool = {

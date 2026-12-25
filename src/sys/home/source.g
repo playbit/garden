@@ -775,7 +775,12 @@ fn inspector e int = {
       let function = data.live && entry.kind == data.Function && look.ishex entry.source
       if function && work && committed == data.Unasked && real.offer real.AskCommitted data.mainrequest (data.fullname e) (data.refname current) "" then committed = data.Asked
       if function && (!work || committed == data.Filled && shareable) then {
-        if !sharing.receiving () && look.button 7100 "Share" false then sharing.publish entry.source (data.fullname e)
+        ui.box { row = true, gap = look.GAP } {
+          if !sharing.receiving () && look.button 7100 "Share" false then sharing.publish entry.source (data.fullname e)
+          if clip.available && look.button 7101 "Copy Hash" false then {
+            let _ = clip.publish (look.sourcehash entry.source)
+          }
+        }
       }
       if isfn then look.kv "Program" (look.short entry.program) 72 look.BLACK
     }

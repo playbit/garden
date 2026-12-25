@@ -111,8 +111,10 @@ that become ordinary files. Keep unsaved previews local.
 Home [manages windows](scene.md#who-manages-windows) in G. Each window
 occupies a slot on a horizontal [rail](../src/sys/home/rail.g). Its
 content fills the available height. Drag its caption to move it, or
-drag the grip on its right to resize it. Selecting a window keeps its
-slot. The active window has close and fullscreen controls above it.
+drag the grip on its right to resize it. Double-click that grip to fill
+the rail's visible width, then double-click again to restore the previous
+width. The window keeps its slot. The active window has close and fullscreen
+controls above it.
 Click its caption for commands, including browser navigation, or **+**
 to open a window, switch windows or sign in. An empty rail still has **+**.
 
@@ -1472,7 +1474,9 @@ while **Show Source** always shows the revision running in that window.
 
 ### Share a function and play a pin
 
-In Source, select a committed function and press **Share**. Home keeps the
+In Source, select a committed function. **Copy Hash** copies its full base58
+source hash to the session clipboard without signing in or publishing.
+To make the program available to others, press **Share**. Home keeps the
 source hash of the displayed row. Home asks the source owner to
 publish that hash. Source checks that the selected function can serve as a
 program entry, whatever its name. On success Home copies its full base58 spelling as an

@@ -4,6 +4,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import tempfile
+import time
 import uuid
 
 
@@ -101,5 +102,12 @@ class Clipboard:
             assert value.len >= 32
             print \"""" + marker + """\" value "\\n"
         }""")
-        log = (self.build / (instance + ".console")).read_text()
-        return log.split(marker)[1].splitlines()[0]
+        # The VM can report the reader's exit before its console drains.
+        console = self.build / (instance + ".console")
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            value, newline, _ = console.read_text().partition(marker)[2].partition("\n")
+            if newline:
+                return value
+            time.sleep(.03)
+        raise RuntimeError(f"{instance}: clipboard reader did not print the hash")

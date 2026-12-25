@@ -298,6 +298,7 @@ fn draftreply a real.Ask, result int, text str, err str = {
 -- On-demand programs can have assets that are not local yet. Read the
 -- entry from the retained source, as Show Source does. Preparation
 -- separately checks the exact argument declaration.
+-- Keep Offline can mask an existing source pin with its transfer status.
 fn answer a real.Ask, result int, text str, err str = {
   if a.cell != generation then return
   if action == Draft && phase == Preparing && (a.kind == real.AskDraft || a.kind == real.AskDraftHash) then return draftreply a result text err
@@ -351,10 +352,16 @@ fn answer a real.Ask, result int, text str, err str = {
       for b in text { if name.len < 592 then push name b }
       phase = Confirm
     }
+  } else if a.kind == real.AskEntry && phase == Preparing && action == Read then {
+    if result == 0 then build () else { let _ = ask real.AskOnDemand }
   } else if a.kind == real.AskStatus && phase == Preparing && demand () then {
     if result != 0 then {
       fail (if err.len > 0 then err else "Could not check this revision.")
-    } else if real.starts text "installed " then build () else {
+    } else if real.starts text "installed " || action == Read && real.starts text "on-demand " then {
+      build ()
+    } else if action == Read && (real.starts text "failed " || real.starts text "fetching ") then {
+      let _ = ask real.AskEntry
+    } else {
       let _ = ask real.AskOnDemand
     }
   } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
