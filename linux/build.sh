@@ -245,7 +245,6 @@ file /logo.xrgb $OUT/logo.xrgb 0444 0 0
 file /system-assets $REPO/_build/system-assets 0444 0 0
 file /build-grants $REPO/_build/build-grants 0400 0 0
 file /gpu/service $REPO/_build/kms/service 0755 0 0
-file /gpu/mesa.json $REPO/host/pi5/mesa.json 0444 0 0
 EOF
       if [ "$2" = kms ]; then
         cat >> "$OUT/root.list" <<EOF
@@ -389,10 +388,15 @@ dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
 EOF
   fi
   console="earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200"
+  level=7
   if [ -n "${PI5_NETCONSOLE-}" ]; then
     console="$console console=ttyprintk netpoll.carrier_timeout=15 netconsole=$PI5_NETCONSOLE"
+  elif [ "${mode-}" = kms ]; then
+    # Keep warnings, errors and userspace logs. The 115200 baud console
+    # otherwise backs up during probing and delays the first frame.
+    level=5
   fi
-  echo "$console loglevel=7 panic=10 store=$disk${devices:+ $devices}${bins:+ -- $bins}" > "$OUT/boot/garden.txt"
+  echo "$console loglevel=$level panic=10 store=$disk${devices:+ $devices}${bins:+ -- $bins}" > "$OUT/boot/garden.txt"
   echo "linux/build.sh: Pi 5 trial files in $OUT/boot"
   exit 0
 fi

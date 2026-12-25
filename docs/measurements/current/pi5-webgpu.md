@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+The installed development image responded to Alt-Space sent at
+the first KMS frame, 11.34 s after a Pi OS restart with V3D-only
+Mesa and kernel warnings, compared with 14.54 s on the previous
+image. One run per configuration. The Home images matched exactly.
+[Dec 25, Pi 5 restarts](../pi5-v3d-boot.md)
+
 With Balloons raised beside Home, drawing its live canvas over the
 stationary rail delivered 60.00 flips/s, up from 19.97. The active
 body is drawn every frame. A canvas behind the raised tile still

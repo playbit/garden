@@ -294,13 +294,7 @@ static void exec_gpu(void* arg) {
     int64_t           card = (intptr_t)arg;
     const char* const argv[] = { gpu_kms ? "/gpu/panel" : "/gpu/service", NULL };
     const char* const env[] = {
-        "LD_LIBRARY_PATH=/lib",
-        "LIBGL_DRIVERS_PATH=/lib/dri",
-        "EGL_PLATFORM=surfaceless",
-        "__EGL_VENDOR_LIBRARY_FILENAMES=/gpu/mesa.json",
-        "MESA_SHADER_CACHE_DISABLE=true",
-        "HOME=/tmp",
-        NULL
+        "LD_LIBRARY_PATH=/lib", "EGL_PLATFORM=surfaceless", "HOME=/tmp", NULL
     };
     /* Linux asm-generic/unistd.h. No supplementary groups from PID 1.
      * Use the console for diagnostics, no access to its input. */

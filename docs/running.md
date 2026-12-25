@@ -249,12 +249,15 @@ for one minute from its first drawing loop, then exits and powers off.
 Use the console to check for `panel: first frame presented`, button events
 and the final frame count.
 
-For the **Home desktop** on the same panel use `gmake pi5-home`. The
-first build needs SSH to the trusted Pi OS installation at `rpi5.local`
-(override with `PI5_HOST`). It copies the Pi's ARM64 Mesa, EGL and loader
-libraries into `_build/pi-gpu`. After a Pi OS graphics upgrade use
-`gmake -W host/pi5/runtime.sh pi5-home` or the same command with
-`pi5-kms`. Keep these development images local.
+For the **Home desktop** on the same panel use `gmake pi5-home`.
+Both desktop targets build [Mesa 26.2.8](../host/pi5/runtime.sh) on
+the Mac for surfaceless EGL, GLES and V3D. No Pi connection is needed
+to build. Install Homebrew Bison, pkgconf, Ninja and LLVM. The script
+uses Python 3 to create a private build environment under `_build/mesa`.
+It verifies the source archive against its pinned SHA-256 before
+unpacking. The graphics runtime uses the Debian sysroot below for
+libdrm and the C and C++ runtimes. No GLVND, desktop GL, software
+rasterizer, shader cache, Vulkan or LLVM is packaged with Mesa.
 
 Both targets cross-compile [native Dawn 7895](../host/pi5/kms/dawn.sh)
 and its wire server. Install CMake, Ninja and Go, and put a Debian
@@ -300,6 +303,11 @@ The Pi desktop images show the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+
+For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
+warnings and errors on serial along with the Garden logs. Set
+`loglevel=7` in the trial's `garden.txt` for kernel probe details.
+The netconsole build keeps those details enabled.
 
 The desktop expects the Touch Display 2 on DSI1. After display setup
 it checks the GT911 at `11-005d` and asks Linux to probe once more

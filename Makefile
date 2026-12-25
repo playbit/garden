@@ -918,12 +918,12 @@ pi5-hello: $(B)/bedrock $(B)/cell-launcher $(B)/tests/hello.bin _build/linux/gen
 pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel.g.bin _build/linux/gen_init_cpio
 	@sh linux/build.sh pi5 display
 
-# The development GPU host is outside the cells. Cache the large runtime
-# separately so subsequent image builds work with the Pi offline.
-$(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
+# Cross-build V3D from the same sysroot as Dawn. No board access required.
+$(B)/mesa/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
 
-$(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
+$(B)/pi-gpu/runtime.gz: $(B)/mesa/libs.cpio
+	@mkdir -p $(@D)
 	@gzip -c $< > $@.tmp && mv $@.tmp $@
 
 # The installed Pi uses the Mac seed's profile key. Only disposable
@@ -982,7 +982,7 @@ $(B)/kms/panel: host/pi5/kms/panel.c host/pi5/review.h
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
 	  -I$(B)/kms/sysroot/usr/include/libdrm -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -ldrm -o $@
 
-$(B)/kms/runtime.zst: $(B)/pi-gpu/libs.cpio
+$(B)/kms/runtime.zst: $(B)/mesa/libs.cpio
 	@zstd -q -T4 -15 -c $< > $@.tmp && mv $@.tmp $@
 
 # An installed disk for arm64 virt. Only preparation uses the Mac runner.
