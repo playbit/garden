@@ -411,6 +411,7 @@ fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
     if saved == fs.Conflict && advancing then {
       current.fork = try decode arr 3469 byte signed
       current.forked = true
+      changed ()
       let witness = putpolicy signed close true
       return if witness == fs.Ok then fs.Conflict else witness
     }
@@ -418,6 +419,7 @@ fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
   }
   if advancing then {
     pending = true
+    changed ()
     pendinghead = next.head
   }
   if !present then {

@@ -307,6 +307,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
     if stored != fs.Ok then return stored
   }
   push records (sha256 candidate.bytes)
+  if fence != candidate.fence then changed ()
   fence = candidate.fence
   let publish = candidate.publish
   let choice = candidate.choice
