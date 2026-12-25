@@ -162,6 +162,11 @@ def source_pages():
         return struct.pack("<I", 0xfffffff9) + root + data
 
     cases = {"stock": request(test.STOCK), "edited": request(test.EDITED)}
+    # Leave the first byte to a separate store. The bulk loop must
+    # count from the incoming index, including when the slice is empty.
+    split = request(test.STOCK.replace(
+        "for i in 0..dst.len { dst[i] = value }",
+        "for i in 1..dst.len { dst[i] = value }; if dst.len > 0 then dst[0] = value"))
     scaled = request("const pair int = 2\n" + test.STOCK.replace("else 1 }", "else 0.5pair }"))
     bad_unit = request("const pair byte = 2\nconst bad int = 1pair\n" + test.STOCK.replace("else 1 }", "else 1bad }"))
     signed = request(test.STOCK.replace("-1 else", "-(-(-1)) else"))
@@ -234,6 +239,10 @@ def source_pages():
         for i, (left, right) in enumerate(pairs):
             actual = test.exchange(peer, left + target, 4096 + 67)
             assert actual == test.exchange(peer, right + target, 4096 + 67), statements[i]
+        page = test.exchange(peer, split + target, 4096 + 67)
+        assert page != (NATIVE / "stock/native.bin").read_bytes()
+        assert pages.get("split", page) == page
+        pages["split"] = page
         for revision, source in cases.items():
             for profile, target in targets.items():
                 page = test.exchange(peer, source + target, 4096 + 67)
@@ -256,6 +265,7 @@ def main():
                 page = pages[revision] if compiler == "native" else (NATIVE / revision / "control.bin").read_bytes()
                 apps = callers(profile / f"{revision}-{compiler}", page)
                 variants[revision, compiler] = page, apps
+        variants["split", "native"] = pages["split"], callers(profile / "split", pages["split"])
         exercise(profile, variants)
 
 

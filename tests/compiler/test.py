@@ -4,6 +4,7 @@ import re
 import app
 import arm64
 import effects
+import hello
 from pathlib import Path
 import socket
 import struct
@@ -125,9 +126,29 @@ def application(peer):
     print(len(obj), "object bytes", hashlib.sha256(obj).hexdigest())
 
 
+def loops(peer, target):
+    # Inspect only the application's object, before linking any runtime.
+    data = BUILD / "loops.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/loops.g", data], check=True)
+    obj = BUILD / "loops.o"
+    obj.write_bytes(request(peer, target, data.read_bytes(), mode=9))
+    text = app.llvm("objdump", "-d", "--no-show-raw-insn", obj)
+    fills = 0
+    rotated = False
+    for body in text.split(">:\n")[1:]:
+        ops = re.findall(r"^\s*[0-9a-f]+:\s+(\S+)", body, re.M)
+        if "strb " * 8 in " ".join(ops):
+            fills += 1
+        if "ldrb" in ops:
+            branches = re.findall(r"^\s*([0-9a-f]+):\s+b\.lt\s+0x([0-9a-f]+)", body, re.M)
+            rotated |= any(int(to, 16) < int(pc, 16) for pc, to in branches)
+    assert fills == 2 and rotated, text
+
+
 def check(peer, bodies):
     application(peer)
     target = (BUILD / "target.bin").read_bytes()
+    loops(peer, target)
     for data in bodies.values():
         digest = hashlib.sha256(data).digest()
         for _ in range(3):
@@ -155,6 +176,9 @@ def check(peer, bodies):
                 if name == "stock" and level >= 3:
                     assert all(i.split()[0] not in ("brk", "adds") for i in insns)
                     assert sum(i.startswith(("cbz", "b.")) for i in insns) >= 4
+                    if level == 4:
+                        assert sum(i.startswith("b.lt #-") for i in insns) >= 3
+                        assert "strb " * 8 in " ".join(i.split()[0] for i in insns)
             (BUILD / name / (profile + ".bin")).write_bytes(page)
             print(name, profile, len(insns), "instructions", hashlib.sha256(page).hexdigest())
     data = bodies["stock"]
@@ -232,5 +256,6 @@ if __name__ == "__main__":
     subprocess.run(["gmake", "TARGET=web", "_build/web/native/target.bin"], check=True)
     scalar()
     trial(fixtures())
+    hello.run(hello.link(BUILD / "loops.o"))
     app.main()
     print("native compiler inputs passed")

@@ -33,6 +33,7 @@ def fixture(level):
 
 def measure():
     binaries = [fixture(level) for level in ("C", 0, 1, 2, 3, 4)]
+    over = []
     for op, name in enumerate(("memcmp", "memcpy", "memset")):
         for size in (16, 256, 4096):
             rows = [[] for _ in binaries]
@@ -47,8 +48,12 @@ def measure():
                         raise RuntimeError(result.stderr)
                     if n:
                         rows[index].append(int(match[1]) / (16 << 20))
+            ratio = statistics.median(rows[-1]) / statistics.median(rows[0])
+            if ratio > 1.10:
+                over.append(f"{name} {size}")
             print(name, size, *(f"{statistics.median(t):.2f} ({min(t):.2f}–{max(t):.2f})" for t in rows),
-                  flush=True)
+                  f"pass 4 vs control {ratio - 1:+.2%}", flush=True)
+    print("Above the proposed 10% budget:", ", ".join(over) or "none")
 
 
 if __name__ == "__main__":

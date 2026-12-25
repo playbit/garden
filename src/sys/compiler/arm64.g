@@ -290,6 +290,17 @@ fn fixup p ref Buffer, l ref Layout, target int, cond int = {
   word p (branch 0)
 }
 
+-- After the backedge copies, a header consisting solely of phis and a
+-- flag test can run at the bottom of the loop. Neither successor may
+-- need a second set of phi copies.
+fn can_rotate f ref ssa.Func, l ref Layout, pred int, head ssa.Block -> bool = {
+  if head.q != pred || head.term != ssa.BRANCH || f.blocks[pred].term != ssa.JUMP then return false
+  if !l.flags[head.ctrl] || f.values[head.ctrl].op != ssa.LT then return false
+  if f.blocks[head.yes].q != 0 || f.blocks[head.no].q != 0 then return false
+  for i in head.first..head.ctrl { if f.values[i].op != ssa.PHI then return false }
+  true
+}
+
 fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall bool = {
   let block = f.blocks[target]
   var c = Copies { }
@@ -301,7 +312,11 @@ fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall b
     assign c l.plan.loc[i] l.plan.loc[src]
   }
   moves p l c
-  if !fall || !l.optimize || target != l.next then fixup p l target (-1)
+  if l.optimize && target < pred && can_rotate f l pred block then {
+    value p f l block.ctrl
+    fixup p l block.yes (scalar.predicate f block.ctrl)
+    if block.no != l.next then fixup p l block.no (-1)
+  } else if !fall || !l.optimize || target != l.next then fixup p l target (-1)
 }
 
 -- Fixed fields use an address already checked by the layout pass.
@@ -401,6 +416,77 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   }
 }
 
+-- Walk one iteration from the true edge to the backedge. The only
+-- effect must be a byte store indexed by the induction variable.
+-- A bounds check can be bypassed only for the very same length.
+fn fill_operands f ref ssa.Func, head ssa.Block, test ssa.Value -> int, int = {
+  let step = f.values[test.a].b
+  let body_id = f.values[step].block
+  let body = f.blocks[body_id]
+  if body.q != 0 || body.first >= step then return 0, 0
+  if head.yes != body_id then {
+    let guard = f.blocks[head.yes]
+    if guard.q != 0 || guard.term != ssa.BRANCH || guard.yes != body_id || guard.ctrl != guard.end - 1 then return 0, 0
+    let check = f.values[guard.ctrl]
+    if check.op != ssa.INBOUNDS || check.a != test.a || check.b != test.b then return 0, 0
+    for id in guard.first..guard.ctrl { if f.values[id].op != ssa.CONST then return 0, 0 }
+  }
+  if body_id == head.q then {
+    if body.term != ssa.JUMP || body.end != step + 1 then return 0, 0
+  } else {
+    let latch = f.blocks[head.q]
+    if latch.q != 0 || latch.term != ssa.JUMP || latch.first != latch.end then return 0, 0
+    if body.term != ssa.BRANCH || body.no != head.q || body.ctrl != step + 1 || body.end != step + 2 then return 0, 0
+    let check = f.values[body.ctrl]
+    if check.op != ssa.OVERFLOW || check.a != step then return 0, 0
+  }
+  var id = body.first
+  while id < step && f.values[id].op == ssa.CONST { id = id + 1 }
+  let access = f.values[id]
+  if access.b != test.a then return 0, 0
+  var source = access.c
+  if access.op == ssa.ELEMENT && access.imm == 1 then {
+    let put = f.values[id + 1]
+    if put.op != ssa.UPDATE || put.a != id then return 0, 0
+    source = put.b
+    id = id + 1
+  } else if access.op != ssa.STORE then return 0, 0
+  let base = f.values[access.a]
+  if base.block == body_id || base.block == head.yes then return 0, 0
+  for k in id + 1..step { if f.values[k].op != ssa.CONST then return 0, 0 }
+  if f.values[source].ty != ssa.BYTE then return 0, 0
+  access.a, source
+}
+
+-- Only the memory and index phis can change across this loop. The
+-- nonnegative index and the length test prove each unit step fits.
+-- Leave the original scalar path, including its checks, for the tail.
+fn unroll_fill p ref Buffer, f ref ssa.Func, l ref Layout, head ssa.Block = {
+  if head.term != ssa.BRANCH || head.q == 0 || head.end - head.first != 3 || head.ctrl != head.end - 1 then return
+  let test = f.values[head.ctrl]
+  if test.op != ssa.LT || test.a != head.first + 1 || !ssa.unit_index f test.a then return
+  if f.values[head.first].ty != ssa.MEM then return
+  let base, source = fill_operands f head test
+  if base == 0 || l.fold[base] || l.fold[test.b] then return
+  let batch = 8
+  let i = l.plan.loc[test.a]
+  let n = l.plan.loc[test.b]
+  let dst = l.plan.loc[base]
+  let byte_reg = l.plan.loc[source]
+  if i >= reg.FIRST_SLOT || n >= reg.FIRST_SLOT || dst >= reg.FIRST_SLOT || byte_reg >= reg.FIRST_SLOT then return
+  let start = p.size
+  word p (triple 0xcb000000 16 n i)
+  word p (immediate 0xf100001f 0 16 batch)
+  let tail = p.size
+  word p (branch 0)
+  if f.values[source].op == ssa.CONST then constant p byte_reg f.values[source].imm
+  word p (triple 0x8b000000 16 dst i)
+  for k in 0..batch { word p (immediate 0x39000000 byte_reg 16 k) }
+  word p (immediate 0x91000000 i i batch)
+  word p (branch (start - p.size))
+  if p.error == 0 then store p.bytes tail (conditional (condition ssa.LT) (p.size - tail))
+}
+
 -- SSA order also schedules memory operations before any later aliasing store.
 -- A single predecessor excludes phi copies on that edge. Branch
 -- directly to it and place the opposite edge's copies inline.
@@ -409,6 +495,7 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
 fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   let b = f.blocks[id]
   l.label[id] = p.size
+  if l.optimize then unroll_fill p f l b
   for i in b.first..b.end {
     value p f l i
     if f.values[i].op != ssa.PHI && l.plan.loc[i] >= reg.FIRST_SLOT && !l.fold[i] && !l.flags[i] then transfer p l l.plan.loc[i] 14
@@ -416,7 +503,7 @@ fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   if p.error != 0 then return
   if b.term == ssa.JUMP then edge p f l id b.yes true else if b.term == ssa.BRANCH then {
     let cond = scalar.predicate f b.ctrl
-    if l.flags[b.ctrl] && f.blocks[b.no].q == 0 && (!l.app || b.no != l.next || f.blocks[b.yes].q != 0) then {
+    if l.flags[b.ctrl] && f.blocks[b.no].q == 0 && (b.no != l.next || f.blocks[b.yes].q != 0) then {
       fixup p l b.no (int (u32 cond ^ 1))
       edge p f l id b.yes true
     } else if l.flags[b.ctrl] && f.blocks[b.yes].q == 0 then {
@@ -498,12 +585,28 @@ fn emit p ref Buffer, f ref ssa.Func, optimize bool -> bool = {
 -- A block that evaluates a panic message must stay in normal order.
 fn cold b ssa.Block -> bool = b.term == ssa.TRAP && b.first == b.end
 
+-- Keep a loop's continuation next to the test for early exit.
 fn body p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
   l.next = 1
   while l.next <= f.nb {
     let id = l.next
     l.next = id + 1
-    if l.app then { while l.next <= f.nb && cold f.blocks[l.next] { l.next = l.next + 1 } }
+    while l.next <= f.nb && (l.label[l.next] != 0 || l.app && cold f.blocks[l.next]) {
+      l.next = l.next + 1
+    }
+    let b = f.blocks[id]
+    if l.optimize && b.term == ssa.BRANCH && b.no > l.next && l.label[b.no] == 0 then {
+      let latch = f.blocks[b.no]
+      if latch.q == 0 && latch.term == ssa.JUMP && latch.yes < id && f.blocks[latch.yes].q == b.no then {
+        let after = l.next
+        l.next = b.no
+        block p f l id
+        l.next = after
+        block p f l b.no
+        if p.error != 0 then return false
+        continue
+      }
+    }
     block p f l id
     if p.error != 0 then return false
   }

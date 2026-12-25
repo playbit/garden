@@ -1551,6 +1551,10 @@ def qualify(model_dir, scanners):
                         "fn main = { var a = arr 5 i16; put a[1..4]; assert read a == -123 }"),
         ("scalar_choice", "fn read x slice i32 -> i32 = x[0]\nfn main = { var a = arr 5 i32; a[1] = -7; "
                           "let t = if a[0] == 0 then a[1..4] else a[0..1]; assert read t == -7 }"),
+        ("loops", Path("tests/compiler/loops.g").read_text()),
+        # Keep the loop limit in a register so only the different bounds prevent unrolling.
+        ("fill_bounds", "fn fill dst view byte, n int, ink byte = { for i in 0..n { dst[i] = ink } }\n"
+                        "fn main = { var dst = arr 7 byte; fill dst 8 42 }"),
         ("scalar_bounds", "{ var a = arr 3 u32; a[1..3][2] = 1 }"),
         ("array_store", "global a arr 2 i16\nglobal n int\n"
                         "fn index -> int = { assert n == 1; 1 }\nfn value -> i16 = { n = 1; -7 }\n"
@@ -2489,7 +2493,8 @@ fn main = {
                           "memory_atomic": b"std.atomic.load misaligned",
                           "bytes_misaligned": b"std.atomic.load misaligned",
                           "bytes_bad_atomic": b"std.atomic.load out of bounds",
-                          "scalar_bounds": b"index out of bounds", "counted_full": b"buffer full",
+                          "scalar_bounds": b"index out of bounds", "fill_bounds": b"index out of bounds",
+                          "counted_full": b"buffer full",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
                           "shift": b"shift by the width or more"}
@@ -2501,7 +2506,7 @@ fn main = {
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
-                                  "splitbuf_nested": b"main:1 ",
+                                  "splitbuf_nested": b"main:1 ", "fill_bounds": b"fill:1 ",
                                   "closed": b"main:4 ", "channel_closed": b"main:3 ",
                                   "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
