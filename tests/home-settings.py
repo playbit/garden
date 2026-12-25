@@ -68,7 +68,7 @@ def appearance(shot):
         click(old)
         write(new + "\n")
         wait(f'"{new}"')
-    wait('"These changes have not been saved."')
+    wait('"Save or discard these changes to open another theme."')
     shot("trying")
     click("Save")
     wait('"Edit as Text"')

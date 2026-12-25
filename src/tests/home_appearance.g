@@ -47,6 +47,7 @@ fn theme_file wanted str -> int = {
 -- The page's state and the production document cells, without a window.
 fn desktop tx wchan std.fs.Attach, steps rchan Step = {
   use sys.home.appearance sys.home sys.home.document std.fs
+  appearance.reset ()
   let first = document.begin (ref appearance.sheets[0].link) fs.Root { clone tx } ""
   let second = document.begin (ref appearance.sheets[1].link) fs.Root { tx } appearance.FOLDER
   let _ = try spawn cell document.main "appearance" first
@@ -59,10 +60,11 @@ fn desktop tx wchan std.fs.Attach, steps rchan Step = {
       Save => appearance.save ()
       Use => appearance.use_shown ()
       Copy => {
-        appearance.name = step.name
+        trim appearance.name
+        for c in step.name { push appearance.name c }
         appearance.duplicate ()
       }
-      Open => appearance.open (theme_file step.name)
+      Open => appearance.open (theme_file step.name) step.name
       Pick => appearance.subject = if step.value == 0 then appearance.Desktop else appearance.Builtin
       Discard => appearance.discard ()
       Renew => appearance.renew document.Save
@@ -93,7 +95,7 @@ fn refuses text str, problem sys.home.appearance.Problem, line int = {
 
 -- What someone sent is tried, and what is no document changes nothing.
 fn formats = {
-  use sys.home.appearance sys.home sys.home.look std.ap
+  use sys.home.appearance sys.home sys.home.document sys.home.look std.ap
   assert appearance.same (appearance.parse "").palette (look.builtin ())
   assert appearance.same (appearance.parse "# only a note\n\n").palette (look.builtin ())
   let p = appearance.parse "# Evening\n\twindow=#1e1E1e \nhighlight = #FFFFFF"
@@ -115,10 +117,14 @@ fn formats = {
   assert ap.equal (appearance.compose "window = black\n" q 1) "window = #ABCDEF\n"
   let whole = appearance.compose "" q appearance.EVERY
   assert appearance.same (appearance.parse whole).palette q
-  var full = buffer home.document.LIMIT byte
+  var full = buffer document.LIMIT byte
   for c in "window = #000000\n#" { push full c }
-  while full.len < home.document.LIMIT { push full 45 }
-  assert (appearance.compose full q 1).len == home.document.LIMIT && (appearance.compose full q 32).len == 0
+  while full.len < document.LIMIT { push full 45 }
+  assert (appearance.compose full q 1).len == document.LIMIT && (appearance.compose full q 32).len == 0
+  assert appearance.take whole && appearance.sheets[0].changed == 0
+  let ask, asks = channel document.Ask 1
+  drop asks
+  appearance.sheets[0].link.asks = Some ask
   assert !appearance.take "#8A9CA9" && !appearance.take "8A9CA9" && !appearance.take "window = #1E1E1E\nsky = blue\n"
   assert appearance.sheets[0].changed == 0 && appearance.take whole && appearance.same (appearance.viewed ()) q
   assert appearance.take "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
@@ -141,6 +147,8 @@ fn main tx wchan std.fs.Attach = {
     own (ref s) (ref one) (ref two)
     themes (ref s) (ref one) (ref two)
     failures (ref s) (ref one) (ref two)
+    drafts (ref s) (ref one) (ref two)
+    restarts (ref s) (clone tx)
   }
   assert worn (tell (ref one) Pick 0 0 "") 0xEEEEFF && worn (tell (ref two) Pick 0 0 "") 0x202428
   print "home_appearance: each desktop reopened its own colors\n"
@@ -229,4 +237,71 @@ fn failures s ref std.fs.Session, one ref Desk, two ref Desk = {
   let again = tell two Copy 0 0 "Evening"
   assert again.status == fs.Ok && again.failure == fs.Ok && again.page.highlight == 0x00FF00 && again.themes == 1
   print "home_appearance: a removed theme could be made again from its last colors\n"
+}
+
+-- Unsaved colors can always be found again, and are only dropped by hand.
+fn drafts s ref std.fs.Session, one ref Desk, two ref Desk = {
+  use sys.home.appearance std.fs
+  let unmade = tell one Copy 0 0 ".."
+  assert unmade.subject == appearance.Theme && unmade.changed && unmade.failure != fs.Ok && unmade.file == 0
+  assert !(tell one Pick 0 0 "").changed
+  let _ = tell one Look 0 0 ""
+  let still = tell one Open 0 0 "Evening"
+  assert still.subject == appearance.Theme && still.changed && still.file == 0
+  assert (tell one Discard 0 0 "").subject == appearance.Desktop
+  let evening = tell one Open 0 0 "Evening"
+  assert evening.file > 0 && !evening.changed && evening.page.window == 0x202428
+  print "home_appearance: a theme that could not be made stayed open until discarded\n"
+  let broken = fs_client.save s "Appearances/Broken" "window = blue\n" 700
+  let _ = tell one Look 0 0 ""
+  let bad = tell one Open 0 0 "Broken"
+  assert bad.file == broken.file && bad.problem == appearance.Number && appearance.same bad.page (sys.home.look.builtin ())
+  print "home_appearance: an unusable theme did not show another one's colors\n"
+  let _ = tell one Pick 0 0 ""
+  let mine = tell one Paint 6 0x123456 ""
+  assert mine.changed
+  let _ = tell one Open 0 0 "Evening"
+  assert worn (tell one Use 0 0 "") 0xEEEEFF
+  let kept = tell one Pick 0 0 ""
+  assert kept.changed && kept.page.highlight == 0x123456
+  home_clock.put s kept.file "window = #EEEEFF\n# later\n"
+  let refused = tell one Save 0 0 ""
+  assert refused.failure == fs.Conflict && refused.changed
+  assert (tell one Copy 0 0 "Mine").failure == fs.Ok
+  let settled = tell one Pick 0 0 ""
+  assert !settled.changed && settled.failure == fs.Ok
+  print "home_appearance: using a theme or copying a draft lost none of the desktop's\n"
+}
+
+-- Without a document that can be read a new desktop has the built-in
+-- colors, on screen and to start again from.
+fn restarts s ref std.fs.Session, tx wchan std.fs.Attach = {
+  use sys.home.appearance std.fs
+  let plain = sys.home.look.builtin ()
+  let steps, a = channel Step
+  let task = try spawn cell desktop "third" (clone tx) a
+  var three = Desk { steps }
+  let _ = tell (ref three) Paint 0 0x303030 ""
+  let _ = tell (ref three) Paint 1 0xFFFFFF ""
+  let made = tell (ref three) Save 0 0 ""
+  assert made.failure == fs.Ok && worn made 0x303030
+  drop three
+  assert try await task == 0
+  home_clock.put s made.file "window = blue\n"
+  let again, b = channel Step
+  let task2 = try spawn cell desktop "third" (clone tx) b
+  var four = Desk { again }
+  let bad = tell (ref four) Look 0 0 ""
+  assert bad.problem == appearance.Number && worn bad 0xFFFFFF && appearance.same bad.page plain
+  drop four
+  assert try await task2 == 0
+  let file = fs.lookup s made.file
+  assert (fs.delete s file.file (std.session.request ())).status == fs.Ok
+  fs_namespace.release s file.file
+  let last, c = channel Step
+  let _ = try spawn cell desktop "third" tx c
+  var five = Desk { last }
+  let gone = tell (ref five) Look 0 0 ""
+  assert gone.status == fs.Missing && worn gone 0xFFFFFF && appearance.same gone.page plain
+  print "home_appearance: a restart without a usable document had the built-in colors\n"
 }

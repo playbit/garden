@@ -156,8 +156,7 @@ type Sheet = rec
   problem Problem,
   line int,
   draft look.Palette,
-  changed u32,
-  sent look.Palette
+  changed u32
 
 const OURS int = 0
 const THEME int = 1
@@ -169,9 +168,9 @@ type Subject = enum#u32 Desktop#0 | Theme#1 | Builtin#2
 
 global subject Subject
 
--- The name a new theme is given, and whether its colors were an unsaved
--- draft of the desktop's.
-global name buffer 40 byte
+-- What the open theme is called, and whether a new one's colors were an
+-- unsaved draft of the desktop's.
+global name buffer 48 byte
 
 global moved bool
 
@@ -181,7 +180,11 @@ global running opt task bool
 
 global shown bool
 
+-- Until a document has been read there are only the built-in colors.
+fn reset = { for i in 0..2 { sheets[i].palette = look.builtin () } }
+
 fn begin root std.fs.Root = {
+  reset ()
   let l = ref sheets[OURS].link
   l.child = spawn prog document.main "appearance" (document.begin l root "")
 }
@@ -224,8 +227,8 @@ fn legible p look.Palette -> bool = look.contrast (look.opaque p.text) (look.opa
 fn change i int, rgb u32 = {
   if subject == Builtin then return
   let s = sheet ()
-  if s.link.busy then return
-  if s.changed == 0 || s.link.failure != std.fs.Ok then s.link.base = s.link.now.edition
+  if s.link.busy || !document.available (ref s.link) then return
+  if s.changed == 0 then s.link.base = s.link.now.edition else rebase s
   s.link.failure = std.fs.Ok
   setcolor (ref s.draft) i rgb
   let bit = u32 1 << u32 i
@@ -244,12 +247,19 @@ fn discard = {
   std.ui.again ()
 }
 
+-- Once a person has been told of a newer text, or there is no document to
+-- save over, a draft goes on from what is shown. Any other failure leaves
+-- the base, so a text that changed since is still a conflict.
+fn rebase s ref Sheet = {
+  if s.link.failure == std.fs.Conflict || s.link.now.file.file == 0 then s.link.base = s.link.now.edition
+}
+
 -- A conflict keeps the draft. Saving again after it puts just the changed
 -- colors into the text shown now.
 fn save = {
   let s = sheet ()
   if s.link.busy then return
-  if s.link.failure != std.fs.Ok then s.link.base = s.link.now.edition
+  rebase s
   if s.problem == Fine then write s document.Save s.changed else {
     s.link.failure = std.fs.Conflict
     std.ui.again ()
@@ -274,7 +284,6 @@ fn write s ref Sheet, what document.Kind, marked u32 = {
 }
 
 fn put s ref Sheet, what document.Kind, text str = {
-  s.sent = s.draft
   std.ui.again ()
   if text.len == 0 then {
     s.link.failure = std.fs.Full
@@ -296,7 +305,7 @@ fn put s ref Sheet, what document.Kind, text str = {
 fn use_shown = {
   let p = viewed ()
   let s = ref sheets[OURS]
-  if s.link.busy || !legible p then return
+  if s.link.busy || s.changed != 0 || !legible p then return
   let from_page = subject
   subject = Desktop
   s.draft = p
@@ -306,7 +315,7 @@ fn use_shown = {
   std.ui.again ()
   if s.link.now.status != std.fs.Ok || s.problem != Fine then return
   write s document.Save EVERY
-  subject = from_page
+  if s.link.busy then subject = from_page
 }
 
 -- Make a new theme of the colors shown, notes and all. The desktop's own
@@ -323,8 +332,13 @@ fn duplicate = {
 }
 
 -- The colors shown as a document of their own, with the notes of the one
--- they are from. Every color is named, so they stay when Home's change.
-fn whole -> buffer document.LIMIT byte = compose (if subject == Builtin || (sheet ()).problem != Fine then "" else (sheet ()).link.now.text) (viewed ()) EVERY
+-- they are from while there is room for them. Every color is named, so they
+-- stay when Home's change.
+fn whole -> buffer document.LIMIT byte = {
+  let s = sheet ()
+  let noted = compose (if subject == Builtin || s.problem != Fine then "" else s.link.now.text) (viewed ()) EVERY
+  if noted.len > 0 then noted else compose "" (viewed ()) EVERY
+}
 
 -- Try the colors of a document someone sent. False when the text is none.
 fn take text str -> bool = {
@@ -336,13 +350,18 @@ fn take text str -> bool = {
   true
 }
 
-fn open file int = {
+-- A theme with unsaved colors stays open and is shown instead. Another
+-- one has no colors to show until it has been read.
+fn open file int, called str = {
   let t = ref sheets[THEME]
-  if t.link.busy || t.changed != 0 && t.link.now.file.file != file then return
+  if t.link.busy then return
   subject = Theme
   std.ui.again ()
-  if t.link.now.file.file == file then return
+  if t.changed != 0 || t.link.now.file.file == file then return
+  trim name
+  for c in called { push name c }
   t.problem = Fine
+  t.palette = look.builtin ()
   document.open (ref t.link) file
 }
 
@@ -350,29 +369,27 @@ fn answered i int, message opt document.State = {
   let s = ref sheets[i]
   let saved = document.answered (ref s.link) message
   if saved && s.link.failure == std.fs.Ok then {
-    for c in 0..COLORS {
-      if color s.sent c == color s.draft c then s.changed = s.changed & (0xFFFFFFFF ^ u32 1 << u32 c)
-    }
+    s.changed = 0
     if i == THEME && moved then {
-      sheets[OURS].changed = 0
+      let ours = ref sheets[OURS]
+      for c in 0..COLORS {
+        if color ours.draft c == color s.draft c then ours.changed = ours.changed & (0xFFFFFFFF ^ u32 1 << u32 c)
+      }
+      if ours.changed == 0 then ours.link.failure = std.fs.Ok
       moved = false
     }
   }
-  if saved && s.link.failure != std.fs.Ok && i == OURS then subject = Desktop
+  if saved && s.link.failure != std.fs.Ok then subject = if i == OURS then Desktop else Theme
   adopt i
 }
 
--- A desktop keeps the colors it has when its document cannot be used.
+-- A desktop keeps the colors it has when its document cannot be used, and
+-- when a new one could not be made.
 fn adopt i int = {
   let s = ref sheets[i]
   let now = ref s.link.now
   s.problem = Fine
-  if now.status != std.fs.Ok then return
-  if now.file.file == 0 then {
-    s.palette = look.builtin ()
-    if i == OURS then wear s.palette
-    return
-  }
+  if now.status != std.fs.Ok || now.file.file == 0 then return
   if now.readable != std.fs.Ok then {
     s.problem = if now.readable == std.fs.Conflict then Both else Text
     return

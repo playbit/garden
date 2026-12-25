@@ -22,7 +22,7 @@ fn view pane ref files.Browser, w int = {
   shown = true
   let t = ref sheets[THEME]
   if subject == Theme && t.link.now.file.file == 0 && t.changed == 0 && !t.link.busy && document.available (ref t.link) then subject = Desktop
-  let wide = w >= 440
+  let wide = w >= 484
   ui.box { row = wide, w = ui.FILL, gap = 16 } {
     ui.box { w = (if wide then 180 else ui.FILL), gap = 2 } { choices () }
     preview (viewed ())
@@ -40,19 +40,24 @@ fn view pane ref files.Browser, w int = {
 
 -- ---- The choice ----
 
+-- One that was removed, never made or left out of the list.
 fn choices = {
   use std.ui.icons
   let t = ref sheets[THEME]
   let now = ref t.link.now
   if choice 1 "This desktop" icons.Display (subject == Desktop) then pick Desktop
   if choice 2 "Built-in" icons.Garden (subject == Builtin) then pick Builtin
+  var listed = false
   for i in 0..now.shelf.len {
     let file = now.shelf[i].file
-    if choice (10 + i) now.shelf[i].name icons.File (subject == Theme && now.file.file == file) then {
-      open file
+    let here = now.file.file == file
+    if here then listed = true
+    if choice (10 + i) now.shelf[i].name icons.File (subject == Theme && here) then {
+      open file now.shelf[i].name
       naming = false
     }
   }
+  if !listed && (subject == Theme || t.changed != 0) && choice 30 (theme_name ()) icons.File (subject == Theme) then pick Theme
   if now.more then std.ui.para "More are in the Appearances folder." look.colors.quiet
 }
 
@@ -74,6 +79,10 @@ fn pick subject Subject = {
 fn title -> buffer 64 byte = {
   if subject == Desktop then return look.words "Appearance"
   if subject == Builtin then return look.words "Built-in"
+  theme_name ()
+}
+
+fn theme_name -> buffer 64 byte = {
   let now = ref sheets[THEME].link.now
   for i in 0..now.shelf.len {
     if now.shelf[i].file == now.file.file then return look.words now.shelf[i].name
@@ -132,7 +141,7 @@ fn state pane ref files.Browser, p look.Palette = {
   if subject == Builtin then {
     ui.box { row = true, gap = 6 } {
       use_button p true
-      copy_button true
+      copy_button ()
       send_button ()
     }
     return about p
@@ -143,10 +152,10 @@ fn state pane ref files.Browser, p look.Palette = {
   if link.busy then return ui.para (if link.saving then "Saving..." else "Reading the document...") look.colors.quiet
   if !document.available link then return ui.para "No files are available here, so colors cannot be saved." look.colors.quiet
   if link.now.status != fs.Ok then {
-    ui.para (if link.now.status == fs.Missing then "The document was removed. These are its last colors." else "The document could not be opened. These are its last colors.") look.colors.text
+    ui.para (if link.now.status == fs.Missing then "The document was removed. The colors shown can go in a new one." else "The document could not be opened.") look.colors.text
     return ui.box { row = true, gap = 6 } {
       if link.now.status != fs.Missing && look.button 60 "Try Again" true then document.reread link
-      if theme then copy_button false else if !link.now.unsettled && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
+      if theme then copy_button () else if !link.now.unsettled && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
   }
@@ -165,30 +174,30 @@ fn state pane ref files.Browser, p look.Palette = {
       if look.button 62 "Discard" false then discard ()
     }
     if theme then use_button p (s.changed == 0)
-    copy_button (theme || s.changed == 0)
+    copy_button ()
     if s.changed == 0 && link.now.file.file != 0 && look.button 63 "Edit as Text" false then document.edit link pane.window (title ())
     if s.changed == 0 then send_button ()
   }
   if link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
-  if s.changed != 0 && (theme || legible p) then return ui.para "These changes have not been saved." look.colors.quiet
+  if s.changed != 0 && (theme || legible p) then return ui.para (if theme then "Save or discard these changes to open another theme." else "These changes have not been saved.") look.colors.quiet
   about p
 }
 
 fn about p look.Palette = {
   if !legible p then return std.ui.para "A desktop cannot use these. Text needs more contrast with windows, or window titles with the desktop." look.colors.text
+  if subject != Desktop && sheets[OURS].changed != 0 then return std.ui.para "This desktop has unsaved changes. Save or discard them to use these colors." look.colors.quiet
   if same p sheets[OURS].palette then std.ui.para "This desktop uses these colors." look.colors.quiet
 }
 
 fn use_button p look.Palette, primary bool = {
   let ours = ref sheets[OURS]
-  if ours.link.busy || !document.available (ref ours.link) || !legible p || same p ours.palette && ours.problem == Fine then return
+  if ours.link.busy || ours.changed != 0 || !document.available (ref ours.link) || !legible p || same p ours.palette && ours.problem == Fine then return
   if look.button 66 "Use on This Desktop" primary then use_shown ()
 }
 
 -- One theme is open at a time, and its unsaved colors are never dropped.
-fn copy_button allowed bool = {
+fn copy_button = {
   let t = ref sheets[THEME]
-  if !allowed && subject == Theme && t.link.now.status == std.fs.Ok then return
   if t.link.busy || !document.available (ref t.link) || t.changed != 0 && subject != Theme then return
   if look.button 67 "Duplicate..." false then {
     var s = title ()
@@ -260,8 +269,7 @@ fn named = {
 
 fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
   use std.ui
-  let focused = f.id != 0 && ui.focus == f.id
-  ui.latin.field k f t { w = w, pad = 6, color = look.colors.window, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline), radius = 3 } look.colors.text hint look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+  ui.latin.field k f t { w = w, pad = 6, color = look.colors.window, border = 1, bordercolor = look.colors.outline, radius = 3 } look.colors.text hint look.colors.quiet (ui.latin.medium ()) { what gesture text =>
     if what == ui.edit.PASTE then clip.requestpaste gesture
     what != ui.edit.PASTE && clip.publish text
   }

@@ -181,7 +181,8 @@ color](../src/sys/home/look.g) Home draws derives from these.
   and opens it.
 - **Trying a color** changes only the preview. **Save** writes just the
   colors that were changed. When someone else changed other colors first,
-  saving again keeps both.
+  saving again keeps both. A theme with unsaved colors stays open until
+  they are saved or discarded.
 - **Colors that cannot be read** are never applied: text needs a contrast
   of 3 with windows, and window titles 2 with the desktop. Otherwise the
   page to change them back would be lost. A theme can still hold them.
