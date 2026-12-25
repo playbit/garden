@@ -1431,7 +1431,9 @@ while **Show Source** always shows the revision running in that window.
 
 ### Share a function and play a pin
 
-In Source, select a committed function and press **Share**. Home keeps the
+In Source, select a committed function. **Copy Hash** copies its full base58
+source hash to the session clipboard without signing in or publishing.
+To make the program available to others, press **Share**. Home keeps the
 source hash of the displayed row. Home asks the source owner to
 publish that hash. Source checks that the selected function can serve as a
 program entry, whatever its name. On success Home copies its full base58 spelling as an
