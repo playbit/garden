@@ -52,20 +52,16 @@ fn parse text str -> Parsed = {
   found
 }
 
--- Four digits hold every offset, so the sum cannot overflow.
+-- Clamp while reading, so no length of number can overflow.
 fn number text str, start int, end int -> Parsed = {
   var i = start
   let negative = i < end && text[i] == 45
   if i < end && (negative || text[i] == 43) then i = i + 1
   if i == end then return Parsed { problem = Number }
-  if end - i > 4 then {
-    for c in text[i..end] { if c < 48 || c > 57 then return Parsed { problem = Number } }
-    return Parsed { problem = Range }
-  }
   var n = 0
   while i < end {
     if text[i] < 48 || text[i] > 57 then return Parsed { problem = Number }
-    n = n * 10 + int text[i] - 48
+    n = look.min (LAST + 1) (n * 10 + int text[i] - 48)
     i = i + 1
   }
   if negative then n = -n
@@ -108,6 +104,12 @@ global text buffer LIMIT byte
 
 global revision std.fs.Token
 
+-- Counts the texts read or saved. A draft keeps the one it was made
+-- from, so it can never be saved over a text the person has not seen.
+global edition int
+
+global base int
+
 -- Why the current file cannot be used. The offset above stays.
 global problem Problem
 
@@ -122,7 +124,7 @@ global failure std.fs.Status
 global wanted int
 global busy bool
 
-type Ask = enum#u32 Read#0 | Save#1
+type Ask = enum#u32 Read#0 | Save#1 | Replace#2
 
 global asks opt wchan Ask
 global answers opt rchan bool
@@ -139,10 +141,15 @@ fn ask what Ask = {
 }
 
 fn save = {
+  base = edition
+  submit Save
+}
+
+fn submit what Ask = {
   if busy then return
   if let value = draft then {
     wanted = value
-    ask Save
+    ask what
   }
 }
 
@@ -154,25 +161,28 @@ fn change minutes int = {
 fn utc = choose_offset 0
 
 fn choose_offset minutes int = {
+  if draft then { } else base = edition
   draft = Some minutes
   failure = std.fs.Ok
-  save ()
+  submit Save
   std.ui.again ()
 }
 
--- The file is gone. Keep what the clock shows and give it a new file.
+-- The file is out of reach. Give what the clock shows a new one.
 fn recreate = {
   if busy then return
   choice = Choice { }
   trim text
   problem = Fine
+  status = std.fs.Ok
   replace ()
 }
 
--- Save the offset on screen over whatever the document says now.
+-- Write a whole new document over whatever this one says now.
 fn replace = {
   if draft then { } else draft = Some offset
-  save ()
+  base = edition
+  submit Replace
 }
 
 fn discard = {
@@ -186,7 +196,7 @@ fn discard = {
 fn answered message opt bool = {
   busy = false
   if message then {
-    if failure == std.fs.Ok then save ()
+    if failure == std.fs.Ok then submit Save
   } else {
     asks = None
     answers = None
@@ -198,17 +208,18 @@ fn answered message opt bool = {
 -- The task opens a session for each operation and gives it back. The
 -- open drawings can hold all but one of the service's sessions. Settle a
 -- creation of unknown outcome before saving again, or it makes two files.
--- A rename changes the revision too. When the text is still the one on
--- screen there is nothing to ask the person, so save over it again.
+-- A rename changes the revision too. When the text is still the one the
+-- draft was made from there is nothing to ask, so save over it again.
 fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
   var root = given
   var what = Read
   var reread = false
   loop {
-    if what == Read || reread || choice.file.file == 0 && choice.request.client != 0 then read (ref root)
-    if what == Save && (!reread || unchanged) then {
-      failure = write (ref root)
-      if failure == std.fs.Conflict then {
+    if what == Read || reread || unsettled () then read (ref root)
+    if what != Read then {
+      let known = base == edition && (problem == Fine || what == Replace)
+      failure = if unsettled () then status else if known then write (ref root) else std.fs.Conflict
+      if failure == std.fs.Conflict && known then {
         reread = true
         continue
       }
@@ -219,17 +230,15 @@ fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
   }
 }
 
--- Whether the last read found the bytes of the one before it.
-global unchanged bool
+fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
 
 fn read root ref std.fs.Root = {
   use std.fs
-  unchanged = false
   let connected, access = fs.session root
   status = connected
   if let session = access then {
     var s = session
-    if choice.file.file == 0 && choice.request.client != 0 then {
+    if unsettled () then {
       let made = fs.recover (ref s) choice.request
       if made.status == fs.Ok then choose made.info else if made.status == fs.Missing then choice = Choice { } else {
         status = made.status
@@ -247,6 +256,7 @@ fn read root ref std.fs.Root = {
     if loaded == fs.Ok then return accept fresh file.info.revision
     if loaded != fs.Invalid && loaded != fs.Conflict then status = loaded else {
       trim text
+      edition = edition + 1
       revision = file.info.revision
       problem = if loaded == fs.Conflict then Both else Text
     }
@@ -262,7 +272,7 @@ fn choose info std.fs.FileInfo = {
 fn body s ref std.fs.Session, file std.fs.Result, out ref buffer LIMIT byte -> std.fs.Status = {
   use std.fs
   if file.info.file != choice.file.file || !std.ap.equal file.info.filesystem choice.file.filesystem then return fs.CrossFilesystem
-  if (if file.info.alias then true else false) || !fs.hasblob file.info then return fs.Invalid
+  if !fs.hasblob file.info then return fs.Invalid
   let second, _ = fs.head s file.file 1
   if second != fs.End then return if second == fs.Ok then fs.Conflict else second
   let size = load int file.info.descriptor 8
@@ -279,7 +289,7 @@ fn body s ref std.fs.Session, file std.fs.Result, out ref buffer LIMIT byte -> s
 
 fn accept fresh str, at_revision std.fs.Token = {
   let p = parse fresh
-  unchanged = std.ap.equal text fresh
+  if !std.ap.equal text fresh then edition = edition + 1
   trim text
   for c in fresh { push text c }
   revision = at_revision
@@ -307,6 +317,7 @@ fn write root ref std.fs.Root -> std.fs.Status = {
     if attempt == 1 && result.status == fs.Missing then return fs.Offline
     if result.status != fs.Offline then break
   }
+  if result.status == fs.Missing then status = fs.Missing
   if result.status != fs.Ok then return result.status
   if choice.file.file != result.info.file then {
     choose result.info
@@ -314,6 +325,7 @@ fn write root ref std.fs.Root -> std.fs.Status = {
   }
   status = fs.Ok
   accept fresh result.info.revision
+  base = edition
   if let latest = draft then { if latest == value then draft = None }
   fs.Ok
 }

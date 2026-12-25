@@ -95,32 +95,32 @@ fn date narrow bool = {
     ui.para (if clock.busy then "Opening the Clock document..." else "No files are available here, so the clock shows UTC.") look.GREY
     return
   }
-  if let value = clock.draft then {
-    if clock.failure != fs.Ok && !clock.busy then {
-      if clock.problem == clock.Fine || clock.failure != fs.Conflict then ui.para (unsaved ()) look.BLACK
-      ui.box { row = true, gap = 6 } {
-        if clock.failure == fs.Missing then {
-          if look.button 7 "Create Again" true then clock.recreate ()
-        } else if look.button 6 (joined "Save " (zone value)) true then clock.save ()
-        if look.button 8 "Discard" false then clock.discard ()
-      }
-      return
+  let failed = clock.failure != fs.Ok && !clock.busy
+  let drafting = if clock.draft then true else false
+  if clock.status != fs.Ok then {
+    ui.para (if clock.status == fs.Missing then "The Clock document was removed." else "The Clock document could not be opened.") look.BLACK
+    ui.box { row = true, gap = 6 } {
+      if clock.status != fs.Missing && look.button 9 "Try Again" true then clock.ask clock.Read
+      if look.button 7 (joined "Create New With " (zone (wish ()))) (clock.status == fs.Missing) then clock.recreate ()
+      if drafting && look.button 8 "Discard" false then clock.discard ()
     }
-  } else if clock.status == fs.Missing then {
-    ui.para "The Clock document was removed. The clock keeps its last offset." look.BLACK
-    if look.button 7 "Create Again" true then clock.recreate ()
-    return
-  } else if clock.status != fs.Ok then {
-    ui.para "The Clock document could not be opened." look.BLACK
-    if look.button 9 "Try Again" true then clock.ask clock.Read
     return
   }
   if clock.problem != clock.Fine then {
     ui.para (refused ()) look.BLACK
-    ui.para "The clock keeps its last valid offset. Repair the document, or replace all of it." look.GREY
+    ui.para "Repair the document, or replace all of it." look.GREY
     ui.box { row = true, gap = 6 } {
       if look.button 9 "Read Again" true then clock.ask clock.Read
-      if look.button 10 (joined "Replace With " (zone clock.offset)) false then clock.replace ()
+      if look.button 10 (joined "Replace With " (zone (wish ()))) false then clock.replace ()
+      if drafting && look.button 8 "Discard" false then clock.discard ()
+    }
+    return
+  }
+  if let value = clock.draft then if failed then {
+    ui.para (unsaved ()) look.BLACK
+    ui.box { row = true, gap = 6 } {
+      if look.button 6 (joined "Save " (zone value)) true then clock.save ()
+      if look.button 8 "Discard" false then clock.discard ()
     }
     return
   }
@@ -135,15 +135,17 @@ fn date narrow bool = {
       if look.button 5 "+1 h" false then clock.change 60
     }
   }
-  ui.para (if clock.busy then "Saving..." else if clock.choice.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.GREY
+  ui.para (if drafting then "Saving..." else if clock.busy then "Reading your Clock document..." else if clock.choice.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.GREY
 }
+
+-- What a new or replaced document would say.
+fn wish -> int = if let value = clock.draft then value else clock.offset
 
 fn unsaved -> str = {
   match clock.failure {
     std.fs.Conflict => "The document changed first. Your offset has not been saved."
-    std.fs.Missing => "The Clock document was removed. Your offset has not been saved."
-    std.fs.Full => "No room to save this offset."
-    _ => "This offset has not been saved."
+    std.fs.Full => "Out of room, or too many files are open. Your offset has not been saved."
+    _ => "Your offset has not been saved."
   }
 }
 
