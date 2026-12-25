@@ -15,26 +15,26 @@ type Shown = rec
   status std.fs.Status,
   problem sys.home.clock.Problem
 
-fn hear = select { recv sys.home.clock.answers state => sys.home.clock.answered state }
+fn hear = select { recv sys.home.clock.link.answers state => sys.home.clock.answered state }
 
 -- Run the page's state and the production document cell, without a
 -- window. An early press comes before the first read has answered. It
 -- hears of other editors only where a step waits for that, so every
 -- other press is made from the text it last showed.
 fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
-  use sys.home.clock std.fs
-  clock.child = spawn cell clock.document.main "clock" (clock.begin fs.Root { root })
+  use sys.home.clock sys.home sys.home.document std.fs
+  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) fs.Root { root })
   if early != 0 then clock.change early
-  while clock.busy { hear () }
+  while clock.link.busy { hear () }
   for step in steps {
     match step.what {
-      Look => clock.reread ()
-      Hears => while clock.now.offset != step.value || clock.now.problem != clock.Fine { hear () }
-      Breaks => while clock.now.problem == clock.Fine { hear () }
-      Vanishes => while clock.now.status != fs.Missing { hear () }
+      Look => document.reread (ref clock.link)
+      Hears => while clock.offset != step.value || clock.problem != clock.Fine { hear () }
+      Breaks => while clock.problem == clock.Fine { hear () }
+      Vanishes => while clock.link.now.status != fs.Missing { hear () }
       Ends => {
-        clock.child = None
-        while clock.available () { hear () }
+        clock.link.child = None
+        while document.available (ref clock.link) { hear () }
       }
       Change => clock.change step.value
       Save => clock.save ()
@@ -46,21 +46,21 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
         clock.change step.value
       }
     }
-    while clock.busy { hear () }
-    try send step.reply Shown { clock.now.offset, clock.now.file.file, (if clock.draft then true else false), clock.failure, clock.now.status, clock.now.problem }
+    while clock.link.busy { hear () }
+    try send step.reply Shown { clock.offset, clock.link.now.file.file, (if clock.draft then true else false), clock.link.failure, clock.link.now.status, clock.problem }
   }
 }
 
 -- A desktop that stopped after it asked for a new file and before it
 -- heard back. Its document's cell starts with only the request.
-fn stopped start sys.home.clock.document.Start, lost std.fs.RequestId = {
-  use sys.home.clock.document
+fn stopped start sys.home.document.Start, lost std.fs.RequestId = {
+  use sys.home.document
   document.choice = document.Choice { request = lost }
   document.main start
 }
 
-fn asked ask wchan sys.home.clock.Ask, states rchan sys.home.clock.State -> sys.home.clock.State = {
-  assert send ask sys.home.clock.Ask { }
+fn asked ask wchan sys.home.document.Ask, states rchan sys.home.document.State -> sys.home.document.State = {
+  assert send ask sys.home.document.Ask { }
   try recv states
 }
 
@@ -75,7 +75,7 @@ fn refuses text str, problem sys.home.clock.Problem = {
 }
 
 fn formats = {
-  use sys.home.clock std.ap
+  use sys.home.clock sys.home std.ap
   assert (clock.parse "offset_minutes = 60\n").offset == 60
   let p = clock.parse "# Kiritimati\n\n\toffset_minutes=+840 "
   assert p.problem == clock.Fine && p.line == 3 && p.offset == 840
@@ -98,10 +98,10 @@ fn formats = {
   assert twice.problem == clock.Repeated && twice.line == 2
   assert ap.equal (clock.compose "" (-480)) "offset_minutes = -480\n"
   assert ap.equal (clock.compose "# home\n offset_minutes = 5 \n# end" (-480)) "# home\n offset_minutes = -480 \n# end"
-  var full = buffer clock.LIMIT byte
+  var full = buffer home.document.LIMIT byte
   for c in "offset_minutes = 5\n#" { push full c }
-  while full.len < clock.LIMIT { push full 45 }
-  assert (clock.compose full 7).len == clock.LIMIT && (clock.compose full 60).len == 0
+  while full.len < home.document.LIMIT { push full 45 }
+  assert (clock.compose full 7).len == home.document.LIMIT && (clock.compose full 60).len == 0
 }
 
 fn put s ref std.fs.Session, id int, text str = {
@@ -133,9 +133,10 @@ fn rename s ref std.fs.Session, id int, name str = {
 
 -- With the test's own session and a waiting one for each desktop, five
 -- more take all eight. A save has only the session its wait gives back.
-fn crowded root ref std.fs.Root, desk ref Desk = {
+-- When that one is taken too, the file is followed once it is free.
+fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   use std.fs
-  var held = buffer 5 fs.Session
+  var held = buffer 7 fs.Session
   for _ in 0..5 {
     let status, session = fs.session root
     assert status == fs.Ok
@@ -146,10 +147,40 @@ fn crowded root ref std.fs.Root, desk ref Desk = {
     assert step.failure == fs.Ok && step.status == fs.Ok && !step.draft
   }
   print "home_clock: 100 saves beside a desktop's worth of open drawings\n"
+  let got, took = channel fs.Session 1
+  let grab = spawn coro take fs.Root { clone root.tx } got
+  for i in 0..1000 {
+    if held.len > 5 then break
+    let _ = tell desk Change (if i % 2 == 0 then 15 else -15)
+    let _ = tell desk Discard 0
+    select {
+      recv took session => push held (try session)
+      default => { }
+    }
+  }
+  drop grab
+  assert held.len == 6
+  put s (tell desk Look 0).file "offset_minutes = 90\n"
+  trim held
+  assert (tell desk Hears 90).status == fs.Ok
+  assert (tell desk Change 255).offset == 345
+  print "home_clock: the file was followed again once a session was free\n"
+}
+
+fn take given std.fs.Root, got wchan std.fs.Session = {
+  var root = given
+  loop {
+    let status, session = std.fs.session (ref root)
+    if status == std.fs.Ok then {
+      try send got (try session)
+      return
+    }
+    yield ()
+  }
 }
 
 fn main tx wchan std.fs.Attach = {
-  use std.fs sys.home.clock
+  use std.fs sys.home.clock sys.home.document
   formats ()
   print "home_clock: format accepts notes, refuses the rest, keeps other bytes\n"
   var root = fs.Root { tx = clone tx }
@@ -230,7 +261,7 @@ fn main tx wchan std.fs.Attach = {
     let latest = tell (ref one) Change 15
     assert latest.offset == 345
     print "home_clock: a removed document kept its offset and was created again\n"
-    crowded (ref root) (ref one)
+    crowded (ref root) (ref s) (ref one)
   }
   let before = tell (ref one) Look 0
   let ended = tell (ref one) Ends 0
@@ -252,16 +283,16 @@ fn main tx wchan std.fs.Attach = {
   let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
   fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
   let made = fs.close (ref s) w.file fs.SYNC lost
-  let ask3, asks3 = channel clock.Ask 1
-  let reply3, states3 = channel clock.State 1
-  let _ = try spawn cell stopped "third" clock.document.Start { fs.Root { clone tx }, asks3, reply3 } lost
+  let ask3, asks3 = channel document.Ask 1
+  let reply3, states3 = channel document.State 1
+  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3 } lost
   let settled = asked ask3 states3
-  assert settled.file.file == made.info.file && settled.offset == 45
-  let ask4, asks4 = channel clock.Ask 1
-  let reply4, states4 = channel clock.State 1
-  let _ = try spawn cell stopped "fourth" clock.document.Start { fs.Root { tx }, asks4, reply4 } (std.session.request ())
+  assert settled.file.file == made.info.file && std.ap.equal settled.text "offset_minutes = 45\n"
+  let ask4, asks4 = channel document.Ask 1
+  let reply4, states4 = channel document.State 1
+  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4 } (std.session.request ())
   let unmade = asked ask4 states4
-  assert unmade.file.file == 0 && unmade.offset == 0 && unmade.status == fs.Ok
+  assert unmade.file.file == 0 && unmade.text.len == 0 && unmade.status == fs.Ok
   print "home_clock: a creation without its reply was found by receipt\n"
   print "home_clock: both desktops reopened their own documents\n"
   print "home_clock: ok\n"

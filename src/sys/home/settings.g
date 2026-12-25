@@ -6,7 +6,7 @@ global tick opt MonoTime
 fn now compact bool -> buffer 64 byte = {
   let ns = walltime ()
   tick = Some (monotime () + 1minute - ns % int 1minute * 1ns)
-  words (ns / int 1minute + clock.now.offset) compact
+  words (ns / int 1minute + clock.offset) compact
 }
 
 fn hours minutes int -> buffer 64 byte = {
@@ -67,8 +67,9 @@ fn view pane ref files.Browser, id int, w int = {
   } else if id == files.DATE_TIME then {
     let narrow = w < 240
     if narrow then ui.text (now false) look.BLACK else look.kv "Clock" (now false) 100 look.GREY
-    look.kv "Display offset" (zone clock.now.offset) 100 look.GREY
-    date pane narrow
+    look.kv "Display offset" (zone clock.offset) 100 look.GREY
+    ui.key (100 + clock.link.now.edition)
+    ui.box { w = ui.FILL, gap = 12 } { date pane narrow }
   } else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.GREY
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
@@ -88,33 +89,35 @@ fn joined a str, b str -> buffer 64 byte = {
 }
 
 -- The clock keeps its last valid offset whatever happens to the file.
--- Every failure says what is shown now and offers the way out.
+-- Every failure says what is shown now and offers the way out. The page
+-- is keyed by the text it shows, so a press begun on an older one is lost
+-- and never taken for an answer to this one.
 fn date pane ref files.Browser, narrow bool = {
   use std.ui std.fs
   let drafting = if clock.draft then true else false
-  if !clock.available () then {
-    if clock.busy then return ui.para "Opening the Clock document..." look.GREY
-    ui.para (joined "No files are available here. The clock shows " (zone clock.now.offset)) look.GREY
+  if !document.available (ref clock.link) then {
+    if clock.link.busy then return ui.para "Opening the Clock document..." look.GREY
+    ui.para (joined "No files are available here. The clock shows " (zone clock.offset)) look.GREY
     if drafting then ui.para "Your offset has not been saved." look.GREY
     return
   }
-  let failed = clock.failure != fs.Ok && !clock.busy
-  if clock.now.status != fs.Ok then {
-    ui.para (if clock.now.status == fs.Missing then "The Clock document was removed." else "The Clock document could not be opened.") look.BLACK
+  let failed = clock.link.failure != fs.Ok && !clock.link.busy
+  if clock.link.now.status != fs.Ok then {
+    ui.para (if clock.link.now.status == fs.Missing then "The Clock document was removed." else "The Clock document could not be opened.") look.BLACK
     if drafting && failed then ui.para "Your offset has not been saved." look.GREY
     ui.box { row = true, gap = 6 } {
-      if clock.now.status != fs.Missing && look.button 9 "Try Again" true then clock.reread ()
-      if !clock.now.unsettled && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.now.status == fs.Missing) then clock.recreate ()
+      if clock.link.now.status != fs.Missing && look.button 9 "Try Again" true then document.reread (ref clock.link)
+      if !clock.link.now.unsettled && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.link.now.status == fs.Missing) then clock.recreate ()
       if drafting && look.button 8 "Discard" false then clock.discard ()
     }
     return
   }
-  if clock.now.problem != clock.Fine then {
+  if clock.problem != clock.Fine then {
     ui.para (refused ()) look.BLACK
     ui.para (if drafting && failed then "Your offset has not been saved. Repair the document, or replace all of it." else "Repair the document, or replace all of it.") look.GREY
     ui.box { row = true, gap = 6 } {
-      if look.button 11 "Edit as Text" true then clock.edit pane.window
-      if look.button 10 (joined "Replace With " (zone (wish ()))) false then clock.replace ()
+      if clock.problem != clock.Both && look.button 11 "Edit as Text" true then clock.edit pane.window
+      if look.button 10 (joined "Replace With " (zone (wish ()))) (clock.problem == clock.Both) then clock.replace ()
       if drafting && look.button 8 "Discard" false then clock.discard ()
     }
     return
@@ -138,15 +141,15 @@ fn date pane ref files.Browser, narrow bool = {
       if look.button 5 "+1 h" false then clock.change 60
     }
   }
-  ui.para (if drafting then "Saving..." else if clock.busy then "Reading your Clock document..." else if clock.now.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.GREY
-  if clock.now.file.file != 0 && look.button 11 "Edit as Text" false then clock.edit pane.window
+  ui.para (if drafting then "Saving..." else if clock.link.busy then "Reading your Clock document..." else if clock.link.now.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.GREY
+  if clock.link.now.file.file != 0 && look.button 11 "Edit as Text" false then clock.edit pane.window
 }
 
 -- What a new or replaced document would say.
-fn wish -> int = if let value = clock.draft then value else clock.now.offset
+fn wish -> int = if let value = clock.draft then value else clock.offset
 
 fn unsaved -> str = {
-  match clock.failure {
+  match clock.link.failure {
     std.fs.Conflict => "The document changed first. Your offset has not been saved."
     std.fs.Full => "Out of room, or too many files are open. Your offset has not been saved."
     _ => "Your offset has not been saved."
@@ -154,11 +157,11 @@ fn unsaved -> str = {
 }
 
 fn refused -> buffer 64 byte = {
-  if clock.now.problem == clock.Absent then return look.words "The document has no offset_minutes."
-  if clock.now.problem == clock.Both then return look.words "The document has two versions from different computers."
-  if clock.now.problem == clock.Text then return look.words "The document is not a short text file."
-  var s = look.num "Line " clock.now.line
-  data.add (ref s) (match clock.now.problem {
+  if clock.problem == clock.Absent then return look.words "The document has no offset_minutes."
+  if clock.problem == clock.Both then return look.words "The document has two versions from different computers."
+  if clock.problem == clock.Text then return look.words "The document is not a short text file."
+  var s = look.num "Line " clock.line
+  data.add (ref s) (match clock.problem {
     clock.Unknown => " is not offset_minutes = a number."
     clock.Range => " must be from -720 to 840."
     clock.Repeated => " repeats offset_minutes."
