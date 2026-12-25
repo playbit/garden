@@ -2581,7 +2581,7 @@ int graph_cache_object(struct graph* g, const uint8_t* value, uint32_t size, uin
 int graph_derive(
     struct graph* g, const char* name, graph_loader load, void* arg, uint8_t root[32]) {
     if (g->m->bound_defs) {
-        if (graph_read_loaded(g, 0) || !unit_make(g))
+        if (graph_read_loaded(g, 1) || !unit_make(g))
             return 2;
     } else {
         graph_unit(g, 1);

@@ -109,7 +109,7 @@ enum source_ap_op {
  * pin only and prefixes the entry's definition with its qualified name. */
 #define SOURCE_BASE    0x2
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
-#define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
+#define SOURCE_CHUNK   0x8  /* IMPORT, DERIVE: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT, EXPORT, SHOW, BUILD: require the root in base */
 /* SHOW: return the namespace's own editable G text, including comments.
  * Empty name selects the root. Child namespaces have their own text. */

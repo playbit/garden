@@ -162,6 +162,13 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
     if (status)
         return status;
 
+    /* An active Add must compare its pending inventory at END before
+     * another local install can clear it, including across reconnects. */
+    bool same = !memcmp(peer.root, root, sizeof peer.root);
+    if (same && (peer.fetching || ap_pending)) {
+        out_put(g->err, "source: Add already in progress for this hash\n");
+        return SYS_E_BUSY;
+    }
     g->hold_assets = hold_directory_assets;
     install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
@@ -170,6 +177,8 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
     if (result != SHARE_OK || store_settle(&before) != 0)
         return 2;
     checked_pin(root, &closure.assets);
+    if (same)
+        fetch_failed = 0;
     graph_print_hash(g, root);
     char hex[65];
     graph_hex(digest, hex);

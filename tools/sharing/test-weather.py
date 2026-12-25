@@ -267,8 +267,12 @@ def cold(directory, name, fresh):
             if name == fresh:
                 assert bind() == library
             assert src(name, "status", h).startswith("absent ")
+            # A failed Add with no provider cannot mask a later local pin.
+            failed = garden("src", name, "add", h, check=False)
+            assert failed.returncode and src(name, "status", h).startswith("failed ")
             assert incomplete() == error
             assert derive("display.main", revision=revision) == old
+            assert src(name, "status", h).startswith("installed ")
             assert derive("display", revision=revision) == old_ns
             assert members(n) == ids
             run(h, 124 + ICON[51])
