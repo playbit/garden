@@ -3176,6 +3176,7 @@ The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
 a wait in each of the other seven sessions. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
+Add `--measure` for [close and wake times](measurements/fs-wait.md).
 
 ### Paired filesystem sync
 
