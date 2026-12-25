@@ -16,12 +16,13 @@ type Shown = rec
   problem sys.home.clock.Problem
 
 -- Run the production task and its answers without a window.
-fn desktop root wchan std.fs.Attach, steps rchan Step = {
+fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId = {
   use sys.home.clock
   let ask, asks = channel clock.Ask 1
   let reply, answers = channel bool 1
   clock.asks = Some ask
   clock.busy = true
+  if unsettled.client != 0 then clock.choice = clock.Choice { request = unsettled }
   let _ = spawn coro clock.follow std.fs.Root { root } asks reply
   clock.answered (recv answers)
   for step in steps {
@@ -105,15 +106,15 @@ fn rename s ref std.fs.Session, id int, name str = {
 }
 
 fn main tx wchan std.fs.Attach = {
-  use sys.home.clock std.fs
+  use std.fs sys.home.clock
   formats ()
   print "home_clock: format accepts notes, refuses the rest, keeps other bytes\n"
   var root = fs.Root { tx = clone tx }
   var s = fs_client.connected (ref root)
   let first, a = channel Step
   let second, b = channel Step
-  let desk1 = try spawn cell desktop "first" (clone tx) a
-  let _ = try spawn cell desktop "second" (clone tx) b
+  let desk1 = try spawn cell desktop "first" (clone tx) a fs.RequestId { }
+  let _ = try spawn cell desktop "second" (clone tx) b fs.RequestId { }
   var one = Desk { first }
   var two = Desk { second }
   let fresh = tell (ref one) Look 0
@@ -163,11 +164,26 @@ fn main tx wchan std.fs.Attach = {
   drop one
   assert try await desk1 == 0
   let retry, c = channel Step
-  let _ = try spawn cell desktop "first" tx c
+  let _ = try spawn cell desktop "first" (clone tx) c fs.RequestId { }
   var three = Desk { retry }
   let restarted = tell (ref three) Look 0
   assert restarted.offset == 345 && restarted.file > 0 && restarted.problem == clock.Fine
   assert (tell (ref two) Look 0).offset == 60
+  let lost = std.session.request ()
+  let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
+  fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
+  let made = fs.close (ref s) w.file fs.SYNC lost
+  let third, d = channel Step
+  let _ = try spawn cell desktop "third" (clone tx) d lost
+  var four = Desk { third }
+  let settled = tell (ref four) Look 0
+  assert settled.file == made.info.file && settled.offset == 45
+  let fourth, e = channel Step
+  let _ = try spawn cell desktop "fourth" tx e (std.session.request ())
+  var five = Desk { fourth }
+  let unmade = tell (ref five) Look 0
+  assert unmade.file == 0 && unmade.offset == 0 && unmade.status == fs.Ok
+  print "home_clock: a creation without its reply was found by receipt\n"
   print "home_clock: both desktops reopened their own documents\n"
   print "home_clock: ok\n"
 }

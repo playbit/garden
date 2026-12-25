@@ -2335,6 +2335,10 @@ in one filesystem while the test edits, breaks, repairs and removes them
 from another session. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
+After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
+to change the offset in Home's Settings, reboot and find it kept, with a
+screenshot of each step. It uses a disposable store.
+
 ### Drawings in Home
 
 Run `./run.sh incognito=1 _build/tests/sketch_reconcile.g.bin` after
