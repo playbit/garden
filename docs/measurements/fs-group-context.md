@@ -27,14 +27,16 @@ Do not extrapolate this ratio to mount or peer synchronization.
 
 ## Reproduction
 
-Build Garden at the chosen revision. Save the G block as closure.g outside
-the checkout. From the root run the following on an Apple silicon Mac.
+Build Garden at the chosen revision. Run the following from the root
+of the branch containing this note on an Apple silicon Mac. To compare
+with da215f051, keep a copy of this note and set note to its path there.
 Use a new temporary directory for the second build.
 
 ```sh
 trial=$(mktemp -d)
 cp -R src "$trial/src"
-cp closure.g "$trial/src/tests/"
+note=docs/measurements/fs-group-context.md
+awk '/^```g$/ {copy=1; next} /^```$/ {copy=0} copy' "$note" > "$trial/src/tests/closure.g"
 _build/lang build "$trial/src" tests.closure.main > "$trial/bench.c"
 _build/app-backend --direct _build/app.env "$trial/bench.c" "$trial"
 cp "$trial/app.bin" _build/closure.bin
