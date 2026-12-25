@@ -4,8 +4,8 @@ docs/measurements/home-reuse.md is the protocol. tests/home_reuse has the fixtur
 namespaces and the cases. Everything runs in a disposable root outside the checkout.
 
   python3 -B tests/home-reuse.py prepare MODEL.gguf    once: the root, the store, the meter
-  python3 -B tests/home-reuse.py control               the graders on known answers, no model
-  python3 -B tests/home-reuse.py run ARM [--home BIN] [--named] [--cases REGEX]
+  python3 -B tests/home-reuse.py control [--cases REGEX]   the graders on known answers, no model
+  python3 -B tests/home-reuse.py run ARM [--patch FILE] [--named] [--cases REGEX]
   python3 -B tests/home-reuse.py table ARM...
 """
 import argparse
@@ -167,13 +167,14 @@ class Paste(Clipboard):
         return super().garden(instance, op, *args)
 
 
-def tree_run(vm, label):
-    return re.search(r"glyph-run at ([.\d]+),([.\d]+) [^\n]*visible[^\n]*\"" + re.escape(label) + r'"$', vm.cli("tree"), re.M)
+def visible(vm, label):
+    """The middle of what shows of a label, or None."""
+    m = re.search(r'glyph-run at \S+ \S+ visible ([.\d]+),([.\d]+) ([.\d]+)x([.\d]+) [^\n]*"' + re.escape(label) + r'"$', vm.cli("tree"), re.M)
+    return m and (round(float(m[1]) + float(m[3]) / 2), round(float(m[2]) + float(m[4]) / 2))
 
 
 def click(vm, label):
-    m = until(lambda: tree_run(vm, label), 15, label)
-    x, y = (round(float(v)) + 5 for v in m.groups())
+    x, y = until(lambda: visible(vm, label), 15, label)
     for event in (f"move {x} {y}", "down left", "up left"):
         vm.cli("input", event)
         time.sleep(.06)
@@ -186,11 +187,14 @@ def threads(vm):
 def submit(vm, paste, text):
     """Start a thread on main with text. Its number, and when Enter was pressed."""
     t = max(threads(vm)) + 1
+    # The button is under the threads, whose column scrolls once it is full.
+    vm.cli("input", "move 341 235", "wheel 0 -2400")
+    time.sleep(.4)
     click(vm, "New thread")
-    until(lambda: tree_run(vm, "Let's make something"), 10, "the empty composer")
+    until(lambda: visible(vm, "Let's make something"), 10, "the empty composer")
     click(vm, "Let's make something")
     paste.paste(vm.name, text)
-    until(lambda: not tree_run(vm, "Let's make something"), 10, "the pasted request")
+    until(lambda: not visible(vm, "Let's make something"), 10, "the pasted request")
     time.sleep(.3)
     size = vm.console.stat().st_size
     start = time.monotonic()
@@ -200,8 +204,12 @@ def submit(vm, paste, text):
 
 
 def reply(vm, t, start, size):
-    """Wait for the model's message. The waiting count drops before it is recorded."""
-    text = until(lambda: (s := vm.cli("thread", "read", t)) and re.search(r"^\d+ agent G model:", s, re.M) and s, 400, f"thread {t}")
+    """Wait for the model's message. The waiting count drops before it is recorded.
+    Four attempts at the reply limit take about six minutes. A later one is a failure."""
+    try:
+        text = until(lambda: (s := vm.cli("thread", "read", t)) and re.search(r"^\d+ agent G model:", s, re.M) and s, 600, f"thread {t}")
+    except RuntimeError as late:
+        text = f"agent G model: {late}"
     seconds = time.monotonic() - start
     time.sleep(.2)
     events = re.findall(r"meter (prompt|answer) (\d+) (\d+)", vm.since(size))
@@ -231,6 +239,23 @@ def edit(vm, ref, *puts):
         vm.src("abort", "grade", check=False)
 
 
+def hashes(vm, ref, case):
+    """The case's helpers in ref, each name's hash. Main's do not change in a run."""
+    key = (vm.name, case.namespace)
+    if ref == "main" and key in hashes.main:
+        return hashes.main[key]
+    names = [n for n in case.helpers + case.wrong if n != case.target]
+    listed = vm.src("list", ref, case.namespace)
+    found = {m[2]: m[1] for m in re.finditer(r"^([0-9a-f]{64}) (?:scrub |raw )?fn (\w+)", listed, re.M)}
+    found = {n: found.get(n) for n in names}
+    if ref == "main":
+        hashes.main[key] = found
+    return found
+
+
+hashes.main = {}
+
+
 def definition(vm, ref, name):
     text = vm.src("show", ref, name, check=False).split("\n\n")[0]
     return "\n".join(line for line in text.splitlines() if not line.startswith("--"))
@@ -238,7 +263,7 @@ def definition(vm, ref, name):
 
 def called(vm, ref, case):
     """The case's functions the target reaches, through any helper the answer added. From the source graph."""
-    known = {name: vm.src("hash", ref, f"{case.namespace}.{name}", check=False).split()[0] for name in case.helpers + case.wrong}
+    known = set(case.helpers + case.wrong)
     listed = {m[1] for m in re.finditer(r"^[0-9a-f]{64} (?:scrub |raw )?fn (\w+)", vm.src("list", ref, case.namespace), re.M)}
     seen, queue = set(), [case.target]
     while queue:
@@ -249,15 +274,14 @@ def called(vm, ref, case):
                 seen.add(other)
                 if other not in known:
                     queue.append(other)
-    return sorted(seen & set(known))
+    return sorted(seen & known)
 
 
 def grade(vm, ref, case, label):
     """Run the hidden checks on ref's answer in a ref of their own."""
     vm.src("merge", label, ref)
-    changed = [h for h in case.helpers + case.wrong if h != case.target and
-               vm.src("hash", ref, f"{case.namespace}.{h}", check=False).split()[:1] !=
-               vm.src("hash", "main", f"{case.namespace}.{h}").split()[:1]]
+    before, after = hashes(vm, "main", case), hashes(vm, ref, case)
+    changed = [h for h in before if before[h] != after[h]]
     if case.namespace.startswith("sketch"):
         ok, why, log = sketch_case.grade(vm, label, case, edit, execute)
     else:
@@ -271,15 +295,16 @@ def grade(vm, ref, case, label):
     return dict(passed=ok, why=why, log=log)
 
 
-def control():
+def control(pattern):
     """Every grader accepts a right answer and refuses a wrong one, and an unchanged stub fails."""
-    clone("control")
-    with Instance("control").boot("fs=0", "gateway=1", "source=2", "_build/apps/fs.g.bin", "_build/apps/gateway.g.bin",
+    name = "control" + re.sub(r"\W", "", pattern)
+    clone(name)
+    with Instance(name).boot("fs=0", "gateway=1", "source=2", "_build/apps/fs.g.bin", "_build/apps/gateway.g.bin",
                                   "_build/apps/source.bin") as vm:
         seen, failed = set(), 0
         for case in cases.CASES:
             changed = case.name == "sketch-changed"
-            if (case.target, changed) in seen or case.name.endswith("renamed"):
+            if (case.target, changed) in seen or not re.search(pattern, case.name):
                 continue
             seen.add((case.target, changed))
             for k, (want, text) in enumerate([(False, None)] + cases.CONTROLS[case.target]):
@@ -295,10 +320,21 @@ def control():
         assert not failed
 
 
-def run(arm, home, named, pattern):
+def home(arm, patch):
+    """This checkout's Home, or the one patch makes of it."""
+    if not patch:
+        return ROOT / "_build/apps/home.g.bin"
+    tree = OUT / f"home-{arm}/src"
+    shutil.rmtree(tree.parent, ignore_errors=True)
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    subprocess.run(["patch", "-s", "-p2", "-d", tree, "-i", patch.resolve()], check=True)
+    return program(tree, "sys.home.main", tree.parent)
+
+
+def run(arm, patch, named, pattern):
     clone(arm)
     b = build_root()
-    shutil.copyfile(home or ROOT / "_build/apps/home.g.bin", b / f"apps/home-{arm}.bin")
+    shutil.copyfile(home(arm, patch), b / f"apps/home-{arm}.bin")
     record = OUT / f"{arm}.jsonl"
     record.unlink(missing_ok=True)
     chosen = [c for c in cases.CASES if re.search(pattern, c.name)]
@@ -352,10 +388,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="op", required=True)
     s.add_parser("prepare").add_argument("model", nargs="?", help="omit it for the controls alone")
-    s.add_parser("control")
+    s.add_parser("control").add_argument("--cases", default="", help="as run's, so that parts can run side by side")
     q = s.add_parser("run")
     q.add_argument("arm")
-    q.add_argument("--home", type=Path, help="Home's binary, this checkout's when omitted")
+    q.add_argument("--patch", type=Path, help="a change to src/ to build Home with, such as tests/home_reuse/arms/after.patch")
     q.add_argument("--named", action="store_true", help="add the experimenter's hint to each message")
     q.add_argument("--cases", default="", help="a regular expression on case names")
     s.add_parser("table").add_argument("arms", nargs="+")
@@ -363,8 +399,8 @@ if __name__ == "__main__":
     if a.op == "prepare":
         prepare(a.model)
     elif a.op == "control":
-        control()
+        control(a.cases)
     elif a.op == "run":
-        run(a.arm, a.home, a.named, a.cases)
+        run(a.arm, a.patch, a.named, a.cases)
     else:
         table(a.arms)
