@@ -20,6 +20,7 @@ struct merge {
  * side appends a definition and the other edits the previous last one. */
 struct span {
     uint32_t start, end, next, def;
+    uint8_t  last; /* last written token */
 };
 
 struct row {
@@ -38,7 +39,7 @@ static struct span span(const struct unit* u, uint32_t start, uint32_t next, uin
     uint32_t end = next;
     while (end > start && u->src[end - 1] && strchr(" \t\n\r", u->src[end - 1]))
         end--;
-    return (struct span){ start, end, next, def };
+    return (struct span){ start, end, next, def, 0 };
 }
 
 /* A definition by name, a heading by its exact bytes and occurrence.
@@ -72,8 +73,12 @@ static uint32_t entries(
             rows[id] = (struct row){ .key = key, .len = len };
             (*n)++;
         }
-        if (!free)
+        if (!free) {
             part.def = names_entry(ck, file->ns, key, len);
+            for (uint32_t k = e->tok; k < u->tok_count && u->toks[k].off < part.end; k++)
+                if (u->toks[k].len)
+                    part.last = u->toks[k].kind;
+        }
         rows[id].part[side] = part;
         order[side][count++] = id;
         start = next;
@@ -201,11 +206,18 @@ static enum edit_result merge_file(struct merge* m, const struct file* f[3], con
         bool              heading = !r->part[r->body].def;
         if (!i && heading && !comment && !append(g, "--\n\n", 4))
             return EDIT_INVALID;
-        /* A gap taken from a line with a semicolon can follow a
-         * body that lost it. Separate the actual entries we chose. */
-        uint32_t end = r->part[r->body].end;
-        bool     semi = m->ck[r->body]->u->src[end - 1] == ';';
-        uint32_t breaks = i + 1 == total ? 0 : heading ? 2 : semi ? 0 : 1;
+        /* A trailing comment can end in a semicolon. A heading
+         * just below an inline comment would extend it. */
+        uint32_t breaks = 0;
+        if (i + 1 < total) {
+            const struct row* next = &rows[merged[i + 1]];
+            bool              next_heading = !next->part[next->body].def;
+            uint8_t           last = r->part[r->body].last;
+            if (heading || (next_heading && last == T_COMMENT))
+                breaks = 2;
+            else if (last != T_SEMI || next_heading)
+                breaks = 1;
+        }
         if (!write_row(m, r, breaks))
             return EDIT_INVALID;
     }

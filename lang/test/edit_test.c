@@ -107,8 +107,13 @@ static struct checker* overlay(void* context, const struct edit_group* edits) {
 /* The only visible write is the switch from one complete collection to the
  * next. Cut power after staging any number of files, including the last. */
 static bool publish(
-    struct inputs* live, const uint8_t revision[32], const char* denied, uint32_t cut) {
-    if (memcmp(group.revision, revision, 32))
+    struct inputs* live,
+    const uint8_t  revision[32],
+    const uint8_t  other[32],
+    const char*    denied,
+    uint32_t       cut) {
+    if (memcmp(group.revision, revision, 32)
+        || memcmp(group.other, other ? other : graph_zero_hash, 32))
         return false;
     for (uint32_t i = 0; i < group.count; i++) {
         if ((denied && !strcmp(group.files[i].path, denied)) || i == cut)
@@ -158,12 +163,12 @@ static void shadow(struct graph* g) {
     assert(group.count == 2);
     expect_file("x/mine.g", nearer);
     expect_file("x/mine/sub.g", "fn e -> int = x.a ()\n");
-    assert(!publish(&live, (uint8_t[32]){ 2 }, NULL, UINT32_MAX));
-    assert(!publish(&live, base.revision, files[1].path, UINT32_MAX));
+    assert(!publish(&live, (uint8_t[32]){ 2 }, NULL, NULL, UINT32_MAX));
+    assert(!publish(&live, base.revision, NULL, files[1].path, UINT32_MAX));
     for (uint32_t cut = 0; cut <= group.count; cut++)
-        assert(!publish(&live, base.revision, NULL, cut));
+        assert(!publish(&live, base.revision, NULL, NULL, cut));
     assert(!live.edits);
-    assert(publish(&live, base.revision, NULL, UINT32_MAX));
+    assert(publish(&live, base.revision, NULL, NULL, UINT32_MAX));
     assert(!graph_import(g, "draft", NULL, load, &live));
     caller_hash(g, after);
     assert(!memcmp(before, after, 32));
@@ -336,8 +341,9 @@ static void offline(void) {
     assert(!memcmp(group.revision, a.revision, 32) && !memcmp(group.other, b.revision, 32));
     expect_file("x.g", merged);
     struct inputs live = { left, NULL };
-    assert(!publish(&live, (uint8_t[32]){ 5 }, NULL, UINT32_MAX));
-    assert(!live.edits && publish(&live, a.revision, NULL, UINT32_MAX));
+    assert(!publish(&live, (uint8_t[32]){ 5 }, b.revision, NULL, UINT32_MAX));
+    assert(!publish(&live, a.revision, (uint8_t[32]){ 5 }, NULL, UINT32_MAX));
+    assert(!live.edits && publish(&live, a.revision, b.revision, NULL, UINT32_MAX));
 
     /* The published resolution descends from 2 and 4. A third device
      * branched at 1. The same choice cannot supersede its unseen 12. */
@@ -350,6 +356,13 @@ static void offline(void) {
     assert(edit_merge(&base, &r, &third, NULL, 0, &c, overlay, resolved, &group) == EDIT_CONFLICT);
     assert(
         !strcmp(c.name, "x.a") && c.revision[1][0] == 6 && c.revision[2][0] == 5 && !group.count);
+    /* Keeping our bytes still needs to observe the other head. */
+    pick = (struct edit_choice){ c, false };
+    assert(edit_merge(&base, &r, &third, &pick, 1, &c, overlay, resolved, &group) == EDIT_CLEAN);
+    assert(!group.count);
+    live = (struct inputs){ resolved, NULL };
+    assert(!publish(&live, r.revision, b.revision, NULL, UINT32_MAX));
+    assert(!live.edits && publish(&live, r.revision, third.revision, NULL, UINT32_MAX));
     pick = (struct edit_choice){ c, true };
     assert(edit_merge(&base, &r, &third, &pick, 1, &c, overlay, resolved, &group) == EDIT_CLEAN);
     expect_file("x.g", "-- Pair\n\nfn  a -> int = 12\n\n-- Right\nfn b -> int = 20\n");
@@ -416,6 +429,23 @@ static void placement(void) {
     b = pin(2, 9, later);
     assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
     expect_file("m.g", "fn a = 1\n fn b = 2\n");
+    common[0].text = "";
+    earlier[0].text = "fn a = 1 -- note;";
+    later[0].text = "fn b = 2\n";
+    base = pin(0, 10, common);
+    a = pin(1, 11, earlier);
+    b = pin(2, 12, later);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
+    expect_file("m.g", "fn a = 1 -- note;\nfn b = 2\n");
+
+    common[0].text = "fn a = 1\nfn b = 2\n";
+    earlier[0].text = "fn a = 1 -- note\nfn b = 2\n";
+    later[0].text = "fn a = 1\n-- Section\n\nfn b = 2\n";
+    base = pin(0, 13, common);
+    a = pin(1, 14, earlier);
+    b = pin(2, 15, later);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
+    expect_file("m.g", "fn a = 1 -- note\n\n-- Section\n\nfn b = 2\n");
 }
 
 void edit_test(struct graph* g, struct out* err) {
