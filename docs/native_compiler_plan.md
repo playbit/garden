@@ -69,9 +69,11 @@ handshake. The image omits the LLVM tools. The frozen-source variant
 builds Home and the compiler from stored records. Source still computes
 admission data independently in C and supplies checked runtime input.
 The [installed compiler qualification](measurements/native-installed.md)
-compares both compilers on the same stored graph. The runner can
-restore the installed Source and compiler after a failed trial, rebuild
-an edit and reopen its saved state. A staged parent and child also
+compares both compilers on the same stored graph. The
+[runtime loop measurements](measurements/native-loops.md) repeat
+the execution comparison after changing the AArch64 loop layout.
+The runner can restore the installed Source and compiler after a failed
+trial, rebuild an edit and reopen its saved state. A staged parent and child also
 boot from the store with no compiler in the image. The test uses the
 installed admission checks with a separate manifest for the test binaries.
 Production Source continues to send jobs to the existing worker.
@@ -358,6 +360,16 @@ each prefix of the pipeline with N1 and rerun N3 with optimization on.
 4. Select indexed loads and stores, fold immediate operands and reuse
    condition flags where legal. Inspect the resulting loop, including
    which checks were removed and why.
+
+The AArch64 emitter shares loop rotation and byte-fill unrolling
+between applications and the runtime. After copying the incoming
+values, a backedge can repeat a simple header comparison and branch
+directly to the body. For a single invariant byte store, the emitter
+can group eight iterations when the index starts nonnegative, advances
+by one and the bound matches the destination length. The original loop
+handles the tail. A check against a different length must still run.
+The [application fixture](../tests/compiler/loops.g) exercises these
+rules independently of the three [runtime benchmarks](measurements/native-loops.md).
 
 **Pass when** all three stock loops have zero redundant per-byte bounds
 and increment checks, zero spills and zero calls. Retain the loop exit
