@@ -7,7 +7,7 @@
 -- A client sends and receives encoded scene messages on this channel.
 type Msg = arr byte
 
-type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16 | MsgExitFullscreen#17
+type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16 | MsgExitFullscreen#17 | MsgTouches#18
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
@@ -66,6 +66,20 @@ type Pointer = rec
   value f32,
   buttons u32,
   time u64
+
+-- Slot bits in active describe this client's complete set on one
+-- device. began identifies fresh presses, including reused slots.
+const TOUCH_SLOTS int = 16
+
+type Touch = rec node u32, x f32, y f32
+
+type Touches = rec
+  kind MessageKind,
+  device u32,
+  time u64,
+  active u32,
+  began u32,
+  points arr TOUCH_SLOTS Touch
 
 -- KeyModifiers updates the local window manager without forwarding
 -- a client's key, text or gesture.
@@ -243,6 +257,9 @@ const NODE_SELECTABLE u32 = 128
 -- A color box whose source holds x and y offsets and outward spread
 -- in whole device pixels, applied after snapping its four edges.
 const NODE_PIXEL_SHADOW u32 = 256
+
+-- Request independent contacts for this input subtree.
+const NODE_TOUCH u32 = 512
 
 -- How a node looks in a state (docs/scene.md 3.9): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a

@@ -369,7 +369,7 @@ fn arrive = {
 
 fn carry w ref std.ui.Window = {
   if launch.closing >= 0 then {
-    launch.close launch.closing
+    launch.requestclose launch.closing
     launch.closing = -1
   }
   if keywish == HOMEKEYS then std.ui.takekeys w else if keywish >= 0 then std.ui.givekeys w (u32 keywish)

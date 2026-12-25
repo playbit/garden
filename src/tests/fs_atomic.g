@@ -23,15 +23,10 @@ fn exercise root ref std.fs.Root, s ref std.fs.Session = {
     try send tx fs.Request { op = fs.MOVE, file = file.file, destination = dest.file, filesystem = work.filesystem, path = "report", request = fs_client.id 5 }
   } else panic "missing move session"
   drop grant
-  loop {
-    let moved = fs.open s "work/report" fs.READ (fs.any ())
-    if moved.status == fs.Ok then {
-      assert fs_moves.samebody moved.info report
-      fs_namespace.release s moved.file
-      break
-    }
-    assert moved.status == fs.Missing
-  }
+  assert fs.wait s (fs_aliases.reference report) report.revision == fs.Ok
+  let moved = fs_moves.reader s "work/report"
+  assert fs_moves.samebody moved.info report
+  fs_namespace.release s moved.file
   boundary cut 1
   var second = fs_namespace.delegated root work.file
   let folder = fs_moves.reader (ref second) "Drafts"
@@ -40,12 +35,7 @@ fn exercise root ref std.fs.Root, s ref std.fs.Session = {
     try send tx fs.Request { op = fs.DELETE, file = folder.file, request = fs_client.id 6 }
   } else panic "missing delete session"
   drop second
-  loop {
-    let observed = fs.lookup s notes.file
-    if observed.status == fs.Missing then break
-    assert observed.status == fs.Ok
-    fs_namespace.release s observed.file
-  }
+  assert fs.wait s (fs_aliases.reference notes) notes.revision == fs.Missing
   boundary cut 3
   var again = fs_namespace.delegated root work.file
   let newfolder = fs_client.save (ref again) "Drafts" "new folder" 7

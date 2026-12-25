@@ -1086,6 +1086,7 @@ Logical interface, independent of the wire encoding:
 ```text
 open(parent, path, mode, expected_revision?) -> File
 replace(resolved_file_ref, expected_revision) -> File
+wait(resolved_file_ref, revision_seen) -> Status
 read(file, offset, length, destination) -> count
 write(file, offset, bytes) -> count
 info(file) -> FileInfo
@@ -1190,6 +1191,69 @@ requires an absent destination. Default mode can atomically retire an
 occupied leaf, including an alias entry. Both modes refuse replacement of
 a destination with children. Validate the source binding, the destination
 and authority for both before publishing.
+
+### Waiting for a change
+
+`std.fs.wait s target seen` suspends until the visible revision of a file
+differs from the one the caller last read. It takes the same `FileRef` and
+revision as `std.fs.replace`. For example, a clock reads its settings file
+at revision 12 and waits. An editor saves revision 13. The clock wakes,
+opens the file by identity, checks the contents and waits against 13.
+
+```mermaid
+sequenceDiagram
+    participant C as Clock · read session
+    participant F as sys.fs
+    participant E as Editor · its own session
+    C->>F: lookup and read, revision 12
+    C->>F: wait(file, 12)
+    Note over F: take the change Channel, then compare
+    E->>F: close against 12
+    F->>F: publish 13, close the change Channel
+    F-->>E: revision 13
+    F-->>C: Ok
+    C->>F: lookup and read, revision 13
+```
+
+| Status | Meaning |
+| --- | --- |
+| `Ok` | The revision differs. Reread the file by identity. |
+| `Missing` | The file was deleted or left the grant. A new file at the old name has another identity. |
+| `DanglingAlias`, `AliasLoop` | The file is an alias that no longer leads to one. |
+| `Denied` | The file is an alias that leads outside the grant or the filesystem, or the session lost its access, for example after sign-out. |
+| `Offline` | The session closed. Reconnect through its grantor. |
+| `Invalid`, `CrossFilesystem` | The FileRef or revision cannot come from a read of this filesystem. |
+
+- **A change between the read and the wait returns at once.** A local
+  close, a merge from a peer and a withdrawn save all count. A staged,
+  refused or discarded edit does not, nor does a change to another file.
+  On an encrypted mount a revision covers the epoch's evidence, so any
+  admitted group ends the wait, as it would refuse a conditional save.
+- **A wake carries no contents.** Several changes can share one. Wait next
+  against the revision actually read, even if its contents were malformed.
+- **A merged revision can arrive before its bytes.** Rereading then fails
+  with `Unavailable`, and the reply's `FileInfo` names the new revision.
+  Keep showing the last contents. The arrival of bytes ends no wait: open
+  the file again as after any `Unavailable`.
+- **A wait follows an alias as `lookup` does.** On an alias it reports the
+  target's edits and a new target. Pass the alias's own File ID with the
+  revision that the lookup returned. A reference taken from the returned
+  `FileInfo` names the target, and a wait on that misses a new target.
+- **Handles stay pinned.** A reader opened before the wait keeps its bytes.
+- **One wait occupies its session.** Another call on it returns `Busy`. An
+  editor that saves while it waits needs a second session. A read-only
+  grant of the file suffices for the wait. Every session counts toward
+  the service's limit.
+- **Dropping the waiting task ends the wait and closes its session**, as
+  for any exchange whose reply is abandoned. The service releases the slot.
+- **A wake says nothing about durability.** The writer's `SYNC` receipt does.
+
+`select` cannot await a task. A program with an event loop gives the wait
+its own coroutine, which sends what it read on a Channel. The follower in
+[fs_wait.g](../src/tests/fs_wait.g) shows the whole loop.
+
+All waits share one Channel. A publication closes it, and each waiting
+session compares its own file. There is no queue, timer or event record.
 
 ### Copy
 
