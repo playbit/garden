@@ -335,7 +335,7 @@ fn picker now u32 = {
     if value >= 0 then change selected (u32 value)
     ui.again ()
   }
-  if wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text else if clip.available then ui.para "Paste copied colors here to try them." look.colors.quiet
+  if wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text else if clip.available then ui.para "Paste copied colors to try them." look.colors.quiet
 }
 
 -- A hue of twelve at three fifths of full saturation.
