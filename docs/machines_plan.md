@@ -18,6 +18,12 @@ Signing in can locate my Garden. A trusted device or recovery procedure
 must authorize access to its private data. I can run a hosted worker
 with just its job inputs.
 
+Test [settings as documents](spaces.md#settings-as-documents) on two
+desktops using the same Appearance file. Change it offline and reconnect.
+Check that both can see the edit, each keeps its display calibration
+and a third desktop using a copy stays unchanged. Joining the Space
+alone must never activate a program or reconfigure a device.
+
 Now run a test on the Mac in the studio from a laptop. The studio Mac
 has a boot configuration called `dev`. This is **proposed CLI syntax**.
 

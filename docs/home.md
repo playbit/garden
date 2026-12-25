@@ -24,10 +24,9 @@ I can put a project beside its documents and a machine running it.
 Switching program revisions leaves my documents in place. An instance
 shows its live cell tree where inspection is allowed.
 
-Try a [settings document](spaces.md#settings-as-documents) with two
-readers and a second editor. Test a concurrent edit and a malformed
-replacement. As ordinary entries and owner-supplied views take over,
-retire the [browser's special ID ranges](../src/sys/home/files.g) and
+Start with the [clock](#editing-settings). As ordinary entries and
+owner-supplied views take over, retire the
+[browser's special ID ranges](../src/sys/home/files.g) and
 the [fixed list of ref names](../src/sys/home/sources.g). Keep each
 window's independent selection and history.
 
@@ -66,6 +65,46 @@ flowchart TB
   T -- "current thread" --> M
   T -- "current thread" --> P
 ```
+
+### Editing settings
+
+**M12–13 target.** Keep the [Settings page](../src/sys/home/settings.g)
+in My Garden. Today the Skyview offset lasts for this Home session.
+Network shows examples, Storage reports on the volume and Account opens
+sign-in. Keep these distinctions visible. The sidebar toggle belongs
+to one window.
+
+1. **Clock.** Save the display offset in minutes in a small
+   [document](spaces.md#settings-as-documents). Keep the current range
+   from UTC−12 to UTC+14. Only the presentation changes. Skyview still
+   schedules the next visible minute independently of file changes.
+   A successful save survives restart. On failure keep the draft and
+   show that it has not been saved.
+   Start from the built-in UTC default when no preference is supplied.
+2. **Another editor.** Edit the same file outside the Settings page.
+   [Observe the revision](file_system_plan.md#waiting-for-a-file-to-change)
+   and reopen it. Each reader validates the whole document before
+   switching. On malformed data keep the last usable value, or the
+   built-in default at startup. Show the error and allow repair. Never
+   rewrite unrecognized bytes on read. Reset is an explicit edit.
+3. **Appearance.** Preview a copy in one window. Apply a complete
+   palette to Home in one save. Let another desktop keep its own choice.
+   Avoid coupling application colors to the scene protocol.
+
+```mermaid
+flowchart LR
+  A["Home's clock controls"] -->|"Save against revision 12"| F["Clock file"]
+  B["Another editor"] -->|"Save against revision 13"| F
+  F -->|"Revision changed"| H["Home reopens and validates"]
+  H -->|"Valid offset"| C["Skyview clock"]
+  H -->|"Invalid data"| E["Keep prior offset and show error"]
+```
+
+Verify two readers, a stale save, a malformed replacement and repair,
+restart of Home and a cold boot. Keep a second Home on a different
+file throughout. The document owns the saved preference. Retire
+session-only preference storage and special navigation IDs for pages
+that become ordinary files. Keep unsaved previews local.
 
 ## 2) The window
 
@@ -1828,6 +1867,9 @@ leaves the name available. If the program cannot be retained or prepared,
 retry or revert explicitly. Choosing a default leaves existing sessions,
 aliases and open views alone. A duplicate inherits its source drawing's
 program. Later edits to the branch or `main` cannot move the saved hash.
+
+Test whether a [session template](sessions_plan.md#creating-from-a-template)
+can replace the Sketch-specific default for new drawings.
 
 **Review Existing Drawings** takes the selected Sketch revision as its
 target, independently of the default. Each browser keeps its own checklist.

@@ -680,6 +680,14 @@ session connection. These are examples of library protocols. Each
 desktop chooses which ones to support. Avoid a universal service port
 and a record of every optional capability a desktop might offer.
 
+Apply this to [settings](spaces.md#settings-as-documents) too. A caller
+can pass a typed palette by value, or give a live reader a read-only
+session scoped to the chosen document. Give an editor write access
+only where needed. Two desktops can use different palettes on the same
+machine. A fixed display can take compiled defaults and start without
+a file service. No extra slot in every desktop launch, compositor
+protocol or implicit lookup by program name is needed.
+
 ### Supply an unfamiliar resource
 
 A resource is an ordinary value. A provider is a function that constructs
