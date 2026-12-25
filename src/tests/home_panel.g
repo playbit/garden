@@ -609,16 +609,19 @@ fn pixels = {
     assert !rail.fullscreen && rail.nspaces == 0 && rail.width 0 == 650
     assert rail.fitting && rail.width 1 == (if step == 0 then 470 else 1216)
     let start = rail.fit.start
-    rail.advancefit (start + rail.SLIDE / 2 * 1ms)
-    assert rail.width 1 == 843 && rail.viewport () == (if step == 0 then 401 else 485)
-    rail.advancefit (start + rail.SLIDE * 1ms)
+    rail.advancefit (start + 90ms)
+    assert rail.fit.amount > 0.83 && rail.fit.amount < 0.84
+    assert rail.width 1 == (if step == 0 then 1091 else 595)
+    let target = if step == 0 then f32 682 else 288
+    assert rail.viewport () == rail.fit.initial + (target - rail.fit.initial) * rail.fit.amount
+    rail.advancefit (start + 180ms)
     if step == 0 then {
       assert rail.width 1 == 1216 && rail.viewport () == 682
       ui.winw = 1024
       assert rail.width 1 == 960
       ui.winw = 1280
     } else assert rail.width 1 == 470 && rail.viewport () == 288
-    rail.advancefit (start + rail.SLIDE * 1ms)
+    rail.advancefit (start + 180ms)
     assert !rail.fitting
     ui.enqueue { kind = ui.ReleaseInput, owner = 1 } 1
     ui.describe { rail.drag 1 true }
@@ -678,7 +681,19 @@ fn pixels = {
   assert rail.fullscreen && rail.spaceof frame.HOME == 1 && rail.spaceof 0 == 0
   frame.activate { kind = desktop.RestoreActive }
   assert !rail.fullscreen && rail.nspaces == 0
-  rail.transition = false
+  rail.advance (rail.expansion.start + 90ms)
+  assert rail.phase > 0.16 && rail.phase < 0.17
+  rail.advance (rail.expansion.start + 180ms)
+  assert !rail.transition && rail.phase == 0
+  rail.toggle ()
+  rail.advance (rail.expansion.start + 90ms)
+  let halfway = rail.phase
+  assert halfway > 0.83 && halfway < 0.84
+  rail.toggle ()
+  rail.advance rail.expansion.start
+  assert rail.phase == halfway
+  rail.advance (rail.expansion.start + 180ms)
+  assert !rail.transition && rail.phase == 0 && rail.nspaces == 0
   rail.carried = frame.HOME
   rail.place { create = true }
   let second = rail.desk
@@ -732,7 +747,17 @@ fn pixels = {
   assert rail.nspaces == 0 && rail.active == frame.HOME
   rail.climb ()
   assert rail.mapping
-  rail.altitude = 1
+  rail.advance (rail.flight.start + 90ms)
+  assert rail.altitude == halfway
+  rail.advance (rail.flight.start + 180ms)
+  assert rail.altitude == 1 && !rail.flying ()
+  rail.dive rail.active false
+  rail.advance (rail.flight.start + 90ms)
+  assert rail.altitude > 0.16 && rail.altitude < 0.17
+  rail.advance (rail.flight.start + 180ms)
+  assert !rail.overview ()
+  rail.climb ()
+  rail.advance (rail.flight.start + 180ms)
   trial.discard ()
   rail.navigation ()
   assert home.dialog () && !rail.overview ()

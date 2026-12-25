@@ -286,7 +286,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
 -- A description can repeat before layout. Step motion only once per frame.
 fn draw w ref std.ui.Window = {
   use std.ui
-  rail.advance ()
+  rail.advance (monotime ())
   if std.scene.host.home < 0 then ui.frame w {
     screen ()
   } else {
