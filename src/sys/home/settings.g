@@ -99,16 +99,17 @@ fn date pane ref files.Browser, narrow bool = {
   let drafting = if clock.draft then true else false
   if clock.status != fs.Ok then {
     ui.para (if clock.status == fs.Missing then "The Clock document was removed." else "The Clock document could not be opened.") look.BLACK
+    if drafting && failed then ui.para "Your offset has not been saved." look.GREY
     ui.box { row = true, gap = 6 } {
       if clock.status != fs.Missing && look.button 9 "Try Again" true then clock.ask clock.Read
-      if look.button 7 (joined "Create New With " (zone (wish ()))) (clock.status == fs.Missing) then clock.recreate ()
+      if !clock.unsettled () && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.status == fs.Missing) then clock.recreate ()
       if drafting && look.button 8 "Discard" false then clock.discard ()
     }
     return
   }
   if clock.problem != clock.Fine then {
     ui.para (refused ()) look.BLACK
-    ui.para "Repair the document, or replace all of it." look.GREY
+    ui.para (if drafting && failed then "Your offset has not been saved. Repair the document, or replace all of it." else "Repair the document, or replace all of it.") look.GREY
     ui.box { row = true, gap = 6 } {
       if look.button 11 "Edit as Text" true then clock.edit pane.window
       if look.button 10 (joined "Replace With " (zone (wish ()))) false then clock.replace ()
