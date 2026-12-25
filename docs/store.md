@@ -884,6 +884,8 @@ The first 16 bytes of SHA-256 of the complete 28-byte key identify the
 logical filesystem. Each replica creates its own physical archive. The
 selector never serves as a space ID. Neither lookup falls back to the other.
 Earlier boots continue to use `fs.mount.1` and ignore project keys.
+At the 32-block cap Init compacts the index and refuses a new project
+if still full. Selecting an existing one requires no index write.
 
 Each boot receives 16 fresh random bytes from Bedrock. Init derives
 each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and

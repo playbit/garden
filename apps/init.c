@@ -3544,6 +3544,16 @@ static int64_t fs_archive(uint64_t id[2]) {
         return cell_space_open(owner, id);
     if (n != KV_E_NOTFOUND)
         return n < 0 ? n : KV_E_FORMAT;
+    /* A new selector adds a persistent row. A standalone boot can
+     * compact the index without the compiler grant required by collect. */
+    if (fs_key_len == sizeof fs_key && cache_full(cache, 0)) {
+        int64_t compacted = kv_compact(cache);
+        int64_t settled = cache_commit();
+        if (compacted < 0 || settled < 0)
+            return compacted < 0 ? store_error(compacted) : settled;
+        if (cache_full(cache, 0))
+            return SYS_E_FULL;
+    }
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
