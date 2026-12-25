@@ -32,3 +32,20 @@ The caller and guest use two sessions at a time. There is no observer in
 this run. The SVG is an ordinary file. Matching its descriptor digest to
 the replacement checks the payload, without measuring a project commit
 or a build.
+
+## After comparison and supplier fixes
+
+Repeated on the same machine with staged tree
+`76912ac0e300f4b6d028a68623652b76bf9e02a6`, including a 4096-LF comparison
+before the SVG save. Load before build was 11.31 / 8.09 / 7.16.
+Editor binary 367,916 bytes. Hello 1,198 ns synchronous and 6 ns batched.
+Five fresh boots, same timer boundaries. No speed comparison intended.
+
+| Operation | Median µs | Range µs |
+|---|---:|---:|
+| Open SVG | 373 | 335–440 |
+| Replace SVG color | 10,751 | 10,384–14,553 |
+| Open settings sample | 597 | 544–2,394 |
+| Save malformed sample | 10,455 | 9,475–12,448 |
+| Repair | 10,502 | 10,410–23,204 |
+| Save after rename | 10,482 | 10,467–16,122 |

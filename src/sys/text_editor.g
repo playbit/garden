@@ -15,6 +15,7 @@ global closing bool
 global quit bool
 global check bool
 global write bool
+global part int
 
 fn main request Open = {
   use std.ui std.fs
@@ -36,6 +37,7 @@ fn main request Open = {
       }
       if check then {
         status = document.refresh (ref s)
+        part = 0
         check = false
         ui.again ()
       }
@@ -108,6 +110,10 @@ fn screen = {
     ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       ui.box { w = ui.FILL } { ui.cut name INK ui.Start }
       if button 2 "Check" false then check = true
+      if !closing && button 8 "Close" false then {
+        closing = true
+        ui.again ()
+      }
       if document.dirty () && !document.changed && button 3 "Save" true then write = true
     }
     if document.loaded then {
@@ -117,19 +123,7 @@ fn screen = {
       if before != document.dirty () then ui.again ()
     }
     if status != std.fs.Ok then ui.para (message ()) INK
-    if document.changed && status == std.fs.Ok then {
-      ui.text "Newer file" INK
-      ui.box { w = ui.FILL, maxh = ui.max 32 (ui.winh / 4), scroll = true, pad = 10, color = PAPER } {
-        if document.incoming.len == 0 then ui.text "Empty file" DIM else ui.para document.incoming INK
-      }
-      ui.box { row = true, gap = 8 } {
-        if button 4 "Discard draft" false then document.accept ()
-        if button 5 "Keep draft" false then {
-          document.keep ()
-          ui.again ()
-        }
-      }
-    }
+    if document.changed && status == std.fs.Ok then compare ()
     if closing && document.dirty () then {
       ui.para "Discard unsaved changes?" INK
       ui.box { row = true, gap = 8 } {
@@ -141,6 +135,48 @@ fn screen = {
       }
     } else if document.loaded then {
       ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.dirty () then "Unsaved changes" else if status == std.fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+    }
+  }
+}
+
+-- Even a page made entirely of empty lines must leave room for the
+-- actions. Split at UTF-8 boundaries and reset scrolling on each page.
+const PAGE int = 512
+
+fn edge n int -> int = {
+  var end = std.ui.min (n * PAGE) document.incoming.len
+  while end < document.incoming.len && document.incoming[end] & 192 == 128 { end = end - 1 }
+  end
+}
+
+-- A click queued during Check belongs to the version on screen.
+fn compare = {
+  use std.ui
+  let start = edge part
+  let end = edge (part + 1)
+  ui.key (100 + document.offer)
+  ui.box { w = ui.FILL, gap = 8 } {
+    ui.box { row = true, gap = 8, across = ui.Center } {
+      ui.text "Newer file" INK
+      if start > 0 && button 9 "Previous" false then {
+        part = part - 1
+        ui.again ()
+      }
+      if end < document.incoming.len && button 10 "Next" false then {
+        part = part + 1
+        ui.again ()
+      }
+    }
+    ui.key (20 + start)
+    ui.box { w = ui.FILL, maxh = ui.max 32 (ui.winh / 4), scroll = true, pad = 10, color = PAPER } {
+      if end == 0 then ui.text "Empty file" DIM else ui.para document.incoming[start..end] INK
+    }
+    ui.box { row = true, gap = 8 } {
+      if button 4 "Discard draft" false then document.accept ()
+      if button 5 "Keep draft" false then {
+        document.keep ()
+        ui.again ()
+      }
     }
   }
 }

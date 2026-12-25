@@ -29,7 +29,7 @@ fn save s ref std.fs.Session, expected str = {
 }
 
 fn main supplied Start = {
-  use sys.text_editor.document std.fs
+  use sys.text_editor.document sys.text_editor std.fs
   var start = supplied
   let s = ref start.grant
   document.target = start.target
@@ -45,14 +45,21 @@ fn main supplied Start = {
         check ORANGE false
         std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 }
         std.scene.store.make 0
-        ui_fields.present { sys.text_editor.screen () }
+        ui_fields.present { text_editor.screen () }
         document.field.anchor = 61
         document.field.caret = 64
         ui_fields.typed "08f"
         ui_fields.key (u32 "s"[0]) std.scene.MOD_META
-        ui_fields.present { sys.text_editor.screen () }
+        ui_fields.present { text_editor.screen () }
         check BLUE true
-        assert sys.text_editor.write
+        assert text_editor.write
+        trim document.incoming
+        for _ in 0..document.LIMIT { push document.incoming 10 }
+        document.changed = true
+        text_editor.closing = true
+        ui_fields.present { text_editor.screen () }
+        assert std.ui.lost == 0 && text_editor.edge 8 == document.LIMIT
+        document.changed = false
         save s BLUE
       }
       InvalidText => {

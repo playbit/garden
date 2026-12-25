@@ -15,6 +15,7 @@ global incoming buffer LIMIT byte
 
 global newer std.fs.Token
 global changed bool
+global offer int
 
 fn dirty -> bool = loaded && !std.ap.equal saved text[0..field.len]
 
@@ -55,6 +56,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   let closed = fs.close s file.file 0 { }
   if status != fs.Ok then return status
   if closed.status != fs.Ok then return closed.status
+  offer = offer + 1
   newer = file.info.revision
   trim incoming
   for b in bytes[0..size] { push incoming b }

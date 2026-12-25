@@ -2436,12 +2436,11 @@ After `gmake`, open Weather station’s icon as text in a disposable Garden.
 
 ```sh
 ./run.sh incognito=1 display=960x640 background=1 compositor=0 gpu=1 \
-  prog0=/garden/_build/apps/fs.g.bin \
-  prog1=/garden/_build/programs/sys/text_editor.g.bin \
+  prog0=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/compositor.g.bin _build/apps/gpu.g.bin _build/tests/text_editor/window.g.bin
 ```
 
-Change `#f80` to `#08f`. Use **Save** or Command-S. **Check** rereads the
+Click the text and change `#f80` to `#08f`. Use **Save** or Command-S. **Check** rereads the
 same file, including after a rename. A newer revision replaces a clean
 field. With a draft, compare the new contents and choose **Discard draft**
 or **Keep draft**. Keeping the draft still requires Save and checks the
