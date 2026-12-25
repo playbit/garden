@@ -205,7 +205,7 @@ fn watch given std.fs.Root, target std.fs.FileRef, known std.fs.Token, woke wcha
   let status, access = connect (ref root) std.fs.ReadOnly target.file
   let _ = send woke (if let session = access then {
     var s = session
-    std.fs.wait (ref s) target known
+    std.fs.waitspare (ref s) target known
   } else status)
 }
 
