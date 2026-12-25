@@ -2342,8 +2342,10 @@ nonempty pages, including a changed program, malformed segments,
 overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
-for a keyboard and pointer walkthrough with screenshots. The walkthrough
-moves `main`, opens the saved program from a drawing, then edits
+for a keyboard and pointer walkthrough with screenshots. It first
+duplicates a closed counter, edits the copy and checks both values
+after an offline restart with a same-code lookalike on `main`.
+The drawing walkthrough moves `main`, opens the saved program from a drawing, then edits
 `sketch.client.radius` in a private branch. It checks the starting hash,
 switches windows mid-edit and verifies the two definitions separately.
 It runs the private pen beside the open drawing, draws in the trial,
@@ -2352,8 +2354,9 @@ on both pages and moves the branch again. It cancels one review, adopts
 the tested pen, then reopens through an alias and compares every pixel
 with the latest original. It sets the tested pen as the default, restarts,
 creates a drawing, reverts to Original and reopens the new drawing to
-verify its saved revision. Use a normal boot with
-the build port for trials. Preloading programs with `prog0=` disables
+verify its saved revision. It duplicates a blank saved with the tested
+pen and checks that the original stays blank. Use a normal boot with
+the build port for creation, duplication and trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The disconnected test guest has no font origin. **Keep Offline** must
 report the missing assets and leave the open drawing alone. To test
