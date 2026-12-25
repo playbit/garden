@@ -883,8 +883,9 @@ fn releasehandles owner int = {
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
 -- A wait counts the changes before it compares and sleeps only if there was
--- none since, as the access check can yield. Its select is here because a function that suspends has data stacks above its
--- caller's, and a sleeping session must hold no more than an idle one.
+-- none since, as the access check can yield. Its select is here because a
+-- function that suspends has data stacks above its caller's, and a sleeping
+-- session must hold no more than an idle one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
