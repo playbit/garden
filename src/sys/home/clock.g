@@ -108,6 +108,12 @@ global text buffer LIMIT byte
 
 global revision std.fs.Token
 
+-- Counts the texts read or saved. A save names the one the page showed,
+-- so an edit that arrives after the press is a conflict, never lost.
+global edition int
+
+global base int
+
 -- Why the current file cannot be used. The offset above stays.
 global problem Problem
 
@@ -122,10 +128,17 @@ global failure std.fs.Status
 global wanted int
 global busy bool
 
-type Ask = enum#u32 Read#0 | Save#1
+type Ask = enum#u32 Read#0 | Save#1 | Changed#2
 
 global asks opt wchan Ask
+
+-- True answers the page. False says the file changed by another hand.
 global answers opt rchan bool
+
+-- What the desktop needs to open the document in another program.
+type Volume = rec tx opt wchan std.fs.Attach
+
+global volume Volume
 
 fn available -> bool = if asks then true else false
 
@@ -142,6 +155,7 @@ fn save = {
   if busy then return
   if let value = draft then {
     wanted = value
+    base = edition
     ask Save
   }
 }
@@ -181,13 +195,28 @@ fn discard = {
   std.ui.again ()
 }
 
+-- Open the document in the text editor. The page follows its saves.
+fn edit window int = {
+  if let root = lend (ref volume) then launch.edit window root choice.file "Clock"
+}
+
+fn lend held ref Volume -> opt std.fs.Root = {
+  if let tx = held.tx then {
+    held.tx = Some (clone tx)
+    return Some std.fs.Root { tx }
+  }
+  None
+}
+
 -- A press made during the save goes out next. A failed save waits for
 -- the person.
 fn answered message opt bool = {
-  busy = false
   if message then {
+    if !message then return std.ui.again ()
+    busy = false
     if failure == std.fs.Ok then save ()
   } else {
+    busy = false
     asks = None
     answers = None
     status = std.fs.Offline
@@ -198,33 +227,56 @@ fn answered message opt bool = {
 -- The task opens a session for each operation and gives it back. The
 -- open drawings can hold all but one of the service's sessions. Settle a
 -- creation of unknown outcome before saving again, or it makes two files.
--- A rename changes the revision too. When the text is still the one on
--- screen there is nothing to ask the person, so save over it again.
+-- A rename changes the revision too. When the text is still the one the
+-- person saw there is nothing to ask them, so save over it again.
 fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
   var root = given
   var what = Read
   var reread = false
   loop {
-    if what == Read || reread || choice.file.file == 0 && choice.request.client != 0 then read (ref root)
-    if what == Save && (!reread || unchanged) then {
-      failure = write (ref root)
-      if failure == std.fs.Conflict then {
+    if what == Read || what == Changed && status == std.fs.Ok || reread || choice.file.file == 0 && choice.request.client != 0 then read (ref root)
+    if what == Save then {
+      failure = if base == edition then write (ref root) else std.fs.Conflict
+      if failure == std.fs.Conflict && base == edition then {
         reread = true
         continue
       }
     }
     reread = false
-    if !send reply true then return
-    what = if let next = recv requests then next else return
+    if !send reply (what != Changed) then return
+    -- Sleep until the page asks or the file changes. Dropping the wait
+    -- gives its session back before the next operation opens one.
+    let woke, wakes = channel std.fs.Status 1
+    let task = if let found = seen then Some (spawn coro watch std.fs.Root { clone root.tx } choice.file found (clone woke)) else None
+    what = select {
+      recv requests next => if let asked = next then asked else return
+      recv wakes why => {
+        let reason = try why
+        seen = None
+        status = if reason == std.fs.Missing then std.fs.Ok else reason
+        Changed
+      }
+    }
+    drop task
   }
 }
 
--- Whether the last read found the bytes of the one before it.
-global unchanged bool
+fn watch given std.fs.Root, target std.fs.FileRef, known std.fs.Token, woke wchan std.fs.Status = {
+  var root = given
+  let status, access = std.fs.readonly (ref root) target.file
+  let _ = send woke (if let session = access then {
+    var s = session
+    std.fs.wait (ref s) target known
+  } else status)
+}
+
+-- The revision to wait against, usable or not. Waiting against an older
+-- one returns at once, so a file that cannot be found has none.
+global seen opt std.fs.Token
 
 fn read root ref std.fs.Root = {
   use std.fs
-  unchanged = false
+  seen = None
   let connected, access = fs.session root
   status = connected
   if let session = access then {
@@ -241,12 +293,14 @@ fn read root ref std.fs.Root = {
     let file = fs.lookup (ref s) choice.file.file
     status = file.status
     if status != fs.Ok then return
+    seen = Some file.info.revision
     var fresh = buffer LIMIT byte
     let loaded = body (ref s) file (ref fresh)
     let _ = fs.close (ref s) file.file 0 { }
     if loaded == fs.Ok then return accept fresh file.info.revision
     if loaded != fs.Invalid && loaded != fs.Conflict then status = loaded else {
       trim text
+      edition = edition + 1
       revision = file.info.revision
       problem = if loaded == fs.Conflict then Both else Text
     }
@@ -279,7 +333,7 @@ fn body s ref std.fs.Session, file std.fs.Result, out ref buffer LIMIT byte -> s
 
 fn accept fresh str, at_revision std.fs.Token = {
   let p = parse fresh
-  unchanged = std.ap.equal text fresh
+  if !std.ap.equal text fresh then edition = edition + 1
   trim text
   for c in fresh { push text c }
   revision = at_revision
@@ -313,6 +367,7 @@ fn write root ref std.fs.Root -> std.fs.Status = {
     commit choice
   }
   status = fs.Ok
+  seen = Some result.info.revision
   accept fresh result.info.revision
   if let latest = draft then { if latest == value then draft = None }
   fs.Ok

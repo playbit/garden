@@ -5,7 +5,7 @@
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
-type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Hears#6 | Breaks#7 | Vanishes#8 | Late#9 | Stale#10
 
 type Shown = rec
   offset int,
@@ -25,8 +25,24 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
   if unsettled.client != 0 then clock.choice = clock.Choice { request = unsettled }
   let _ = spawn coro clock.follow std.fs.Root { root } asks reply
   clock.answered (recv answers)
+  var before = clock.revision
   for step in steps {
     match step.what {
+      -- Nobody asks for these. The desktop hears of the edit by itself.
+      Hears => while clock.offset != step.value || clock.problem != clock.Fine { clock.answered (recv answers) }
+      Breaks => while clock.problem == clock.Fine { clock.answered (recv answers) }
+      Vanishes => while clock.status != std.fs.Missing { clock.answered (recv answers) }
+      -- Another editor's save was read after the press, before the save.
+      Late => {
+        clock.change step.value
+        clock.base = clock.base - 1
+      }
+      -- Another editor's save has not been read at all.
+      Stale => {
+        trim clock.text
+        clock.revision = before
+        clock.change step.value
+      }
       Look => clock.ask clock.Read
       Change => clock.change step.value
       Save => clock.save ()
@@ -35,6 +51,7 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
       Recreate => clock.recreate ()
     }
     while clock.busy { clock.answered (recv answers) }
+    if step.what == Change then before = clock.revision
     try send step.reply Shown { clock.offset, clock.choice.file.file, (if clock.draft then true else false), clock.failure, clock.status, clock.problem }
   }
 }
@@ -105,6 +122,23 @@ fn rename s ref std.fs.Session, id int, name str = {
   fs_namespace.release s folder.file
 }
 
+-- Home's drawings can hold seven sessions, and another document waits as
+-- the second desktop does here. A save must still find a session while
+-- the one that waited is on its way out.
+fn crowded root ref std.fs.Root, desk ref Desk = {
+  var held = buffer 6 std.fs.Session
+  for _ in 0..6 {
+    let status, session = std.fs.session root
+    assert status == std.fs.Ok
+    push held (try session)
+  }
+  for i in 0..100 {
+    let step = tell desk Change (if i % 2 == 0 then 15 else -15)
+    assert step.failure == std.fs.Ok && step.status == std.fs.Ok && !step.draft
+  }
+  print "home_clock: 100 saves beside a desktop's worth of open drawings\n"
+}
+
 fn main tx wchan std.fs.Attach = {
   use std.fs sys.home.clock
   formats ()
@@ -129,8 +163,15 @@ fn main tx wchan std.fs.Attach = {
     assert (tell (ref one) Look 0).offset == -480
     print "home_clock: two desktops keep separate documents\n"
     put (ref s) made.file "# mine\noffset_minutes = 120\n"
-    let stale = tell (ref one) Change 15
+    assert (tell (ref one) Hears 120).status == fs.Ok
+    print "home_clock: another editor's save showed without being asked for\n"
+    let stale = tell (ref one) Stale 15
     assert stale.failure == fs.Conflict && stale.draft && stale.offset == 120
+    holds (ref s) made.file "# mine\noffset_minutes = 120\n"
+    let _ = tell (ref one) Discard 0
+    let late = tell (ref one) Late (-585)
+    assert late.failure == fs.Conflict && late.draft && late.offset == 120
+    holds (ref s) made.file "# mine\noffset_minutes = 120\n"
     assert (tell (ref one) Save 0).offset == -465
     holds (ref s) made.file "# mine\noffset_minutes = -465\n"
     rename (ref s) made.file "Los Angeles"
@@ -139,27 +180,28 @@ fn main tx wchan std.fs.Attach = {
     assert (tell (ref one) Change (-15)).offset == -465
     print "home_clock: stale save refused, kept as a draft, rename followed\n"
     put (ref s) made.file "offset_minutes = noon\n"
-    let bad = tell (ref one) Look 0
+    let bad = tell (ref one) Breaks 0
     assert bad.problem == clock.Number && bad.offset == -465 && bad.status == fs.Ok
     holds (ref s) made.file "offset_minutes = noon\n"
     put (ref s) made.file "offset_minutes = 330\n"
-    let repaired = tell (ref one) Look 0
+    let repaired = tell (ref one) Hears 330
     assert repaired.problem == clock.Fine && repaired.offset == 330
     put (ref s) made.file "?"
-    assert (tell (ref one) Look 0).problem == clock.Unknown
+    assert (tell (ref one) Breaks 0).problem == clock.Unknown
     assert (tell (ref one) Replace 0).problem == clock.Fine
     holds (ref s) made.file "offset_minutes = 330\n"
     print "home_clock: malformed text kept the last offset until repaired or replaced\n"
     let file = fs.lookup (ref s) made.file
     assert (fs.delete (ref s) file.file (std.session.request ())).status == fs.Ok
     fs_namespace.release (ref s) file.file
-    let gone = tell (ref one) Look 0
+    let gone = tell (ref one) Vanishes 0
     assert gone.status == fs.Missing && gone.offset == 330
     let again = tell (ref one) Recreate 0
     assert again.status == fs.Ok && again.offset == 330 && again.file != made.file
     let latest = tell (ref one) Change 15
     assert latest.offset == 345
     print "home_clock: a removed document kept its offset and was created again\n"
+    crowded (ref root) (ref one)
   }
   drop one
   assert try await desk1 == 0

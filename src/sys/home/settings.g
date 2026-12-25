@@ -68,7 +68,7 @@ fn view pane ref files.Browser, id int, w int = {
     let narrow = w < 240
     if narrow then ui.text (now false) look.BLACK else look.kv "Clock" (now false) 100 look.GREY
     look.kv "Display offset" (zone clock.offset) 100 look.GREY
-    date narrow
+    date pane narrow
   } else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.GREY
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
@@ -89,7 +89,7 @@ fn joined a str, b str -> buffer 64 byte = {
 
 -- The clock keeps its last valid offset whatever happens to the file.
 -- Every failure says what is shown now and offers the way out.
-fn date narrow bool = {
+fn date pane ref files.Browser, narrow bool = {
   use std.ui std.fs
   if !clock.available () then {
     ui.para (if clock.busy then "Opening the Clock document..." else "No files are available here, so the clock shows UTC.") look.GREY
@@ -119,7 +119,7 @@ fn date narrow bool = {
     ui.para (refused ()) look.BLACK
     ui.para "The clock keeps its last valid offset. Repair the document, or replace all of it." look.GREY
     ui.box { row = true, gap = 6 } {
-      if look.button 9 "Read Again" true then clock.ask clock.Read
+      if look.button 11 "Edit as Text" true then clock.edit pane.window
       if look.button 10 (joined "Replace With " (zone clock.offset)) false then clock.replace ()
     }
     return
@@ -136,6 +136,7 @@ fn date narrow bool = {
     }
   }
   ui.para (if clock.busy then "Saving..." else if clock.choice.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.GREY
+  if clock.choice.file.file != 0 && look.button 11 "Edit as Text" false then clock.edit pane.window
 }
 
 fn unsaved -> str = {

@@ -156,6 +156,7 @@ fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.sce
   let reply, answers = channel bool 1
   clock.asks = Some ask
   clock.answers = Some answers
+  clock.volume.tx = Some (clone root.tx)
   let _ = spawn coro clock.follow std.fs.Root { clone root.tx } asks reply
   serve actions notify out (ref root) session
 }
