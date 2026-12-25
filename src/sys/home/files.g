@@ -427,10 +427,9 @@ fn error pane ref Browser -> str = {
 }
 
 fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
-  use std.ui
-  let p = ui.press key { row = true, across = ui.Center, h = 24, padx = 8, gap = 5, color = (if primary then look.DARKGREY else look.BUTTON), hover = (if primary then look.BLACK else look.SELCHROME), radius = 6 } { _ =>
-    ui.icon icon primary
-    ui.label text (look.ink primary) 12 false
+  let p = std.ui.press key { row = true, across = std.ui.Center, h = 24, padx = 8, gap = 5, color = (if primary then look.colors.accent else look.colors.button), hover = (if primary then look.colors.strong else look.colors.selected), radius = 6 } { _ =>
+    look.icon icon (look.ink primary)
+    std.ui.label text (look.ink primary) 12 false
   }
   p.clicked && !locked ()
 }
@@ -493,10 +492,10 @@ fn browser pane ref Browser, w int, h int = {
   ui.box { row = true, w = ui.FILL, h = ui.FILL } {
     if show then {
       sidebar pane width
-      ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+      ui.rect { w = 1, h = ui.FILL, color = look.colors.chromerule }
     }
     ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
-      ui.paint look.WHITE
+      ui.paint look.colors.window
       if !show then navigation pane
       let right = if show then w - width - 1 else w
       if branch.active pane then branch.view pane right else detail pane right
@@ -510,7 +509,7 @@ fn feedback pane ref Browser = {
   use std.ui std.ui.icons std.fs
   if pane.full && freewindow () >= 0 then pane.full = false
   if pane.full then ui.box { row = true, w = ui.FILL, pad = 8, across = ui.Center } {
-    ui.cut "Close a browser to open another." look.BLACK ui.Start
+    ui.cut "Close a browser to open another." look.colors.text ui.Start
     if button 47 "OK" icons.Checkmark false then {
       pane.full = false
       ui.again ()
@@ -521,11 +520,11 @@ fn feedback pane ref Browser = {
     return
   }
   if !busy && !unsaved pane && status == fs.Unavailable then if let record = offer then {
-    ui.box { w = ui.FILL, pad = 12, gap = 7, color = look.WHITE } {
-      ui.cuttitle choice.name look.BLACK ui.Start
-      ui.text (error pane) look.BLACK
-      ui.para "Get this version from a publisher and keep it for offline use? It can read and edit this file." look.BLACK
-      ui.para (std.base58.encode record.entry) look.GREY
+    ui.box { w = ui.FILL, pad = 12, gap = 7, color = look.colors.window } {
+      ui.cuttitle choice.name look.colors.text ui.Start
+      ui.text (error pane) look.colors.text
+      ui.para "Get this version from a publisher and keep it for offline use? It can read and edit this file." look.colors.text
+      ui.para (std.base58.encode record.entry) look.colors.quiet
       ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
         if button 12 "Cancel" icons.Cross false then {
           offer = None
@@ -537,25 +536,25 @@ fn feedback pane ref Browser = {
     }
     return
   }
-  if !opening && (status != fs.Ok || unsaved pane) then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
-    ui.para (error pane) look.BLACK
+  if !opening && (status != fs.Ok || unsaved pane) then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.colors.window } {
+    ui.para (error pane) look.colors.text
     if pending == Create && !committed && status == fs.Unavailable && programs.custom () && look.button 60 "Revert Default..." false then programs.review (programs.original ())
     if unsaved pane && button 11 "Retry Save" icons.Reload false then ask pane Retry
   }
   if opening then {
     if sources.here pane.place.id || depth pane.place.id INSTANCES >= 0 then return
-    ui.box { w = ui.FILL, row = true, padx = 14, h = 42, gap = 8, across = ui.Center, color = look.PAPER } {
-      ui.icon icons.DiskDrive false
+    ui.box { w = ui.FILL, row = true, padx = 14, h = 42, gap = 8, across = ui.Center, color = look.colors.chrome } {
+      look.icon icons.DiskDrive look.colors.text
       if busy then {
         caption (match stage {
           Starting => "Starting local file service..."
           Connecting => "Opening Personal..."
           Reading => "Checking drawings and aliases..."
-        }) look.BLACK
+        }) look.colors.text
         let seconds = (monotime () - began) / 1sec
-        if seconds > 0 then ui.label (look.num2 seconds " s") look.GREY 11 false
+        if seconds > 0 then ui.label (look.num2 seconds " s") look.colors.quiet 11 false
       } else {
-        caption (if requests then "Could not list Personal" else "Restart Home to reconnect to Personal") look.BLACK
+        caption (if requests then "Could not list Personal" else "Restart Home to reconnect to Personal") look.colors.text
         if requests then { if button 58 "Try Again" icons.Reload false then ask pane Browse }
       }
     }
@@ -564,7 +563,7 @@ fn feedback pane ref Browser = {
   if (updates.get pane).phase != updates.Closed then return
   if preparing then {
     ui.box { w = ui.FILL, row = true, padx = 10, pady = 10, across = ui.Center } {
-      ui.cut "Preparing Sketch..." look.GREY ui.Start
+      ui.cut "Preparing Sketch..." look.colors.quiet ui.Start
       if look.button 61 "Cancel" false then {
         preparation = None
         preparing = None
@@ -576,7 +575,7 @@ fn feedback pane ref Browser = {
     return
   }
   if busy then ui.box { padx = 10, pady = 12 } {
-    ui.text (if pending == Browse then "Refreshing Personal..." else if pending == Open then "Preparing drawing..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else if pending == Review then "Comparing saves..." else if pending == Keep then "Saving both drawings..." else "Opening...") look.BLACK
+    ui.text (if pending == Browse then "Refreshing Personal..." else if pending == Open then "Preparing drawing..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else if pending == Review then "Comparing saves..." else if pending == Keep then "Saving both drawings..." else "Opening...") look.colors.text
   }
 }
 
@@ -595,15 +594,15 @@ fn editor pane ref Browser = {
     Duplicate => "Private copy of the last save"
     _ => "Rename"
   }
-  ui.box { row = true, w = ui.FILL, padx = 10, pady = 8, gap = 10, across = ui.Center, color = look.WHITE } {
-    ui.title prompt look.BLACK
+  ui.box { row = true, w = ui.FILL, padx = 10, pady = 8, gap = 10, across = ui.Center, color = look.colors.window } {
+    ui.title prompt look.colors.text
     if pane.editing == Create && programs.custom () then {
-      ui.cut (programs.title programs.preferred) look.GREY ui.End
-      ui.label (look.short (std.base58.encode programs.preferred.hash)) look.GREY 11 false
+      ui.cut (programs.title programs.preferred) look.colors.quiet ui.End
+      ui.label (look.short (std.base58.encode programs.preferred.hash)) look.colors.quiet 11 false
     }
   }
   ui.key 80
-  ui.box { row = true, w = ui.FILL, h = 44, padx = 10, gap = 6, across = ui.Center, color = look.WHITE } {
+  ui.box { row = true, w = ui.FILL, h = 44, padx = 10, gap = 6, across = ui.Center, color = look.colors.window } {
     if pane.focus then {
       ui.grab ()
       pane.focus = false
@@ -612,7 +611,7 @@ fn editor pane ref Browser = {
     if frame.front () == pane.window then for i in 0..ui.keyn {
       if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true
     }
-    let submit = ui.hinted 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, radius = 2 } look.BLACK "Name" look.GREY
+    let submit = ui.hinted 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = 2 } look.colors.text "Name" look.colors.quiet
     if button 9 "Cancel" ui.icons.Cross false || cancel then {
       pane.editing = Browse
       if requester == pane.window then status = std.fs.Ok
@@ -1000,9 +999,9 @@ fn keyboard pane ref Browser = {
 
 fn navbutton key int, icon std.ui.icons.Icon, enabled bool -> bool = {
   use std.ui
-  let p = ui.press key { w = 26, h = 24, gap = -16, across = ui.Center, along = ui.Center, radius = 4, hover = (if enabled then look.BUTTON else look.PAPER) } {
-    ui.icon icon false
-    if !enabled then ui.rect { w = 16, h = 16, color = 0x39403AB63AB63AB6 }
+  let p = ui.press key { w = 26, h = 24, gap = -16, across = ui.Center, along = ui.Center, radius = 4, hover = (if enabled then look.colors.button else look.colors.chrome) } {
+    look.icon icon look.colors.text
+    if !enabled then ui.rect { w = 16, h = 16, color = look.colors.veil }
   }
   p.clicked && enabled
 }
@@ -1013,12 +1012,12 @@ fn navigation pane ref Browser = {
     if navbutton 21 ui.icons.ChevronLeft (pane.cursor > 0) then travel pane (-1)
     if navbutton 22 ui.icons.ChevronRight (pane.cursor < pane.last) then travel pane 1
     let enabled = pane.place.root != GARDEN
-    let p = ui.press 23 { row = true, h = 24, padx = 9, gap = 6, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE, radius = 5, hover = (if enabled then look.BUTTON else look.PAPER) } {
+    let p = ui.press 23 { row = true, h = 24, padx = 9, gap = 6, across = ui.Center, border = 0.5, bordercolor = look.colors.outline, radius = 5, hover = (if enabled then look.colors.button else look.colors.chrome) } {
       ui.box { gap = -16 } {
-        ui.icon ui.icons.ChevronUp false
-        if !enabled then ui.rect { w = 16, h = 16, color = 0x39403AB63AB63AB6 }
+        look.icon ui.icons.ChevronUp look.colors.text
+        if !enabled then ui.rect { w = 16, h = 16, color = look.colors.veil }
       }
-      ui.label "Up" (if enabled then look.BLACK else look.MUTED) 12 false
+      ui.label "Up" (if enabled then look.colors.text else look.colors.faint) 12 false
     }
     if enabled && p.clicked then up pane
     ui.rect { w = ui.FILL }
@@ -1050,8 +1049,8 @@ fn sidebar pane ref Browser, width int = {
       let marked = id == pane.place.id
       let active = marked && frame.front () == pane.window
       let ink = look.ink active
-      let selectedcolor = if active then look.DARKGREY else if marked then look.SELCHROME else 0
-      let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 26, across = ui.Center, radius = 4, color = selectedcolor, hover = (if marked then selectedcolor else look.BUTTON) } { _ =>
+      let selectedcolor = if active then look.colors.accent else if marked then look.colors.selected else 0
+      let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 26, across = ui.Center, radius = 4, color = selectedcolor, hover = (if marked then selectedcolor else look.colors.button) } { _ =>
         if ui.pressin.owner == ui.els[ui.current].key then {
           if setting id then reveal pane id else if !marked then sources.press id
           if ui.pressin.clicks == 2 && marked then activate pane
@@ -1059,30 +1058,30 @@ fn sidebar pane ref Browser, width int = {
         ui.rect { w = 2 + 14 * look.min (look.max 0 (depth id pane.place.root)) (look.max 0 ((width - 132) / 14)) }
         if folder id then {
           let arrow = ui.press 7 { w = 18, h = 26, along = ui.Center, across = ui.Center } {
-            ui.icon (if expanded pane id then ui.icons.ChevronDown else ui.icons.ChevronRight) active
+            look.icon (if expanded pane id then ui.icons.ChevronDown else ui.icons.ChevronRight) (look.ink active)
           }
           if arrow.clicked then disclose pane id
         } else ui.rect { w = 18 }
-        ui.icon (symbol pane id) active
+        look.icon (symbol pane id) (look.ink active)
         ui.rect { w = 6 }
         if id > 0 then {
           let file = findfile id
           filename file ink
           let view = attached (target rows[file])
           if view >= 0 && sheets[view].scene != 0 then {
-            ui.rect { w = 6, h = 6, radius = 3, color = (if active then 0x3C0039D83C0034AB else 0x3C00305733A1201C) }
+            ui.rect { w = 6, h = 6, radius = 3, color = (if look.light ink then 0x3C0039D83C0034AB else 0x3C00305733A1201C) }
           }
         } else if running.item id then {
           let c = running.row id
           caption (running.name c) ink
-          ui.label (look.num "#" data.cells[c].id) (if active then look.WHITE else look.GREY) 11 false
+          ui.label (look.num "#" data.cells[c].id) (if active then look.colors.accenttext else look.colors.quiet) 11 false
         } else caption (title id) ink
-        if id == CELLS && data.cellsstate == data.Filled then ui.label (look.num "" data.ncells) (if active then look.WHITE else look.GREY) 11 false
+        if id == CELLS && data.cellsstate == data.Filled then ui.label (look.num "" data.ncells) (if active then look.colors.accenttext else look.colors.quiet) 11 false
         if sources.dynamic id && (sources.node id).kind == sources.Changes then {
           let t = (sources.node id).thread
-          if data.diffs[t] == data.Filled then ui.label (look.num "" (data.changecount t)) (if active then look.WHITE else look.GREY) 11 false
+          if data.diffs[t] == data.Filled then ui.label (look.num "" (data.changecount t)) (if active then look.colors.accenttext else look.colors.quiet) 11 false
         }
-        if id == SESSIONS && !opening then ui.label (look.num "" (split ())) (if active then look.WHITE else look.GREY) 11 false
+        if id == SESSIONS && !opening then ui.label (look.num "" (split ())) (if active then look.colors.accenttext else look.colors.quiet) 11 false
         ui.rect { w = 9 }
       }
       if p.clicked && !setting id then reveal pane id
@@ -1090,22 +1089,22 @@ fn sidebar pane ref Browser, width int = {
   }
 }
 
-fn rule = std.ui.rect { w = std.ui.FILL, h = 1, color = look.RULE }
-fn heading text str = std.ui.label text look.BLACK 16 true
-fn largeicon icon std.ui.icons.Icon = std.ui.sizedicon icon false 32
+fn rule = std.ui.rect { w = std.ui.FILL, h = 1, color = look.colors.rule }
+fn heading text str = std.ui.label text look.colors.text 16 true
+fn largeicon icon std.ui.icons.Icon = look.sizedicon icon look.colors.text 32
 fn newdrawing pane ref Browser = if button 2 "New Drawing..." std.ui.icons.Plus true then edit pane Create ""
 
 fn link pane ref Browser, id int, note str, value str = {
   use std.ui
-  let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 52, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.HOVER } {
+  let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 52, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.colors.hover } {
     if ui.pressin.owner == ui.els[ui.current].key then sources.press id
-    ui.icon (symbol pane id) false
+    look.icon (symbol pane id) look.colors.text
     ui.box { w = ui.FILL, gap = 2 } {
-      if id > 0 then filename (findfile id) look.BLACK else ui.cuttitle (title id) look.BLACK ui.Start
-      if note.len > 0 then ui.cutat note look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+      if id > 0 then filename (findfile id) look.colors.text else ui.cuttitle (title id) look.colors.text ui.Start
+      if note.len > 0 then ui.cutat note look.colors.quiet ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    if value.len > 0 then ui.label value look.GREY 11 false
-    ui.icon ui.icons.ChevronRight false
+    if value.len > 0 then ui.label value look.colors.quiet 11 false
+    look.icon ui.icons.ChevronRight look.colors.text
   }
   if p.clicked then {
     if sources.dynamic id && (sources.node id).kind == sources.Work then visit pane id (id - 1) else reveal pane id
@@ -1121,11 +1120,11 @@ fn empty pane ref Browser, desktop bool = {
     } else if !busy && desktop then {
       largeicon ui.icons.Display
       heading "No aliases yet"
-      ui.label "Make an alias from an open drawing." look.GREY 12 false
+      ui.label "Make an alias from an open drawing." look.colors.quiet 12 false
     } else if !busy then {
       largeicon ui.icons.PencilLine
       heading "Your first drawing"
-      ui.label "Sketch saves your work in this folder as you draw." look.GREY 12 false
+      ui.label "Sketch saves your work in this folder as you draw." look.colors.quiet 12 false
       ui.rect { h = 1 }
       newdrawing pane
     }
@@ -1150,23 +1149,23 @@ fn gallery pane ref Browser, w int = {
     ui.box { row = true, w = ui.FILL, across = ui.Center } {
       heading "Drawings"
       ui.rect { w = ui.FILL }
-      ui.label "Personal  /  Drawings" look.GREY 11 false
+      ui.label "Personal  /  Drawings" look.colors.quiet 11 false
     }
     if opening && n == 0 then {
-      ui.para (if busy then "Home is opening Personal on this computer. Your drawings will appear here." else "Home could not check your local drawings.") look.GREY
+      ui.para (if busy then "Home is opening Personal on this computer. Your drawings will appear here." else "Home could not check your local drawings.") look.colors.quiet
     }
     let side = ui.min 228 ((w - 56) / 2)
     ui.box { w = ui.FILL, row = true, gap = 16 } {
       for i in 0..ui.min 2 n {
         let r = rows[i]
         let p = ui.press r.id { w = side, gap = 8 } { p =>
-          ui.box { w = side, h = ui.min 144 side, pad = 9, border = 0.5, bordercolor = look.OUTLINE, color = (if p.hovered then look.PAPER else look.WHITE) } {
-            ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.LIGHTGREY } {
+          ui.box { w = side, h = ui.min 144 side, pad = 9, border = 0.5, bordercolor = look.colors.outline, color = (if p.hovered then look.colors.chrome else look.colors.window) } {
+            ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.colors.well } {
               pictures.show r.id r.revision (ui.min 126 (side - 18))
             }
           }
-          filename i look.BLACK
-          ui.label (info r.id) look.GREY 11 false
+          filename i look.colors.text
+          ui.label (info r.id) look.colors.quiet 11 false
         }
         if p.clicked then reveal pane r.id
       }
@@ -1195,8 +1194,8 @@ fn gallery pane ref Browser, w int = {
 fn property key str, value str = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = 22, across = ui.Center } {
-    ui.box { w = 104 } { ui.label key look.GREY 12 false }
-    caption value look.BLACK
+    ui.box { w = 104 } { ui.label key look.colors.quiet 12 false }
+    caption value look.colors.text
   }
 }
 
@@ -1209,7 +1208,7 @@ fn session pane ref Browser, i int, w int = {
   let program = if t >= 0 then rows[t].program else arr 32 byte
   let compact = pane.height < 540 && pane.window != frame.FILES
   ui.box { row = true, w = ui.FILL, h = (if compact then 46 else 40), padx = (if compact then 18 else 20), across = ui.Center } {
-    caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
+    caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.colors.quiet
     if pane.editing == Browse && view >= 0 && button 3 "Rename..." icons.Rename false then edit pane Rename row.name
   }
   rule ()
@@ -1219,73 +1218,73 @@ fn session pane ref Browser, i int, w int = {
   }
   if t >= 0 && rows[t].combined then {
     ui.box { w = ui.FILL, padx = 20, pady = 14, gap = 6 } {
-      ui.title "Changes combined" look.BLACK
-      ui.para "This drawing includes both offline saves." look.GREY
+      ui.title "Changes combined" look.colors.text
+      ui.para "This drawing includes both offline saves." look.colors.quiet
     }
     rule ()
   }
   if compact then {
     ui.box { row = true, w = ui.FILL, pad = 18, gap = 16, across = ui.Center } {
-      ui.box { w = 74, h = 92, radius = 2, border = 0.5, bordercolor = look.OUTLINE, along = ui.Center, across = ui.Center, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
+      ui.box { w = 74, h = 92, radius = 2, border = 0.5, bordercolor = look.colors.outline, along = ui.Center, across = ui.Center, color = look.colors.window, shadow = 3, shadowy = 2, shadowcolor = look.SHADE } {
         largeicon (if programs.known program then icons.PencilLine else icons.File)
       }
       ui.box { w = ui.FILL, gap = 8 } {
-        ui.cuttitle row.name look.BLACK ui.Start
+        ui.cuttitle row.name look.colors.text ui.Start
         if row.desktop && t >= 0 then {
-          caption "Alias of" look.GREY
-          filename t look.BLACK
+          caption "Alias of" look.colors.quiet
+          filename t look.colors.text
         }
         ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
-          if t >= 0 then ui.label (look.num "File " id) look.GREY 12 false
-          caption (if t < 0 then "Unavailable" else info id) look.BLACK
+          if t >= 0 then ui.label (look.num "File " id) look.colors.quiet 12 false
+          caption (if t < 0 then "Unavailable" else info id) look.colors.text
         }
-        caption (devices.label t) look.GREY
+        caption (devices.label t) look.colors.quiet
         devices.keep t
       }
     }
-    if t >= 0 && rows[t].interrupted then ui.para (if view < 0 then "The program stopped. Reopen the last save." else "The view closed unexpectedly. Open it again to continue.") look.BLACK
+    if t >= 0 && rows[t].interrupted then ui.para (if view < 0 then "The program stopped. Reopen the last save." else "The view closed unexpectedly. Open it again to continue.") look.colors.text
     return
   }
-  ui.box { w = ui.FILL, h = (if ui.winh > 850 then 226 else 150), along = ui.Center, across = ui.Center, color = look.LIGHTGREY } {
-    ui.box { w = 88, h = 106, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
+  ui.box { w = ui.FILL, h = (if ui.winh > 850 then 226 else 150), along = ui.Center, across = ui.Center, color = look.colors.well } {
+    ui.box { w = 88, h = 106, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.colors.outline, color = look.colors.window, shadow = 3, shadowy = 2, shadowcolor = look.SHADE } {
       largeicon (if programs.known program then icons.PencilLine else icons.File)
     }
   }
   rule ()
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 4 } {
     ui.box { row = true, w = ui.FILL, h = 30, across = ui.Center } {
-      ui.label "Session" look.BLACK 13 true
+      ui.label "Session" look.colors.text 13 true
       ui.rect { w = ui.FILL }
-      if id > 0 then ui.label (look.num "File " id) look.GREY 11 false
+      if id > 0 then ui.label (look.num "File " id) look.colors.quiet 11 false
     }
     if row.desktop then {
       ui.box { row = true, w = ui.FILL, h = 24, across = ui.Center } {
-        ui.box { w = 104 } { ui.text "Alias of" look.GREY }
-        if t >= 0 then filename t look.BLACK else ui.text "Unavailable" look.BLACK
+        ui.box { w = 104 } { ui.text "Alias of" look.colors.quiet }
+        if t >= 0 then filename t look.colors.text else ui.text "Unavailable" look.colors.text
       }
     }
     if !std.ap.equal program (arr 32 byte) then {
       if programs.known program then property "Program" "sketch.window.main"
       ui.box { row = w >= 500, w = ui.FILL, gap = 4, pady = 4 } {
-        ui.box { w = 100 } { ui.label "Revision" look.GREY 12 false }
+        ui.box { w = 100 } { ui.label "Revision" look.colors.quiet 12 false }
         let hash = std.base58.encode program
-        if w >= 500 then ui.label hash look.BLACK 11 false else ui.para hash look.BLACK
+        if w >= 500 then ui.label hash look.colors.text 11 false else ui.para hash look.colors.text
       }
     }
     property "Location" "This computer"
     ui.box { w = ui.FILL, row = true, h = 26, across = ui.Center } {
-      ui.box { w = 104 } { ui.label "Availability" look.GREY 12 false }
-      caption (devices.label t) look.BLACK
+      ui.box { w = 104 } { ui.label "Availability" look.colors.quiet 12 false }
+      caption (devices.label t) look.colors.text
       devices.keep t
     }
     property "My view" (if t < 0 then "Unavailable" else info id)
-    if t >= 0 && rows[t].interrupted then ui.para (if view < 0 then "The program stopped. Reopen the last save." else "The view closed unexpectedly. Open it again to continue.") look.BLACK
+    if t >= 0 && rows[t].interrupted then ui.para (if view < 0 then "The program stopped. Reopen the last save." else "The view closed unexpectedly. Open it again to continue.") look.colors.text
   }
   rule ()
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 10 } {
-    ui.title "Access" look.BLACK
+    ui.title "Access" look.colors.text
     property "You" "Owner"
-    if row.desktop then ui.para "This shortcut opens the same drawing and shares its saves." look.GREY else if view >= 0 then ui.para "A duplicate starts with the last save and keeps its own changes." look.GREY
+    if row.desktop then ui.para "This shortcut opens the same drawing and shares its saves." look.colors.quiet else if view >= 0 then ui.para "A duplicate starts with the last save and keeps its own changes." look.colors.quiet
   }
 }
 
@@ -1295,8 +1294,8 @@ fn directory pane ref Browser, id int = {
   let start = if desktop then split () else 0
   let n = if desktop then rows.len - start else split ()
   ui.box { row = true, w = ui.FILL, h = 46, padx = 20, across = ui.Center } {
-    caption (if desktop then "Personal   /   Desktop" else "Personal   /   Drawings") look.BLACK
-    if !opening then ui.label (look.num2 n (if n == 1 then " item" else " items")) look.GREY 11 false
+    caption (if desktop then "Personal   /   Desktop" else "Personal   /   Drawings") look.colors.text
+    if !opening then ui.label (look.num2 n (if n == 1 then " item" else " items")) look.colors.quiet 11 false
   }
   rule ()
   if n == 0 then empty pane desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } n (2 * rowheight pane.height) { j =>
@@ -1322,7 +1321,7 @@ fn category pane ref Browser, id int, w int = {
 
 fn footer pane ref Browser, id int, i int, w int = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.PAPER } {
+  ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.colors.chrome } {
     use std.ui.icons
     let t = original id
     if t >= 0 && rows[t].conflict then {
@@ -1344,8 +1343,8 @@ fn footer pane ref Browser, id int, i int, w int = {
       if button 7 "Open" icons.Window true then activate pane
     } else {
       if id == SKETCH then return programs.footer pane w
-      ui.icon icons.DiskDrive false
-      caption (if w >= 360 then "Personal   ·   This computer" else "Personal") look.GREY
+      look.icon icons.DiskDrive look.colors.text
+      caption (if w >= 360 then "Personal   ·   This computer" else "Personal") look.colors.quiet
       if id == GARDEN then {
         if button 44 "Settings..." icons.Table1d false then reveal pane SETTINGS
       } else if button 45 "Home" icons.Window false then frame.open frame.HOME
@@ -1359,8 +1358,8 @@ fn detail pane ref Browser, w int = {
   if running.item id then return running.view pane w
   let i = findfile id
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
-    ui.icon (if id == FIND then ui.icons.Things else symbol pane id) false
-    if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else if id == FIND then "Find a Program" else title id) look.BLACK ui.Start
+    look.icon (if id == FIND then ui.icons.Things else symbol pane id) look.colors.text
+    if i >= 0 then filename i look.colors.text else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else if id == FIND then "Find a Program" else title id) look.colors.text ui.Start
     if sources.dynamic id && (sources.node id).kind == sources.Chat then {
       if look.button 62 "Review Changes" false then reveal pane (work.roots[(sources.node id).thread] - 2)
     } else if sources.here id && pane.window == frame.FILES then {
@@ -1384,11 +1383,11 @@ fn detail pane ref Browser, w int = {
     } else if pane.editing == Browse && ready () && (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0 then newdrawing pane
   }
   ui.key (itemkey id)
-  ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, clip = true } {
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.colors.window, clip = true } {
     if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then running.list pane else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
-        ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
+        ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.colors.quiet
       } else if i >= 0 then session pane i w else category pane id w
     }
   }
@@ -1474,22 +1473,22 @@ fn comparison pane ref Browser, row Entry, w int = {
   let second = fs.same pane.alternate row.revision
   let visible = pairimage.w > 0 && std.scene.store.resourceof 0 pairimage.name >= 0
   if ready && preview.supported && !visible && !replaceimage then {
-    ui.box { w = ui.FILL, pad = 20, gap = 10, across = ui.Center, color = look.LIGHTGREY } {
-      ui.text "Previews unavailable" look.GREY
+    ui.box { w = ui.FILL, pad = 20, gap = 10, across = ui.Center, color = look.colors.well } {
+      ui.text "Previews unavailable" look.colors.quiet
       if !busy && button 55 "Retry Preview" ui.icons.Reload false then ask pane Review
     }
     rule ()
   } else if ready then {
     let side = ui.min 248 (ui.max 40 ((w - 64) / 2))
-    ui.box { row = true, w = ui.FILL, pad = 16, gap = 16, along = ui.Center, color = look.LIGHTGREY } {
+    ui.box { row = true, w = ui.FILL, pad = 16, gap = 16, along = ui.Center, color = look.colors.well } {
       for i in 0..2 {
         ui.box { w = side + 8, gap = 8, across = ui.Center } {
-          ui.box { w = side + 8, h = side + 8, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER, along = ui.Center, across = ui.Center } {
+          ui.box { w = side + 8, h = side + 8, pad = 4, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, shadow = 3, shadowy = 2, shadowcolor = look.SHADE, along = ui.Center, across = ui.Center } {
             if visible then ui.image.region pairimage 0 (i * 512) 512 512 side side else largeicon ui.icons.File
           }
           if i == 1 == second then ui.box { row = true, h = 24, gap = 5, across = ui.Center } {
-            ui.icon ui.icons.Checkmark false
-            ui.label "Original" look.BLACK 12 true
+            look.icon ui.icons.Checkmark look.colors.text
+            ui.label "Original" look.colors.text 12 true
           } else if !busy && button (53 + i) (if side >= 128 then "Use as Original" else "Choose") ui.icons.File false then {
             pane.alternate = if i == 1 then row.revision else fs.any ()
             ui.again ()
@@ -1500,21 +1499,21 @@ fn comparison pane ref Browser, row Entry, w int = {
     rule ()
   }
   ui.box { w = ui.FILL, pad = 20, gap = 10 } {
-    ui.title (if ready then "Keep both versions?" else "Changes need review") look.BLACK
-    if !row.pair then ui.para "Home can only compare two saved versions. All versions are still in the file history." look.GREY else if attached row.id >= 0 then ui.para "Close this drawing and refresh to compare the offline saves." look.GREY else if ready then {
-      ui.para "The original keeps its name and aliases. The other version becomes an independent file in Personal / Drawings." look.BLACK
+    ui.title (if ready then "Keep both versions?" else "Changes need review") look.colors.text
+    if !row.pair then ui.para "Home can only compare two saved versions. All versions are still in the file history." look.colors.quiet else if attached row.id >= 0 then ui.para "Close this drawing and refresh to compare the offline saves." look.colors.quiet else if ready then {
+      ui.para "The original keeps its name and aliases. The other version becomes an independent file in Personal / Drawings." look.colors.text
       property "New drawing" (recovered row)
       if std.ap.equal entries[0] entries[1] then {
         ui.box { row = w >= 500, w = ui.FILL, gap = 4 } {
-          ui.box { w = 100 } { ui.label "Revision" look.GREY 12 false }
+          ui.box { w = 100 } { ui.label "Revision" look.colors.quiet 12 false }
           let hash = std.base58.encode entries[0]
-          if w >= 500 then ui.label hash look.BLACK 11 false else ui.para hash look.BLACK
+          if w >= 500 then ui.label hash look.colors.text 11 false else ui.para hash look.colors.text
         }
       } else for i in 0..2 {
-        ui.label (if i == 0 then "Original program" else "Copy program") look.GREY 12 false
-        ui.para (std.base58.encode entries[if second then 1 - i else i]) look.BLACK
+        ui.label (if i == 0 then "Original program" else "Copy program") look.colors.quiet 12 false
+        ui.para (std.base58.encode entries[if second then 1 - i else i]) look.colors.text
       }
-    } else ui.para "Two offline saves could not be combined safely. Compare them before you continue drawing." look.BLACK
+    } else ui.para "Two offline saves could not be combined safely. Compare them before you continue drawing." look.colors.text
   }
 }
 

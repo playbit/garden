@@ -1,37 +1,178 @@
 -- sys.home.look: the pieces every region of Home is made of: its
--- colours and measures, a row, a section's title, a key and its value, a
+-- colors and measures, a row, a section's title, a key and its value, a
 -- link, a button, a chat bubble, and the texts they show built from the
 -- tables' numbers and names.
 
-const WHITE u64 = 0x3C003C003C003C00
-const BLACK u64 = 0x3C00000000000000
+-- ---- Colors ----
 
--- Secondary text on light surfaces.
-const GREY u64 = DIMCHROME
+-- The colors a person can choose, each 0xRRGGBB in Display P3. The rest
+-- of Home's colors derive from them.
+type Palette = rec
+  window u32,
+  text u32,
+  accent u32,
+  desktop u32,
+  title u32,
+  sky u32,
+  highlight u32
 
--- A row on the path to what is selected, and the rules.
-const PATH u64 = 0x3C0039C939C939C9
+-- Every color Home draws its own parts in: linear Display P3 with
+-- straight alpha, as a scene node takes it.
+-- In order: the grounds, with titlebar a dialog's top. Words, from the
+-- plainest to the faintest, and a comment's prose. Fills of what can be
+-- pressed or is selected, path being on the way to what is, and the grip
+-- between windows. Lines, and the veil over an icon that is off. The
+-- accent of a primary action or a selection, its stronger form, and the
+-- ink that reads on both. The rail and its captions. Skyview, the words,
+-- the empty places and a carried row on it, and its clock. The grounds of
+-- code taken out and put in.
+type Colors = rec
+  window u64,
+  chrome u64,
+  well u64,
+  browser u64,
+  titlebar u64,
+  text u64,
+  soft u64,
+  quiet u64,
+  faint u64,
+  prose u64,
+  button u64,
+  selected u64,
+  path u64,
+  hover u64,
+  pressed u64,
+  grip u64,
+  rule u64,
+  chromerule u64,
+  outline u64,
+  veil u64,
+  accent u64,
+  strong u64,
+  accenttext u64,
+  desktop u64,
+  title u64,
+  dimtitle u64,
+  sky u64,
+  skytext u64,
+  skyfill u64,
+  skyrow u64,
+  clock u64,
+  highlight u64,
+  removed u64,
+  added u64
 
-const RULE u64 = 0x3C0039C939C939C9
+global colors Colors = derive (builtin ())
 
--- Light Home desktop, window chrome and Archipelago controls.
-const ONCHROME u64 = BLACK
+fn builtin -> Palette = Palette { window = 0xFFFFFF, text = 0x000000, accent = 0x3C3C3C, desktop = 0xDADFE2, title = 0x3E4549, sky = 0x8A9CA9, highlight = 0x00C8FF }
 
-const HOVER u64 = 0x2E66000000000000
-const PRESS u64 = 0x34CD000000000000
-const MUTED u64 = 0x3C0033A133A133A1
-const OUTLINE u64 = PRESS
-const TITLE u64 = 0x3C0038C738C738C7
-const TITLEHIGHLIGHT u64 = 0x3C0039D839D839D8
-const PAPER u64 = 0x3c003ab63ab63ab6
-const DIMCHROME u64 = 0x3c00305730573057
-const FAINTCHROME u64 = 0x3c002ac42ac42ac4
-const SELCHROME u64 = 0x3c0038ac38ac38ac
-const MENURULE u64 = 0x3c0038ac38ac38ac
-const LIGHTGREY u64 = 0x3c003b1a3b1a3b1a
-const DARKGREY u64 = 0x3c0029c929c929c9
-const BUTTON u64 = 0x3c00398d398d398d
-const CHROME u64 = PAPER
+-- Shadows, and what dims Home behind a dialog, are black under any
+-- palette.
+const SHADOW u64 = 0x34CD000000000000
+
+const SHADE u64 = 0x2E66000000000000
+
+-- A weight given to tone is the color it makes in the built-in palette.
+-- Words on the sky are the lighter of window and text. They are white on
+-- the built-in sky, where black would have more contrast.
+fn derive p Palette -> Colors = {
+  var c = Colors { }
+  c.window = opaque p.window
+  c.chrome = tone p 0xECECEC
+  c.well = tone p 0xF2F2F2
+  c.browser = tone p 0xF6F7F9
+  c.titlebar = tone p 0xCBCBCB
+  c.text = opaque p.text
+  c.soft = tone p 0x414141
+  c.quiet = tone p 0x676767
+  c.faint = tone p 0x868686
+  c.prose = clear c.text 0.8
+  c.button = tone p 0xD9D9D9
+  c.selected = tone p 0xC9C9C9
+  c.path = tone p 0xDDDDDD
+  c.hover = clear c.text 0.1
+  c.pressed = clear c.text 0.3
+  c.grip = clear c.text 0.2
+  c.rule = tone p 0xDDDDDD
+  c.chromerule = tone p 0xC9C9C9
+  c.outline = clear c.text 0.3
+  c.veil = clear c.chrome 0.65625
+  c.accent = opaque p.accent
+  let onwindow = contrast c.window c.accent > contrast c.text c.accent
+  c.strong = if onwindow then c.text else c.window
+  c.accenttext = if onwindow then c.window else c.text
+  c.desktop = opaque p.desktop
+  c.title = opaque p.title
+  c.dimtitle = opaque (mix p.desktop p.title 0x9B9FA1)
+  c.sky = opaque p.sky
+  c.skytext = if luminance c.window > luminance c.text then c.window else c.text
+  c.skyfill = clear c.skytext 0.2
+  c.skyrow = clear c.skytext 0.15625
+  c.clock = clear (tone p 0xDFF3FF) 0.3687
+  c.highlight = opaque p.highlight
+  c.removed = tint c.window 0x3AA03AA03C00
+  c.added = tint c.window 0x3AD03BA039F0
+  c
+}
+
+fn tone p Palette, weight u32 -> u64 = opaque (mix p.window p.text weight)
+
+-- a over b, channel by channel: all of a where the weight's channel is
+-- 255 and none where it is 0.
+fn mix a u32, b u32, weight u32 -> u32 = {
+  var c = u32 0
+  for i in 0..3 {
+    let shift = u32 (8 * i)
+    let w = weight >> shift & 255
+    c = c | ((a >> shift & 255) * w + (b >> shift & 255) * (255 - w) + 127) / 255 << shift
+  }
+  c
+}
+
+-- An opaque color with each channel multiplied by the linear one of by.
+fn tint color u64, by u64 -> u64 = {
+  var c = u64 0x3C00 << 48
+  for i in 0..3 {
+    let shift = u64 (16 * i)
+    c = c | std.ui.half (f32 (channel color i * channel by i)) << shift
+  }
+  c
+}
+
+fn clear color u64, alpha f32 -> u64 = color & 0xFFFFFFFFFFFF | std.ui.half alpha << 48
+fn opaque rgb u32 -> u64 = u64 0x3C00 << 48 | linear (rgb & 255) << 32 | linear (rgb >> 8 & 255) << 16 | linear (rgb >> 16)
+
+-- An 8-bit channel as linear light: the sRGB curve, whose power of 2.4
+-- is a square times that square's fifth root. The square is at least
+-- 0.008, so eight Newton steps from 1 are exact in binary16.
+fn linear v u32 -> u64 = {
+  let x = float v / 255
+  if x <= 0.04045 then return std.ui.half (f32 (x / 12.92))
+  let y = (x + 0.055) / 1.055
+  let square = y * y
+  var root = float 1
+  for _ in 0..8 { root = (4 * root + square / (root * root * root * root)) / 5 }
+  std.ui.half (f32 (square * root))
+}
+
+fn channel color u64, i int -> float = std.scene.store.unhalf (color >> u64 (16 * i) & 0xFFFF)
+fn luminance color u64 -> float = 0.2290 * channel color 0 + 0.6917 * channel color 1 + 0.0793 * channel color 2
+
+fn contrast a u64, b u64 -> float = {
+  let x = luminance a + 0.05
+  let y = luminance b + 0.05
+  if x > y then x / y else y / x
+}
+
+-- Whether an icon beside words in ink is the kit's white one or its black
+-- one. At 0.18 a color has the same contrast with both.
+fn light ink u64 -> bool = luminance ink > 0.18
+
+fn icon i std.ui.icons.Icon, ink u64 = sizedicon i ink std.ui.icons.SIZE
+fn sizedicon i std.ui.icons.Icon, ink u64, size int = std.ui.sizedicon i (light ink) size
+
+-- ---- Measures ----
+
 const TOPBAR int = 34
 const ROUND int = 4
 const CARDROUND int = 0
@@ -49,21 +190,21 @@ const GAP int = 8
 
 -- A pressable row keyed k, 24 high, its content indent in from its left
 -- and then what the block describes, which is given what happened to the
--- row. Black when focused, grey when on the path.
+-- row. Strong when focused, and marked when on the path.
 fn row k int, indent int, focused bool, onpath bool, body (fn std.ui.Press) -> std.ui.Press = {
   use std.ui
   ui.press k { row = true, w = ui.FILL, h = ROW, padx = 8, pady = 4, gap = GAP, across = ui.Center, radius = ROUND } { p =>
     if indent > 0 then ui.rect { w = indent }
-    if focused then ui.paint BLACK else if onpath then ui.paint PATH
+    if focused then ui.paint colors.strong else if onpath then ui.paint colors.path
     body p
   }
 }
 
--- Ink on a row: white on a focused one.
-fn ink focused bool -> u64 = if focused then WHITE else BLACK
+-- Ink on a row or a button: on a focused one, what reads on the accent.
+fn ink focused bool -> u64 = if focused then colors.accenttext else colors.text
 
 -- The small dot that says a node or a thread has changes.
-fn dot focused bool = std.ui.icon std.ui.icons.Breadcrumb focused
+fn dot focused bool = icon std.ui.icons.Breadcrumb (ink focused)
 
 -- An icon's place left empty: a chevron's, on a row without one.
 fn blank = std.ui.rect { w = ICON, h = ICON }
@@ -83,8 +224,8 @@ fn kindicon kind data.EntryKind -> std.ui.icons.Icon = match kind {
 fn title s str, n int = {
   use std.ui
   ui.box { row = true, h = ROW, gap = GAP, across = ui.Center } {
-    ui.title s BLACK
-    if n >= 0 then ui.text (num "" n) GREY
+    ui.title s colors.text
+    if n >= 0 then ui.text (num "" n) colors.quiet
   }
 }
 
@@ -93,7 +234,7 @@ fn kv key str, value str, keyw int, keycolor u64 = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = ROW, across = ui.Center } {
     ui.box { w = keyw } { ui.text key keycolor }
-    ui.cut value BLACK ui.Start
+    ui.cut value colors.text ui.Start
   }
 }
 
@@ -117,20 +258,20 @@ fn link k int, s str, color u64 -> bool = {
 
 -- Primary and secondary actions share the same hit rectangle.
 fn button k int, s str, filled bool -> bool = {
-  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then DARKGREY else BUTTON), radius = 6, hover = (if filled then BLACK else SELCHROME), pressed = (if filled then BLACK else TITLE) } {
-    std.ui.label s (if filled then WHITE else BLACK) 11 false
+  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then colors.accent else colors.button), radius = 6, hover = (if filled then colors.strong else colors.selected), pressed = (if filled then colors.strong else colors.titlebar) } {
+    std.ui.label s (ink filled) 11 false
   }
   p.clicked
 }
 
 -- A bubble of the conversation, at most widest wide: a person's (mine)
--- at the right, light grey with black text; an agent's at the left, dark
--- grey with black text.
+-- at the right, in a button's color; an agent's at the left, in the
+-- window's.
 fn bubble s str, mine bool, widest int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) } {
-    ui.box { padx = 12, pady = 8, color = (if mine then BUTTON else WHITE), radius = BUBBLEROUND } {
-      ui.latin.paragraph s BLACK (max 1 (widest - 24)) (ui.latin.medium ())
+    ui.box { padx = 12, pady = 8, color = (if mine then colors.button else colors.window), radius = BUBBLEROUND } {
+      ui.latin.paragraph s colors.text (max 1 (widest - 24)) (ui.latin.medium ())
     }
   }
 }
@@ -138,7 +279,7 @@ fn bubble s str, mine bool, widest int = {
 -- A grey line centred across the box it is in.
 fn note s str = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, along = ui.Center } { ui.text s GREY }
+  ui.box { row = true, w = ui.FILL, along = ui.Center } { ui.text s colors.quiet }
 }
 
 -- How wide text s is in units (std.ui.wide), or in the weight of a

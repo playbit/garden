@@ -2,8 +2,6 @@
 const BUTTON int = frame.BAR
 
 const GAP int = BUTTON + 8
-const BACKGROUND u64 = 0x3C003A1639E7399C
-const INK u64 = 0x3C002C442B9E2A2A
 
 global active int = frame.NONE
 global fullscreen bool
@@ -649,22 +647,22 @@ fn options id int, add bool, clicked bool = {
   }
   if popup != id || adding != add then return
   let shown = showmenu
-  ui.menu 1 (ref showmenu) { w = 224, maxh = ui.winh - GAP, scroll = true, pad = 5, radius = 6, color = look.WHITE, shadow = 14, shadowy = 6, shadowcolor = look.PRESS } {
+  ui.menu 1 (ref showmenu) { w = 224, maxh = ui.winh - GAP, scroll = true, pad = 5, radius = 6, color = look.colors.window, shadow = 14, shadowy = 6, shadowcolor = look.SHADOW } {
     if add then {
       if files.available () && files.freewindow () >= 0 && frame.command 10 "New Browser" then files.separate (files.bywindow frame.FILES)
       if files.available () && frame.command 11 "Find a Program..." then files.home files.FIND
-      ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+      ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
       frame.commands 2 id
       if data.live then {
-        ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+        ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
         sign_in.control ()
       }
     } else if frame.isbrowser id then {
       frame.commands 3 id
-      ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+      ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
       ui.key 31
       ui.box { w = ui.FILL } { frame.commands 1 id }
-      ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+      ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
       ui.key 32
       ui.box { w = ui.FILL } {
         let pane = files.bywindow id
@@ -690,22 +688,22 @@ fn caption i int, name str = {
   let selected = active == id
   ui.box { w = ui.FILL, h = GAP, row = true, across = ui.Center, fade = (if transition then 1 else 0), curve = std.scene.EaseOut, duration = 100 } {
     if selected then {
-      let close = ui.press 1 { w = BUTTON, h = GAP, along = ui.Center, across = ui.Center, pressed = look.PRESS } {
-        ui.box { fade = 0.08 } { ui.sizedicon ui.icons.Cross false 14 }
+      let close = ui.press 1 { w = BUTTON, h = GAP, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } {
+        ui.box { fade = 0.08 } { look.sizedicon ui.icons.Cross look.colors.title 14 }
       }
       if close.clicked then frame.close id
     } else ui.rect { w = BUTTON }
     ui.press 2 { w = ui.FILL, h = GAP, along = ui.Center, across = ui.Center } { p =>
       drag i false
       ui.box { w = ui.FILL, maxw = 224 } {
-        ui.cutat name (if selected then INK else 0x3C00366F36053565) ui.Center (ui.latin.medium ()) (13 * 64)
+        ui.cutat name (if selected then look.colors.title else look.colors.dimtitle) ui.Center (ui.latin.medium ()) (13 * 64)
         if selected then options id false (p.clicked && tap)
       }
       if p.clicked && !tap && slide != id then reveal = id
     }
     if selected then {
-      let expand = ui.press 3 { w = BUTTON, h = GAP, along = ui.Center, across = ui.Center, pressed = look.PRESS } {
-        ui.rect { w = 10, h = 10, border = 1.5, bordercolor = INK }
+      let expand = ui.press 3 { w = BUTTON, h = GAP, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } {
+        ui.rect { w = 10, h = 10, border = 1.5, bordercolor = look.colors.title }
       }
       if expand.clicked then {
         frame.focus id
@@ -717,8 +715,10 @@ fn caption i int, name str = {
 
 fn plus id int = {
   use std.ui
-  ui.press 9 { w = GAP, h = BUTTON, along = ui.Center, across = ui.Center, pressed = look.PRESS } { p =>
-    ui.box { fade = (if id == active then 0.08 else 0.76) } { ui.icon ui.icons.Plus false }
+  ui.press 9 { w = GAP, h = BUTTON, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } { p =>
+    ui.box { fade = (if id == active then 0.08 else 0.76) } {
+      look.icon ui.icons.Plus look.colors.title
+    }
     if p.clicked then activate id
     options id true p.clicked
   }
@@ -762,7 +762,7 @@ fn tile i int, x int, amount f32 = {
             if active == id then ui.rect { w = w, h = h, radius = 4, shadow = 0.5, shadowy = 0.5, spread = 1, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.20 << 48 }
             ui.rect { w = w, h = h, radius = 4, spread = 0.5, blend = std.scene.PlusDarker, shadowcolor = ui.half 0.15 << 48 }
           }
-          ui.press 4 { w = w, h = h, clip = true, radius = radius, color = (if frame.isbrowser id then 0x3C003B943B713B5F else look.WHITE) } {
+          ui.press 4 { w = w, h = h, clip = true, radius = radius, color = (if frame.isbrowser id then look.colors.browser else look.colors.window) } {
             if raised then bodyindex = ui.current
             frame.contents id w h
           }
@@ -789,7 +789,7 @@ fn tile i int, x int, amount f32 = {
           plus id
           ui.press 5 { w = GAP, h = ui.FILL, along = ui.Center, across = ui.Center } { p =>
             drag i true
-            ui.rect { w = 4, h = ui.min 116 (full / 3), radius = 2, color = (if p.held then look.DARKGREY else ui.half 0.20 << 48) }
+            ui.rect { w = 4, h = ui.min 116 (full / 3), radius = 2, color = (if p.held then look.colors.accent else look.colors.grip) }
           }
           ui.rect { h = BUTTON }
         }
@@ -859,7 +859,7 @@ fn page current bool, space Space, dy f32 = {
   let lifted = if transition || slide == frame.NONE then active else slide
   let off = if current then scroll else if full then Some (f32 0) else Some rails[r].off
   ui.key (if current == alternate then 2901 else 2900)
-  ui.box { overlay = true, w = ui.winw, h = ui.winh, row = true, clip = true, scroll = !full, scrollto = off, offsety = dy, padx = GAP, color = BACKGROUND } {
+  ui.box { overlay = true, w = ui.winw, h = ui.winh, row = true, clip = true, scroll = !full, scrollto = off, offsety = dy, padx = GAP, color = look.colors.desktop } {
     if current then scrollkey = ui.els[ui.current].key
     if !full && !transition && neighbor r (-1) 1 < 0 then plus frame.NONE else ui.box { w = (if full then ui.winw else extent r), h = ui.winh, gap = -ui.winh } {
       if full then tile (frame.index space.id) 0 1 else {
@@ -921,9 +921,6 @@ global gripy f32
 global hiddenleft f32
 global dragx f32
 global dragy f32
-
-const HIGHLIGHT u64 = 0x3C003C00389F0000
-const SKY u64 = 0x3C00365935523411
 
 fn overview -> bool = mapping || altitude > 0
 fn flying -> bool = if mapping then altitude < 1 else altitude > 0
@@ -1141,7 +1138,7 @@ fn destination id int, r int, n int, x f32, y f32, w int, h int, hidden f32 = {
   let captured = if label then movingrow == n else id != frame.NONE && carried == id
   ui.key (if label then 13000 + n else if id == frame.NONE then 10000 + r else 6000 + id)
   ui.box { overlay = true, offsetx = (if captured then fromx else x), offsety = (if captured then fromy else y) } {
-    let edge = if !label && movingrow < 0 && carried == frame.NONE && mapchoice == id && mapdesk == r then HIGHLIGHT else 0
+    let edge = if !label && movingrow < 0 && carried == frame.NONE && mapchoice == id && mapdesk == r then look.colors.highlight else 0
     ui.press 1 { w = w, h = h, radius = int (4 / zoom + 0.5), border = 3 / zoom, bordercolor = edge } { hit =>
       if !mapping || ui.sunk != 0 || context != frame.NONE then return
       let key = ui.els[ui.current].key
@@ -1329,7 +1326,7 @@ fn legend n int, m Map = {
   let size = int (33 / zoom + 0.5)
   let number = look.num "" (n + 1)
   ui.box { offsety = 12 / zoom - f32 (size / 2), w = int (58 / zoom + 0.5), h = ui.winh, across = ui.Center } {
-    ui.label number look.WHITE size false
+    ui.label number look.colors.skytext size false
   }
   let first = if space.full then -1 else neighbor space.id (-1) 1
   let single = first < 0 || neighbor space.id first 1 < 0
@@ -1341,7 +1338,7 @@ fn legend n int, m Map = {
     loop {
       let title = if space.full then name space.id else if i < 0 then look.words "Empty rail" else name frame.stack[i].id
       ui.box { w = ui.FILL, h = height, along = ui.Center } {
-        ui.cutat title look.WHITE ui.Start (ui.latin.medium ()) (int (832 / zoom + 0.5))
+        ui.cutat title look.colors.skytext ui.Start (ui.latin.medium ()) (int (832 / zoom + 0.5))
       }
       if single then break
       i = neighbor space.id i 1
@@ -1361,7 +1358,7 @@ fn rowview n int, y f32, m Map, lifted int, slot Gap = {
   let curve = if !moving && (movingrow >= 0 || expanded carried >= 0) then std.scene.EaseOut else std.scene.NoCurve
   ui.key (if space.full then 8000 + r else 50000 + r)
   ui.box { overlay = true, w = m.wide, h = ui.winh, gap = -ui.winh, offsety = y, curve = curve, duration = SLIDE, fade = (if moving then 0.1 else 0) } {
-    if moving then ui.rect { w = m.wide, h = ui.winh, color = 0x31003C003C003C00, radius = int (6 / zoom) }
+    if moving then ui.rect { w = m.wide, h = ui.winh, color = look.colors.skyrow, radius = int (6 / zoom) }
     if !flying () then legend n m
     let left = int m.left
     let clipped = !space.full && start r m < m.left
@@ -1370,7 +1367,7 @@ fn rowview n int, y f32, m Map, lifted int, slot Gap = {
       if space.full then {
         ui.box { w = ui.winw, h = ui.winh, padx = GAP } { tile (frame.index r) 0 1 }
       } else if rails[r].last == frame.NONE then {
-        ui.rect { w = ui.winw, h = height, color = 0x32663C003C003C00, radius = int (4 / zoom) }
+        ui.rect { w = ui.winw, h = height, color = look.colors.skyfill, radius = int (4 / zoom) }
       } else {
         let shift = start r m - m.left + f32 GAP * (1 - m.fade)
         let inset = f32 GAP * (1 - m.fade)
@@ -1405,8 +1402,8 @@ fn targets n int, m Map -> bool = {
       ui.key (11000 + r)
       let size = ui.min ui.winh (int (32 / zoom))
       ui.box { overlay = true, offsetx = m.left + f32 (ui.winw - size), offsety = y } {
-        let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.PRESS } {
-          ui.sizedicon ui.icons.Cross true (size / 2)
+        let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } {
+          look.sizedicon ui.icons.Cross look.colors.skytext (size / 2)
         }
         closing = close.clicked
       }
@@ -1427,9 +1424,9 @@ fn targets n int, m Map -> bool = {
 
 fn contextitem k int, icon std.ui.icons.Icon, text str -> bool = {
   use std.ui
-  let hit = ui.press k { row = true, w = ui.FILL, h = int (26 / zoom), padx = int (10 / zoom), gap = int (6 / zoom), across = ui.Center, hover = look.HOVER, pressed = look.PRESS } {
-    ui.sizedicon icon false (int (16 / zoom))
-    ui.label text look.BLACK (int (13 / zoom + 0.5)) false
+  let hit = ui.press k { row = true, w = ui.FILL, h = int (26 / zoom), padx = int (10 / zoom), gap = int (6 / zoom), across = ui.Center, hover = look.colors.hover, pressed = look.colors.pressed } {
+    look.sizedicon icon look.colors.text (int (16 / zoom))
+    ui.label text look.colors.text (int (13 / zoom + 0.5)) false
   }
   hit.clicked
 }
@@ -1449,7 +1446,7 @@ fn actions m Map = {
   }
   ui.key 60002
   ui.box { overlay = true, offsetx = x, offsety = y } {
-    ui.box { w = w, h = h, pady = int (4 / zoom), radius = int (5 / zoom), color = look.PAPER, shadow = 14 / zoom, shadowy = 4 / zoom, shadowcolor = look.PRESS } {
+    ui.box { w = w, h = h, pady = int (4 / zoom), radius = int (5 / zoom), color = look.colors.chrome, shadow = 14 / zoom, shadowy = 4 / zoom, shadowcolor = look.SHADOW } {
       if contextitem 1 ui.icons.Window "Activate" then dive id true
       if contextitem 2 ui.icons.Cross "Close" then {
         context = frame.NONE
@@ -1485,9 +1482,9 @@ fn clock m Map = {
   let height = ui.min (dp 36) (m.tall - 2 * pad)
   ui.key 61001
   ui.box { overlay = true, offsetx = f32 pad, offsety = f32 (m.tall - pad - height), fade = 1 - m.fade } {
-    ui.press 1 { row = true, w = width, h = height, padx = dp 8, gap = dp 8, across = ui.Center, clip = true, radius = dp 12, color = 0x35E63C003B2C39E7, border = 0.5 / zoom, bordercolor = look.WHITE } { _ =>
-      ui.sizedicon ui.icons.Garden false (dp 20)
-      ui.cutat (settings.now (width < dp 204)) look.BLACK ui.Start (ui.latin.medium ()) (dp (16 * 64))
+    ui.press 1 { row = true, w = width, h = height, padx = dp 8, gap = dp 8, across = ui.Center, clip = true, radius = dp 12, color = look.colors.clock, border = 0.5 / zoom, bordercolor = look.colors.window } { _ =>
+      look.sizedicon ui.icons.Garden look.colors.text (dp 20)
+      ui.cutat (settings.now (width < dp 204)) look.colors.text ui.Start (ui.latin.medium ()) (dp (16 * 64))
     }
   }
 }
@@ -1502,7 +1499,7 @@ fn atlas = {
   var slot = Gap { }
   if lifted >= 0 || movingrow >= 0 then slot = gap m
   ui.key 5000
-  ui.box { overlay = true } { ui.rect { w = m.wide + 1, h = m.tall + 1, color = SKY } }
+  ui.box { overlay = true } { ui.rect { w = m.wide + 1, h = m.tall + 1, color = look.colors.sky } }
   var row = 0
   for n in 0..nspaces + 1 {
     let space = spaces[n]
@@ -1533,7 +1530,7 @@ fn atlas = {
     }
     ui.key 5005
     ui.box { overlay = true, offsetx = px, offsety = py } {
-      ui.rect { w = tw, h = th, radius = radius, border = 3 / zoom, bordercolor = HIGHLIGHT }
+      ui.rect { w = tw, h = th, radius = radius, border = 3 / zoom, bordercolor = look.colors.highlight }
     }
   }
   let bar = ui.max 1 (int (3 / zoom))
@@ -1542,13 +1539,13 @@ fn atlas = {
     let y = ui.clampf (line m top - f32 (m.gap + bar) / 2) 0 (f32 (m.tall - bar))
     ui.key 5006
     ui.box { overlay = true, offsetx = m.left, offsety = y } {
-      ui.rect { w = ui.winw, h = bar, radius = bar / 2, color = HIGHLIGHT }
+      ui.rect { w = ui.winw, h = bar, radius = bar / 2, color = look.colors.highlight }
     }
   } else if lifted >= 0 && !slot.full && !slot.create && (full || slot.rail != frame.stack[lifted].rail) then {
     let x = std.paint.high m.left (start slot.rail m + f32 slot.x - f32 m.gap / 2)
     ui.key 5007
     ui.box { overlay = true, offsetx = x, offsety = line m (railindex slot.rail) } {
-      ui.rect { w = bar, h = preview false, radius = bar / 2, color = HIGHLIGHT }
+      ui.rect { w = bar, h = preview false, radius = bar / 2, color = look.colors.highlight }
     }
   }
   ui.key 5002
@@ -1580,8 +1577,8 @@ fn atlas = {
     if canadd () then {
       ui.key 5008
       ui.box { overlay = true, offsetx = m.left, offsety = m.button } {
-        let add = ui.press 1 { w = int (40 / zoom), h = int (24 / zoom), radius = int (4 / zoom), along = ui.Center, across = ui.Center, color = (if slot.create then HIGHLIGHT else 0x32663C003C003C00), pressed = look.PRESS } {
-          ui.sizedicon ui.icons.Plus true (int (16 / zoom))
+        let add = ui.press 1 { w = int (40 / zoom), h = int (24 / zoom), radius = int (4 / zoom), along = ui.Center, across = ui.Center, color = (if slot.create then look.colors.highlight else look.colors.skyfill), pressed = look.colors.pressed } {
+          look.sizedicon ui.icons.Plus look.colors.skytext (int (16 / zoom))
         }
         if add.clicked then { let _ = addrail () }
       }

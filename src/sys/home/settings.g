@@ -60,18 +60,18 @@ fn view pane ref files.Browser, id int, w int = {
       files.link pane files.ACCOUNT (if sign_in.name.len > 0 then sign_in.title () else "Signed out") ""
     }
   } else if id == files.NETWORK then network () else if id == files.STORAGE then {
-    look.kv "Volume" "Personal" 120 look.GREY
-    look.kv "Device" "This computer" 120 look.GREY
-    look.kv "Drawings" (devices.summary ()) 120 look.GREY
-    if files.listed then look.kv "Desktop aliases" (look.num "" (files.rows.len - files.split ())) 120 look.GREY
+    look.kv "Volume" "Personal" 120 look.colors.quiet
+    look.kv "Device" "This computer" 120 look.colors.quiet
+    look.kv "Drawings" (devices.summary ()) 120 look.colors.quiet
+    if files.listed then look.kv "Desktop aliases" (look.num "" (files.rows.len - files.split ())) 120 look.colors.quiet
     files.link pane files.DEVICES "Offline drawings" ""
     if !files.busy && files.button 43 "Refresh Files" ui.icons.Reload false then files.ask pane files.Browse
   } else if id == files.DATE_TIME then {
     let narrow = w < 240
-    if narrow then ui.text (now false) look.BLACK else look.kv "Clock" (now false) 100 look.GREY
+    if narrow then ui.text (now false) look.colors.text else look.kv "Clock" (now false) 100 look.colors.quiet
     var zone = look.words (if offset < 0 then "UTC-" else "UTC+")
     data.add (ref zone) (hours (if offset < 0 then -offset else offset))
-    look.kv "Display offset" zone 100 look.GREY
+    look.kv "Display offset" zone 100 look.colors.quiet
     ui.box { row = !narrow, gap = 6 } {
       ui.box { row = true, gap = 6 } {
         if look.button 1 "-1 h" false then adjust (-60)
@@ -83,9 +83,9 @@ fn view pane ref files.Browser, id int, w int = {
         if look.button 5 "+1 h" false then adjust 60
       }
     }
-    ui.para "This offset applies to the Skyview clock for this session." look.GREY
+    ui.para "This offset applies to the Skyview clock for this session." look.colors.quiet
   } else if id == files.ACCOUNT then {
-    look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.GREY
+    look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.colors.quiet
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
   }
 }
@@ -100,7 +100,7 @@ global disabled u32 = 2
 
 fn network = {
   use std.ui
-  ui.para "Demo interfaces. Changes only affect this preview." look.GREY
+  ui.para "Demo interfaces. Changes only affect this preview." look.colors.quiet
   for i in 0..3 {
     files.rule ()
     let bit = u32 1 << u32 i
@@ -108,8 +108,8 @@ fn network = {
     ui.box { row = true, w = ui.FILL, across = ui.Center } {
       files.heading (if i == 0 then "Ethernet 1" else if i == 1 then "Ethernet 2" else "Wi-Fi")
       ui.rect { w = ui.FILL }
-      let hit = ui.press (20 + i) { row = true, w = 36, h = 24, padx = 3, along = (if on then ui.End else ui.Start), across = ui.Center, radius = 12, color = (if on then look.DARKGREY else look.BUTTON) } {
-        ui.rect { w = 18, h = 18, radius = 9, color = look.WHITE, shadow = 0.5, shadowcolor = look.PRESS }
+      let hit = ui.press (20 + i) { row = true, w = 36, h = 24, padx = 3, along = (if on then ui.End else ui.Start), across = ui.Center, radius = 12, color = (if on then look.colors.accent else look.colors.button) } {
+        ui.rect { w = 18, h = 18, radius = 9, color = (if on then look.colors.accenttext else look.colors.window), shadow = 0.5, shadowcolor = look.SHADOW }
       }
       if hit.clicked then {
         disabled = disabled ^ bit
@@ -117,11 +117,11 @@ fn network = {
       }
     }
     ui.box { w = ui.FILL, gap = 2 } {
-      look.kv "MAC address" (if i == 0 then "02:00:00:00:00:01" else if i == 1 then "02:00:00:00:00:02" else "02:00:00:00:00:03") 100 look.GREY
+      look.kv "MAC address" (if i == 0 then "02:00:00:00:00:01" else if i == 1 then "02:00:00:00:00:02" else "02:00:00:00:00:03") 100 look.colors.quiet
       if on then {
-        look.kv "IP address" (if i == 0 then "192.0.2.10" else if i == 1 then "192.0.2.11" else "192.0.2.12") 100 look.GREY
-        look.kv "Subnet mask" "255.255.255.0" 100 look.GREY
-        look.kv "Router" "192.0.2.1" 100 look.GREY
+        look.kv "IP address" (if i == 0 then "192.0.2.10" else if i == 1 then "192.0.2.11" else "192.0.2.12") 100 look.colors.quiet
+        look.kv "Subnet mask" "255.255.255.0" 100 look.colors.quiet
+        look.kv "Router" "192.0.2.1" 100 look.colors.quiet
       }
     }
   }
