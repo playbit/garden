@@ -925,8 +925,8 @@ $(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 $(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
 	@gzip -c $< > $@.tmp && mv $@.tmp $@
 
-# The installed Pi seeds its profile with the same bounded worker it
-# boots. Rebuild both ends of the deadline when switching targets.
+# The editable Pi uses the G compiler in Source. Rebuild both Source
+# and the startup manifest when returning to the regular Mac image.
 PI5_INSTALLED := $(filter installed,$(PI5_STORE))
 .PHONY: force-compiler-mode
 $(B)/compiler-mode: force-compiler-mode
@@ -934,25 +934,24 @@ $(B)/compiler-mode: force-compiler-mode
 	@echo "$(PI5_INSTALLED)" > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
 
-PI5_CLIENTS := $(B)/obj/apps/init.o $(B)/obj/apps/source.o
-$(PI5_CLIENTS) $(B)/cc-files: $(B)/compiler-mode
+$(B)/obj/apps/source.o $(B)/cc-files: $(B)/compiler-mode
 ifneq ($(PI5_INSTALLED),)
-$(PI5_CLIENTS): private CELL_FLAGS += -DGARDEN_PI5_BUILD
-$(B)/cc-files: private GUEST_CC_PACKAGE := $(B)/pi-gpu/installed-cc
-$(B)/cc-files: $(B)/pi-gpu/installed-cc/garden-cc-service
+include tests/compiler/hello.mk
+include tests/compiler/linker.mk
+include tests/compiler/source.mk
+$(B)/obj/apps/source.o: private CELL_FLAGS += -DNATIVE_GUEST -DNATIVE_FROZEN
+$(B)/elf_app/apps/source.elf: guest-input guest-reader-code
+$(B)/elf_app/apps/source.elf: private APP_MORE += -Wl,--wrap=cell_main $(addprefix $(GUEST)/,frozen.o export.o late.o sdk.o)
 endif
 
-# Reuse the packaged native LLVM. A disposable store gets an ephemeral
-# service, an installed store the profile service with the Pi deadline.
-$(B)/pi-gpu/garden-cc-service: private PI5_CC_FLAGS := -DGARDEN_EPHEMERAL_CC
-$(B)/pi-gpu/installed-cc/garden-cc-service: private PI5_CC_FLAGS := -DGARDEN_PI5_BUILD
-$(B)/pi-gpu/garden-cc-service $(B)/pi-gpu/installed-cc/garden-cc-service: \
+# The disposable Pi desktop still uses the ephemeral Linux worker.
+$(B)/pi-gpu/garden-cc-service: \
     linux/compiler/service.c linux/compiler/confine.c lib/sha256.c cell/build.h cell/build_cache.h Makefile
 	@mkdir -p $(@D)
 	@cp $(GUEST_LLVM_PKG)/garden-llvm $(@D)/
 	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
 	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror \
-	  $(PI5_CC_FLAGS) -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
+	  -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
 	  $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
 	  -Wl,--gc-sections $(filter %.c,$^) -o $@
 
@@ -1301,7 +1300,11 @@ ifneq ($(MACOS),)
 include deps/llvm/build.mk
 include host/macos/package.mk
 include linux/compiler/worker.mk
-$(B)/pi-gpu/garden-cc-service $(B)/pi-gpu/installed-cc/garden-cc-service: $(GUEST_LLVM_PKG)/package.ok
+$(B)/pi-gpu/garden-cc-service: $(GUEST_LLVM_PKG)/package.ok
+ifneq ($(PI5_INSTALLED),)
+$(B)/cc-files: guest-input $(GUEST_LLVM_PKG)/package.ok
+	@python3 tests/compiler/source.py pi5 $(GUEST_LLVM_PKG)/garden-cc-service
+endif
 endif
 
 # ---- clangd --------------------------------------------------------------

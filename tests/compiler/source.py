@@ -64,6 +64,21 @@ def sdk_id(sdk, service, manifest):
     return digest(b"garden-native-test-v1\0" + b"".join(map(digest, objects)))
 
 
+def pi5(service):
+    # Source contains the linker inputs. Keep only the startup handshake
+    # and the empty object list the service opens after granting access.
+    identity = sdk_id(MAC, service.read_bytes(), b"")
+    (BUILD / "cc-files.digest").write_bytes(identity)
+    (BUILD / "cc-files.objects").write_bytes(b"")
+    (BUILD / "cc-files").write_text(f"""\
+dir /cc 0555 0 0
+dir /cc/job 0555 0 0
+file /cc/objects _build/cc-files.objects 0444 0 0
+file /cc-service {service} 0555 0 0
+file /cc-sdk _build/cc-files.digest 0400 0 0
+""")
+
+
 def image(build, sdk, version, *, measured=False):
     """Repack the private image with the exact init and Source test binaries."""
     init = (BUILD / "apps/init.bin").read_bytes()
@@ -468,6 +483,8 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] in ("sdk", "reorder"):
         sdk(Path(sys.argv[2]), sys.argv[1] == "reorder")
+    elif len(sys.argv) == 3 and sys.argv[1] == "pi5":
+        pi5(Path(sys.argv[2]))
     elif sys.argv[1:] == ["browser"]:
         browser()
     else:

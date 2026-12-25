@@ -432,6 +432,20 @@ outside the checkout and removes the temporary Mac profile on exit.
 Keep the installed compiler and native services matched to the seed.
 Subsequent G edits need neither reprovisioning nor a new Linux image.
 
+This development build uses `sys.compiler` for G applications. The Mac
+seeds the profile with the same Source binary that the Pi runs. The
+offscreen bootstrap uses 4 GiB so the root build fits in Source's share.
+The compiler reads the stored closure, emits AArch64 and links with
+the bundled support objects. The C frontend still checks admission and
+the service supplies the startup grant. There is no LLVM executable in
+this Pi image. The standalone and recovery images are unchanged.
+
+To [measure a full Home build](measurements/pi5-native-home.md), change
+a value that affects the output each time. On UART, match the two
+`native: build` records to the root and Home. Each `native us` line
+reports microseconds by phase and output bytes. A previously compiled
+program may already be present, in which case there is no compiler job.
+
 1. In Home, open **Source**, edit a definition on main, save and commit
    the draft. For example, change the value of `sys.home.frame.BAR`.
 2. Return to main and select **Use this system on…** then **This instance**.
@@ -453,7 +467,7 @@ flowchart LR
     O -->|inspect| G
     G -->|commit and slots| O
     O -->|F11 source| I[Init via gateway]
-    I -->|build| C[Local compiler]
+    I -->|build| C[Source and sys.compiler]
     C -->|trial build| I
     O -->|F10 build| I
     I -->|current| S[SD store]
