@@ -28,8 +28,8 @@ the closure after the filesystem retains every exported blob.
 
 A reader can [wait for a revision to change](file_system.md#waiting-for-a-change).
 [Home's clock](home.md#editing-settings) and an editor showing an open
-document are its first users. Keep parsing and the last usable value with
-them.
+document are its intended first users. Keep parsing and the last usable
+value with them.
 
 ## Versioned directories
 

@@ -82,8 +82,9 @@ to one window.
    draft and says that it has not been saved.
    The built-in default is UTC when no document has been chosen.
 2. **Another editor.** Edit the same file outside the Settings page.
-   [Wait for a change](file_system.md#waiting-for-a-change) and reopen
-   it. Each reader validates the whole document before switching. On malformed data keep the last usable value, or the
+   [Observe the revision](file_system.md#waiting-for-a-change)
+   and reopen it. Each reader validates the whole document before
+   switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
 3. **Appearance.** Preview a copy in one window. Apply a complete

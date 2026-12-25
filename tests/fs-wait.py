@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,8 +17,17 @@ def main():
         disk = Path(path) / "wait.img"
         with disk.open("wb") as file:
             file.truncate(256 << 20)
+        if sys.argv[1:] == ["--measure"]:
+            try:
+                log = fs_local.boot(disk, "fsids=2-99", program="fs_wait_bench")
+            except RuntimeError as error:
+                log = str(error)
+            assert "7 waits asleep" in log and "bedrock: deadlock: every live cell is waiting" in log, log
+            print("\n".join(line for line in log.splitlines() if line.startswith("fs_wait_bench: ")))
+            print("fs: Bedrock found no message or timer due with 7 waits asleep")
+            return
         log = fs_local.boot(disk, "fsids=2-99", program="fs_wait")
-        for marker in ("kept its pinned reader", "a rename and the deletion",
+        for marker in ("kept its pinned reader", "a rename and the deletion", "a wait followed an alias",
                        "abandoned waits returned their sessions", "one save woke"):
             assert marker in log, log[-5000:]
         subprocess.run([fs_local.BUILD / "storeverify", disk], check=True)

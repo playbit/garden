@@ -1207,7 +1207,7 @@ sequenceDiagram
     participant E as Editor · its own session
     C->>F: lookup and read, revision 12
     C->>F: wait(file, 12)
-    Note over F: compare and take the next change without yielding
+    Note over F: take the change Channel, then compare
     E->>F: close against 12
     F->>F: publish 13, close the change Channel
     F-->>E: revision 13
@@ -1219,7 +1219,8 @@ sequenceDiagram
 | --- | --- |
 | `Ok` | The revision differs. Reread the file by identity. |
 | `Missing` | The file was deleted or left the grant. A new file at the old name has another identity. |
-| `Denied` | The session lost its access, for example after sign-out. |
+| `DanglingAlias`, `AliasLoop` | The file is an alias that no longer leads to one. |
+| `Denied` | The file is an alias that leads outside the grant or the filesystem, or the session lost its access, for example after sign-out. |
 | `Offline` | The session closed. Reconnect through its grantor. |
 | `Invalid`, `CrossFilesystem` | The FileRef or revision cannot come from a read of this filesystem. |
 
@@ -1234,6 +1235,10 @@ sequenceDiagram
   with `Unavailable`, and the reply's `FileInfo` names the new revision.
   Keep showing the last contents. The arrival of bytes ends no wait: open
   the file again as after any `Unavailable`.
+- **A wait follows an alias as `lookup` does.** On an alias it reports the
+  target's edits and a new target. Pass the alias's own File ID with the
+  revision that the lookup returned. A reference taken from the returned
+  `FileInfo` names the target, and a wait on that misses a new target.
 - **Handles stay pinned.** A reader opened before the wait keeps its bytes.
 - **One wait occupies its session.** Another call on it returns `Busy`. An
   editor that saves while it waits needs a second session. A read-only
@@ -1249,8 +1254,6 @@ its own coroutine, which sends what it read on a Channel. The follower in
 
 All waits share one Channel. A publication closes it, and each waiting
 session compares its own file. There is no queue, timer or event record.
-While a private mount lacks evidence for a signed close, no newer view is
-visible and a wait sleeps on.
 
 ### Copy
 

@@ -3203,10 +3203,12 @@ python3 -B tests/fs-wait.py
 
 A second cell with a read-only grant follows a file while the first saves
 it, saves a burst, renames it, deletes it and creates another at its name.
+Another wait follows an alias through an edit and a new target.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
 a wait in each of the other seven sessions. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
+Add `--measure` for [close and wake times](measurements/fs-wait.md).
 
 ### Paired filesystem sync
 
