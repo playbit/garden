@@ -233,8 +233,8 @@ fn answered message opt bool = {
 -- creation of unknown outcome before saving again, or it makes two files.
 -- A rename changes the revision too. When the text is still the one the
 -- draft was made from there is nothing to ask, so save over it again.
--- Sleep until the page asks or the file changes. Dropping the wait
--- gives its session back before the next operation opens one.
+-- Between operations it sleeps until the page asks or the file changes.
+-- Dropping the wait gives its session back for the next operation.
 fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
   var root = given
   var what = Read

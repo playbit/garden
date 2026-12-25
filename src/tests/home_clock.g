@@ -15,13 +15,35 @@ type Shown = rec
   status std.fs.Status,
   problem sys.home.clock.Problem
 
--- Run the production task and its answers without a window.
--- A press can come before the first read has found the document.
--- Press again while the worker is finding out that the first press
--- lost to another editor, after it reads and before it answers.
--- Nobody asks for these. The desktop hears of the edit by itself.
--- Another editor's save was read after the press, before the save.
--- Another editor's save has not been read at all.
+-- Press before another editor's save has been read: the page still has
+-- the text and the revision of its own last save.
+fn stale value int, before std.fs.Token = {
+  use sys.home.clock
+  trim clock.text
+  clock.revision = before
+  clock.change value
+}
+
+-- Press again while the worker is finding out that the first press lost
+-- to another editor, after it reads and before it answers.
+fn twice value int, before std.fs.Token = {
+  use sys.home.clock
+  stale value before
+  let known = clock.edition
+  while clock.edition == known { yield () }
+  clock.change value
+}
+
+-- Another editor's save was read between the press and its save.
+fn late value int = {
+  use sys.home.clock
+  clock.change value
+  clock.base = clock.base - 1
+}
+
+-- Run the production task and its answers without a window. An early
+-- press comes before the first read has found the document. Nobody asks
+-- for what it hears of another editor's save, malformed text or removal.
 fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId, early int = {
   use sys.home.clock std.fs
   let ask, asks = channel clock.Ask 1
@@ -40,29 +62,15 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
       }
       Breaks => while clock.problem == clock.Fine { clock.answered (recv answers) }
       Vanishes => while clock.status != fs.Missing { clock.answered (recv answers) }
-      Late => {
-        clock.change step.value
-        clock.base = clock.base - 1
-      }
-      Stale => {
-        trim clock.text
-        clock.revision = before
-        clock.change step.value
-      }
+      Late => late step.value
+      Stale => stale step.value before
       Look => clock.ask clock.Read
       Change => clock.change step.value
       Save => clock.save ()
       Replace => clock.replace ()
       Discard => clock.discard ()
       Recreate => clock.recreate ()
-      Twice => {
-        trim clock.text
-        clock.revision = before
-        clock.change step.value
-        let known = clock.edition
-        while clock.edition == known { yield () }
-        clock.change step.value
-      }
+      Twice => twice step.value before
     }
     while clock.busy { clock.answered (recv answers) }
     if step.what == Change then before = clock.revision
