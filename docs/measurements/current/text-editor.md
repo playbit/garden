@@ -4,3 +4,6 @@
 373 µs to open the Weather station SVG and 10.75 ms to replace its color
 through synchronous close. Opening the settings sample took 597 µs and
 repairing it took 10.50 ms. These exclude launch, drawing and observation.
+
+[Home launch through first Present](../text-editor.md#opening-through-home)
+took 2.58 ms median with preloaded programs and no GPU or display.

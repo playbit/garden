@@ -420,19 +420,21 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
   if !room () then return fs.Full
   let testing = requested == files.StartTrial
   let tested = testing || requested == files.Update
+  let created = requested == files.Create || requested == files.Duplicate
   var binding = files.Binding { }
   if tested then {
     if !ap.equal selected.entry trial.hash then return fs.Conflict
+  } else if created then {
+    if !ap.equal selected.entry files.creating then return fs.Conflict
   } else {
     binding = if let b = resolve selected.entry then b else return fs.Offline
     if binding.missing then files.offer = Some selected
     if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   }
   let managed = if preparer.tx then true else false
-  if requested == files.Create && !ap.equal selected.entry files.creating then return fs.Conflict
-  let program = if tested then take (ref preparer) else if requested == files.Create && files.pinned then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
+  let program = if tested then take (ref preparer) else if created then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
   let prepared = if program then true else false
-  if !prepared && (managed || tested) then return fs.Unavailable
+  if !prepared && (managed || tested || created) then return fs.Unavailable
   let count = if testing && trial.origin.id != 0 then 2 else 1
   for n in 0..count {
     let row = trial.origin
@@ -539,10 +541,11 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
 -- Keep the last complete listing, including entries being edited
 -- in another browser. The next request must see the same catalog.
 fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
+  use std.fs
   trim files.catalog
   for i in 0..2 {
     let status = list s (i == 1)
-    if status != std.fs.Ok then {
+    if status != fs.Ok then {
       files.catalog = files.rows
       files.catalogvalid = false
       return status
@@ -550,7 +553,11 @@ fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
   }
   for i in 0..files.catalog.len {
     let row = ref files.catalog[i]
-    if combine && row.pair && recovery.reconcile s (copy row) files.Browse == std.fs.Ok then {
+    if combine && row.pair && recovery.reconcile s (copy row) files.Browse == fs.Ok then {
+      let status, merged = selection s row.id
+      if status != fs.Ok || merged.target.file != row.id then continue
+      row.revision = merged.revision
+      row.program = merged.entry
       row.conflict = false
       row.pair = false
       row.combined = true
@@ -558,17 +565,17 @@ fn refresh s ref std.fs.Session, combine bool -> std.fs.Status = {
   }
   remember ()
   files.catalogvalid = true
-  std.fs.Ok
+  fs.Ok
 }
 
 -- A trial owner can still write after answering Save. Copy the checked
 -- version under a fresh ID so a later write cannot reach the kept drawing.
+-- Copy works on the physical directory entry. Recheck the shortcut,
+-- then copy the target itself so the new file cannot be another alias.
 fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
-  use std.fs std.ap
+  use std.fs
   if action == files.Update then return adoption.replace s request trial.reviewed trial.hash
   if action == files.Create then {
-    let binding = if let b = resolve files.creating then b else return fs.Offline, fs.FileInfo { }
-    if !ap.equal binding.argument (sourceof std.open_file.OpenFile) then return fs.Unavailable, fs.FileInfo { }
     let status, created = std.session.create s (path false name) files.creating request
     return status, fs.FileInfo { filesystem = created.target.filesystem, file = created.target.file, revision = created.revision }
   }
@@ -584,16 +591,24 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
     return created.status, created.info
   }
   let rename = action == files.Rename
+  if action == files.Duplicate && files.choice.desktop then {
+    let status, resolved = selection s files.choice.id
+    if status != fs.Ok then return status, fs.FileInfo { }
+    if !matches resolved std.session.Record { target, revision, files.creating } then return fs.Conflict, fs.FileInfo { }
+  }
   let parent = fs.open s (folder (rename && files.choice.desktop)) fs.READ (fs.any ())
   if parent.status != fs.Ok then return parent.status, fs.FileInfo { }
   let src = fs.lookup s (if rename then files.choice.id else target.file)
   var result = src
   if src.status == fs.Ok then {
-    if src.info.file != target.file || !ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
+    if src.info.file != target.file || !std.ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
       result.status = fs.Conflict
     } else if action == files.KeepTrial then {
       let checked, record = std.session.inspect s src
-      if checked != fs.Ok || !ap.equal record.entry trial.hash then result.status = fs.Invalid
+      if checked != fs.Ok || !std.ap.equal record.entry trial.hash then result.status = fs.Invalid
+    } else if action == files.Duplicate then {
+      let checked, record = inspect s src
+      if checked != fs.Ok then result.status = checked else if !std.ap.equal record.entry files.creating then result.status = fs.Conflict
     }
     if result.status == fs.Ok then result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
     let _ = fs.close s src.file 0 { }
@@ -655,7 +670,10 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
   if action == files.Create || action == files.Duplicate then {
     if files.vacant () < 0 || !room () then return fs.Full
   }
-  if action != files.Browse && action != files.Create && action != files.Open && !(action == files.Update && i < 0) then {
+  if action == files.Duplicate && i < 0 then {
+    target = fs.FileRef { disk.id, files.target files.choice }
+    revision = files.choice.revision
+  } else if action != files.Browse && action != files.Create && action != files.Open && !(action == files.Update && i < 0) then {
     if i < 0 || files.sheets[i].original == 0 then return fs.Offline
     let active = ref live[i]
     target = fs.FileRef { disk.id, files.sheets[i].original }

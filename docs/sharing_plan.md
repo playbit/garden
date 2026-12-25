@@ -92,12 +92,19 @@ Anyone with a public node's hash can read it. Both parties can keep the
 original by hash. Initial retrieval still needs a provider
 and offline use needs retained objects and assets. Sharing an editable
 [project](source_plan.md#versioned-project-directories) instead uses
-filesystem membership for ongoing collaboration.
+filesystem membership for ongoing collaboration. Check
+[independent history](file_system_plan.md#sharing-one-directory) with a
+recipient who has no other part of the author's Garden.
 
 Test a recipient with a conflicting local name. Retain the selection,
 disconnect the author, reboot, edit one definition and verify that the
 original still opens and the recipient's existing binding never moved.
-Check exactly which objects crossed the link.
+Check exactly which objects crossed the link. In
+[Weather station](source_plan.md#acceptance-and-retirement), sharing
+`display.main` includes the icon and `FOO` but omits the unused definition.
+Sharing `display` includes that member too. Neither carries the private
+sibling. Drop the sender's project and rebuild from the recipient's pins.
+Qualify namespace transfer separately from the existing program pack.
 
 ## After paste works
 
