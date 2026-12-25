@@ -39,7 +39,7 @@ fn ancestor id int, a int, b int -> std.fs.BlobInfo = {
     if !fs.resolver.sees (ref fs.publication.groups[a]) i g.edit.stamp || !fs.resolver.sees (ref fs.publication.groups[b]) i g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref fs.publication.facts[k]
-      if f.id == id && fs.resolver.same f.fields.body.stamp g.edit.stamp then fs.resolver.candidate (ref heads) fs.publication.groups id f.fields.body
+      if f.id == id && fs.resolver.same f.fields.body.stamp g.edit.stamp then fs.resolver.candidate (ref heads) fs.publication.groups i id f.fields.body
     }
   }
   if heads.len == 1 then try decode std.fs.BlobInfo heads[0].body.bytes else arr 64 byte
