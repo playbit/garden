@@ -20,7 +20,8 @@ struct merge {
  * side appends a definition and the other edits the previous last one. */
 struct span {
     uint32_t start, end, next, def;
-    uint8_t  last; /* last written token */
+    uint8_t  last;           /* last written token */
+    bool leading, continued; /* attached comment before the keyword or continuing below the line */
 };
 
 struct row {
@@ -39,7 +40,7 @@ static struct span span(const struct unit* u, uint32_t start, uint32_t next, uin
     uint32_t end = next;
     while (end > start && u->src[end - 1] && strchr(" \t\n\r", u->src[end - 1]))
         end--;
-    return (struct span){ start, end, next, def, 0 };
+    return (struct span){ .start = start, .end = end, .next = next, .def = def };
 }
 
 /* A definition by name, a heading by its exact bytes and occurrence.
@@ -75,9 +76,16 @@ static uint32_t entries(
         }
         if (!free) {
             part.def = names_entry(ck, file->ns, key, len);
-            for (uint32_t k = e->tok; k < u->tok_count && u->toks[k].off < part.end; k++)
-                if (u->toks[k].len)
-                    part.last = u->toks[k].kind;
+            uint32_t first = start;
+            while (first < part.end && (u->src[first] == ' ' || u->src[first] == '\t'))
+                first++;
+            part.leading = first < part.end && u->src[first] == '-';
+            for (uint32_t k = e->tok; k < u->tok_count && u->toks[k].off < part.end; k++) {
+                if (!u->toks[k].len)
+                    continue;
+                part.continued = u->toks[k].kind == T_COMMENT && part.last == T_COMMENT;
+                part.last = u->toks[k].kind;
+            }
         }
         rows[id].part[side] = part;
         order[side][count++] = id;
@@ -206,16 +214,17 @@ static enum edit_result merge_file(struct merge* m, const struct file* f[3], con
         bool              heading = !r->part[r->body].def;
         if (!i && heading && !comment && !append(g, "--\n\n", 4))
             return EDIT_INVALID;
-        /* A trailing comment can end in a semicolon. A heading
-         * just below an inline comment would extend it. */
+        /* Mirror parse_def and free_comments. A continuation needs a
+         * blank line below it. A leading comment must start a line,
+         * even after a written semicolon. */
         uint32_t breaks = 0;
         if (i + 1 < total) {
-            const struct row* next = &rows[merged[i + 1]];
-            bool              next_heading = !next->part[next->body].def;
-            uint8_t           last = r->part[r->body].last;
-            if (heading || (next_heading && last == T_COMMENT))
+            const struct row*  next = &rows[merged[i + 1]];
+            const struct span* a = &r->part[r->body];
+            const struct span* b = &next->part[next->body];
+            if (heading || a->continued || (!b->def && a->last == T_COMMENT))
                 breaks = 2;
-            else if (last != T_SEMI || next_heading)
+            else if (a->last != T_SEMI || !b->def || b->leading)
                 breaks = 1;
         }
         if (!write_row(m, r, breaks))

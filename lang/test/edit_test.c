@@ -401,60 +401,17 @@ static void rebound(void) {
     expect_file("x/sub.g", nearer[1].text);
 }
 
-/* Two offline insertions in the same gap. The first head in revision
- * order goes first even when the two arguments are reversed. */
-static void placement(void) {
-    struct fixture common[] = {
-        { "m.g", "fn top = 1\n\n-- Section\n\nfn end = 0\n" }, { NULL, NULL }
-    };
-    struct fixture earlier[] = {
-        { "m.g", "fn top = 1\n\n-- left\nfn one = 1\n\n-- Section\n\nfn end = 0\n" }, { NULL, NULL }
-    };
-    struct fixture later[] = {
-        { "m.g", "fn top = 1\n\nfn two = 2\n\n-- Section\n\nfn end = 0\n" }, { NULL, NULL }
-    };
-    const char result[] =
-        "fn top = 1\n\n-- left\nfn one = 1\n\nfn two = 2\n\n-- Section\n\nfn end = 0\n";
+/* A pair of offline edits should give the same bytes in both directions. */
+static void placement(const char* before, const char* left, const char* right, const char* result) {
+    struct fixture       common[] = { { "m.g", before }, { NULL, NULL } };
+    struct fixture       earlier[] = { { "m.g", left }, { NULL, NULL } };
+    struct fixture       later[] = { { "m.g", right }, { NULL, NULL } };
     struct edit_snapshot base = pin(0, 1, common), a = pin(1, 2, earlier), b = pin(2, 3, later);
     struct edit_conflict c;
     assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
     expect_file("m.g", result);
     assert(edit_merge(&base, &b, &a, NULL, 0, &c, overlay, later, &group) == EDIT_CLEAN);
     expect_file("m.g", result);
-    common[0].text = "fn a = 1\n\n-- End";
-    earlier[0].text = "fn a = 1\n\n-- End\n\nfn b = 2\n";
-    later[0].text = "fn a = 1\n\n-- New";
-    base = pin(0, 4, common);
-    a = pin(1, 5, earlier);
-    b = pin(2, 6, later);
-    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
-    expect_file("m.g", "fn a = 1\n\nfn b = 2\n-- New");
-
-    common[0].text = "fn a = 1;\nfn b = 2\n";
-    earlier[0].text = "fn a = 1; fn b = 2\n";
-    later[0].text = "fn a = 1\nfn b = 2\n";
-    base = pin(0, 7, common);
-    a = pin(1, 8, earlier);
-    b = pin(2, 9, later);
-    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
-    expect_file("m.g", "fn a = 1\n fn b = 2\n");
-    common[0].text = "";
-    earlier[0].text = "fn a = 1 -- note;";
-    later[0].text = "fn b = 2\n";
-    base = pin(0, 10, common);
-    a = pin(1, 11, earlier);
-    b = pin(2, 12, later);
-    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
-    expect_file("m.g", "fn a = 1 -- note;\nfn b = 2\n");
-
-    common[0].text = "fn a = 1\nfn b = 2\n";
-    earlier[0].text = "fn a = 1 -- note\nfn b = 2\n";
-    later[0].text = "fn a = 1\n-- Section\n\nfn b = 2\n";
-    base = pin(0, 13, common);
-    a = pin(1, 14, earlier);
-    b = pin(2, 15, later);
-    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
-    expect_file("m.g", "fn a = 1 -- note\n\n-- Section\n\nfn b = 2\n");
 }
 
 void edit_test(struct graph* g, struct out* err) {
@@ -463,7 +420,33 @@ void edit_test(struct graph* g, struct out* err) {
     moves(g);
     offline();
     rebound();
-    placement();
+    placement(
+        "fn top = 1\n\n-- Section\n\nfn end = 0\n",
+        "fn top = 1\n\n-- left\nfn one = 1\n\n-- Section\n\nfn end = 0\n",
+        "fn top = 1\n\nfn two = 2\n\n-- Section\n\nfn end = 0\n",
+        "fn top = 1\n\n-- left\nfn one = 1\n\nfn two = 2\n\n-- Section\n\nfn end = 0\n");
+    placement(
+        "fn a = 1\n\n-- End",
+        "fn a = 1\n\n-- End\n\nfn b = 2\n",
+        "fn a = 1\n\n-- New",
+        "fn a = 1\n\nfn b = 2\n-- New");
+    placement(
+        "fn a = 1;\nfn b = 2\n",
+        "fn a = 1; fn b = 2\n",
+        "fn a = 1\nfn b = 2\n",
+        "fn a = 1\n fn b = 2\n");
+    placement("", "fn a = 1 -- note;", "fn b = 2\n", "fn a = 1 -- note;\nfn b = 2\n");
+    placement(
+        "fn a = 1\nfn b = 2\n",
+        "fn a = 1 -- note\nfn b = 2\n",
+        "fn a = 1\n-- Section\n\nfn b = 2\n",
+        "fn a = 1 -- note\n\n-- Section\n\nfn b = 2\n");
+    placement(
+        "",
+        "fn a = 1 -- first\n-- continued",
+        "fn b = 2\n",
+        "fn a = 1 -- first\n-- continued\n\nfn b = 2\n");
+    placement("", "fn a = 1;", "-- About b\nfn b = 2\n", "fn a = 1;\n-- About b\nfn b = 2\n");
     for (unsigned i = 0; i < 4; i++) {
         free(arenas[i]);
         arenas[i] = NULL;
