@@ -9,6 +9,10 @@ global loaded bool
 global saved buffer LIMIT byte
 global revision std.fs.Token
 
+-- A rejected body also has a revision. Wait from that version so a
+-- repair can wake us without repeatedly reading the rejected bytes.
+global seen opt std.fs.Token
+
 -- Keep the version offered for comparison separate from both the
 -- editable field and the base used by Save.
 global incoming buffer LIMIT byte
@@ -48,8 +52,10 @@ fn read s ref std.fs.Session, file std.fs.Result, data view byte -> std.fs.Statu
 
 fn refresh s ref std.fs.Session -> std.fs.Status = {
   use std.fs
+  seen = None
   let file = fs.lookup s target.file
   if file.status != fs.Ok then return file.status
+  seen = Some file.info.revision
   let size = load int file.info.descriptor 8
   var bytes = arr LIMIT byte
   let status = if size < 0 then fs.Damaged else if size > LIMIT then fs.Full else read s file bytes[0..size]
@@ -100,6 +106,7 @@ fn save s ref std.fs.Session -> std.fs.Status = {
   let result = fs.close s writer.file fs.SYNC id
   if result.status != fs.Ok then return result.status
   revision = result.info.revision
+  seen = Some revision
   trim saved
   for b in text[0..field.len] { push saved b }
   fs.Ok

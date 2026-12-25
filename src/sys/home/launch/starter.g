@@ -4,6 +4,7 @@
 type Request = rec
   program opt cap prog std.start.Grants,
   grant std.fs.Session,
+  watch std.fs.Session,
   target std.fs.FileRef,
   name buffer 255 byte,
   reply wchan Started
@@ -27,8 +28,9 @@ fn main supplied Request = {
     }
   } else {
     let grant = std.fs.Session { request.grant.tx, request.grant.rx, false }
+    let watch = std.fs.Session { request.watch.tx, request.watch.rx, false }
     let close, closing = channel bool 1
-    let file = text_editor.Open { grant, request.target, request.name, output, inbox, closing }
+    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, closing }
     if let child = spawn prog text_editor.main file then {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, request = Some close }
     }

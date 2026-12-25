@@ -1,7 +1,8 @@
--- The caller supplies a session rooted at the selected file. Closing a
+-- The caller supplies two sessions rooted at the selected file. Closing a
 -- window is a request so the editor can keep an unsaved draft alive.
 type Open = rec
   grant std.fs.Session,
+  watch std.fs.Session,
   target std.fs.FileRef,
   name buffer 255 byte,
   out wchan std.scene.Msg,
@@ -17,15 +18,31 @@ global check bool
 global write bool
 global part int
 
+-- A pending wait owns its own read-only session. Only the window
+-- touches the draft. At most one revision and one answer are in flight.
+fn observe supplied std.fs.Session, requests rchan std.fs.Token, replies wchan std.fs.Status = {
+  var s = supplied
+  for revision in requests { if !send replies (std.fs.wait s document.target revision) then return }
+}
+
 fn main request Open = {
   use std.ui std.fs
   var q = request
   name = q.name
   document.target = q.target
   var s = fs.Session { q.grant.tx, q.grant.rx, false }
+  let ask, requests = channel fs.Token 1
+  let reply, updates = channel fs.Status 1
+  let watch = fs.Session { q.watch.tx, q.watch.rx, false }
+  let _ = spawn coro observe watch requests reply
+  var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
   status = document.refresh (ref s)
   loop {
+    if !sleeping && !check then if let seen = document.seen then {
+      try send ask seen
+      sleeping = true
+    }
     if ui.due () then {
       ui.frame (ref w) { screen () }
       if quit then return
@@ -35,14 +52,22 @@ fn main request Open = {
         check = status == fs.Conflict
         ui.again ()
       }
-      if check then {
-        status = document.refresh (ref s)
-        part = 0
-        check = false
-        ui.again ()
-      }
+    } else if check && !ui.inflight then {
+      status = document.refresh (ref s)
+      part = 0
+      check = false
+      ui.again ()
     } else if closing && !ui.inflight && !document.dirty () then return else select {
       recv w.inbox m => ui.handle (try m)
+      recv updates update => {
+        sleeping = false
+        let wake = try update
+        if wake == fs.Ok then check = true else {
+          document.seen = None
+          status = wake
+          ui.again ()
+        }
+      }
       recv q.close message => {
         let _ = try message
         closing = true
@@ -107,9 +132,10 @@ fn screen = {
     if key.modifiers == std.scene.MOD_META && key.logical == u32 "s"[0] then shortcut = true
   }
   ui.box { w = ui.FILL, h = ui.FILL, gap = 10, pad = 12, color = FOG } {
+    use std.fs
     ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       ui.box { w = ui.FILL } { ui.cut name INK ui.Start }
-      if button 2 "Check" false then check = true
+      if status != fs.Ok && button 2 "Check" false then check = true
       if !closing && button 8 "Close" false then {
         closing = true
         ui.again ()
@@ -122,8 +148,8 @@ fn screen = {
       if shortcut && document.dirty () && !document.changed then write = true
       if before != document.dirty () then ui.again ()
     }
-    if status != std.fs.Ok then ui.para (message ()) INK
-    if document.changed && status == std.fs.Ok then compare ()
+    if status != fs.Ok then ui.para (message ()) INK
+    if document.changed && status == fs.Ok then compare ()
     if closing && document.dirty () then {
       ui.para "Discard unsaved changes?" INK
       ui.box { row = true, gap = 8 } {
@@ -134,7 +160,7 @@ fn screen = {
         if button 7 "Discard" false then quit = true
       }
     } else if document.loaded then {
-      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.dirty () then "Unsaved changes" else if status == std.fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
     }
   }
 }
