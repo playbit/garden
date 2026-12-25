@@ -2805,9 +2805,10 @@ a colliding File ID on another mount, scope, aliases, a concurrent edit,
 invalid records and an absent pin.
 
 The [training caller](../src/tests/fs_training.g) gives a separately built
-[trainer](../src/tests/fs_trainer.g) a read-only input subtree and a
-writable output subtree. The trainer averages four samples, stores its
-model and copies the samples to output. It also attempts mutations
+[trainer](../src/tests/fs_trainer.g) a snapshot of its input and a
+writable output subtree. The caller replaces a grandchild before the
+trainer opens it. The trainer still averages the original four samples,
+stores its model and copies the original samples to output. It attempts mutations
 through the input session. A second boot reopens the input read-only
 and checks both files and the absence of receipts for refused writes.
 

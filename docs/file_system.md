@@ -68,13 +68,14 @@ The latter is needed for move and delete.
 
 A caller holding `std.fs.Root` can open a fresh session rooted at a File ID.
 `std.fs.subtree` permits the operations the mount authorizes there.
-`std.fs.readonly` further restricts the session to reads. The filesystem
-worker enforces this choice for the lifetime of the session, including
-when its Channels move to another cell. Both sessions still require
-current membership on a private mount. Passing a session gives no
-ability to attach another one.
+`std.fs.readonly` further restricts the session to reads.
+[`std.fs.snapshot`](#6-read-views-and-errors) also pins the subtree as it
+stood at admission. The filesystem worker enforces this choice for the
+lifetime of the session, including when its Channels move to another cell.
+All three sessions still require current membership on a private mount.
+Passing a session gives no ability to attach another one.
 
-For example, give a trainer read-only access to the samples and ordinary
+For example, give a trainer a snapshot of the samples and ordinary
 access to a separate results subtree. The trainer can copy samples into
 results. Copying into the samples, renaming or deleting a sample and
 publishing a write there are denied. Choose disjoint subtrees so the
@@ -83,7 +84,7 @@ selected file's children.
 
 ```mermaid
 flowchart LR
-    C[Caller] -->|readonly · samples ID| F[sys.fs]
+    C[Caller] -->|snapshot · samples ID| F[sys.fs]
     C -->|subtree · results ID| F
     F -->|Two private sessions| C
     C -->|Input and output sessions| T[Trainer]
@@ -1589,11 +1590,26 @@ Alias pointers are outside this graph.
 ## 6. Read views and errors
 
 All operations in a list, mapping or read view agree on the selected
-generation or blob. New opens observe the latest published local generation.
+generation or blob. New opens on live sessions observe the latest
+published local generation.
 After a delete an existing byte reader may finish its pinned revision.
 Fresh traversal follows the current namespace. Every use checks session
 and rights. A namespace mutation additionally checks current scope, even
 if the client originally obtained its handle before a move.
+
+`std.fs.snapshot(root, file)` selects the current generation once, before
+acknowledging the read-only session. The root capability selects the mount
+and the File ID selects the subtree. Paths, File ID lookup, child lists,
+alias targets, metadata, body heads and bytes agree on that generation,
+even for a grandchild first opened after a rename, replacement or deletion.
+A later move into the subtree cannot grant access to an older body. The
+root entry's own revision may be unchanged across these snapshots.
+
+The service keeps the generation private and walks retained binding and
+version chains on demand. Dropping the session releases the view. It ends
+on service restart. Each request still needs membership on a private mount.
+Exporting a copy also requires current access to the source entries.
+Snapshots deny `wait`, `recover` and `refs`, which query live state.
 
 Distinguish malformed input, denied authority, absent binding, occupied
 exclusive destination, failed revision precondition, containment cycle,

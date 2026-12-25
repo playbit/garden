@@ -99,8 +99,8 @@ type PageReply = rec status Status, space opt cap Space
 type Page = rec offset int, reply wchan PageReply
 
 -- Keep the tag in the checked byte of Attach. A peer expecting a bool
--- rejects ReadOnly instead of treating a new grant as an ordinary one.
-type Access = enum#byte Ordinary#0 | Payload#1 | ReadOnly#2
+-- rejects narrower grants instead of treating them as ordinary ones.
+type Access = enum#byte Ordinary#0 | Payload#1 | ReadOnly#2 | Snapshot#3
 
 -- On the public root an acknowledged payload at scope zero queries one
 -- blob. Supplying pages binds a pager for its authenticated v2 descriptor.
@@ -134,6 +134,11 @@ fn subtree root ref Root, file int -> Status, opt Session = connect root Ordinar
 
 -- The service also refuses mutations when the mount grants write access.
 fn readonly root ref Root, file int -> Status, opt Session = connect root ReadOnly (arr 32 byte) file
+
+-- A read-only session over the subtree selected at admission. Opening,
+-- listing and looking up descendants all use that same generation. Drop
+-- the session to release it. Wait, recover and refs require a live session.
+fn snapshot root ref Root, file int -> Status, opt Session = connect root Snapshot (arr 32 byte) file
 
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0
 
