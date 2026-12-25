@@ -3055,7 +3055,7 @@ fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.
     } else if owner.kind == types.Optional then {
       if frame.field == 0 then {
         let part = instance.outer t owner.a
-        if !optional_handle t owner && !optional_record t owner && !optional_handle t part && part.kind != types.Task then return false
+        if !optional_handle t owner && !optional_record t owner && !optional_handle t part && !optional_record t part && part.kind != types.Task then return false
         put s (aggregate.read f s frame.base BOOL)
         s.top = instance.save s.frames s.top Frame { }
         branch f s s.frames[s.top - 1] input.UNIT
@@ -4265,9 +4265,15 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   } else {
     let member = compiler.fold.declaration tree place
     if member < 0 || imports.offsets[member].offset == 0 then return "unsupported application global"
+    if owns_fields t item then {
+      let previous, _ = global_place f s imports.offsets[member] false
+      let size = inline_size imports tree t item
+      if size == 0 then return "unsupported owner assignment"
+      let old = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s old previous size imports.clear imports.move || !release_value f s imports tree t item old then return "global release capacity"
+    }
     let addr, _ = global_place f s imports.offsets[member] false
     base = addr
-    if owns_fields t item && !release_value f s imports tree t item base then return "global release capacity"
     if target.kind == types.View then {
       if item.kind != types.View || s.extra[s.count] == 0 || !global_view tree t inferred n.b then return "unsupported global view assignment"
       aggregate.store_value f s base value

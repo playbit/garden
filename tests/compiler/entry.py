@@ -285,6 +285,8 @@ def qualify(model_dir, scanners):
                         'ports = Ports { Some tx, Some b }; ports = Ports {}; '
                         'select { recv rx v => if let _ = v then panic "data"; default => panic "writer leaked" }; '
                         'select { send a 1 ok => assert !ok; default => panic "reader leaked" } }'),
+        ("port_nested", 'type Port = rec tx wchan int\ntype Holder = rec port opt opt Port\n'
+                        'global current Holder\nfn main = { current = Holder {} }'),
         ("port_reset", 'type Pair = rec out opt wchan int\n'
                        'fn main = { let tx, rx = channel int 1; var p = Pair {}; p.out = Some tx; '
                        'select { send p.out 42 ok => assert ok }; assert try recv rx == 42; p.out = None; '
