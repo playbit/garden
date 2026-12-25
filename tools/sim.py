@@ -441,6 +441,8 @@ class Run:
     def do_aim(self, ahead):
         """To the next moment from which a vblank is exactly that far ahead:
         a frame is then drawn that long after what is done now."""
+        if not self.world.display:
+            raise Broken("this world has no display")
         state = self.world.state()
         period, ahead = int(state["period"]), duration(ahead)
         first = self.marks["start"]  # the vblanks' grid begins there
@@ -613,11 +615,9 @@ class Run:
             for self.at, verb, args in self.scenario.steps:
                 try:
                     getattr(self, "do_" + verb.replace("-", "_"))(*args)
-                except (TypeError, ValueError, IndexError) as e:
-                    raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
-                except Broken as e:
+                except (Broken, TypeError, ValueError, IndexError) as e:
                     if not self.broken:
-                        raise Broken(f"{self.scenario.name}:{self.at}: {e}") from None
+                        raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
                 if self.broken:  # while a look was answered
                     raise Failed(self.broken)
             self.result = "passed"

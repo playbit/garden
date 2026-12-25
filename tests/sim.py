@@ -54,6 +54,7 @@ def cannot():
            "step": "seed 1\nstep x\n", "expect": "seed 1\nexpect\n", "event": "seed 1\nexpect event\n",
            "order": "seed 1\ndo nosuch\nrun idle\n", "words": "seed 1\ndo commit a\nrun idle\n",
            "near": f"seed 1\n{boot}expect power ~ 1 1\n", "shot": f"seed 1\n{boot}shot a\n",
+           "aim": "seed 1\naim 1ms\n",
            "tree": f"seed 1\n{boot}tree ../a\n"}
     for name, text in bad.items():
         scenario = OUT / f"cannot-{name}.sim"
