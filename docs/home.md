@@ -1861,15 +1861,22 @@ flowchart LR
   Cove[Cypress Cove] -->|Its own saved hash| Open[Reopen]
 ```
 
-Home selects the default when Create is submitted. For a custom default
-it prepares that exact revision before writing a file. Canceling preparation
-leaves the name available. If the program cannot be retained or prepared,
-retry or revert explicitly. Choosing a default leaves existing sessions,
-aliases and open views alone. A duplicate inherits its source drawing's
-program. Later edits to the branch or `main` cannot move the saved hash.
+Home selects the default when Create is submitted. For **New Drawing**
+and **Duplicate**, it retains the chosen source on demand and prepares
+the exact opener before publishing. Cancellation or failure to prepare
+leaves the name free. A manual boot with only preloaded programs can
+open existing sessions but needs the preparation service to create new
+ones. If the prepared program declines a published file, the file stays
+saved. Choose **Keep Offline** to install all of the program's assets.
 
-Test whether a [session template](sessions_plan.md#creating-from-a-template)
-can replace the Sketch-specific default for new drawings.
+To use a [saved session as a template](sessions_plan.md#creating-from-a-template),
+select it and choose **Duplicate...**. For a closed file Home checks the
+revision selected at submission without opening the original. For a live
+file it asks the owner to finish saving first. Selecting an alias copies
+the drawing it points to. Home checks the target and opener, then copies
+the checked revision under a fresh ID. The opener gets access only to
+that copy. The new file keeps its own program and state through changes
+to the template, the default and `main`.
 
 **Review Existing Drawings** takes the selected Sketch revision as its
 target, independently of the default. Each browser keeps its own checklist.

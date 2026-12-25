@@ -121,13 +121,12 @@ global source arr 32 byte
 -- Only the live desktop services the gateway and file replies.
 fn available -> bool = if requests then data.live else opening && data.live
 
--- A custom default can need a build even after it has been tried.
--- Prepare before creating the file. Each request owns its task and
--- receiver so a late reply cannot reach another drawing or trial.
+-- Prepare the exact opener before publishing a blank or a copy.
+-- Each request owns its task and receiver so a late reply cannot
+-- reach another drawing or trial.
 type Prepared = rec program opt cap prog std.open_file.OpenFile
 
 global creating arr 32 byte
-global pinned bool
 global preparation opt task bool
 global preparing opt rchan Prepared
 global prepared Prepared
@@ -159,7 +158,7 @@ fn retained result int, text str = {
   if pending == StartTrial then {
     busy = false
     trial.prepare ()
-  } else if pending == Create && pinned || pending == UpdateDrawings then {
+  } else if pending == Create || pending == Duplicate || pending == UpdateDrawings then {
     let tx, rx = channel Prepared 1
     preparing = Some rx
     let entry = if pending == UpdateDrawings then (updates.get (bywindow requester)).target.hash else creating
@@ -247,7 +246,14 @@ fn ask pane ref Browser, action Action = {
     keepsecond = std.fs.same pane.alternate rows[i].revision
     choice = rows[i]
   }
-  if action == Rename || action == Duplicate || action == Alias then {
+  if action == Duplicate then {
+    let i = original pane.place.id
+    if i < 0 || rows[i].conflict then return
+    choice = rows[findfile pane.place.id]
+    choice.revision = rows[i].revision
+    creating = if working >= 0 then sheets[working].entry else rows[i].program
+  }
+  if action == Rename || action == Alias then {
     let i = findfile pane.place.id
     if working < 0 || i < 0 then return
     choice = rows[i]
@@ -275,13 +281,9 @@ fn ask pane ref Browser, action Action = {
     if !real.queue real.AskOnDemand (-1) "" (fs.shared.hex (updates.get pane).target.hash) "" then done (Some std.fs.Unavailable)
     return
   }
-  if action == Create then {
-    creating = (programs.current ()).hash
-    pinned = programs.custom ()
-  }
+  if action == Create then creating = (programs.current ()).hash
   if action == Create || action == Duplicate then {
-    let hash = if action == Duplicate then sheets[working].entry else creating
-    if std.ap.equal hash (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex hash) "" then done (Some std.fs.Unavailable)
+    if std.ap.equal creating (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex creating) "" then done (Some std.fs.Unavailable)
   } else dispatch action
 }
 
@@ -318,7 +320,7 @@ fn answer result opt Answer = {
 fn done result opt std.fs.Status = {
   use std.fs std.ui
   let pane = bywindow requester
-  if pending == Create || pending == UpdateDrawings then prepared.program = None
+  prepared.program = None
   busy = false
   for i in 0..catalog.len {
     let prior = findfile catalog[i].id
@@ -381,6 +383,10 @@ fn done result opt std.fs.Status = {
 fn checkeditors = {
   for i in 0..BROWSERS {
     let pane = ref windows[i]
+    if pane.editing == Duplicate then {
+      let t = original pane.place.id
+      if t >= 0 && !rows[t].conflict then continue
+    }
     if pane.editing != Browse && pane.editing != Create && current pane < 0 then {
       pane.editing = Browse
       if frame.front () == pane.window then std.ui.letgo ()
@@ -410,7 +416,7 @@ fn error pane ref Browser -> str = {
   if unsaved pane && status == fs.Busy then return "Finish the stroke before saving."
   if unsaved pane then return "Changes are still in memory. Retry the save before closing."
   if committed then return "File saved. Could not open the drawing."
-  if pending == Create && status == fs.Unavailable && pinned then return "Could not prepare the default Sketch version. Retry or revert to Original. No drawing was created."
+  if pending == Create && status == fs.Unavailable && programs.custom () then return "Could not prepare the default Sketch version. Retry or revert to Original. No drawing was created."
   match status {
     fs.Busy => "Home is busy. Try again."
     fs.Occupied => "That name is already taken."
@@ -564,7 +570,7 @@ fn feedback pane ref Browser = {
   if (updates.get pane).phase != updates.Closed then return
   if preparing then {
     ui.box { w = ui.FILL, row = true, padx = 10, pady = 10, across = ui.Center } {
-      ui.cut "Preparing Sketch..." look.GREY ui.Start
+      ui.cut "Preparing program..." look.GREY ui.Start
       if look.button 61 "Cancel" false then {
         preparation = None
         preparing = None
@@ -1333,8 +1339,10 @@ fn footer pane ref Browser, id int, i int, w int = {
         if button 51 "Keep Both" icons.Copy true then ask pane Keep
       } else if button 52 "Review Changes..." icons.Window true then ask pane Review
     } else if i >= 0 then {
-      if attached (target rows[i]) >= 0 then {
+      if t >= 0 && !std.ap.equal rows[t].program (arr 32 byte) && (!rows[i].desktop || attached rows[t].id >= 0 || w >= 346) then {
         if button 5 "Duplicate..." icons.Copy false then edit pane Duplicate (copyname pane)
+      }
+      if attached (target rows[i]) >= 0 then {
         if !rows[i].desktop && w >= 346 && button 4 "Make Alias..." icons.ArrowNorthEast false then edit pane Alias rows[i].name
       } else if rows[i].desktop && findfile rows[i].target >= 0 then {
         if button 6 "Show Original" icons.File false then reveal pane rows[i].target
