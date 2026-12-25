@@ -70,6 +70,35 @@ A standalone text save adding the nearer declaration can instead make
 the unchanged spelling call `x.mine.a`. Show that change in the semantic
 diff. An index cannot secretly give identical inputs different meanings.
 
+The [host model test](../lang/test/edit_test.c) exercises the
+[edit planner](../lang/edit.h) against immutable files. Run
+`gmake _build/graphtest.ok` on the Mac. The reader must supply a complete
+resolved unit and be able to read it again with proposed bytes overlaid.
+A partial read cannot prove that every caller was considered.
+
+```mermaid
+flowchart LR
+  P["Pin with e calling x.a"] -->|add x.mine.a| T["Try the new file in memory"]
+  T -->|"a now names x.mine.a"| E["Splice x.a at the call"]
+  P -->|"original full form of e"| V["Compare every old definition"]
+  E -->|read both files again| V
+  V -->|same bindings| G["Two replacements conditional on the pin"]
+```
+
+The planner copies byte ranges from the original files, including free
+comments and whitespace. It uses the graph's move rules to compute the
+expected full forms. An in-place rename keeps its position. A definition
+moved to a different file takes its attached comments and goes last.
+A namespace move includes nested G files and binary leaves. If a local
+hides a new qualifier, retry with `@`. Refuse an edit whose result cannot
+be verified. A semantic diff compares full forms by name, so it shows
+`@x.a` changing to `@x.mine.a` even when the caller's file did not change.
+
+Only the fixture currently supplies pins and simulates publication.
+The filesystem must map paths at that pin to the observed entries,
+check grants and publish the whole group conditionally. The planner
+keeps no session, ref or binding table between calls.
+
 ### Branches and checkpoints
 
 Customize forks the selected revision. Save an experiment in a private

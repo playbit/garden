@@ -134,7 +134,7 @@ enum node_kind {
 struct node {
     uint8_t  kind;
     uint8_t  flags;
-    uint16_t qualifier_ns; /* namespace reached at this word of an unresolved qualifier */
+    uint16_t qualifier_ns; /* namespace of a use path or a word of an unresolved qualifier */
     uint32_t tok;          /* the token that names or begins the node */
     uint32_t a;
     uint32_t b;

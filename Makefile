@@ -246,7 +246,7 @@ $(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test 
 # The source graph's model test (lang/test/graph_test.c, docs/source_plan.md
 # L3c): the graph without lang's command line, under ASan and UBSan like
 # the store's tests below, on two stores in memory.
-GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c $(LANG_LIB)
+GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c lang/test/edit_test.c $(LANG_LIB)
 $(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)

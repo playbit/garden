@@ -613,6 +613,7 @@ static void bind_use(struct resolver* rs, uint32_t decl) {
             check_error(rs->ck, 6, "Duplicate", "%.*s is already bound", (int)len, name);
             continue;
         }
+        path->qualifier_ns = (uint16_t)ns;
         /* At most one visible binding for each namespace's leaf. */
         rs->aliases[rs->alias_count++] = ns;
     }

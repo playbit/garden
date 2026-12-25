@@ -117,6 +117,17 @@ int            graph_source_store(struct graph* g, enum source_format format, in
 const uint8_t* graph_source_id(struct graph* g, uint32_t d);
 int            graph_full_word(const uint8_t* name, uint32_t len);
 
+/* Project a definition move in FMT_STORED, including enum constructors.
+ * Scratch lasts until the next move. */
+void graph_rename(
+    struct unit*          u,
+    const struct checker* ck,
+    uint32_t              d,
+    const char*           from_name,
+    const char*           to,
+    const char*           to_ns,
+    const char*           to_name);
+
 /* An entry or a child of a namespace object, at off: its tag, its name or
  * text, its hash, and the bytes it takes. */
 struct ns_item {
