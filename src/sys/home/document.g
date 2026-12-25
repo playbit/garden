@@ -33,10 +33,12 @@ type State = rec
 -- ---- The page's end ----
 
 -- The base is the edition a draft was made from, so a draft can never be
--- saved over a text the page has not shown.
+-- saved over a text the page has not shown. Others counts the texts that
+-- came from elsewhere.
 type Link = rec
   now State,
   base int,
+  others int,
   failure std.fs.Status,
   busy bool,
   saving bool,
@@ -83,6 +85,7 @@ fn submit l ref Link, q Ask = {
 fn answered l ref Link, message opt State -> bool = {
   std.ui.again ()
   if let state = message then {
+    if state.edition != l.now.edition && (state.news || !l.saving || state.failure != std.fs.Ok) then l.others = l.others + 1
     if state.news then {
       l.now = state
       return false
@@ -121,7 +124,8 @@ global now State
 global revision std.fs.Token
 
 -- The revision to wait against, usable or not. Waiting against an older
--- one returns at once, so a file that cannot be found has none.
+-- one returns at once, so a file that cannot be found has none. Neither
+-- has one that became an alias, whose target this cannot wait for.
 global seen opt std.fs.Token
 
 -- When a wait fails or every session is taken, the file is read again
@@ -226,10 +230,10 @@ fn read root ref std.fs.Root = {
     let file = fs.lookup (ref s) choice.file.file
     now.status = file.status
     if file.status != fs.Ok then return
-    seen = Some file.info.revision
     var fresh = buffer LIMIT byte
     let loaded = body (ref s) file (ref fresh)
     let _ = fs.close (ref s) file.file 0 { }
+    if loaded != fs.CrossFilesystem then seen = Some file.info.revision
     if loaded == fs.Ok || loaded == fs.Invalid || loaded == fs.Conflict then accept loaded fresh file.info.revision else now.status = loaded
   }
 }

@@ -2344,9 +2344,10 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $wo
 _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
 ```
 
-Two named desktops keep separate [Clock documents](home.md#the-clock-document)
-in one filesystem while the test edits, breaks, repairs and removes them
-from another session, and each desktop follows by itself. The second boot reads both choices back after a
+Two named desktops keep separate [Clock
+documents](home.md#the-clock-document) in one filesystem while the test
+edits, breaks, repairs and removes them from another session, and each
+desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`

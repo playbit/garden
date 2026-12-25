@@ -27,9 +27,8 @@ the closure after the filesystem retains every exported blob.
 ## Waiting for a file to change
 
 A reader can [wait for a revision to change](file_system.md#waiting-for-a-change).
-[Home's clock](home.md#editing-settings) and an editor showing an open
-document are its intended first users. Keep parsing and the last usable
-value with them.
+[Home's clock](home.md#the-clock-document) does. An editor showing an open
+document is to be next. Keep parsing and the last usable value with them.
 
 ## Versioned directories
 

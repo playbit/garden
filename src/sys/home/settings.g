@@ -68,7 +68,7 @@ fn view pane ref files.Browser, id int, w int = {
     let narrow = w < 240
     if narrow then ui.text (now false) look.BLACK else look.kv "Clock" (now false) 100 look.GREY
     look.kv "Display offset" (zone clock.offset) 100 look.GREY
-    ui.key (100 + clock.link.now.edition)
+    ui.key (100 + clock.link.others)
     ui.box { w = ui.FILL, gap = 12 } { date pane narrow }
   } else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.GREY
@@ -90,8 +90,8 @@ fn joined a str, b str -> buffer 64 byte = {
 
 -- The clock keeps its last valid offset whatever happens to the file.
 -- Every failure says what is shown now and offers the way out. The page
--- is keyed by the text it shows, so a press begun on an older one is lost
--- and never taken for an answer to this one.
+-- is keyed by the texts others wrote, so a press begun before one came is
+-- lost and never taken for an answer to it.
 fn date pane ref files.Browser, narrow bool = {
   use std.ui std.fs
   let drafting = if clock.draft then true else false
