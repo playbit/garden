@@ -1552,7 +1552,9 @@ def qualify(model_dir, scanners):
         ("scalar_choice", "fn read x slice i32 -> i32 = x[0]\nfn main = { var a = arr 5 i32; a[1] = -7; "
                           "let t = if a[0] == 0 then a[1..4] else a[0..1]; assert read t == -7 }"),
         ("loops", Path("tests/compiler/loops.g").read_text()),
-        ("fill_bounds", "{ var dst = arr 7 byte; for i in 0..8 { dst[i] = 42 } }"),
+        # Keep the loop limit in a register so only the different bounds prevent unrolling.
+        ("fill_bounds", "fn fill dst view byte, n int, ink byte = { for i in 0..n { dst[i] = ink } }\n"
+                        "fn main = { var dst = arr 7 byte; fill dst 8 42 }"),
         ("scalar_bounds", "{ var a = arr 3 u32; a[1..3][2] = 1 }"),
         ("array_store", "global a arr 2 i16\nglobal n int\n"
                         "fn index -> int = { assert n == 1; 1 }\nfn value -> i16 = { n = 1; -7 }\n"
@@ -2504,7 +2506,7 @@ fn main = {
                     if name in faults:
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
-                                  "splitbuf_nested": b"main:1 ",
+                                  "splitbuf_nested": b"main:1 ", "fill_bounds": b"fill:1 ",
                                   "closed": b"main:4 ", "channel_closed": b"main:3 ",
                                   "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",
