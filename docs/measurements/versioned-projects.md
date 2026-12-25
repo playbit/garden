@@ -64,7 +64,11 @@ look up the File ID, compare the actual bytes and close its handle.
   2 GiB per VM, EL0, no nesting. Fresh 256 MiB stores, checked with
   storeverify. Shared machines, no cache flush between boots. Local
   auxiliary tests reused a previously built runner and guest image.
-  All app binaries in each connected pair came from the primary build.
+  The primary build supplied both live test owners, clients and
+  instrumented transports. Each guest image supplied Init and, for
+  reconnect, its regular paired transport. The minis used identical
+  images. The Max receiver used the same kernel and a different
+  initramfs.
 
 ## What takes space
 
@@ -229,6 +233,33 @@ can already read. A cross-project transfer requires explicit authority at both e
 an atomic visibility rule. Do not silently weaken the grant, copy and
 delete, or declare a missing predecessor observed.
 
+### Empty Weather replica
+
+For [the empty-recipient question](https://github.com/playbit/garden/pull/780),
+give Weather a filesystem identity of its own. In a local two-VM
+control at bea39dbe8, both blank disks started with the same
+random test identity provisioned out of band in their owners.
+The operator separately authorized three author epochs. The
+isolated mount accepts only the expected project shape. The
+one-birth root grant is **on this dedicated filesystem only**.
+
+| Paired pass | Scope | Record count | Forward / return B |
+|---|---|---:|---:|
+| Birth of Weather, ID 100 | Root | 1 | 494 / 312 |
+| Births 103–111 | 100 | 9 | 6,221 / 645 |
+| Five edits | 100 | 5 | 5,100 / 481 |
+| Retry | 100 | 0 | 252 / 271 |
+
+The cold reader checked the original project and then all five
+edits. All 15 wire digests matched records on the receiving disk.
+A wrong birth interval and sending edits to an empty replica
+without their parents were refused. Clock and the private sibling
+were never on this mount. This demonstrates a possible isolation
+boundary, **not** selective bootstrap from a mixed mount. The
+control uses sequential histories, fixture layout checks and
+prearranged trust. It cannot establish general invitation security,
+checkpoint repair or concurrent onboarding.
+
 ## What a connected peer can read
 
 Two fresh VMs per pair. Take clones of the 96-byte seed. Pair one
@@ -378,19 +409,46 @@ A divergent duplicate, unknown parent, redundant ancestor, wrong
 author, wrong grant and sibling edit were refused. A pinned reader
 kept the original alternatives across a resolution.
 
+## Ranges or definition spans
+
+A separate in-memory check used the earlier
+[experiment D](https://github.com/playbit/garden/pull/765) model's
+143-byte single-operation envelope. One exact directory parent pins
+the base. Replacing a span adds a four-byte ordinal and its new bytes.
+A general patch adds a four-byte count, then three four-byte numbers
+per range for offset, old length and replacement length, then bytes.
+
+Start with 4,096 lines. Line i spells `const D00000 int = 10000 -- `
+with the ID and number increased by i. Pad with x to one byte short
+of the width, then LF. At step j from 0 through 63 change the number
+to 30000 + j, either always on line zero or on line 97j modulo 4096.
+Use the exact changed interval after stripping common prefix and
+suffix. Check that replay reconstructs the entire file at each step.
+
+| Width | Whole B | Span B | Range B, whole definition | Range B, mean hot / sparse |
+|---|---:|---:|---:|---:|
+| 32 | 131,215 | 179 | 191 | 160.09 / 163.72 |
+| 64 | 262,287 | 211 | 223 | 160.09 / 163.72 |
+| 96 | 393,359 | 243 | 255 | 160.09 / 163.72 |
+
+For comparison, one independent 64-byte file edit took 207 bytes
+in the same model. Clock took 148 whole versus 162 patched, the
+SVG width change 3,472 versus 161 and a small prose edit 175 versus
+165. A two-file control rejected stale or unauthorized groups,
+overlaps, ordering and extent errors, trailing data and every
+truncated second patch, leaving the original map unchanged. These
+are serialized sizes and checks on a host model. They omit guest
+costs of base access, validation, materialization and fragmentation.
+
 ## Production recommendation
 
-1. Keep a namespace as one exact editable file. An ordinary editor
-   can preserve arbitrary bytes, including incomplete syntax.
-   Independently addressable definitions should be spans relative to
-   a known base. Preserve separators and comments, rebuild the index
-   from bytes and fall back to complete replacements. A definition's
-   ordinal cannot identify it across concurrent reorders. The earlier
-   [disposable experiment D](https://github.com/playbit/garden/pull/765) with 4,096
-   definitions of 64 bytes appended
-   207 bytes for an independent file edit, 211 for a span and
-   262,287 for an opaque replacement. These are logical model sizes.
-   This owner trial only implements complete body replacements.
+1. Keep a namespace as one exact editable file. Prefer a whole
+   replacement for tiny documents and general base-relative ranges
+   where they save space. Rebuild definition spans for navigation and
+   semantic editing. Preserve incomplete syntax, order, comments
+   and separators. Neither an offset nor an ordinal survives arbitrary
+   reorders. Concurrent versions still need structural review. The
+   guest owner in this study accepts complete body replacements only.
 2. Use immutable groups with exact ancestry and a project frontier per
    branch. Pin the common base and immutable bindings. A fork needs a
    new writer epoch. A physical duplicate needs new IDs. Trial the
