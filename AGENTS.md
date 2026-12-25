@@ -4,6 +4,8 @@ Garden is an aarch64 operating system on which people build their own desktop,
 game or app. Home and the compositor are programs on that substrate. Keep a
 change that serves only one of them in that program.
 
+- **Using the physical Pi 5?** Start with the [shared board guide](docs/pi5.md)
+  for handoff, pairing across worktrees, UART, KVM and recovery.
 - **Writing an app?** Write new apps in G. Start with the [G primer](docs/lang-primer.md).
   Use snake_case for multiword namespace components and their file or
   directory names, as in `std.wgpu.command_encoder`.

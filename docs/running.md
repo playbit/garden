@@ -210,6 +210,8 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ## Raspberry Pi 5
 
+For a board that is already set up, start with [connecting to a shared Pi 5](pi5.md).
+
 `gmake pi5-hello` on the Mac uses the Linux package build tools above.
 It builds a 4 KiB page kernel from the pinned Raspberry Pi tree with
 Garden's shmem hook, [board drivers](../linux/pi5.config) and the same
@@ -2444,6 +2446,47 @@ on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
 Use **+** to switch between Home, browsers and open drawings,
 including windows offscreen.
+
+### Editing a supplied text file
+
+After `gmake`, open Weather station’s icon as text in a disposable Garden.
+
+```sh
+./run.sh incognito=1 display=960x640 background=1 compositor=0 gpu=1 \
+  prog0=/garden/_build/programs/sys/text_editor.g.bin \
+  _build/apps/compositor.g.bin _build/apps/gpu.g.bin _build/tests/text_editor/window.g.bin
+```
+
+Click the text and change `#f80` to `#08f`. Use **Save** or Command-S. **Check** rereads the
+same file, including after a rename. A newer revision replaces a clean
+field. With a draft, compare the new contents and choose **Discard draft**
+or **Keep draft**. Keeping the draft still requires Save and checks the
+revision you compared. A deleted file needs a fresh grant even when someone
+reuses the name. Closing a dirty window asks before discarding. Copy, cut
+and paste stay within this window.
+
+The [supplier](../src/tests/text_editor/window.g) creates the file and passes
+a session rooted there, its filesystem and file IDs, a display name, the
+scene connection and a close channel to
+[`sys.text_editor.main`](../src/sys/text_editor.g). The filesystem grant
+also covers descendants. Only supply a file whose subtree may be shared.
+The editor accepts one body of up to 4096 bytes of UTF-8 field text with
+tabs and LF. It refuses aliases, concurrent content heads, binary data,
+CRLF and oversized files. A successful save means the synchronous close
+succeeded. After disconnection reopen to check the outcome.
+
+Run the [two-program test](../src/tests/text_editor.g) without a display.
+
+```sh
+./run.sh incognito=1 fs=0 fsclient=1 fsids=5200-5250 \
+  prog0=/garden/_build/tests/text_editor/guest.g.bin \
+  _build/apps/fs.g.bin _build/tests/text_editor.g.bin
+```
+
+It checks scope, the exact SVG bytes, conflicting writes on either side of
+comparison, malformed settings and repair, pinned reads, rename, deletion
+and recreation. The settings sample belongs to the test. The editor has
+no document-specific parser.
 
 ### Sketch with two local views
 
