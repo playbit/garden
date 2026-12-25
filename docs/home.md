@@ -30,6 +30,13 @@ owner-supplied views take over, retire the
 the [fixed list of ref names](../src/sys/home/sources.g). Keep each
 window's independent selection and history.
 
+For a [versioned project](source_plan.md#versioned-project-directories),
+let me open the same namespace as text or as definitions. Back returns
+to the revision I visited. Customize starts an independent branch from
+that revision. Explain which other files a structural edit will change.
+Keep a plain file save available when the source is incomplete. Show
+changed bindings in the diff even where the caller's text is unchanged.
+
 In [one Garden across many instances](machines_plan.md#one-garden-across-many-instances),
 two VMs on one Mac and three hosted instances give every connected Home
 the same five rows under Instances. Each window keeps its own selection.
@@ -285,6 +292,13 @@ Run by hash and Add by hash show the complete source hash. Compact labels elsewh
 six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
+
+**Transition.** The current workflow below uses a Source ref and
+session per thread. In a [versioned project](source_plan.md#branches-and-checkpoints)
+one editable branch can serve both roles. A thread keeps its conversation
+and selected branch. Show the exact revision under review. Merge only
+that revision and keep the thread open if later edits remain. Verify this
+race before removing the session-versus-ref checks.
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source
@@ -1865,15 +1879,22 @@ flowchart LR
   Cove[Cypress Cove] -->|Its own saved hash| Open[Reopen]
 ```
 
-Home selects the default when Create is submitted. For a custom default
-it prepares that exact revision before writing a file. Canceling preparation
-leaves the name available. If the program cannot be retained or prepared,
-retry or revert explicitly. Choosing a default leaves existing sessions,
-aliases and open views alone. A duplicate inherits its source drawing's
-program. Later edits to the branch or `main` cannot move the saved hash.
+Home selects the default when Create is submitted. For **New Drawing**
+and **Duplicate**, it retains the chosen source on demand and prepares
+the exact opener before publishing. Cancellation or failure to prepare
+leaves the name free. A manual boot with only preloaded programs can
+open existing sessions but needs the preparation service to create new
+ones. If the prepared program declines a published file, the file stays
+saved. Choose **Keep Offline** to install all of the program's assets.
 
-Test whether a [session template](sessions_plan.md#creating-from-a-template)
-can replace the Sketch-specific default for new drawings.
+To use a [saved session as a template](sessions_plan.md#creating-from-a-template),
+select it and choose **Duplicate...**. For a closed file Home checks the
+revision selected at submission without opening the original. For a live
+file it asks the owner to finish saving first. Selecting an alias copies
+the drawing it points to. Home checks the target and opener, then copies
+the checked revision under a fresh ID. The opener gets access only to
+that copy. The new file keeps its own program and state through changes
+to the template, the default and `main`.
 
 **Review Existing Drawings** takes the selected Sketch revision as its
 target, independently of the default. Each browser keeps its own checklist.
