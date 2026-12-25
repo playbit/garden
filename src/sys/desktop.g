@@ -696,9 +696,17 @@ fn inspect c ref Caps, t cap Memory = {
 -- grants that preceded that frame.
 -- A hidden client's nodes can stay alive. Discard its remaining
 -- gesture, including momentum, without retargeting the new space.
+-- Keep the tracking ID until lift and the recipient for a final empty
+-- report. A hidden node must never regain a stationary finger.
 fn forget k int, hiddenframe int = {
-  use std.scene.host std.scene
+  use std.scene std.scene.host
   if scene.selection.owner == k then scene.selection.clear ()
+  for d in 0..panels.len {
+    for i in 0..scene.TOUCH_SLOTS {
+      let finger = ref panels[d].fingers[i]
+      if finger.id != 0 && finger.hit.slot == k then finger.hit.node = 0
+    }
+  }
   for axis in 0..2 {
     let s = ref scrolls[axis]
     if s.hit.node == 0 || s.hit.slot != k then continue
@@ -1426,7 +1434,7 @@ fn skygesture c ref Caps, r InputRecord = {
 -- tracking ID even for a miss so sliding onto a window never presses it.
 type Finger = rec id u32, gen int, hit std.scene.host.Hit
 
-type Panel = rec fingers arr std.scene.TOUCH_SLOTS Finger, active bool, direct bool
+type Panel = rec fingers arr std.scene.TOUCH_SLOTS Finger, direct bool
 
 global panels arr 9 Panel
 
@@ -1445,11 +1453,12 @@ type TouchBatch = rec first std.scene.host.Hit, recipients arr std.scene.host.CL
 -- Retire a capture on a lift, a new tracking ID or a change of owner.
 -- The old client gets an empty snapshot on its last lift. A client
 -- that inherited its slot gets nothing.
+-- Replacing every tracking ID in a single report starts a new gesture.
 fn touchframe panel ref Panel, samples TouchSamples -> TouchBatch = {
   use std.scene.host
   let frame = ref host.snapshots[host.visible]
   var batch = TouchBatch { first = host.Hit { slot = -1 } }
-  var active = false
+  var continued = false
   for i in 0..std.scene.TOUCH_SLOTS {
     let p = samples.points[i]
     let finger = ref panel.fingers[i]
@@ -1463,8 +1472,6 @@ fn touchframe panel ref Panel, samples TouchSamples -> TouchBatch = {
     let fresh = p.id != finger.id
     finger.id = p.id
     if p.id == 0 then continue
-    active = true
-    let bit = u32 1 << u32 i
     if fresh then {
       let x = coordinate (f32 p.x) frame.frame.ux frame.frame.scale displayw
       let y = coordinate (f32 p.y) frame.frame.uy frame.frame.scale displayh
@@ -1474,12 +1481,14 @@ fn touchframe panel ref Panel, samples TouchSamples -> TouchBatch = {
       finger.hit = h
       finger.gen = host.clients[h.slot].gen
       batch.recipients[h.slot] = true
-      batch.began = batch.began | bit
-      if !panel.active && batch.first.slot < 0 then batch.first = h
-    } else if finger.hit.slot >= 0 then finger.hit = host.relocate frame finger.hit
+      batch.began = batch.began | u32 1 << u32 i
+      if batch.first.slot < 0 then batch.first = h
+    } else {
+      continued = true
+      if finger.hit.slot >= 0 then finger.hit = host.relocate frame finger.hit
+    }
   }
-  panel.direct = active && (panel.direct || batch.first.slot >= 0)
-  panel.active = active
+  if continued then batch.first.slot = -1 else panel.direct = batch.first.slot >= 0
   batch
 }
 
@@ -1504,6 +1513,9 @@ fn touches c ref Caps, r InputRecord = {
   let panel = ref panels[int r.code]
   let batch = touchframe panel samples
   if batch.first.slot >= 0 then {
+    use std.scene.selection
+    if selection.anchor != selection.head then std.scene.host.dirty = true
+    selection.clear ()
     takefocus c batch.first
     updatecaret c
   }

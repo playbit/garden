@@ -247,4 +247,14 @@ fn multitouch = {
   samples.points[0].y = 5
   let slide = desktop.touchframe (ref panel) samples
   assert !slide.recipients[0] && !panel.direct
+  samples.points[0].id = 100
+  let direct = desktop.touchframe (ref panel) samples
+  assert panel.direct && direct.first.slot == 0 && direct.began == 1
+  desktop.panels[0] = panel
+  desktop.forget 0 9
+  let back = desktop.touchframe (ref desktop.panels[0]) samples
+  assert back.recipients[0] && (desktop.touchmessage (ref desktop.panels[0]) samples 0 back.began).active == 0
+  samples.points[0] = sys.TouchSample { 101, 150, 150 }
+  let pointer = desktop.touchframe (ref panel) samples
+  assert !panel.direct && pointer.first.slot < 0 && pointer.began == 0
 }
