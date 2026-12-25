@@ -210,6 +210,8 @@ diagnosis](vzrun.md#8-the-time-port).
 
 ## Raspberry Pi 5
 
+For a board that is already set up, start with [connecting to a shared Pi 5](pi5.md).
+
 `gmake pi5-hello` on the Mac uses the Linux package build tools above.
 It builds a 4 KiB page kernel from the pinned Raspberry Pi tree with
 Garden's shmem hook, [board drivers](../linux/pi5.config) and the same
