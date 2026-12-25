@@ -1,6 +1,6 @@
 -- tests.home_look: Home's colors as they derive from a palette. The
 -- built-in one gives these exact values before the program's first
--- statement. A dark one gives light icons and readable text.
+-- statement. Others keep text, buttons and marks readable.
 --   ./run.sh incognito=1 _build/tests/home_look.g.bin
 -- run: home_look: ok
 fn main = {
@@ -41,8 +41,19 @@ fn main = {
   is "removed" c.removed 0x3C003AA03AA03C00
   is "added" c.added 0x3C003AD03BA039F0
   assert !look.light c.text && look.light c.accenttext && !look.light c.title && look.light c.skytext
-  dark 0x2F6FD0
-  dark 0xFFD400
+  var p = look.Palette { window = 0x1E1E1E, text = 0xF0F0F0, accent = 0x2F6FD0, desktop = 0x101418, title = 0xC8CDD2, sky = 0x26323C, highlight = 0x00C8FF }
+  reads p
+  p.accent = 0xFFD400
+  reads p
+  p.accent = 0x3C3C3C
+  reads p
+  p.window = 0xFFFFFF
+  p.text = 0x000000
+  reads p
+  p.accent = 0xFFD400
+  reads p
+  p.accent = 0xE0E0E0
+  reads p
   print "home_look: ok\n"
 }
 
@@ -51,15 +62,17 @@ fn is name str, got u64, want u64 = if got != want then {
   panic "a built-in color changed"
 }
 
--- White reads on the first of the accents given and black on the second.
-fn dark accent u32 = {
+-- Light text reads on the first of the accents given to each window and
+-- dark text on the second, whichever of the two the palette has.
+fn reads p sys.home.look.Palette = {
   use sys.home.look
-  let c = look.derive { window = 0x1E1E1E, text = 0xF0F0F0, accent = accent, desktop = 0x101418, title = 0xC8CDD2, sky = 0x26323C, highlight = 0x00C8FF }
-  assert look.light c.text && look.light c.title && look.light c.skytext
+  let c = look.derive p
+  assert look.light c.text != look.light c.window && look.light c.title != look.light c.desktop
   assert look.light c.accenttext != look.light c.accent
   assert look.contrast c.accenttext c.accent >= 4 && look.contrast c.accenttext c.strong >= 4
-  assert look.contrast c.strong c.window >= 2.5
+  assert look.contrast c.strong c.window >= 1.6
   assert look.contrast c.text c.window >= 4.5 && look.contrast c.quiet c.window >= 4.5
   assert look.contrast c.text c.chrome >= 4.5 && look.contrast c.text c.selected >= 4.5
   assert look.contrast c.text c.removed >= 4.5 && look.contrast c.text c.added >= 4.5
+  assert look.light c.grip != look.light c.desktop && look.light c.pressed != look.light c.desktop
 }

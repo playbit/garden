@@ -717,7 +717,7 @@ fn nodepage e int, w int = {
       real.fitto (columnsof width)
       let full = data.fullname e
       let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (ui.mix (u64 data.nrefs) (u64 width)) (u64 ui.count))
-      ui.memo 1 (ui.mix version (u64 stop)) { w = ui.FILL } {
+      ui.memo 1 (ui.mix (ui.mix version (u64 stop)) (ui.mix look.colors.text look.colors.quiet)) { w = ui.FILL } {
         code data.nodetext width (space full) stop
       }
     }

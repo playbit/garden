@@ -416,7 +416,7 @@ fn overview = {
       ui.title "Data" look.colors.text
       if files.available () then {
         if look.button 109 "Open Drawings" false then frame.open frame.FILES
-      } else ui.para "No files are available here." look.colors.accent
+      } else ui.para "No files are available here." look.colors.soft
     } else if selected == PageMachine then {
       ui.title data.machines[selmachine].name look.colors.text
       if !data.live || data.machines[selmachine].here then {

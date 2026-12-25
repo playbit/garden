@@ -20,12 +20,13 @@ type Palette = rec
 -- straight alpha, as a scene node takes it.
 -- In order: the grounds, with titlebar a dialog's top. Words, from the
 -- plainest to the faintest, and a comment's prose. Fills of what can be
--- pressed or is selected, path being on the way to what is, and the grip
--- between windows. Lines, and the veil over an icon that is off. The
--- accent of a primary action or a selection, its stronger form, which
--- also stands out from the window, and the ink that reads on both. The rail and its captions. Skyview, the words,
--- the empty places and a carried row on it, and its clock. The grounds of
--- code taken out and put in.
+-- pressed or is selected, path being on the way to what is. The veil of
+-- a button pressed on the rail or in Skyview, and the grip between
+-- windows. Lines, and the veil over an icon that is off. The accent of a
+-- primary action or a selection, its stronger form, which also stands
+-- out from the window, and the ink that reads on both. The rail and its
+-- captions. Skyview, the words, the empty places and a carried row on
+-- it, and its clock. The grounds of code taken out and put in.
 type Colors = rec
   window u64,
   chrome u64,
@@ -91,18 +92,19 @@ fn derive p Palette -> Colors = {
   c.selected = tone p 0xC9C9C9
   c.path = tone p 0xDDDDDD
   c.hover = clear c.text 0.1
-  c.pressed = clear c.text 0.3
-  c.grip = clear c.text 0.2
   c.rule = tone p 0xDDDDDD
   c.chromerule = tone p 0xC9C9C9
   c.outline = clear c.text 0.3
   c.veil = clear c.chrome 0.65625
   c.accent = opaque p.accent
   let onwindow = contrast c.window c.accent > contrast c.text c.accent
-  c.strong = if onwindow then c.text else c.accent
+  c.strong = if onwindow then c.text else if contrast c.accent c.window < 1.6 then c.selected else c.accent
   c.accenttext = if onwindow then c.window else c.text
   c.desktop = opaque p.desktop
   c.title = opaque p.title
+  let onrail = if light c.title then 0x3C003C003C003C00 else u64 0x3C00000000000000
+  c.pressed = clear onrail 0.3
+  c.grip = clear onrail 0.2
   c.dimtitle = opaque (mix p.desktop p.title 0x9B9FA1)
   c.sky = opaque p.sky
   c.skytext = if luminance c.window > luminance c.text then c.window else c.text
