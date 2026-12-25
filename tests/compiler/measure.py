@@ -49,12 +49,8 @@ def measure(profile, build, runtime, tool):
             jobs = re.findall(rb"native: build ([a-f0-9]{64}) ([a-f0-9]{64})", lines)
             expected = [(keys[case].encode(), tool.hex().encode())] if mode == "build" else []
             assert jobs == expected and b"cc-service: build " not in lines, lines
-            rss = re.findall(rb"reaped KiB (\d+)", lines)
-            assert len(rss) == len(jobs), lines
             row = dict(case=case, mode=mode, sample=sample, program=keys[case],
-                       ns=elapsed, bytes=len(data), digest=digest)
-            if rss:
-                row["rss"] = int(rss[0])
+                       ns=elapsed, bytes=len(data), digest=digest, **source.memory(lines, bool(jobs)))
             print(json.dumps(row), flush=True)
 
         # Restore only this test's halted disk, retaining its profile key.
@@ -74,9 +70,9 @@ def measure(profile, build, runtime, tool):
 
 
 if __name__ == "__main__":
-    with source.fixture(measured=True) as (runtime, build):
-        tool = source.image(build, source.MAC, "normal", measured=True)
+    with source.fixture(measured=True, target="guest-frozen") as (runtime, build):
+        tool = source.image(build, source.MAC, "frozen", measured=True)
         print("toolchain", tool.hex(), "image", (build / "initramfs.cpio").stat().st_size,
-              "compiler", (source.MAC / "normal.bin").stat().st_size)
+              "compiler", (source.MAC / "frozen.bin").stat().st_size)
         with tempfile.TemporaryDirectory(dir=source.BUILD) as tmp:
             measure(Path(tmp), build, runtime, tool)
