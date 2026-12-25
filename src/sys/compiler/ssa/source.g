@@ -1342,17 +1342,23 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
   0
 }
 
+-- A block supplies the value of its last expression.
+fn sequence_tail tree ref types.Source, node u32 -> u32 = {
+  var id = node
+  while id != 0 && tree.nodes[int id].kind == parse.Block {
+    id = tree.nodes[int id].b
+    while id != 0 && tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
+  }
+  id
+}
+
 -- A returned sequence lives on the callee's stacks until its
 -- caller copies it. A named result already has a header.
 -- Preserve the callee until discovery reaches this operand.
 -- A whole result keeps its header after copying to our stack.
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, node u32 -> bool = {
-  var id = node
-  while tree.nodes[int id].kind == parse.Block {
-    id = tree.nodes[int id].b
-    if id == 0 then return false
-    while tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
-  }
+  let id = sequence_tail tree node
+  if id == 0 then return false
   let actual = types.operand tree id
   let unwrapped = actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Try && optional_array t (instance.outer t inferred[int actual.a])
   if actual.kind == parse.Name || unwrapped || actual.kind == parse.Field && instance.stack_sequence (instance.outer t inferred[int id]).kind || encoding tree actual || receive tree actual != 0 then {
@@ -1910,12 +1916,14 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   var pending = 0
   let output = instance.result t functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
-    if tree.nodes[int body].kind == parse.If || tree.nodes[int body].kind == parse.IfLet || tree.nodes[int body].kind == parse.Match then {
+    let tail = sequence_tail tree body
+    let kind = tree.nodes[int tail].kind
+    if kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
       let home = take_stack scopes[0..open] TEMPORARY active need
       if home == 0 then return "data stack capacity"
-      pending = sequence_arms tree t inferred targets writes arms pending body home
+      pending = sequence_arms tree t inferred targets writes arms pending tail home
       if pending < 0 then return "unsupported sequence result"
-    } else if !sequence_source tree t inferred targets writes body then return "unsupported sequence result"
+    } else if !sequence_source tree t inferred targets writes tail then return "unsupported sequence result"
   }
   var initializer = u32 0
   var initializing = root
@@ -7198,17 +7206,8 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   var branch = id
   var end = before
   loop {
+    branch = sequence_tail tree branch
     let n = tree.nodes[int branch]
-    if n.kind == parse.Block && n.b != 0 then {
-      var last = n.b
-      while tree.nodes[int last].next != 0 { last = tree.nodes[int last].next }
-      if tree.nodes[int last].kind == parse.Block || tree.nodes[int last].kind == parse.If || tree.nodes[int last].kind == parse.IfLet || tree.nodes[int last].kind == parse.Match then {
-        branch = last
-        continue
-      }
-      end = instance.save arms end Write { last, home }
-      break
-    }
     if n.kind == parse.Match then {
       var arm = n.b
       while arm != 0 {
@@ -7219,7 +7218,7 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
       break
     }
     if n.kind != parse.If && n.kind != parse.IfLet then {
-      if end == before then return before
+      if end == before && branch == id then return before
       end = instance.save arms end Write { branch, home }
       break
     }
@@ -7233,8 +7232,8 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   }
   var pending = before
   for i in before..end {
-    let a = arms[i]
-    if (instance.outer t inferred[int a.node]).kind == types.Never then continue
+    if (instance.outer t inferred[int arms[i].node]).kind == types.Never then continue
+    let a = Write { sequence_tail tree arms[i].node, home }
     let leaf = tree.nodes[int a.node]
     if leaf.kind == parse.Name then {
       push writes Write { a.node, home | ADDRESS }
