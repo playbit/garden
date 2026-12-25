@@ -109,6 +109,40 @@ a name that binds differently after merge. Publish reviewed resolutions
 against the versions seen. Stop on missing ancestry. Keep unsaved editor
 state local. Test restart, discard and a late third edit.
 
+The [three-way planner](../lang/edit_merge.h) takes the common ancestor
+and two complete pinned readings. The filesystem supplies ancestry and
+retains the pins. A missing ancestor stops the merge. Match definitions
+by full name and free comments by bytes and occurrence. Compare both the
+original spelling and the full form. The spelling keeps formatting edits
+visible and the full form catches changes in lookup. Merge the namespace
+comment and spaces between entries separately. Use the graph's
+[order merge](../lang/order.c) with the lower revision first.
+
+```mermaid
+flowchart LR
+    B["Base a = 1, b = 2"] --> L["Left a = 10"]
+    B --> R["Right a = 11, b = 20"]
+    L --> C["Conflict on a"]
+    R --> C
+    C -->|choose left a| M["a = 10, b = 20"]
+    B --> T["Late a = 12"]
+    T --> N["Reopen a with both alternatives"]
+    M --> N
+```
+
+A conflict selects its alternatives by name in the three revisions.
+Review one conflict at a time and rerun with the choices accumulated so
+far. A choice applies only to those revisions. Clean changes survive
+recomputation. Before returning a group, reread the proposed files and
+check every selected full form, including callers in untouched files.
+Resolve a rebound by disambiguating the caller and reviewing again.
+Changed binary leaves require a file-level decision first.
+
+A successful resolution observes both heads even when it keeps all our
+bytes. A third edit arriving during review invalidates publication on a
+stale pin. An offline edit delivered later remains a new alternative.
+Neither can be dismissed by replaying a previous choice.
+
 ### Acceptance and retirement
 
 - Start with Weather station. Have `display.main` use the icon,

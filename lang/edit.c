@@ -471,6 +471,7 @@ bool edit_add(
     if (!base->ck || base->ck->errors || (*ns && !namespace_name(ns)))
         return false;
     memcpy(group->revision, base->revision, 32);
+    memset(group->other, 0, 32);
     struct plan p = { .ck = base->ck, .expected = *base->ck->u, .group = group, .text = text };
     strcpy(p.dest, ns);
     return plan(&p, read, context);
@@ -490,6 +491,7 @@ bool edit_move(
         || names_full(ck, to))
         return false;
     memcpy(group->revision, base->revision, 32);
+    memset(group->other, 0, 32);
     struct plan p = { .ck = ck, .expected = *ck->u, .group = group, .from = from, .to = to };
     uint32_t    ns = ns_full(ck->u, from);
     if (ns) {
