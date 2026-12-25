@@ -2,6 +2,8 @@
 -- events, independently of the generation slot used to retain this record.
 const HEADER int = 144
 
+const WORDS int = (GENERATIONS + 63) / 64
+
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
   var header = arr HEADER byte
   store header 0 (load u64 "GRDNFIL7" 0)
@@ -57,6 +59,8 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   std.fs.Ok
 }
 
+-- Mounted groups have no missing dependencies. Each ancestor must
+-- precede its descendant on the wire, even after a different replay order.
 fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   var header = arr HEADER byte
@@ -76,6 +80,7 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
   for _ in 0..n { push prefix 0 }
   let variable = archive.readexact k HEADER prefix size
   if variable != fs.Ok then return variable
+  var seen = arr WORDS u64
   var prior = resolver.Stamp { }
   for i in 0..deps {
     let token = try decode fs.Token prefix[24 * i..24 * i + 24]
@@ -90,11 +95,16 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
       }
     }
     if slot < 0 then return fs.Damaged
-    let dep = publication.groups[slot].edit.stamp
+    let group = ref publication.groups[slot]
+    let dep = group.edit.stamp
     if !resolver.later dep prior then return fs.Damaged
     if deps != publication.groups.len then {
-      let e = resolver.expanded publication.groups publication.groups[slot]
-      for ancestor in e.context { if !resolver.includes ctx ancestor then return fs.Damaged }
+      if group.edit.context.len != 0 || group.known.len > seen.len then return fs.Damaged
+      for j in 0..group.known.len {
+        if group.known[j] & seen[j] != group.known[j] then return fs.Damaged
+      }
+      let word = slot / 64
+      seen[word] = seen[word] | u64 1 << u64 (slot % 64)
     }
     push ctx dep
     prior = dep

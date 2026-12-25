@@ -375,7 +375,7 @@ def main():
             file.truncate(256 << 20)
         log = boot(branches, "fsids=10000-10099", program="fs_branches")
         assert "first offline branch published" in log, log[-5000:]
-        for variant in range(5):
+        for variant in range(6):
             malformed = tmp / "invalid-group.img"
             shutil.copyfile(branches, malformed)
             first = 10200 + variant
