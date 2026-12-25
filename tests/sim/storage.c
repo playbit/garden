@@ -152,6 +152,9 @@ static void serve(void) {
         line[n] = 0;
         if (strcmp(line, "state") == 0) {
             state();
+        } else if (sscanf(line, "pass %" SCNu64 "%c", &until, &end) == 1) {
+            now = until > now ? until : now; /* tools/sim.py asks it only when idle */
+            printf("stop %" PRIu64 " %" PRIu64 " time\n", events, now);
         } else if (sscanf(line, "run %" SCNu64 " %" SCNu64 "%c", &until, &limit, &end) == 2) {
             stop_events = events + limit;
             return;
@@ -170,7 +173,7 @@ static void gate(uint64_t due) {
     while (events >= stop_events || due > until || due == UINT64_MAX) {
         const char* why = "events";
         if (events < stop_events && due == UINT64_MAX) {
-            why = "idle"; /* the clock stays: only the drive moves it */
+            why = "idle"; /* the clock stays */
         } else if (events < stop_events) {
             why = "time";
             now = until;

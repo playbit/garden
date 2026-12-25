@@ -1,6 +1,7 @@
 garden-sim 1
-# Fails on purpose: after three sleeps a cell polls the clock, which stands
-# while a cell runs, so the instant has no end.
+# Fails on purpose. After three sleeps a cell polls the clock for a
+# millisecond, which ends, since the clock creeps in an instant of many
+# steps. Then it polls for what never comes, and the instant has no end.
 world garden
 seed 1
 boot _build/tests/sim_poll.g.bin

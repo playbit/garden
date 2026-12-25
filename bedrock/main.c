@@ -3123,7 +3123,7 @@ static void devices_open(const char** envp) {
      * the kernel's clock is set from it before any cell runs (bedrock/time.h).
      * Without the word the kernel's clock is the host's own. */
     const char* time_word = env_value(envp, "time=");
-    if (time_word != NULL && !bedrock_sim) {
+    if (time_word != NULL) {
         if (time_word[0] != 'h' || time_word[1] != 'o' || time_word[2] != 's' || time_word[3] != 't'
             || time_word[4] != 0)
         {

@@ -13,9 +13,14 @@ python3 tools/sim.py run tests/sim/storage_power_loss.sim
 |---|---|
 | choose the seed | `tools/sim.py run <scenario> --seed 12` |
 | compare fresh processes | `tools/sim.py run <scenario> --repeat 3` |
-| stop and look | `tools/sim.py run <scenario> --stop event:62`, or `--stop time:1090ms`, then `state`, `step`, `run +5ms`, `events 20`, `continue` |
+| stop and look | `tools/sim.py run <scenario> --stop event:62`, or `--stop time:1090ms`, then the commands below |
 | do that without a terminal | add `--then "state; step 2; state"` |
 | replay | `tools/sim.py replay _build/sim/<name>-<seed>.trace`, which takes `--stop` too |
+
+Where a run is stopped it takes `state`, `see <key>`, `events [n]`, `step [n]`,
+`run +5ms`, `tree <name>`, `shot <name>`, `continue` and `quit`. Looking changes
+nothing that comes after. A `step` or `run` past the scenario's next order does. A
+stop is after a whole instant, or where one failed.
 
 `run` ends with status 0 when the scenario passes, 1 when it fails and 2 when
 it cannot run. `replay` ends with 0 when every record is the recorded one,
@@ -25,20 +30,33 @@ that record as expected and as it is, after the records before it.
 ## Scenarios
 
 A scenario is a text file whose first line is `garden-sim 1`. `#` starts a
-comment. The settings come first: `world`, `seed`, and `limit`, the most
-events one `run` or `until` may take, 10,000 without it. The steps follow,
-in order:
+comment. The settings come first:
+
+| Setting | What it is |
+|---|---|
+| `world <name>` | `storage` or `garden`, below |
+| `seed <n>` | the seed, unless `--seed` gives another |
+| `limit <n>` | the most events one `run` or `until` may take, 10,000 without it |
+| `boot <word or binary>...` | the garden world's line |
+| `find <key> "<regex>"` | names a value of the scene tree: the pattern's first group where it first matches |
+| `unrecorded "<text>"...` | leaves out the printed lines with this text, which say how long the host took |
+
+The steps follow, in order:
 
 | Step | What it does |
 |---|---|
 | `do <order>` | queues an order to the world, below |
 | `run <mark>+<duration>`, `run +<duration>` | lets time pass up to and with that nanosecond. Durations are whole `ns`, `us`, `ms` or `s` |
-| `run idle` | runs until nothing is left to happen |
+| `run idle` | runs until nothing is left to happen. The clock stays at the last event |
+| `aim <duration>` | runs to the next moment from which a vblank is exactly that far ahead |
 | `until "<text>"` | runs to the first event that contains the text |
 | `step [n]` | runs one event, or n |
 | `mark <name>` | names the present time. `start` is the first moment |
-| `expect <key> <op> <value>` | compares a value of the world's `state`. `$key` is another value of it. `~ <value> <tolerance>` is near |
+| `expect <key> <op> <value>` | compares a value of the world's `state`, or a `find`. `$key` is another value of it. `~ <value> <tolerance>` is near |
 | `expect event "<text>"`, `expect no event "<text>"` | looks at the events since the last mark |
+| `tree <name>` | writes the shown frame's scene to `_build/sim/<name>.tree` |
+| `shot <name>` | writes the same frame's pixels to `_build/sim/<name>.png` |
+| `freeze <duration>` | lets that much of the host's time pass and fails if state or scene changed |
 
 Seeds, times and limits are integers. A run that reaches its limit fails as a
 runaway. A world that says nothing for a minute of the host's time fails as
@@ -135,7 +153,11 @@ sequenceDiagram
 ```
 
 - **Clock.** Monotonic time starts at 1,000,000,000 ns and the wall clock at
-  2026-01-01T00:00:00Z. Both stand while a cell runs, so work takes no time.
+  2026-01-01T00:00:00Z. Both stand while cells run, so work takes no time. An
+  instant of more than 4,096 steps is the exception: each further step takes a
+  microsecond, so that a program that loops until the clock moves goes on, as Home
+  does until a motion moves a pixel. A step is what a cell does between two calls to
+  Bedrock.
 - **Order at one time.** Input goes first, since it is given while the clock
   stands. Then a packet's arrival, the vblank, the flush tick, and the cells' deadlines by slot. Each
   is an instant of its own: all it makes runnable runs before the next.
@@ -157,8 +179,45 @@ sequenceDiagram
 | `FAIL <why>` | the run cannot go on |
 
 `do input <line>` gives one line of an [input script](../bedrock/input_script.c)
-without its time. `state` has `now`, `presented`, `shown`, `shown_at`, `live` and
-`cell<slot>`.
+without its time. `state` has `now`, `period` (a refresh), `presented`, `shown`,
+`shown_at`, `live` and `cell<slot>`.
+
+### A motion at an exact time
+
+A frame shows a motion at the time it is presented, on the vblanks' grid of 60 Hz.
+The scene tree and `shot` are of the frame last **shown**, one refresh later. So
+give the input where a vblank falls on the wanted age, run to that age, and wait
+for the frame to be shown:
+
+```text
+find width "box at \S+ (\S+)x\S+ .* color 3c003b943b713b5f radius \d+ \[input\]"
+
+aim 90ms
+mark maximize
+do input down left
+do input up left
+run maximize+90ms
+until " shown "
+expect width == 1141
+tree maximize
+shot maximize
+```
+
+```mermaid
+sequenceDiagram
+  participant S as Scenario
+  participant H as Home
+  participant D as Display
+  S->>H: press, at 1110 ms
+  Note over H: the motion starts at 1110 ms
+  H->>D: present 13, at 1200 ms: its age is 90 ms
+  D->>S: shown 13, at 1217 ms
+  S->>S: tree and shot of frame 13
+```
+
+[home_motion.sim](../tests/sim/home_motion.sim) does this for Home's grip, Skyview,
+the full screen and a reversal in flight. An input given while a frame is under way
+is read with the next frame, so a reversal starts there and not at its input.
 
 ### The link
 
@@ -208,18 +267,20 @@ build, on any load of the host. Outside that:
   sees the host's time. Code whose course depends on it does not repeat.
 - **Shared Memory.** Two cells never run at once, so a race on shared words is
   not shown. The orders tried are those of whole steps between calls.
-- **A cell that polls the clock** never sees it move. After 4,194,304 steps the
-  instant fails as a runaway and names the cell. One that loops without a call
-  fails as a stall after 20 s of the host's time.
+- **A cell that polls without an end** fails the instant as a runaway after
+  4,194,304 steps, by its name. One that loops without a call fails as a stall
+  after 20 s of the host's time.
 - **The host's GPU** works in host time. An instant ends only once it has
   answered all it was asked, so when it finishes does not show. How many batches
   the GPU's cell took does, so what that cell prints is no event. Pixels are
   compared on one machine only.
+- **Building source.** The Mac's compiler runs on the host's time, so a simulated
+  run has none.
 - **The host itself** is simulated nowhere: its scheduler decides how long a run
   takes and not what it does.
 
 `sim=` is refused beside words that reach a person, another machine or a secret:
-`window`, `panel`, `input`, `dhcp`, `quic`, `quic_client`, `peer`, `vault`,
+`buildworker`, `window`, `panel`, `input`, `dhcp`, `quic`, `quic_client`, `peer`, `vault`,
 `gardenap`, `replicator`, `storeowner`, `system`, `restart`, `slot`, `pi5debug` and
 `bootreport`. It needs a line of binaries and a blank store. More than 256 cells
 end the run. A boot without the word opens none of this.

@@ -30,8 +30,13 @@
 #define PARTIES   (SLOTS_MAX + 1)
 #define NONE      UINT32_MAX
 /* Steps of the cells' threads in one instant: four times what tests/hello
- * takes. Past it a cell polls a clock that cannot move. */
+ * takes. Past it nothing the cells wait for will come. */
 #define STEPS_MAX (UINT64_C(1) << 22)
+/* The first steps of an instant take no time, and each one after them a
+ * microsecond. A program may loop until the clock moves: Home describes
+ * its window again until a motion moves a pixel. */
+#define STEPS_FREE 4096
+#define STEP_NS    1000
 /* A thread that keeps being ready goes behind the others so often, so that
  * one that polls for another cell's answer lets that cell run. */
 #define STEPS_TURN 1024
@@ -66,6 +71,7 @@ static volatile uint32_t turn =
     1;                 /* a futex: 0 when nobody is ready and the main thread may look */
 static uint64_t round; /* events taken; with the seed, the order of the threads */
 static uint64_t steps; /* in this instant */
+static uint64_t paced; /* of those, the ones that are not the GPU's cell's */
 static uint64_t timers[SIM_TIMERS];
 static uint32_t running = NONE; /* the thread with the turn, for a stall's message */
 static bool     failed;         /* no thread runs again */
@@ -275,6 +281,12 @@ void sim_timer_set(enum sim_timer which, uint64_t at) {
 
 /* ---- The turn -------------------------------------------------------- */
 
+/* Whether thread i runs the GPU's cell, its own or lent. */
+static bool runs_gpu(uint32_t i) {
+    const struct cell* c = i < bedrock_cell_count ? bedrock_cell(i) : NULL;
+    return i == gpu_slot || (c != NULL && c->lent != NULL && c->lent->index == gpu_slot);
+}
+
 /* The ready thread that is first in this round's order, or NONE. The GPU's
  * cell is behind all others, whoever's thread runs it: how often it has
  * something to do is the host's doing, and must not come between two
@@ -286,11 +298,9 @@ static uint32_t pick(void) {
         const struct party* p = &parties[i];
         if (!p->made || (p->word != NULL && *p->word == p->seen))
             continue;
-        const struct cell* c = i < bedrock_cell_count ? bedrock_cell(i) : NULL;
-        bool gpu = i == gpu_slot || (c != NULL && c->lent != NULL && c->lent->index == gpu_slot);
         uint64_t rank = mix(seed + GOLDEN * (round + 1) + mix(i + 1)) >> 24;
         rank += p->steps / STEPS_TURN << 40;
-        rank |= gpu ? UINT64_C(1) << 63 : 0;
+        rank |= runs_gpu(i) ? UINT64_C(1) << 63 : 0;
         if (best == NONE || rank < best_rank) {
             best = i;
             best_rank = rank;
@@ -354,6 +364,9 @@ void sim_step(struct cell* c, bool asleep) {
     struct party* p = &parties[c->index];
     p->steps++;
     steps++;
+    paced += !runs_gpu(c->index);
+    if (paced > STEPS_FREE && !runs_gpu(c->index))
+        now += STEP_NS;
     if (steps == STEPS_MAX)
         fail("FAIL runaway: many steps and the instant does not end. Last to run:", c);
     if (!asleep && pick() == c->index)
@@ -399,17 +412,27 @@ static int64_t serve(int64_t timeout) {
 /* Until no thread is ready, the flush thread's writes are done and the
  * host's GPU has answered all it was asked. */
 static void settle(void) {
+    uint64_t last = steps;
     uint64_t deadline = bedrock_host_ns() + STALL_NS;
     while (!failed) { /* Bound: STEPS_MAX, STALL_NS */
         settle_threads();
-        if (failed || serve(0) != 0 || turn != 0)
+        int64_t served = failed ? 0 : serve(0);
+        if (failed || turn != 0)
             continue;
-        if (gpu_slot < 0 || gpu_ring_idle())
+        bool quiet = gpu_slot < 0 || gpu_ring_idle();
+        if (served == 0 && quiet)
             return;
-        if (serve(1) != 0)
+        if (served == 0)
+            (void)serve(1); /* the GPU's answers come through the port */
+        if (steps != last) {
+            last = steps;
             deadline = bedrock_host_ns() + STALL_NS;
-        else if (bedrock_host_ns() >= deadline)
-            fail("FAIL stall: the host's GPU is busy after 20 s", NULL);
+        } else if (bedrock_host_ns() >= deadline) {
+            fail(
+                quiet ? "FAIL stall: a device stays ready and no cell runs, for 20 s"
+                      : "FAIL stall: the host's GPU is busy after 20 s",
+                NULL);
+        }
     }
 }
 
@@ -418,7 +441,7 @@ static void begin_instant(uint64_t at) {
     turn = 1;
     now = at;
     round++;
-    steps = 0;
+    steps = paced = 0;
     for (uint32_t i = 0; i < PARTIES; i++)
         parties[i].steps = 0;
 }
@@ -527,6 +550,8 @@ static void state(void) {
     uint32_t                 live = 0;
     put(&t, "state now=");
     put_u64(&t, now);
+    put(&t, " period=");
+    put_u64(&t, display_mode()->period_ns);
     put(&t, " presented=");
     put_u64(&t, display_presented(&pixels));
     put(&t, " shown=");
@@ -617,11 +642,33 @@ static bool order_link(const char* s) {
     return false;
 }
 
+/* "<name>": the shown frame as _build/sim/<name>.png of the share. A name
+ * is letters, digits, - and _, so that it stays in that directory. */
+static bool order_shot(const char* s) {
+    static const char dir[] = "/garden/_build/sim/";
+    char              path[96];
+    uint32_t          n = sizeof dir - 1;
+    memcpy(path, dir, n);
+    for (; *s != 0; s++) { /* Bound: the path's room */
+        bool good = (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9')
+                 || *s == '-' || *s == '_';
+        if (!good || n > sizeof path - 6)
+            return false;
+        path[n++] = *s;
+    }
+    if (n == sizeof dir - 1)
+        return false;
+    memcpy(path + n, ".png", 5);
+    return display_shot(path);
+}
+
 static bool order_do(const char* s) {
     if (word(&s, "input") && *s != 0) {
         order_input(s);
         return true;
     }
+    if (word(&s, "shot"))
+        return order_shot(s);
     return word(&s, "link") && order_link(s);
 }
 
@@ -629,6 +676,14 @@ static void order(const char* s) {
     uint64_t until, count;
     if (word(&s, "run") && number(&s, &until) && number(&s, &count) && *s == 0) {
         stop(run(until, count));
+    } else if (word(&s, "pass") && number(&s, &until) && *s == 0) {
+        uint32_t which;
+        if (next_due(&which) == 0) {
+            now = until > now ? until : now;
+            stop("time");
+        } else {
+            answer("error something is due");
+        }
     } else if (word(&s, "do")) {
         answer(order_do(s) ? "ok" : "error the world does not take that order");
     } else if (word(&s, "state") && *s == 0) {
@@ -685,11 +740,12 @@ _Noreturn void sim_main(void) {
 /* ---- The word -------------------------------------------------------- */
 
 /* Words whose devices are a person's, another machine's or a secret's, or
- * another life of Bedrock, whose clock would start again. */
+ * another life of Bedrock, whose clock would start again, and a compiler
+ * that is a process of its own on the host's time. */
 static const char* const refused[] = {
-    "window=",     "panel=", "input=",    "dhcp=",       "quic=",   "quic_client=",
-    "peer=",       "vault=", "gardenap=", "restart=",    "system=", "replicator=",
-    "storeowner=", "slot=",  "pi5debug=", "bootreport=",
+    "window=",     "panel=", "input=",    "dhcp=",       "quic=",        "quic_client=",
+    "peer=",       "vault=", "gardenap=", "restart=",    "system=",      "replicator=",
+    "storeowner=", "slot=",  "pi5debug=", "bootreport=", "buildworker=",
 };
 
 void sim_open(const char** envp, bool binaries, int64_t gpu) {

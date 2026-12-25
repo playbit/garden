@@ -38,7 +38,8 @@ static uint32_t            presented_buffer; /* the buffer the last one was pres
 static uint64_t            in_flight;        /* presented and not yet on screen; 0 for none */
 static uint64_t            shown;            /* the last frame on screen */
 static uint64_t            shown_ns;
-static uint64_t            late_min_ns; /* how late after the vblank its event was read */
+static uint32_t            shown_buffer; /* the buffer it is in */
+static uint64_t            late_min_ns;  /* how late after the vblank its event was read */
 static uint64_t            late_max_ns;
 static uint64_t            late_sum_ns;
 static uint64_t            late_count;
@@ -46,7 +47,7 @@ static int64_t             vblank_fd;     /* the vblank's timerfd */
 static uint64_t            vblank_epoch;  /* the vblanks' grid starts here */
 static uint64_t            vblank_due_ns; /* when the frame in flight is shown */
 static uint64_t            frames_left;   /* presented frames still to dump */
-static uint8_t*            scanlines;     /* the dump's image: a filter byte and RGB per row */
+static uint8_t*            scanlines;     /* a file's image: a filter byte and RGB per row */
 static uint64_t            scanlines_size;
 
 static uint64_t round_up(uint64_t n, uint64_t to) {
@@ -152,7 +153,7 @@ void display_open(uint64_t frames) {
             buffers[i], buffer_size, true); /* the host's when the holder draws (bedrock/room.h) */
     }
     frames_left = frames;
-    if (frames != 0) {
+    if (frames != 0 || bedrock_sim) {
         scanlines_size = (uint64_t)mode.h * (1 + (uint64_t)mode.w * 3);
         if (vm_alloc_host(round_up(scanlines_size, SYS_MAP_ALIGN), &scanlines) < 0) {
             bedrock_die("display: cannot allocate the dump's image");
@@ -219,12 +220,9 @@ static void frame_path(uint64_t n, char* path, uint64_t size) {
     path[i] = 0;
 }
 
-/* Frame n, presented from buffer i: its pixels as PNG scanlines, hashed
- * and printed, written to the share. The hash is of the scanlines, so it
- * does not depend on the pitch. */
-static void dump(uint32_t i, uint64_t n) {
-    static const char digits[] = "0123456789abcdef";
-    uint8_t*          out = scanlines;
+/* Buffer i as PNG scanlines. */
+static void scan(uint32_t i) {
+    uint8_t* out = scanlines;
     for (uint32_t y = 0; y < mode.h; y++) {
         const uint8_t* row = buffers[i] + (uint64_t)y * mode.pitch;
         *out++ = 0; /* the filter: none */
@@ -234,6 +232,36 @@ static void dump(uint32_t i, uint64_t n) {
             *out++ = row[x * 4];
         }
     }
+}
+
+static void write_file(const char* path) {
+    int64_t fd = linux_openat_create(path, 0644);
+    if (fd < 0) {
+        bedrock_die("display: cannot create a frame's file (its directory is made on the Mac)");
+    }
+    if (png_write(fd, scanlines, scanlines_size, mode.w, mode.h) < 0) {
+        bedrock_die("display: cannot write a frame's file");
+    }
+    if (linux_close(fd) < 0) {
+        bedrock_die("display: cannot close a frame's file");
+    }
+}
+
+bool display_shot(const char* path) {
+    if (shown == 0) {
+        return false;
+    }
+    scan(shown_buffer);
+    write_file(path);
+    return true;
+}
+
+/* Frame n, presented from buffer i: its pixels hashed and printed, and
+ * written to the share. The hash is of the scanlines, so it does not
+ * depend on the pitch. */
+static void dump(uint32_t i, uint64_t n) {
+    static const char digits[] = "0123456789abcdef";
+    scan(i);
     uint8_t hash[SHA256_SIZE];
     sha256(scanlines, scanlines_size, hash);
     char hex[16];
@@ -252,16 +280,7 @@ static void dump(uint32_t i, uint64_t n) {
     print_str(BEDROCK_STDERR, "\n");
     char path[64];
     frame_path(n, path, sizeof path);
-    int64_t fd = linux_openat_create(path, 0644);
-    if (fd < 0) {
-        bedrock_die("display: cannot create the frame's file (run.sh makes _build/frames)");
-    }
-    if (png_write(fd, scanlines, scanlines_size, mode.w, mode.h) < 0) {
-        bedrock_die("display: cannot write the frame's file");
-    }
-    if (linux_close(fd) < 0) {
-        bedrock_die("display: cannot close the frame's file");
-    }
+    write_file(path);
 }
 
 uint64_t display_present(uint32_t i) {
@@ -319,6 +338,7 @@ uint64_t display_shown(uint64_t* when_ns) {
     in_flight = 0;
     shown = n;
     shown_ns = *when_ns;
+    shown_buffer = presented_buffer; /* one frame is in flight at a time */
     uint64_t now = bedrock_now_ns();
     uint64_t late = now > *when_ns ? now - *when_ns : 0;
     if (late_count == 0 || late < late_min_ns) {
