@@ -3434,6 +3434,17 @@ fn read_sequence f ref Func, s ref Builder, tree ref types.Source, t ref types.T
   ""
 }
 
+-- Each named arm initializes the binding's stack, even when the
+-- header comes from an option payload or a global.
+fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, home int, header int -> str = {
+  if home > input.STACKS then return "unsupported sequence choice"
+  if split_buffer t item then {
+    if !place_record f s imports item home header then return "sequence choice capacity"
+    return ""
+  }
+  return fill_stack f s imports (imports.base + home) (stride_of t item) header (aggregate.read f s header INT) false
+}
+
 -- A guard narrows an immutable option without changing its storage.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
@@ -3446,6 +3457,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
   let address = writes.len != 0 && writes[int id] & ADDRESS != 0
+  let choice = if address then int (writes[int id] & ADDRESS - 1) else 0
   let ty = representation t value
   let slot = tree.refs[int n.token]
   if owned_array t (instance.outer t value) then {
@@ -3569,6 +3581,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if targets.len != 0 && targets[int id] == instance.NARROWED then {
       if item.kind == types.Array && (instance.outer t item.a).kind == types.Byte then {
         let header = aggregate.address f s s.path.slots[local] 8
+        if choice != 0 then return copy_choice f s imports t item choice header
         if !address && stack.len != 0 && stack[stack.len - 1].node == 0 then {
           let phase = stack[stack.len - 1].phase
           if phase >= 0 && (instance.outer t (u32 (phase / input.BINDINGS))).kind == types.Array then {
@@ -3585,16 +3598,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if input.scalar ty then put s (aggregate.read f s addr ty) else return inline_result f s imports targets tree stack t item addr false
       return ""
     }
-    if address && writes[int id] & ADDRESS - 1 != 0 && instance.stack_sequence item.kind then {
-      let header = s.path.slots[local]
-      let home = int (writes[int id] & ADDRESS - 1)
-      if home > input.STACKS then return "unsupported sequence choice"
-      if split_buffer t item then {
-        if !place_record f s imports item home header then return "sequence choice capacity"
-        return ""
-      }
-      return fill_stack f s imports (imports.base + home) (stride_of t item) header (aggregate.read f s header INT) false
-    }
+    if choice != 0 && instance.stack_sequence item.kind then return copy_choice f s imports t item choice s.path.slots[local]
     if (address && !lends_view t stack || discarded && instance.stack_sequence (instance.through t value).kind) && counted (instance.through t value).kind then {
       put s s.path.slots[local]
     } else if instance.stack_sequence item.kind || sequence_ref t item then {
@@ -3657,6 +3661,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       let item = instance.outer t value
       if stack_record t item then put s (aggregate.read f s base PTR) else if instance.stack_sequence item.kind then {
         let header = aggregate.read f s base PTR
+        if choice != 0 then return copy_choice f s imports t item choice header
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
       } else if optional_handle t item then {
         if writes[int id] != BORROW_HANDLE then {
@@ -7234,7 +7239,7 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   for i in before..end {
     if (instance.outer t inferred[int arms[i].node]).kind == types.Never then continue
     let a = Write { sequence_tail tree arms[i].node, home }
-    let leaf = tree.nodes[int a.node]
+    let leaf = types.operand tree a.node
     if leaf.kind == parse.Name then {
       push writes Write { a.node, home | ADDRESS }
       continue

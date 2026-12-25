@@ -13,7 +13,9 @@ fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h
 fn parea p ref Pick -> float = match p.s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0 }
 fn size t ref Text -> int = match t { Str s => s.len; Num n => n }
 fn describe o opt arr byte -> int = {
-  let data = if let s = o then { s } else return 0
+  var data = if o then { o } else return 0
+  data[0] = 0
+  if let s = o then assert s[0] != 0
   data.len
 }
 fn pick o opt arr byte -> arr byte = {

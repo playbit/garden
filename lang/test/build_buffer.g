@@ -41,5 +41,8 @@ fn main = {
   push log 6
   print log.len "\n"
   assert m == 3
+  var selected = if log.len == 2 then { log } else return
+  selected[0] = 0
+  assert log[0] == 5
   exit 0
 }
