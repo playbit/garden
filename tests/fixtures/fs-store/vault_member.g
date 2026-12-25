@@ -257,24 +257,32 @@ fn capacity owner ref std.vault.Link = {
   for row in vault.kept.filesystem { assert row.used }
 }
 
--- No service request wakes the old sessions after sign-out. Wait for their
--- channels to close, then reacquire every file handle from the new selection.
+fn waiting grant std.fs.Session, info std.fs.FileInfo -> std.fs.Status = {
+  var s = grant
+  std.fs.wait s std.fs.FileRef { info.filesystem, info.file } info.revision
+}
+
+-- No service request wakes the old sessions after sign-out. Those asleep in
+-- a wait are refused and the idle ones close. Then reacquire every file
+-- handle from the new selection.
 fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
   use std.fs
   var sessions = arr sys.fs.SESSIONS opt fs.Session
+  var waits = arr sys.fs.SESSIONS opt task fs.Status
   for i in 0..sys.fs.SESSIONS {
     let status, fresh = fs.readonly root 1
     assert status == fs.Ok
     var session = try fresh
     let file = fs.lookup session 1
     assert file.status == fs.Ok && (fs.info session file.file).info.file == 1
-    sessions[i] = Some session
+    if i % 2 == 0 then sessions[i] = Some session else waits[i] = Some (spawn coro waiting session file.info)
   }
+  yield ()
   let full, _ = fs.session root
   assert full == fs.Full
   assert std.vault.forget ap "identity" == std.vault.Ok
   for i in 0..sys.fs.SESSIONS {
-    if let existing = sessions[i] then {
+    if let wait = waits[i] then assert try await wait == fs.Denied else if let existing = sessions[i] then {
       var old = existing
       if let rx = old.rx then {
         if let _ = recv rx then panic "idle session returned an unsolicited reply"
