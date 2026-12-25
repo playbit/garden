@@ -91,10 +91,11 @@ fn refuses text str, problem sys.home.appearance.Problem, line int = {
   assert p.problem == problem && p.line == line
 }
 
+-- What someone sent is tried, and what is no document changes nothing.
 fn formats = {
-  use sys.home.appearance sys.home std.ap
-  assert appearance.same (appearance.parse "").palette (home.look.builtin ())
-  assert appearance.same (appearance.parse "# only a note\n\n").palette (home.look.builtin ())
+  use sys.home.appearance sys.home sys.home.look std.ap
+  assert appearance.same (appearance.parse "").palette (look.builtin ())
+  assert appearance.same (appearance.parse "# only a note\n\n").palette (look.builtin ())
   let p = appearance.parse "# Evening\n\twindow=#1e1E1e \nhighlight = #FFFFFF"
   assert p.problem == appearance.Fine && p.palette.window == 0x1E1E1E && p.palette.highlight == 0xFFFFFF && p.palette.text == 0
   refuses "windows = #000000\n" appearance.Unknown 1
@@ -118,6 +119,11 @@ fn formats = {
   for c in "window = #000000\n#" { push full c }
   while full.len < home.document.LIMIT { push full 45 }
   assert (appearance.compose full q 1).len == home.document.LIMIT && (appearance.compose full q 32).len == 0
+  assert !appearance.take "#8A9CA9" && !appearance.take "8A9CA9" && !appearance.take "window = #1E1E1E\nsky = blue\n"
+  assert appearance.sheets[0].changed == 0 && appearance.take whole && appearance.same (appearance.viewed ()) q
+  assert appearance.take "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
+  assert appearance.same (appearance.parse (appearance.whole ())).palette (appearance.viewed ())
+  appearance.discard ()
 }
 
 fn main tx wchan std.fs.Attach = {

@@ -314,13 +314,26 @@ fn use_shown = {
 fn duplicate = {
   let t = ref sheets[THEME]
   if t.link.busy || t.changed != 0 && subject != Theme then return
-  let p = viewed ()
-  let text = if subject == Builtin || (sheet ()).problem != Fine then compose "" p EVERY else compose (sheet ()).link.now.text p EVERY
+  let text = whole ()
   moved = subject == Desktop
-  t.draft = p
+  t.draft = viewed ()
   t.changed = EVERY
   subject = Theme
   put t document.Create text
+}
+
+-- The colors shown as a document of their own, with the notes of the one
+-- they are from. Every color is named, so they stay when Home's change.
+fn whole -> buffer document.LIMIT byte = compose (if subject == Builtin || (sheet ()).problem != Fine then "" else (sheet ()).link.now.text) (viewed ()) EVERY
+
+-- Try the colors of a document someone sent. False when the text is none.
+fn take text str -> bool = {
+  let p = parse text
+  var named = 0
+  for at_byte in p.places { named = named + at_byte }
+  if p.problem != Fine || named == 0 then return false
+  for i in 0..COLORS { change i (color p.palette i) }
+  true
 }
 
 fn open file int = {

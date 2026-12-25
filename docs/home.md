@@ -186,8 +186,9 @@ color](../src/sys/home/look.g) Home draws derives from these.
   of 3 with windows, and window titles 2 with the desktop. Otherwise the
   page to change them back would be lost. A theme can still hold them.
 
-To share a theme, give the other person its text or the file. Their copy
-is theirs. The page lists 16 themes. While it is open it follows the one
+To share a theme, press **Copy Colors** and send the text. The other
+person can read it, pastes it into the color field to try it, then saves
+it or duplicates it. Their copy is theirs. The page lists 16 themes. While it is open it follows the one
 it shows with a filesystem session of its own.
 
 ## 2) The window

@@ -133,6 +133,7 @@ fn state pane ref files.Browser, p look.Palette = {
     ui.box { row = true, gap = 6 } {
       use_button p true
       copy_button true
+      send_button ()
     }
     return about p
   }
@@ -166,6 +167,7 @@ fn state pane ref files.Browser, p look.Palette = {
     if theme then use_button p (s.changed == 0)
     copy_button (theme || s.changed == 0)
     if s.changed == 0 && link.now.file.file != 0 && look.button 63 "Edit as Text" false then document.edit link pane.window (title ())
+    if s.changed == 0 then send_button ()
   }
   if link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
   if s.changed != 0 && (theme || legible p) then return ui.para "These changes have not been saved." look.colors.quiet
@@ -196,6 +198,11 @@ fn copy_button allowed bool = {
     grabs = true
     std.ui.again ()
   }
+}
+
+-- The document's text, to send to another person.
+fn send_button = {
+  if clip.available && look.button 68 "Copy Colors" false then { let _ = clip.publish (whole ()) }
 }
 
 fn unsaved failure std.fs.Status -> str = match failure {
@@ -263,7 +270,7 @@ fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
 -- The clipboard's text, when one of these fields asked for it.
 fn paste text str -> bool = {
   if clip.asked (ref field) then {
-    let _ = std.ui.paste (ref field) digits text
+    if !take text then { let _ = std.ui.paste (ref field) digits text }
     return true
   }
   if clip.asked (ref namefield) then {
@@ -303,6 +310,7 @@ fn colors p look.Palette = {
 }
 
 -- Twelve hues from light to dark over a row of greys.
+-- A whole document can be pasted here.
 fn picker now u32 = {
   use std.ui
   for level in 0..7 {
@@ -319,13 +327,15 @@ fn picker now u32 = {
     wrong = false
     let _ = ui.set (ref field) digits (hex now)
   }
-  if entry 90 (ref field) digits 100 "#8A9CA9" then {
+  let done = entry 90 (ref field) digits 100 "#8A9CA9"
+  if clip.wantpaste && clip.asked (ref field) then clip.limit = document.LIMIT
+  if done then {
     let value = number digits[0..field.len]
     wrong = value < 0
     if value >= 0 then change selected (u32 value)
     ui.again ()
   }
-  if wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text
+  if wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text else if clip.available then ui.para "Paste copied colors here to try them." look.colors.quiet
 }
 
 -- A hue of twelve at three fifths of full saturation.
