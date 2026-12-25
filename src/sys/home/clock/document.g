@@ -19,26 +19,27 @@ global now State
 global seen opt std.fs.Token
 
 -- Between requests this waits for another hand to change the file.
--- Dropping the wait gives its session back for the next operation.
+-- Dropping the wait gives its session back for the next operation. The
+-- read after it says what is wrong with the file. When the wait itself
+-- failed, the next one is after the next request.
 fn main start Start = {
   use std.fs
   var root = fs.Root { clone start.root.tx }
   loop {
     let woke, wakes = channel fs.Status 1
     let task = if let known = seen then Some (spawn coro watch fs.Root { clone root.tx } choice.file known (clone woke)) else None
+    var why = fs.Ok
     let asked = select {
       recv start.asks next => if let q = next then Some q else return
-      recv wakes why => {
-        now.status = try why
+      recv wakes reason => {
+        why = try reason
         None
       }
     }
     drop task
     now.news = if asked then false else true
-    if let q = asked then perform (ref root) q else {
-      seen = None
-      if now.status == fs.Ok || now.status == fs.Missing then read (ref root)
-    }
+    if let q = asked then perform (ref root) q else read (ref root)
+    if why != fs.Ok && why != fs.Missing then seen = None
     now.file = choice.file
     now.unsettled = unsettled ()
     if !send start.answers now then return

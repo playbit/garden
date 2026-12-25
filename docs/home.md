@@ -108,7 +108,7 @@ that become ordinary files. Keep unsaved previews local.
 
 #### The Clock document
 
-A Clock document is a text file of at most 4,096 bytes with one setting:
+A Clock document is a text file of at most 2,048 bytes with one setting:
 
 ```text
 # Los Angeles in winter
@@ -145,9 +145,9 @@ own and chooses its own document.
 - **A removed document** leaves the last offset showing, or UTC after a
   restart, until the person creates a new one. **Create New With** also
   leaves a document that cannot be opened and starts another.
-- **An interrupted save** leaves the old document or the new one. Home
-  keeps the request before it creates a file, then finds the
-  [receipt](file_system.md#publication) after a restart.
+- **An interrupted save** leaves the old document or the new one. The
+  request is kept before a new file is created. After a restart its
+  [receipt](file_system.md#publication) finds the file.
 
 ## 2) The window
 

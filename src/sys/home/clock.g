@@ -7,7 +7,7 @@
 --
 -- Blank lines and lines starting with # are the person's own. Anything
 -- else refuses the whole document (docs/home.md, "The Clock document").
-const LIMIT int = 4096
+const LIMIT int = 2048
 
 const FIRST int = -720
 const LAST int = 840
