@@ -2473,6 +2473,19 @@ comparison, malformed settings and repair, pinned reads, rename, deletion
 and recreation. The settings sample belongs to the test. The editor has
 no document-specific parser.
 
+To exercise [Home’s starter](../src/sys/home/launch/starter.g) and the
+editor together, run the [launch test](../src/tests/text_editor/launch.g).
+It supplies the scene handshake, queues an edit before the first frame
+acknowledgement, requests a window close and saves with Command-S.
+The supplier checks the bytes before and after closing.
+
+```sh
+./run.sh incognito=1 fs=0 fsclient=1 fsids=5200-5250 \
+  prog0=/garden/_build/programs/sys/home/launch/starter.g.bin \
+  prog1=/garden/_build/programs/sys/text_editor.g.bin \
+  _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
+```
+
 ### Sketch with two local views
 
 Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw
