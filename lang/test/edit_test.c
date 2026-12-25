@@ -255,6 +255,22 @@ static void moves(struct graph* g) {
     compare_move(g, aliases, "lib.fs.Shape", "geo.Kind");
     expect_file("app.g", "fn draw -> geo.Kind = { use lib.fs; geo.Circle { 3 } }\n");
 
+    struct fixture drafts[] = {
+        { "lib/fs.g", "fn f = 1\n" },
+        { "app.g", "fn e -> int = lib.fs.missing ()\n" },
+        { NULL, NULL },
+    };
+    compare_move(g, drafts, "lib", "tools");
+    expect_file("app.g", "fn e -> int = @tools.fs.missing ()\n");
+
+    struct fixture long_name[] = {
+        { "lib.g", "type Shape = enum AbcdefghijklmnopqrstuvwxyzABCDEFGH | Dot\nfn keep = 1\n" },
+        { "app.g", "fn draw -> lib.Shape = lib.AbcdefghijklmnopqrstuvwxyzABCDEFGH\n" },
+        { NULL, NULL },
+    };
+    compare_move(g, long_name, "lib.Shape", "geo.Kind");
+    expect_file("app.g", "fn draw -> geo.Kind = geo.AbcdefghijklmnopqrstuvwxyzABCDEFGH\n");
+
     struct fixture uses[] = {
         { "lib/fs.g", "fn f = 1\n" },
         { "x.g", "fn e = { use lib.fs; fs.f () }\n" },

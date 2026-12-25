@@ -133,7 +133,7 @@ static bool target(const struct plan* p, uint32_t d, char name[DEF_STR_MAX]) {
             "%s%s%.*s",
             p->dest,
             *p->dest ? "." : "",
-            tok_len(p->ck, t),
+            (int)p->ck->u->toks[t].len,
             tok_text(p->ck, t));
         return n > 0 && n < (int)DEF_STR_MAX;
     } else
@@ -178,8 +178,18 @@ static void index_refs(struct unit* u) {
         const struct node* e = &u->nodes[i];
         if (e->kind == N_CONS && (e->flags & NF_CONS_BARE))
             continue;
-        if (u->ref_ns[i] || e->kind == N_NS_PATH)
+        if (u->ref_ns[i] || e->kind == N_NS_PATH) {
             memcpy(u->out + e->tok * sizeof i, &i, sizeof i);
+        } else if (e->kind == N_NAME || e->kind == N_TNAME || e->kind == N_CONS) {
+            /* A draft may still have a known namespace prefix. Index
+             * the last known word, leaving the missing suffix intact. */
+            uint32_t q = e->kind == N_CONS ? e->b : e->a;
+            if (!q || !u->nodes[q].qualifier_ns)
+                continue;
+            while (u->nodes[q].next && u->nodes[u->nodes[q].next].qualifier_ns)
+                q = u->nodes[q].next;
+            memcpy(u->out + u->nodes[q].tok * sizeof i, &i, sizeof i);
+        }
     }
 }
 
@@ -241,6 +251,18 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
                 if (!strcmp(name, old) && (full || (v->nodes[path].d & bit)))
                     continue;
             }
+            absolute = true;
+        } else if (n && p->probe && !u->ref_ns[n]) {
+            if (!p->expected.move_ns)
+                continue;
+            uint32_t q = e->kind == N_CONS ? e->b : e->a;
+            while (q && u->nodes[q].tok != i)
+                q = u->nodes[q].next;
+            if (!q)
+                return false;
+            ns_str(u, u->nodes[q].qualifier_ns, name, sizeof name);
+            if (!destination(p, name))
+                return false;
             absolute = true;
         } else if (n && p->probe) {
             if (!u->tok_def[i] || u->tok_def[i] >= p->ck->def_count
@@ -486,7 +508,25 @@ bool edit_move(
             if (!namespace_name(p.dest))
                 return false;
         }
-        graph_rename(&p.expected, ck, p.moving, leaf(from), to, p.dest, last);
+        /* Feed the stored renderer the same destinations as the byte
+         * splices. names_build places constructors directly after the enum. */
+        static char              variants[VARIANTS_MAX][DEF_STR_MAX];
+        static struct fmt_rename renames[1 + VARIANTS_MAX];
+        uint32_t                 parent = ck->defs[p.moving].ns;
+        renames[0] = (struct fmt_rename){ parent, leaf(from), to };
+        uint32_t count = 1;
+        for (uint32_t v = p.moving + 1; v < ck->def_count && ck->defs[v].owner == p.moving; v++) {
+            if (count > VARIANTS_MAX)
+                return false;
+            char* path = variants[count - 1];
+            if (!target(&p, v, path))
+                return false;
+            renames[count++] = (struct fmt_rename){ parent, leaf(path), path };
+        }
+        p.expected.renames = renames;
+        p.expected.rename_count = count;
+        p.expected.rename_node = ck->defs[p.moving].node;
+        p.expected.rename_name = last;
     }
     return plan(&p, read, context);
 }

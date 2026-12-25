@@ -2399,56 +2399,17 @@ static int move_namespace(
     return graph_conflicts_clear(g, s, from, NULL, 0, CLEAR_SUBTREE) ? 0 : 2;
 }
 
-void graph_rename(
-    struct unit*          u,
-    const struct checker* ck,
-    uint32_t              d,
-    const char*           from_name,
-    const char*           to,
-    const char*           to_ns,
-    const char*           to_name) {
-    static struct fmt_rename r[1 + VARIANTS_MAX];
-    static char              full[VARIANTS_MAX][DEF_STR_MAX];
-    uint32_t                 count = 0;
-    uint32_t                 ns = ck->defs[d].ns;
-    r[count++] = (struct fmt_rename){ ns, from_name, to };
-    const struct node* node = &u->nodes[ck->defs[d].node];
-    if (node->kind == N_TYPE) {
-        const struct node* body = &u->nodes[node->a];
-        if (body->kind == N_ENUM) {
-            /* its constructors are names of its namespace, and move with it */
-            for (uint32_t v = body->a; v != 0 && count <= VARIANTS_MAX; v = u->nodes[v].next) {
-                const struct tok* t = &u->toks[u->nodes[v].tok];
-                snprintf(
-                    full[count - 1],
-                    sizeof full[0],
-                    "%s%s%.*s",
-                    to_ns,
-                    to_ns[0] != 0 ? "." : "",
-                    (int)t->len,
-                    u->src + t->off);
-                r[count] = (struct fmt_rename){
-                    ns, full[count - 1] + strlen(full[count - 1]) - t->len, full[count - 1]
-                };
-                count++;
-            }
-        }
-    }
-    u->renames = r;
-    u->rename_count = count;
-    u->rename_node = ck->defs[d].node;
-    u->rename_name = to_name;
-}
-
 /* A move: the session's tree read and resolved, every definition
  * rendered in its full form with the references to from named to, the
  * definition itself named so, into another namespace at its end. */
 static int move(struct graph* g, const char* session, const char* from, const char* to) {
-    struct session s;
-    char           from_ns[PATH_BYTES];
-    char           to_ns[PATH_BYTES];
-    const char*    from_name = NULL;
-    const char*    to_name = NULL;
+    static struct fmt_rename r[1 + VARIANTS_MAX];
+    static char              full[VARIANTS_MAX][2 * PATH_BYTES];
+    struct session           s;
+    char                     from_ns[PATH_BYTES];
+    char                     to_ns[PATH_BYTES];
+    const char*              from_name = NULL;
+    const char*              to_name = NULL;
     if (!graph_session_named(g, session, &s)) {
         return 2;
     }
@@ -2476,8 +2437,34 @@ static int move(struct graph* g, const char* session, const char* from, const ch
         return 2;
     }
     struct unit* u = &g->u;
+    uint32_t     count = 0;
     uint32_t     ns = g->ck->defs[d].ns;
-    graph_rename(u, g->ck, d, from_name, to, to_ns, to_name);
+    r[count++] = (struct fmt_rename){ ns, from_name, to };
+    const struct node* body = &u->nodes[u->nodes[g->ck->defs[d].node].a];
+    if (u->nodes[g->ck->defs[d].node].kind == N_TYPE && body->kind == N_ENUM
+        && strcmp(from_ns, to_ns) != 0)
+    {
+        /* its constructors are names of its namespace, and move with it */
+        for (uint32_t v = body->a; v != 0 && count <= VARIANTS_MAX; v = u->nodes[v].next) {
+            const struct tok* t = &u->toks[u->nodes[v].tok];
+            snprintf(
+                full[count - 1],
+                sizeof full[0],
+                "%s%s%.*s",
+                to_ns,
+                to_ns[0] != 0 ? "." : "",
+                (int)t->len,
+                u->src + t->off);
+            r[count] = (struct fmt_rename){
+                ns, full[count - 1] + strlen(full[count - 1]) - t->len, full[count - 1]
+            };
+            count++;
+        }
+    }
+    u->renames = r;
+    u->rename_count = count;
+    u->rename_node = g->ck->defs[d].node;
+    u->rename_name = to_name;
     if (!model_from_unit(g, g->m, FMT_STORED)) {
         return 2;
     }
