@@ -32,13 +32,71 @@ document is to be next. Keep parsing and the last usable value with them.
 
 ## Versioned directories
 
-**M12–13 experiment D.** Keep small edits cheap in a
-[project](source_plan.md#versioned-project-directories), even for a
-definition like `const FOO int = 123`. Require a CRDT. Independent
-offline edits must converge after duplicate, reordered or relayed
-delivery. Use the [filesystem resolver](file_system.md#5-offline-facts-and-the-visible-namespace)
-as the semantic control. Keep the [stored format](store.md) unchanged
-in production during the experiment.
+**M12–13 target.** A [project](source_plan.md#versioned-project-directories)
+uses ordinary files. Keep G out of the storage model. The directory is
+a CRDT. Independent offline edits converge after duplicate, reordered
+or relayed delivery. Preserve the [resolver](file_system.md#5-offline-facts-and-the-visible-namespace)
+and [stored-data contract](store.md). The encoding remains open.
+
+### What a revision selects
+
+A FileRef identifies an editable file. A revision selects a consistent
+state. A content hash identifies bytes. A subtree view pins the selected
+descendants together. A directory entry's own change token alone cannot
+identify that view. Test a changed grandchild under an unchanged parent.
+Try identifying history by the maximal immutable edit groups and their
+parents. Concurrent tips can coexist. Keep local handle tokens private.
+
+| Operation | Result |
+|---|---|
+| Alias | Another name following the same live target |
+| [Duplicate](file_system.md#copy) | Independent files with fresh identities |
+| Checkpoint | Retained read-only revision, optionally named |
+| Branch | Independent edits sharing contents and ancestry |
+| Share | Access under an explicit grant or membership |
+
+Compare a fresh filesystem identity per branch with a branch selected
+by the session. Require unambiguous durable FileRefs, scoped aliases,
+independent writers and a recoverable common base. Test forking with
+concurrent tips, crossing an audience boundary and deleting one branch.
+Measure creation and first use separately. Avoid copying descendants at
+fork. A copied hash alone cannot retain a project. [Store clones](store_plan.md#6-clones)
+have family limits and do not clone ownership.
+
+### Sharing one directory
+
+Opening a directory as source is a local choice. Sharing its editable
+history requires a set of changes the recipient can verify independently.
+Create a private Clock file beside Weather station. Change Clock, then
+edit Weather. A Weather-only peer must be able to admit the latter edit
+without receiving Clock's contents, names or private history. Preserve
+the refusal when a required parent is outside the grant. Never filter
+parents out of a published group to make it fit.
+
+Compare using an existing filesystem boundary with starting independent
+history at an authorized checkpoint rooted at a stable directory ID.
+Establish dependencies at publication. Keep each group within one such
+history. Refuse cross-boundary moves until their semantics are proven.
+Test onboarding an empty peer, both orders on seeded peers, reconnect,
+rename, revocation and missing parents. Include a returning writer
+whose last base predates a checkpoint. A common seed alone tests only
+incremental sync.
+
+### Small changes to ordinary files
+
+Compare whole replacement, definition spans and general byte-range
+replacement on identical inputs. Try a group of nonoverlapping ranges
+with offsets relative to one observed body per file. Check bounds,
+result sizes, grants and all required base revisions before publication.
+Publish the resulting file versions and placements together. Retry a
+lost reply by request identity. A stale range must never be replayed
+against a newer body. Keep whole-file replacement for ordinary editors.
+
+Use ranges to share unchanged bytes. Concurrent replacements still
+produce file versions. A language-aware editor can merge those versions.
+Test the same operation on prose, Clock, SVG and G. Prefer generic ranges
+if costs are comparable. Neither a span ordinal nor a byte offset is a
+lasting identity.
 
 ### Editing and resolving
 
@@ -76,11 +134,19 @@ cycle and observed deletion rules.
 
 ### Cost and convergence
 
-Compare today's Source and paired filesystem with a compact representation
-for small values. Try storing short bodies alongside entries and sharing
-packed pages. Measure a file per definition against a namespace file
-with independently addressable definitions. Preserve exact namespace
-order and comments. Keep large assets out of small edit traffic.
+Compare today's Source and paired filesystem with compact small bodies
+and shared pieces. Count physical pages as well as logical records.
+Preserve exact order and comments. Keep large assets out of small edits.
+
+Exercise histories well beyond today's [1,024 groups](../src/sys/fs.g).
+Measure incremental publication, cold reopen and a late competing edit
+as history grows. [Faster context decoding](measurements/fs-group-context.md)
+alone leaves the capacity and retention questions open. Bound replay
+and working memory with checkpoints. Before pruning, prove recovery of
+current state, retained revisions, unresolved alternatives, merge bases,
+receipts and causal evidence needed by returning offline replicas.
+Keep published and installed pins independent. Silence from a peer
+cannot authorize reclamation.
 
 - Use 32, 64 and 96 byte values at increasing counts, then a real G
   tree with artwork. Include repeated writes to one key and sparse
