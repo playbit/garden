@@ -2339,6 +2339,25 @@ The harness changes the source ref and removes the origin. It boots
 offline, cuts power during a save, then checks the pin and every replayed
 segment. [Save measurements](measurements/sketch-sessions.md)
 
+### Settings documents
+
+```sh
+truncate -s 256M _build/home_clock.img
+words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/home_clock.g.bin /apps/init.bin"
+boot="console=hvc0 driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/home_clock.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
+```
+
+Two named desktops keep separate [Clock documents](home.md#the-clock-document)
+in one filesystem while the test edits, breaks, repairs and removes them
+from another session. The second boot reads both choices back after a
+cold start. Expect `home_clock: ok` from each.
+
+After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
+to change the offset in Home's Settings, reboot and find it kept, with a
+screenshot of each step. It uses a disposable store.
+
 ### Drawings in Home
 
 Run `./run.sh incognito=1 _build/tests/sketch_reconcile.g.bin` after
