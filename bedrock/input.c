@@ -556,8 +556,10 @@ static void device_record(struct device* d, struct sys_input* r) {
     if (port_review && r->kind == SYS_INPUT_BUTTON && r->code <= SYS_BUTTON_RIGHT) {
         if (r->value)
             d->buttons |= 1u << r->code;
-        else
+        else if (d->buttons & (1u << r->code))
             d->buttons &= ~(1u << r->code);
+        else
+            return; /* review already released this device's button */
     }
     if (d->direct
         && (r->kind == SYS_INPUT_MOVE || r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_WHEEL))
@@ -986,6 +988,14 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
      * a modifier held after closing review. */
     if (e->type == EV_KEY && e->value == 0 && e->code <= KEY_MAX && held_keys.logical[e->code])
         return false;
+    /* evdev can omit an unchanged axis on the next touch. Retain the
+     * sample locally without moving Home's pointer. */
+    if (d->has_abs && e->type == EV_ABS) {
+        if (e->code == ABS_X)
+            d->x.value = e->value;
+        if (e->code == ABS_Y)
+            d->y.value = e->value;
+    }
     if (d->contacts.enabled && (e->type == EV_ABS || e->type == EV_SYN)) {
         if (e->type == EV_ABS && e->code == ABS_MT_TRACKING_ID && e->value >= 0)
             d->contacts.lifted = true;
