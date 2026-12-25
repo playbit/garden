@@ -3580,6 +3580,7 @@ struct fs_mount {
     int64_t             first, last, error;
     uint8_t             copy_domain[SHA256_SIZE];
     struct sys_cap_slot provider, source, web_send, web_recv, vault_notices;
+    int64_t             project;
 };
 
 static int64_t send_fs_mount(
@@ -3675,6 +3676,7 @@ static int64_t fs_boot(void) {
         .id = { id[0], id[1] },
         .first = fs_first,
         .last = fs_last,
+        .project = fs_key_len == sizeof fs_key,
         .error = archive < 0 ? archive : 0
     };
     memcpy(m.epoch, digest, sizeof m.epoch);

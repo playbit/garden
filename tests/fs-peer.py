@@ -197,6 +197,11 @@ def check_projects(tmp):
         assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
+    assert b"GRDNFIL8" in wire and b"Fahrenheit" in wire
+    for allocation in (":300-399", ""):
+        log = fs_local.boot(owner, project + allocation, program="fs_project_values")
+        assert "mixed project values verified" in log, log[-3000:]
+    subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
     escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
     assert b"Weather station" in wire and b"Clock" not in wire and escaped not in wire

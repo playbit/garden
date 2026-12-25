@@ -199,6 +199,7 @@ fn main = {
   aliases.cases ()
   admission.cases ()
   admission.operations ()
+  frontier.cases ()
   epochs.cases ()
   forks.cases true
   forks.cases false

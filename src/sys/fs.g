@@ -22,7 +22,8 @@ type Mount = rec
   source opt rchan std.fs.Attach,
   websend opt wchan arr byte,
   webrecv opt rchan arr byte,
-  notices opt rchan std.vault.FsNotice
+  notices opt rchan std.vault.FsNotice,
+  project int
 
 type HashState = enum#byte Idle#0 | Hashing#1 | Retired#2
 
@@ -63,7 +64,8 @@ type Saved = rec
   stamp std.fs.Token,
   session int,
   closed std.fs.Token,
-  sync bool
+  sync bool,
+  bodyoffset int
 
 global files arr HANDLES Handle
 global stages arr HANDLES arr STAGE_BYTES byte
@@ -72,6 +74,7 @@ const GENERATIONS int = 1024
 
 global history buffer GENERATIONS Saved
 global filesystem arr 16 byte
+global project bool
 global epoch std.fs.Epoch
 global serial u64
 global nextid int
@@ -418,8 +421,9 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let fresh = checkclose scope f info first
     if fresh != fs.Ok then return fs.Reply { status = fresh }
   }
+  let inlinebody = bodywrite && compact.eligible f (ref info) first
   if bodywrite then {
-    if epoch_archive.active () then {
+    if epoch_archive.active () || inlinebody then {
       if let p = preparation.pin then info.descriptor = p.descriptor else info.descriptor = fs.blobinfo f.size created now (sha256 stages[i][0..f.size])
       info.blob = sha256 info.descriptor
     } else {
@@ -436,18 +440,23 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     if kept == 0 then return fs.Reply { status = fs.Damaged }
     return fs.Reply { info = history[kept - 1].info }
   }
-  finishclose i info first owner scope id sync now preparation
+  finishclose i info first owner scope id sync now preparation inlinebody
 }
 
 -- Sealing can yield. Build the publication command in the serialized part
 -- so a suspended session never reserves a data stack for it.
-fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation -> std.fs.Reply = {
+fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation, inlinebody bool -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
   var info = selected
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
   var command = publication.closecmd f.parent f.path first f.fields saved
+  if inlinebody then {
+    var body = buffer compact.LIMIT byte
+    for b in stages[i][0..f.size] { push body b }
+    command.inlinebody = Some body
+  }
   let result = if epoch_archive.active () then {
     let allowed = epoch_archive.authorize command saved
     if allowed != fs.Ok then return fs.Reply { status = allowed }
@@ -462,12 +471,16 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
 }
 
 -- A whole body is the client's to map: a capability to the record's own
--- Space, with the size that names its placement, and no byte read here.
+-- Space. Inline bodies first need an independent grantable record.
 fn mapbody info std.fs.FileInfo, key std.fs.Digest -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
   if n == 0 then return fs.Reply { info = info }
+  if blobs.same key info.blob then {
+    let loaded = compact.materialize info.blob
+    if loaded != blobs.Ok then return fs.Reply { status = status loaded }
+  }
   let size, space = recordgrant key
   if let body = space then {
     if size != n + blobs.HEADER && size != -(n + blobs.HEADER) then return fs.Reply { status = fs.Damaged }
@@ -966,6 +979,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
 }
 
 fn initialize m ref Mount = {
+  project = m.project == 1
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last
