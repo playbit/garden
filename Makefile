@@ -815,6 +815,9 @@ SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/tests/wgpu_limits.wgsl src/std/ui/icons.bin src/std/text/unicode/ranges.bin \
     src/std/text/unicode/cjk_scripts.bin src/std/text/unicode/decompositions.bin \
     src/std/text/unicode/spellings.bin src/std/text/unicode/compositions.bin
+# Persistent source graphs from before the Garden mark name this atlas
+# by content. Keep the original bytes available for launch and publication.
+SYSTEM_ASSETS += tools/ui-assets/icons-71.bin
 ifeq ($(TARGET),web)
 SYSTEM_ASSETS += $(GRADIENT_FIXTURE)/shaders/day.wgsl
 endif
@@ -830,8 +833,9 @@ endif
 # the catalog is written, after each change in src/ and by test-host, which
 # CI runs. After the formatter, which rewrites a file in place. The web
 # target's shader has its own check, above.
-$(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
+$(B)/system-assets.ok: $(SRC_TREE) tools/ui-assets/icons-71.bin tools/blobid.py Makefile | $(FORMAT_G)
 	@mkdir -p $(@D)
+	@test "$$(python3 tools/blobid.py tools/ui-assets/icons-71.bin)" = EcchDfvWnXutKPnTMhDMQxRzXcAbBaX9gEHfBS1ZfVep
 	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
 	for id in $$ids; do \
 	  grep -rqE --include='*.g' --exclude='.*' --exclude-dir='.*' \
