@@ -240,6 +240,8 @@ fn failures s ref std.fs.Session, one ref Desk, two ref Desk = {
 }
 
 -- Unsaved colors can always be found again, and are only dropped by hand.
+-- With no file a color left out is a built-in one, so a color is only
+-- unchanged when it is that.
 fn drafts s ref std.fs.Session, one ref Desk, two ref Desk = {
   use sys.home.appearance std.fs
   let unmade = tell one Copy 0 0 ".."
@@ -248,6 +250,7 @@ fn drafts s ref std.fs.Session, one ref Desk, two ref Desk = {
   let _ = tell one Look 0 0 ""
   let still = tell one Open 0 0 "Evening"
   assert still.subject == appearance.Theme && still.changed && still.file == 0
+  assert (tell one Paint 0 0xFFFFFF "").page.window == 0xFFFFFF && (tell one Paint 0 0x202428 "").changed
   assert (tell one Discard 0 0 "").subject == appearance.Desktop
   let evening = tell one Open 0 0 "Evening"
   assert evening.file > 0 && !evening.changed && evening.page.window == 0x202428

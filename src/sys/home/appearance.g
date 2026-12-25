@@ -184,7 +184,6 @@ global shown bool
 fn reset = { for i in 0..2 { sheets[i].palette = look.builtin () } }
 
 fn begin root std.fs.Root = {
-  reset ()
   let l = ref sheets[OURS].link
   l.child = spawn prog document.main "appearance" (document.begin l root "")
 }
@@ -254,12 +253,17 @@ fn rebase s ref Sheet = {
   if s.link.failure == std.fs.Conflict || s.link.now.file.file == 0 then s.link.base = s.link.now.edition
 }
 
+-- Whether a desktop wears colors no document holds, since a new one could
+-- not be made. Saving names them all.
+fn loose s ref Sheet -> bool = s.link.now.status == std.fs.Ok && s.link.now.file.file == 0 && !same s.palette (look.builtin ())
+
 -- A conflict keeps the draft. Saving again after it puts just the changed
 -- colors into the text shown now.
 fn save = {
   let s = sheet ()
   if s.link.busy then return
   rebase s
+  if loose s then return renew document.Save
   if s.problem == Fine then write s document.Save s.changed else {
     s.link.failure = std.fs.Conflict
     std.ui.again ()
@@ -357,9 +361,10 @@ fn open file int, called str = {
   if t.link.busy then return
   subject = Theme
   std.ui.again ()
-  if t.changed != 0 || t.link.now.file.file == file then return
+  if t.changed != 0 then return
   trim name
   for c in called { push name c }
+  if t.link.now.file.file == file then return
   t.problem = Fine
   t.palette = look.builtin ()
   document.open (ref t.link) file
@@ -384,12 +389,17 @@ fn answered i int, message opt document.State = {
 }
 
 -- A desktop keeps the colors it has when its document cannot be used, and
--- when a new one could not be made.
+-- when a new one could not be made. A theme that was never made has none,
+-- so its draft is told from the built-in colors.
 fn adopt i int = {
   let s = ref sheets[i]
   let now = ref s.link.now
   s.problem = Fine
-  if now.status != std.fs.Ok || now.file.file == 0 then return
+  if now.status != std.fs.Ok then return
+  if now.file.file == 0 then {
+    if i == THEME then s.palette = look.builtin ()
+    return
+  }
   if now.readable != std.fs.Ok then {
     s.problem = if now.readable == std.fs.Conflict then Both else Text
     return

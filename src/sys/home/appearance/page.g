@@ -22,7 +22,7 @@ fn view pane ref files.Browser, w int = {
   shown = true
   let t = ref sheets[THEME]
   if subject == Theme && t.link.now.file.file == 0 && t.changed == 0 && !t.link.busy && document.available (ref t.link) then subject = Desktop
-  let wide = w >= 484
+  let wide = w >= 480
   ui.box { row = wide, w = ui.FILL, gap = 16 } {
     ui.box { w = (if wide then 180 else ui.FILL), gap = 2 } { choices () }
     preview (viewed ())
@@ -33,7 +33,7 @@ fn view pane ref files.Browser, w int = {
   ui.box { w = ui.FILL, gap = 10 } { state pane p }
   files.rule ()
   ui.box { row = wide, w = ui.FILL, gap = 16 } {
-    ui.box { w = (if wide then 230 else ui.FILL), gap = 2 } { colors p }
+    ui.box { w = (if wide then 226 else ui.FILL), gap = 2 } { colors p }
     if subject != Builtin then ui.box { gap = 10 } { picker (color p selected) }
   }
 }
@@ -150,7 +150,11 @@ fn state pane ref files.Browser, p look.Palette = {
   let link = ref s.link
   let theme = subject == Theme
   if link.busy then return ui.para (if link.saving then "Saving..." else "Reading the document...") look.colors.quiet
-  if !document.available link then return ui.para "No files are available here, so colors cannot be saved." look.colors.quiet
+  if !document.available link then {
+    ui.para "No files are available here, so colors cannot be saved." look.colors.quiet
+    if s.changed != 0 && look.button 62 "Discard" false then discard ()
+    return
+  }
   if link.now.status != fs.Ok then {
     ui.para (if link.now.status == fs.Missing then "The document was removed. The colors shown can go in a new one." else "The document could not be opened.") look.colors.text
     return ui.box { row = true, gap = 6 } {
@@ -168,10 +172,11 @@ fn state pane ref files.Browser, p look.Palette = {
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
   }
+  let waiting = s.changed != 0 || loose s
   ui.box { row = true, gap = 6 } {
-    if s.changed != 0 then {
+    if waiting then {
       if (theme || legible p) && look.button 65 "Save" true then save ()
-      if look.button 62 "Discard" false then discard ()
+      if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
     if theme then use_button p (s.changed == 0)
     copy_button ()
@@ -179,7 +184,7 @@ fn state pane ref files.Browser, p look.Palette = {
     if s.changed == 0 then send_button ()
   }
   if link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
-  if s.changed != 0 && (theme || legible p) then return ui.para (if theme then "Save or discard these changes to open another theme." else "These changes have not been saved.") look.colors.quiet
+  if waiting && (theme || legible p) then return ui.para (if theme then "Save or discard these changes to open another theme." else "These changes have not been saved.") look.colors.quiet
   about p
 }
 

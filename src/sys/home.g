@@ -88,6 +88,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
 -- Keep the UI in one coroutine across all entry points. Inlining it in
 -- the boot coroutine adds over 100 KiB to the desktop executable.
 fn run h std.gateway.Home, w std.ui.Window, copies opt rchan bool = {
+  appearance.reset ()
   let app = spawn coro desktop h w copies
   assert await app
 }
