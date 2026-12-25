@@ -4,7 +4,7 @@
 -- run: home_appearance: ok
 type Desk = rec steps wchan Step
 
-type Kind = enum#u32 Look#0 | Paint#1 | Save#2 | Use#3 | Copy#4 | Open#5 | Pick#6 | Discard#7 | Renew#8 | Hears#9
+type Kind = enum#u32 Look#0 | Paint#1 | Save#2 | Use#3 | Copy#4 | Open#5 | Pick#6 | Discard#7 | Renew#8 | Hears#9 | Remake#10
 
 type Step = rec
   what Kind,
@@ -68,6 +68,7 @@ fn desktop tx wchan std.fs.Attach, steps rchan Step = {
       Pick => appearance.subject = if step.value == 0 then appearance.Desktop else appearance.Builtin
       Discard => appearance.discard ()
       Renew => appearance.renew document.Save
+      Remake => appearance.renew document.Create
       Hears => while appearance.color (appearance.viewed ()) step.at_color != step.value && (appearance.sheet ()).problem == appearance.Fine && (appearance.sheet ()).link.now.status == fs.Ok {
         hear ()
       }
@@ -132,6 +133,48 @@ fn formats = {
   appearance.discard ()
 }
 
+-- A desktop whose new document cannot be made keeps its colors. No file
+-- holds them, so the next save names all of them, not only what changed.
+fn unmade s ref std.fs.Session, tx wchan std.fs.Attach = {
+  use std.fs
+  let steps, a = channel Step
+  let _ = try spawn cell desktop "fourth" tx a
+  var desk = Desk { steps }
+  let _ = tell (ref desk) Paint 0 0xEEEEFF ""
+  let _ = tell (ref desk) Paint 5 0x7F8FA0 ""
+  let made = tell (ref desk) Save 0 0 ""
+  assert made.failure == fs.Ok
+  let file = fs.lookup s made.file
+  assert (fs.delete s file.file (std.session.request ())).status == fs.Ok
+  fs_namespace.release s file.file
+  assert (tell (ref desk) Hears 6 0x00FF01 "").status == fs.Missing
+  var taken = 0
+  for n in 1..10 {
+    var path = buffer 72 byte
+    for c in sys.home.appearance.OWN { push path c }
+    if n > 1 then for c in sys.home.look.num " " n { push path c }
+    let spare = fs.open s path (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+    if spare.status == fs.Ok then taken = (fs.close s spare.file fs.SYNC (std.session.request ())).info.file
+  }
+  let failed = tell (ref desk) Remake 0 0 ""
+  assert failed.failure != fs.Ok && failed.file == 0 && failed.changed && worn failed 0xEEEEFF
+  let left = tell (ref desk) Discard 0 0 ""
+  assert !left.changed && left.file == 0 && worn left 0xEEEEFF
+  var bytes = arr 256 byte
+  let room = fs.lookup s taken
+  assert (fs.delete s room.file (std.session.request ())).status == fs.Ok
+  fs_namespace.release s room.file
+  let _ = tell (ref desk) Paint 6 0x123456 ""
+  let saved = tell (ref desk) Save 0 0 ""
+  assert saved.failure == fs.Ok && saved.file > 0 && worn saved 0xEEEEFF
+  let all = "window = #EEEEFF\ntext = #000000\naccent = #3C3C3C\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #7F8FA0\nhighlight = #123456\n"
+  let written = fs.lookup s saved.file
+  let _, size = fs.read s written.file 0 bytes
+  assert std.ap.equal bytes[0..size] all
+  fs_namespace.release s written.file
+  print "home_appearance: a desktop without a file saved all of its colors\n"
+}
+
 fn main tx wchan std.fs.Attach = {
   formats ()
   print "home_appearance: format accepts notes, refuses the rest, keeps other bytes\n"
@@ -149,6 +192,7 @@ fn main tx wchan std.fs.Attach = {
     failures (ref s) (ref one) (ref two)
     drafts (ref s) (ref one) (ref two)
     restarts (ref s) (clone tx)
+    unmade (ref s) tx
   }
   assert worn (tell (ref one) Pick 0 0 "") 0xEEEEFF && worn (tell (ref two) Pick 0 0 "") 0x202428
   print "home_appearance: each desktop reopened its own colors\n"
