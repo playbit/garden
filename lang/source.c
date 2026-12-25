@@ -31,7 +31,7 @@ struct source_work {
     uint32_t         stack[DEFS_MAX];
     struct named_def order[DEFS_MAX];
     uint32_t         edge_count;
-    int              write;
+    enum { HASH_ONLY, STORE_TREE, CACHE_SELECTION } write;
 };
 
 size_t graph_source_cache_bytes(void) {
@@ -116,6 +116,8 @@ static int append(struct graph* g, uint32_t* len, const void* bytes, uint32_t co
 }
 
 static int source_object(struct graph* g, uint8_t* obj, uint32_t size, uint8_t hash[32]) {
+    if (g->source->write == CACHE_SELECTION)
+        return graph_cache_object(g, obj, size, hash);
     if (g->source->write) {
         return graph_object_put(g, obj, size - 1, hash);
     }
@@ -196,9 +198,27 @@ static int store_group(void* arg, uint32_t* members, uint32_t count, uint32_t un
     return 1;
 }
 
+/* Follow just the selected roots. hash_components visits each dependency
+ * before its callers, including all members of a recursive group. */
+static int store_bound(struct graph* g, uint32_t entry, uint32_t ns) {
+    struct source_work* w = g->source;
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        w->nodes[d].index = 0;
+        w->nodes[d].unit = 0;
+    }
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        const struct def* def = &g->ck->defs[d];
+        if ((entry ? d == entry : !ns || def->ns == ns) && def->kind != D_VARIANT
+            && !w->nodes[d].index
+            && !hash_components(w->nodes, w->edges, w->path, w->stack, d, store_group, g))
+            return 0;
+    }
+    return 1;
+}
+
 int graph_source_store(struct graph* g, enum source_format format, int write) {
     struct source_work* w = g->source;
-    w->write = write;
+    w->write = write ? STORE_TREE : HASH_ONLY;
     if (format == SOURCE_TEXT_ONLY) {
         for (uint32_t d = 1; d < g->ck->def_count; d++) {
             if (g->ck->defs[d].kind != D_VARIANT && !source_text(g, d, w->nodes[d].hash)) {
@@ -207,18 +227,12 @@ int graph_source_store(struct graph* g, enum source_format format, int write) {
         }
         return 1;
     }
-    for (uint32_t d = 1; d < g->ck->def_count; d++) {
-        w->nodes[d].index = 0;
-        w->nodes[d].unit = 0;
-    }
-    for (uint32_t d = 1; d < g->ck->def_count; d++) {
-        if (g->ck->defs[d].kind != D_VARIANT && !w->nodes[d].index
-            && !hash_components(w->nodes, w->edges, w->path, w->stack, d, store_group, g))
-        {
-            return 0;
-        }
-    }
-    return 1;
+    return store_bound(g, 0, 0);
+}
+
+int graph_cache_sources(struct graph* g, uint32_t entry, uint32_t ns) {
+    g->source->write = CACHE_SELECTION;
+    return store_bound(g, entry, ns);
 }
 
 /* A directory has no graph model. Borrow the next pass's arena to

@@ -106,6 +106,11 @@ Sharing `display` includes that member too. Neither carries the private
 sibling. Drop the sender's project and rebuild from the recipient's pins.
 Qualify namespace transfer separately from the existing program pack.
 
+[Weather station](running.md#build-weather-station) checks both transfers
+on the development peer link with a disposable public Blob origin. It
+covers flat namespaces. Directory collaboration and Home selection are
+separate work.
+
 ## After paste works
 
 Deliver `https://garden.playbit.app/s#HASH` as a macOS universal link. Configure

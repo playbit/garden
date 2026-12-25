@@ -1723,6 +1723,34 @@ For the GPU check, omit `--offscreen` on a Mac with a visible display.
 The guest renders 1,200 frames from the installed shader. To save a picture,
 pass `--capture _build/offline-gradient.png` and allow Screen Recording.
 
+### Build Weather station
+
+After `gmake`, run `python3 -B tools/sharing/test-weather.py`. It boots
+offscreen instances, edits the G text and SVG independently, replays an
+earlier pin, collects the derived objects and reconstructs the selection
+after restart and in a fresh store. Separate recipients check the exact
+function and namespace packs and all Blob provider reads. They build
+offline with the ordinary filesystem after the author and fixture are gone.
+
+For a small [directory selection](source.md#a-directory-selection) on a
+running development instance with Source, the filesystem and compiler,
+set `dir` to a directory with `bindings` containing `G1` and a newline
+and a small `display/icon.svg` file. Save the following as `display.g`.
+
+```g
+const ICON str = blob "./display/icon.svg"
+fn main = exit ICON.len
+```
+
+```sh
+_build/garden src derive display.main "$dir" display.g display/icon.svg
+_build/garden run -w 15 "$hash"
+```
+
+Set `hash` to the first output line. After an edit, repeat the first
+command to get a new pin. Both hashes work until dropped. Use `display`
+as the selection to include all its members and comments.
+
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and

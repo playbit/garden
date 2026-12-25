@@ -437,6 +437,11 @@ Elsewhere it is an ordinary name. The constant's type is a `str`. Another
 type is `E008`, and a string that is not the base58 of exactly 32 bytes
 is `E010`.
 
+When Source reads a [directory selection](source.md#a-directory-selection),
+a literal starting with `./` may instead name a selected asset relative
+to the directory root. Use the exact path bytes without escapes.
+The stored source always contains the base58 ID.
+
 **The id.** A Blob ID is SHA-256 of a 64-byte public descriptor with
 zero timestamps. A v1 descriptor contains the length and the SHA-256
 of the bytes. `lang blob <file>` prints the v1 ID, and

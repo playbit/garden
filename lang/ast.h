@@ -219,6 +219,14 @@ struct fmt_rename {
  * One message from init to source holds them (cell/sys.h, SYS_ASSETS_MAX). */
 #define BLOBS_MAX 60u
 
+/* Selected files of a directory revision. Paths are relative to its root.
+ * Only the initial parse and canonical rendering see these bindings. */
+struct blob_file {
+    const char* path;
+    uint32_t    path_len;
+    uint8_t     id[32];
+};
+
 /* One compile in one arena. The source, rendering and token positions
  * are fixed from the start. The node array starts at unit_parse_begin.
  * err takes the diagnostics of lang.md 5 and problems with files, the
@@ -237,12 +245,14 @@ struct unit {
     /* The first node a check made, the fields of an instance of a generic
      * type (lang/check.c type_instance), or 0 for none: the nodes from it
      * on are no file's, and the next check begins without them. */
-    uint32_t      made_nodes;
-    struct file*  files;
-    uint32_t      file_count;
-    int           has_text;     /* files[0] is the text of the command line */
-    struct graph* bound;        /* verified source model, until the next parse */
-    bool          graph_source; /* stored declarations can outlive their implementations */
+    uint32_t                made_nodes;
+    struct file*            files;
+    uint32_t                file_count;
+    int                     has_text; /* files[0] is the text of the command line */
+    const struct blob_file* blob_files;
+    uint32_t                blob_count;
+    struct graph*           bound; /* verified source model, until the next parse */
+    bool graph_source;             /* stored declarations can outlive their implementations */
     /* A cursor query (cursor_viable, lang/parse.c): the first token that a
      * continuation of the text can change, as its index plus 1, or 0
      * outside a query; whether the parser has read that token or one after

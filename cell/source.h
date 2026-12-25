@@ -89,7 +89,8 @@ enum source_ap_op {
         */
 #define SOURCE_ON_DEMAND    33 /* where: source hash, prepare to run with first-touch assets */
 #define SOURCE_EXPORT_RANGE 34 /* where: base58 public blob ID; OUT retained range ID */
-#define SOURCE_KINDS        34
+#define SOURCE_DERIVE       35 /* name, base: SHA256 of the selected file frames, text (CHUNK) */
+#define SOURCE_KINDS        35
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's

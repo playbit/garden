@@ -1,0 +1,200 @@
+/* A directory revision supplies exactly the selected files. The paths
+ * and bodies below borrow the verified input only for this request. */
+struct directory {
+    struct files     sources[FILES_MAX];
+    uint32_t         count;
+    struct blob_file assets[BLOBS_MAX];
+    const uint8_t*   bodies[BLOBS_MAX];
+    uint32_t         sizes[BLOBS_MAX];
+    uint32_t         asset_count;
+};
+
+static int directory_load(struct unit* u, void* arg) {
+    struct directory* dir = arg;
+    for (uint32_t i = 0; i < dir->count; i++)
+        if (!files_load(u, &dir->sources[i]))
+            return 0;
+    u->blob_files = dir->assets;
+    u->blob_count = dir->asset_count;
+    return 1;
+}
+
+/* The first line selects the language. Read the union once, even when
+ * two exact imports share dependencies. The compiler passes start later. */
+static int bindings(struct graph* g, const char* data, uint32_t size) {
+    if (size < 3 || memcmp(data, "G1\n", 3)) {
+        out_put(g->err, "source: bindings must start with G1 on its own line\n");
+        return 0;
+    }
+    _Static_assert(32 * SHARE_OBJECTS <= sizeof *g->text, "roots fit in passes");
+    uint8_t* roots = (uint8_t*)g->passes;
+    uint32_t count = 0;
+    for (uint32_t off = 3; off < size;) {
+        const char* start = data + off;
+        const char* end = memchr(start, '\n', size - off);
+        if (!end || end - start <= 65 || end[-65] != ' ' || end - start - 65 >= DEF_STR_MAX
+            || !graph_full_word((const uint8_t*)start, (uint32_t)(end - start - 65)))
+            goto invalid;
+        if (count == SHARE_OBJECTS) {
+            out_put(g->err, "source: too many external bindings\n");
+            return 0;
+        }
+        char hex[65];
+        memcpy(hex, end - 64, 64);
+        hex[64] = 0;
+        if (!graph_unhex(hex, roots + 32 * count))
+            goto invalid;
+        count++;
+        off = (uint32_t)(end - data) + 1;
+    }
+    if (!count)
+        return 1;
+    if (share_bind(g, roots, count, &closure) != SHARE_OK) {
+        out_put(g->err, "source: unavailable dependency in bindings\n");
+        return 0;
+    }
+    uint32_t off = 3;
+    for (uint32_t i = 0; i < count; i++) {
+        char        name[DEF_STR_MAX];
+        const char* space = memchr(data + off, ' ', size - off);
+        if (!space || space - (data + off) >= DEF_STR_MAX)
+            goto invalid;
+        uint32_t n = (uint32_t)(space - (data + off));
+        memcpy(name, data + off, n);
+        name[n] = 0;
+        const uint8_t* bound = graph_model_source(g, name);
+        if (!bound || memcmp(bound, roots + 32 * i, 32)) {
+            out_put3(g->err, "source: dependency name does not match the hash for ", name, "\n");
+            return 0;
+        }
+        off += n + 66;
+    }
+    return 1;
+invalid:
+    out_put(g->err, "source: expected a full name and source hash per line in bindings\n");
+    return 0;
+}
+
+static int directory_read(struct graph* g, struct files f, struct directory* dir) {
+    char previous[SOURCE_PATH_MAX + 1] = { 0 };
+    bool bound = false;
+    graph_model_clear(g->m);
+    while (f.len) {
+        char               path[SOURCE_PATH_MAX + 1];
+        struct source_file h;
+        struct files       frame = f;
+        const char*        bytes;
+        if (!next_file(&f, &h, path, &bytes) || strcmp(path, previous) <= 0)
+            goto invalid;
+        frame.len -= f.len;
+        uint32_t padding = frame.len - sizeof h - h.path_len - h.len;
+        if (frame.len % 8 || !zero(bytes + h.len, padding))
+            goto invalid;
+        for (uint32_t i = 0; i <= h.path_len; i++)
+            if ((!i || path[i - 1] == '/') && (!path[i] || path[i] == '.' || path[i] == '/'))
+                goto invalid;
+        strcpy(previous, path);
+        if (!strcmp(path, "bindings")) {
+            if (!bindings(g, bytes, h.len))
+                return 0;
+            bound = true;
+        } else if (h.path_len >= 2 && !strcmp(path + h.path_len - 2, ".g")) {
+            if (dir->count == FILES_MAX
+                || (h.path_len >= 9 && !strcmp(path + h.path_len - 9, ".binary.g")))
+                goto invalid;
+            dir->sources[dir->count++] = frame;
+        } else {
+            if (dir->asset_count == BLOBS_MAX)
+                goto invalid;
+            uint32_t          i = dir->asset_count++;
+            struct blob_file* asset = &dir->assets[i];
+            asset->path = bytes - h.path_len;
+            asset->path_len = h.path_len;
+            dir->bodies[i] = (const uint8_t*)bytes;
+            dir->sizes[i] = h.len;
+            uint8_t digest[32];
+            sha256(bytes, h.len, digest);
+            cell_blob_id(h.len, digest, asset->id);
+        }
+    }
+    if (bound && dir->count)
+        return 1;
+invalid:
+    out_put(g->err, "source: expected bindings and sorted, unique directory files within limits\n");
+    return 0;
+}
+
+/* Source handles one request at a time. Hold the checked closure before
+ * sealing its artwork. Never import unrelated files from the selection. */
+static struct directory dir;
+static int              hold_directory_assets(const struct share_assets* assets) {
+    if (!hold_assets(assets))
+        return 0;
+    for (uint32_t j = 0; j < assets->count; j++) {
+        const uint8_t* id = assets->entries[j].id;
+        for (uint32_t i = 0; i < dir.asset_count; i++) {
+            if (memcmp(dir.assets[i].id, id, 32))
+                continue;
+            if (!retain_asset_bytes(id, dir.bodies[i], dir.sizes[i])) {
+                out_put(graph.err, "source: cannot retain selected artwork\n");
+                return 0;
+            }
+            break;
+        }
+    }
+    return 1;
+}
+
+static int derive(struct graph* g, const struct source_request* q, struct files f) {
+    dir.count = dir.asset_count = 0;
+    uint8_t root[32], digest[32];
+    sha256(f.at, f.len, digest);
+    if (memcmp(digest, q->base, 32)) {
+        out_put(g->err, "source: selected directory bytes changed\n");
+        return 2;
+    }
+    struct kv_stat before;
+    kv_stat(g->s, &before);
+    if (!graph_begin(g) || !directory_read(g, f, &dir))
+        return graph_end(g, 2);
+    int status = graph_derive(g, q->name, directory_load, &dir, root);
+    graph_end(g, status);
+    if (status)
+        return status;
+
+    g->hold_assets = hold_directory_assets;
+    install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
+    enum share_result result = share_pin(g, root, SHARE_INSTALLED, &closure);
+    install_deadline = 0;
+    g->hold_assets = hold_assets;
+    if (result != SHARE_OK || store_settle(&before) != 0)
+        return 2;
+    checked_pin(root, &closure.assets);
+    graph_print_hash(g, root);
+    char hex[65];
+    graph_hex(digest, hex);
+    out_printf(g->out, "revision %s\n", hex);
+    for (uint32_t i = 0; i < closure.count; i++) {
+        graph_hex(closure.entries[i].hash, hex);
+        out_printf(g->out, "object %s %u\n", hex, closure.entries[i].size);
+    }
+    for (uint32_t i = 0; i < closure.assets.count; i++) {
+        char id[45];
+        base58_encode32(closure.assets.entries[i].id, id);
+        out_printf(g->out, "blob %s\n", id);
+    }
+    return 0;
+}
+
+static int64_t derive_files(const struct source_request* q) {
+    if (!q->text)
+        return SYS_E_INVALID;
+    if (!(q->flags & SOURCE_CHUNK))
+        return derive(&graph, q, (struct files){ (const uint8_t*)transfer, q->text });
+    int64_t status = chunk_text(q, SOURCE_IMPORT_MAX);
+    if (status)
+        return status;
+    status = derive(&graph, q, (struct files){ incoming.data, incoming.used });
+    drop_import();
+    return status;
+}

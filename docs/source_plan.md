@@ -25,6 +25,10 @@ Source interprets a pinned revision as G, edits it and derives immutable
 [public source identities](source.md#sharing-source-by-hash). The compiler
 builds the selected program. No project node type or second editable tree.
 
+[Build Weather station](running.md#build-weather-station) exercises the
+read and publication path with immutable selected bytes. Attaching a
+filesystem revision grant, editing by name and merging remain separate.
+
 ### From ordinary files to a program
 
 1. **Open.** Supply a directory grant. Names are relative to that root.

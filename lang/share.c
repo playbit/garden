@@ -360,6 +360,16 @@ enum share_result share_source(
     return SHARE_OK;
 }
 
+enum share_result share_bind(
+    struct graph* g, const uint8_t* roots, uint32_t count, struct share_inventory* inv) {
+    char name[DEF_STR_MAX];
+    if (!count || count > SHARE_OBJECTS)
+        return SHARE_ERROR;
+    if (!read_closure(g, roots, count, inv, name, DEFINITION))
+        return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
+    return SHARE_OK;
+}
+
 static void skip_summary(void* arg, const char* bytes, uint32_t len) {
     (void)arg;
     (void)bytes;
