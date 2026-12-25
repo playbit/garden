@@ -44,16 +44,7 @@ static void mount_sd(void) {
     bedrock_die("store: no SD partition /dev/mmcblk0p2");
 }
 
-static void* open_sd_store(const char* path, uint64_t* size) {
-    mount_sd();
-    sd_fd = linux_openat(
-        LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW);
-    if (linux_call6(LINUX_NR_umount2, (int64_t)(uintptr_t)"/sd", 2 /* MNT_DETACH */, 0, 0, 0, 0)
-        < 0)
-        bedrock_die("store: cannot detach Pi OS filesystem");
-    if (sd_fd < 0)
-        bedrock_die("store: cannot open /garden.store on Pi OS");
-
+static void check_private_file(int64_t fd, uint64_t bytes) {
     /* <linux/stat.h> struct statx through stx_blocks (512-byte units).
      * Require the private, preallocated file created by provision.sh. */
     struct {
@@ -68,7 +59,7 @@ static void* open_sd_store(const char* path, uint64_t* size) {
     const uint32_t fields = 0x61f; /* type, mode, nlink, uid, gid, size, blocks */
     if (linux_call6(
             LINUX_NR_statx,
-            sd_fd,
+            fd,
             (int64_t)(uintptr_t)"",
             0x1000 /* AT_EMPTY_PATH, <linux/fcntl.h> */,
             fields,
@@ -76,10 +67,75 @@ static void* open_sd_store(const char* path, uint64_t* size) {
             0)
             < 0
         || (st.mask & fields) != fields || st.mode != 0100600 || st.nlink != 1 || st.uid || st.gid
-        || st.size != (1ULL << 30) || st.blocks < st.size / 512)
-        bedrock_die("store: expected a private 1 GiB /garden.store");
-    *size = st.size;
+        || st.size != bytes || st.blocks < (bytes + 511) / 512)
+        bedrock_die("store: invalid private SD file");
+}
+
+/* Provide the same one-profile input as the Mac runner to the identical
+ * packaged compiler service. Only root can read it, before job confinement.
+ * Never put it in the boot partition, store or command line. */
+static void install_compiler_key(int64_t dir) {
+    int64_t fd = linux_openat(
+        dir,
+        "build-cache.key",
+        LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW);
+    uint8_t key[32];
+    if (fd < 0)
+        bedrock_die("store: missing compiler key");
+    check_private_file(fd, sizeof key);
+    if (linux_read(fd, key, sizeof key) != sizeof key || linux_close(fd) < 0)
+        bedrock_die("store: cannot read compiler key");
+    fd = linux_call6(
+        LINUX_NR_openat,
+        LINUX_AT_FDCWD,
+        (intptr_t)"/dev/vport0p8",
+        LINUX_O_CREAT | 0x80 /* O_EXCL */ | LINUX_O_WRONLY | LINUX_O_CLOEXEC,
+        0400,
+        0,
+        0);
+    if (fd < 0 || linux_write(fd, key, sizeof key) != sizeof key || linux_close(fd) < 0)
+        bedrock_die("store: cannot provide compiler key");
+    for (uint32_t i = 0; i < sizeof key; i++)
+        ((volatile uint8_t*)key)[i] = 0;
+}
+
+static void* open_sd_store(bool installed, uint64_t* size) {
+    mount_sd();
+    int64_t dir = LINUX_AT_FDCWD;
+    if (installed) {
+        dir = linux_openat(
+            LINUX_AT_FDCWD,
+            "/sd/garden-dev",
+            LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW | 0x4000 /* arm64 O_DIRECTORY */);
+        if (dir < 0)
+            bedrock_die("store: missing desktop directory");
+        install_compiler_key(dir);
+    }
+    sd_fd = linux_openat(
+        dir,
+        installed ? "store" : "/sd/garden.store",
+        LINUX_O_RDWR | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW);
+    if (installed && linux_close(dir) < 0)
+        bedrock_die("store: closing desktop directory failed");
+    if (linux_call6(LINUX_NR_umount2, (int64_t)(uintptr_t)"/sd", 2 /* MNT_DETACH */, 0, 0, 0, 0)
+        < 0)
+        bedrock_die("store: cannot detach Pi OS filesystem");
+    if (sd_fd < 0)
+        bedrock_die("store: cannot open the Pi OS store file");
+
+    *size = 1ULL << 30;
+    check_private_file(sd_fd, *size);
     return &sd_fd;
+}
+
+/* Compare through the terminator. Only the two fixed files are eligible
+ * for the SD mount and neither may be formatted on open. */
+static bool store_path(const char* path, const char* expected, uint32_t size) {
+    for (uint32_t i = 0; i < size; i++) {
+        if (path[i] != expected[i])
+            return false;
+    }
+    return true;
 }
 
 /* The device, read and written through the kernel's page cache, which is
@@ -97,12 +153,11 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
     }
     sha256_selftest();
     static const char sd[] = "/sd/garden.store";
-    uint32_t          i = 0;
-    while (i < sizeof sd && path[i] == sd[i])
-        i++;
-    *format_empty = i != sizeof sd;
+    static const char installed[] = "/sd/garden-dev/store";
+    bool              desktop = store_path(path, installed, sizeof installed);
+    *format_empty = !desktop && !store_path(path, sd, sizeof sd);
     if (!*format_empty)
-        return open_sd_store(path, size);
+        return open_sd_store(desktop, size);
     fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC);
     if (fd < 0) {
         print_str(BEDROCK_STDERR, "bedrock: store: cannot open ");
@@ -114,10 +169,7 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
      * initramfs, so writes disappear on reboot. All other paths must
      * still name a block device, including the VM's shared files. */
     static const char initial[] = "/initial.store";
-    i = 0;
-    while (i < sizeof initial && path[i] == initial[i])
-        i++;
-    if (i == sizeof initial) {
+    if (store_path(path, initial, sizeof initial)) {
         int64_t length = linux_lseek(fd, 0, LINUX_SEEK_END);
         if (length != 256 * 1024 * 1024)
             bedrock_die("store: expected a 256 MiB initial store");

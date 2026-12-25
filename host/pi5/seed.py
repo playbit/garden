@@ -1,40 +1,67 @@
-"""Import the checked-out G sources into a new, disposable Pi store."""
+"""Seed a new Pi store. Only an installed desktop boots from its own source."""
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import uuid
 
 
-def seed(directory):
+def seed(directory, installed):
     build = Path("_build")
     name = "piseed" + uuid.uuid4().hex[:10]
     disk = build / (name + ".store.img")
     env = dict(os.environ, GARDEN_PROFILE=str(directory))
 
     def garden(command, *args):
-        subprocess.run([build / "garden", command, "-n", name, *args],
-                       env=env, check=True, timeout=180)
+        return subprocess.check_output([build / "garden", command, "-n", name, *args],
+                                       env=env, text=True, timeout=600).strip()
 
     # Use a fresh disk, never a copy of a person's profile. Import also
     # writes mirror metadata, so give it a private copy of the source.
     tree = directory / "src"
     shutil.copytree("src", tree, ignore=shutil.ignore_patterns(".base", ".git"))
-    with disk.open("xb") as f:
+    image = directory / "disk.img" if installed else disk
+    with image.open("xb") as f:
         f.truncate(256 * 1024 * 1024)
+    if installed:
+        disk.symlink_to(image)
     try:
         garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         try:
             garden("src", "import", tree)
-            garden("src", "hash", "main", "sys.home.main")
+            if installed:
+                revision = (tree / ".base").read_text().strip()
+                garden("src", "merge", "upstream", revision)
+                garden("src", "abort", "mirror")
+                root = garden("src", "hash", revision, "sys.garden.main").split()[0]
+                print("Installing sys.garden.main", root, flush=True)
+                print(garden("stage", root), flush=True)
+                print(garden("activate", root), flush=True)
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    if "current copied to good" in (build / (name + ".console")).read_text(errors="replace"):
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise RuntimeError(f"{name} did not confirm its desktop")
+            else:
+                print(garden("src", "hash", "main", "sys.home.main"))
         finally:
             garden("halt")
-        disk.replace(build / "pi-gpu/initial.store")
+        if installed:
+            key = directory / "build-cache.key"
+            if key.stat().st_mode & 0o077 or key.stat().st_size != 32:
+                raise RuntimeError("expected a private compiler key")
+            key.replace(build / "pi-gpu/installed.key")
+        image.replace(build / "pi-gpu" / ("installed.store" if installed else "initial.store"))
     finally:
         disk.unlink(missing_ok=True)
 
 
-with tempfile.TemporaryDirectory(dir="_build/pi-gpu") as tmp:
-    seed(Path(tmp).resolve())
+# The runner only persists a compiler key for a profile outside its share.
+with tempfile.TemporaryDirectory() as tmp:
+    seed(Path(tmp).resolve(), sys.argv[1:] == ["installed"])

@@ -46,7 +46,8 @@ struct device {
     int64_t              fd;
     int                  has_abs;  /* a pointer: ABS_X and ABS_Y */
     bool                 recovery; /* the Pi 5 board button */
-    bool                 direct;   /* touchscreen, including single-contact fallback */
+    bool                 review_down;
+    bool                 direct; /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
     int                  moved_x, moved_y; /* report in progress, main thread only */
@@ -944,7 +945,21 @@ static void input_read(struct device* d) {
     }
     for (int64_t k = 0; k < n / (int64_t)sizeof events[0]; k++) { /* Bound: EVENTS_MAX */
         bedrock_lock();
-        if (d->recovery) {
+        /* Linux input-event-codes.h. Reserve these physical keys on
+         * installed Pi desktops. No scripted or injected input here. */
+        const struct input_event* e = &events[k];
+        if (port_review && !d->has_abs && e->type == EV_KEY
+            && (e->code == 88 || e->code == 87 || e->code == 68))
+        {
+            if (e->code == 88)
+                d->review_down = e->value != 0;
+            if (e->value == 1)
+                port_review_key(e->code, now);
+        } else if (
+            port_review && e->type == EV_KEY && e->code == 67 && d->review_down && e->value == 1)
+        {
+            bedrock_tryboot();
+        } else if (d->recovery) {
             /* A fresh press on the board, never the Mac or injected input.
              * Flush through the same path as a gateway halt. */
             if (events[k].type == EV_KEY && events[k].code == KEY_POWER && events[k].value == 1) {

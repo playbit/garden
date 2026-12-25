@@ -39,6 +39,8 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
 void port_boot_report(void);
 /* One-shot KMS debug image only. Give the gateway a local agent peer. */
 extern int port_debug;
+extern int port_review;
+void       port_review_key(uint16_t key, uint64_t now);
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
 int port_open(uint32_t which);
