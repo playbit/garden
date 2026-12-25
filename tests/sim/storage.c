@@ -308,6 +308,15 @@ _Noreturn void bedrock_die(const char* what) {
     power_loss("init ended");
 }
 
+/* Bedrock's own virtual clock and seed (bedrock/sim.h) are not in this
+ * world, whose device loops ask for the ids above. */
+bool bedrock_sim;
+void sim_random(void* buf, uint64_t n) {
+    (void)buf;
+    (void)n;
+    bedrock_die("sim_random without sim=");
+}
+
 _Noreturn void bedrock_exit(int64_t code) {
     fprintf(stderr, "simstore: bug: bedrock_exit(%" PRId64 ") reached\n", code);
     abort();

@@ -92,3 +92,94 @@ sim: tests/sim/storage_lying_drive.sim, seed 3: failed at line 21: recovered gen
 
 This world has no cells, so a cell's `COMMIT` and `SYNC` completions and the
 flush thread are outside it.
+
+## Garden
+
+`world garden` boots the whole of Garden in a VM with the word `sim=<seed>`.
+Bedrock, the cells and the store are the ones that ship. The clock, the
+random bytes and the order of the threads are the run's
+([bedrock/sim.c](../bedrock/sim.c)). The setting `boot` takes the words and
+binaries of a [run.sh](running.md) line:
+
+```text
+world garden
+seed 1
+boot _build/tests/sim_clock.g.bin
+```
+
+Each run has a blank store of its own under `_build/`, which is deleted after
+it, no window and no network device. Its console is
+`_build/sim/sim<process>.console`.
+
+### How Bedrock runs on virtual time
+
+One thread runs at a time, the one with the turn. A thread gives the turn up
+where it would sleep. When none can run, the main thread serves the host's
+devices, and when those are quiet the instant is over. Only then does the clock
+step to the next event, straight to its time.
+
+```mermaid
+sequenceDiagram
+  participant T as tools/sim.py
+  participant M as Main thread
+  participant C as Cells' threads, one at a time
+  T->>M: run until 1005 ms, at most 10000 events
+  loop the earliest event
+    M->>M: clock = its time, apply it
+    M->>C: the turn
+    C->>C: run until each one waits
+    C->>M: nobody can run
+    M->>M: descriptors and the GPU are quiet
+  end
+  M->>T: the events, stop 7 1005000000 time
+```
+
+- **Clock.** Monotonic time starts at 1,000,000,000 ns and the wall clock at
+  2026-01-01T00:00:00Z. Both stand while a cell runs, so work takes no time.
+- **Order at one time.** Input goes first, since it is given while the clock
+  stands. Then the vblank, the flush tick, and the cells' deadlines by slot. Each
+  is an instant of its own: all it makes runnable runs before the next.
+- **Order of the threads.** The seed and the number of the event order them. One
+  that runs on goes behind the others every 1024 steps. The GPU's cell is behind
+  all others.
+- **Random bytes.** A stream for each thread, from the seed. No entropy of the
+  machine reaches a cell.
+
+| Event | It says |
+|---|---|
+| `wake <slot> <binary>` | a cell's deadline came |
+| `flush tick <n>` | the store's timer came |
+| `present <frame>`, `shown <frame>` | a frame was handed to the display, and the vblank that showed it |
+| `input <line>` | the scenario's input |
+| `say <slot> <line>` | a line a cell printed |
+| `exit <slot> <binary> <code>` | a cell ended, by itself, by a `fault`, or `stopped` |
+| `FAIL <why>` | the run cannot go on |
+
+`do input <line>` gives one line of an [input script](../bedrock/input_script.c)
+without its time. `state` has `now`, `presented`, `shown`, `shown_at`, `live` and
+`cell<slot>`.
+
+### What is the same in each run, and what is not
+
+The events, their times and their order are the same for one scenario, seed and
+build, on any load of the host. Outside that:
+
+- **`cpuTicks` and `CNTVCT_EL0`.** A cell reads the counter without a call, so it
+  sees the host's time. Code whose course depends on it does not repeat.
+- **Shared Memory.** Two cells never run at once, so a race on shared words is
+  not shown. The orders tried are those of whole steps between calls.
+- **A cell that polls the clock** never sees it move. After 4,194,304 steps the
+  instant fails as a runaway and names the cell. One that loops without a call
+  fails as a stall after 20 s of the host's time.
+- **The host's GPU** works in host time. An instant ends only once it has
+  answered all it was asked, so when it finishes does not show. How many batches
+  the GPU's cell took does, so what that cell prints is no event. Pixels are
+  compared on one machine only.
+- **The host itself** is simulated nowhere: its scheduler decides how long a run
+  takes and not what it does.
+
+`sim=` is refused beside words that reach a person, another machine or a secret:
+`window`, `panel`, `input`, `dhcp`, `quic`, `quic_client`, `peer`, `vault`,
+`gardenap`, `replicator`, `storeowner`, `system`, `restart`, `slot`, `pi5debug` and
+`bootreport`. It needs a line of binaries and a blank store. More than 256 cells
+end the run. A boot without the word opens none of this.

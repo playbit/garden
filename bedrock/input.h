@@ -62,5 +62,7 @@ void input_key_resolve(struct sys_input* r, struct input_keys* held);
  * boot, its records delivered at their times from a timerfd in the main
  * loop. A line that does not parse ends the run with its number. */
 void input_script_open(const char* path, const struct display_mode* mode);
+/* One such line without its time, delivered now (bedrock/sim.c). */
+void input_script_line(const char* line, const struct display_mode* mode);
 
 #endif /* BEDROCK_INPUT_H */

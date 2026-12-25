@@ -35,6 +35,8 @@
  * and cannot be opened. For bedrock/input.c (port 0), bedrock/time.c (port 4)
  * and bedrock/gpu.c (port 5, the ring port) too, whose ports Bedrock reads itself. */
 int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
+/* The same port once the host has connected its end: within a second, or -1. */
+int64_t port_host_open(uint32_t node);
 /* Send Bedrock diagnostics to the host on a foreground system boot.
  * Cell stdout stays on the ordinary console across execution of a slot. */
 void port_boot_report(void);

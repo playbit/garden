@@ -1,0 +1,7 @@
+garden-sim 1
+# Fails on purpose: after three sleeps a cell polls the clock, which stands
+# while a cell runs, so the instant has no end.
+world garden
+seed 1
+boot _build/tests/sim_poll.g.bin
+run idle

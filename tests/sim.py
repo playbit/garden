@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The simulated scenarios pass, repeat, and replay (docs/sim.md).
 
-    python3 tests/sim.py storage
+    python3 tests/sim.py storage|garden
 
 Runs every scenario of a world through tools/sim.py as a person would. One
 that must pass runs in fresh processes, once more beside two that keep the
@@ -15,9 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "_build/sim"
-PASS = {"storage": {"storage_power_loss": 7, "storage_faults": 11}}
-FAIL = {"storage": ("storage_lying_drive", 3, "recovered generation 2, acknowledged 3, in flight 3")}
-SWEEP = {"storage": range(100, 108)}
+PASS = {"storage": {"storage_power_loss": 7, "storage_faults": 11}, "garden": {"clock": 1}}
+FAIL = {"storage": ("storage_lying_drive", 3, "recovered generation 2, acknowledged 3, in flight 3"),
+        "garden": ("polled_clock", 1, "runaway: many steps and the instant does not end. Last to run: 0 sim_poll.g.bin")}
+SWEEP = {"storage": range(100, 108), "garden": range(100, 103)}
 
 
 def sim(*args, status=0):
@@ -32,6 +33,19 @@ def sim(*args, status=0):
 def need(text, part, what):
     if part not in text:
         sys.exit(f"sim.py: FAILED: {what}: no {part!r} in\n{text}")
+
+
+def refusals():
+    """What reaches a person, a network, a secret or a used store."""
+    for word in ("quic=0", "vault=0", "window=1", "input=_build/x", "dhcp=1", "peer=0", "panel=1"):
+        scenario = OUT / "refused.sim"
+        scenario.write_text(f"garden-sim 1\nworld garden\nseed 1\nboot {word} _build/tests/hello.bin\nrun idle\n")
+        said = subprocess.run([sys.executable, ROOT / "tools/sim.py", "run", scenario], cwd=ROOT,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        need(said.stdout + said.stderr, f"{word.split('=')[0]}= does not go with sim=", word)
+    used = subprocess.run(["./run.sh", "incognito=1", "timeout=20", "sim=1", "_build/tests/hello.bin"], cwd=ROOT,
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    need(used.stdout + used.stderr, "sim=: the store is not a blank one made for this run", "a used store")
 
 
 def main():
@@ -66,6 +80,8 @@ def main():
     altered.write_text(trace.read_text().replace(middle, middle + " altered"))
     said = sim("replay", altered, status=3)
     need(said, f"  expected {middle} altered\n  actual   {middle}\n", "the first divergence")
+    if world == "garden":
+        refusals()
     print(f"tests/sim.py: {world}: {len(PASS[world])} scenarios repeat, 1 failure replays")
 
 

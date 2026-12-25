@@ -136,6 +136,121 @@ static void composition(
         bad(line, "invalid UTF-8 text or selection in composition");
 }
 
+/* What a line says after its time, from byte i. */
+static void parse_event(
+    struct sys_input* r, const uint8_t* s, uint64_t end, uint64_t i, uint32_t line) {
+    const uint8_t* w;
+    uint64_t       n = word(s, end, &i, &w);
+    if (word_is(w, n, "move")) {
+        r->kind = SYS_INPUT_MOVE;
+        const uint8_t* a;
+        uint64_t       an = word(s, end, &i, &a);
+        int64_t        x = number(a, an, line);
+        an = word(s, end, &i, &a);
+        int64_t y = number(a, an, line);
+        if (x < 0 || y < 0 || x >= (int64_t)width || y >= (int64_t)height) {
+            bad(line, "a move outside the display");
+        }
+        r->x = (int32_t)x;
+        r->y = (int32_t)y;
+    } else if (word_is(w, n, "down") || word_is(w, n, "up")) {
+        r->kind = SYS_INPUT_BUTTON;
+        r->value = word_is(w, n, "down");
+        const uint8_t* b;
+        uint64_t       bn = word(s, end, &i, &b);
+        r->code =
+            word_is(b, bn, "left")     ? SYS_BUTTON_LEFT
+            : word_is(b, bn, "middle") ? SYS_BUTTON_MIDDLE
+            : word_is(b, bn, "right")
+                ? SYS_BUTTON_RIGHT
+                : 0;
+        if (r->code == 0) {
+            bad(line, "a button is left, middle or right");
+        }
+    } else if (word_is(w, n, "wheel")) {
+        r->kind = SYS_INPUT_WHEEL;
+        const uint8_t* a;
+        uint64_t       an = word(s, end, &i, &a);
+        int64_t        dx = number(a, an, line);
+        an = word(s, end, &i, &a);
+        int64_t dy = number(a, an, line);
+        an = word(s, end, &i, &a);
+        if (an) {
+            if (word_is(a, an, "begin"))
+                r->wheel_phase = SYS_WHEEL_BEGIN;
+            else if (word_is(a, an, "change"))
+                r->wheel_phase = SYS_WHEEL_CHANGE;
+            else if (word_is(a, an, "end"))
+                r->wheel_phase = SYS_WHEEL_END;
+            else if (word_is(a, an, "cancel"))
+                r->wheel_phase = SYS_WHEEL_CANCEL;
+            else if (word_is(a, an, "momentum"))
+                r->wheel_phase = SYS_WHEEL_MOMENTUM;
+            else
+                bad(line, "unknown wheel phase");
+        }
+        uint32_t phase = r->wheel_phase;
+        if ((dx && dy)
+            || (!dx && !dy && phase != SYS_WHEEL_BEGIN && phase != SYS_WHEEL_END
+                && phase != SYS_WHEEL_CANCEL))
+        {
+            bad(line, "a wheel moves along one of dx and dy");
+        }
+        r->code = dx != 0 ? 1 : 0;
+        r->value = (int32_t)(dx != 0 ? dx : dy);
+    } else if (word_is(w, n, "mark") || word_is(w, n, "decide") || word_is(w, n, "cancel")) {
+        composition(
+            r,
+            s,
+            end,
+            &i,
+            line,
+            word_is(w, n, "mark") ? SYS_INPUT_MARK
+            : word_is(w, n, "decide")
+                ? SYS_INPUT_DECIDE
+                : SYS_INPUT_CANCEL);
+    } else if (word_is(w, n, "key")) {
+        r->kind = SYS_INPUT_KEY;
+        const uint8_t* a;
+        uint64_t       an = word(s, end, &i, &a);
+        int64_t        code = number(a, an, line);
+        if (code <= 0 || code > 0x2ff) {
+            bad(line, "a key code is 1..767");
+        }
+        r->code = (uint32_t)code;
+        an = word(s, end, &i, &a);
+        r->value =
+            word_is(a, an, "down") ? 1
+            : word_is(a, an, "up") ? 0
+            : word_is(a, an, "repeat")
+                ? 2
+                : 3;
+        if (r->value == 3) {
+            bad(line, "a key goes down, up or repeat");
+        }
+        an = word(s, end, &i, &a);
+        if (an != 0) {
+            int64_t logical = number(a, an, line);
+            if (logical < 1 || logical > SYS_KEY_NAMED + 0x2ff)
+                bad(line, "a logical key is a Unicode scalar or a named key");
+            r->logical = (uint32_t)logical;
+            an = word(s, end, &i, &a);
+            if (an > 2 * SYS_KEY_TEXT_MAX || (an & 1))
+                bad(line, "key text is at most 32 hex byte pairs");
+            r->text_size = (uint32_t)(an / 2);
+            for (uint32_t k = 0; k < r->text_size; k++)
+                r->text[k] = (uint8_t)((nibble(a[2 * k], line) << 4) | nibble(a[2 * k + 1], line));
+            if (!input_key_valid(r))
+                bad(line, "invalid logical key or UTF-8 key text");
+        }
+    } else {
+        bad(line, "not move, down, up, wheel or key");
+    }
+    if (word(s, end, &i, &w) != 0) {
+        bad(line, "more on the line than the event");
+    }
+}
+
 /* One line into events[count]. */
 static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
     uint64_t       i = 0;
@@ -153,116 +268,7 @@ static void parse_line(const uint8_t* s, uint64_t end, uint32_t line) {
     if (count != 0 && e->at_ns < events[count - 1].at_ns) {
         bad(line, "earlier than the line before");
     }
-    n = word(s, end, &i, &w);
-    if (word_is(w, n, "move")) {
-        e->r.kind = SYS_INPUT_MOVE;
-        const uint8_t* a;
-        uint64_t       an = word(s, end, &i, &a);
-        int64_t        x = number(a, an, line);
-        an = word(s, end, &i, &a);
-        int64_t y = number(a, an, line);
-        if (x < 0 || y < 0 || x >= (int64_t)width || y >= (int64_t)height) {
-            bad(line, "a move outside the display");
-        }
-        e->r.x = (int32_t)x;
-        e->r.y = (int32_t)y;
-    } else if (word_is(w, n, "down") || word_is(w, n, "up")) {
-        e->r.kind = SYS_INPUT_BUTTON;
-        e->r.value = word_is(w, n, "down");
-        const uint8_t* b;
-        uint64_t       bn = word(s, end, &i, &b);
-        e->r.code =
-            word_is(b, bn, "left")     ? SYS_BUTTON_LEFT
-            : word_is(b, bn, "middle") ? SYS_BUTTON_MIDDLE
-            : word_is(b, bn, "right")
-                ? SYS_BUTTON_RIGHT
-                : 0;
-        if (e->r.code == 0) {
-            bad(line, "a button is left, middle or right");
-        }
-    } else if (word_is(w, n, "wheel")) {
-        e->r.kind = SYS_INPUT_WHEEL;
-        const uint8_t* a;
-        uint64_t       an = word(s, end, &i, &a);
-        int64_t        dx = number(a, an, line);
-        an = word(s, end, &i, &a);
-        int64_t dy = number(a, an, line);
-        an = word(s, end, &i, &a);
-        if (an) {
-            if (word_is(a, an, "begin"))
-                e->r.wheel_phase = SYS_WHEEL_BEGIN;
-            else if (word_is(a, an, "change"))
-                e->r.wheel_phase = SYS_WHEEL_CHANGE;
-            else if (word_is(a, an, "end"))
-                e->r.wheel_phase = SYS_WHEEL_END;
-            else if (word_is(a, an, "cancel"))
-                e->r.wheel_phase = SYS_WHEEL_CANCEL;
-            else if (word_is(a, an, "momentum"))
-                e->r.wheel_phase = SYS_WHEEL_MOMENTUM;
-            else
-                bad(line, "unknown wheel phase");
-        }
-        uint32_t phase = e->r.wheel_phase;
-        if ((dx && dy)
-            || (!dx && !dy && phase != SYS_WHEEL_BEGIN && phase != SYS_WHEEL_END
-                && phase != SYS_WHEEL_CANCEL))
-        {
-            bad(line, "a wheel moves along one of dx and dy");
-        }
-        e->r.code = dx != 0 ? 1 : 0;
-        e->r.value = (int32_t)(dx != 0 ? dx : dy);
-    } else if (word_is(w, n, "mark") || word_is(w, n, "decide") || word_is(w, n, "cancel")) {
-        composition(
-            &e->r,
-            s,
-            end,
-            &i,
-            line,
-            word_is(w, n, "mark") ? SYS_INPUT_MARK
-            : word_is(w, n, "decide")
-                ? SYS_INPUT_DECIDE
-                : SYS_INPUT_CANCEL);
-    } else if (word_is(w, n, "key")) {
-        e->r.kind = SYS_INPUT_KEY;
-        const uint8_t* a;
-        uint64_t       an = word(s, end, &i, &a);
-        int64_t        code = number(a, an, line);
-        if (code <= 0 || code > 0x2ff) {
-            bad(line, "a key code is 1..767");
-        }
-        e->r.code = (uint32_t)code;
-        an = word(s, end, &i, &a);
-        e->r.value =
-            word_is(a, an, "down") ? 1
-            : word_is(a, an, "up") ? 0
-            : word_is(a, an, "repeat")
-                ? 2
-                : 3;
-        if (e->r.value == 3) {
-            bad(line, "a key goes down, up or repeat");
-        }
-        an = word(s, end, &i, &a);
-        if (an != 0) {
-            int64_t logical = number(a, an, line);
-            if (logical < 1 || logical > SYS_KEY_NAMED + 0x2ff)
-                bad(line, "a logical key is a Unicode scalar or a named key");
-            e->r.logical = (uint32_t)logical;
-            an = word(s, end, &i, &a);
-            if (an > 2 * SYS_KEY_TEXT_MAX || (an & 1))
-                bad(line, "key text is at most 32 hex byte pairs");
-            e->r.text_size = (uint32_t)(an / 2);
-            for (uint32_t k = 0; k < e->r.text_size; k++)
-                e->r.text[k] =
-                    (uint8_t)((nibble(a[2 * k], line) << 4) | nibble(a[2 * k + 1], line));
-            if (!input_key_valid(&e->r))
-                bad(line, "invalid logical key or UTF-8 key text");
-        }
-    } else {
-        bad(line, "not move, down, up, wheel or key");
-    }
-    if (word(s, end, &i, &w) != 0) {
-        bad(line, "more on the line than the event");
-    }
+    parse_event(&e->r, s, end, i, line);
     count++;
 }
 
@@ -341,6 +347,32 @@ void input_script_open(const char* path, const struct display_mode* mode) {
     arm();
 }
 
+/* A record to the Input's holder, with the devices' pointer. Under the lock. */
+static void deliver(struct sys_input r, uint64_t time_ns) {
+    if (r.kind == SYS_INPUT_MOVE) {
+        input_pointer_set(r.x, r.y);
+    } else {
+        input_pointer(&r.x, &r.y);
+    }
+    r.time_ns = time_ns;
+    input_inject(&r);
+}
+
+void input_script_line(const char* line, const struct display_mode* mode) {
+    struct sys_input r;
+    uint64_t         n = 0;
+    width = mode->w;
+    height = mode->h;
+    memset(&r, 0, sizeof r);
+    while (line[n] != 0) { /* Bound: the caller's line */
+        n++;
+    }
+    parse_event(&r, (const uint8_t*)line, n, 0, 1);
+    bedrock_lock();
+    deliver(r, bedrock_now_ns());
+    bedrock_unlock();
+}
+
 int input_script_pending(void) {
     return next < count;
 }
@@ -356,17 +388,9 @@ int input_script_readable(int64_t fd) {
     }
     uint64_t now = bedrock_now_ns();
     while (next < count && start_ns + events[next].at_ns <= now) { /* Bound: the events */
-        struct sys_input r = events[next].r;
         bedrock_lock();
-        if (r.kind == SYS_INPUT_MOVE) {
-            input_pointer_set(r.x, r.y);
-        } else {
-            input_pointer(&r.x, &r.y);
-        }
-        r.time_ns =
-            start_ns
-            + events[next].at_ns; /* the script's time, not the delivery's: a replay is exact */
-        input_inject(&r);
+        /* the script's time, not the delivery's: a replay is exact */
+        deliver(events[next].r, start_ns + events[next].at_ns);
         next++; /* input_script_pending reads this under the same lock */
         bedrock_unlock();
     }

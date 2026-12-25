@@ -13,9 +13,11 @@ first that differs, which it prints.
 import argparse
 import hashlib
 import operator
+import os
 import re
 import select
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -63,6 +65,13 @@ def duration(text):
     return int(m[1]) * UNITS[m[2]]
 
 
+def tool(*command):
+    p = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    if p.returncode:
+        raise Broken(f"{command[0]}: {p.stderr.strip()}")
+    return p.stdout.strip()
+
+
 def git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
 
@@ -97,6 +106,10 @@ class World:
 
     def ask(self, command, heard=None):
         self.send(command.encode() + b"\n")
+        return self.answer(command, heard)
+
+    def answer(self, command, heard):
+        """What a line got, or the first stop, which no line asked for."""
         while True:
             line = self.line()
             kind, _, rest = line.partition(" ")
@@ -125,7 +138,6 @@ class Storage(World):
         self.process = subprocess.Popen([program, str(seed)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, bufsize=0)
         self.source = self.process.stdout
-        self.line()  # its first stop: power on, nothing done
 
     def receive(self):
         return self.source.read(65536)
@@ -145,7 +157,91 @@ class Storage(World):
         self.process.wait()
 
 
-WORLDS = {"storage": Storage}
+# Words of a boot that name a cell of the line: init wires them (run.sh).
+ROLES = ("home=", "gateway=", "source=", "gpu=", "clipboard=", "fs=", "compositor=", "llm=")
+
+
+class Garden(World):
+    """The whole of Garden in a VM, Bedrock on virtual time (bedrock/sim.c).
+    No window, no network device, and a blank store of the run's own. The
+    orders go over the console port another Garden's bytes would come on."""
+
+    def __init__(self, scenario, seed):
+        super().__init__()
+        self.name = f"sim{os.getpid()}"
+        self.sockets = BUILD / f"{self.name}.peer.sock", BUILD / f"{self.name}.sock"
+        self.store = BUILD / f"{self.name}.store.img"
+        self.console = OUT / f"{self.name}.console"
+        self.pid = BUILD / f"{self.name}.pid"
+        machine = ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio"]
+        words = [w for w in scenario.boot if "=" in w]
+        cells = [w for w in scenario.boot if "=" not in w]
+        for f in machine + cells:
+            if not (ROOT / f).is_file():
+                raise Broken(f"{f}: no such file (did you run gmake?)")
+        line = " ".join(["console=hvc0 share=garden driver_async_probe=virtio-pci", f"sim={seed}",
+                         *self.boot_line(words, cells)])
+        self.fixtures = (*machine, *cells)
+        OUT.mkdir(parents=True, exist_ok=True)
+        with open(self.store, "wb") as f:
+            f.truncate(1 << 40)  # sparse; the disk holds what is written
+        self.process = subprocess.Popen(
+            [*machine, line, "2048", "4", f"share={ROOT}", f"disk={self.store}", f"pid={self.pid}",
+             f"peer={self.sockets[0]}", f"agent={self.sockets[1]}",
+             *(["gpu=1"] if any(w.startswith("gpu=") for w in words) else [])],
+            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=open(self.console, "wb"), stderr=subprocess.STDOUT)
+        try:
+            self.source = self.connect()
+        except BaseException:
+            self.close()
+            raise
+
+    def boot_line(self, words, cells):
+        """The words and binaries of the line, with what run.sh adds."""
+        roles = any(w.startswith(ROLES) for w in words)
+        if not roles:
+            for i, cell in enumerate(cells):
+                deps = Path(cell.removesuffix(".bin") + ".deps")
+                if (ROOT / deps).is_file() and re.search(r"^(prog|binary) ", (ROOT / deps).read_text(), re.M):
+                    words = words + [tool("python3", "tools/selection.py", str(i), cell)]
+            roles = any(tool("_build/garden", "--binary-needs-resources", c) == "1" for c in cells)
+        if roles:
+            words = words + [f"first={len(cells)}"]
+            cells = cells + ["_build/apps/init.bin"]
+        elif not any(w.startswith("cellshare=") for w in words):
+            words = words + ["cellshare=2"]
+        return [*words, "--", *("/garden/" + c for c in cells)]
+
+    def connect(self):
+        deadline = time.monotonic() + 20
+        while True:
+            s = socket.socket(socket.AF_UNIX)
+            try:
+                s.connect(os.path.relpath(self.sockets[0]))
+                return s
+            except OSError:
+                s.close()
+                if self.process.poll() is not None or time.monotonic() > deadline:
+                    raise Broken("the VM did not start: " + self.last_words()) from None
+                time.sleep(0.02)
+
+    def receive(self):
+        return self.source.recv(65536)
+
+    def send(self, data):
+        self.source.sendall(data)
+
+    def last_words(self):
+        return "\n" + "\n".join(self.console.read_text(errors="replace").splitlines()[-15:])
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+        for f in (*self.sockets, self.store, self.pid):
+            f.unlink(missing_ok=True)
+
+
+WORLDS = {"storage": Storage, "garden": Garden}
 
 
 # ---- Scenarios ------------------------------------------------------------
@@ -157,6 +253,7 @@ class Scenario:
     def __init__(self, text, name):
         self.text, self.name = text, name
         self.world, self.seed, self.limit, self.steps = None, None, 10000, []
+        self.boot = []  # the garden world's words and cells
         lines = text.splitlines()
         if not lines or lines[0].strip() != SCENARIO_VERSION:
             raise Broken(f"{name}: the first line is not '{SCENARIO_VERSION}'")
@@ -172,6 +269,8 @@ class Scenario:
                 if self.steps or len(args) != 1:
                     raise Broken(f"{name}:{number}: {verb} takes one value, before the first step")
                 setattr(self, verb, args[0] if verb == "world" else int(args[0]))
+            elif verb == "boot":
+                self.boot += args
             elif hasattr(Run, "do_" + verb.replace("-", "_")):
                 self.steps.append((number, verb, args))
             else:
@@ -216,6 +315,13 @@ class Run:
         if text.startswith("FAIL "):
             self.broken = self.broken or text[5:]
 
+    def stopped(self, rest):
+        count, at, why = rest.split()
+        self.count, self.now = int(count), int(at)
+        if self.broken:
+            raise Failed(self.broken)
+        return why
+
     # -- time
 
     def advance(self, until, events):
@@ -228,17 +334,14 @@ class Run:
             if self.stop:
                 limit = min(limit, self.stop[1] - self.count) if self.stop[0] == "event" else limit
                 to = min(to, self.stop[1]) if self.stop[0] == "time" else to
-            why = self.world.ask(f"run {to} {max(limit, 0)}", self.heard).split()
-            self.count, self.now = int(why[0]), int(why[1])
-            if self.broken:
-                raise Failed(self.broken)
+            why = self.stopped(self.world.ask(f"run {to} {max(limit, 0)}", self.heard))
             if self.stop and (self.count >= self.stop[1] if self.stop[0] == "event" else self.now >= self.stop[1]):
                 self.stop = None
                 self.prompt()
-            elif why[2] == "events" and self.count < last:
+            elif why == "events" and self.count < last:
                 continue
             else:
-                return why[2]
+                return why
             if self.count >= last or self.now >= until:
                 return "events" if self.count >= last else "time"
 
@@ -252,7 +355,9 @@ class Run:
     # -- the steps a scenario is made of
 
     def do_do(self, *words):
-        self.world.ask("do " + " ".join(words))
+        self.world.ask("do " + " ".join(words), self.heard)
+        if self.broken:
+            raise Failed(self.broken)
 
     def do_mark(self, name):
         self.marks[name] = self.now
@@ -273,7 +378,7 @@ class Run:
             before = len(self.events)
             if self.advance(FOREVER, 1) == "idle" or len(self.events) == before:
                 raise Failed(f"idle, and no event says {text!r}")
-            if text in self.events[-1]:
+            if any(text in e for e in self.events[before:]):
                 return
         raise Failed(f"runaway: {self.scenario.limit} events and none says {text!r}")
 
@@ -362,7 +467,9 @@ class Run:
         self.broken = None
         self.world = WORLDS[self.scenario.world](self.scenario, self.seed)
         try:
+            self.stopped(self.world.answer("the start", self.heard))
             self.do_mark("start")
+            self.since = 0  # what ran before the clock's first step counts
             for self.at, verb, args in self.scenario.steps:
                 try:
                     getattr(self, "do_" + verb.replace("-", "_"))(*args)

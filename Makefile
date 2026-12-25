@@ -315,7 +315,7 @@ $(B)/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h l
 
 # The storage world of the simulator (docs/sim.md): the same core and
 # Bedrock's own device loops over a drive with pending and durable writes.
-$(B)/simstore: tests/sim/storage.c bedrock/store_device.c lib/ostore.c lib/sha256.c tests/sim/linux.h bedrock/linux.h bedrock/store.h lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
+$(B)/simstore: tests/sim/storage.c bedrock/store_device.c lib/ostore.c lib/sha256.c tests/sim/linux.h bedrock/linux.h bedrock/sim.h bedrock/store.h lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)

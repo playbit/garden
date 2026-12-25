@@ -168,7 +168,7 @@ int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
  * host asynchronously. virtio_console.c port_fops_poll reports HUP until that
  * connection arrives; wait for a writable port before arming epoll for HUP. */
 static int64_t wait_writable(uint32_t node, char path[PORT_NODE_SIZE]) {
-    uint64_t deadline = bedrock_now_ns() + UINT64_C(1000000000);
+    uint64_t deadline = bedrock_host_ns() + UINT64_C(1000000000);
     int64_t  fd = -1;
     do {
         if (fd < 0)
@@ -186,10 +186,15 @@ static int64_t wait_writable(uint32_t node, char path[PORT_NODE_SIZE]) {
         int64_t               r = linux_ppoll(NULL, 0, &ms);
         if (r < 0 && r != -LINUX_EINTR)
             bedrock_die("console port: startup wait failed");
-    } while (bedrock_now_ns() < deadline);
+    } while (bedrock_host_ns() < deadline);
     if (fd >= 0 && linux_close(fd) < 0)
         bedrock_die("console port: close after startup wait failed");
     return -1;
+}
+
+int64_t port_host_open(uint32_t node) {
+    char path[PORT_NODE_SIZE];
+    return wait_writable(node, path);
 }
 
 void port_boot_report(void) {

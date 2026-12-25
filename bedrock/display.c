@@ -11,6 +11,7 @@
 #include "bedrock/print.h"
 #include "bedrock/room.h"
 #include "bedrock/sha256.h"
+#include "bedrock/sim.h"
 #include "bedrock/bedrock.h"
 #include "bedrock/vm.h"
 
@@ -187,7 +188,9 @@ void display_cancel(void) {
         return;
     }
     struct linux_itimerspec off = { 0 };
-    if (linux_timerfd_settime(vblank_fd, &off) < 0) {
+    if (bedrock_sim) {
+        sim_timer_set(SIM_VBLANK, 0);
+    } else if (linux_timerfd_settime(vblank_fd, &off) < 0) {
         bedrock_die("display: could not cancel the last holder's vblank");
     }
     in_flight = 0;
@@ -281,7 +284,10 @@ uint64_t display_present(uint32_t i) {
         .interval = { .sec = 0, .nsec = 0 },
         .value = { .sec = 0, .nsec = (int64_t)(vblank_due_ns - now) },
     };
-    if (linux_timerfd_settime(vblank_fd, &its) < 0) {
+    if (bedrock_sim) {
+        sim_presented(presented);
+        sim_timer_set(SIM_VBLANK, vblank_due_ns);
+    } else if (linux_timerfd_settime(vblank_fd, &its) < 0) {
         bedrock_die("display: timerfd_settime failed");
     }
     if (frames_left != 0) {
@@ -297,7 +303,8 @@ int64_t display_fd(void) {
 
 uint64_t display_shown(uint64_t* when_ns) {
     uint64_t expiries;
-    int64_t  nread = linux_read(vblank_fd, &expiries, sizeof expiries);
+    int64_t  nread =
+        bedrock_sim ? (int64_t)sizeof expiries : linux_read(vblank_fd, &expiries, sizeof expiries);
     if (nread == -LINUX_EAGAIN) {
         return 0;
     }
