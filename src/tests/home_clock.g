@@ -16,6 +16,9 @@ type Shown = rec
   problem sys.home.clock.Problem
 
 -- Run the production task and its answers without a window.
+-- A press can come before the first read has found the document.
+-- Press again while the worker is finding out that the first press
+-- lost to another editor, after it reads and before it answers.
 fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId, early int = {
   use sys.home.clock
   let ask, asks = channel clock.Ask 1
@@ -24,7 +27,6 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
   clock.busy = true
   if unsettled.client != 0 then clock.choice = clock.Choice { request = unsettled }
   let _ = spawn coro clock.follow std.fs.Root { root } asks reply
-  -- A press can come before the first read has found the document.
   if early != 0 then clock.change early
   while clock.busy { clock.answered (recv answers) }
   var before = clock.revision
@@ -51,8 +53,6 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
       Replace => clock.replace ()
       Discard => clock.discard ()
       Recreate => clock.recreate ()
-      -- Press again while the worker is finding out that the first press
-      -- lost to another editor, after it reads and before it answers.
       Twice => {
         trim clock.text
         clock.revision = before
