@@ -1,0 +1,38 @@
+# 2026-12-25, 96 channels a cell instead of 68, round trips and Home
+
+Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB
+Mac pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
+EL0 without nesting, one VM at a time with a disposable store. A is
+`1e93f4a6d`. B changes only `CO_CHANNELS_MAX` in
+[co.h](../../lang/co.h). No samples were discarded.
+
+## Round trips
+
+A and B alternated, and so did which came first. Medians with full
+ranges.
+
+| Quantity | Pairs | A, 68 | B, 96 |
+|---|---:|---:|---:|
+| `tests.ping` between two cells, ns | 8 | 2,976 (2,946–3,023) | 2,976.5 (2,910–3,079) |
+| `tests.ping_pong` in one cell, ns | 8 | 20.46 (19.63–21.60) | 20.19 (19.36–21.51) |
+| `tests.hello` synchronous NOP, ns | 4 | 1,024.5 (1,023–1,026) | 1,024 (1,021–1,026) |
+| `tests.hello` batched NOP, ns | 4 | 5 | 5 |
+
+These programs hold a few channels each, so they show the cost of the
+longer table and not of a full one. The table grows by 28 records of
+120 bytes, 3,360 bytes of zero-filled memory in every G cell that uses
+channels. The binaries of ping, ping_pong, hello and Home keep their sizes.
+
+## What Home holds
+
+The generated C of `sys.home.drawings.main` was changed to print each new
+high of live channels, while a script made drawings in an offscreen Home.
+
+| Open drawings | Channels at most |
+|---:|---:|
+| 5 | 63 |
+| 6, with a limit of 68 | the cell ends |
+| 6, with a limit of 96 | 70 |
+
+Each open drawing holds seven channels. Six is the most windows a desktop
+can have, since the compositor has room for seven scenes.

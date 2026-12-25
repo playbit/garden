@@ -1,5 +1,10 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, the G twin `tests.hello`, four alternating pairs. Synchronous
+1,024.5 → 1,024 ns and batched 5 → 5 ns.
+
+- [Dec 25, channel limit](../channel-limit.md)
+
 M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
 One headless VM pair measured 1,020 → 1,015 ns synchronous and
 5 → 5 ns batched.
