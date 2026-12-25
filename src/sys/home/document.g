@@ -1,5 +1,104 @@
--- The cell that keeps one desktop's Clock document. It alone knows which
--- file that is and talks to the filesystem. Home shows what it answers.
+-- One setting's text file, kept for a desktop by a small program in a
+-- cell of its own. The program remembers which file it is and talks to
+-- the filesystem. What the text means is up to the page that reads it.
+--
+-- A filesystem call takes more coroutine stacks than Home has to spare
+-- beside its open drawings.
+const LIMIT int = 2048
+
+type Kind = enum#u32 Read#0 | Save#1 | Create#2
+
+-- A save replaces the whole text of the edition it was made from. A
+-- document without a file is created at name, or at the next free one.
+type Ask = rec
+  what Kind,
+  base int,
+  name buffer 64 byte,
+  text buffer LIMIT byte
+
+-- What the program last found. The edition counts the texts it has read
+-- or saved. A file that cannot be used as text is readable when repaired:
+-- Invalid is no short text and Conflict two versions of it.
+type State = rec
+  text buffer LIMIT byte,
+  edition int,
+  file std.fs.FileRef,
+  status std.fs.Status,
+  readable std.fs.Status,
+  failure std.fs.Status,
+  unsettled bool
+
+-- ---- The page's end ----
+
+-- The base is the edition a draft was made from, so a draft can never be
+-- saved over a text the page has not shown.
+type Link = rec
+  now State,
+  base int,
+  failure std.fs.Status,
+  busy bool,
+  saving bool,
+  asks opt wchan Ask,
+  answers opt rchan State,
+  child opt cell
+
+-- What the program starts with. The first read is already asked for. When
+-- that cell cannot start or ends, its answers close.
+fn begin l ref Link, root std.fs.Root -> Start = {
+  let ask, requests = channel Ask 1
+  let reply, states = channel State 1
+  l.asks = Some ask
+  l.answers = Some states
+  l.busy = false
+  reread l
+  Start { root, requests, reply }
+}
+
+fn available l ref Link -> bool = if l.asks then true else false
+fn reread l ref Link = submit l { base = l.base }
+
+fn save l ref Link, what Kind, name str, text str = {
+  var q = Ask { what = what, base = l.base }
+  for c in name { push q.name c }
+  for c in text { push q.text c }
+  submit l q
+}
+
+fn submit l ref Link, q Ask = {
+  if l.busy then return
+  let saving = q.what != Read
+  select {
+    send l.asks q ok => {
+      l.busy = ok
+      l.saving = ok && saving
+    }
+    default => { }
+  }
+  std.ui.again ()
+}
+
+-- Whether the message answers a save, whose result is then l.failure.
+fn answered l ref Link, message opt State -> bool = {
+  let saving = l.saving
+  l.busy = false
+  l.saving = false
+  std.ui.again ()
+  if let state = message then {
+    l.now = state
+    if saving then {
+      l.failure = state.failure
+      if l.failure == std.fs.Ok then l.base = state.edition
+    }
+    return saving
+  }
+  l.asks = None
+  l.answers = None
+  l.child = None
+  false
+}
+
+-- ---- The program ----
+
 type Start = rec root std.fs.Root, asks rchan Ask, answers wchan State
 
 -- Which file this desktop uses. Before the first save there is none. A
@@ -8,11 +107,10 @@ type Choice = rec file std.fs.FileRef, request std.fs.RequestId
 
 persist choice Choice
 
--- The bytes last read or saved and the revision a save must replace.
-global text buffer LIMIT byte
-
-global revision std.fs.Token
 global now State
+
+-- The revision a save must replace.
+global revision std.fs.Token
 
 fn main start Start = {
   var root = std.fs.Root { clone start.root.tx }
@@ -35,16 +133,16 @@ fn perform root ref std.fs.Root, q Ask = {
   use std.fs
   if q.what == Create then {
     choice = Choice { }
-    trim text
-    now.problem = Fine
+    trim now.text
+    now.readable = fs.Ok
     now.status = fs.Ok
   }
   var reread = q.what == Read || unsettled ()
   for _ in 0..2 {
     if reread then read root
     if q.what == Read then return
-    let known = q.what == Create || q.base == now.edition && (now.problem == Fine || q.what == Replace)
-    now.failure = if now.status != fs.Ok then now.status else if known then write root q.value else fs.Conflict
+    let known = q.what == Create || q.base == now.edition
+    now.failure = if now.status != fs.Ok then now.status else if known then write root q.name q.text else fs.Conflict
     if now.failure != fs.Conflict || !known then return
     reread = true
   }
@@ -71,13 +169,7 @@ fn read root ref std.fs.Root = {
     var fresh = buffer LIMIT byte
     let loaded = body (ref s) file (ref fresh)
     let _ = fs.close (ref s) file.file 0 { }
-    if loaded == fs.Ok then return accept fresh file.info.revision
-    if loaded != fs.Invalid && loaded != fs.Conflict then now.status = loaded else {
-      trim text
-      now.edition = now.edition + 1
-      revision = file.info.revision
-      now.problem = if loaded == fs.Conflict then Both else Text
-    }
+    if loaded == fs.Ok || loaded == fs.Invalid || loaded == fs.Conflict then accept loaded fresh file.info.revision else now.status = loaded
   }
 }
 
@@ -105,31 +197,28 @@ fn body s ref std.fs.Session, file std.fs.Result, out ref buffer LIMIT byte -> s
   fs.Ok
 }
 
-fn accept fresh str, at_revision std.fs.Token = {
-  let p = parse fresh
-  if !std.ap.equal text fresh then now.edition = now.edition + 1
-  trim text
-  for c in fresh { push text c }
+-- A text that cannot be used is empty here, and every such file a new
+-- edition.
+fn accept readable std.fs.Status, fresh str, at_revision std.fs.Token = {
+  if readable != std.fs.Ok || now.readable != readable || !std.ap.equal now.text fresh then now.edition = now.edition + 1
+  now.readable = readable
+  trim now.text
+  for c in fresh { push now.text c }
   revision = at_revision
-  now.problem = p.problem
-  now.line = p.line
-  if p.problem == Fine then now.offset = p.offset
 }
 
 -- A reply lost after publication leaves its receipt. Read that before
 -- telling the person the change was not saved.
-fn write root ref std.fs.Root, value int -> std.fs.Status = {
+fn write root ref std.fs.Root, name str, fresh str -> std.fs.Status = {
   use std.fs
   let id = std.session.request ()
   if id.client == 0 then return fs.Unavailable
-  let fresh = compose text value
-  if fresh.len == 0 then return fs.Full
   var result = fs.Result { }
   for attempt in 0..2 {
     let connected, access = fs.session root
     if let session = access then {
       var s = session
-      result = if attempt == 0 then publish (ref s) fresh id else fs.recover (ref s) id
+      result = if attempt == 0 then publish (ref s) name fresh id else fs.recover (ref s) id
     } else return connected
     if attempt == 1 && result.status == fs.Missing then return fs.Offline
     if result.status != fs.Offline then break
@@ -140,13 +229,13 @@ fn write root ref std.fs.Root, value int -> std.fs.Status = {
     choose result.info
     commit choice
   }
-  accept fresh result.info.revision
+  accept fs.Ok fresh result.info.revision
   fs.Ok
 }
 
-fn publish s ref std.fs.Session, fresh str, id std.fs.RequestId -> std.fs.Result = {
+fn publish s ref std.fs.Session, name str, fresh str, id std.fs.RequestId -> std.fs.Result = {
   use std.fs
-  let w = if choice.file.file != 0 then fs.replace s choice.file revision else create s id
+  let w = if choice.file.file != 0 then fs.replace s choice.file revision else create s name id
   if w.status != fs.Ok then return w
   var done = 0
   while done < fresh.len {
@@ -161,15 +250,17 @@ fn publish s ref std.fs.Session, fresh str, id std.fs.RequestId -> std.fs.Result
 }
 
 -- The name is only a place to put a new file. Keep the request first so
--- a restart can find the file it made. An existing Clock is someone's.
-fn create s ref std.fs.Session, id std.fs.RequestId -> std.fs.Result = {
+-- a restart can find the file it made. An existing file is someone's.
+fn create s ref std.fs.Session, name str, id std.fs.RequestId -> std.fs.Result = {
   use std.fs
   choice = Choice { request = id }
   commit choice
   var made = fs.Result { status = fs.Occupied }
   for n in 1..10 {
-    let name = if n == 1 then look.words "Settings/Clock" else look.num "Settings/Clock " n
-    made = fs.open s name (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+    var path = buffer 72 byte
+    for c in name { push path c }
+    if n > 1 then for c in look.num " " n { push path c }
+    made = fs.open s path (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
     if made.status != fs.Occupied then break
   }
   made

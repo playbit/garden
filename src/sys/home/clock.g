@@ -7,9 +7,8 @@
 --
 -- Blank lines and lines starting with # are the person's own. Anything
 -- else refuses the whole document (docs/home.md, "The Clock document").
-const LIMIT int = 2048
-
 const FIRST int = -720
+
 const LAST int = 840
 const KEY str = "offset_minutes"
 
@@ -72,12 +71,12 @@ fn number text str, start int, end int -> Parsed = {
 -- Replace just the number in a document that has one. Otherwise write a
 -- whole new document, which only an explicit choice may do. Nothing comes
 -- back when the longer number no longer fits beside the person's notes.
-fn compose old str, value int -> buffer LIMIT byte = {
-  var out = buffer LIMIT byte
+fn compose old str, value int -> buffer document.LIMIT byte = {
+  var out = buffer document.LIMIT byte
   let p = parse old
   let digits = look.num "" value
   if p.problem == Fine then {
-    if old.len - (p.end - p.start) + digits.len > LIMIT then return out
+    if old.len - (p.end - p.start) + digits.len > document.LIMIT then return out
     for c in old[0..p.start] { push out c }
     for c in digits { push out c }
     for c in old[p.end..old.len] { push out c }
@@ -90,132 +89,97 @@ fn compose old str, value int -> buffer LIMIT byte = {
   out
 }
 
--- What the document's cell last found. A draft keeps the edition it was
--- made from, so it can never be saved over a text the page has not shown.
-type State = rec
-  offset int,
-  edition int,
-  file std.fs.FileRef,
-  status std.fs.Status,
-  problem Problem,
-  line int,
-  failure std.fs.Status,
-  unsettled bool
+-- What the desktop shows: the last valid offset read or saved, else UTC.
+global offset int
 
-global now State
+-- Why the current document cannot be used. The offset above stays.
+global problem Problem
+
+global line int
+global link document.Link
 
 -- A change waits here until its save succeeds. `sent` is the one on its
 -- way, so another press meanwhile cannot be mistaken for the saved one.
 global draft opt int
 
-global sent opt int
-global base int
-global failure std.fs.Status
-global busy bool
-
-type Kind = enum#u32 Read#0 | Save#1 | Replace#2 | Create#3
-type Ask = rec what Kind, value int, base int
-
-global asks opt wchan Ask
-global answers opt rchan State
-global child opt cell
-
--- What the document's cell starts with. The first read is already asked
--- for. When that cell cannot start or ends, its answers close.
---
--- A filesystem call takes more coroutine stacks than Home has to spare
--- beside its open drawings, so the caller gives the document a cell.
-fn begin root std.fs.Root -> document.Start = {
-  let ask, requests = channel Ask 1
-  let reply, states = channel State 1
-  asks = Some ask
-  answers = Some states
-  busy = false
-  reread ()
-  document.Start { root, requests, reply }
-}
-
-fn available -> bool = if asks then true else false
-
-fn ask what Kind, value int = {
-  select {
-    send asks Ask { what, value, base } ok => busy = ok
-    default => { }
-  }
-  std.ui.again ()
-}
-
-fn reread = { if !busy then ask Read 0 }
-
-fn submit what Kind = {
-  if busy then return
-  if let value = draft then {
-    sent = Some value
-    ask what value
-  }
-}
-
-fn save = {
-  if busy then return
-  base = now.edition
-  submit Save
-}
-
--- Write a whole new document over whatever this one says now.
-fn replace = {
-  if busy then return
-  if draft then { } else draft = Some now.offset
-  base = now.edition
-  submit Replace
-}
-
--- The file is out of reach. Give what the clock shows a new one.
-fn recreate = {
-  if busy then return
-  if draft then { } else draft = Some now.offset
-  submit Create
-}
+global sent int
 
 fn change minutes int = {
-  let shown = if let value = draft then value else now.offset
+  let shown = if let value = draft then value else offset
   choose_offset (look.max FIRST (look.min LAST (shown + minutes)))
 }
 
 fn utc = choose_offset 0
 
 fn choose_offset minutes int = {
-  if draft then { } else base = now.edition
+  if draft then { } else link.base = link.now.edition
   draft = Some minutes
-  failure = std.fs.Ok
-  submit Save
+  link.failure = std.fs.Ok
+  submit ()
   std.ui.again ()
+}
+
+-- A malformed document is only rewritten by an explicit replacement.
+fn submit = {
+  if problem == Fine then return publish document.Save
+  if draft then { if !link.busy then link.failure = std.fs.Conflict }
+}
+
+fn save = {
+  if link.busy then return
+  link.base = link.now.edition
+  submit ()
+}
+
+-- Write a whole new document over whatever this one says now.
+fn replace = renew document.Save
+
+-- The file is out of reach. Give what the clock shows a new one.
+fn recreate = renew document.Create
+
+fn renew what document.Kind = {
+  if link.busy then return
+  if draft then { } else draft = Some offset
+  link.base = link.now.edition
+  publish what
+}
+
+fn publish what document.Kind = {
+  if link.busy then return
+  if let value = draft then {
+    let text = compose (if what == document.Create then "" else link.now.text) value
+    sent = value
+    if text.len == 0 then link.failure = std.fs.Full else document.save (ref link) what "Settings/Clock" text
+  }
 }
 
 fn discard = {
   draft = None
-  failure = std.fs.Ok
+  link.failure = std.fs.Ok
   std.ui.again ()
 }
 
 -- A press made during a save goes out next, from the text just saved. A
 -- failed save waits for the person.
-fn answered message opt State = {
-  busy = false
-  if let state = message then {
-    now = state
-    if let value = sent then {
-      failure = state.failure
-      if failure == std.fs.Ok then {
-        base = state.edition
-        if let latest = draft then { if latest == value then draft = None }
-      }
-    }
-    sent = None
-    if failure == std.fs.Ok then submit Save
-  } else {
-    asks = None
-    answers = None
-    child = None
+fn answered message opt document.State = {
+  let saved = document.answered (ref link) message
+  adopt ()
+  if link.failure == std.fs.Ok then {
+    if let latest = draft then { if saved && latest == sent then draft = None }
+    submit ()
   }
-  std.ui.again ()
+}
+
+fn adopt = {
+  let now = ref link.now
+  problem = Fine
+  if now.file.file == 0 || now.status != std.fs.Ok then return
+  if now.readable != std.fs.Ok then {
+    problem = if now.readable == std.fs.Conflict then Both else Text
+    return
+  }
+  let p = parse now.text
+  problem = p.problem
+  line = p.line
+  if p.problem == Fine then offset = p.offset
 }
