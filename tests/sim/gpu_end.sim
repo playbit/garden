@@ -1,10 +1,13 @@
 garden-sim 1
-# A program draws on the GPU and ends, and then the GPU's own cell and init
-# do. The run is over then, whatever the host's service had yet to answer.
+# A program draws on the GPU and ends, and then the GPU's own cell does,
+# whatever the host's service had yet to answer. A cell that gets its slot
+# later is like any other: it is heard, and the run waits for no GPU.
 world garden
 seed 1
-boot gpu=0 _build/apps/gpu.g.bin _build/tests/gpu_show.g.bin
-run idle
+boot gpu=0 _build/apps/gpu.g.bin _build/tests/gpu_show.g.bin _build/tests/sim_slot.g.bin
+run start+500ms
 expect event "exit 1 gpu_show.g.bin 0"
 expect event "exit 0 gpu.g.bin 0"
+run idle
+expect event "say 0 in a slot that was free"
 expect live == 0

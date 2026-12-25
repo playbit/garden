@@ -52,6 +52,7 @@ def cannot():
     boot = "do boot\nrun idle\n"
     bad = {"seed": "seed abc\n", "range": f"seed {2**64}\n", "limit": "seed 1\nlimit x\n",
            "step": "seed 1\nstep x\n", "expect": "seed 1\nexpect\n", "event": "seed 1\nexpect event\n",
+           "order": "seed 1\ndo nosuch\nrun idle\n", "words": "seed 1\ndo commit a\nrun idle\n",
            "near": f"seed 1\n{boot}expect power ~ 1 1\n", "shot": f"seed 1\n{boot}shot a\n",
            "tree": f"seed 1\n{boot}tree ../a\n"}
     for name, text in bad.items():

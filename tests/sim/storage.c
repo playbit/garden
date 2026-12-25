@@ -142,6 +142,22 @@ static void state(void) {
     putchar('\n');
 }
 
+/* Whether an order is one, with as many words as it takes. Whether it goes
+ * where the run then is shows when its turn comes. */
+static bool is_order(const char* line) {
+    static const struct {
+        const char* verb;
+        int         words;
+    } all[] = { { "boot", 1 },  { "create", 2 },    { "commit", 3 }, { "flush", 1 },
+                { "check", 1 }, { "power-cut", 1 }, { "fault", 4 } };
+    char a[32] = "", b[32], c[32], d[32], more;
+    int  n = sscanf(line, "%31s %31s %31s %31s %c", a, b, c, d, &more);
+    for (uint32_t i = 0; i < sizeof all / sizeof all[0]; i++)
+        if (strcmp(a, all[i].verb) == 0)
+            return n == all[i].words;
+    return false;
+}
+
 /* Commands until one lets the world go on. */
 static void serve(void) {
     char line[LINE_SIZE];
@@ -161,11 +177,11 @@ static void serve(void) {
         } else if (sscanf(line, "run %" SCNu64 " %" SCNu64 "%c", &until, &limit, &end) == 2) {
             stop_events = events + limit;
             return;
-        } else if (strncmp(line, "do ", 3) == 0 && order_count < ORDERS_MAX) {
+        } else if (strncmp(line, "do ", 3) == 0 && is_order(line + 3) && order_count < ORDERS_MAX) {
             strcpy(orders[(order_head + order_count++) % ORDERS_MAX], line + 3);
             puts("ok");
         } else {
-            puts("error unknown command, or 64 orders wait already");
+            puts("error no such order, or 64 wait already");
         }
     }
 }
@@ -616,7 +632,7 @@ static void order(const char* line) {
     else if (n == 1 && strcmp(a, "power-cut") == 0 && on)
         power_loss("between operations");
     else
-        event("FAIL order '%s': not one, or not with the power %s", line, on ? "on" : "off");
+        event("FAIL order '%s': it does not go, with the power %s", line, on ? "on" : "off");
 }
 
 int main(int argc, char** argv) {

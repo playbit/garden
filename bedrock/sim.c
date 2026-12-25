@@ -50,7 +50,7 @@ bool bedrock_sim;
 
 static uint64_t seed;
 static uint64_t now = START_NS;
-static int64_t  gpu_slot = -1;
+static int64_t  gpu_slot = -1; /* the GPU's cell, until it ends: another may get its slot */
 
 /* Written by the thread with the turn, and read by the next one, which
  * the futex on go or turn orders after it. */
@@ -193,6 +193,8 @@ void sim_exited(const struct cell* c) {
     }
     how.s[how.n] = 0;
     event_cell("exit", c, how.s);
+    if (c->index == gpu_slot)
+        gpu_slot = -1; /* what the host has yet to say to it goes nowhere */
 }
 
 void sim_packet(const char* what, uint32_t way, uint64_t number, uint32_t size) {
@@ -409,19 +411,8 @@ static int64_t serve(int64_t timeout) {
     return n;
 }
 
-/* The host's GPU has answered all it was asked. What it has yet to say to
- * a cell that ended goes nowhere. */
-static bool gpu_quiet(void) {
-    if (gpu_slot < 0)
-        return true;
-    bedrock_lock();
-    enum cell_state state = bedrock_cell((uint32_t)gpu_slot)->state;
-    bedrock_unlock();
-    return (state != CELL_RUNNABLE && state != CELL_WAITING) || gpu_ring_idle();
-}
-
 /* Until no thread is ready, the flush thread's writes are done and the
- * host's GPU is quiet. */
+ * host's GPU has answered all it was asked. */
 static void settle(void) {
     uint64_t last = steps;
     uint64_t deadline = bedrock_host_ns() + STALL_NS;
@@ -430,7 +421,7 @@ static void settle(void) {
         int64_t served = failed ? 0 : serve(0);
         if (failed || turn != 0)
             continue;
-        bool quiet = gpu_quiet();
+        bool quiet = gpu_slot < 0 || gpu_ring_idle();
         if (served == 0 && quiet)
             return;
         if (served == 0)

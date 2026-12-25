@@ -112,6 +112,7 @@ class World:
 
     def __init__(self):
         self.pending = b""
+        self.heard = None  # who takes the events, in answer to whatever line
 
     def ended(self):
         """What it said last has the host's times in it, so no result does."""
@@ -129,17 +130,17 @@ class World:
         line, self.pending = self.pending.split(b"\n", 1)
         return line.decode("utf-8", "replace").rstrip("\r")
 
-    def ask(self, command, heard=None):
+    def ask(self, command):
         self.send(command.encode() + b"\n")
-        return self.answer(command, heard)
+        return self.answer(command)
 
-    def answer(self, command, heard):
+    def answer(self, command):
         """What a line got, or the first stop, which no line asked for."""
         while True:
             line = self.line()
             kind, _, rest = line.partition(" ")
-            if kind == "event" and heard:
-                heard(rest)
+            if kind == "event":
+                self.heard(rest)
             elif kind == "error":
                 raise Broken(f"{command}: {rest}")
             elif kind in ("stop", "ok", "state"):
@@ -256,10 +257,16 @@ class Garden(World):
                 time.sleep(0.02)
 
     def receive(self):
-        return self.source.recv(65536)
+        try:
+            return self.source.recv(65536)
+        except OSError:
+            return b""
 
     def send(self, data):
-        self.source.sendall(data)
+        try:
+            self.source.sendall(data)
+        except OSError:
+            self.ended()
 
     def last_words(self):
         return "\n".join(self.console.read_text(errors="replace").splitlines()[-15:])
@@ -403,8 +410,8 @@ class Run:
     def go_on(self, to, events, passes):
         """The world runs to a time or a count of events. passes: the time
         passes also when nothing is left to happen in it."""
-        why = self.stopped(self.world.ask(f"run {to} {events}", self.heard))
-        return self.stopped(self.world.ask(f"pass {to}", self.heard)) if why == "idle" and passes else why
+        why = self.stopped(self.world.ask(f"run {to} {events}"))
+        return self.stopped(self.world.ask(f"pass {to}")) if why == "idle" and passes else why
 
     def moment(self, text):
         """<mark>, <mark>+<duration> or +<duration> from now, in nanoseconds."""
@@ -418,7 +425,7 @@ class Run:
     def do_do(self, *words):
         """The world counts time in nanoseconds: 20ms reaches it as 20000000."""
         words = [str(duration(w)) if re.fullmatch(r"\d+(ns|us|ms|s)", w) else w for w in words]
-        self.world.ask("do " + " ".join(words), self.heard)
+        self.world.ask("do " + " ".join(words))
         if self.broken:
             raise Failed(self.broken)
 
@@ -439,7 +446,7 @@ class Run:
     def do_aim(self, ahead):
         """To the next moment from which a vblank is exactly that far ahead:
         a frame is then drawn that long after what is done now."""
-        state = self.world.state()
+        state = self.state()
         period, ahead = int(state["period"]), duration(ahead)
         first = self.marks["start"]  # the vblanks' grid begins there
         self.run_to(self.now + (first - self.now - ahead) % period)
@@ -447,7 +454,7 @@ class Run:
     def do_freeze(self, wait):
         """The host's time goes on and the run's stands: nothing may change."""
         def seen():
-            return self.world.state(), self.world.tree() if self.world.scene else ""
+            return self.state(), self.scene() if self.world.scene else ""
         before = seen()
         time.sleep(duration(wait) / UNITS["s"])
         if seen() != before:
@@ -504,7 +511,7 @@ class Run:
         if not self.world.display:
             raise Broken("this world has no display")
         path = named(name).with_suffix(".png")
-        self.world.ask(f"do shot {name}", self.heard)
+        self.world.ask(f"do shot {name}")
         return path
 
     def save_tree(self, name):
@@ -515,10 +522,23 @@ class Run:
     def tree(self):
         if not self.world.scene:
             raise Broken("this world has no scene: that takes a boot with gateway=")
-        tree, shown = self.world.tree(), self.look("shown")
+        tree, shown = self.scene(), self.look("shown")
         if not tree.startswith(f"frame {shown}: "):
             raise Failed(f"frame {shown} is shown and the scene tree is of {tree[:20]!r}")
         return tree
+
+    def scene(self):
+        try:
+            return self.world.tree()
+        except Broken:
+            self.state()  # the run may have ended while it was answered
+            raise
+
+    def state(self):
+        seen = self.world.state()
+        if self.broken:
+            raise Failed(self.broken)
+        return seen
 
     def look(self, key):
         """A value of the world's state, or what a find's pattern has in its
@@ -528,7 +548,7 @@ class Run:
             if not found:
                 raise Failed(f"nothing in the scene tree matches {key}: {self.scenario.finds[key].pattern}")
             return found[1] if found.re.groups else found[0]
-        seen = self.world.state()
+        seen = self.state()
         if key not in seen:
             raise Broken(f"no state is called {key}: {' '.join(seen)}")
         return seen[key]
@@ -572,7 +592,7 @@ class Run:
         elif verb == "events":
             before = max(0, before - (whole(args[0]) if args else LAST))
         elif verb == "state":
-            print("\n".join(f"  {k} {v}" for k, v in self.world.state().items()))
+            print("\n".join(f"  {k} {v}" for k, v in self.state().items()))
         elif verb == "see" and args:
             print(f"  {args[0]} {self.look(args[0])}")
         elif verb == "tree" and args:
@@ -594,8 +614,9 @@ class Run:
     def go(self):
         self.broken = None
         self.world = WORLDS[self.scenario.world](self.scenario, self.seed)
+        self.world.heard = self.heard
         try:
-            self.stopped(self.world.answer("the start", self.heard))
+            self.stopped(self.world.answer("the start"))
             self.do_mark("start")
             self.since = 0  # what ran before the clock's first step counts
             for self.at, verb, args in self.scenario.steps:
@@ -739,7 +760,8 @@ def main():
         parser.error("--then goes with --stop")
     if getattr(args, "repeat", 1) < 1:
         parser.error("--repeat is 1 or more")
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # closes the world on the way out
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda number, _: sys.exit(128 + number))  # closes the world on the way out
     args.file = Path(args.file).resolve()
     os.chdir(ROOT)
     if args.seed is not None and not 0 <= args.seed < 2**64 if hasattr(args, "seed") else False:

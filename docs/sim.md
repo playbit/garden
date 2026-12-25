@@ -26,7 +26,8 @@ followed, and no trace is written.
 
 `run` ends with status 0 when the scenario passes, 1 when it fails and 2 when
 it cannot run: a mistake in the scenario or trace, or a machine that does not
-start or that refuses its line. With `--repeat` it ends with 3 when two runs differ
+start or that refuses its line. An order that is one and does not go when its turn
+comes, as a `flush` with the power off, fails the run. With `--repeat` it ends with 3 when two runs differ
 in a record or in how they end. `replay` ends with 0 when every record is the recorded one,
 the recorded failure among them, and 3 at the first that differs. It prints
 that record as expected and as it is, after the records before it.
