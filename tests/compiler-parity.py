@@ -37,8 +37,9 @@ def build_references(directory, helper, objects):
 def exercise(helper, objects):
     # A normal Mac build gets /cc-service from the pinned guest archive.
     # Changing the header alone would leave its old deadline in the image.
-    header = (ROOT / "cell/build.h").read_text()
-    seconds = re.search(r"^#define BUILD_SECONDS\s+(\d+)", header, re.M)[1]
+    defines = subprocess.check_output(["xcrun", "clang", "-E", "-dM", "cell/build.h"],
+                                      cwd=ROOT, text=True)
+    seconds = re.search(r"^#define BUILD_SECONDS (\d+)$", defines, re.M)[1]
     name = "cc" + secrets.token_hex(4)
     socket = BUILD / (name + ".sock")
     results = Path(tempfile.mkdtemp(prefix="compiler-parity-", dir=BUILD))

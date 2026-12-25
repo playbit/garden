@@ -276,6 +276,11 @@ static void look(uint32_t i) {
     struct device* d = &devices[count];
     memset(d, 0, sizeof *d);
     d->fd = fd;
+    /* Match the panel acknowledgement clock even when an event waited
+     * in evdev across a page flip. Changing clocks clears older events. */
+    int32_t clock = LINUX_CLOCK_MONOTONIC;
+    if (port_review && linux_ioctl(fd, EVIOCSCLOCKID, &clock) < 0)
+        bedrock_die("input: cannot select monotonic event times");
     if ((types & (1u << EV_ABS)) != 0) {
         if (linux_ioctl(fd, EVIOCGABS(ABS_X), &d->x) < 0
             || linux_ioctl(fd, EVIOCGABS(ABS_Y), &d->y) < 0)
@@ -916,6 +921,41 @@ static void port_read(struct device* d, uint64_t now) {
     }
 }
 
+/* Reserve physical function keys only on an installed panel. Hold
+ * ordinary input until the local review has actually left the screen. */
+static bool review_event(struct device* d, const struct input_event* e, uint64_t now) {
+    static uint32_t toggles;
+    static uint64_t closed_at;
+    if (toggles >= 2) {
+        uint64_t ack = port_review_closed();
+        if (ack) {
+            toggles -= 2;
+            closed_at = ack;
+        }
+    }
+    uint64_t stamp = (uint64_t)e->sec * 1000000000 + (uint64_t)e->usec * 1000;
+    if (e->type == EV_SYN && e->code == SYN_DROPPED)
+        d->review_down = false;
+    if (!d->has_abs && e->type == EV_KEY) {
+        enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
+        if (e->code == F9 && d->review_down && e->value == 1)
+            bedrock_tryboot();
+        if (e->code == F12 || e->code == F11 || e->code == F10) {
+            if (e->code == F12 && e->value != 2)
+                d->review_down = e->value == 1;
+            if (e->value == 1 && port_review_key(e->code, stamp) && e->code == F12) {
+                toggles++;
+                for (uint32_t i = 0; i < count; i++) {
+                    if (devices[i].contacts.enabled)
+                        contacts_cancel(&devices[i].contacts, now);
+                }
+            }
+            return true;
+        }
+    }
+    return toggles || stamp <= closed_at;
+}
+
 static void input_read(struct device* d) {
     static struct input_event events[EVENTS_MAX];
     uint64_t                  now = bedrock_now_ns();
@@ -945,28 +985,14 @@ static void input_read(struct device* d) {
     }
     for (int64_t k = 0; k < n / (int64_t)sizeof events[0]; k++) { /* Bound: EVENTS_MAX */
         bedrock_lock();
-        /* Linux input-event-codes.h. Reserve these physical keys on
-         * installed Pi desktops. No scripted or injected input here. */
-        const struct input_event* e = &events[k];
-        if (port_review && !d->has_abs && e->type == EV_KEY
-            && (e->code == 88 || e->code == 87 || e->code == 68))
-        {
-            if (e->code == 88)
-                d->review_down = e->value != 0;
-            if (e->value == 1)
-                port_review_key(e->code, now);
-        } else if (
-            port_review && e->type == EV_KEY && e->code == 67 && d->review_down && e->value == 1)
-        {
-            bedrock_tryboot();
-        } else if (d->recovery) {
+        if (d->recovery) {
             /* A fresh press on the board, never the Mac or injected input.
              * Flush through the same path as a gateway halt. */
             if (events[k].type == EV_KEY && events[k].code == KEY_POWER && events[k].value == 1) {
                 print_str(BEDROCK_STDERR, "bedrock: power button, restarting into Pi OS\n");
                 bedrock_halt(0);
             }
-        } else {
+        } else if (!port_review || !review_event(d, &events[k], now)) {
             event(d, &events[k], now);
         }
         bedrock_unlock();

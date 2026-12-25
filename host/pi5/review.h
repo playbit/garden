@@ -6,5 +6,6 @@
 struct review_page {
     char lines[15][72];
 };
+int  review_visible(void);
 void review_key(void);
 #endif

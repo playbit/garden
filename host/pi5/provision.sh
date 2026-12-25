@@ -3,8 +3,15 @@
 set -eu
 case "${1-}" in
   "") seed=_build/pi-gpu/initial.store; target=/garden.store ;;
-  installed) seed=_build/pi-gpu/installed.store; target=/garden-dev
-    key=_build/pi-gpu/installed.key
+  installed)
+    # Never publish a profile key in the Mac's writable guest share.
+    profile=$(mktemp -d)
+    trap 'rm -rf "$profile"' EXIT
+    python3 host/pi5/seed.py "$profile"
+    target=/garden-dev
+    seed=$profile/disk.img
+    key=$profile/build-cache.key
+    test "$(stat -f %Lp "$seed")" = 600
     test "$(stat -f %z "$key")" = 32
     test "$(stat -f %Lp "$key")" = 600 ;;
   *) echo "usage: sh host/pi5/provision.sh [installed]" >&2; exit 1 ;;

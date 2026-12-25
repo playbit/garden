@@ -960,22 +960,18 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
 
-$(B)/pi-gpu/installed.store $(B)/pi-gpu/installed.key &: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
-	@mkdir -p $(@D)
-	@python3 host/pi5/seed.py installed
-
 .PHONY: pi5-home pi5-kms
 pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
     $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
-    $(B)/pi-gpu/$(if $(filter installed,$(PI5_STORE)),installed,initial).store
+    $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
 	@sh linux/build.sh pi5 $(@:pi5-%=%)
 
 pi5-home: $(B)/pi-gpu/runtime.gz
 export PI5_STORE
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
 ifeq ($(PI5_STORE),installed)
-pi5-kms: $(B)/kms/type $(B)/pi-gpu/installed.key
+pi5-kms: $(B)/kms/type
 ifneq ($(PI5_DEBUG),1)
 pi5-kms: $(B)/kms/local
 endif

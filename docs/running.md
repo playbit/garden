@@ -427,8 +427,8 @@ desktop. A cold power-on still starts the standalone image.
 The bootstrap imports a private copy of the checkout, commits
 `sys.garden.main` to current and confirms it. Provisioning refuses to
 replace an existing `/garden-dev`. Its two private files are the 1 GiB
-store and its compiler authentication key. Treat the seed and
-`_build/pi-gpu/installed.key` as private. Use a fresh pair for each Pi.
+store and its compiler authentication key. Provisioning creates both
+outside the checkout and removes the temporary Mac profile on exit.
 Keep the installed compiler and native services matched to the seed.
 Subsequent G edits need neither reprovisioning nor a new Linux image.
 
@@ -439,6 +439,8 @@ Subsequent G edits need neither reprovisioning nor a new Linux image.
 3. On a USB keyboard, press **F12**. Compare the commit on the Pi's
    review screen with the one in Home. **F11** prepares that source on the
    Pi and replaces the trial slot. The running desktop stays selected.
+   During a build, use **F12** to return to Home and **F12** again to
+   inspect the result.
 4. Review the resulting build. **F10** selects it for the next start.
    **F12** closes the review without changing a saved choice.
 5. Hold **F12** and press **F9** to flush the store and restart the

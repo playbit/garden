@@ -134,6 +134,8 @@ static int allowed(struct agent_header h) {
         case AGENT_PING:  return h.size == 8;
         case AGENT_LOG:   return h.size == sizeof(struct agent_target);
         case AGENT_INPUT:
+            if (review_visible())
+                return 0;
             return h.size && h.size <= SYS_INPUT_WRITE_MAX * sizeof(struct sys_input)
                 && h.size % sizeof(struct sys_input) == 0;
         default: return 0;

@@ -244,11 +244,23 @@ static int32_t review_keys[2];
 
 /* Only physical function keys reach the Pi operator. Never wait behind
  * a build or replay a dropped press. Timestamp before the review begins. */
-void port_review_key(uint16_t key, uint64_t now) {
+bool port_review_key(uint16_t key, uint64_t now) {
     uint64_t packet[2] = { now, key };
     int64_t  n = linux_write(review_keys[1], packet, sizeof packet);
     if (n != sizeof packet && n != -LINUX_EAGAIN)
-        bedrock_die("operator: key pipe failed");
+        bedrock_die("operator: key socket failed");
+    return n == sizeof packet;
+}
+
+/* Wait for the presenter to restore Home before passing input to it. */
+uint64_t port_review_closed(void) {
+    uint64_t stamp;
+    int64_t  n = linux_read(review_keys[1], &stamp, sizeof stamp);
+    if (n == -LINUX_EAGAIN)
+        return 0;
+    if (n != sizeof stamp)
+        bedrock_die("operator: close acknowledgement failed");
+    return stamp;
 }
 
 /* The debug helper gets an anonymous byte stream and the console.
@@ -272,15 +284,15 @@ static int64_t open_debug(void) {
     int32_t                     pair[2];
     if (port_review
         && linux_call6(
-               59 /* pipe2 */,
+               199 /* socketpair */,
+               1 /* AF_UNIX */,
+               5 /* SOCK_SEQPACKET */ | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC,
+               0,
                (intptr_t)review_keys,
-               LINUX_O_NONBLOCK | LINUX_O_CLOEXEC,
-               0,
-               0,
                0,
                0)
                < 0)
-        bedrock_die("operator: cannot create key pipe");
+        bedrock_die("operator: cannot create key socket");
     if (linux_call6(
             199 /* socketpair */,
             1 /* AF_UNIX */,

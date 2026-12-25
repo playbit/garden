@@ -10,6 +10,7 @@ import uuid
 
 
 def seed(directory, installed):
+    os.umask(0o077)
     build = Path("_build")
     name = "piseed" + uuid.uuid4().hex[:10]
     disk = build / (name + ".store.img")
@@ -56,12 +57,20 @@ def seed(directory, installed):
             key = directory / "build-cache.key"
             if key.stat().st_mode & 0o077 or key.stat().st_size != 32:
                 raise RuntimeError("expected a private compiler key")
-            key.replace(build / "pi-gpu/installed.key")
-        image.replace(build / "pi-gpu" / ("installed.store" if installed else "initial.store"))
+        else:
+            image.replace(build / "pi-gpu/initial.store")
     finally:
         disk.unlink(missing_ok=True)
 
 
-# The runner only persists a compiler key for a profile outside its share.
-with tempfile.TemporaryDirectory() as tmp:
-    seed(Path(tmp).resolve(), sys.argv[1:] == ["installed"])
+if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        profile = Path(sys.argv[1]).resolve()
+        if profile.is_relative_to(Path.cwd()) or profile.stat().st_mode & 0o077:
+            raise RuntimeError("expected a private temporary profile outside the checkout")
+        if Path("_build/compiler-mode").read_text().strip() != "installed":
+            raise RuntimeError("build pi5-kms PI5_STORE=installed first")
+        seed(profile, True)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            seed(Path(tmp).resolve(), False)

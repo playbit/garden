@@ -6,6 +6,7 @@
 #include "cell/source.h"
 #include "lib/sha256.h"
 #include <linux/input-event-codes.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,13 @@ struct review {
 };
 static struct review pending;
 static enum { CLOSED, NOTICE, PREPARE, CHOOSE } action;
-static uint64_t visible;
+static uint64_t           visible;
+static int                preparing, hidden;
+static struct review_page latest;
+
+int review_visible(void) {
+    return action != CLOSED && !hidden;
+}
 
 static _Noreturn void fail(const char* what) {
     perror(what);
@@ -70,12 +77,56 @@ static void screen(const char* title, const char* instruction) {
     }
     snprintf(p.lines[13], 72, "%s", instruction);
     strcpy(p.lines[14], "F12   Close                            Hold F12 + F9   Restart Garden");
-    show(&p);
+    latest = p;
+    if (!hidden)
+        show(&latest);
+}
+
+/* F12 always toggles, including while the build owns the gateway.
+ * Tell Bedrock exactly when the desktop is back on the panel. */
+static void toggle(void) {
+    if (hidden) {
+        hidden = 0;
+        show(&latest);
+        return;
+    }
+    show(&(struct review_page){ 0 });
+    if (write(0, &visible, sizeof visible) != sizeof visible)
+        fail("review: release input");
+    if (preparing)
+        hidden = 1;
+    else
+        action = CLOSED;
+}
+
+static uint64_t physical_key(uint64_t* stamp) {
+    uint64_t packet[2];
+    if (read(0, packet, sizeof packet) != sizeof packet)
+        fail("review: physical key");
+    *stamp = packet[0];
+    return packet[1];
+}
+
+static void wait_build(void) {
+    struct pollfd fds[] = { { 3, POLLIN, 0 }, { 0, POLLIN, 0 } };
+    for (;;) {
+        if (poll(fds, 2, -1) < 0)
+            fail("review: wait");
+        if (fds[1].revents) {
+            uint64_t stamp;
+            if (physical_key(&stamp) == KEY_F12)
+                toggle();
+        }
+        if (fds[0].revents)
+            return;
+    }
 }
 
 static void transfer(void* bytes, size_t size, int sending) {
     unsigned char* b = bytes;
     while (size) {
+        if (preparing && !sending)
+            wait_build();
         ssize_t n = sending ? write(3, b, size) : read(3, b, size);
         if (n <= 0)
             fail("review: gateway");
@@ -166,17 +217,11 @@ static int64_t submit(int choose) {
 }
 
 void review_key(void) {
-    uint64_t keys[2];
-    if (read(0, keys, sizeof keys) != sizeof keys)
-        fail("review: physical key");
-    if (keys[0] <= visible)
-        return;
-    if (keys[1] == KEY_F12) {
-        if (action != CLOSED) {
-            action = CLOSED;
-            show(&(struct review_page){ 0 });
-            return;
-        }
+    uint64_t stamp;
+    uint64_t key = physical_key(&stamp);
+    if (key == KEY_F12) {
+        if (action != CLOSED)
+            return toggle();
         action = NOTICE;
         pending = (struct review){ 0 };
         if (ask(AGENT_ROOTS, NULL, 0, &pending, NULL) != 3)
@@ -192,10 +237,14 @@ void review_key(void) {
             "Review desktop", "F11   Prepare this revision locally. Keep the current boot choice.");
         return;
     }
-    if (action == PREPARE && keys[1] == KEY_F11) {
+    if (hidden || stamp <= visible)
+        return;
+    if (action == PREPARE && key == KEY_F11) {
         action = NOTICE;
-        screen("Preparing on this Pi", "Building the requested desktop. Please wait.");
-        int64_t       result = submit(0);
+        screen("Preparing on this Pi", "F12   Work in Home. Press F12 again to check the build.");
+        preparing = 1;
+        int64_t result = submit(0);
+        preparing = 0;
         struct review after = { 0 };
         if (result || ask(AGENT_ROOTS, NULL, 0, &after, NULL) != 3
             || memcmp(after.installation, pending.installation, 16)
@@ -217,7 +266,7 @@ void review_key(void) {
             return screen("Already running this build", "The boot choice is unchanged.");
         action = CHOOSE;
         screen("Review prepared desktop", "F10   Use this exact build on the next Garden start.");
-    } else if (action == CHOOSE && keys[1] == KEY_F10) {
+    } else if (action == CHOOSE && key == KEY_F10) {
         action = NOTICE;
         int64_t result = submit(1);
         if (result)
