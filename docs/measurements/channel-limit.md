@@ -26,7 +26,9 @@ channels. The binaries of ping, ping_pong, hello and Home keep their sizes.
 ## What Home holds
 
 The generated C of `sys.home.drawings.main` was changed to print each new
-high of live channels, while a script made drawings in an offscreen Home.
+high of live channels, while a script made drawings in an offscreen Home
+booted with `network=0 service=0` and the source graph. That Home had no
+account, vault or model.
 
 | Open drawings | Channels at most |
 |---:|---:|
@@ -34,5 +36,8 @@ high of live channels, while a script made drawings in an offscreen Home.
 | 6, with a limit of 68 | the cell ends |
 | 6, with a limit of 96 | 70 |
 
-Each open drawing holds seven channels. Six is the most windows a desktop
-can have, since the compositor has room for seven scenes.
+Each open drawing holds seven channels, so this Home had up to 28 of its
+own. By reading the source, one with every optional grant has about 40,
+which makes 82 with six drawings. That boot was not measured. Six is the
+most windows a desktop can have, since the compositor has room for seven
+scenes.
