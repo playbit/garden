@@ -12,6 +12,87 @@ on a separate development profile. [Next steps](#the-installed-development-garde
 | L1–L3 including L3b and L3c | [Namespaces](source.md#2-the-language-namespaces-and-files), [identity](source.md#3-identity-text-code-and-source-hashes), [graph](source.md#4-the-graph) |
 | L4–L5, G1 | [Merge](source.md#5-history-sync-and-merge), [finding programs](source.md#11-finding-programs), [Source operations](source.md#6-the-operations), [Mac acceptance](source.md#12-acceptance-and-open-questions) |
 
+## Versioned project directories
+
+**M12–13 design target (D).** I open Weather station, change
+`display/icon.svg` in a vector editor, save and run `display.main`.
+History shows my edit beside a teammate's change to `display.g`.
+Running yesterday's revision shows yesterday's icon. I can branch the
+project, try another version and merge it back. I can also send just
+the [function or namespace hash](sharing_plan.md#share-a-function-or-namespace).
+
+```mermaid
+flowchart LR
+    A["Your edit to icon.svg"] --> D["Weather station revision 12"]
+    B["A teammate's edit to display.g"] --> D
+    D -->|"Publish display.main"| H["Public source hash H"]
+    H -->|"Open read-only"| R["Friend's copy"]
+    R -->|"Edit"| F["Friend's own branch"]
+    D -->|"Keep editing"| N["Revision 13"]
+```
+
+Use an ordinary directory as the unit of work. Its owner publishes
+consistent, immutable [directory revisions](file_system_plan.md#versioned-directories).
+Source interprets a selected revision as G. Each mutable name has one
+owner. Avoid overlaying two writable trees or advancing a filesystem
+head and an independent Source ref for one save.
+
+- **Open.** Supply a directory grant. Pin one revision including the
+  exact external dependency bindings and the language information
+  needed to read it. Resolve a moving dependency only on an explicit
+  update. Reopening a revision cannot depend on the current `main`,
+  the surrounding path or the author's machine.
+- **Edit.** A text editor and a definition editor see the same contents.
+  Save against the observed revision. A draft can contain incomplete
+  G. Preserve it, show diagnostics and keep the previous runnable
+  revision available by its own identity. Never run it silently in place
+  of a failed draft. Publish a move and its changed callers together.
+- **Bind.** Resolve a symbolic asset inside that snapshot, just as a
+  definition resolves its named references. Pin its immutable descriptor
+  in the dependency graph. A changed icon changes the source hashes of
+  its consumers. Unrelated definitions retain theirs. The vector editor
+  needs only the file grant. No path lookup at launch or second asset
+  import by the author. Today's [blob syntax](lang.md#blobs) stays exact.
+  Test the binding before choosing new syntax.
+- **Build.** Preserve [named references and source identity](source.md#sharing-source-by-hash),
+  ordered definitions, comments, recursive groups and structural merge.
+  Rebuilding an index from the same revision must reproduce the same
+  bindings and hashes. Keep published objects reachable independently
+  of any index. Keep data and deployment choices out of source identity.
+- **Branch.** Start an independent editable head sharing immutable
+  contents and ancestry. An alias follows the original. An ordinary
+  [file copy](file_system.md#copy) still assigns fresh file identities.
+  Compare explicit ancestry with existing copy semantics before making
+  Duplicate create a branch.
+
+### Three independent experiments
+
+Use the same input on each branch. Start with `display.g` containing
+`const FOO int = 123`, an unused second definition and an entry using
+`FOO` and `display/icon.svg`. Include an unrelated private sibling and an
+exact library dependency. Keep a control using today's explicit Blob ID.
+Sharing `display.main` should omit the unused definition. Sharing the
+`display` namespace should include it. Neither includes the sibling.
+
+| Trial | Authoritative edits | Question |
+|---|---|---|
+| A · Source as files | Current Source session and commit | Can ordinary editors browse and save through a G view, including a named asset, without a mirrored workspace? |
+| B · Project file | One ordinary file whose body selects a Source commit | Can conditional replacement own a branch, retain its objects and preserve competing heads without also advancing a named ref? |
+| D · Versioned directory | Files and their causal history | Can a directory serve as the editable project and supply reproducible inputs at [small-entry cost](file_system_plan.md#versioned-directories)? |
+
+Run the edit above, a namespace move, concurrent edits to distinct
+definitions in one file and to the same definition, a branch and merge,
+an interrupted publication and a cold reopen. Compare the old and new
+hashes and bytes on a second instance. Test an incomplete draft and a
+missing dependency. Report unsupported cases. Compare latency, retained
+bytes, bytes sent and implementation removed against today's Source.
+
+Keep these disposable. Prefer D if it preserves the contracts at measured
+cost. B is a smaller alternative. A establishes what presentation alone
+can deliver. Retire separate mutable project refs and manual asset
+rebinding only as replacements pass. Avoid a second working copy inside
+Garden. Keep the host mirror, stored readers and existing pins working.
+
 ## Sharing and boot from a source root
 
 Shipped by hash. See [direct references and retrieval](source.md#sharing-source-by-hash),

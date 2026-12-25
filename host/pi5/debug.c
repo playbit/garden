@@ -72,7 +72,7 @@ static int logo_matches(void) {
 enum { STATS = 0, AGENT = 3, MAX_REPLY = 12 << 20 };
 static unsigned char secret[32], reply[MAX_REPLY];
 static int           watchdog, logo;
-static atomic_bool   connected;
+static atomic_bool   confirmed;
 // Only the serving thread advances this counter. Odd during an exchange.
 static atomic_uint gateway_epoch;
 
@@ -84,6 +84,20 @@ static unsigned int paired(SSL* ssl, const char* id, unsigned char* out, unsigne
     return sizeof secret;
 }
 
+/* A regular boot has no Mac to confirm it. Require an actual presentation
+ * instead. Missing firmware information keeps the one-shot deadline. */
+static int standalone_ready(void) {
+    unsigned char trial[4];
+    int           fd = open("/proc/device-tree/chosen/bootloader/tryboot", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, trial, sizeof trial);
+    if (close(fd))
+        fail("debug: close tryboot");
+    return n == sizeof trial && !(trial[0] | trial[1] | trial[2] | trial[3])
+        && access("/metrics/presented", F_OK) == 0;
+}
+
 // Continue feeding during a large transfer. Stop a stranded one-shot
 // boot after three minutes, or a stalled gateway after thirty seconds.
 static void* keep_alive(void* unused) {
@@ -92,8 +106,12 @@ static void* keep_alive(void* unused) {
     for (;;) {
         if (watchdog >= 0 && write(watchdog, "K", 1) != 1)
             fail("debug: watchdog");
-        if (!connected && startup++ >= 90)
-            _Exit(1);
+        if (!confirmed && startup++ >= 90) {
+            if (!standalone_ready())
+                _Exit(1);
+            fprintf(stderr, "debug: standalone display confirmed without a client\n");
+            confirmed = 1;
+        }
         unsigned epoch = atomic_load(&gateway_epoch);
         if (!(epoch & 1) || epoch != previous)
             busy = 0;
@@ -210,7 +228,7 @@ static size_t exchange(uint32_t type, unsigned char* request, size_t size) {
         read_agent(reply + used, h.size);
         used += h.size;
         if (h.type == AGENT_PONG && type == AGENT_PING && h.size == 8)
-            connected = 1;
+            confirmed = 1;
         else if (h.type != AGENT_DONE && h.type != AGENT_ERROR)
             continue;
         atomic_fetch_add(&gateway_epoch, 1);

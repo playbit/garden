@@ -302,7 +302,7 @@ for the Goodix input device when diagnosing missing touch.
 
 ### Persistent Pi 5 store
 
-Keep Raspberry Pi OS as the normal boot. For a one-shot KMS desktop
+Start with Raspberry Pi OS as the normal boot. For a KMS desktop
 that keeps data, use the Pi OS layout with an ext4 root on
 `/dev/mmcblk0p2`. Allow 2 GiB free there. After pairing as below,
 build on the Mac and run the installer **once**, with Pi OS running.
@@ -337,6 +337,70 @@ and returns to Pi OS.
 Back up the file from Pi OS while Garden is stopped. Rebuilding the
 image leaves stored source and data alone. There is no automatic source
 sync. Booting the default RAM build leaves the file untouched.
+
+### Standalone Pi 5 and recovery
+
+With standalone boot enabled, starting the Pi brings up Home. To get
+back to Raspberry Pi OS, **briefly press and release the board's power
+button** with Garden running. Bedrock flushes the store and restarts.
+A keyboard power key or an injected key cannot do this. The paired
+client's `reboot` takes the same shutdown path. In Pi OS, `sudo reboot`
+starts Garden again.
+
+```mermaid
+flowchart LR
+  A["Start with boot_arg1 = 0"] -->|set next argument to 71| G["Garden on SD"]
+  G -->|button, paired reboot or reset| R["Pi OS with boot_arg1 = 71"]
+  R -->|clear argument, then reboot| A
+```
+
+Use a Pi 5 with [firmware support](https://www.raspberrypi.com/documentation/computers/config_txt.html)
+for `boot_arg1`, `set_reboot_arg1` and `kernel_watchdog_timeout`. First
+verify the [persistent KMS trial](#persistent-pi-5-store) from this
+revision. Keep a backup of the card. Leave the four trial files in
+`/boot/firmware` and start in Pi OS. From the Mac, run
+
+```sh
+ssh rpi5.local 'sudo -n python3 - stage' <host/pi5/standalone.py
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+```
+
+Staging saves the Pi OS configuration as `garden/pi-os.txt` on the boot
+partition and copies the image into `garden/`. Pi OS remains the default.
+Verify Home and touch. For a paired trial, ping within three minutes.
+Briefly press the board button. Once Pi OS is back, run the **same**
+tryboot command again. This time the marker left by Garden must select
+Pi OS. That exercises both paths through the candidate configuration.
+Once SSH returns, run
+
+```sh
+ssh rpi5.local 'sudo -n python3 - enable' <host/pi5/standalone.py
+ssh rpi5.local 'sudo -n reboot'
+```
+
+Enable checks the recovery boot arguments and the saved files before
+replacing `config.txt`. The separate development `tryboot.txt` sets
+`set_reboot_arg1=71` so its next restart also selects Pi OS. Preserve
+that line when replacing the development files. Both desktops share
+`/garden.store` when built with `PI5_STORE=1`.
+
+The firmware arms a 15-second watchdog for the Garden kernel handoff.
+Linux services it until the paired helper takes over, or indefinitely
+for an unpaired image. A restart after a missing store or kernel panic
+also selects Pi OS. A failure before the firmware sets the marker, a
+power loss or a stuck app with a healthy kernel can still need manual
+recovery.
+
+To make Pi OS the default again, run from the Mac with Pi OS up
+
+```sh
+ssh rpi5.local 'sudo -n python3 - restore' <host/pi5/standalone.py
+```
+
+If neither system starts, power off and use another computer to copy
+`garden/pi-os.txt` over `config.txt` on the card's boot partition.
+Restore leaves the store and saved image in place. Keep the directory
+private if paired. Archive it off the card before staging a replacement.
 
 ### Pi 5 serial console
 
@@ -378,8 +442,8 @@ Keep both that file and `_build/linux-pi5/debug/` private. The debug
 initramfs contains the same key in plaintext, including its copy on
 the Pi's FAT boot partition. Anyone who can read it can impersonate
 either end. Use a trusted Pi and cable. To retire a pairing, replace
-the trial on the card with an ordinary build and discard the private
-build and key. A change of Mac address needs no rebuild. Wait for
+both the trial and any standalone copy with ordinary builds and discard
+the private builds and key. A change of Mac address needs no rebuild. Wait for
 the adapter to regain a link-local address after reboot.
 
 Follow the one-shot installation below with `_build/linux-pi5/debug/boot`
@@ -416,8 +480,10 @@ The paired renderer samples Linux uptime when its inspector starts
 Linux monotonic clock and exclude firmware and time spent loading the kernel
 and initramfs before Linux starts. They don't time Ethernet setup.
 
-Reboot ends the temporary session and returns to Pi OS. The helper exits
-if no ping succeeds in time or a gateway command takes over 30 seconds.
+Reboot ends the session and returns to Pi OS. On a one-shot boot the
+helper exits if no ping succeeds in time. A [standalone boot](#standalone-pi-5-and-recovery)
+can also confirm startup with a completed KMS page flip, without a Mac.
+The helper exits if a gateway command takes over 30 seconds.
 Bedrock restarts the trial machine when the helper disconnects. When
 `watchdog` is true the helper also feeds the Linux hardware watchdog.
 A failure before it starts can still require a power cycle.

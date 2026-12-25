@@ -14,6 +14,14 @@
 #define EVIOC_READ(nr, size) \
     (((uint64_t)2 << 30) | ((uint64_t)(size) << 16) | ((uint64_t)0x45 << 8) | (uint64_t)(nr))
 
+/* <linux/input.h> struct input_id and the platform bus. */
+struct input_id {
+    uint16_t bustype, vendor, product, version;
+};
+#define EVIOCGID  EVIOC_READ(0x02, sizeof(struct input_id))
+#define BUS_HOST  0x19
+#define KEY_POWER 116 /* <linux/input-event-codes.h> */
+
 /* The device's name, up to len bytes with its NUL. */
 #define EVIOCGNAME(len) EVIOC_READ(0x06, len)
 /* Device properties, one bit per INPUT_PROP_*. */
