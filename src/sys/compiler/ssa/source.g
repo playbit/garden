@@ -2403,7 +2403,8 @@ fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32
 -- Empty construction keeps mapped pages. On assignment the
 -- destination already exists. A local copy includes its header.
 -- A view supplies only data and the element count.
--- Encode already wrote the array at the binding’s destination.
+-- Encode writes a new binding directly. For reassignment it writes
+-- to a temporary first, so the input can alias the destination.
 fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, item types.Type, home int, locals int, current int -> str = {
   let init = types.operand tree n.b
   let stride = stride_of t item
@@ -2415,9 +2416,10 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if port != 0 then { return receive_array f s pool imports tree t item home 0 }
   var source = 0
   var length = 0
-  let from_view = init.kind == parse.Prefix && representation t inferred[int init.a] == input.STR
-  if init.kind == parse.Prefix then {
-    if (instance.through t inferred[int init.a]).kind == types.Slice && !holder.unpack_with f s imports.unpack (s.count - 1) then return "copy slice capacity"
+  let encoded = encoding tree init
+  let from_view = encoded || init.kind == parse.Prefix && representation t inferred[int init.a] == input.STR
+  if encoded || init.kind == parse.Prefix then {
+    if !encoded && (instance.through t inferred[int init.a]).kind == types.Slice && !holder.unpack_with f s imports.unpack (s.count - 1) then return "copy slice capacity"
     source = take s
     length = if from_view then s.extra[s.count] else aggregate.read f s source INT
   } else if init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] != 0 then {
@@ -2539,7 +2541,7 @@ fn assign_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports
     if member < 0 || imports.offsets[member].stack == 0 && !imports.offsets[member].mapped then return "expected global buffer"
     let g = imports.offsets[member]
     let rhs = types.operand tree n.b
-    let empty = rhs.kind == parse.Call && tree.refs[int tree.nodes[int rhs.a].token] == 0
+    let empty = rhs.kind == parse.Call && tree.refs[int tree.nodes[int rhs.a].token] == 0 && !encoding tree rhs
     var current = 0
     if empty || g.mapped then {
       let base, _ = global_place f s g false
@@ -6703,7 +6705,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     let rhs = tree.nodes[int n.b]
     let copying = rhs.kind == parse.Prefix && tree.input.tokens[int rhs.token].kind == lex.Copy
     let unwrapped = rhs.kind == parse.Prefix && tree.input.tokens[int rhs.token].kind == lex.Try && optional_array t (instance.outer t inferred[int rhs.a])
-    if lhs.kind == types.Ref || rhs.kind != parse.Name && !copying && !unwrapped && receive tree rhs == 0 && !returned_sequence tree t inferred n.b then return "unsupported array assignment"
+    if lhs.kind == types.Ref || rhs.kind != parse.Name && !copying && !unwrapped && !encoding tree rhs && receive tree rhs == 0 && !returned_sequence tree t inferred n.b then return "unsupported array assignment"
   }
   if instance.stack_sequence sequence && (instance.outer t inferred[int n.b]).kind == sequence then {
     if phase == 0 then {
