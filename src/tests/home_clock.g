@@ -242,6 +242,16 @@ fn main tx wchan std.fs.Attach = {
     assert (tell (ref one) Replace 0).offset == 330
     print "home_clock: malformed text kept the last offset until repaired or replaced\n"
     let shared = fs_client.save (ref s) "Settings/Shared" "offset_minutes = 30\n" 900
+    fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO (fs_aliases.target shared) 902
+    let away = tell (ref one) Change 15
+    assert away.status == fs.CrossFilesystem && away.offset == 330
+    let _ = tell (ref one) Discard 0
+    fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO fs.Alias { None } 903
+    put (ref s) made.file "offset_minutes = 315\n"
+    assert (tell (ref one) Hears 315).status == fs.Ok
+    put (ref s) made.file "offset_minutes = 330\n"
+    assert (tell (ref one) Hears 330).status == fs.Ok
+    print "home_clock: a document that could not be read was followed again once it could\n"
     fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO (fs_aliases.target shared) 901
     let aliased = tell (ref one) Change 15
     assert aliased.status == fs.CrossFilesystem && aliased.failure == aliased.status && aliased.draft && aliased.offset == 330

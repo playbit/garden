@@ -162,8 +162,10 @@ global revision std.fs.Token
 -- has one that became an alias, whose target this cannot wait for.
 global seen opt std.fs.Token
 
--- When a wait fails or every session is taken, the file is read again
--- after this long.
+-- When a wait or a read fails, the file is read again after this long.
+-- There can be nothing to wait for: the bytes of a revision from another
+-- device can arrive after it, and that is no change. A file that is gone
+-- is only looked for on request.
 const REST Duration = 2sec
 
 -- Between requests this waits for another hand to change the file.
@@ -188,7 +190,7 @@ fn main start Start = {
     if resting then continue
     now.news = if asked then false else true
     if let q = asked then perform (ref root) q start.folder else read (ref root) start.folder
-    resting = now.status == fs.Full
+    resting = now.status != fs.Ok && now.status != fs.Missing
     now.file = choice.file
     now.unsettled = unsettled ()
     if !send start.answers now then return
