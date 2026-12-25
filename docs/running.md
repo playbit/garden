@@ -2444,7 +2444,8 @@ After `gmake`, open Weather station’s icon as text in a disposable Garden.
 
 Click the text and change `#f80` to `#08f`. Use **Save** or Command-S.
 The editor follows the same file through a rename. **Check** retries a
-failed read. A newer revision replaces a clean field. With a draft, compare the new contents and choose **Discard draft**
+failed read. A newer revision replaces a clean field. With a draft,
+compare the new contents and choose **Discard draft**
 or **Keep draft**. Keeping the draft still requires Save and checks the
 revision you compared. A deleted file needs a fresh grant even when someone
 reuses the name. Closing a dirty window asks before discarding. Copy, cut
@@ -2457,7 +2458,9 @@ scene connection and a close channel to
 also covers descendants. Only supply a file whose subtree may be shared.
 One session handles reads and conditional writes. A second, read-only
 session waits from the last observed revision, including when the editor
-rejects its contents. Only the UI task updates the field. Closing the
+rejects its contents. If a remote revision arrives before its bytes,
+use **Check** to retry those bytes. A later revision can still wake
+the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
 
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with

@@ -25,6 +25,8 @@ fn observe supplied std.fs.Session, requests rchan std.fs.Token, replies wchan s
   for revision in requests { if !send replies (std.fs.wait s document.target revision) then return }
 }
 
+-- A key for the old field can follow the frame acknowledgement
+-- or arrive during the read. Give it the old selection.
 fn main request Open = {
   use std.ui std.fs
   var q = request
@@ -56,7 +58,10 @@ fn main request Open = {
       status = document.refresh (ref s)
       part = 0
       check = false
-      ui.again ()
+      if status != fs.Ok || !document.changed || document.dirty () then ui.again ()
+    } else if !ui.inflight && status == fs.Ok && document.changed && !document.dirty () then select {
+      recv w.inbox m => ui.handle (try m)
+      default => document.accept ()
     } else if closing && !ui.inflight && !document.dirty () then return else select {
       recv w.inbox m => ui.handle (try m)
       recv updates update => {

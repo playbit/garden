@@ -50,10 +50,15 @@ fn read s ref std.fs.Session, file std.fs.Result, data view byte -> std.fs.Statu
   if edit.holds data[start..data.len] then fs.Ok else fs.Invalid
 }
 
+-- A merge can publish a revision before its bytes. Check retries
+-- those bytes. Keep watching for the next revision in the meantime.
+-- Only the first load is unconditional. The window must process
+-- input queued against the old field before replacing its text.
 fn refresh s ref std.fs.Session -> std.fs.Status = {
   use std.fs
   seen = None
   let file = fs.lookup s target.file
+  if file.status == fs.Unavailable && file.info.file == target.file && std.ap.equal file.info.filesystem target.filesystem && !fs.same file.info.revision (fs.any ()) then seen = Some file.info.revision
   if file.status != fs.Ok then return file.status
   seen = Some file.info.revision
   let size = load int file.info.descriptor 8
@@ -67,7 +72,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   trim incoming
   for b in bytes[0..size] { push incoming b }
   changed = !fs.same revision newer
-  if !loaded || changed && !dirty () then accept ()
+  if !loaded then accept ()
   fs.Ok
 }
 
