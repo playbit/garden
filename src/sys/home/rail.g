@@ -318,14 +318,14 @@ fn sync = {
 fn visible i int, r int -> bool = transition && r == desk && frame.stack[i].id == active || onrail i r
 
 -- Positions are relative to the start of the padded scroll content.
-fn before r int, i int -> int = {
+fn before r int, i int, view int -> int = {
   var x = 0
-  for j in 0..i { if visible j r then x = x + width j + GAP }
+  for j in 0..i { if visible j r then x = x + widthat j view + GAP }
   x
 }
 
-fn left i int -> int = before desk i
-fn extent r int -> int = before r frame.count + std.ui.winw / 4
+fn left i int -> int = before desk i std.ui.winw
+fn extent r int -> int = before r frame.count std.ui.winw + std.ui.winw / 4
 fn limit r int -> f32 = f32 (std.ui.max 0 (extent r + 2 * GAP - std.ui.winw))
 
 fn viewport -> f32 = {
@@ -354,8 +354,10 @@ fn edge = {
   panning = true
 }
 
-fn width i int -> int = {
-  let room = std.ui.max 1 (std.ui.winw - 2 * GAP)
+fn width i int -> int = widthat i std.ui.winw
+
+fn widthat i int, view int -> int = {
+  let room = std.ui.max 1 (view - 2 * GAP)
   let target = if frame.stack[i].zoomed then room else std.ui.min room frame.stack[i].width
   if !fitting || frame.stack[i].id != active then return target
   int (f32 fit.width + f32 (target - fit.width) * fit.amount + 0.5)
@@ -416,27 +418,36 @@ type Fit = rec
   start MonoTime,
   width int,
   initial f32,
-  target f32,
   amount f32
 
 fn fitwindow i int = {
   let w = width i
   let off = viewport ()
-  fitting = false
   frame.stack[i].zoomed = !frame.stack[i].zoomed
-  fit = Fit { start = monotime (), width = w, initial = off, target = std.ui.clampf (f32 (left i)) 0 (limit desk) }
+  fit = Fit { start = monotime (), width = w, initial = off }
   fitting = true
   std.ui.again ()
 }
 
+-- Earlier tiles and the scroll limit can also change during a resize.
 fn advancefit now MonoTime = {
   if fit.amount == 1 then {
     fitting = false
     return
   }
+  fit.amount = 1
+  let target = std.ui.clampf (f32 (left (frame.index active))) 0 (limit desk)
   let t = std.ui.clampf (f32 (now - fit.start) / f32 (SLIDE * 1ms)) 0 1
   fit.amount = t * t * (3 - 2 * t)
-  scroll = Some (fit.initial + (fit.target - fit.initial) * fit.amount)
+  scroll = Some (fit.initial + (target - fit.initial) * fit.amount)
+}
+
+-- Keep a maximized window aligned across display changes, unless the
+-- person has scrolled away. Compare before clamping to the new extent.
+fn realign view int, off f32 = {
+  if view == std.ui.winw then return
+  let i = frame.index active
+  if i >= 0 && frame.stack[i].zoomed && off == f32 (before desk i view) then scroll = Some (f32 (left i))
 }
 
 fn advance = {
@@ -450,6 +461,10 @@ fn advance = {
   scroll = None
   let now = monotime ()
   if fitting then advancefit now
+  if !fitting && !overview () && !fullscreen && !transition then {
+    let id = ui.find (ui.mix scrollkey 2)
+    if id != 0 then realign (int ui.sent[int id].n.w) (-ui.sent[int id].n.scrollx)
+  }
   if flying () then {
     let step = f32 (now - sampled) / f32 SWITCH
     altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
@@ -940,10 +955,11 @@ fn browse horizontal bool, step int = {
 }
 
 fn showtile r int, id int = {
+  use std.ui
   let i = frame.index id
   var off = rails[r].off
-  if i >= 0 then off = -std.ui.shown (f32 (before r i)) (f32 (width i + 2 * GAP)) (-off) (f32 std.ui.winw)
-  rails[r].off = std.ui.clampf off 0 (limit r)
+  if i >= 0 then off = -ui.shown (f32 (before r i ui.winw)) (f32 (width i + 2 * GAP)) (-off) (f32 ui.winw)
+  rails[r].off = ui.clampf off 0 (limit r)
 }
 
 fn dive id int, confirm bool = {

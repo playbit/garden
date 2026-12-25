@@ -633,6 +633,23 @@ fn pixels = {
     rail.drag 1 true
   }
   assert rail.width 1 == 520
+  frame.stack[0].zoomed = true
+  rail.fitwindow 1
+  ui.winw = 1600
+  rail.advancefit (rail.fit.start + 180ms)
+  assert rail.width 1 == 1536 && rail.viewport () == 1568
+  rail.advancefit (rail.fit.start + 180ms)
+  ui.winw = 1024
+  rail.realign 1600 1568
+  assert rail.width 1 == 960 && rail.viewport () == 992
+  ui.winw = 1280
+  rail.realign 1024 992
+  assert rail.viewport () == 1248
+  rail.scroll = None
+  rail.realign 1024 900
+  if let _ = rail.scroll then assert false
+  frame.stack[0].zoomed = false
+  frame.stack[1].zoomed = false
   frame.stack[1].width = 470
   rail.carried = frame.HOME
   rail.place { full = true, rank = 1 }
