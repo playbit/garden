@@ -15,10 +15,18 @@ type Shown = rec
   status std.fs.Status,
   problem sys.home.clock.Problem
 
--- Run the production task and its answers without a window.
--- A press can come before the first read has found the document.
--- Press again while the worker is finding out that the first press
--- lost to another editor, after it reads and before it answers.
+-- Press again while the worker is finding out that the first press lost
+-- to another editor, after it reads and before it answers.
+fn twice value int = {
+  use sys.home.clock
+  clock.change value
+  let known = clock.edition
+  while clock.edition == known { yield () }
+  clock.change value
+}
+
+-- Run the production task and its answers without a window. An early
+-- press comes before the first read has found the document.
 fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId, early int = {
   use sys.home.clock
   let ask, asks = channel clock.Ask 1
@@ -37,12 +45,7 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
       Replace => clock.replace ()
       Discard => clock.discard ()
       Recreate => clock.recreate ()
-      Twice => {
-        clock.change step.value
-        let known = clock.edition
-        while clock.edition == known { yield () }
-        clock.change step.value
-      }
+      Twice => twice step.value
     }
     while clock.busy { clock.answered (recv answers) }
     try send step.reply Shown { clock.offset, clock.choice.file.file, (if clock.draft then true else false), clock.failure, clock.status, clock.problem }
