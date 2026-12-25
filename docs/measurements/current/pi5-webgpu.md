@@ -1,5 +1,9 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Restarting the installed desktop without restarting Linux took 3.05 s
+to the first KMS frame at the median of three trials, including one
+newly compiled Home. [Dec 25, warm restart](../pi5-warm-restart.md)
+
 The installed development image responded to Alt-Space sent at
 the first KMS frame, 11.34 s after a Pi OS restart with V3D-only
 Mesa and kernel warnings, compared with 14.54 s on the previous

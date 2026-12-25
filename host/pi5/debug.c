@@ -288,7 +288,9 @@ int main(int argc, char** argv) {
     SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
     int       fd = socket(AF_INET, SOCK_STREAM, 0);
     pthread_t worker;
-    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, "eth0", sizeof "eth0")
+    int       reuse = 1;
+    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse)
+        || setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, "eth0", sizeof "eth0")
         || bind(fd, (struct sockaddr*)&local, sizeof local) || listen(fd, 4)
         || signal(SIGPIPE, SIG_IGN) == SIG_ERR || pthread_create(&worker, NULL, keep_alive, NULL))
         fail("debug: start");

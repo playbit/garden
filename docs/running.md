@@ -469,7 +469,11 @@ program may already be present, in which case there is no compiler job.
 4. Review the resulting build. **F10** selects it for the next start.
    **F12** closes the review without changing a saved choice.
 5. Hold **F12** and press **F9** to flush the store and restart the
-   development desktop. Save open work first.
+   development desktop. Save open work first. Linux stays up. Bedrock
+   stops the cells and the local services, executes itself and waits
+   for the old processes to exit before opening the selected desktop.
+   The normal boot checks and fallback to the last good root still apply.
+   The power button and paired reboot command still return to Pi OS.
 
 ```mermaid
 flowchart LR
@@ -482,7 +486,7 @@ flowchart LR
     C -->|trial build| I
     O -->|F10 build| I
     I -->|current| S[SD store]
-    K -->|F12 + F9| B[Restart via tryboot]
+    K -->|F12 + F9| B[Restart Bedrock]
     B -->|read selection| S
 ```
 

@@ -160,7 +160,7 @@ void bedrock_queue_left(uint32_t endpoint);
  * restart: Bedrock executes itself and boots the boot space (bedrock/boot.h). Under
  * the lock. */
 _Noreturn void bedrock_halt(int again);
-_Noreturn void bedrock_tryboot(void);
+_Noreturn void bedrock_restart_panel(void);
 /* Init made an error Bedrock ends the run for (bedrock/cell.c, cell_dead): in a boot
  * from the boot space its end is a root's, which restarts from current
  * and powers off otherwise; in a test run nothing, and the caller ends the

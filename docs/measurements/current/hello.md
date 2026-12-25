@@ -1,5 +1,8 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 25, local service teardown](../pi5-warm-restart.md#host-control).
+One busy host pair measured 1,931 → 1,334 ns synchronous and 10 → 7 ns batched.
+
 M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
 One headless VM pair measured 1,020 → 1,015 ns synchronous and
 5 → 5 ns batched.

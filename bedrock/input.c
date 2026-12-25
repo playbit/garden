@@ -987,7 +987,7 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
     if (!d->has_abs && e->type == EV_KEY) {
         enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
         if (e->code == F9 && d->review_down && e->value == 1)
-            bedrock_tryboot();
+            bedrock_restart_panel();
         if (e->code == F12 || e->code == F11 || e->code == F10) {
             if (e->code == F12 && e->value != 2)
                 d->review_down = e->value == 1;

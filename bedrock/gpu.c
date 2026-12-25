@@ -309,7 +309,6 @@ static void exec_gpu(void* arg) {
 }
 
 static void local_start(void) {
-    static _Alignas(16) uint8_t stack[8192];
     /* Only the render node changes owner. The presenter receives an
      * open descriptor for the DSI device. */
     if (linux_call6(
@@ -317,15 +316,8 @@ static void local_start(void) {
         < 0)
         bedrock_die("gpu: cannot prepare V3D render node");
     int64_t card = panel_card();
-    if (linux_clone_thread(
-            LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
-            stack + sizeof stack,
-            0,
-            exec_gpu,
-            (void*)(intptr_t)card)
-            < 0
-        || linux_close(card) < 0 || linux_close(service_socket) < 0
-        || linux_close(service_ring) < 0)
+    if (!port_start_service(PORT_GPU, exec_gpu, (void*)(intptr_t)card) || linux_close(card) < 0
+        || linux_close(service_socket) < 0 || linux_close(service_ring) < 0)
         bedrock_die("gpu: cannot start local service");
 }
 
@@ -423,7 +415,7 @@ int gpu_ring_made(void) {
 
 bool gpu_ring_release(void) {
     if (gpu_local)
-        return false; /* local service lasts until reboot, no in-place restart */
+        return false; /* only physical restart tears down the local services */
     if (!created || ring_port < 0) {
         bedrock_die("bug: the GPU ring released before it was made");
     }
