@@ -5,7 +5,7 @@
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
-type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Ends#7
 
 type Shown = rec
   offset int,
@@ -27,6 +27,10 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
   for step in steps {
     match step.what {
       Look => clock.reread ()
+      Ends => {
+        clock.child = None
+        while clock.available () { hear () }
+      }
       Change => clock.change step.value
       Save => clock.save ()
       Replace => clock.replace ()
@@ -201,6 +205,12 @@ fn main tx wchan std.fs.Attach = {
     assert latest.offset == 345
     print "home_clock: a removed document kept its offset and was created again\n"
   }
+  let before = tell (ref one) Look 0
+  let ended = tell (ref one) Ends 0
+  assert ended.offset == before.offset && !ended.draft
+  let unsaved = tell (ref one) Change 15
+  assert unsaved.draft && unsaved.offset == before.offset
+  print "home_clock: a desktop whose document's cell ended kept its offset\n"
   drop one
   assert try await desk1 == 0
   let retry, c = channel Step

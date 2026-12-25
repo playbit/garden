@@ -91,12 +91,14 @@ fn joined a str, b str -> buffer 64 byte = {
 -- Every failure says what is shown now and offers the way out.
 fn date narrow bool = {
   use std.ui std.fs
+  let drafting = if clock.draft then true else false
   if !clock.available () then {
-    ui.para (if clock.busy then "Opening the Clock document..." else "No files are available here, so the clock shows UTC.") look.GREY
+    if clock.busy then return ui.para "Opening the Clock document..." look.GREY
+    ui.para (joined "No files are available here. The clock shows " (zone clock.now.offset)) look.GREY
+    if drafting then ui.para "Your offset has not been saved." look.GREY
     return
   }
   let failed = clock.failure != fs.Ok && !clock.busy
-  let drafting = if clock.draft then true else false
   if clock.now.status != fs.Ok then {
     ui.para (if clock.now.status == fs.Missing then "The Clock document was removed." else "The Clock document could not be opened.") look.BLACK
     if drafting && failed then ui.para "Your offset has not been saved." look.GREY
