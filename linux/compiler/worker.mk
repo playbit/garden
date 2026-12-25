@@ -86,6 +86,8 @@ $(B)/guest.ld: linux/compiler/guest.ld.S cell/cell.ld cell/sys.h linux/compiler/
 	@$(CC) $(CELL_TARGET) -I. -E -P $< -o $@.tmp
 	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $(RUNTIME).bin --link >> $@.tmp
 	@mv $@.tmp $@
+ifeq ($(PI5_INSTALLED),)
 $(B)/cc-files: $(B)/guest-start.o $(B)/guest.ld $(GUEST_CC_INPUTS) linux/compiler/image.py $(SDK_OBJS) $(SDK_REF)/cell/cell.ld $(wildcard lang/*.c) Makefile linux/compiler/worker.mk
 	@python3 linux/compiler/image.py $@ $(GUEST_CC_PACKAGE) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
 -include $(B)/cc-files.d
+endif

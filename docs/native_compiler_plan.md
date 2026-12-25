@@ -76,7 +76,9 @@ The runner can restore the installed Source and compiler after a failed
 trial, rebuild an edit and reopen its saved state. A staged parent and child also
 boot from the store with no compiler in the image. The test uses the
 installed admission checks with a separate manifest for the test binaries.
-Production Source continues to send jobs to the existing worker.
+The [editable Pi development image](running.md#edit-and-restart-the-pi-desktop-locally)
+uses the frozen-source compiler for application builds. Production
+Source continues to send jobs to the existing worker.
 Switching requires separate review of the trusted integration and
 the measured costs.
 
