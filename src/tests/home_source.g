@@ -508,6 +508,18 @@ fn discovery = {
   assert sharing.phase == sharing.Closed && frame.iscode frame.opening
   let code = home.revision.page frame.opening
   assert code.step == home.revision.Entry && std.ap.equal code.pin p.item.hash
+  finder.begin window sharing.Read
+  let check = real.nasks - 1
+  sharing.answer real.asks[check] 0 "failed 1 objects" "Missing asset"
+  assert real.asks[check + 1].kind == real.AskEntry
+  sharing.answer real.asks[check + 1] 0 "tide_clock.main\nfn main startup std.start.Grants" ""
+  assert sharing.phase == sharing.Closed && real.asks[check + 2].kind == real.AskCode
+  finder.begin window sharing.Read
+  let absent = real.nasks - 1
+  sharing.answer real.asks[absent] 0 "failed 0 objects" ""
+  sharing.answer real.asks[absent + 1] 2 "" "No local source"
+  assert real.asks[absent + 2].kind == real.AskOnDemand
+  finder.leave window
   print "home_source: program selection and cancelled requests keep their revisions separate\n"
 }
 
