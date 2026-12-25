@@ -3161,6 +3161,23 @@ after its helper appears, and submit a new request from main. The fixture
 reports cancellation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
+### Waiting for a file to change
+
+```sh
+gmake
+gmake _build/storeverify
+python3 -B tests/fs-wait.py
+```
+
+A second cell with a read-only grant follows a file while the first saves
+it, saves a burst, renames it, deletes it and creates another at its name.
+Another wait follows an alias through an edit and a new target.
+The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
+exchanges, and checks that every session comes back. Last, one save wakes
+a wait in each of the other seven sessions. `tests/fs-peer.py` covers a
+merge from another machine and `tests/vault-membership.py` sign-out.
+Add `--measure` for [close and wake times](measurements/fs-wait.md).
+
 ### Paired filesystem sync
 
 On an Apple silicon Mac, run from the repository root.
@@ -3480,8 +3497,9 @@ continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
 eight private session slots with read-only grants and leaves one root
-handle open in each. Sign-out closes every idle reply channel and
-prevents reattachment. After sign-in to the same account, an ordinary
+handle open in each. Half of them wait for that file to change. Sign-out
+answers those with `Denied`, closes every idle reply channel and prevents
+reattachment. After sign-in to the same account, an ordinary
 session still refuses writes under the reader role and opens all
 sixteen available file handles. Last, the vault
 fills every ordinary row within each program's quota, and the filesystem
