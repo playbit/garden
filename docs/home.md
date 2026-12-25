@@ -138,7 +138,8 @@ own root and chooses its own document.
   at startup. **Replace With** writes a new document over it. Reading
   never writes.
 - **A removed document** leaves the last offset showing, or UTC after a
-  restart, until the person creates a new one.
+  restart, until the person creates a new one. **Create New With** also
+  leaves a document that cannot be opened and starts another.
 - **An interrupted save** leaves the old document or the new one. Home
   keeps the request before it creates a file, then finds the
   [receipt](file_system.md#publication) after a restart.

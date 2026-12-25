@@ -180,6 +180,7 @@ fn recreate = {
 
 -- Write a whole new document over whatever this one says now.
 fn replace = {
+  if busy then return
   if draft then { } else draft = Some offset
   base = edition
   submit Replace
@@ -218,8 +219,8 @@ fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
     if what == Read || reread || unsettled () then read (ref root)
     if what != Read then {
       let known = base == edition && (problem == Fine || what == Replace)
-      failure = if unsettled () then status else if known then write (ref root) else std.fs.Conflict
-      if failure == std.fs.Conflict && known then {
+      failure = if status != std.fs.Ok then status else if known then write (ref root) else std.fs.Conflict
+      if failure == std.fs.Conflict && known && !reread then {
         reread = true
         continue
       }

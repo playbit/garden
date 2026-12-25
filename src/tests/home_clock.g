@@ -175,14 +175,22 @@ fn main tx wchan std.fs.Attach = {
     let _ = tell (ref one) Discard 0
     assert (tell (ref one) Replace 0).offset == 330
     print "home_clock: malformed text kept the last offset until repaired or replaced\n"
-    let file = fs.lookup (ref s) made.file
+    let shared = fs_client.save (ref s) "Settings/Shared" "offset_minutes = 30\n" 900
+    fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO (fs_aliases.target shared) 901
+    let aliased = tell (ref one) Change 15
+    assert aliased.status == fs.CrossFilesystem && aliased.failure == aliased.status && aliased.draft && aliased.offset == 330
+    let _ = tell (ref one) Discard 0
+    let instead = tell (ref one) Recreate 0
+    assert instead.status == fs.Ok && instead.offset == 330 && instead.file != made.file && instead.file != shared.file
+    print "home_clock: a document out of reach was left alone and another created\n"
+    let file = fs.lookup (ref s) instead.file
     assert (fs.delete (ref s) file.file (std.session.request ())).status == fs.Ok
     fs_namespace.release (ref s) file.file
     let gone = tell (ref one) Change 15
     assert gone.status == fs.Missing && gone.failure == fs.Missing && gone.offset == 330
     let _ = tell (ref one) Discard 0
     let again = tell (ref one) Recreate 0
-    assert again.status == fs.Ok && again.offset == 330 && again.file != made.file
+    assert again.status == fs.Ok && again.offset == 330 && again.file != instead.file
     let latest = tell (ref one) Change 15
     assert latest.offset == 345
     print "home_clock: a removed document kept its offset and was created again\n"
