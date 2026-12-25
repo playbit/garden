@@ -1777,7 +1777,7 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
     if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b home
   }
   if encoding tree tree.nodes[int n.b] then push writes Write { n.b, home | ADDRESS }
-  if instance.stack_sequence rhs_type.kind then pending = sequence_arms tree targets writes arms pending n.b home
+  if instance.stack_sequence rhs_type.kind then pending = sequence_arms tree t inferred targets writes arms pending n.b home
   pending
 }
 
@@ -1913,7 +1913,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
     if tree.nodes[int body].kind == parse.If || tree.nodes[int body].kind == parse.IfLet || tree.nodes[int body].kind == parse.Match then {
       let home = take_stack scopes[0..open] TEMPORARY active need
       if home == 0 then return "data stack capacity"
-      pending = sequence_arms tree targets writes arms pending body home
+      pending = sequence_arms tree t inferred targets writes arms pending body home
       if pending < 0 then return "unsupported sequence result"
     } else if !sequence_source tree t inferred targets writes body then return "unsupported sequence result"
   }
@@ -7193,7 +7193,8 @@ fn optional_record t ref types.Table, item types.Type -> bool = item.kind == typ
 -- Collect sequence results of blocks and branches in reverse evaluation
 -- order. All of its calls copy to the same binding before leaving
 -- the arm, so later calls cannot overwrite the selected sequence.
-fn sequence_arms tree ref types.Source, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
+-- An arm that leaves control flow never initializes the binding.
+fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
   var branch = id
   var end = before
   loop {
@@ -7233,6 +7234,7 @@ fn sequence_arms tree ref types.Source, targets view u32, writes ref buffer Writ
   var pending = before
   for i in before..end {
     let a = arms[i]
+    if (instance.outer t inferred[int a.node]).kind == types.Never then continue
     let leaf = tree.nodes[int a.node]
     if leaf.kind == parse.Name then {
       push writes Write { a.node, home | ADDRESS }

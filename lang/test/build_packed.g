@@ -12,7 +12,10 @@ type Text = enum Str s arr byte | Num n int
 fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0 }
 fn parea p ref Pick -> float = match p.s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0 }
 fn size t ref Text -> int = match t { Str s => s.len; Num n => n }
-fn describe o opt arr byte -> int = if let s = o then s.len else 0
+fn describe o opt arr byte -> int = {
+  let data = if let s = o then s else return 0
+  data.len
+}
 fn pick o opt arr byte -> arr byte = if let s = o then s else copy "none"
 fn main = {
   var a = Pick { 1, Circle { 1 } }
