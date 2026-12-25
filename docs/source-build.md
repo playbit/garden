@@ -120,9 +120,9 @@ queued. A premature reply cannot overwrite the unit during upload.
 A translation unit can span many fills of the 4 KiB output ring.
 The first header byte starts a single monotonic deadline for input,
 compilation and linking. The budget is 120 seconds. The
-[installed Pi 5](running.md#edit-and-restart-the-pi-desktop-locally)
-uses 900 seconds because a cold Home build exceeded 360 seconds on
-the board. Its seed uses the same worker and budget. Garden's Linux
+[editable Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
+uses the G compiler in a child of Source and only uses the service
+for its startup grant. Garden's Linux
 kernel omits `setitimer`, so the service polls the pipes and each child's
 pidfd with the remaining time. It kills and reaps an overdue child and
 discards the job's scratch files. The reply pipe has one extra second

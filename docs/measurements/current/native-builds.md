@@ -1,4 +1,13 @@
-# Native G builds, M5 Max
+# Native G builds
+
+## Raspberry Pi 5
+
+Across three edits on the 8 GiB Pi, median Home compile and link time
+was 3.95 s. Preparing the changed desktop took 8.79 s including the
+root build, publication and local review display. All three booted.
+[Dec 25, editable Pi desktop](../pi5-native-home.md)
+
+## M5 Max
 
 In ten pairs on identical stores, median cold Home builds took 46.76 s
 with the installed compiler and 1.85 s with G. Hello took 1.12 s and
