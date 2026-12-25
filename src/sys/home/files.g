@@ -447,7 +447,7 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
   look.min (rows.len + BUILTINS + sources.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
 }
 
@@ -648,7 +648,8 @@ const SETTINGS int = -21
 const NETWORK int = -22
 const STORAGE int = -23
 const DATE_TIME int = -24
-const ACCOUNT int = -25
+const APPEARANCE int = -25
+const ACCOUNT int = -26
 const BUILTINS int = -ACCOUNT
 const TOGGLES int = BUILTINS + sources.LIMIT + 1
 
@@ -777,6 +778,7 @@ fn title id int -> str = {
   if id == NETWORK then return "Network"
   if id == STORAGE then return "Storage"
   if id == DATE_TIME then return "Date & Time"
+  if id == APPEARANCE then return "Appearance"
   if id == ACCOUNT then return "Account"
   "My Garden"
 }
@@ -816,6 +818,7 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if id == NETWORK then return icons.Globe
   if id == STORAGE then return icons.DiskDrive
   if id == DATE_TIME then return icons.Garden
+  if id == APPEARANCE then return icons.Things
   if id == ACCOUNT then return icons.Person
   icons.Finder
 }

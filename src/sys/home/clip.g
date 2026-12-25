@@ -204,7 +204,7 @@ fn reply out ref std.clipboard.Link, packet str = {
       let p = finder.page (frame.front ())
       if asked (ref p.field) then {
         let _ = ui.paste (ref p.field) p.input received
-      } else branch.paste received false
+      } else if !appearance.page.paste received then branch.paste received false
     } else revision.paste received false
     sign_in.pasting = false
     erasebytes received[0..received.len]

@@ -1,0 +1,349 @@
+-- The Appearance page: a choice of looks, a preview and the seven colors.
+-- Only the preview is drawn in colors that are being tried. The actions
+-- are keyed by the texts others wrote, as the clock's are.
+
+-- The color being changed, and its digits as text.
+global selected int
+
+global field std.ui.Field
+global digits arr 8 byte
+global spelled u32 = 0xFFFFFFFF
+global wrong bool
+
+-- The name a copy is about to get. Its field takes the keys once.
+global naming bool
+
+global grabs bool
+global namefield std.ui.Field
+global nametext arr 40 byte
+
+fn view pane ref files.Browser, w int = {
+  use std.ui
+  shown = true
+  let t = ref sheets[THEME]
+  if subject == Theme && t.link.now.file.file == 0 && t.changed == 0 && !t.link.busy && document.available (ref t.link) then subject = Desktop
+  let wide = w >= 440
+  ui.box { row = wide, w = ui.FILL, gap = 16 } {
+    ui.box { w = (if wide then 180 else ui.FILL), gap = 2 } { choices () }
+    preview (viewed ())
+  }
+  if naming then return named ()
+  let p = viewed ()
+  ui.key (200 + (sheet ()).link.others)
+  ui.box { w = ui.FILL, gap = 10 } { state pane p }
+  files.rule ()
+  ui.box { row = wide, w = ui.FILL, gap = 16 } {
+    ui.box { w = (if wide then 230 else ui.FILL), gap = 2 } { colors p }
+    if subject != Builtin then ui.box { gap = 10 } { picker (color p selected) }
+  }
+}
+
+-- ---- The choice ----
+
+fn choices = {
+  use std.ui.icons
+  let t = ref sheets[THEME]
+  let now = ref t.link.now
+  if choice 1 "This desktop" icons.Display (subject == Desktop) then pick Desktop
+  if choice 2 "Built-in" icons.Garden (subject == Builtin) then pick Builtin
+  for i in 0..now.shelf.len {
+    let file = now.shelf[i].file
+    if choice (10 + i) now.shelf[i].name icons.File (subject == Theme && now.file.file == file) then {
+      open file
+      naming = false
+    }
+  }
+  if now.more then std.ui.para "More are in the Appearances folder." look.colors.quiet
+}
+
+fn choice k int, s str, icon std.ui.icons.Icon, chosen bool -> bool = {
+  use std.ui
+  let p = ui.press k { row = true, w = ui.FILL, h = 26, padx = 8, gap = 8, across = ui.Center, radius = 4, color = (if chosen then look.colors.selected else 0), hover = (if chosen then look.colors.selected else look.colors.hover) } {
+    look.icon icon look.colors.text
+    ui.cut s look.colors.text ui.Start
+  }
+  p.clicked
+}
+
+fn pick subject Subject = {
+  appearance.subject = subject
+  naming = false
+  std.ui.again ()
+}
+
+fn title -> buffer 64 byte = {
+  if subject == Desktop then return look.words "Appearance"
+  if subject == Builtin then return look.words "Built-in"
+  let now = ref sheets[THEME].link.now
+  for i in 0..now.shelf.len {
+    if now.shelf[i].file == now.file.file then return look.words now.shelf[i].name
+  }
+  look.words (if name.len > 0 then name else "Theme")
+}
+
+-- ---- The preview ----
+
+fn preview p look.Palette = {
+  use std.ui
+  let edge = look.colors.outline
+  let kept = look.colors
+  look.colors = look.derive p
+  let c = ref look.colors
+  ui.box { row = true, w = ui.FILL, h = 176, radius = 6, clip = true, border = 1, bordercolor = edge } {
+    ui.box { w = ui.FILL, h = ui.FILL, padx = 10, pady = 8, gap = 6, color = c.desktop } {
+      ui.cuttitle "Window title" c.title ui.Start
+      ui.box { w = ui.FILL, h = ui.FILL, color = c.window, clip = true } {
+        ui.box { w = ui.FILL, h = 22, padx = 8, along = ui.Center, color = c.chrome } {
+          ui.label "Toolbar" c.quiet 11 false
+        }
+        ui.rect { w = ui.FILL, h = 1, color = c.chromerule }
+        ui.box { w = ui.FILL, pad = 8, gap = 6 } {
+          ui.box { row = true, w = ui.FILL, h = 22, padx = 8, gap = 6, across = ui.Center, radius = 4, color = c.accent } {
+            look.icon ui.icons.File c.accenttext
+            ui.cut "Selected" c.accenttext ui.Start
+          }
+          ui.cut "Text" c.text ui.Start
+          ui.cut "Details" c.quiet ui.Start
+          ui.box { row = true, h = 20, padx = 8, across = ui.Center, radius = 5, color = c.button } {
+            ui.label "Button" c.text 11 false
+          }
+        }
+      }
+    }
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 10, gap = 8, color = c.sky } {
+      ui.cut "Skyview" c.skytext ui.Start
+      ui.box { row = true, w = ui.FILL, h = 64, gap = 8 } {
+        ui.box { w = ui.FILL, h = ui.FILL, color = c.window, border = 2, bordercolor = c.highlight } { }
+        ui.box { w = ui.FILL, h = ui.FILL, color = c.window } { }
+      }
+      ui.box { w = ui.FILL, h = 28, radius = 4, color = c.skyfill } { }
+      ui.box { row = true, h = 22, padx = 8, across = ui.Center, radius = 4, color = c.clock } {
+        ui.label "Clock" c.text 11 false
+      }
+    }
+  }
+  look.colors = kept
+}
+
+-- ---- What can be done with it ----
+
+fn state pane ref files.Browser, p look.Palette = {
+  use std.ui std.fs
+  if subject == Builtin then {
+    ui.box { row = true, gap = 6 } {
+      use_button p true
+      copy_button true
+    }
+    return about p
+  }
+  let s = sheet ()
+  let link = ref s.link
+  let theme = subject == Theme
+  if link.busy then return ui.para (if link.saving then "Saving..." else "Reading the document...") look.colors.quiet
+  if !document.available link then return ui.para "No files are available here, so colors cannot be saved." look.colors.quiet
+  if link.now.status != fs.Ok then {
+    ui.para (if link.now.status == fs.Missing then "The document was removed. These are its last colors." else "The document could not be opened. These are its last colors.") look.colors.text
+    return ui.box { row = true, gap = 6 } {
+      if link.now.status != fs.Missing && look.button 60 "Try Again" true then document.reread link
+      if theme then copy_button false else if !link.now.unsettled && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
+      if s.changed != 0 && look.button 62 "Discard" false then discard ()
+    }
+  }
+  if s.problem != Fine then {
+    ui.para (refused s) look.colors.text
+    ui.para "Repair the document, or replace all of it with the colors shown here." look.colors.quiet
+    return ui.box { row = true, gap = 6 } {
+      if s.problem != Both && look.button 63 "Edit as Text" true then document.edit link pane.window (title ())
+      if (theme || legible p) && look.button 64 "Replace" (s.problem == Both) then renew document.Save
+      if s.changed != 0 && look.button 62 "Discard" false then discard ()
+    }
+  }
+  ui.box { row = true, gap = 6 } {
+    if s.changed != 0 then {
+      if (theme || legible p) && look.button 65 "Save" true then save ()
+      if look.button 62 "Discard" false then discard ()
+    }
+    if theme then use_button p (s.changed == 0)
+    copy_button (theme || s.changed == 0)
+    if s.changed == 0 && link.now.file.file != 0 && look.button 63 "Edit as Text" false then document.edit link pane.window (title ())
+  }
+  if link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
+  if s.changed != 0 && (theme || legible p) then return ui.para "These changes have not been saved." look.colors.quiet
+  about p
+}
+
+fn about p look.Palette = {
+  if !legible p then return std.ui.para "A desktop cannot use these. Text needs more contrast with windows, or window titles with the desktop." look.colors.text
+  if same p sheets[OURS].palette then std.ui.para "This desktop uses these colors." look.colors.quiet
+}
+
+fn use_button p look.Palette, primary bool = {
+  let ours = ref sheets[OURS]
+  if ours.link.busy || !document.available (ref ours.link) || !legible p || same p ours.palette && ours.problem == Fine then return
+  if look.button 66 "Use on This Desktop" primary then use_shown ()
+}
+
+-- One theme is open at a time, and its unsaved colors are never dropped.
+fn copy_button allowed bool = {
+  let t = ref sheets[THEME]
+  if !allowed && subject == Theme && t.link.now.status == std.fs.Ok then return
+  if t.link.busy || !document.available (ref t.link) || t.changed != 0 && subject != Theme then return
+  if look.button 67 "Duplicate..." false then {
+    var s = title ()
+    data.add (ref s) " copy"
+    let _ = std.ui.set (ref namefield) nametext s[0..look.min s.len nametext.len]
+    naming = true
+    grabs = true
+    std.ui.again ()
+  }
+}
+
+fn unsaved failure std.fs.Status -> str = match failure {
+  std.fs.Conflict => "The document changed first. Save again to put your changed colors in it."
+  std.fs.Full => "Out of room, or too many files are open. The colors have not been saved."
+  std.fs.Occupied => "That name is taken. The colors have not been saved."
+  std.fs.Invalid => "That name cannot be used. The colors have not been saved."
+  _ => "The colors have not been saved."
+}
+
+fn refused s ref Sheet -> buffer 128 byte = {
+  var out = buffer 128 byte
+  if s.problem == Text || s.problem == Both || s.problem == Faint then {
+    data.add128 (ref out) (match s.problem {
+      Text => "The document is not a short text file."
+      Both => "The document has two versions from different computers."
+      _ => "The document's text or window titles are too hard to read, so the colors stayed."
+    })
+    return out
+  }
+  data.add128 (ref out) (look.num "Line " s.line)
+  data.add128 (ref out) (match s.problem {
+    Unknown => " does not name one of the seven colors."
+    Repeated => " repeats a color."
+    _ => " needs a color like #8A9CA9."
+  })
+  out
+}
+
+-- ---- Naming a copy ----
+
+fn named = {
+  use std.ui
+  ui.para "Name the copy" look.colors.text
+  if grabs then ui.grab ()
+  grabs = false
+  let done = entry 70 (ref namefield) nametext 260 "Name"
+  let s = nametext[0..namefield.len]
+  var fits = s.len > 0
+  for c in s { if c == 47 then fits = false }
+  ui.box { row = true, gap = 6 } {
+    if fits && (look.button 71 "Create" true || done) then {
+      trim name
+      for c in s { push name c }
+      naming = false
+      duplicate ()
+    }
+    if look.button 72 "Cancel" false then {
+      naming = false
+      ui.again ()
+    }
+  }
+  if !fits then ui.para "Use one name without a slash." look.colors.quiet
+}
+
+fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
+  use std.ui
+  let focused = f.id != 0 && ui.focus == f.id
+  ui.latin.field k f t { w = w, pad = 6, color = look.colors.window, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline), radius = 3 } look.colors.text hint look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+    if what == ui.edit.PASTE then clip.requestpaste gesture
+    what != ui.edit.PASTE && clip.publish text
+  }
+}
+
+-- The clipboard's text, when one of these fields asked for it.
+fn paste text str -> bool = {
+  if clip.asked (ref field) then {
+    let _ = std.ui.paste (ref field) digits text
+    return true
+  }
+  if clip.asked (ref namefield) then {
+    let _ = std.ui.paste (ref namefield) nametext text
+    return true
+  }
+  false
+}
+
+-- ---- The colors ----
+
+fn label i int -> str = match i {
+  0 => "Windows"
+  1 => "Text"
+  2 => "Accent"
+  3 => "Desktop"
+  4 => "Window titles"
+  5 => "Skyview"
+  _ => "Highlight"
+}
+
+fn colors p look.Palette = {
+  for i in 0..COLORS {
+    use std.ui
+    let rgb = color p i
+    let chosen = i == selected && subject != Builtin
+    let hit = ui.press (40 + i) { row = true, w = ui.FILL, h = 26, padx = 8, gap = 8, across = ui.Center, radius = 4, color = (if chosen then look.colors.selected else 0), hover = (if chosen then look.colors.selected else look.colors.hover) } {
+      ui.rect { w = 16, h = 16, radius = 3, color = look.opaque rgb, border = 1, bordercolor = look.colors.outline }
+      ui.cut (label i) look.colors.text ui.Start
+      ui.label (hex rgb) look.colors.quiet 11 false
+    }
+    if hit.clicked then {
+      selected = i
+      ui.again ()
+    }
+  }
+}
+
+-- Twelve hues from light to dark over a row of greys.
+fn picker now u32 = {
+  use std.ui
+  for level in 0..7 {
+    ui.box { row = true, gap = 2 } {
+      for hue in 0..12 {
+        let rgb = if level == 6 then u32 0x10101 * u32 (hue * 255 / 11) else shade hue level
+        let hit = ui.press (100 + 12 * level + hue) { w = 18, h = 18, radius = 3, color = look.opaque rgb, border = (if rgb == now then 2 else 0), bordercolor = look.colors.text } { }
+        if hit.clicked then change selected rgb
+      }
+    }
+  }
+  if spelled != now then {
+    spelled = now
+    wrong = false
+    let _ = ui.set (ref field) digits (hex now)
+  }
+  if entry 90 (ref field) digits 100 "#8A9CA9" then {
+    let value = number digits[0..field.len]
+    wrong = value < 0
+    if value >= 0 then change selected (u32 value)
+    ui.again ()
+  }
+  if wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text
+}
+
+-- A hue of twelve at three fifths of full saturation.
+fn shade hue int, level int -> u32 = {
+  let l = match level {
+    0 => 0.93
+    1 => 0.8
+    2 => 0.65
+    3 => 0.5
+    4 => 0.35
+    _ => 0.2
+  }
+  let a = 0.6 * (if l < 0.5 then l else 1 - l)
+  var rgb = u32 0
+  for c in 0..3 {
+    let k = ((if c == 0 then 0 else if c == 1 then 8 else 4) + hue) % 12
+    let t = look.max (-1) (look.min 1 (look.min (k - 3) (9 - k)))
+    rgb = rgb << 8 | u32 (int ((l - a * float t) * 255 + 0.5))
+  }
+  rgb
+}

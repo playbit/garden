@@ -246,6 +246,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
         recv clock.link.answers done => clock.answered done
+        recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
+        recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
@@ -320,6 +322,7 @@ global hadmodal bool
 fn screen = {
   use std.ui
   settings.tick = None
+  appearance.shown = false
   let modal = dialog ()
   let buffered = ui.keyn
   let grabbed = ui.grabbing
@@ -369,6 +372,7 @@ fn arrive = {
 }
 
 fn carry w ref std.ui.Window = {
+  appearance.tend ()
   if launch.closing >= 0 then {
     launch.requestclose launch.closing
     launch.closing = -1
