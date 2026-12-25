@@ -3,7 +3,7 @@
 [Garden VM on the M5 Max](README.md#november-2026-mac-setups), 2 GiB and
 four vCPUs, EL0 cells. The Mac also ran other builds, at a load of 14 to
 22. Main is 64a0c495d and the branch is b546e3cd4, with the same compiler,
-runtime and kernel.
+runtime and kernel, apart from the table of channel records measured below.
 
 **The service's calls need 37 data stacks, down from 45.** The compiler's
 report for `sys.fs.main`, of the 64 in a cell:
@@ -17,11 +17,22 @@ report for `sys.fs.main`, of the 64 in a cell:
 
 `sys.fs.peer.main` needs one more in each column.
 
-**Channel records are now the nearer limit.** By count of the source, ten
-sessions hold at most 67 of the cell's 68. An instrumented build of the
-encrypted mount, with every session waiting while the vault answered,
-reached 43. The worst case needs a transfer, an attachment and every
-installed inbox at the same moment, and was not reached.
+**A cell has 80 channel records, up from 68.** By count of the source, ten
+sessions hold at most 76. `tests.fs_records` brings most of that at once:
+every session waits for a held transfer, then a fault arrives for each
+installed inbox and an attachment on both roots. An instrumented build
+reached 72. With 68 records the service ended in 4 of 6 boots, and with 80
+in none of 6. By the same count main's eight sessions could need 70. The
+same load reached 66 there and it lived.
+
+**The larger table costs 1,440 bytes and no time that shows.** The bytes are
+static data of each G program with coroutines. Round trips over 39
+alternating boots of each, same source, at a load of 120 to 195:
+
+| | 68 records, lowest and median | 80 records, lowest and median |
+|---|---:|---:|
+| `tests.ping_pong`, in one cell | 27.6 and 31.4 ns | 27.2 and 30.6 ns |
+| `tests.ping`, two cells | 3,455 and 4,121 ns | 3,426 and 4,159 ns |
 
 **A merge takes a little over half the time.** The last merge of
 `fs_resolver`'s generated history, eight boots of each build, turn about:
@@ -48,7 +59,7 @@ writer's on main and 23 to 38 µs on the branch, medians of each boot with
 seven waits. With nine it was 40 µs in one boot.
 
 **Memory is unchanged.** The service's static data grew by 176 bytes to
-23.1 MB and its binary shrank by 11 KB.
+23.1 MB, before the larger table, and its binary shrank by 11 KB.
 
 `hello` on the branch: 1,306 ns a synchronous round trip and 7 ns a
 batched operation. The ring is untouched.

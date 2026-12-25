@@ -1,8 +1,8 @@
 # Waiting for a file revision and the session limit
 
 Ten sessions fit in the file service. They take 57 of its 64 data stacks
-and at most 67 of its 68 channel records. A larger limit needs more
-channel records in every cell.
+and at most 76 of its 80 channel records. Each further session takes one
+of the first and three of the second.
 
 Neither a sleeping wait nor the larger limit adds anything visible to a
 close on an unencrypted mount. A woken reader has its answer 23 to 40 µs
