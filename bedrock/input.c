@@ -47,6 +47,7 @@ struct device {
     int                  has_abs;  /* a pointer: ABS_X and ABS_Y */
     bool                 recovery; /* the Pi 5 board button */
     bool                 review_down;
+    uint32_t             buttons; /* presses delivered before local review */
     bool                 direct; /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
@@ -552,6 +553,12 @@ static int32_t scaled(
  * under the same lock as INPUT_WRITE and the script. The caller holds
  * it across every record of a Quartz sample. */
 static void device_record(struct device* d, struct sys_input* r) {
+    if (port_review && r->kind == SYS_INPUT_BUTTON && r->code <= SYS_BUTTON_RIGHT) {
+        if (r->value)
+            d->buttons |= 1u << r->code;
+        else
+            d->buttons &= ~(1u << r->code);
+    }
     if (d->direct
         && (r->kind == SYS_INPUT_MOVE || r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_WHEEL))
         r->pointer_source = SYS_POINTER_TOUCH;
@@ -929,6 +936,20 @@ static void port_read(struct device* d, uint64_t now) {
     }
 }
 
+/* End any capture before covering the desktop, even if the release
+ * arrives on the review page. Discard unfinished single-touch taps. */
+static void review_interrupt(struct device* d, uint64_t now) {
+    if (d->contacts.enabled)
+        contacts_release(&d->contacts, now);
+    d->touch_pending = d->moved_x = d->moved_y = 0;
+    for (uint32_t code = SYS_BUTTON_LEFT; code <= SYS_BUTTON_RIGHT; code++) {
+        if (d->buttons & (1u << code)) {
+            struct sys_input release = { .time_ns = now, .kind = SYS_INPUT_BUTTON, .code = code };
+            device_record(d, &release);
+        }
+    }
+}
+
 /* Reserve physical function keys only on an installed panel. Hold
  * ordinary input until the local review has actually left the screen. */
 static bool review_event(struct device* d, const struct input_event* e, uint64_t now) {
@@ -953,10 +974,8 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
                 d->review_down = e->value == 1;
             if (e->value == 1 && port_review_key(e->code, stamp) && e->code == F12) {
                 toggles++;
-                for (uint32_t i = 0; i < count; i++) {
-                    if (devices[i].contacts.enabled)
-                        contacts_release(&devices[i].contacts, now);
-                }
+                for (uint32_t i = 0; i < count; i++)
+                    review_interrupt(&devices[i], now);
             }
             return true;
         }
