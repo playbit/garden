@@ -228,28 +228,48 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
             strcpy(old, name);
             if (!destination(p, name))
                 return false;
+            uint32_t first_word = e->a ? u->nodes[e->a].tok : i;
+            bool     full = u->toks[first_word].full;
+            if (!strcmp(name, old)) {
+                /* Qualify by insertion. Keep comments and whitespace
+                 * between the authored words, even in the probe. */
+                if (full)
+                    continue;
+                uint32_t prefix = u->nss[e->qualifier_ns].parent;
+                uint32_t bit = 1;
+                for (uint32_t q = e->a; q; q = u->nodes[q].next) {
+                    prefix = u->nss[prefix].parent;
+                    bit <<= 1;
+                }
+                if (p->probe) {
+                    probe_tok += 1 + 2 * u->nss[prefix].depth;
+                    struct unit* v = p->probe->u;
+                    if (probe_tok >= v->tok_count)
+                        return false;
+                    uint32_t path;
+                    memcpy(&path, v->out + probe_tok * sizeof path, sizeof path);
+                    if (!path || v->nodes[path].kind != N_NS_PATH)
+                        return false;
+                    if (v->nodes[path].d & bit)
+                        continue;
+                }
+                uint32_t left = u->toks[first_word].off;
+                if (left > start && u->src[left - 1] == '`')
+                    left--;
+                if (left < start || !append(g, u->src + start, left - start))
+                    return false;
+                ns_str(u, prefix, name, sizeof name);
+                if (!write_name(g, name, true) || (prefix != NS_ROOT && !append(g, ".", 1)))
+                    return false;
+                start = left;
+                continue;
+            }
             if (p->probe) {
-                /* The probe used @ even for an unchanged path. Its last
-                 * token tells us whether the original spelling still works. */
-                uint32_t first_word = e->a ? u->nodes[e->a].tok : i;
-                bool     full = u->toks[first_word].full;
                 probe_tok -= i - first_word + full;
                 probe_tok++;
                 for (const char* c = name; *c; c++)
                     if (*c == '.')
                         probe_tok += 2;
-                struct unit* v = p->probe->u;
-                if (probe_tok >= v->tok_count)
-                    return false;
-                uint32_t path;
-                memcpy(&path, v->out + probe_tok * sizeof path, sizeof path);
-                if (!path || v->nodes[path].kind != N_NS_PATH)
-                    return false;
-                uint32_t bit = 1;
-                for (uint32_t q = e->a; q; q = u->nodes[q].next)
-                    bit <<= 1;
-                if (!strcmp(name, old) && (full || (v->nodes[path].d & bit)))
-                    continue;
             }
             absolute = true;
         } else if (n && p->probe && !u->ref_ns[n]) {

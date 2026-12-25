@@ -288,6 +288,13 @@ static void moves(struct graph* g) {
     assert(group.count == 1);
     expect_file("x.g", "fn next = { use lib.fs; fs.f () }\n");
 
+    uses[1].text = "fn e = { use lib. -- note\n fs; fs.f () }\n";
+    base = pin(0, 11, uses);
+    assert(edit_add(&base, "elsewhere", "fn g = 2\n", overlay, uses, &group));
+    assert(group.count == 1);
+    assert(edit_add(&base, "x.lib.fs", "fn f = 2\n", overlay, uses, &group));
+    expect_file("x.g", "fn e = { use @lib. -- note\n fs; fs.f () }\n");
+
     struct fixture hidden[] = {
         { "x.g", "fn a -> int = 1\n" },
         { "x/sub.g", "fn  e x int -> int = a () + x -- a ()\n" },
