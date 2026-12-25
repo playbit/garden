@@ -13,7 +13,7 @@ flowchart LR
   subgraph tab["a browser tab"]
     subgraph wasm["unkernel: Linux as WebAssembly"]
       bedrock["Bedrock (PID 1)"] --- cells["cells, emulated aarch64 EL0"]
-      cells -- "Source sends emitted C" --> cc["optional guest Clang and LLD"]
+      cells -- "Source freezes records" --> cc["G compiler cell"]
       cc -- "flat cell binary" --> cells
     end
     page["the page: host/web"]
@@ -61,9 +61,9 @@ Run `node tests/web-boot.mjs` to check init selection and blob read-base validat
 ## Compiling in the browser
 
 Build the optional compiler image with `gmake TARGET=web web-compiler`.
-It uses the [guest compiler build dependencies](running.md#build-dependencies)
-and packs Clang, LLD and the web SDK into `_build/web/garden-compiler.cpio`.
-The archive carries the compiler and runtime notices under `/cc/licenses`.
+The build uses the AArch64 musl sysroot from `MUSL_CROSS_ROOT` for
+the startup service. The image includes the native G compiler in Source,
+the web target's object bundle and the musl notice under `/cc/licenses`.
 With `compiler=1` the page selects this image and its resource manifest,
 then enables the compiler.
 The compiler service generates a fresh cache key inside the guest for the
@@ -76,18 +76,8 @@ node tests/web-compiler.mjs /path/to/chromium
 ```
 
 The test imports `tests.hello.main` and its prelude, times a cold Source build,
-and starts Hello by program hash. It checks that Clang and LLD each ran
-once and that the cell printed its greeting and exited successfully.
-
-To run the same import and start against the experimental G compiler,
-use the web build and local server above together with the guest musl
-sysroot. The test serves a separate image from `_build/web/native/guest`.
-It requires one application build from frozen source and zero jobs sent to the Linux worker.
-
-```sh
-python3 -B tests/compiler/source.py browser
-node tests/web-compiler.mjs --native /path/to/chromium
-```
+and starts Hello by program hash. It checks one native compiler launch,
+zero Linux worker jobs, the greeting and successful exit.
 
 ## The target
 
@@ -99,7 +89,7 @@ to start one of those: a binary says what it needs of the CPU
 (cell/sys.h, `SYS_BINARY_ISA`). A binary is named by
 the hash of its bytes, so the two targets' binaries of one program are
 two binaries. The [compiler cache identity](source-build.md#from-clicker-to-an-executable)
-includes the SDK and the compiler's flags as well as the Source cell's identity.
+includes the target descriptor, support objects, bootstrap runtime and Source binary.
 
 ## What Bedrock does on this host
 

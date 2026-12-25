@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs
 from edr import png
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -614,7 +615,7 @@ fn main = {{
     # A failed attempt must leave the destination available.
     boot(label)
     wait('"My Garden"')
-    assert CONSOLE.read_text(errors="replace").count("cc-service: build ") == 1  # Volume.
+    assert app_jobs(CONSOLE.read_text(errors="replace")) == 1  # Volume.
     inspect("Other")
     name("Duplicate", "Counter copy")
     wait("The saved program is unavailable")
@@ -821,7 +822,7 @@ def run(out, tree, origin):
     assert moved not in (pin, newer) and changed != code
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert log.count("cc-service: build ") == 2  # Opener and view. The counter boot built the volume.
+    assert app_jobs(log) == 2  # Opener and view. The counter boot built the volume.
     garden("halt")
     boot()
     wait('"My Garden"')
@@ -859,7 +860,7 @@ def run(out, tree, origin):
     assert after[k:k+3] != private[k:k+3]
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert log.count("cc-service: build ") == 2  # Only the private opener and view.
+    assert app_jobs(log) == 2  # Only the private opener and view.
     # The installed launcher now has a different default opener. The
     # existing drawing still selects its saved program on the same volume.
     root = garden("src", "hash", "main", "legacy.main").split()[0]
