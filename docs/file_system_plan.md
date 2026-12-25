@@ -85,6 +85,8 @@ incremental sync.
 
 ### Small changes to ordinary files
 
+[Measured costs of whole files, packed spans and byte ranges](measurements/file-edits.md)
+
 Compare whole replacement, definition spans and general byte-range
 replacement on identical inputs. Try a group of nonoverlapping ranges
 with offsets relative to one observed body per file. Check bounds,
