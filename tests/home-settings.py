@@ -50,6 +50,34 @@ def rewrite(text):
     wait('"Saved"')
 
 
+def crowd(shot):
+    """Fill Home with six drawings, then ask it for a seventh window."""
+    for name in "abcdef":
+        select_window(garden, "My Garden")
+        time.sleep(.5)
+        click("Drawings", first=True)
+        time.sleep(.4)
+        home.name("New Drawing", f"Crowd {name}")
+        wait(rf'"Crowd {name}"[\s\S]*"Radius 3"', 60)
+        # The new window is still sliding in.
+        time.sleep(1.5)
+    select_window(garden, "My Garden")
+    time.sleep(.5)
+    click("Date & Time", first=True)
+    wait('"Display offset"')
+    click("Edit as Text")
+    wait('"Close a window to make room, then try again."')
+    shot("crowded")
+    click("Appearance")
+    wait('"This desktop uses these colors."')
+    assert "make room" not in garden("tree")
+    click("This desktop", first=True)
+    click("Edit as Text")
+    wait('"Close a window to make room, then try again."')
+    shot("crowded-appearance")
+    print("Home said why a seventh window did not open")
+
+
 EVENING = (("Windows", "#FFFFFF", "#1E1E1E"), ("Text", "#000000", "#F0F0F0"), ("Accent", "#3C3C3C", "#2F6FD0"),
            ("Desktop", "#DADFE2", "#101418"), ("Window titles", "#3E4549", "#C8CDD2"), ("Skyview", "#8A9CA9", "#26323C"))
 
@@ -153,6 +181,7 @@ def run(out, tree):
     wait('"UTC\\+00:00"')
     print("Home followed the text editor's saves and kept the offset across a reboot")
     appearance(shot)
+    crowd(shot)
     assert ": fault:" not in home.CONSOLE.read_text(errors="replace")
 
 

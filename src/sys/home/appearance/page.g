@@ -30,7 +30,10 @@ fn view pane ref files.Browser, w int = {
   if naming then return named ()
   let p = viewed ()
   ui.key (200 + (sheet ()).link.others)
-  ui.box { w = ui.FILL, gap = 10 } { state pane p }
+  ui.box { w = ui.FILL, gap = 10 } {
+    state pane p
+    launch.refusal pane.window
+  }
   files.rule ()
   ui.box { row = wide, w = ui.FILL, gap = 16 } {
     ui.box { w = (if wide then 226 else ui.FILL), gap = 2 } { colors p }
