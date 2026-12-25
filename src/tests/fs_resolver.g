@@ -145,8 +145,8 @@ fn agree tree view sys.fs.resolver.Row, revisions view sys.fs.resolver.Head = {
   use sys.fs.resolver
   assert rows.len == tree.len && heads.len == revisions.len
   for i in 0..rows.len {
-    let a = rows[i]
-    let b = tree[i]
+    let a = ref rows[i]
+    let b = ref tree[i]
     assert resolver.samefile a.file b.file && a.parent == b.parent && resolver.equal a.name b.name && resolver.samefields a.fields b.fields && a.children == b.children && a.active == b.active && resolver.equal a.requested b.requested && a.fallback == b.fallback && a.maxrank == b.maxrank && resolver.same a.origin b.origin && resolver.same a.direct b.direct
   }
   for h in heads {
