@@ -27,9 +27,33 @@ def check_stacks(program):
     print(f"{program}: {total} of 64 data stacks with {SESSIONS} sessions")
 
 
+def check_records():
+    """The service must live through a burst that fills its channel records."""
+    binary = fs_local.BUILD / "tests/fs_records.g.bin"
+    service = fs_local.BUILD / "tests/fs_records/service.g.bin"
+    selection = subprocess.check_output(
+        ["python3", "tools/selection.py", "0", binary.relative_to(ROOT), "--bind",
+         f"tests.fs_records.service.main={service.relative_to(ROOT)}"], cwd=ROOT, text=True).strip()
+    with tempfile.TemporaryDirectory(dir=fs_local.BUILD) as path:
+        # How much arrives in one turn varies, so boot more than once.
+        for n in range(3):
+            disk = Path(path) / f"records{n}.img"
+            with disk.open("wb") as file:
+                file.truncate(256 << 20)
+            log = subprocess.run(
+                [fs_local.BUILD / "vzrun", fs_local.BUILD / "linux/Image", fs_local.BUILD / "initramfs.cpio",
+                 "console=hvc0 share=garden driver_async_probe=virtio-pci "
+                 f"{selection} -- /garden/{binary.relative_to(ROOT)}", "2048", "4", f"share={ROOT}", f"disk={disk}"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60).stdout
+            assert "two attachments refused" in log and "fault:" not in log, log[-5000:]
+    print(f"fs: {SESSIONS} sessions, every fault and two attachments at once left the service running")
+
+
 def main():
     for program in ("sys.fs.main", "sys.fs.peer.main"):
         check_stacks(program)
+    if sys.argv[1:] != ["--measure"]:
+        check_records()
     with tempfile.TemporaryDirectory(dir=fs_local.BUILD) as path:
         disk = Path(path) / "wait.img"
         with disk.open("wb") as file:

@@ -4,10 +4,13 @@
 -- Two of the cell's fixed tables bound the sessions, and running out of
 -- either ends the service. Each session takes one of 64 data stacks, beside
 -- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
--- adds up. Each also holds three of 68 channel records: its pair and one
--- question to the custodian or the worker. The rest is at most 14 of main's
--- own, 5 of a transfer, 3 of an attachment being admitted, 13 of installed
--- inboxes and their faults, and 2 of waits: 67 with ten sessions.
+-- adds up. Each also holds three of 80 channel records: its pair and one
+-- question to the custodian or the worker. The rest is at most 46, since a
+-- message's handles take records when it arrives, and one turn can bring
+-- a message to every receiver: 14 of main's own, 5 of a transfer, 6 of an
+-- attachment on each root, 8 installed inboxes with a fault in hand each, 4
+-- faults that wait for a transfer, and the change that waits sleep on.
+-- That is 76 with ten sessions. tests.fs_records brings most of it at once.
 const SESSIONS int = 10
 
 const HANDLES int = 16

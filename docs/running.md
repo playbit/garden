@@ -3195,7 +3195,9 @@ The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
 a wait in each of the other nine sessions. The test first adds up the
 compiler's stack report, since a session without a data stack would end
-the service. `tests/fs-peer.py` covers a
+the service. It then brings a page fault for every installed inbox and an
+attachment on both roots at once, with every session waiting for a held
+transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
 Add `--measure` for [close and wake times](measurements/fs-wait.md).
 
