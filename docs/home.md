@@ -30,6 +30,13 @@ owner-supplied views take over, retire the
 the [fixed list of ref names](../src/sys/home/sources.g). Keep each
 window's independent selection and history.
 
+For a [versioned project](source_plan.md#versioned-project-directories),
+let me open the same namespace as text or as definitions. Back returns
+to the revision I visited. Customize starts an independent branch from
+that revision. Explain which other files a structural edit will change.
+Keep a plain file save available when the source is incomplete. Show
+changed bindings in the diff even where the caller's text is unchanged.
+
 In [one Garden across many instances](machines_plan.md#one-garden-across-many-instances),
 two VMs on one Mac and three hosted instances give every connected Home
 the same five rows under Instances. Each window keeps its own selection.
@@ -285,6 +292,13 @@ Run by hash and Add by hash show the complete source hash. Compact labels elsewh
 six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
+
+**Transition.** The current workflow below uses a Source ref and
+session per thread. In a [versioned project](source_plan.md#branches-and-checkpoints)
+one editable branch can serve both roles. A thread keeps its conversation
+and selected branch. Show the exact revision under review. Merge only
+that revision and keep the thread open if later edits remain. Verify this
+race before removing the session-versus-ref checks.
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source
