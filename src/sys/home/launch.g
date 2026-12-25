@@ -47,22 +47,6 @@ fn start window int, entry arr 32 byte, label str, space int = {
   } else note window "Preparation is unavailable in this Garden."
 }
 
--- Keep the root in Home. Attach away from the UI and check the
--- filesystem as well as the numeric ID before moving the session.
-fn scoped supplied std.fs.Root, target std.fs.FileRef, name buffer 255 byte, reply wchan starter.Started -> bool = {
-  use std.fs
-  var root = supplied
-  let status, access = fs.subtree (ref root) target.file
-  if status != fs.Ok then return send reply starter.Started { status = status }
-  var session = try access
-  let file = fs.lookup session target.file
-  if file.status != fs.Ok then return send reply starter.Started { status = file.status }
-  let closed = fs.close session file.file 0 { }
-  if closed.status != fs.Ok then return send reply starter.Started { status = closed.status }
-  if file.info.file != target.file || !std.ap.equal file.info.filesystem target.filesystem then return send reply starter.Started { status = fs.Conflict }
-  run { grant = session, target = target, name = name, reply = reply }
-}
-
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
 fn edit window int, root std.fs.Root, target std.fs.FileRef, name str = {
@@ -81,7 +65,7 @@ fn edit window int, root std.fs.Root, target std.fs.FileRef, name str = {
     hash = sourceof text_editor.main
     let reply, result = channel starter.Started 1
     started = Some result
-    job = Some (spawn coro scoped root target label reply)
+    job = Some (spawn coro run { root = Some (clone root.tx), target = target, name = label, reply = reply })
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
