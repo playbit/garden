@@ -72,7 +72,7 @@ static uint8_t *     cache, *durable; /* what a read sees; what a power loss lea
 static uint8_t       pending[PAGES];
 static struct fault  faults[FAULTS_MAX];
 static uint64_t      done[KINDS]; /* operations so far, by kind */
-static bool          on, quiet;
+static bool          on, quiet, failed;
 static struct ostore st;
 static jmp_buf       power_off;
 
@@ -104,6 +104,7 @@ static uint64_t draw(uint32_t stream) { /* splitmix64 of the seed, the stream an
 __attribute__((format(printf, 1, 2))) static void event(const char* format, ...) {
     va_list args;
     printf("event %" PRIu64 " %" PRIu64 " ", ++events, now);
+    failed = failed || strncmp(format, "FAIL ", 5) == 0;
     va_start(args, format);
     vprintf(format, args);
     va_end(args);
@@ -187,11 +188,13 @@ static void serve(void) {
 }
 
 /* Before every event: stop here until a run reaches it. due is when it
- * happens, or UINT64_MAX when nothing is to come. */
+ * happens, or UINT64_MAX when nothing is to come. Nothing follows a FAIL. */
 static void gate(uint64_t due) {
-    while (events >= stop_events || due > until || due == UINT64_MAX) {
+    while (failed || events >= stop_events || due > until || due == UINT64_MAX) {
         const char* why = "events";
-        if (events < stop_events && due == UINT64_MAX) {
+        if (failed) {
+            why = "failed";
+        } else if (events < stop_events && due == UINT64_MAX) {
             why = "idle"; /* the clock stays */
         } else if (events < stop_events) {
             why = "time";
@@ -199,7 +202,7 @@ static void gate(uint64_t due) {
         }
         printf("stop %" PRIu64 " %" PRIu64 " %s\n", events, now, why);
         serve();
-        if (due == UINT64_MAX && order_count > 0)
+        if (!failed && due == UINT64_MAX && order_count > 0)
             return;
     }
     if (due > now)

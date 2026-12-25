@@ -386,12 +386,7 @@ class Run:
             if self.stop:
                 limit = min(limit, self.stop[1] - self.count) if self.stop[0] == "event" else limit
                 to = min(to, self.stop[1]) if self.stop[0] == "time" else to
-            try:
-                why = self.go_on(to, max(limit, 0), until != FOREVER)
-            except Failed:
-                if self.reached():
-                    self.prompt()
-                raise
+            why = self.go_on(to, max(limit, 0), until != FOREVER)
             if self.reached():
                 self.prompt()
             elif why == "events" and self.count < last:
@@ -621,7 +616,8 @@ class Run:
                 except (TypeError, ValueError, IndexError) as e:
                     raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
                 except Broken as e:
-                    raise Broken(f"{self.scenario.name}:{self.at}: {e}") from None
+                    if not self.broken:
+                        raise Broken(f"{self.scenario.name}:{self.at}: {e}") from None
                 if self.broken:  # while a look was answered
                     raise Failed(self.broken)
             self.result = "passed"
@@ -631,6 +627,11 @@ class Run:
             self.result = f"failed at line {self.at}: {self.broken or e}"
         except Failed as e:
             self.result = f"failed at line {self.at}: {self.broken or e}"
+            if self.broken and self.reached():
+                try:
+                    self.prompt()
+                except Ended:
+                    pass  # the failure came first
         finally:
             self.world.close()
         if self.recorded is not None and len(self.records) < len(self.recorded):

@@ -110,7 +110,7 @@ committed with ([Writing](store.md#writing)).
 `storage_lying_drive.sim` breaks that on purpose:
 
 ```text
-sim: tests/sim/storage_lying_drive.sim, seed 3: failed at line 21: recovered generation 2, acknowledged 3, in flight 3
+sim: tests/sim/storage_lying_drive.sim, seed 3: failed at line 23: recovered generation 2, acknowledged 3, in flight 3
 ```
 
 This world has no cells, so a cell's `COMMIT` and `SYNC` completions and the

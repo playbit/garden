@@ -158,9 +158,10 @@ def main():
     number, at = middle.split()[1:3]
     stopped = sim("replay", trace, "--stop", f"event:{number}", "--then", "state; step")
     need(stopped, f"stopped after event {number} at {at} ns", "a stop at an event")
-    said = sim("replay", trace, "--stop", f"event:{len(events)}", "--then", "state")
+    said = sim("replay", trace, "--stop", f"event:{len(events)}", "--then", "state; step; continue")
     need(said, f"stopped after event {len(events)} at {times[-1]} ns", "a stop at the failure")
     need(said, "  power on\n" if world == "storage" else "  live 1\n", "a look at the failure")
+    need(said, "records are the recorded ones", "a run that goes on from its failure")
     altered = OUT / f"{name}-altered.trace"
     altered.write_text(trace.read_text().replace(middle, middle + " altered"))
     said = sim("replay", altered, status=3)

@@ -193,10 +193,8 @@ void sim_exited(const struct cell* c) {
     }
     how.s[how.n] = 0;
     event_cell("exit", c, how.s);
-    if (c->index == gpu_slot) {
-        gpu_slot = -1;               /* what the host has yet to say to it goes nowhere */
-        parties[c->index].steps = 0; /* how many it took was the host's doing */
-    }
+    if (c->index == gpu_slot)
+        gpu_slot = -1; /* what the host has yet to say to it goes nowhere */
 }
 
 void sim_packet(const char* what, uint32_t way, uint64_t number, uint32_t size) {
@@ -367,10 +365,12 @@ static void fail(const char* why, const struct cell* c) {
 
 void sim_step(struct cell* c, bool asleep) {
     struct party* p = &parties[c->index];
-    p->steps++;
     steps++;
-    if (!looking && !runs_gpu(c->index) && ++paced > STEPS_FREE)
-        now += STEP_NS;
+    if (!runs_gpu(c->index)) { /* how many that one takes is the host's doing */
+        p->steps++;
+        if (!looking && ++paced > STEPS_FREE)
+            now += STEP_NS;
+    }
     if (steps == STEPS_MAX)
         fail("FAIL runaway: many steps and the instant does not end. Last to run:", c);
     if (!asleep && pick() == c->index)

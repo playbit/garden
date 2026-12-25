@@ -1,7 +1,8 @@
 garden-sim 1
 # This scenario fails, on purpose: tests/sim.py runs it to see that a failure
 # is reported and replays. A drive says yes to two syncs and keeps nothing, so
-# the flush that Bedrock acknowledged is not there after the power loss.
+# the flush that Bedrock acknowledged is not there after the power loss. The run
+# ends there: the check after it does not happen.
 world storage
 seed 3
 
@@ -18,4 +19,5 @@ do fault sync +2 lie
 do flush
 do power-cut
 do boot
+do check
 run idle
