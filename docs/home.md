@@ -68,22 +68,23 @@ flowchart TB
 
 ### Editing settings
 
-**M12–13 target.** Keep the [Settings page](../src/sys/home/settings.g)
-in My Garden. Today the Skyview offset lasts for this Home session.
+**M12–13.** The [Settings page](../src/sys/home/settings.g) in My Garden
+edits the clock's document today. The rest of this section is the target.
 Network shows examples, Storage reports on the volume and Account opens
 sign-in. Keep these distinctions visible. The sidebar toggle belongs
 to one window.
 
-1. **Clock.** Save the display offset in minutes in a small
-   [document](spaces.md#settings-as-documents). Keep the current range
-   from UTC−12 to UTC+14. Only the presentation changes. Skyview still
+1. **Clock.** The Skyview offset is saved in a small
+   [document](spaces.md#settings-as-documents), described
+   [below](#the-clock-document). Only the presentation changes. Skyview
    schedules the next visible minute independently of file changes.
-   A successful save survives restart. On failure keep the draft and
-   show that it has not been saved.
-   Start from the built-in UTC default when no preference is supplied.
+   A successful save survives restart. On failure the page keeps the
+   draft and says that it has not been saved.
+   The built-in default is UTC when no document has been chosen.
 2. **Another editor.** Edit the same file outside the Settings page.
    [Observe the revision](file_system_plan.md#waiting-for-a-file-to-change)
-   and reopen it. Each reader validates the whole document before
+   and reopen it. Until that wait exists, Home reads the file when it
+   starts, on **Read Again** and after a conflicting save. Each reader validates the whole document before
    switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
@@ -105,6 +106,41 @@ restart of Home and a cold boot. Keep a second Home on a different
 file throughout. The document owns the saved preference. Retire
 session-only preference storage and special navigation IDs for pages
 that become ordinary files. Keep unsaved previews local.
+
+#### The Clock document
+
+A Clock document is UTF-8 text of at most 4,096 bytes with one setting:
+
+```text
+# Los Angeles in winter
+offset_minutes = -480
+```
+
+`offset_minutes` is a whole number from −720 (UTC−12) to 840 (UTC+14),
+with an optional sign. Spaces and tabs around the name and the number
+are ignored. So are blank lines and lines starting with `#`. Lines end
+with LF. A document that says anything else, repeats the setting or
+omits it is refused whole. Saved documents keep this meaning.
+
+[Home](../src/sys/home/clock.g) remembers the document by its file
+identity in the desktop's own persistent root. The first change creates
+`Settings/Clock` in Personal, or the next free name such as `Clock 2`.
+After that the file can be renamed or moved. A second desktop has its
+own root and chooses its own document.
+
+- **Saving** replaces the revision last read, and only the number in it.
+  Notes and spacing stay as they were.
+- **A conflicting save** changes nothing. Home reads the newer document,
+  shows its offset and keeps the draft to save or discard. If only the
+  name changed, it saves again without asking.
+- **A malformed document** leaves the last valid offset showing, or UTC
+  at startup. **Replace With** writes a new document over it. Reading
+  never writes.
+- **A removed document** leaves the last offset showing until the person
+  creates one again.
+- **An interrupted save** leaves the old document or the new one. Home
+  keeps the request before it creates a file, then finds the
+  [receipt](file_system.md#publication) after a restart.
 
 ## 2) The window
 

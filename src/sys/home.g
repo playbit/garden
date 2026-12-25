@@ -245,6 +245,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         }
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
+        recv clock.answers done => clock.answered done
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
