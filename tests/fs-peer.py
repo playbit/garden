@@ -73,7 +73,7 @@ def start_peer(stack, path, disk, line):
 
 
 def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin", cut=None,
-         cut_side=1, deny=False, scope=100, allocations=("", "")):
+         cut_side=1, deny=False, scope=100, allocations=("", ""), observer=None):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets, ExitStack() as stack:
         disks = (sender, receiver)
         # For the inventory cut, deliver the sender's initial RESTART and READY.
@@ -94,8 +94,11 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             if back:
                 reverse = "send" if i else "pull"
                 pairing += f"+{reverse},{scope},{back[1]},{back[0]}"
-            line = (f"console=hvc0 share=garden fs=0 peer=1 fspeer={pairing} {allocation} first=2 "
-                    f"-- {owner} /apps/fstransport.g.bin /apps/init.bin")
+            client, first, program = "", 2, ""
+            if observer and i:
+                client, first, program = "fsclient=2 ", 3, f"/tests/{observer}.g.bin "
+            line = (f"console=hvc0 share=garden fs=0 peer=1 {client}fspeer={pairing} {allocation} first={first} "
+                    f"-- {owner} /apps/fstransport.g.bin {program}/apps/init.bin")
             return start_peer(stack, Path(sockets) / (f"reboot-{i}" if restarting else str(i)), disks[i], line)
 
         peers = [start(0), start(1)]
@@ -130,11 +133,16 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 if not deny and all(vm.returncode == 0 and "fspeer: sync complete" in log
                                     and "bedrock: cell 1: exit 0:" in log
                                     for (vm, _, _), log in zip(peers, logs)):
+                    if observer:
+                        return logs[1]
                     if cut is not None:
                         assert recovered is not None and "fspeer: peer restarted" in logs[1 - cut_side]
                     return recovered
                 break
-            for sock in select.select(open_ports, [], [], .04)[0]:
+            # The merge waits in the sender's port until the observer is about to wait.
+            held = observer and "fspeer: waiting for a merge" not in logs[1]
+            ready = [sock for sock in open_ports if not held or sock is not peers[0][1]]
+            for sock in select.select(ready, [], [], .04)[0]:
                 data = sock.recv(65536)
                 if data:
                     other = peers[1] if sock is peers[0][1] else peers[0]
@@ -356,6 +364,14 @@ def main():
             snapshots.append(snapshot)
         assert snapshots[0] == snapshots[1]
         print("fspeer: both delivery orders converged, rebooted and matched expected rows, heads and indexes")
+
+        scratch = tmp / "observed.img"
+        copy_disk(disks[1], scratch)
+        log = pair(disks[0], scratch, epochs[0], grants[0], observer="fs_peer_wait")
+        woken = re.search(r"fspeer: merge woke a reader at (\d+ \d+ \d+)", log)
+        assert woken and any(line.startswith("ROW 106 ") and line.endswith(" " + woken[1])
+                             for line in inspect(scratch)[0]), log[-4000:]
+        print("fspeer: a merge woke a sleeping reader at the merged revision")
 
         before = inspect(disks[1])
         left = inspect(disks[0])

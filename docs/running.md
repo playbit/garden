@@ -228,6 +228,8 @@ normal. Connect a USB keyboard before boot so the Input scan can find
 it. On the Touch Display 2, tap or drag with one finger. Drag two
 fingers over a scroll view to scroll it. Drag three fingers sideways
 to pan the Home rail, including over a nested scroll view.
+In Balloons, tap several letters together to pop them. To pan the
+rail, start outside the game canvas.
 Swipe four fingers up for Skyview, including from fullscreen, and
 down to dismiss it. To restore a fullscreen window, drag its preview
 onto a rail in Skyview.
@@ -539,6 +541,7 @@ python3 host/pi5/debug.py log 0
 python3 host/pi5/debug.py tree
 python3 host/pi5/debug.py shot _build/home.png
 python3 host/pi5/debug.py tap 120 163
+python3 host/pi5/debug.py multitap 240 410 610 290 1050 460
 python3 host/pi5/debug.py drag 630 56 658 70
 python3 host/pi5/debug.py move 600 300
 python3 host/pi5/debug.py key 1
@@ -546,7 +549,10 @@ python3 host/pi5/debug.py reboot
 ```
 
 Coordinates are landscape pixels from the top left. A tap sends a
-left-button click marked as direct touch, hiding the arrow. Move and
+left-button click marked as direct touch, hiding the arrow.
+`multitap` takes 1–16 pairs of coordinates and sends all contacts
+together, then lifts them together. It exercises direct-touch clients
+without synthesizing pointer clicks or Home gestures. Move and
 drag use mouse input and show it again. The tree reports visibility
 in `cursor`. Keys use Linux input codes (1 is Escape). Screenshots
 require a new filename. Stats count completed presentations, requested
@@ -2342,8 +2348,10 @@ nonempty pages, including a changed program, malformed segments,
 overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
-for a keyboard and pointer walkthrough with screenshots. The walkthrough
-moves `main`, opens the saved program from a drawing, then edits
+for a keyboard and pointer walkthrough with screenshots. It first
+duplicates a closed counter, edits the copy and checks both values
+after an offline restart with a same-code lookalike on `main`.
+The drawing walkthrough moves `main`, opens the saved program from a drawing, then edits
 `sketch.client.radius` in a private branch. It checks the starting hash,
 switches windows mid-edit and verifies the two definitions separately.
 It runs the private pen beside the open drawing, draws in the trial,
@@ -2352,8 +2360,9 @@ on both pages and moves the branch again. It cancels one review, adopts
 the tested pen, then reopens through an alias and compares every pixel
 with the latest original. It sets the tested pen as the default, restarts,
 creates a drawing, reverts to Original and reopens the new drawing to
-verify its saved revision. Use a normal boot with
-the build port for trials. Preloading programs with `prog0=` disables
+verify its saved revision. It duplicates a blank saved with the tested
+pen and checks that the original stays blank. Use a normal boot with
+the build port for creation, duplication and trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The disconnected test guest has no font origin. **Keep Offline** must
 report the missing assets and leave the open drawing alone. To test
@@ -2486,6 +2495,19 @@ It checks scope, the exact SVG bytes, conflicting writes on either side of
 comparison, malformed settings and repair, pinned reads, rename, deletion
 and recreation. The settings sample belongs to the test. The editor has
 no document-specific parser.
+
+To exercise [Home’s starter](../src/sys/home/launch/starter.g) and the
+editor together, run the [launch test](../src/tests/text_editor/launch.g).
+It supplies the scene handshake, queues an edit before the first frame
+acknowledgement, requests a window close and saves with Command-S.
+The supplier checks the bytes before and after closing.
+
+```sh
+./run.sh incognito=1 fs=0 fsclient=1 fsids=5200-5250 \
+  prog0=/garden/_build/programs/sys/home/launch/starter.g.bin \
+  prog1=/garden/_build/programs/sys/text_editor.g.bin \
+  _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
+```
 
 ### Sketch with two local views
 
@@ -3161,6 +3183,23 @@ after its helper appears, and submit a new request from main. The fixture
 reports cancellation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
+### Waiting for a file to change
+
+```sh
+gmake
+gmake _build/storeverify
+python3 -B tests/fs-wait.py
+```
+
+A second cell with a read-only grant follows a file while the first saves
+it, saves a burst, renames it, deletes it and creates another at its name.
+Another wait follows an alias through an edit and a new target.
+The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
+exchanges, and checks that every session comes back. Last, one save wakes
+a wait in each of the other seven sessions. `tests/fs-peer.py` covers a
+merge from another machine and `tests/vault-membership.py` sign-out.
+Add `--measure` for [close and wake times](measurements/fs-wait.md).
+
 ### Paired filesystem sync
 
 On an Apple silicon Mac, run from the repository root.
@@ -3480,8 +3519,9 @@ continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
 eight private session slots with read-only grants and leaves one root
-handle open in each. Sign-out closes every idle reply channel and
-prevents reattachment. After sign-in to the same account, an ordinary
+handle open in each. Half of them wait for that file to change. Sign-out
+answers those with `Denied`, closes every idle reply channel and prevents
+reattachment. After sign-in to the same account, an ordinary
 session still refuses writes under the reader role and opens all
 sixteen available file handles. Last, the vault
 fills every ordinary row within each program's quota, and the filesystem
