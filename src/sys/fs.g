@@ -828,7 +828,11 @@ fn nextchange now ref Turn -> rchan bool = {
 }
 
 -- What a session keeps of its request while it waits.
-type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token, mode int
+type Wait = rec
+  filesystem arr 16 byte,
+  file int,
+  seen std.fs.Token,
+  mode int
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
