@@ -324,8 +324,15 @@ static bool splice(struct plan* p, uint32_t d, uint32_t start, uint32_t end) {
             if (u->toks[k].kind == T_COMMENT)
                 return false;
         start = t->off + t->len;
-        if (quoted(p->ck, i))
+        if (quoted(p->ck, i)) {
             start++;
+            /* A closing quote can be the only separator before the
+             * next path. Stored forms omit unused imports, so joining
+             * two words here could go unnoticed by verification. */
+            if (e->kind == N_NS_PATH && e->next && g->data[g->used - 1] != '`' && start < end
+                && u->src[start] >= 'a' && u->src[start] <= 'z' && !append(g, " ", 1))
+                return false;
+        }
     }
     return start <= end && append(g, u->src + start, end - start);
 }

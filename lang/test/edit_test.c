@@ -304,6 +304,17 @@ static void moves(struct graph* g) {
     assert(edit_add(&base, "x.lib.fs", "fn f = 2\n", overlay, uses, &group));
     expect_file("x.g", "fn e = { use @`use`@lib. -- note\n fs; fs.f () }\n");
 
+    struct fixture adjacent[] = {
+        { "use.g", "fn g = 3\n" },
+        { "lib.g", "fn f = 1\n" },
+        { "zlib.g", "fn h = 2\n" },
+        { "x.g", "fn e = { use @`use`lib; 1 }\n" },
+        { NULL, NULL },
+    };
+    base = pin(0, 13, adjacent);
+    assert(edit_move(&base, "use", "z", overlay, adjacent, &group));
+    expect_file("x.g", "fn e = { use @z lib; 1 }\n");
+
     struct fixture hidden[] = {
         { "x.g", "fn a -> int = 1\n" },
         { "x/sub.g", "fn  e x int -> int = a () + x -- a ()\n" },
