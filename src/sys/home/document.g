@@ -6,15 +6,22 @@
 -- beside its open drawings.
 const LIMIT int = 2048
 
-type Kind = enum#u32 Read#0 | Save#1 | Create#2
+type Kind = enum#u32 Read#0 | Save#1 | Create#2 | Open#3
 
 -- A save replaces the whole text of the edition it was made from. A
 -- document without a file is created at name, or at the next free one.
+-- Open changes to another file.
 type Ask = rec
   what Kind,
   base int,
+  file std.fs.FileRef,
   name buffer 64 byte,
   text buffer LIMIT byte
+
+-- What else is in the folder the program was given, to choose from.
+const SHELF int = 16
+
+type Entry = rec file int, name buffer 48 byte
 
 -- What the program last found. The edition counts the texts it has read
 -- or saved. A file that cannot be used as text is readable when repaired:
@@ -28,7 +35,10 @@ type State = rec
   readable std.fs.Status,
   failure std.fs.Status,
   unsettled bool,
-  news bool
+  news bool,
+  filesystem arr 16 byte,
+  shelf buffer SHELF Entry,
+  more bool
 
 -- ---- The page's end ----
 
@@ -48,18 +58,19 @@ type Link = rec
 
 -- What the program starts with. The first read is already asked for. When
 -- that cell cannot start or ends, its answers close.
-fn begin l ref Link, root std.fs.Root -> Start = {
+fn begin l ref Link, root std.fs.Root, folder str -> Start = {
   let ask, requests = channel Ask 1
   let reply, states = channel State 1
   l.asks = Some ask
   l.answers = Some states
   l.busy = false
   reread l
-  Start { root, requests, reply }
+  Start { root, requests, reply, look.words folder }
 }
 
 fn available l ref Link -> bool = if l.asks then true else false
 fn reread l ref Link = submit l { base = l.base }
+fn open l ref Link, file int = submit l { what = Open, base = l.base, file = std.fs.FileRef { l.now.filesystem, file } }
 
 fn save l ref Link, what Kind, name str, text str = {
   var q = Ask { what = what, base = l.base }
@@ -70,7 +81,7 @@ fn save l ref Link, what Kind, name str, text str = {
 
 fn submit l ref Link, q Ask = {
   if l.busy then return
-  let saving = q.what != Read
+  let saving = q.what == Save || q.what == Create
   select {
     send l.asks q ok => {
       l.busy = ok
@@ -108,9 +119,32 @@ fn answered l ref Link, message opt State -> bool = {
   false
 }
 
+-- What the desktop needs to open a document in another program.
+type Volume = rec tx opt wchan std.fs.Attach
+
+global volume Volume
+
+-- Open the document in the text editor. The page follows its saves.
+fn edit l ref Link, window int, title str = {
+  if let root = lend (ref volume) then launch.edit window root l.now.file title
+}
+
+fn lend held ref Volume -> opt std.fs.Root = {
+  if let tx = held.tx then {
+    held.tx = Some (clone tx)
+    return Some std.fs.Root { tx }
+  }
+  None
+}
+
 -- ---- The program ----
 
-type Start = rec root std.fs.Root, asks rchan Ask, answers wchan State
+-- The folder is listed with every read. It can be empty.
+type Start = rec
+  root std.fs.Root,
+  asks rchan Ask,
+  answers wchan State,
+  folder buffer 64 byte
 
 -- Which file this desktop uses. Before the first save there is none. A
 -- request without a file is a creation whose receipt has yet to be read.
@@ -153,7 +187,7 @@ fn main start Start = {
     resting = why != fs.Ok && why != fs.Missing
     if resting then continue
     now.news = if asked then false else true
-    if let q = asked then perform (ref root) q else read (ref root)
+    if let q = asked then perform (ref root) q start.folder else read (ref root) start.folder
     resting = now.status == fs.Full
     now.file = choice.file
     now.unsettled = unsettled ()
@@ -192,26 +226,31 @@ fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
 -- outcome before saving again, or it makes two files. A rename changes
 -- the revision too. When the text is still the one the draft was made
 -- from there is nothing to ask the person, so save over it once more.
-fn perform root ref std.fs.Root, q Ask = {
+fn perform root ref std.fs.Root, q Ask, folder str = {
   use std.fs
-  if q.what == Create then {
-    choice = Choice { }
+  if q.what == Create || q.what == Open then {
+    choice = Choice { file = q.file }
+    if q.what == Open then commit choice
     trim now.text
+    now.edition = now.edition + 1
     now.readable = fs.Ok
     now.status = fs.Ok
   }
-  var reread = q.what == Read || unsettled ()
+  let looking = q.what == Read || q.what == Open
+  var reread = looking || unsettled ()
+  let before = choice.file.file
   for _ in 0..2 {
-    if reread then read root
-    if q.what == Read then return
+    if reread then read root folder
+    if looking then return
     let known = q.what == Create || q.base == now.edition
     now.failure = if now.status != fs.Ok then now.status else if known then write root q.name q.text else fs.Conflict
+    if now.failure == fs.Ok && choice.file.file != before && folder.len > 0 then read root folder
     if now.failure != fs.Conflict || !known then return
     reread = true
   }
 }
 
-fn read root ref std.fs.Root = {
+fn read root ref std.fs.Root, folder str = {
   use std.fs
   seen = None
   let connected, access = connect root fs.Ordinary 1
@@ -226,7 +265,8 @@ fn read root ref std.fs.Root = {
       }
       commit choice
     }
-    if choice.file.file == 0 then return
+    if folder.len > 0 then now.status = list (ref s) folder
+    if choice.file.file == 0 || now.status != fs.Ok then return
     let file = fs.lookup (ref s) choice.file.file
     now.status = file.status
     if file.status != fs.Ok then return
@@ -236,6 +276,38 @@ fn read root ref std.fs.Root = {
     if loaded != fs.CrossFilesystem then seen = Some file.info.revision
     if loaded == fs.Ok || loaded == fs.Invalid || loaded == fs.Conflict then accept loaded fresh file.info.revision else now.status = loaded
   }
+}
+
+-- A folder nobody has made yet is empty. Aliases and folders are no
+-- documents. A long name is cut before a character, never inside one.
+fn list s ref std.fs.Session, folder str -> std.fs.Status = {
+  use std.fs
+  trim now.shelf
+  now.more = false
+  let parent = fs.open s folder fs.READ (fs.any ())
+  if parent.status == fs.Missing then return fs.Ok
+  if parent.status != fs.Ok then return parent.status
+  let entries = fs.list s parent.file
+  let _ = fs.close s parent.file 0 { }
+  if entries.status != fs.Ok then return entries.status
+  loop {
+    let row = fs.next s entries.file
+    if row.status != fs.Ok then break
+    let _ = fs.close s row.file 0 { }
+    now.filesystem = row.info.filesystem
+    if !fs.hasblob row.info then continue
+    if now.shelf.len == SHELF then {
+      now.more = true
+      break
+    }
+    var entry = Entry { file = row.info.file }
+    var end = look.min row.count 48
+    while end > 0 && end < row.count && row.data[end] & 192 == 128 { end = end - 1 }
+    for c in row.data[0..end] { push entry.name c }
+    push now.shelf entry
+  }
+  let _ = fs.close s entries.file 0 { }
+  fs.Ok
 }
 
 fn choose info std.fs.FileInfo = {
