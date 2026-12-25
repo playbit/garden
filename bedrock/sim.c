@@ -75,6 +75,7 @@ static uint64_t paced; /* of those, the ones that are not the GPU's cell's */
 static uint64_t timers[SIM_TIMERS];
 static uint32_t running = NONE; /* the thread with the turn, for a stall's message */
 static bool     failed;         /* no thread runs again */
+static bool     looking;        /* between orders: what the cells answer takes no time at all */
 
 static int64_t  port = -1;
 static char     out[OUT_MAX];
@@ -364,8 +365,7 @@ void sim_step(struct cell* c, bool asleep) {
     struct party* p = &parties[c->index];
     p->steps++;
     steps++;
-    paced += !runs_gpu(c->index);
-    if (paced > STEPS_FREE && !runs_gpu(c->index))
+    if (!looking && !runs_gpu(c->index) && ++paced > STEPS_FREE)
         now += STEP_NS;
     if (steps == STEPS_MAX)
         fail("FAIL runaway: many steps and the instant does not end. Last to run:", c);
@@ -409,8 +409,19 @@ static int64_t serve(int64_t timeout) {
     return n;
 }
 
+/* The host's GPU has answered all it was asked. What it has yet to say to
+ * a cell that ended goes nowhere. */
+static bool gpu_quiet(void) {
+    if (gpu_slot < 0)
+        return true;
+    bedrock_lock();
+    enum cell_state state = bedrock_cell((uint32_t)gpu_slot)->state;
+    bedrock_unlock();
+    return (state != CELL_RUNNABLE && state != CELL_WAITING) || gpu_ring_idle();
+}
+
 /* Until no thread is ready, the flush thread's writes are done and the
- * host's GPU has answered all it was asked. */
+ * host's GPU is quiet. */
 static void settle(void) {
     uint64_t last = steps;
     uint64_t deadline = bedrock_host_ns() + STALL_NS;
@@ -419,7 +430,7 @@ static void settle(void) {
         int64_t served = failed ? 0 : serve(0);
         if (failed || turn != 0)
             continue;
-        bool quiet = gpu_slot < 0 || gpu_ring_idle();
+        bool quiet = gpu_quiet();
         if (served == 0 && quiet)
             return;
         if (served == 0)
@@ -533,7 +544,7 @@ static void answer(const char* s) {
 
 static void put_link(struct text* t) {
     static const char* const names[SIM_LINK_COUNTS] = {
-        "sent=", "heard=", "full=", "lost=", "unheard=", "waiting="
+        "sent=", "heard=", "overtaken=", "full=", "lost=", "unheard=", "waiting="
     };
     for (uint32_t k = 0; sim_link_is_open() && k < 2 * SIM_LINK_COUNTS; k++) {
         put(t, k < SIM_LINK_COUNTS ? " link0." : " link1.");
@@ -711,7 +722,9 @@ int sim_readable(int64_t fd) {
 
 /* The boot runs at the first instant, then the clock stands until an order
  * moves it. Between orders the agent port is served, so that a look through
- * the gateway runs what cells it needs at the time the clock stands at. */
+ * the gateway runs what cells it needs at the time the clock stands at. Each
+ * look has STEPS_MAX of its own and spends none of the instant's free steps,
+ * so that however many there are, the clock stays. */
 _Noreturn void sim_main(void) {
     turn = 1;
     end_instant();
@@ -722,8 +735,11 @@ _Noreturn void sim_main(void) {
         while (end < in_len && in[end] != '\n')
             end++;
         if (end == in_len) {
+            looking = true;
+            steps = 0;
             (void)serve(-1);
             settle();
+            looking = false;
             sim_flush();
             continue;
         }

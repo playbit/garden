@@ -10,7 +10,7 @@ boot simlink=1 _build/tests/sim_link/sender.g.bin _build/tests/sim_link/receiver
 do link both latency 20ms
 do link both jitter 2ms
 do link both rate 250000
-do link both queue 10000
+do link both queue 9000
 do link both loss 10
 do link both reorder 20
 

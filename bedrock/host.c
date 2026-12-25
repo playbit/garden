@@ -160,11 +160,12 @@ int64_t host_thread_start(struct cell* c) {
     if (vm_refuse()) {
         return -LINUX_ENOMEM;
     }
-    if (bedrock_sim) {
-        sim_thread(1 + c->index);
-    }
-    return linux_clone_thread(
+    int64_t r = linux_clone_thread(
         flags, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, thread_entry, c);
+    if (bedrock_sim && r >= 0) {
+        sim_thread(1 + c->index); /* it waits for the turn, which this thread has */
+    }
+    return r;
 }
 
 void host_wake(volatile uint32_t* word) {

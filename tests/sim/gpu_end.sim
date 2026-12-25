@@ -1,0 +1,10 @@
+garden-sim 1
+# A program draws on the GPU and ends, and then the GPU's own cell and init
+# do. The run is over then, whatever the host's service had yet to answer.
+world garden
+seed 1
+boot gpu=0 _build/apps/gpu.g.bin _build/tests/gpu_show.g.bin
+run idle
+expect event "exit 1 gpu_show.g.bin 0"
+expect event "exit 0 gpu.g.bin 0"
+expect live == 0

@@ -23,7 +23,7 @@
 
 struct flight {
     uint64_t due;    /* 0: free */
-    uint64_t leaves; /* when its last byte is on the wire */
+    uint64_t starts; /* when its first byte is on the wire, and it waits no more */
     uint64_t number;
     uint32_t size;
     bool     lost;
@@ -36,7 +36,8 @@ struct way {
     uint32_t       bedrocks; /* its other end */
     uint64_t       set[SIM_LINK_SETTINGS];
     uint64_t       count[SIM_LINK_COUNTS];
-    uint64_t       free_at; /* when the last packet sent leaves */
+    uint64_t       free_at; /* when the last byte sent is on the wire */
+    uint64_t       newest;  /* the highest number heard */
     struct flight* flights;
 };
 static struct way way[2] = {
@@ -95,7 +96,7 @@ uint64_t sim_link_count(uint32_t i, enum sim_link_count which) {
         return w->count[which];
     uint64_t waiting = 0;
     for (uint32_t k = 0; k < FLIGHTS; k++) {
-        if (w->flights[k].due != 0 && w->flights[k].leaves > sim_now())
+        if (w->flights[k].due != 0 && w->flights[k].starts > sim_now())
             waiting += w->flights[k].size;
     }
     return waiting;
@@ -123,15 +124,14 @@ static void timer_arm(void) {
     sim_timer_set(SIM_ARRIVAL, f == NULL ? 0 : f->due);
 }
 
-/* When packet f of w leaves and arrives. Three draws for each, so that a
+/* When packet f of w starts and arrives. Three draws for each, so that a
  * setting's change moves no other's. */
 static void schedule(struct way* w, struct flight* f, uint32_t i) {
-    uint64_t start = w->free_at > sim_now() ? w->free_at : sim_now();
-    f->leaves = start + (f->size * SECOND + w->set[SIM_LINK_RATE] - 1) / w->set[SIM_LINK_RATE];
-    w->free_at = f->leaves;
+    f->starts = w->free_at > sim_now() ? w->free_at : sim_now();
+    w->free_at = f->starts + (f->size * SECOND + w->set[SIM_LINK_RATE] - 1) / w->set[SIM_LINK_RATE];
     f->lost = sim_draw(i) % THOUSAND < w->set[SIM_LINK_LOSS];
     bool late = sim_draw(i) % THOUSAND < w->set[SIM_LINK_REORDER];
-    f->due = f->leaves + w->set[SIM_LINK_LATENCY] + sim_draw(i) % (w->set[SIM_LINK_JITTER] + 1);
+    f->due = w->free_at + w->set[SIM_LINK_LATENCY] + sim_draw(i) % (w->set[SIM_LINK_JITTER] + 1);
     if (late)
         f->due += w->set[SIM_LINK_LATENCY]; /* behind those sent after it */
 }
@@ -152,10 +152,13 @@ int64_t sim_link_send(uint32_t object, const uint8_t* bytes, uint64_t size) {
     struct flight* f = NULL;
     for (uint32_t k = 0; k < FLIGHTS && f == NULL; k++)
         f = w->flights[k].due == 0 ? &w->flights[k] : NULL;
+    /* One that finds the wire free does not wait, however short the queue. */
+    bool room = w->free_at <= sim_now()
+             || sim_link_count(i, SIM_LINK_WAITING) + length <= w->set[SIM_LINK_QUEUE];
     if (memcmp(m.address, to, sizeof to) != 0 || m.port != PORT) {
         w->count[SIM_LINK_LOST]++;
         sim_packet("drop no-route", i, number, length);
-    } else if (f == NULL || sim_link_count(i, SIM_LINK_WAITING) + length > w->set[SIM_LINK_QUEUE]) {
+    } else if (f == NULL || !room) {
         w->count[SIM_LINK_FULL]++;
         sim_packet("drop full", i, number, length);
     } else {
@@ -190,6 +193,8 @@ void sim_link_arrive(void) {
         sim_packet("drop unheard", i, f->number, f->size);
     } else {
         w->count[SIM_LINK_HEARD]++;
+        w->count[SIM_LINK_OVERTAKEN] += f->number < w->newest;
+        w->newest = f->number > w->newest ? f->number : w->newest;
         sim_packet("hear", i, f->number, f->size);
         uint64_t size = offsetof(struct sys_udp_datagram, data) + f->size;
         if (queue_push(object_queue(to), (const uint8_t*)&m, size, NULL, 0, UINT32_MAX, 0, 0)

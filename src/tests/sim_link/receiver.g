@@ -1,5 +1,6 @@
 -- The end that hears (tests.sim_link).
 -- The sender still needs the last acknowledgement, whatever the link loses.
+-- So this end stays until the connection has been idle for 30 s.
 fn main startup cap Mailbox = {
   var g = grants startup
   var peer = std.quic.device.Address { port = 1000 }
@@ -16,5 +17,5 @@ fn main startup cap Mailbox = {
   }
   assert read == TOTAL
   print "received the end after " read " bytes\n"
-  loop { turn g peer }
+  while conn.result == std.quic.Ok { turn g peer }
 }

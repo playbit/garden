@@ -22,6 +22,7 @@ enum sim_link_setting {
 enum sim_link_count {
     SIM_LINK_SENT,
     SIM_LINK_HEARD,
+    SIM_LINK_OVERTAKEN, /* of those, the ones heard after one sent later */
     SIM_LINK_FULL,
     SIM_LINK_LOST,
     SIM_LINK_UNHEARD, /* the receiver's Channel was full or gone */
