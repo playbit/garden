@@ -1286,10 +1286,10 @@ local head and the received history available for recovery.
 | [Checked START](source-build.md#selecting-a-runtime) | Link and start in one gateway turn so collection cannot intervene. |
 | [`spawn prog`](source-build.md#where-a8g-and-g2-meet) | Bedrock resolves P within the caller’s selection. An unselected caller can ask init for a prepared entry on a boot catalog miss. |
 
-Source checks the graph and emits C using the [shared front end](../lang/)
-and its [freestanding shim](../lang/cell/libc.c). Only verified Source gets the
-[private endpoint](source-build.md#the-private-compiler-endpoint)
-for guest Clang and LLD. The [build protocol](source-build.md#from-clicker-to-an-executable)
+Source uses the [shared front end](../lang/) for admission. It gives
+the [native G compiler](../src/sys/compiler/guest.g) an immutable closure
+and link inputs. Only verified Source gets the [private endpoint](source-build.md#the-private-compiler-endpoint).
+The [build protocol](source-build.md#from-clicker-to-an-executable)
 defines T, authentication and failure handling. A missing build with no
 compiler or a failed build returns the requested hash and reason.
 An unauthenticated binding is a miss. A corrupt fill fails this start.
@@ -1476,8 +1476,8 @@ Open:
    size, so that there is one way to store one and one way to read it.
 8. **Replicate graph history and refs.** Keep sessions and
    the binary cache local. [Graph roots](#4-the-graph)
-9. **Source is the only compiler caller.** The Linux worker runs inside
-   Garden and accepts the checked emitter output on its private endpoint.
+9. **Source is the only compiler caller.** Each build runs in a fresh
+   child with read-only input and a reply channel.
 10. **Pin Bedrock with the root.** Only the boot Space writer can
     select a replacement. [Boot contract](store.md#the-boot-space)
 

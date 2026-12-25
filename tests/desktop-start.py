@@ -10,6 +10,7 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs
 from desktop.recovery import cell_records, show_home, wait as eventually
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,7 +150,7 @@ fn helper tx wchan int = {
         conversation()
 
     def jobs():
-        return log().count("cc-service: build ")
+        return app_jobs(log())
 
     def counter():
         ticks = re.findall(r"headless tick (\d+)", log())

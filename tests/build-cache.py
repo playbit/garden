@@ -11,6 +11,8 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs, check_program
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
@@ -62,7 +64,7 @@ def main(measure):
                     direct = subprocess.check_output([ROOT / "tools/build-app.sh", program],
                                                      cwd=ROOT, text=True).strip()
                     end = time.monotonic_ns()
-                    assert a.read_bytes() == Path(direct).read_bytes()
+                    check_program(a.read_bytes(), Path(direct).read_bytes())
                     if i:
                         print("measurement", app, i, "flat", a.stat().st_size,
                               "port-ms", round((middle-begin)/1e6, 2),
@@ -85,11 +87,11 @@ def main(measure):
                 'fn main = {\n  assert std.text.inter.FONT.len == 78776\n'
                 '  print "verified G2 font\\n"\n}\n')
             # Include the unreachable-at-runtime filesystem test to exceed the
-            # one-megabyte transfer window within the emitted-C limit. Leave
-            # room for changes to the generated code with a literal too.
+            # one-megabyte transfer window. Leave room for changes to the
+            # generated code with a literal too.
             (tree / "g2big.g").write_text(
                 'fn main = {\n  let begin = monotime ()\n  if monotime () < begin then {\n'
-                '    write "' + 'x' * 16384 + '"\n'
+                '    write "' + 'x' * (192 << 10) + '"\n'
                 '    let tx, _ = channel std.fs.Attach\n    tests.fs_cross.main tx\n  }\n'
                 '  print "G2 over a megabyte\\n"\n}\n')
             boot()
@@ -99,17 +101,19 @@ def main(measure):
             assert code("c.hello") == b
             hello = code("tests.hello.main")
             edited = code("g2edit.main")
+
             def jobs():
-                return console.read_text(errors="replace").count("cc-service: build ")
+                return app_jobs(console.read_text(errors="replace"))
 
             before = jobs()
             exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
-            assert exported.read_bytes() == (BUILD / "tests/hello.g.bin").read_bytes()
+            check_program(exported.read_bytes(), (BUILD / "tests/hello.g.bin").read_bytes())
             assert jobs() == before + 1
             start(hello, "after-explicit-build")
             assert jobs() == before + 1
             garden("pin", "g2-corrupt-bytes", hello)
             start(hello, "warm")
+            assert jobs() == before + 1
             start(code("g2font.main"), "resource-start")
             assert "verified G2 font" in console.read_text(errors="replace")
             big = code("g2big.main")
@@ -127,7 +131,9 @@ def main(measure):
             garden("src", "import", tree)
             new = code("g2edit.main")
             assert new != edited and new not in garden("binaries")
+            before = jobs()
             start(new, "revision-two")
+            assert jobs() == before + 1
             garden("unpin", "app/revision-two")  # this revision must be collectible below
             assert "G2 revision two" in console.read_text(errors="replace")
             parent, child = code("tests.prog_spawn.main"), code("tests.prog_reader.main")
@@ -138,24 +144,26 @@ def main(measure):
             # Keep only the installed source root. Neither the parent nor the
             # child is in a ref, commit or live edit session after abort.
             garden("src", "open", "main", "offline")
-            # While the child is being compiled, the sibling overwrites the
-            # variable-sized source. The child must get the evaluated value.
+            # The child is prepared before launch. Its variable-sized
+            # argument must survive a sibling overwriting the source.
             garden("src", "put", "offline", "g2child", stdin=(
                 'fn main input arr byte = exit (try decode int input)\n'))
             garden("src", "put", "offline", "g2parent", stdin=(
                 'persist data arr byte\n'
-                'fn stamp -> MonoTime = {\n  yield ()\n  data = encode (int 66)\n  monotime ()\n}\n'
-                'global clock task MonoTime = spawn coro stamp\n'
-                'fn main = {\n  data = encode (int 59)\n  let begin = monotime ()\n'
+                'fn stamp = { data = encode (int 66) }\n'
+                'fn main = {\n  data = encode (int 59)\n'
                 '  let child = try spawn prog g2child.main data\n'
-                '  let end = monotime ()\n  let tick = try await clock\n'
-                '  assert tick - begin < (end - begin) / 2\n  assert try await child == 59\n'
+                '  let sibling = spawn coro stamp\n  try await sibling\n'
+                '  assert try decode int data == 66\n  assert try await child == 59\n'
                 '  print "installed child and concurrent sibling ran\\n"\n}\n'))
             root, offline = re.findall(HEX, garden("src", "hash", "offline", "g2parent.main"))
             assert "installed locally" in garden("src", "add", root)
             garden("src", "abort", "offline")
+            before = jobs()
             start(offline, "installed-parent")
-            assert "installed child and concurrent sibling ran" in console.read_text(errors="replace")
+            assert jobs() == before + 2
+            log = console.read_text(errors="replace").split(": installed-parent, ", 1)[1]
+            assert "installed child and concurrent sibling ran" in log and not app_jobs(log)
             # A type error in an independent function is a valid edit state.
             garden("src", "open", "unfinished", "draft")
             garden("src", "put", "draft", "working", stdin='fn main = print "draft works\\n"\n')
@@ -166,7 +174,8 @@ def main(measure):
             if measure:
                 bench()
             garden("halt")
-            print("first boot build port", port_bytes(), flush=True)
+            # Native jobs stay inside Garden. Only startup crosses the build port.
+            assert port_bytes() == (120, 1)
             boot()
             assert not jobs()
             start(hello, "persistent")
@@ -200,7 +209,9 @@ def main(measure):
             assert hello in refusal and "corrupt cache entry" in refusal, refusal
             listing = garden("binaries")
             assert f"binary {hello}:" not in listing and f"pin g2-corrupt-bytes: {hello}" in listing, listing
+            assert jobs() == 0
             start(hello, "rebuilt")
+            assert jobs() == 1
             garden("push", BUILD / "tests/hello.bin")
             start(b, "byte-hash")
             garden("halt")
@@ -222,6 +233,7 @@ def main(measure):
             garden("halt")
             boot()
             start(hello, "after-offline-collection")
+            assert jobs() == 0
             assert child in garden("binaries")
             garden("halt")
             assert port_bytes() == (120, 1)

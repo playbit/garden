@@ -10,6 +10,8 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import no_compiler
+
 BUILD = Path("_build")
 FIXTURE = Path("tests/fixtures/bootstrap")
 
@@ -107,7 +109,7 @@ def exercise(tmp):
             shutil.copyfile(extra, share / "first.bin")
             line = "first=1 -- /garden/first.bin /garden/_build/apps/init.bin"
         log = boot(line)
-        assert "cell 11: exit 0:" in log and "cc-service:" not in log, log
+        assert "cell 11: exit 0:" in log and no_compiler(log), log
         return log
 
     link.symlink_to(disk)
@@ -160,7 +162,7 @@ def exercise(tmp):
             log = garden("boot", "console=1", "cells=12", "network=0", "buildport=0", "system=" + root)
             assert f"the root {root} in slot trial" in log and f"G root code {code}, binary {digest}" in log, log
             assert f"init.bin, {first.stat().st_size} bytes" in log and "from slot trial" in log, log
-            assert "cc-service:" not in log and "cell 11: exit 0:" in log, log
+            assert no_compiler(log) and "cell 11: exit 0:" in log, log
             assert not re.search(r"store: [1-9]\d* commits", log), log
             assert "installed 3 entries" in log, log
             assert f"#system, {size} bytes" in log and "source: the source graph" not in log, log
@@ -230,8 +232,9 @@ def exercise(tmp):
 
         def check(log, *visits):
             assert f"this is Bedrock {bedrock}" in log, log
-            assert not any(x in log for x in ("cc-service:", "source: the source graph",
-                                              "gateway:", "home: on screen", "compositor:")), log
+            assert no_compiler(log), log
+            assert not any(x in log for x in ("source: the source graph", "gateway:", "home: on screen",
+                                              "compositor:")), log
             assert re.findall(r"offline: visit (\d+)", log) == list(map(str, visits)), log
             assert log.count("offline: child 7") == len(visits), log
             assert log.count("bootstrap: G root ready") == 1 and "cell 11: exit 0:" in log, log

@@ -162,7 +162,7 @@ page permissions that Bedrock grants.
 ```mermaid
 flowchart TB
   subgraph host["Linux host"]
-    CC["Compiler service<br/>Clang and LLD"]
+    CC["Compiler service<br/>startup authentication"]
     BEDROCK["Bedrock — Garden's kernel, running in userspace<br/>capability tables, memory objects, channels, spaces, the Display, the input devices, the inspector's tables"]
     STORE["the store: persistent spaces on a block device"]
     GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside Bedrock on the Pi (M7)"]
@@ -172,13 +172,16 @@ flowchart TB
     B["app B"]
     C["compositor<br/>holds the Display and the Input, keeps the scene graph, draws it with the GPU"]
     G["gpu cell (M7)"]
-    T["Source cell<br/>G front end and C emitter"]
+    T["Source cell<br/>graph and admission"]
+    COMP["Native G compiler child"]
   end
   A -- "rings + doorbell" --> BEDROCK
   B -- "rings + doorbell" --> BEDROCK
   C -- "rings + doorbell" --> BEDROCK
   T -- "private compiler endpoint" --> BEDROCK
-  BEDROCK -- "compiler jobs" --> CC
+  BEDROCK -- "startup exchange" --> CC
+  T -- "read-only snapshot" --> COMP
+  COMP -- "executable or diagnostic" --> T
   A -- "scene records: a ring in a Memory object" --> C
   B -- "scene records" --> C
   A -. "WebGPU's wire" .-> G

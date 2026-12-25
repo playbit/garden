@@ -402,7 +402,7 @@ static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
     return want == WAIT_INFO ? "compiler INFO deadline expired" : "compiler reply deadline expired";
 }
 
-#ifndef NATIVE_GUEST
+#ifdef LLVM_CONTROL
 /* A ROOM is a hint. Retain this slice until the port accepts it. */
 static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     const uint8_t* p = data;
@@ -740,8 +740,8 @@ static int64_t cache_reply(
     return INIT_E_BUILD;
 }
 
-#ifdef NATIVE_GUEST
-    #include "tests/compiler/source.h"
+#ifndef LLVM_CONTROL
+    #include "apps/source_native.h"
 #else
 /* Never interpolate graph text into the assembler. Only fixed symbol
  * names and numeric values from init's checked, frozen artifact. */
@@ -784,35 +784,31 @@ static int compile_program(
         && g->m->text_len <= GRAPH_TEXT_MAX - BUILD_C_MAX)
         build_buffer = (uint8_t*)g->m->text + GRAPH_TEXT_MAX - BUILD_C_MAX;
     if (!build_buffer) {
-        out_put(g->err, "source: graph workspace is too small for emitted C\n");
+        out_put(g->err, "source: graph workspace is too small for compiler input\n");
         return 2;
     }
-#ifdef NATIVE_FROZEN
-    /* build_files can reuse the graph model as output space. */
-    uint8_t root[32];
-    if (name) {
-        const uint8_t* id = graph_model_source(g, name);
-        if (!id)
-            return 2;
-        memcpy(root, id, sizeof root);
-    }
+#if !defined(LLVM_CONTROL) && !defined(NATIVE_CHECKED)
+    uint8_t roots[96];
+    if (native_roots(g, name, roots))
+        return 2;
 #endif
     status = build_files(g);
     if (private_build && lookup_expired())
         goto expired;
     if (status)
         return status;
+#if defined(LLVM_CONTROL) || defined(NATIVE_CHECKED)
     struct out sink = { emit_bytes, NULL };
+#endif
     unit_size = 0;
-#ifdef NATIVE_GUEST
+#ifndef LLVM_CONTROL
     bool                  runtime = x && x->kind == EXPORT_RUNTIME;
     struct native_request request = { 0 };
-    #ifdef NATIVE_FROZEN
-    if (!runtime)
-        status = native_frozen(g, name, root, &request);
-    else
+    #ifdef NATIVE_CHECKED
+    status = native_checked(g, &sink, runtime, name, &request);
+    #else
+    status = native_frozen(g, name, roots, &request);
     #endif
-        status = native_checked(g, &sink, runtime, name, &request);
     if (runtime && !status)
         goto submit;
 #else
@@ -869,7 +865,7 @@ static int compile_program(
     }
 submit:
     if (!unit_size || unit_size > BUILD_C_MAX) {
-        out_put(g->err, "source: emitted C exceeds build port bounds\n");
+        out_put(g->err, "source: compiler input exceeds build port bounds\n");
         return 2;
     }
     if (private_build && lookup_expired())
@@ -880,7 +876,7 @@ submit:
     const char* failure = wait_compiler(WAIT_INFO, until);
     if (!failure && !h.id)
         failure = "compiler job ID exhausted";
-#ifdef NATIVE_GUEST
+#ifndef LLVM_CONTROL
     if (!failure)
         failure = native_build(&request, x, link, until);
 #else
@@ -899,9 +895,11 @@ submit:
         status = build_result(x);
         complete = 0;
     } else {
+#ifdef LLVM_CONTROL
         /* An interrupted job can still have reply bytes in the stream.
          * A full queue that cannot admit them aborts the exchange like a timeout. */
         retire_compiler();
+#endif
         out_printf(g->err, "source: %s\n", failure);
         status = 2;
     }
@@ -2508,6 +2506,14 @@ static void wait_taken(void) {
 const uint32_t cell_starts_itself = 1;
 
 void cell_main(const struct sys_boot_info* boot) {
+#ifndef LLVM_CONTROL
+    if (boot->entry == 1) {
+        struct sys_boot_info child = *boot;
+        child.entry = 0;
+        native_main(&child);
+        return;
+    }
+#endif
     gateway = (int64_t)boot->boot_cap;
     if (gateway == 0) {
         fail("no boot endpoint: run with source=<this cell> and gateway=");

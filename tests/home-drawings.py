@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs
 from edr import png
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -717,7 +718,7 @@ def run(out, tree, origin):
     assert moved not in (pin, newer) and changed != code
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert log.count("cc-service: build ") == 3  # Volume, opener and its named view once each.
+    assert app_jobs(log) == 3  # Volume, opener and its named view once each.
     garden("halt")
     boot()
     wait('"My Garden"')
@@ -755,7 +756,7 @@ def run(out, tree, origin):
     assert after[k:k+3] != private[k:k+3]
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert log.count("cc-service: build ") == 2  # Only the private opener and view.
+    assert app_jobs(log) == 2  # Only the private opener and view.
     # The installed launcher now has a different default opener. The
     # existing drawing still selects its saved program on the same volume.
     root = garden("src", "hash", "main", "legacy.main").split()[0]
