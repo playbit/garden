@@ -2346,12 +2346,12 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk
 
 Two named desktops keep separate [Clock documents](home.md#the-clock-document)
 in one filesystem while the test edits, breaks, repairs and removes them
-from another session. The second boot reads both choices back after a
+from another session, and each desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
-to change the offset in Home's Settings, reboot and find it kept, with a
-screenshot of each step. It uses a disposable store.
+to change the offset in Home's Settings and in the text editor, reboot
+and find it kept, with a screenshot of each step. It uses a disposable store.
 
 ### Drawings in Home
 

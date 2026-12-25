@@ -52,20 +52,16 @@ fn parse text str -> Parsed = {
   found
 }
 
--- Four digits hold every offset, so the sum cannot overflow.
+-- Clamp while reading, so no length of number can overflow.
 fn number text str, start int, end int -> Parsed = {
   var i = start
   let negative = i < end && text[i] == 45
   if i < end && (negative || text[i] == 43) then i = i + 1
   if i == end then return Parsed { problem = Number }
-  if end - i > 4 then {
-    for c in text[i..end] { if c < 48 || c > 57 then return Parsed { problem = Number } }
-    return Parsed { problem = Range }
-  }
   var n = 0
   while i < end {
     if text[i] < 48 || text[i] > 57 then return Parsed { problem = Number }
-    n = n * 10 + int text[i] - 48
+    n = look.min (LAST + 1) (n * 10 + int text[i] - 48)
     i = i + 1
   }
   if negative then n = -n
@@ -108,8 +104,8 @@ global text buffer LIMIT byte
 
 global revision std.fs.Token
 
--- Counts the texts read or saved. A save names the one the page showed,
--- so an edit that arrives after the press is a conflict, never lost.
+-- Counts the texts read or saved. A draft keeps the one it was made
+-- from, so it can never be saved over a text the person has not seen.
 global edition int
 
 global base int
@@ -128,7 +124,7 @@ global failure std.fs.Status
 global wanted int
 global busy bool
 
-type Ask = enum#u32 Read#0 | Save#1 | Changed#2
+type Ask = enum#u32 Read#0 | Save#1 | Replace#2 | Changed#3
 
 global asks opt wchan Ask
 
@@ -152,11 +148,15 @@ fn ask what Ask = {
 }
 
 fn save = {
+  base = edition
+  submit Save
+}
+
+fn submit what Ask = {
   if busy then return
   if let value = draft then {
     wanted = value
-    base = edition
-    ask Save
+    ask what
   }
 }
 
@@ -168,25 +168,28 @@ fn change minutes int = {
 fn utc = choose_offset 0
 
 fn choose_offset minutes int = {
+  if draft then { } else base = edition
   draft = Some minutes
   failure = std.fs.Ok
-  save ()
+  submit Save
   std.ui.again ()
 }
 
--- The file is gone. Keep what the clock shows and give it a new file.
+-- The file is out of reach. Give what the clock shows a new one.
 fn recreate = {
   if busy then return
   choice = Choice { }
   trim text
   problem = Fine
+  status = std.fs.Ok
   replace ()
 }
 
--- Save the offset on screen over whatever the document says now.
+-- Write a whole new document over whatever this one says now.
 fn replace = {
   if draft then { } else draft = Some offset
-  save ()
+  base = edition
+  submit Replace
 }
 
 fn discard = {
@@ -214,7 +217,7 @@ fn answered message opt bool = {
   if message then {
     if !message then return std.ui.again ()
     busy = false
-    if failure == std.fs.Ok then save ()
+    if failure == std.fs.Ok then submit Save
   } else {
     busy = false
     asks = None
@@ -228,16 +231,17 @@ fn answered message opt bool = {
 -- open drawings can hold all but one of the service's sessions. Settle a
 -- creation of unknown outcome before saving again, or it makes two files.
 -- A rename changes the revision too. When the text is still the one the
--- person saw there is nothing to ask them, so save over it again.
+-- draft was made from there is nothing to ask, so save over it again.
 fn follow given std.fs.Root, requests rchan Ask, reply wchan bool = {
   var root = given
   var what = Read
   var reread = false
   loop {
-    if what == Read || what == Changed && status == std.fs.Ok || reread || choice.file.file == 0 && choice.request.client != 0 then read (ref root)
-    if what == Save then {
-      failure = if base == edition then write (ref root) else std.fs.Conflict
-      if failure == std.fs.Conflict && base == edition then {
+    if what == Read || what == Changed && status == std.fs.Ok || reread || unsettled () then read (ref root)
+    if what == Save || what == Replace then {
+      let known = base == edition && (problem == Fine || what == Replace)
+      failure = if unsettled () then status else if known then write (ref root) else std.fs.Conflict
+      if failure == std.fs.Conflict && known then {
         reread = true
         continue
       }
@@ -270,6 +274,8 @@ fn watch given std.fs.Root, target std.fs.FileRef, known std.fs.Token, woke wcha
   } else status)
 }
 
+fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
+
 -- The revision to wait against, usable or not. Waiting against an older
 -- one returns at once, so a file that cannot be found has none.
 global seen opt std.fs.Token
@@ -281,7 +287,7 @@ fn read root ref std.fs.Root = {
   status = connected
   if let session = access then {
     var s = session
-    if choice.file.file == 0 && choice.request.client != 0 then {
+    if unsettled () then {
       let made = fs.recover (ref s) choice.request
       if made.status == fs.Ok then choose made.info else if made.status == fs.Missing then choice = Choice { } else {
         status = made.status
@@ -316,7 +322,7 @@ fn choose info std.fs.FileInfo = {
 fn body s ref std.fs.Session, file std.fs.Result, out ref buffer LIMIT byte -> std.fs.Status = {
   use std.fs
   if file.info.file != choice.file.file || !std.ap.equal file.info.filesystem choice.file.filesystem then return fs.CrossFilesystem
-  if (if file.info.alias then true else false) || !fs.hasblob file.info then return fs.Invalid
+  if !fs.hasblob file.info then return fs.Invalid
   let second, _ = fs.head s file.file 1
   if second != fs.End then return if second == fs.Ok then fs.Conflict else second
   let size = load int file.info.descriptor 8
@@ -361,6 +367,7 @@ fn write root ref std.fs.Root -> std.fs.Status = {
     if attempt == 1 && result.status == fs.Missing then return fs.Offline
     if result.status != fs.Offline then break
   }
+  if result.status == fs.Missing then status = fs.Missing
   if result.status != fs.Ok then return result.status
   if choice.file.file != result.info.file then {
     choose result.info
@@ -369,6 +376,7 @@ fn write root ref std.fs.Root -> std.fs.Status = {
   status = fs.Ok
   seen = Some result.info.revision
   accept fresh result.info.revision
+  base = edition
   if let latest = draft then { if latest == value then draft = None }
   fs.Ok
 }

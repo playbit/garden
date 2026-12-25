@@ -5,7 +5,7 @@
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
-type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Hears#6 | Breaks#7 | Vanishes#8 | Late#9 | Stale#10
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Hears#7 | Breaks#8 | Vanishes#9 | Late#10 | Stale#11
 
 type Shown = rec
   offset int,
@@ -16,7 +16,7 @@ type Shown = rec
   problem sys.home.clock.Problem
 
 -- Run the production task and its answers without a window.
-fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId = {
+fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestId, early int = {
   use sys.home.clock
   let ask, asks = channel clock.Ask 1
   let reply, answers = channel bool 1
@@ -24,7 +24,9 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
   clock.busy = true
   if unsettled.client != 0 then clock.choice = clock.Choice { request = unsettled }
   let _ = spawn coro clock.follow std.fs.Root { root } asks reply
-  clock.answered (recv answers)
+  -- A press can come before the first read has found the document.
+  if early != 0 then clock.change early
+  while clock.busy { clock.answered (recv answers) }
   var before = clock.revision
   for step in steps {
     match step.what {
@@ -49,6 +51,16 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, unsettled std.fs.RequestI
       Replace => clock.replace ()
       Discard => clock.discard ()
       Recreate => clock.recreate ()
+      -- Press again while the worker is finding out that the first press
+      -- lost to another editor, after it reads and before it answers.
+      Twice => {
+        trim clock.text
+        clock.revision = before
+        clock.change step.value
+        let known = clock.edition
+        while clock.edition == known { yield () }
+        clock.change step.value
+      }
     }
     while clock.busy { clock.answered (recv answers) }
     if step.what == Change then before = clock.revision
@@ -77,6 +89,7 @@ fn formats = {
   assert (clock.parse "offset_minutes = 841\n").problem == clock.Range
   assert (clock.parse "offset_minutes = -721\n").problem == clock.Range
   assert (clock.parse "offset_minutes = 99999999999999999999\n").problem == clock.Range
+  assert (clock.parse "offset_minutes = 00060\n").offset == 60
   refuses "offset_minutes =\n" clock.Number
   refuses "offset_minutes = -\n" clock.Number
   refuses "offset_minutes = 6x\n" clock.Number
@@ -147,8 +160,8 @@ fn main tx wchan std.fs.Attach = {
   var s = fs_client.connected (ref root)
   let first, a = channel Step
   let second, b = channel Step
-  let desk1 = try spawn cell desktop "first" (clone tx) a fs.RequestId { }
-  let _ = try spawn cell desktop "second" (clone tx) b fs.RequestId { }
+  let desk1 = try spawn cell desktop "first" (clone tx) a fs.RequestId { } 0
+  let _ = try spawn cell desktop "second" (clone tx) b fs.RequestId { } 0
   var one = Desk { first }
   var two = Desk { second }
   let fresh = tell (ref one) Look 0
@@ -173,6 +186,13 @@ fn main tx wchan std.fs.Attach = {
     assert late.failure == fs.Conflict && late.draft && late.offset == 120
     holds (ref s) made.file "# mine\noffset_minutes = 120\n"
     assert (tell (ref one) Save 0).offset == -465
+    put (ref s) made.file "# mine\noffset_minutes = 90\n"
+    assert (tell (ref one) Hears 90).status == fs.Ok
+    let twice = tell (ref one) Twice (-60)
+    assert twice.failure == fs.Conflict && twice.draft && twice.offset == 90
+    holds (ref s) made.file "# mine\noffset_minutes = 90\n"
+    let _ = tell (ref one) Discard 0
+    assert (tell (ref one) Change (-555)).offset == -465
     holds (ref s) made.file "# mine\noffset_minutes = -465\n"
     rename (ref s) made.file "Los Angeles"
     let moved = tell (ref one) Change 15
@@ -190,12 +210,22 @@ fn main tx wchan std.fs.Attach = {
     assert (tell (ref one) Breaks 0).problem == clock.Unknown
     assert (tell (ref one) Replace 0).problem == clock.Fine
     holds (ref s) made.file "offset_minutes = 330\n"
+    let kept = "# mine\noffset_minutes = noon\n"
+    put (ref s) made.file kept
+    let lost = tell (ref one) Change 15
+    assert lost.failure == fs.Conflict && lost.draft && lost.problem == clock.Number
+    assert (tell (ref one) Save 0).failure == fs.Conflict
+    holds (ref s) made.file kept
+    let _ = tell (ref one) Discard 0
+    assert (tell (ref one) Replace 0).offset == 330
     print "home_clock: malformed text kept the last offset until repaired or replaced\n"
     let file = fs.lookup (ref s) made.file
     assert (fs.delete (ref s) file.file (std.session.request ())).status == fs.Ok
     fs_namespace.release (ref s) file.file
-    let gone = tell (ref one) Vanishes 0
-    assert gone.status == fs.Missing && gone.offset == 330
+    assert (tell (ref one) Vanishes 0).offset == 330
+    let gone = tell (ref one) Change 15
+    assert gone.status == fs.Missing && gone.failure == fs.Missing && gone.offset == 330
+    let _ = tell (ref one) Discard 0
     let again = tell (ref one) Recreate 0
     assert again.status == fs.Ok && again.offset == 330 && again.file != made.file
     let latest = tell (ref one) Change 15
@@ -206,9 +236,11 @@ fn main tx wchan std.fs.Attach = {
   drop one
   assert try await desk1 == 0
   let retry, c = channel Step
-  let _ = try spawn cell desktop "first" (clone tx) c fs.RequestId { }
+  let _ = try spawn cell desktop "first" (clone tx) c fs.RequestId { } 60
   var three = Desk { retry }
-  let restarted = tell (ref three) Look 0
+  let early = tell (ref three) Look 0
+  assert early.draft && early.failure == fs.Conflict
+  let restarted = tell (ref three) Discard 0
   assert restarted.offset == 345 && restarted.file > 0 && restarted.problem == clock.Fine
   assert (tell (ref two) Look 0).offset == 60
   let lost = std.session.request ()
@@ -216,12 +248,12 @@ fn main tx wchan std.fs.Attach = {
   fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
   let made = fs.close (ref s) w.file fs.SYNC lost
   let third, d = channel Step
-  let _ = try spawn cell desktop "third" (clone tx) d lost
+  let _ = try spawn cell desktop "third" (clone tx) d lost 0
   var four = Desk { third }
   let settled = tell (ref four) Look 0
   assert settled.file == made.info.file && settled.offset == 45
   let fourth, e = channel Step
-  let _ = try spawn cell desktop "fourth" tx e (std.session.request ())
+  let _ = try spawn cell desktop "fourth" tx e (std.session.request ()) 0
   var five = Desk { fourth }
   let unmade = tell (ref five) Look 0
   assert unmade.file == 0 && unmade.offset == 0 && unmade.status == fs.Ok

@@ -82,10 +82,8 @@ to one window.
    draft and says that it has not been saved.
    The built-in default is UTC when no document has been chosen.
 2. **Another editor.** Edit the same file outside the Settings page.
-   [Observe the revision](file_system_plan.md#waiting-for-a-file-to-change)
-   and reopen it. Until that wait exists, Home reads the file when it
-   starts, on **Read Again** and after a conflicting save. Each reader validates the whole document before
-   switching. On malformed data keep the last usable value, or the
+   [Wait for a change](file_system.md#waiting-for-a-change) and reopen
+   it. Each reader validates the whole document before switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
 3. **Appearance.** Preview a copy in one window. Apply a complete
@@ -109,7 +107,7 @@ that become ordinary files. Keep unsaved previews local.
 
 #### The Clock document
 
-A Clock document is UTF-8 text of at most 4,096 bytes with one setting:
+A Clock document is a text file of at most 4,096 bytes with one setting:
 
 ```text
 # Los Angeles in winter
@@ -124,20 +122,26 @@ omits it is refused whole. Saved documents keep this meaning.
 
 [Home](../src/sys/home/clock.g) remembers the document by its file
 identity in the desktop's own persistent root. The first change creates
-`Settings/Clock` in Personal, or the next free name such as `Clock 2`.
+`Settings/Clock` in Personal, or the next free name up to `Clock 9`.
 After that the file can be renamed or moved. A second desktop has its
 own root and chooses its own document.
 
+- **Another editor's save** shows as soon as it lands. Home waits on the
+  revision it read with a read-only session, and gives that session back
+  before it saves. **Edit as Text** opens the document in the
+  [text editor](../src/sys/text_editor.g), which gets this file and
+  nothing else.
 - **Saving** replaces the revision last read, and only the number in it.
   Notes and spacing stay as they were.
 - **A conflicting save** changes nothing. Home reads the newer document,
-  shows its offset and keeps the draft to save or discard. If only the
-  name changed, it saves again without asking.
+  shows its offset and keeps the draft to save or discard. A draft is
+  never saved by itself over a text it was not made from. If only the
+  name changed, it is saved without asking.
 - **A malformed document** leaves the last valid offset showing, or UTC
   at startup. **Replace With** writes a new document over it. Reading
   never writes.
-- **A removed document** leaves the last offset showing until the person
-  creates one again.
+- **A removed document** leaves the last offset showing, or UTC after a
+  restart, until the person creates a new one.
 - **An interrupted save** leaves the old document or the new one. Home
   keeps the request before it creates a file, then finds the
   [receipt](file_system.md#publication) after a restart.
