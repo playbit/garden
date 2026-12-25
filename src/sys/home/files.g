@@ -855,6 +855,7 @@ fn showplace pane ref Browser, target Place = {
     finder.leave pane.window
     trim (finder.page pane.window).message
   }
+  if pane.place.id == DATE_TIME then trim (finder.page pane.window).message
   work.leave pane
   pane.place = target
   if running.item target.id then running.selectcell pane

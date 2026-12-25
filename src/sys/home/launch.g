@@ -33,6 +33,12 @@ fn note window int, message str = {
   if frame.iscode window then revision.tell (revision.page window) message else finder.note window message
 }
 
+-- Why the last program asked for on this page did not open.
+fn refusal window int = {
+  let p = finder.page window
+  if p.message.len > 0 then std.ui.para p.message look.BLACK
+}
+
 fn start window int, entry arr 32 byte, label str, space int = {
   if owner != 0 then return
   if let service = drawings.writer (ref drawings.preparer) then {

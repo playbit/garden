@@ -69,7 +69,10 @@ fn view pane ref files.Browser, id int, w int = {
     if narrow then ui.text (now false) look.BLACK else look.kv "Clock" (now false) 100 look.GREY
     look.kv "Display offset" (zone clock.offset) 100 look.GREY
     ui.key (100 + clock.link.others)
-    ui.box { w = ui.FILL, gap = 12 } { date pane narrow }
+    ui.box { w = ui.FILL, gap = 12 } {
+      date pane narrow
+      launch.refusal pane.window
+    }
   } else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.GREY
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
