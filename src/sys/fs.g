@@ -810,8 +810,8 @@ type Turn = rec open opt wchan bool, ended opt rchan bool
 
 global turn Turn
 
--- Call after a change to the visible namespace or to who may see it, and to
--- end the wait of a canceled session, whose select would sleep on.
+-- Call after a change to the visible namespace, and to end the wait of a
+-- canceled session, whose select would sleep on.
 fn changed = { turn = Turn { } }
 
 fn nextchange now ref Turn -> rchan bool = {
@@ -827,35 +827,29 @@ fn nextchange now ref Turn -> rchan bool = {
   mine
 }
 
--- None while the revision seen is still the visible one. A fence with
--- missing evidence shows no newer view, so it is no change either.
-fn differs scope int, file int, seen std.fs.Token -> opt std.fs.Status = {
-  use std.fs
-  if epoch_archive.fence == fs.Unavailable then return None
-  if epoch_archive.fence != fs.Ok then return Some epoch_archive.fence
-  let node = tree.byid file
-  if tree.access scope node != fs.Ok then return Some fs.Missing
-  if fs.same (tree.infoat node history.len).revision seen then None else Some fs.Ok
-}
-
 -- What a session keeps of its request while it waits.
 type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
 
--- The status that ends a wait, or None while there is nothing to report.
--- Missing epoch evidence is nothing to report: its arrival is a change.
+-- The status that ends a wait, or None while a lookup of the same identity
+-- would still show the revision seen. Like a lookup it follows an alias.
 fn waited owner int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
   if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
-  if epoch_archive.fence == fs.Unavailable then return None
   let access = membership.journal.check gate scope false false
   if access != fs.Ok then return Some access
+  if epoch_archive.fence != fs.Ok then return Some epoch_archive.fence
   if copy resolved < 0 then {
     let found = resolvescope scope resolved
     if found != fs.Ok then return Some found
   }
-  differs (copy resolved) w.file w.seen
+  let node = tree.byid w.file
+  if tree.access (copy resolved) node != fs.Ok then return Some fs.Missing
+  var trace = tree.emptytrace ()
+  let followed, target = tree.follow (copy resolved) node history.len trace
+  if followed != fs.Ok then return Some followed
+  if fs.same (tree.infoat target history.len).revision w.seen then None else Some fs.Ok
 }
 
 fn resolvescope id int, scope ref int -> std.fs.Status = {

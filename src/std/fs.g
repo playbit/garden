@@ -248,10 +248,11 @@ fn lookup s ref Session, id int -> Result = result (call s { op = LOOKUP, offset
 -- Stage a replacement of the resolved identity, even at the grant root.
 fn replace s ref Session, target FileRef, expected Token -> Result = result (call s { op = LOOKUP, mode = WRITE, filesystem = target.filesystem, offset = target.file, expected = expected })
 
--- Sleep until this file's visible revision differs from the one last read.
--- Ok means reread by identity: several changes can share one wake. Missing
--- means the file left the grant or was deleted. The session is busy until
--- the wait ends, and canceling the caller closes it.
+-- Sleep until a lookup of this file would show another revision than the
+-- one last read. Ok means reread by identity: several changes can share one
+-- wake. Any other status ends the watch: Missing means that the file left
+-- the grant or was deleted. The session is busy until the wait ends, and
+-- canceling the caller closes it.
 fn wait s ref Session, target FileRef, seen Token -> Status = {
   let r = call s { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
   r.status

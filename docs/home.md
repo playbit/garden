@@ -82,7 +82,7 @@ to one window.
    show that it has not been saved.
    Start from the built-in UTC default when no preference is supplied.
 2. **Another editor.** Edit the same file outside the Settings page.
-   [Observe the revision](file_system_plan.md#waiting-for-a-file-to-change)
+   [Observe the revision](file_system.md#waiting-for-a-change)
    and reopen it. Each reader validates the whole document before
    switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never

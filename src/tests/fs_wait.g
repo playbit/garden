@@ -151,9 +151,45 @@ fn leaving root ref std.fs.Root, s ref std.fs.Session, folder std.fs.FileInfo = 
   fs_namespace.release s source.file
 }
 
+-- A wait follows an alias as a lookup does, so turning a followed file into
+-- one is a change, and so are its target's edits and a new target.
+fn aliased root ref std.fs.Root, s ref std.fs.Session = {
+  let entry = fs_client.save s "theme" "plain" 82
+  let dark = fs_client.save s "dark" "dark" 83
+  let light = fs_client.save s "light" "light" 84
+  let watch = fs_aliases.reference entry
+  var reader = reading root 1
+  var seen = entry.revision
+  for step in 0..4 {
+    use std.fs
+    let grant = reading root 1
+    let task = spawn coro waiting grant watch seen
+    yield ()
+    if step == 0 then fs_aliases.metadata s "theme" fs.EDIT_INFO (fs_aliases.target dark) 85 else if step == 1 then fs_client.save s "dark" "darker" 86 else if step == 2 then fs_aliases.metadata s "theme" fs.EDIT_INFO (fs_aliases.target light) 87 else {
+      let gone = fs_moves.reader s "light"
+      assert (fs.delete s gone.file (fs_client.id 88)).status == fs.Ok
+      fs_namespace.release s gone.file
+    }
+    let status = try await task
+    if step == 3 then {
+      assert status == fs.DanglingAlias && fs.wait (ref reader) watch seen == status
+      break
+    }
+    assert status == fs.Ok
+    let r = fs.lookup (ref reader) watch.file
+    assert r.status == fs.Ok && r.info.file == (if step == 2 then light.file else dark.file) && !fs.same r.info.revision seen
+    fs_client.reads (ref reader) r.file (if step == 0 then "dark" else if step == 1 then "darker" else "light")
+    fs_namespace.release (ref reader) r.file
+    seen = r.info.revision
+  }
+  print "fs: a wait followed an alias to its target, a new target and its end\n"
+}
+
 -- More abandoned waits than there are sessions. A dropped task, a stopped
 -- cell and a client that talks over its own wait each give the slot back.
-fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo = {
+-- A first wait against an older revision returns at once. Its event
+-- shows that the cell is running. The next wait is the one to stop.
+fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo, older std.fs.Token = {
   let target = fs_aliases.reference info
   for _ in 0..64 {
     let task = spawn coro waiting (reading root info.file) target info.revision
@@ -162,7 +198,8 @@ fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo = 
   }
   let out, events = channel Seen 1
   for _ in 0..24 {
-    let reader = try spawn cell follow (reading root info.file) target info.revision (clone out)
+    let reader = try spawn cell follow (reading root info.file) target older (clone out)
+    hears (try recv events) info "waited"
     fs_client.body s "waited" "waited"
     drop reader
   }
@@ -206,7 +243,8 @@ fn main tx wchan std.fs.Attach = {
   let current = arming (ref root) (ref s) clock
   following (ref root) (ref s) current
   leaving (ref root) (ref s) folder
+  aliased (ref root) (ref s)
   let info = fs_client.save (ref s) "waited" "waited" 90
-  abandoned (ref root) (ref s) info
+  abandoned (ref root) (ref s) info clock.revision
   full (ref root) (ref s) info
 }
