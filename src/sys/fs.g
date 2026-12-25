@@ -828,13 +828,13 @@ fn nextchange now ref Turn -> rchan bool = {
 }
 
 -- What a session keeps of its request while it waits.
-type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
+type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token, mode int
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
 fn waited owner int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
+  if w.file <= 0 || fs.same w.seen (fs.any ()) || w.mode != 0 && w.mode != fs.SPARE then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
@@ -926,7 +926,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
         let access = if writing && port.access == fs.ReadOnly then fs.Denied else journal.check keeper port.scope payload writing
         if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
           if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else if request.op == fs.WAIT then {
-            asked = Wait { request.filesystem, request.offset, request.expected }
+            asked = Wait { request.filesystem, request.offset, request.expected, request.mode }
             waits = true
             break
           } else reply = handle owner port.scope scope request prefix keeper
@@ -951,11 +951,16 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
         here = send port.tx fs.Reply { status = status }
         break
       }
+      leases[slot].spare = asked.mode == fs.SPARE
       select {
         recv next _ => { }
         recv port.rx _ => here = false
       }
-      if !here then break
+      leases[slot].spare = false
+      if !here || leases[slot].wanted then {
+        here = false
+        break
+      }
     }
     if !here || keeper.retired || keeper.owner != 0 && !authorized owner then break
   }
@@ -982,7 +987,9 @@ type Lease = rec
   bound bool,
   retired bool,
   selection std.fs.Digest,
-  payload opt std.fs.Digest
+  payload opt std.fs.Digest,
+  spare bool,
+  wanted bool
 
 global leases arr SESSIONS Lease
 
@@ -1032,6 +1039,20 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
   }
 }
 
+-- Ask one session in a spare wait to end. It holds nothing it has to
+-- finish first, so its worker's completion is next to come, unless
+-- another session ends even sooner.
+fn giveway -> bool = {
+  for i in 0..SESSIONS {
+    if leases[i].spare && !leases[i].wanted then {
+      leases[i].wanted = true
+      changed ()
+      return true
+    }
+  }
+  false
+}
+
 fn installedinbox table ref Sessions, a ref std.fs.Attach, mounted std.fs.Status = {
   if let pages = a.pages then {
     var index = -1
@@ -1076,6 +1097,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, given std.f
       recv retired i => finish table (try i)
       default => -1
     }
+    if slot < 0 && giveway () then slot = finish table (try recv retired)
   }
   if slot >= 0 && table.count < 9223372036854775807 then {
     table.count = table.count + 1

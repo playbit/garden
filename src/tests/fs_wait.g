@@ -219,7 +219,7 @@ fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo, o
 const OTHERS int = sys.fs.SESSIONS - 1
 
 -- Fill every other session with a wait. One save wakes all of them.
-fn full root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo = {
+fn full root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo -> std.fs.FileInfo = {
   use std.fs
   let target = fs_aliases.reference info
   var tasks = arr OTHERS opt task fs.Status
@@ -230,9 +230,52 @@ fn full root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo = {
   let status, extra = fs.session root
   assert status == fs.Full
   if let _ = extra then panic "excess session"
-  fs_client.save s "waited" "changed" 91
+  let changed = fs_client.save s "waited" "changed" 91
   for i in 0..tasks.len { if let task = tasks[i] then { assert try await task == fs.Ok } }
   print "fs: one save woke " tasks.len " waiting sessions\n"
+  changed
+}
+
+fn sparing grant std.fs.Session, target std.fs.FileRef, seen std.fs.Token -> std.fs.Status = {
+  var s = grant
+  std.fs.waitspare s target seen
+}
+
+-- With no session left a new one takes the place of a spare wait, never
+-- of an ordinary one. The spare wait connects again once there is room.
+fn spared root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo = {
+  use std.fs
+  let target = fs_aliases.reference info
+  var tasks = arr OTHERS opt task fs.Status
+  for i in 0..tasks.len {
+    let grant = reading root info.file
+    tasks[i] = Some (if i == 2 || i == 4 then spawn coro sparing grant target info.revision else spawn coro waiting grant target info.revision)
+  }
+  yield ()
+  var kept = arr 2 opt fs.Session
+  for i in 0..2 {
+    let status, taken = fs.session root
+    assert status == fs.Ok
+    if let session = taken then {
+      var extra = session
+      let file = fs.lookup (ref extra) info.file
+      assert file.status == fs.Ok
+      fs_namespace.release (ref extra) file.file
+      kept[i] = Some extra
+    }
+    let k = if i == 0 then 2 else 4
+    if let task = tasks[k] then { assert try await task == fs.Offline }
+    tasks[k] = None
+  }
+  let none, _ = fs.session root
+  assert none == fs.Full
+  for i in 0..kept.len { kept[i] = None }
+  let again = spawn coro sparing (reading root info.file) target info.revision
+  yield ()
+  fs_client.save s "waited" "spared" 92
+  assert try await again == fs.Ok
+  for i in 0..tasks.len { if let task = tasks[i] then { assert try await task == fs.Ok } }
+  print "fs: two spare waits gave way to new sessions and the others slept on\n"
 }
 
 fn main tx wchan std.fs.Attach = {
@@ -246,5 +289,6 @@ fn main tx wchan std.fs.Attach = {
   aliased (ref root) (ref s)
   let info = fs_client.save (ref s) "waited" "waited" 90
   abandoned (ref root) (ref s) info clock.revision
-  full (ref root) (ref s) info
+  let changed = full (ref root) (ref s) info
+  spared (ref root) (ref s) changed
 }
