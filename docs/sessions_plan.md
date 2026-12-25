@@ -207,21 +207,23 @@ scenes and route input. Neither has to interpret a session file.
 
 ### Creating from a template
 
-**Experiment.** Can [New Drawing](home.md#opening-work-and-programs)
-be Duplicate followed by Open? Choose a saved blank drawing with the
-desired palette and exact opening program. Pin the reviewed revision,
-check availability and prepare the opener before creating the copy.
-Use the ordinary session format. A fresh FileRef starts independent work.
-Changing the template later leaves existing drawings alone.
+Use an ordinary saved session as a template. Duplicate should work
+without opening the original or giving its program access to it.
+Receiving a session cannot select a default or run a program.
 
-Compare with today's launcher default, which follows future updates
-until a person explicitly chooses a tested version. Preserve that choice
-and Revert. Receiving a template cannot select or run it. Test a changed
-template during preparation, cancellation, missing software and cold
-reopen. Check that no failed preparation reserves the new name.
-Try a second opener without teaching Home its format. Retire the
-Sketch-specific preference and creation path only if the same operations
-cover both. Keep trial history separate from the default.
+```mermaid
+flowchart LR
+  T[Saved session] -->|FileRef A, revision R, opener H| P[Retain and prepare H]
+  P -->|Recheck A, R and H| C[Exclusive copy]
+  C -->|Fresh FileRef B| O[Open B with H]
+  P -->|Cancel, unavailable or changed| S[Leave the name free]
+```
+
+[New Drawing](home.md#opening-work-and-programs) has an extra decision.
+If Original is H, following Original and explicitly choosing H produce
+identical blank sessions. When the launcher moves to J, only the first
+choice should move. Keep that decision separate from the session and
+from trial history. Revert resumes following Original.
 
 ## Change Sketch while June draws
 

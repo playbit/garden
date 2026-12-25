@@ -40,10 +40,20 @@ fn main startup std.start.Grants = {
   var last = monotime ()
   loop {
     if !ui.due () then {
+      use std.scene
       let msg = try recv w.inbox
-      if let kind = std.scene.kind msg then if kind == std.scene.MsgPointer then {
-        let p = try decode std.scene.Pointer msg
-        if p.what == std.scene.PointerDown && p.button == std.scene.BUTTON_LEFT then tap (ref sky) p.x p.y
+      if let kind = scene.kind msg then match kind {
+        scene.MsgTouches => {
+          let t = try decode scene.Touches msg
+          for i in 0..scene.TOUCH_SLOTS {
+            if t.began & u32 1 << u32 i != 0 then tap (ref sky) t.points[i].x t.points[i].y
+          }
+        }
+        scene.MsgPointer => {
+          let p = try decode scene.Pointer msg
+          if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT then tap (ref sky) p.x p.y
+        }
+        _ => { }
       }
       ui.handle msg
       continue
@@ -59,7 +69,9 @@ fn main startup std.start.Grants = {
     try send sendframe sky
     let image = try recv images
     ui.frame (ref w) {
-      let _ = ui.press 1 { w = ui.FILL, h = ui.FILL } { ui.image.show image ui.winw ui.winh }
+      let _ = ui.press 1 { w = ui.FILL, h = ui.FILL, touch = true } {
+        ui.image.show image ui.winw ui.winh
+      }
     }
     ui.again ()
   }

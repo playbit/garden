@@ -352,6 +352,14 @@ durable journal or a new wire operation unless measurements justify it.
 An absent entry in a delta says nothing about deletion. Never coalesce
 away a concurrent head or part of a group.
 
+Time a second client's read of the changed bytes. Descriptor admission
+alone cannot establish visibility. Record local visibility, peer read,
+durable close and peer durability separately. Preserve synchronous
+close and retry semantics. Before propagating provisional edits, test
+power loss on either end and both together, including a peer committing
+a dependent change. A durable child needs recoverable prerequisites.
+Compare batching barriers with changing the transport.
+
 ## 9) Decisions
 
 What else was considered is in parentheses.
