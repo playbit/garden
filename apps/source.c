@@ -2508,8 +2508,13 @@ const uint32_t cell_starts_itself = 1;
 void cell_main(const struct sys_boot_info* boot) {
 #ifndef LLVM_CONTROL
     if (boot->entry == 1) {
+        /* An unnamed fork inherits the binary's Spaces. Revoke both
+         * (including the runtime heap mapping) before reading any input.
+         * The compiler uses data stacks and private Memory for scratch. */
+        if (cell_cap_drop((int64_t)boot->store) || cell_cap_drop((int64_t)boot->heap))
+            fail("cannot release compiler Spaces");
         struct sys_boot_info child = *boot;
-        child.entry = 0;
+        child.entry = child.heap = child.store = 0;
         native_main(&child);
         return;
     }

@@ -1180,14 +1180,12 @@ static int64_t cell_start(
          * both directions. Readiness already carries only SEND. */
         if (!boot || (program->direction & ~(SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
             return SYS_E_INVALID;
-        if (program->direction == SYS_RIGHT_RECV)
-            peer.rights = SYS_RIGHT_RECV | (private_display_boot ? 0 : SYS_RIGHT_DELEGATE);
+        if (program->direction == SYS_RIGHT_RECV || (mem && program->direction == SYS_RIGHT_SEND))
+            peer.rights = program->direction | (private_display_boot ? 0 : SYS_RIGHT_DELEGATE);
         a.payload = (uintptr_t)&argument;
         a.bytes = sizeof argument;
         a.caps = (uintptr_t)&peer;
         a.ncaps = 1;
-    } else if (program && boot) {
-        return SYS_E_INVALID;
     }
     if (flags & INIT_START_PREVIEW)
         replace_hash = NULL;
@@ -1224,7 +1222,9 @@ static int64_t cell_start(
             made->handle = r;
             made->incarnation = a.incarnation;
             r = (int64_t)a.index;
-            if (services)
+            /* A prepared argumentless client leaves the peer here,
+             * just as the raw entry drops an unused boot endpoint. */
+            if (services || (program && !program->direction))
                 drop(boot);
             if (offer->server) {
                 struct vault_client* v = &vault_clients[offer->slot];
@@ -6763,7 +6763,8 @@ static int64_t prepare_target(const struct sys_program_key*, const struct build_
  * (bedrock/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
  * system's. */
-static int64_t start_prepare(const struct init_request* q, struct boot_program* program) {
+static int64_t start_prepare(
+    const struct init_request* q, bool linked, struct boot_program* program) {
     uint64_t n = length(q->name, sizeof q->name);
     int      hash_sign = 0;
     for (uint64_t i = 0; i < n; i++) {
@@ -6807,20 +6808,42 @@ static int64_t start_prepare(const struct init_request* q, struct boot_program* 
     }
     int64_t             o = object_for(q->hash);
     struct build_result result;
-    /* A preview already linked. Its digest names only the returned bytes. */
-    if (o != INIT_E_NOBINARY || q->incarnation || (q->flags & INIT_START_PREVIEW))
+    if (!linked) {
+        /* A raw byte start never consults the compiler. Only a missing
+         * byte hash can be a request to build a program by code hash. */
+        if (o != INIT_E_NOBINARY || q->incarnation || (q->flags & INIT_START_PREVIEW))
+            return o;
+        o = resolve_code(q->hash, NULL, &result);
+        if (o < 0 || !result.meta.count)
+            return o;
+    }
+    if (o < 0)
         return o;
-    o = resolve_code(q->hash, NULL, &result);
-    if (o < 0 || !result.meta.count)
-        return o;
-    /* Native spawn only admits a declared child in the caller's selection.
-     * Prepare the complete graph before retiring an existing launch. */
     struct sys_program trailer;
     if (objects[o].size < sizeof trailer)
         return INIT_E_BUILD;
     object_trailer(o, &trailer);
-    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, q->hash, 32))
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8))
         return INIT_E_BUILD;
+    if (linked) {
+        /* The gateway has just linked by name. Authenticate P -> B
+         * before following any edges from the returned byte hash. */
+        if (!build_jobs)
+            return INIT_E_COMPILER;
+        uint8_t key[COMPILED_KEY];
+        compiled_key(key, trailer.key.code, active_toolchain);
+        int64_t r = compiled_row(key, &result);
+        if (r < 0)
+            return r;
+        if (memcmp(result.meta.binary, q->hash, 32) || result.meta.size != objects[o].size
+            || !compatible_build(&result.meta))
+            return INIT_E_BUILD;
+        if (!result.meta.count)
+            return o;
+    } else if (memcmp(trailer.key.code, q->hash, 32))
+        return INIT_E_BUILD;
+    /* Native spawn only admits a declared child in the caller's selection.
+     * Prepare the complete graph before retiring an existing launch. */
     preparing_object = o;
     int64_t handle = prepare_target(&trailer.key, NULL);
     preparing_object = -1;
@@ -6864,7 +6887,9 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
         q->size = c->launch.ram_share;
     }
     struct boot_program program = { 0 };
-    int64_t             o = start_prepare(q, &program);
+    bool                linked = (q->flags & INIT_START_LINKED) != 0;
+    q->flags &= ~(uint32_t)INIT_START_LINKED;
+    int64_t o = start_prepare(q, linked, &program);
     if (o < 0) {
         return o;
     }

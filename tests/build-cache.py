@@ -137,8 +137,17 @@ def main(measure):
             garden("unpin", "app/revision-two")  # this revision must be collectible below
             assert "G2 revision two" in console.read_text(errors="replace")
             parent, child = code("tests.prog_spawn.main"), code("tests.prog_reader.main")
+            # A checked link returns B. It needs the same child selection
+            # as a code start, on the first link and an authenticated hit.
+            linked = garden("run", "-w", "100", "tests.prog_spawn.main")
+            assert "exited with 0" in linked, linked
+            binary = re.search("garden: linked (" + HEX + ")", linked)[1]
+            before = jobs()
+            cached = garden("run", "-w", "100", "tests.prog_spawn.main")
+            assert binary in cached and "exited with 0" in cached, cached
             start(parent, "g2-parent")
-            assert "prog_spawn: committed 41" in console.read_text(errors="replace")
+            assert jobs() == before
+            assert console.read_text(errors="replace").count("prog_spawn: committed 41") == 3
             assert child in garden("binaries")
             garden("pin", "g2-parent", parent)
             # Keep only the installed source root. Neither the parent nor the

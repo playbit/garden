@@ -102,12 +102,26 @@ fn helper tx wchan int = {
     app = app.replace('for c in "none" { push t c }', """digits t (revision ())
     for c in " at " { push t c }
     digits t (visits - 1000)""")
-    (tree / "editor.g").write_text(app.replace("  let ring =", """  visits = visits + 1
+    (tree / "editor.g").write_text(app.replace("  let ring =", """  let child = try spawn prog plain.child ()
+  assert try await child == 0
+  visits = visits + 1
   commit visits
   print "edition " (revision ()) " visit " visits "\\n"
   visits = visits + 1000
   let ring =""") + "\npersist visits int\nfn revision -> int = 1\n")
-    (tree / "plain.g").write_text('fn main = print "plain exit\\n"\n')
+    (tree / "plain.g").write_text("""fn child = { }
+
+fn main = {
+  let task = try spawn prog child ()
+  assert try await task == 0
+  print "plain exit\\n"
+}
+
+fn writer out wchan int = {
+  drop out
+  main ()
+}
+""")
     secret = profile / "device.secret"
     secret.touch(mode=0o600)
     secret.write_bytes(os.urandom(32))
@@ -333,11 +347,13 @@ fn helper tx wchan int = {
         garden("roots", ok=False)
         clipboard()
         assert jobs() == 0
+        # The editor prepares one child. Both must remain usable across
+        # display recovery without linking or looking them up again.
         launch(one, 1, 1)
         exported = Path(garden("src", "build", "editor.main").strip().splitlines()[-1])
-        assert exported.stat().st_size and jobs() == 1
+        assert exported.stat().st_size and jobs() == 2
         launch(one, 1, 2)
-        assert jobs() == 1
+        assert jobs() == 2
         garden("src", "open", "main", "edit")
         garden("src", "put", "edit", "editor", stdin="fn revision -> int = 2\n")
         garden("src", "commit", "edit", "Revision two")
@@ -352,7 +368,7 @@ fn helper tx wchan int = {
         check_counter(before)
         assert "is paused" in garden("pause", cell)
         assert "is running" in garden("resume", cell)
-        assert jobs() == 2
+        assert jobs() == 3
         garden("src", "open", "main", "broken")
         garden("src", "put", "broken", "editor", stdin="fn revision -> int = false\n")
         failed = garden("src", "build", "editor.main", "broken", ok=False)
@@ -361,7 +377,7 @@ fn helper tx wchan int = {
         missing = "ed" * 32
         refused = garden("start", missing, "notes", "client", ok=False)
         assert missing in refused and "no checked local program" in refused, refused
-        assert jobs() == 2
+        assert jobs() == 3
         assert f"cell {cell}: notes, " in garden("cells")
         assert f"pin app/notes: {two}" in garden("binaries")
         assert "(-7)" in garden("retire", "notes", ok=False)
@@ -375,7 +391,7 @@ fn helper tx wchan int = {
         slot = after["notes"][0]
         eventually(lambda: any(f"cell/{slot}/node/" in row and '"clicked: 2 at 4"' in row
                                for row in garden("tree").splitlines()), "reconnected notes scene")
-        assert jobs() == 2
+        assert jobs() == 3
         garden("collect")
         garden("src", "export", tree)
         garden("halt")
@@ -389,6 +405,9 @@ fn helper tx wchan int = {
         launch(two, 2, 1)
         assert jobs() == 0
         assert "exited with 0" in garden("start", "-w", "5", "plain.main", "plain")
+        # An unused client peer is dropped. A typed writer receives only SEND.
+        for entry in ("plain.main", "plain.writer"):
+            assert "exited with 0" in garden("start", "-w", "5", entry, "plain", "client")
         ended = end_session(87)
         assert "cell 0: exit 0:" in ended and "cell 11: exit 0:" in ended, ended[-2500:]
         assert ended.count("is Home: the Display and the Input") == 1

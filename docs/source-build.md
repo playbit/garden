@@ -52,7 +52,9 @@ header describes the target, request kind, input lengths and any selected
 runtime. The payload contains the root and its length-prefixed immutable
 records, followed by the default page when needed and the link objects.
 A standalone runtime uses three roots and the union of their records.
-The child has no grant for the store, compiler service or cache.
+The trusted child entry drops both Spaces inherited by an unnamed fork
+before calling G, revoking the runtime heap mapping too. The compiler
+receives no handle for the store, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
 reply carries the length and a read-only Memory object. Source checks
@@ -291,7 +293,10 @@ explicit builds. Init returns only B on a hit. On a miss Source returns B
 after init acknowledges admission. Both paths require the declared Bedrock
 digest to match before returning B for launch. Explicit export can still
 target another Bedrock. The gateway starts B under the requested
-label before another request can collect it.
+label before another request can collect it. For a default link the
+gateway marks this private start so init can authenticate the row for
+the exact B and prepare its declared children. A direct byte start
+continues to work without consulting the compiler.
 
 [Edit and build in Garden](running.md#edit-and-build-in-garden) uses
 a runtime BUILD followed by a START with a link request. The gateway
