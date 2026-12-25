@@ -410,7 +410,7 @@ SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( 
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-home pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -922,10 +922,6 @@ pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel
 $(B)/mesa/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
 
-$(B)/pi-gpu/runtime.gz: $(B)/mesa/libs.cpio
-	@mkdir -p $(@D)
-	@gzip -c $< > $@.tmp && mv $@.tmp $@
-
 # The installed Pi uses the Mac seed's profile key. Only disposable
 # boots need the ephemeral service.
 PI5_INSTALLED := $(filter installed,$(PI5_STORE))
@@ -936,14 +932,13 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
 
-.PHONY: pi5-home pi5-kms
-pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
+.PHONY: pi5-kms
+pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
     $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
     $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
-	@sh linux/build.sh pi5 $(@:pi5-%=%)
+	@sh linux/build.sh pi5 kms
 
-pi5-home: $(B)/pi-gpu/runtime.gz
 export PI5_STORE
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
 ifeq ($(PI5_STORE),installed)

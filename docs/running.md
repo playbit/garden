@@ -249,8 +249,8 @@ for one minute from its first drawing loop, then exits and powers off.
 Use the console to check for `panel: first frame presented`, button events
 and the final frame count.
 
-For the **Home desktop** on the same panel use `gmake pi5-home`.
-Both desktop targets build [Mesa 26.2.8](../host/pi5/runtime.sh) on
+For the **Home desktop** on the same panel use `gmake pi5-kms`.
+This builds [Mesa 26.2.8](../host/pi5/runtime.sh) on
 the Mac for surfaceless EGL, GLES and V3D. No Pi connection is needed
 to build. Install Homebrew Bison, pkgconf, Ninja and LLVM. The script
 uses Python 3 to create a private build environment under `_build/mesa`.
@@ -259,7 +259,7 @@ unpacking. The graphics runtime uses the Debian sysroot below for
 libdrm and the C and C++ runtimes. No GLVND, desktop GL, software
 rasterizer, shader cache, Vulkan or LLVM is packaged with Mesa.
 
-Both targets cross-compile [native Dawn 7895](../host/pi5/kms/dawn.sh)
+The build cross-compiles [native Dawn 7895](../host/pi5/kms/dawn.sh)
 and its wire server. Install CMake, Ninja and Go, and put a Debian
 trixie arm64 sysroot at `_build/kms/sysroot` with libc6-dev, linux-libc-dev,
 libstdc++-14-dev, libdrm-dev, libegl-dev, libgles-dev and dependencies.
@@ -281,15 +281,12 @@ run without an operator port. In that case it receives no input writer.
 Source runs the native G compiler. The service supplies the startup grant.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
-Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
-`bedrock: display: first frame written to fb0`. Home stays up. On exit
-Bedrock requests a restart into the normal system.
+Look for `gpu: backend 8 adapter V3D` and `home: on screen`. Home stays
+up. On exit Bedrock requests a restart into the normal system.
 
-### Experimental direct presentation
+### Direct presentation
 
-`gmake pi5-kms` builds a separate Home trial with the same four boot
-filenames. Keep a copy of the previous files before building. Use the
-same one-shot installation below. The KMS target also needs
+Use the one-shot installation below. The KMS target also needs
 Zstandard (`brew install zstd`) to compress the root, seed store
 and graphics libraries.
 
@@ -299,7 +296,7 @@ to SDR and rotates it on V3D. The first KMS frame sets the CRTC.
 Subsequent frames wait for page flip completion before reusing the
 previous buffer. Look for `panel: KMS frame 2` on the console.
 
-The Pi desktop images show the Garden mark when Bedrock first activates
+The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.

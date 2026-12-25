@@ -210,15 +210,11 @@ if [ "${1-}" = pi5 ]; then
       bins="/tests/panel.g.bin /apps/init.bin"
       devices="panel=1 compositor=0 first=1"
       ;;
-    home|kms)
+    kms)
       xcrun swift "$REPO/host/pi5/logo.swift" "$REPO/host/macos/Garden.icon/Assets/garden.svg" "$OUT/logo.xrgb"
-      panel=1
-      if [ "$2" = kms ]; then
-        panel=2
-        need /opt/homebrew/bin/zstd "brew install zstd"
-      fi
+      need /opt/homebrew/bin/zstd "brew install zstd"
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
-      devices="panel=$panel home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
+      devices="panel=2 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
       compiler=pi-gpu/cc-files
       disk=/initial.store
       if [ -n "${PI5_STORE-}" ]; then
@@ -245,24 +241,20 @@ file /logo.xrgb $OUT/logo.xrgb 0444 0 0
 file /system-assets $REPO/_build/system-assets 0444 0 0
 file /build-grants $REPO/_build/build-grants 0400 0 0
 file /gpu/service $REPO/_build/kms/service 0755 0 0
-EOF
-      if [ "$2" = kms ]; then
-        cat >> "$OUT/root.list" <<EOF
 file /gpu/panel $REPO/_build/kms/panel 0755 0 0
 file /gpu/sdr.wgsl $REPO/src/std/paint/sdr.wgsl 0444 0 0
 EOF
-        if [ "${PI5_DEBUG-}" = 1 ]; then
-          devices="$devices pi5debug=1"
-          cat >> "$OUT/root.list" <<EOF
+      if [ "${PI5_DEBUG-}" = 1 ]; then
+        devices="$devices pi5debug=1"
+        cat >> "$OUT/root.list" <<EOF
 file /debug $REPO/_build/kms/debug 0700 0 0
 file /debug.key $REPO/_build/kms/debug.key 0400 65533 65533
 dir /metrics 0750 65534 65533
 EOF
-        fi
       fi
       ;;
     "") bins=/tests/hello.bin; devices="" ;;
-    *) echo "usage: linux/build.sh pi5 [display|home|kms]" >&2; exit 1 ;;
+    *) echo "usage: linux/build.sh pi5 [display|kms]" >&2; exit 1 ;;
   esac
   echo "dir /tests 0755 0 0" >> "$OUT/root.list"
   echo "dir /apps 0755 0 0" >> "$OUT/root.list"
@@ -359,23 +351,20 @@ kernel=garden8.img
 cmdline=garden.txt
 initramfs garden.cpio followkernel
 EOF
-  if [ "${2-}" = home ] || [ "${2-}" = kms ]; then
+  level=7
+  if [ "${2-}" = kms ]; then
     # Compress the compiler and system assets too. Keep the cached GPU
     # runtime in its own compressed stream so a new Home needn't recompress it.
-    mode=$2
+    # Avoid backing up the 115200 baud console during probing.
+    level=5
     set -- "$OUT/root.cpio"
     if [ "$disk" = /initial.store ]; then
       echo "file /initial.store $REPO/_build/pi-gpu/initial.store 0600 0 0" > "$OUT/store.list"
       "$REPO/_build/linux/gen_init_cpio" "$OUT/store.list" > "$OUT/store.cpio"
       set -- "$@" "$OUT/store.cpio"
     fi
-    if [ "$mode" = kms ]; then
-      /opt/homebrew/bin/zstd -q -T4 -8 -c "$@" > "$OUT/boot/garden.cpio"
-      cat "$REPO/_build/kms/runtime.zst" >> "$OUT/boot/garden.cpio"
-    else
-      gzip -c "$@" > "$OUT/boot/garden.cpio"
-      cat "$REPO/_build/pi-gpu/runtime.gz" >> "$OUT/boot/garden.cpio"
-    fi
+    /opt/homebrew/bin/zstd -q -T4 -8 -c "$@" > "$OUT/boot/garden.cpio"
+    cat "$REPO/_build/kms/runtime.zst" >> "$OUT/boot/garden.cpio"
   else
     cp "$OUT/root.cpio" "$OUT/boot/garden.cpio"
   fi
@@ -388,13 +377,9 @@ dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
 EOF
   fi
   console="earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200"
-  level=7
   if [ -n "${PI5_NETCONSOLE-}" ]; then
+    level=7
     console="$console console=ttyprintk netpoll.carrier_timeout=15 netconsole=$PI5_NETCONSOLE"
-  elif [ "${mode-}" = kms ]; then
-    # Keep warnings, errors and userspace logs. The 115200 baud console
-    # otherwise backs up during probing and delays the first frame.
-    level=5
   fi
   echo "$console loglevel=$level panic=10 store=$disk${devices:+ $devices}${bins:+ -- $bins}" > "$OUT/boot/garden.txt"
   echo "linux/build.sh: Pi 5 trial files in $OUT/boot"

@@ -223,7 +223,6 @@ static int ring_export(const uint8_t* ring) {
 static int32_t service_socket = -1;
 static int64_t service_ring = -1;
 bool           gpu_local;
-bool           gpu_kms;
 
 int64_t gpu_local_port(void) {
     int32_t pair[2];
@@ -292,16 +291,16 @@ static int64_t panel_card(void) {
 
 static void exec_gpu(void* arg) {
     int64_t           card = (intptr_t)arg;
-    const char* const argv[] = { gpu_kms ? "/gpu/panel" : "/gpu/service", NULL };
+    const char* const argv[] = { "/gpu/panel", NULL };
     const char* const env[] = {
         "LD_LIBRARY_PATH=/lib", "EGL_PLATFORM=surfaceless", "HOME=/tmp", NULL
     };
     /* Linux asm-generic/unistd.h. No supplementary groups from PID 1.
      * Use the console for diagnostics, no access to its input. */
     if (service_socket > 4 && service_ring > 4 && linux_close(0) == 0
-        && linux_dup3(service_socket, 3, 0) == 3 && linux_dup3(service_ring, 4, 0) == 4
-        && (!gpu_kms || (card > 5 && linux_dup3(card, 5, 0) == 5))
-        && linux_call6(436 /* close_range */, gpu_kms ? 6 : 5, UINT32_MAX, 0, 0, 0, 0) == 0
+        && linux_dup3(service_socket, 3, 0) == 3 && linux_dup3(service_ring, 4, 0) == 4 && card > 5
+        && linux_dup3(card, 5, 0) == 5
+        && linux_call6(436 /* close_range */, 6, UINT32_MAX, 0, 0, 0, 0) == 0
         && linux_call6(144 /* setgid */, 65534, 0, 0, 0, 0, 0) == 0
         && linux_call6(146 /* setuid */, 65534, 0, 0, 0, 0, 0) == 0)
         (void)linux_execve(argv[0], argv, env);
@@ -317,7 +316,7 @@ static void local_start(void) {
             54 /* fchownat */, LINUX_AT_FDCWD, (intptr_t)"/dev/dri/renderD128", 65534, 65534, 0, 0)
         < 0)
         bedrock_die("gpu: cannot prepare V3D render node");
-    int64_t card = gpu_kms ? panel_card() : -1;
+    int64_t card = panel_card();
     if (linux_clone_thread(
             LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
             stack + sizeof stack,
@@ -325,7 +324,7 @@ static void local_start(void) {
             exec_gpu,
             (void*)(intptr_t)card)
             < 0
-        || (gpu_kms && linux_close(card) < 0) || linux_close(service_socket) < 0
+        || linux_close(card) < 0 || linux_close(service_socket) < 0
         || linux_close(service_ring) < 0)
         bedrock_die("gpu: cannot start local service");
 }

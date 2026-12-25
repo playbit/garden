@@ -85,7 +85,7 @@ static int launch(void) {
         // Overwrite CARD. Only the renderer inherits the ring and its socket.
         if (dup2(dma[0], 5) < 0 || dup2(dma[1], 6) < 0 || dup2(sock[1], 7) < 0)
             fail("panel: renderer descriptors");
-        execl("/gpu/service", "/gpu/service", "kms", NULL);
+        execl("/gpu/service", "/gpu/service", NULL);
         fail("panel: renderer");
     }
     if (close(3) || close(4) || close(sock[1]) || close(dma[0]) || close(dma[1]))

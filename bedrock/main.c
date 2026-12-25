@@ -3204,17 +3204,16 @@ static void init_start(uint64_t argc, const char** envp) {
      * line cannot contain the numbered roles of a checkout boot. */
     bool installed_panel = argc == 1 && panel && panel[0] == '2';
     gpu_local = installed_panel || (panel != NULL && env_value(envp, "gpu=") != NULL);
-    gpu_kms = gpu_local && panel[0] == '2';
     port_review = installed_panel;
     const char* debug = env_value(envp, "pi5debug=");
     if (debug != NULL) {
-        if (!gpu_kms || debug[0] != '1' || debug[1]
+        if (!gpu_local || debug[0] != '1' || debug[1]
             || (!installed_panel && !env_value(envp, "gateway=")))
             bedrock_die("pi5debug=1 requires the KMS desktop and gateway");
         port_debug = 1;
     }
     if (panel != NULL) {
-        if ((panel[0] != '1' && !gpu_kms) || panel[1] != 0)
+        if (panel[0] != (gpu_local ? '2' : '1') || panel[1] != 0)
             bedrock_die("panel= expects 1 or 2 with a local GPU");
         display_panel_open(gpu_local);
     }
