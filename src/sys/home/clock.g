@@ -154,6 +154,7 @@ fn publish what document.Kind = {
   if let value = draft then {
     let text = compose (if what == document.Create then "" else link.now.text) value
     sent = value
+    std.ui.again ()
     if text.len == 0 then link.failure = std.fs.Full else document.save (ref link) what "Settings/Clock" text
   }
 }
