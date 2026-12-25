@@ -67,8 +67,9 @@ check and starts a compiler child on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
 checks recovery against a separately signed LLVM control, including
 an incompatible compiler, rollback and saved work. It also boots a
-prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md)
-and [runtime loop results](measurements/native-loops.md).
+prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md),
+[runtime loop results](measurements/native-loops.md) and
+[measurements at the switch](measurements/native-default.md).
 
 The [offline recovery test](running.md#offline-compiler-recovery) rebuilds
 the G compiler, runtime code, bootstrap and an edited program from stored
