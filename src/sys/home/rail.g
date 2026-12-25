@@ -59,6 +59,7 @@ global dropping bool
 global revealing bool
 global transition bool
 global phase f32
+global expansion Zoom
 global sampled MonoTime
 global anchor f32
 global tap bool
@@ -404,12 +405,23 @@ fn shortcut logical u32, mods u32 -> Shortcut = {
   Unbound
 }
 
--- The client gets the live size throughout the zoom. Advance once per
--- presented frame, and reverse in place if the user toggles again.
-const ZOOM Duration = 260ms
+-- Each zoom starts at the displayed value, including on reversal.
+type Zoom = rec start MonoTime, initial f32
 
+const ZOOM Duration = 180ms
+const FULLSCREEN Duration = 250ms
 const SLIDE int = 180
 const SWITCH Duration = 320ms
+
+-- UI Gallery's zero-bounce spring. Normalize its travel over one duration
+-- so the live layout reaches its exact endpoint without a final jump.
+fn spring age Duration, duration Duration, initial f32, target f32 -> f32 = {
+  if age <= 0 then return initial
+  if age >= duration then return target
+  let now = std.scene.store.sprung 1 0 (float age / float duration)
+  let end = std.scene.store.sprung 1 0 1
+  initial + (target - initial) * f32 ((1 - now.p) / (1 - end.p))
+}
 
 -- The grip, neighboring tiles and scroll position share one curve.
 -- Measure the final scroll limit at the target width, especially when
@@ -437,8 +449,7 @@ fn advancefit now MonoTime = {
   }
   fit.amount = 1
   let target = std.ui.clampf (f32 (left (frame.index active))) 0 (limit desk)
-  let t = std.ui.clampf (f32 (now - fit.start) / f32 (SLIDE * 1ms)) 0 1
-  fit.amount = t * t * (3 - 2 * t)
+  fit.amount = spring (now - fit.start) ZOOM 0 1
   scroll = Some (fit.initial + (target - fit.initial) * fit.amount)
 }
 
@@ -450,7 +461,7 @@ fn realign view int, off f32 = {
   if i >= 0 && frame.stack[i].zoomed && off == f32 (before desk i view) then scroll = Some (f32 (left i))
 }
 
-fn advance = {
+fn advance now MonoTime = {
   use std.ui
   if !overview () && !fullscreen && !transition then {
     if let off = parked then rails[desk].off = off else rails[desk].off = viewport ()
@@ -459,15 +470,13 @@ fn advance = {
   revealing = false
   panning = false
   scroll = None
-  let now = monotime ()
   if fitting then advancefit now
   if !fitting && !overview () && !fullscreen && !transition then {
     let id = ui.find (ui.mix scrollkey 2)
     if id != 0 then realign (int ui.sent[int id].n.w) (-ui.sent[int id].n.scrollx)
   }
   if flying () then {
-    let step = f32 (now - sampled) / f32 SWITCH
-    altitude = ui.clampf (altitude + (if mapping then step else -step)) 0 1
+    altitude = spring (now - flight.start) ZOOM flight.initial (if mapping then 1 else 0)
     if altitude == 0 then frame.focus active
   }
   std.scene.elastic.advance (ref band) now
@@ -478,10 +487,9 @@ fn advance = {
     offset = (1 - t) * (1 - t) * ((1 + 2 * t) * startoffset + t * tangent)
     if t >= 1 then direction = 0
   }
-  let step = f32 (now - sampled) / f32 ZOOM
   sampled = now
   if !transition then return
-  phase = ui.clampf (phase + (if fullscreen then step else -step)) 0 1
+  phase = spring (now - expansion.start) FULLSCREEN expansion.initial (if fullscreen then 1 else 0)
   transition = if fullscreen then phase < 1 else phase > 0
 }
 
@@ -498,7 +506,7 @@ fn leave = {
   rails[desk].last = active
   showmenu = false
   transition = true
-  sampled = monotime ()
+  expansion = Zoom { monotime (), phase }
   std.ui.again ()
 }
 
@@ -526,7 +534,7 @@ fn toggle = {
   moving = frame.NONE
   slide = frame.NONE
   transition = true
-  sampled = monotime ()
+  expansion = Zoom { monotime (), phase }
   nspaces = nspaces + 1
   spaces[nspaces] = Space { full = true, id = active }
   vacate desk active (frame.index active)
@@ -732,8 +740,7 @@ fn tile i int, x int, amount f32 = {
   let h = full - panel
   let dx = if moving == id then heldx - f32 x else if amount == 1 && !transition then -f32 GAP else if amount > 0 then (viewport () - f32 (x + GAP)) * amount else 0
   let animate = id != moving && id != carried && !resizing && !fitting && !transition && !flying () && amount == 0
-  let lift = phase * phase * (3 - 2 * phase)
-  let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * lift * (1 - lift) else -f32 ui.winh * lift
+  let dy = if !transition then f32 0 else if id == active then 0.55 * f32 ui.winh * phase * (1 - phase) else -f32 ui.winh * phase
   let raised = (if moving != frame.NONE then moving else active) == id && amount == 0 && !overview ()
   origin = id
   ui.box { row = true, h = ui.winh } {
@@ -848,7 +855,7 @@ fn page current bool, space Space, dy f32 = {
   use std.ui
   let full = space.full
   let r = space.id
-  let amount = if transition then phase * phase * (3 - 2 * phase) else 0
+  let amount = if transition then phase else 0
   let lifted = if transition || slide == frame.NONE then active else slide
   let off = if current then scroll else if full then Some (f32 0) else Some rails[r].off
   ui.key (if current == alternate then 2901 else 2900)
@@ -878,6 +885,7 @@ fn page current bool, space Space, dy f32 = {
 global mapping bool
 
 global altitude f32
+global flight Zoom
 global zoom f32 = 1
 global mapdesk int
 global mapchoice int = frame.NONE
@@ -929,7 +937,7 @@ fn climb = {
   mapping = true
   mapchoice = active
   mapdesk = desk
-  sampled = monotime ()
+  flight = Zoom { monotime (), altitude }
   std.ui.letgo ()
   std.ui.again ()
 }
@@ -975,7 +983,7 @@ fn dive id int, confirm bool = {
   if confirm && !fullscreen then showtile desk id
   reveal = frame.NONE
   parked = Some rails[desk].off
-  sampled = monotime ()
+  flight = Zoom { monotime (), altitude }
   if altitude == 0 then frame.focus active
   std.ui.again ()
 }
@@ -1026,7 +1034,7 @@ fn edgepan pos f32, lo f32, hi f32 -> f32 = {
 -- full height for every row when a fullscreen preview needs it.
 fn layout -> Map = {
   use std.ui std.paint
-  let t = altitude * altitude * (3 - 2 * altitude)
+  let t = altitude
   let w = f32 ui.winw
   let h = f32 ui.winh
   let count = ui.min 4 (nspaces + 1)
