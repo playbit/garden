@@ -16,7 +16,7 @@ store for the Home desktop.
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | Image builds fetch the [pinned AArch64 Linux package](../deps/llvm/guest-package) with the static LLVM worker, compiler service and runtime notices. Building a new package requires CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. |
+| Native guest compiler | The image builds the [G compiler](../src/sys/compiler/guest.g) into Source. Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
 | Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
@@ -35,15 +35,16 @@ Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
 
-To update the guest compiler or its service, run `gmake linux-worker-package`
+To update the Linux service or LLVM control, run `gmake linux-worker-package`
 on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
 `build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
 The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
 Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
-`gmake test-compiler-parity` and `python3 tests/source-build.py`.
+`gmake test-compiler-parity` and `python3 tests/source-build.py --llvm`.
 Publish the archive on blob.garden under the Base58 spelling of its raw
-SHA-256 and commit the HTTPS pin. Normal image builds use the pinned
-executables, including after edits to the worker or service sources.
+SHA-256 and commit the HTTPS pin. Mac development images use the pinned service, including after edits
+to its sources. Rebuilding the control package requires CMake, Ninja,
+LLVM TableGen and a static AArch64 Linux musl/libc++ toolchain.
 
 To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
 the binary and corresponding source archives under `_build/linux-build/`.
@@ -155,11 +156,12 @@ With a running instance whose source graph contains the program,
 Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
-retry, the worker's filesystem boundary and boot without the port.
-Run `gmake test-compiler-parity` on Apple silicon to check the packaged service's
-deadline against `cell/build.h`, compare the guest's Hello and Home binaries
-byte-for-byte with the pinned Mac helper and check that starting Hello by
-program hash reuses the cached binary across a reboot.
+retry and boot without the port. Add `--llvm` to exercise the former
+worker's diagnostics, deadlines and filesystem boundary in a signed
+control image. Run `gmake test-compiler-parity` on Apple silicon to
+compare Hello and Home with the Mac helper. Check the ISA, runtime,
+assets and program metadata across compilers and the exact native
+bytes on a cache hit, including after a reboot.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
@@ -273,7 +275,7 @@ and files made on the Pi disappear on reboot. There is no sync.
 Init starts Home with its compositor, GPU, clipboard, filesystem,
 local gateway and source cell. A gateway with Home as a client can
 run without an operator port. In that case it receives no input writer.
-The Pi image includes a compiler service.
+Source runs the native G compiler. The service supplies the startup grant.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
 Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
@@ -1838,7 +1840,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
-| Experimental native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Runtime measurements](measurements/native-runtime.md) · [App measurements and coverage](measurements/native-qualification.md) |
+| Native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Build and execution measurements](measurements/current/native-builds.md) |
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
@@ -1962,25 +1964,22 @@ python3 -Bu tests/source-runtime.py
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
-The Mac `source.py` test also signs a disposable Source image with
-`tests.compiler.guest.frozen`. On an application miss, Source independently
-checks the admission data. The child gets the source root, stored records
-and link inputs. It checks the pack and returns a read-only executable.
-The selected runtime still uses the checked stream. Change the compiler
-on one store, repeat the selection and roll back. Verify a miss on change
-and zero jobs on hits. Build Home and the source compiler with the full
-graph resident and verify both images after reboot. Exercise runtime
-edits and rollback with both application compilers.
+The Mac `source.py` test uses the installed Source and separately
+signed controls. Source independently checks admission data. The child
+gets a program root or three runtime roots, their stored records and
+link inputs. Check that changing the compiler causes one miss and that
+verified hits launch no jobs. Build Home and the compiler with the full
+graph resident. Compare with the checked-stream control and repeat
+runtime edit and rollback with the LLVM control.
 
-For N8.7 the same test boots the installed image on a disposable disk,
-imports a program and then removes its input tree. Keep the runtime
-page and store fixed. Switch to the G compiler, edit the stored program
-and restart. Reorder just the native support objects and require one
+For N8.7 import a program on a disposable disk, remove its input tree
+and switch from LLVM to the installed G compiler. Edit the stored
+program and restart. Reorder just the support objects and require one
 new job, then a verified hit. Pair the reader with an incompatible
 compiler and check that failure leaves the previous launch pin intact.
-Restore the installed reader and LLVM compiler, rebuild the edit,
-roll back to the original program and restart with the build port off.
-The same label must reopen its counter at each step.
+Restore the LLVM compiler and its reader, rebuild the edit, roll back
+to the original program and restart with the build port off. The
+same label must reopen its counter at each step.
 
 On another disk, stage the G4 root and a persistent child using the
 G compiler. Boot that trial twice with an empty share, no network
@@ -2266,7 +2265,7 @@ The private checked input used to bootstrap the test compiler fits
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
-installed and frozen-source compilers on the same Hello and Home
+installed G compiler and LLVM control on the same Hello and Home
 snapshots. Sample zero warms the two images and seeds their separate
 authenticated caches. Each compiler gets ten cold builds, ten first
 hits after reboot and ten immediate repeats per program. Time the runtime
