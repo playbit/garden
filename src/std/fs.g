@@ -39,6 +39,7 @@ const SHARE_RANGE int = 42
 const SHARE_EXPORT_RANGE int = 43
 const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
+const SPARE int = 1
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -255,6 +256,15 @@ fn replace s ref Session, target FileRef, expected Token -> Result = result (cal
 -- canceling the caller closes it.
 fn wait s ref Session, target FileRef, seen Token -> Status = {
   let r = call s { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
+  r.status
+}
+
+-- The same, for a program that can connect again. When every session is
+-- taken the service closes this one to admit another, and the wait ends
+-- with Offline. Rest before connecting again: two programs that wait in
+-- turns for the last session would otherwise keep each other awake.
+fn waitspare s ref Session, target FileRef, seen Token -> Status = {
+  let r = call s { op = WAIT, mode = SPARE, filesystem = target.filesystem, offset = target.file, expected = seen }
   r.status
 }
 

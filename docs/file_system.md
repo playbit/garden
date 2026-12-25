@@ -1243,7 +1243,14 @@ sequenceDiagram
 - **One wait occupies its session.** Another call on it returns `Busy`. An
   editor that saves while it waits needs a second session. A read-only
   grant of the file suffices for the wait. Every session counts toward
-  the service's limit.
+  the service's limit of eight.
+- **A spare wait gives its place away.** `std.fs.waitspare` is for a
+  program that can connect again, for example from a `Root`. When all
+  sessions are taken the service closes one such session to admit the
+  next, and the wait ends with `Offline`. Rest before connecting again and
+  read the file, since a change could have come in between. An ordinary
+  wait is never closed for this, so it is right for a program that was
+  handed one session.
 - **Dropping the waiting task ends the wait and closes its session**, as
   for any exchange whose reply is abandoned. The service releases the slot.
 - **A wake says nothing about durability.** The writer's `SYNC` receipt does.

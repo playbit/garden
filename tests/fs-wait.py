@@ -28,7 +28,7 @@ def main():
             return
         log = fs_local.boot(disk, "fsids=2-99", program="fs_wait")
         for marker in ("kept its pinned reader", "a rename and the deletion", "a wait followed an alias",
-                       "abandoned waits returned their sessions", "one save woke"):
+                       "abandoned waits returned their sessions", "one save woke", "gave way to new sessions"):
             assert marker in log, log[-5000:]
         subprocess.run([fs_local.BUILD / "storeverify", disk], check=True)
         for line in log.splitlines():
