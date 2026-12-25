@@ -76,7 +76,12 @@ def ranges(parts, edits):
         offset += sum(map(len, parts[i:start]))
         i = start
         left, cut, data = narrow(body(parts[start:start+count]), body(replacement))
-        out.append((offset + left, cut, data))
+        at = offset + left
+        # An append to one span can land at the next span's first byte.
+        if out and out[-1][0] == at:
+            check(out[-1][1] == 0)
+            data = out.pop()[2] + data
+        out.append((at, cut, data))
     return out
 
 

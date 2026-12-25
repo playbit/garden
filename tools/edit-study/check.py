@@ -32,6 +32,14 @@ def recover(path, grant):
 
 
 def byte_ranges():
+    # Narrowing "a" -> "ax" inserts at the start of the following cut.
+    parts = [b"a", b"b"]
+    edits = [(0, 1, [b"ax"]), (1, 1, [b"y"])]
+    for mode in MODES:
+        base = parts if mode == "span" else body(parts)
+        op, payload = encode(mode, parts, edits, splice(parts, edits))
+        check(body(decode(op, payload, base)) == b"axy")
+
     # Independent oracle: apply edits from the right on a mutable byte array.
     rng = Random(780)
     for _ in range(1000):
