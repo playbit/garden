@@ -83,6 +83,15 @@ fn compositeBox(q: Quad) -> @location(0) vec4f {
 fn composite(q: Quad) -> @location(0) vec4f {
     return blendOver(q, shadeKind(q, vec4f(0.0), 1u));
 }
+// An aligned group picture already holds premultiplied, encoded ink.
+// Its square pixel edges and rectangular clip are the quad's bounds.
+@fragment
+fn compositePixel(q: Quad) -> @location(0) vec4f {
+    let at = vec2i(q.position.xy - q.box.xy);
+    let s = textureLoad(image, at, 0) * (1.0 - q.params.z);
+    if (s.a == 0.0) { discard; }
+    return blendOver(q, s);
+}
 fn blendOver(q: Quad, s: vec4f) -> vec4f {
     let b = textureLoad(behind, vec2i(q.position.xy) - vec2i(q.colors.xy), 0);
     let mode = q.kind.z;

@@ -161,6 +161,7 @@ type Renderer = rec
   copypatch wgpu.RenderPipeline,
   compositebox wgpu.RenderPipeline,
   composite wgpu.RenderPipeline,
+  compositepixel wgpu.RenderPipeline,
   present wgpu.RenderPipeline,
   layout wgpu.BindGroupLayout,
   plan wgpu.PipelineLayout,
@@ -511,7 +512,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "2812G5KHR6n4Ykt5k1JyKBRvsTJm2zzv6URTrXTsP87J"
+const BLEND str = blob "2FEqMdkTjZ9Nz6Bee3vqMMMazBWQvrU68JuybhKFgix9"
 
 fn patchbounds k Clip, b Box, s Screen, x f32, y f32 -> int, int, int, int = {
   let area = cut k (edges b s.scale) s.scale 0
@@ -528,6 +529,8 @@ fn patchbounds k Clip, b Box, s Screen, x f32, y f32 -> int, int, int, int = {
 -- it with the composite in a single draw. The inspector can show the
 -- group at a different scale from the picture it reads.
 -- A single borderless box can supply the source in the blend draw.
+-- For a one-to-one texture load, clip to the picture without MARGIN.
+-- A rasterizer can round it up to half a pixel and shade an extra row.
 fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.BindGroup, fill u64, dim u32, mode u32, rounds slice Round, hidden Clip = {
   let s = batch.screen
   let x = batch.ox
@@ -548,21 +551,32 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
   fade gone
   let origin = u64 left | u64 top << 32
   var q = Instance { fill = origin, first = mode }
+  var clip = k
+  var pipe = wgpu.RenderPipeline { }
   if group.id == 0 then {
     q.kind = u32 BoxQuad | dim
     q.radii = b.radii
     q.border = fill
+    if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "vs" "compositeBox" true
+    pipe = renderer.compositebox
   } else {
     q.kind = u32 ImageQuad | FLAG_ENCODED
-    q.stepx = src.w / b.w
-    q.stepy = src.h / b.h
-    q.limx1 = src.w
-    q.limy1 = src.h
+    let native = s.scale == 1 && x == 0 && y == 0 && k.round == 0
+    let aligned = b.w == src.w && b.h == src.h && b.x == f32 (int b.x) && b.y == f32 (int b.y)
+    if outline.gpu.compact g && native && aligned then {
+      clip = cut k (edges b 1) 1 0
+      if renderer.compositepixel.id == 0 then renderer.compositepixel = makepipeline g BLEND "vs" "compositePixel" true
+      pipe = renderer.compositepixel
+    } else {
+      q.stepx = src.w / b.w
+      q.stepy = src.h / b.h
+      q.limx1 = src.w
+      q.limy1 = src.h
+      if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "vs" "composite" true
+      pipe = renderer.composite
+    }
   }
-  if group.id == 0 then {
-    if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "vs" "compositeBox" true
-  } else if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "vs" "composite" true
-  if blendpieces k b q group hidden (if group.id == 0 then renderer.compositebox else renderer.composite) then submit g under.view patch.group
+  if blendpieces clip b q group hidden pipe then submit g under.view patch.group
   release g patch
 }
 
