@@ -123,6 +123,14 @@ fn main = {
   }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2400
+  editor.keyboard = true
+  editor.symbols = true
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0
   print "home_panel: a mixed-font draft and history fit with the diagnostic\n"
   editor.close ()
   var wide = buffer byte
@@ -283,6 +291,7 @@ fn main = {
   pixels ()
   defaults ()
   nestedtrial ()
+  keybeforepage ()
 }
 
 -- A trial's running revision can itself be customized. Even an
@@ -826,4 +835,35 @@ fn share pane ref sys.home.files.Browser = {
   }
   files.busy = false
   print "home_panel: Share holds the selected hash and Try rejects stale or incompatible entries\n"
+}
+
+-- Two clicks queued before the next description. The character belongs
+-- to the part that was showing when its key was tapped.
+fn keybeforepage = {
+  use sys.home.editor std.ui
+  editor.viewing = false
+  editor.keyboard = true
+  editor.length = 2
+  editor.document[0] = 97
+  editor.document[1] = 98
+  editor.pages = 2
+  editor.offsets[1] = 1
+  editor.offsets[2] = 2
+  editor.show 0
+  ui.describe { editor.edit () }
+  for k in 0..2 {
+    let label = if k == 0 then "z" else "Next"
+    var owner = u64 0
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source label && ui.els[e.parent].press then owner = ui.els[e.parent].key
+    }
+    assert owner != 0
+    ui.enqueue { kind = ui.PressInput, owner = owner } 2
+    ui.enqueue { kind = ui.ReleaseInput, owner = owner } 1
+  }
+  for _ in 0..3 { ui.describe { editor.edit () } }
+  assert editor.page == 1 && editor.flush ()
+  assert said editor.document[0..editor.length] "zab"
+  editor.close ()
 }

@@ -17,7 +17,6 @@ global wantkeys bool
 global keyboard bool
 global shift bool
 global symbols bool
-global keypress std.ui.Key
 global build bool
 global message buffer 512 byte
 global noted int
@@ -117,7 +116,6 @@ fn close = {
   keyboard = false
   symbols = false
   shift = false
-  keypress = std.ui.Key { }
   std.ui.letgo ()
   std.ui.again ()
 }
@@ -232,13 +230,23 @@ fn answer result int, text str, err str = {
   }
 }
 
--- Only the namespace field consumes these presses. Let it handle selection,
--- history and caret scrolling in the same way as for a physical key.
+-- Replace the release we just consumed with a key ahead of any later
+-- tap. The field reads it before a new caret position or page change.
 fn typekey logical u32, mods u32, s str = {
-  keypress = std.ui.Key { logical = logical, modifiers = mods, time = u64 (monotime ()), textsize = u32 s.len }
-  for i in 0..s.len { keypress.text[i] = s[i] }
+  use std.ui
+  var key = ui.Key { logical = logical, modifiers = mods, time = u64 (monotime ()), textsize = u32 s.len }
+  for i in 0..s.len { key.text[i] = s[i] }
+  assert ui.inputn < ui.INPUTS
+  var n = ui.inputn
+  while n > 0 {
+    ui.inputs[n] = ui.inputs[n - 1]
+    n = n - 1
+  }
+  ui.inputs[0] = ui.Input { kind = ui.KeyInput, key = key }
+  ui.inputn = ui.inputn + 1
+  wantkeys = true
   shift = false
-  std.ui.again ()
+  ui.again ()
 }
 
 fn keybutton id int, s str, active bool -> bool = {
@@ -302,12 +310,6 @@ fn edit = {
   if viewing then {
     ui.para document[offsets[page]..offsets[page + 1]] look.colors.text
     return
-  }
-  if keypress.logical != 0 && ui.keyn < ui.KEYS then {
-    ui.keyevents[ui.keyn] = keypress
-    ui.keyn = ui.keyn + 1
-    keypress = ui.Key { }
-    wantkeys = true
   }
   if wantkeys then {
     ui.grab ()
