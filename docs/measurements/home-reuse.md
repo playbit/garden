@@ -45,7 +45,8 @@ result stands.
 
 **Scoring.** A request passes when Home commits a changed target, the program
 runs without a fault, every expected row matches and no helper's
-definition changed. A brush must also match all eight stroke paths, keep an older
+definition changed. In `words` and `holds` the guarded functions include `line` and
+`selection`. A brush must also match all eight stroke paths, keep an older
 stroke and reopen exactly in a fresh cell. A call is read from the source and
 never decides a pass. A missing commit, a fault and a timeout are failures.
 
@@ -92,7 +93,8 @@ to two names in source order. It takes the listed function the request
 mentions first as the one to write. Each other function scores two for the same
 result type and one for each word of four letters or more in its name, signature
 or the first sentence of its comment that the request has, a repeated word each time. The
-two best above zero are named, and of equals the first in the source. This rule was
+two best above zero are named, and of equals the first in the source. `main` is skipped, a
+plural counts as its singular, and nothing is added when the request names no listed function. This rule was
 fixed on the development requests, before any held-out request was run. Both
 development namespaces have just two other functions, so they could not show whether it
 picks well.
@@ -160,15 +162,15 @@ fn selection v View, press Point, release Point -> Rect = {
 "Where they fit" did not protect against a wrong name that looks right.
 
 **The selector could not tell a helper from its lookalike.** The right and the wrong
-one had equal scores in every task but `fade`, so the first in the source was
-named first. That is the right one in `line` and `length` and the wrong one in
-`selection`: where the fixture put them decided.
+one had equal scores in every task but `fade`. In `line`, `length` and `selection` in other
+words, the first in the source was named, the right one in the first two and the wrong one in
+the third. In `selection` as first worded both were named and the needed `span` was
+not. The inverse was thus named in all four `selection` requests, and the model followed it in two.
 
-**Hints also widened a change.** For `holds` in other words, where nothing fits, the selector
-named `inwindow` and `onpage`. The model wrote `holds` correctly and rewrote `selection`
-too, a function that request must leave alone.
-In `selection` every arm wrote `holds` as well. That task does not guard it, so those
-rows count as passes.
+**Every arm also wrote functions it was not asked for.** In all `selection` requests each arm,
+unchanged Home too, filled in the stub of `holds`. That task does not guard it, so those rows
+count as passes. For `holds` in other words, where nothing fits, the selector named `inwindow` and
+`onpage`, and only then did the model fill in the stub of `selection` too, which that request guards.
 
 **A compile error, not a choice of helper, separates the experimenter's hint from
 unchanged Home.** For `line`, renamed, in other words, all three changed arms ended
