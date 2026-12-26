@@ -30,13 +30,15 @@ const WINDOW_API str = "Garden window apps use fn main startup std.start.Grants 
 -- earlier turns answered (since) and how many this one takes (heard); the
 -- ask out to the llm cell (asking), its answer as it comes and whether it
 -- is whole (answered); the source operation out to the gateway and
--- whether its answer came (opdone); the coroutine's wake-up channel and
--- its task. The channel is a doorbell: what sets answered or opdone rings
+-- whether its answer came (opdone); whether the turn is over and only its
+-- session is left to drop (over), which a discard does not stop; the
+-- coroutine's wake-up channel and its task. The channel is a doorbell: what sets answered or opdone rings
 -- it, and the coroutine, woken, looks at the flag it waits for, so that a
 -- wake that came for something else, or one dropped because one waits
 -- already, is never taken for an answer.
 type Slot = rec
   used bool,
+  over bool,
   ended bool,
   thread int,
   since int,
@@ -148,7 +150,7 @@ fn running t int -> bool = {
 -- or landed. Wake it even if the model has no more output to send.
 fn closed t int = {
   for s in 0..SLOTS {
-    if slots[s].used && slots[s].thread == t then {
+    if slots[s].used && !slots[s].over && slots[s].thread == t then {
       if real.withdrawop s then {
         slots[s].opdone = true
         slots[s].result = -1
@@ -258,6 +260,7 @@ fn wake s int = {
 fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
   var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
   turn s me
+  slots[s].over = true
   release s me
   activity slots[s].thread ""
   slots[s].ended = true
@@ -502,7 +505,8 @@ fn triedfix s int, k int -> str = slots[s].fixes[slots[s].marks[k].fixat..slots[
 -- the graph keeps 16 for all of them. The next turn opens it again.
 -- Uncommitted edits keep it, and so does an editor in Home, which saves
 -- into the session it read. The abort names the draft that was compared,
--- so an edit made since then keeps the session too.
+-- so an edit made since then keeps the session too. A concluded thread has
+-- no next turn, so its session is dropped here as well (Slot, over).
 fn release s int, me ref Me = {
   let t = slots[s].thread
   let session = data.sessionname t
@@ -637,7 +641,7 @@ fn fill s int, kind std.gateway.SourceOp, session str, where str, name str, othe
 }
 
 fn wait s int, me ref Me -> int = {
-  if data.concluded slots[s].thread then return -1
+  if !slots[s].over && data.concluded slots[s].thread then return -1
   slots[s].opdone = false
   if !real.queue real.AskOp s "" "" "" then return -1
   nudge me

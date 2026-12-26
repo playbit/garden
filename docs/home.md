@@ -434,8 +434,10 @@ Home checks each completed G block and returns compiler diagnostics to the
 model for repair. Its chat reply names the committed namespace or explains
 where generation stopped. If the session already had uncommitted edits,
 Home leaves the updated definitions in that draft. A session with nothing
-uncommitted is dropped when the turn ends, unless one of Home's editors has
-it open, so that any number of threads share the graph's 16. It answers as "G model"
+uncommitted is dropped when the turn ends, also when its thread was
+discarded or landed meanwhile, unless one of Home's editors has it open.
+The graph holds 16 sessions, so drafts nobody commits and the sessions of
+editors and outside agents still count against that. It answers as "G model"
 (`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
 messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.
