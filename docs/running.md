@@ -2773,20 +2773,26 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone and lookup trials](bedrock_plan.md#bounded-capability-lookup)
+[clone, lookup and combined trials](bedrock_plan.md#lookup-and-clone-rights-together)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
 ```sh
 _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
 and `lookup comparison passed`. Lookup checks all 65,536 indices at
 bounds 0, 128 and 65,536, plus directed cases including stale and
 dormant handles. Its timer includes the shell and both G decisions.
-The two tick columns cover the same calls, with first runner alternating.
+
+The combined trial prints counts for allowed requests, denied rights and
+stale handles, then `clone_check comparison passed` after the timings.
+It checks a valid and a stale handle for each row of the rights trace
+and times the valid handles. The two tick columns cover the same calls,
+with first runner alternating.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -2961,6 +2967,11 @@ stops the running filesystem cell through the gateway, cuts VM power after
 a synchronous close, boots stored roots with and without the service, boots a payload-only client, forks a stopped disk and
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
+
+Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions)
+in one boot. A test gateway gives the Source cell Weather 100, A3 and B2.
+It checks the plan, the question about the scale, a decision that lapses
+when the candidate changes, and candidates that do not check or parse.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,

@@ -150,8 +150,9 @@ fn close port ref Output = {
   wrote = false
 }
 
--- Source operations that transfer files, blobs, executable bytes or
--- export a published closure belong to the operator port.
+-- Source operations that change the graph from files, transfer blobs or
+-- executable bytes or export a published closure belong to the operator
+-- port. A review reads the files its request carries and stores nothing.
 -- Home may build a runtime by hash. Linking is part of a checked START.
 -- A draft is the only START without management. source.link checks
 -- the client options and supplies the label before it calls Source.
