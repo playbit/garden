@@ -1,5 +1,8 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 25, local service teardown](../pi5-warm-restart.md#host-control).
+One busy host pair measured 1,931 → 1,334 ns synchronous and 10 → 7 ns batched.
+
 M5 Max, [Dec 25, a virtual clock behind `sim=`](../sim-clock.md). Eight
 alternating pairs of a boot without the word. Synchronous 1,045 → 1,032 ns
 and batched 5 → 5 ns, medians.

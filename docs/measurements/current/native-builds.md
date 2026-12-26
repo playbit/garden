@@ -2,7 +2,12 @@
 
 ## Raspberry Pi 5
 
-Across three edits on the 8 GiB Pi, median Home compile and link time
+After reducing register allocation and parallel copy work, three full
+Home compiles took 2.60 s at the median. The same edit before and after
+took 4.03 s and 2.60 s. Prepare to review took 7.69 s at the median.
+[Dec 25, register allocation](../pi5-register-allocation.md)
+
+In an earlier trial on the 8 GiB Pi, median Home compile and link time
 was 3.95 s. Preparing the changed desktop took 8.79 s including the
 root build, publication and local review display. All three booted.
 [Dec 25, editable Pi desktop](../pi5-native-home.md)

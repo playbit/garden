@@ -207,6 +207,54 @@ void port_boot_report(void) {
         bedrock_die("cannot open the boot report port");
 }
 
+/* Start helpers under the lock. VFORK keeps the stack and launch
+ * arguments live until exec. Each installed Pi helper leads a group
+ * so its children (including the Dawn renderer) stop with it. */
+struct service_start {
+    void (*exec)(void*);
+    void* arg;
+};
+static int64_t service_groups[PORT_COUNT];
+
+static void service_child(void* arg) {
+    struct service_start* start = arg;
+    if (port_review && linux_call6(154 /* setpgid */, 0, 0, 0, 0, 0, 0) < 0)
+        linux_exit_thread(1);
+    start->exec(start->arg);
+    linux_exit_thread(1);
+}
+
+bool port_start_service(uint32_t which, void (*exec)(void*), void* arg) {
+    static _Alignas(16) uint8_t stack[8192];
+    if (which >= PORT_COUNT || service_groups[which])
+        bedrock_die("bug: invalid local service");
+    struct service_start start = { exec, arg };
+    int64_t              pid = linux_clone_thread(
+        LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
+        stack + sizeof stack,
+        0,
+        service_child,
+        &start);
+    if (pid <= 1)
+        return false;
+    if (port_review)
+        service_groups[which] = pid;
+    return true;
+}
+
+/* Children stay unreaped until vm_reap_previous, so their group
+ * IDs cannot be reused. A new cell pages file backs the next ring. */
+void port_stop_services(void) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        if (service_groups[i] > 1) {
+            int64_t r = linux_call6(
+                129 /* kill */, -service_groups[i], 9 /* SIGKILL */, 0, 0, 0, 0);
+            if (r < 0 && r != -3 /* ESRCH */)
+                bedrock_die("operator: cannot stop local service");
+        }
+    }
+}
+
 // Private pipes have no name to open. exec leaves the worker with stdin,
 // stdout and the console only. The parent keeps its two ends nonblocking.
 struct worker_pipes {
@@ -224,18 +272,11 @@ static void exec_worker(void* arg) {
 }
 
 static int64_t open_worker(int64_t* writer) {
-    struct worker_pipes         p;
-    static _Alignas(16) uint8_t stack[8192];
+    struct worker_pipes p;
     if (linux_call6(59 /* pipe2 */, (intptr_t)p.request, LINUX_O_CLOEXEC, 0, 0, 0, 0) < 0
         || linux_call6(59, (intptr_t)p.reply, LINUX_O_CLOEXEC, 0, 0, 0, 0) < 0
-        || linux_clone_thread(
-               LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
-               stack + sizeof stack,
-               0,
-               exec_worker,
-               &p)
-               < 0
-        || linux_close(p.request[0]) < 0 || linux_close(p.reply[1]) < 0
+        || !port_start_service(PORT_BUILD, exec_worker, &p) || linux_close(p.request[0]) < 0
+        || linux_close(p.reply[1]) < 0
         || linux_call6(NR_FCNTL, p.request[1], 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0
         || linux_call6(NR_FCNTL, p.reply[0], 4, LINUX_O_NONBLOCK, 0, 0, 0) < 0)
         bedrock_die("cannot start guest build worker");
@@ -247,7 +288,7 @@ int            port_debug;
 int            port_review;
 static int32_t review_keys[2];
 
-/* Only physical function keys reach the Pi operator. Never wait behind
+/* Only physical keys and panel actions reach the Pi operator. Never wait behind
  * a build or replay a dropped press. Timestamp before the review begins. */
 bool port_review_key(uint16_t key, uint64_t now) {
     uint64_t packet[2] = { now, key };
@@ -285,8 +326,7 @@ static void exec_debug(void* arg) {
 }
 
 static int64_t open_debug(void) {
-    static _Alignas(16) uint8_t stack[8192];
-    int32_t                     pair[2];
+    int32_t pair[2];
     if (port_review
         && linux_call6(
                199 /* socketpair */,
@@ -308,13 +348,7 @@ static int64_t open_debug(void) {
             0)
             < 0
         || linux_call6(NR_FCNTL, pair[0], 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0
-        || linux_clone_thread(
-               LINUX_CLONE_VM | 0x4000 /* VFORK */ | 17 /* SIGCHLD */,
-               stack + sizeof stack,
-               0,
-               exec_debug,
-               (void*)(intptr_t)pair[1])
-               < 0
+        || !port_start_service(PORT_AGENT, exec_debug, (void*)(intptr_t)pair[1])
         || linux_close(pair[1]) < 0 || (port_review && linux_close(review_keys[0]) < 0))
         bedrock_die("cannot start the Pi debug helper");
     return pair[0];

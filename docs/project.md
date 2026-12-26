@@ -123,7 +123,7 @@ leaves, opens the invitation again and sees what we drew.
   browser host run today. The Pi boots headless or runs Home on a Touch
   Display 2. The experimental desktop renders on V3D. The
   [KMS trial](running.md#raspberry-pi-5) presents GPU-written buffers
-  directly on the panel. The framebuffer trial copies each frame.
+  directly on the panel.
 - GPU API: WebGPU, remoted across the privilege boundary (decision 6).
 - Apps interoperate through capabilities.
 

@@ -61,18 +61,7 @@ static bool          build_granted;
 static uint32_t      init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int           is_init;                    /* PID 1 of the Garden image */
 uint64_t             bedrock_start_ns;
-static bool          tryboot;
 static bool          recovery_sd, recovery_trial;
-
-/* The dedicated development image lives in tryboot.txt. Only the
- * physical keyboard can request another boot of it. A normal HALT
- * or a failure still returns to the recovery OS. */
-_Noreturn void bedrock_tryboot(void) {
-    if (!bedrock_locked() || !port_review)
-        bedrock_die("operator: no installed desktop");
-    tryboot = true;
-    bedrock_halt(0);
-}
 
 _Noreturn void bedrock_exit(int64_t code) {
     if (bedrock_sim) {
@@ -107,7 +96,7 @@ _Noreturn void bedrock_exit(int64_t code) {
                 host_store_close_sd();
             /* <linux/reboot.h>, drivers/firmware/raspberrypi.c:
              * RESTART2 sets the firmware's one-shot flag. */
-            if ((tryboot && !code) || recovery_trial)
+            if (recovery_trial)
                 (void)linux_call6(
                     LINUX_NR_reboot,
                     LINUX_REBOOT_MAGIC1,
@@ -2126,14 +2115,15 @@ static void reports(void) {
 
 /* The run ends and the next life boots the boot space (docs/store.md,
  * "The boot space"): what a halt does, then the execve. */
-static _Noreturn void restart(const char* why) {
+static _Noreturn void restart(const char* why, bool panel) {
     if (!is_init) {
         bedrock_die("bug: a restart of Bedrock that is not PID 1");
     }
-    reports();
+    if (!panel)
+        reports();
     /* vzrun maps the ring's memory and writes there until it lets go of
      * it (bedrock/gpu.h): the next life's pool is on the same memory. */
-    bool held = gpu_ring_made() && !gpu_ring_release();
+    bool held = !panel && gpu_ring_made() && !gpu_ring_release();
     print_str(BEDROCK_STDERR, "bedrock: ");
     print_str(BEDROCK_STDERR, why);
     if (held) {
@@ -2152,7 +2142,19 @@ static _Noreturn void restart(const char* why) {
             vm_terminate(&c->vm);
         }
     }
+    if (panel) {
+        host_store_close_sd();
+        port_stop_services();
+    }
     boot_restart();
+}
+
+/* Reserve this path for the installed desktop's physical operator.
+ * The board button and the gateway still restart into Pi OS. */
+_Noreturn void bedrock_restart_panel(void) {
+    if (!bedrock_locked() || !port_review)
+        bedrock_die("operator: no installed desktop");
+    restart("operator", true);
 }
 
 /* Init of a root ended: a boot from a current on trial that system= did
@@ -2160,7 +2162,7 @@ static _Noreturn void restart(const char* why) {
  * an attempt; any other powers off, saying which. */
 static _Noreturn void root_init_ended(int64_t code) {
     if (boot_root_restarts()) {
-        restart("the root's init ended");
+        restart("the root's init ended", false);
     }
     reports();
     print_str(BEDROCK_STDERR, "bedrock: init of ");
@@ -2734,7 +2736,7 @@ _Noreturn void bedrock_halt(int again) {
         bedrock_die("bug: a halt without the lock");
     }
     if (again) {
-        restart("halt");
+        restart("halt", false);
     }
     reports();
     print_str(BEDROCK_STDERR, "bedrock: halt\n");
@@ -3140,7 +3142,8 @@ static void devices_open(const char** envp) {
     watch(display_fd());
     if (gpu_local) {
         /* The panel's input controller and Mesa both need sysfs. */
-        if (linux_mount("sysfs", "/sys", "sysfs", 0, NULL) < 0)
+        int64_t r = linux_mount("sysfs", "/sys", "sysfs", 0, NULL);
+        if (r < 0 && !(r == -LINUX_EBUSY && boot_again()))
             bedrock_die("panel: cannot mount sysfs");
         input_probe_panel();
     }
@@ -3294,17 +3297,29 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
      * line cannot contain the numbered roles of a checkout boot. */
     bool installed_panel = argc == 1 && panel && panel[0] == '2';
     gpu_local = installed_panel || (panel != NULL && env_value(envp, "gpu=") != NULL);
-    gpu_kms = gpu_local && panel[0] == '2';
     port_review = installed_panel;
+    if (installed_panel && boot_again()) {
+        /* vm_reap_previous has collected the old operator, presenter
+         * and worker. Only PID 1 can recreate the private SD key. */
+        static const char* const paths[] = {
+            "/dev/vport0p8", "/review/display", "/metrics/panel", "/metrics/presented"
+        };
+        for (uint32_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+            int64_t r = linux_call6(
+                35 /* unlinkat */, LINUX_AT_FDCWD, (intptr_t)paths[i], 0, 0, 0, 0);
+            if (r < 0 && r != -LINUX_ENOENT)
+                bedrock_die("operator: cannot clear previous service files");
+        }
+    }
     const char* debug = env_value(envp, "pi5debug=");
     if (debug != NULL) {
-        if (!gpu_kms || debug[0] != '1' || debug[1]
+        if (!gpu_local || debug[0] != '1' || debug[1]
             || (!installed_panel && !env_value(envp, "gateway=")))
             bedrock_die("pi5debug=1 requires the KMS desktop and gateway");
         port_debug = 1;
     }
     if (panel != NULL) {
-        if ((panel[0] != '1' && !gpu_kms) || panel[1] != 0)
+        if (panel[0] != (gpu_local ? '2' : '1') || panel[1] != 0)
             bedrock_die("panel= expects 1 or 2 with a local GPU");
         display_panel_open(gpu_local);
     }

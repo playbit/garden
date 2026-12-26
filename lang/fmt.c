@@ -909,10 +909,19 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
                 put_ref(f, e->a, at(f, e->a)->tok, at(f, e->a)->a);
             }
             break;
-        case N_BLOB:
+        case N_BLOB: {
             put_s(f, "blob ");
-            put_tok(f, e->tok);
+            uint8_t id[32];
+            if (f->form == FMT_STORED && f->u->blob_files && blob_id(f->u, e->tok, id)) {
+                char word[45];
+                base58_encode32(id, word);
+                put_s(f, "\"");
+                put_s(f, word);
+                put_s(f, "\"");
+            } else
+                put_tok(f, e->tok);
             break;
+        }
         case N_STR:
         case N_BOOL: put_tok(f, e->tok); break;
         case N_NAME: put_ref(f, n, e->tok, e->a); break;

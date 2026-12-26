@@ -14,7 +14,11 @@ type Request = rec
   addresses str,
   digest str
 
-type Image = rec size int, entry int, end int
+type Image = rec
+  size int,
+  entry int,
+  end int,
+  oversized bool
 
 fn descriptor data str -> input.Target = input.Target { int (load u32 data 0), int (load u32 data 4), int (load u32 data 8), int (load u32 data 12), data[16..34] }
 
@@ -154,7 +158,10 @@ fn compile request ref Request, dst view byte, errors ref buffer byte -> Image =
   var pool = ssa.Pool { }
   for slot in positions { scope.refs[int slot.token] = slot.position }
   let failure = program.entry obj pool t tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
-  if failure.len != 0 then return fail errors failure
+  if failure.len != 0 then {
+    parse.put errors failure
+    return Image { oversized = pool.oversized }
+  }
   if let writer = request.writer then {
     if obj.writer != writer then return fail errors "bad program interface"
   }
@@ -163,17 +170,22 @@ fn compile request ref Request, dst view byte, errors ref buffer byte -> Image =
   let literals = pool.bytes[0..pool.n]
   let meta = linker.Metadata { writer = obj.writer }
   let err = if request.addresses.len != 0 then linker.linked link dst request.objects obj literals request.target request.addresses request.digest meta else linker.flat link dst request.objects obj literals request.target request.page meta
-  if err.len != 0 then return fail errors err
+  if err.len != 0 then {
+    parse.put errors err
+    return Image { oversized = link.oversized }
+  }
   let linked_at = monotime ()
   print "native us parse " (int ((parsed - started_at) / 1us)) " check " (int ((checked_at - parsed) / 1us)) " code " (int ((encoded - checked_at) / 1us)) " link " (int ((linked_at - encoded) / 1us)) " bytes " link.size "\n"
   let entry = obj.symbols[1]
   let start = linker.BASE + link.sections[link.app].output + entry.offset
-  Image { link.size, start, start + entry.size }
+  Image { link.size, start, start + entry.size, false }
 }
 
 -- The 104-byte native_request header precedes the roots and source
 -- records, optional runtime page and support objects. A runtime has
 -- three roots in ABI order (memcmp, memcpy, memset). An app has one.
+-- Reserve a single NUL for an oversized program. Source can report
+-- the slot limit even when there is no image to measure.
 fn compile_job job Job = {
   let b = map slice byte job.input
   if b.len < 104 then {
@@ -197,6 +209,10 @@ fn compile_job job Job = {
   var output = try memcreate (if runtime then 8192 else linker.PROGRAM_MAX)
   var errors = buffer byte
   let result = compile request (try map output) errors
+  if result.oversized then {
+    try send job.reply (copy "\0")
+    return
+  }
   if errors.len > 0 then {
     let n = if errors.len > 4000 then 4000 else errors.len
     try send job.reply (copy errors[0..n])
