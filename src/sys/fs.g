@@ -697,7 +697,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
     let mode = files[i].mode
     return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
   }
-  if op == fs.RECOVER || op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.COPY_EXPORT || op == fs.WAIT then return false
+  if op == fs.RECOVER || op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.COPY_EXPORT || op == fs.WAIT || op == fs.REVISION then return false
   true
 }
 
@@ -923,7 +923,7 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
     if found != fs.Ok then return Some found
   }
   let branch = views.slots[view].branch
-  if branch != 0 && tree.live (tree.byid branch) != fs.Ok then return Some fs.Missing
+  if branch != 0 && !views.standing branch then return Some fs.Missing
   let node = tree.byidin view w.file
   if tree.access (copy resolved) node != fs.Ok then return Some fs.Missing
   var trace = tree.emptytrace ()
@@ -1018,7 +1018,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       } else if payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
         let pin = request.op == fs.SNAPSHOT
         let writing = !pin && writable owner request
-        let live = request.op == fs.WAIT || request.op == fs.RECOVER || request.op == fs.REFS
+        let live = request.op == fs.WAIT || request.op == fs.RECOVER || snapshot && (request.op == fs.REFS || request.op == fs.REVISION)
         let fixed = snapshot || view > 0 && views.slots[view].branch == 0
         let access = if writing && port.access != fs.Ordinary || fixed && live then fs.Denied else journal.check keeper port.scope payload writing
         if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
@@ -1093,9 +1093,7 @@ fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   } else {
     if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
     views.show view
-    let v = ref views.slots[view]
-    let n = if v.branch != 0 && tree.live (tree.byid v.branch) != fs.Ok then v.count else publication.groups.len
-    let ready = views.selection view n
+    let ready = views.selection view (views.extent view)
     for t in compact.parents (collection.contextof ready) { push tokens t }
   }
   let status, tips = revision.reduce tokens

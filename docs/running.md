@@ -3427,18 +3427,22 @@ the missing-role diagnostic and local client admission on a damaged archive.
 
 Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
 mount a project's catalogue. The first such boot gives a new or existing
-project the branch `Main`, which selects everything it has, and needs a
-free File ID. Later boots can use the project's plain selector too. One
-File ID interval serves all branches. Paired sync of such a project is
-not qualified yet.
+project the branch `Main`, which selects everything it has. It needs a
+free File ID, room for two more files and one more save, and at most
+three concurrent saves without a common successor. Otherwise the mount
+returns `Full`, and the plain selector still opens the project. Later
+boots can use the project's plain selector too. One File ID interval
+serves all branches. Paired sync of such a project is not qualified yet.
 
-`tests/fs-local.py` boots three fixtures, each over several cold starts of
+`tests/fs-local.py` boots four fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
 one writer alternates between two branches and a pin reopens. In
 [fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
 merges two branches across a rename and a lost reply. In
 [fs_branch_offline](../tests/fixtures/fs-store/fs_branch_offline.g) two
 devices work apart and take each other's records in opposite orders.
+[fs_branch_records](../tests/fixtures/fs-store/fs_branch_records.g) offers
+the service malformed, hostile and concurrent records.
 `tests/fs-peer.py` mounts an existing project through Init. For one
 fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 

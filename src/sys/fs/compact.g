@@ -150,7 +150,7 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
 -- A save that advanced a branch also owns that entry's body, in the slots
 -- from GENERATIONS on.
 fn find id std.fs.Digest -> int = {
-  if !project then return -1
+  if !project || blobs.same id (arr 32 byte) then return -1
   for j in 0..history.len {
     let i = history.len - j - 1
     if history[i].bodyoffset > 0 && blobs.same history[i].info.blob id then return i

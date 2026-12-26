@@ -1410,7 +1410,8 @@ Take the digest from `info.descriptor[32..64]` of an entry. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body. A project without
-branches refuses both views with `Invalid`.
+branches refuses both views with `Invalid`, and a file or digest that
+names none returns `Missing`. An all-zero digest is `Invalid`.
 
 To review a merge, `common(session, a, b)` on a catalogue session returns
 the revision of every save that two revisions share. Fork the candidate
@@ -1443,8 +1444,8 @@ sequenceDiagram
 - **An entry only grows.** Replacing its body with a revision that lacks
   one of its saves returns `Conflict`. Any installed saves can be given;
   the entry keeps the maximal ones, and more than three return `Full`. An
-  ordinary body in a branch's place returns `Invalid`, and a save this
-  journal lacks `Missing`.
+  ordinary body, a kind or an alias on an entry returns `Invalid`, and a
+  save this journal lacks `Missing`.
 - **Devices that work apart can leave an entry several assignments.** The
   branch then shows all their saves together. `head` on the open entry
   returns each assignment. Those with equal `descriptor[32..64]` select the
@@ -1458,8 +1459,11 @@ sequenceDiagram
   waits return `Missing`. A save made on another device before it heard of
   the close brings the branch back under its File ID, with that save.
 - **Sessions on the same view share it.** Exact views take no `wait` or
-  `recover`. Every view keeps its files in the one tree, so opening a view
-  returns `Full` when the tree has no room for it.
+  `recover`. All open views share the one tree's 4,096 files and folders,
+  catalogue included. Opening a view returns `Full` when its files do not
+  fit. A save that adds files can also return `Full` while somebody else's
+  view is open, and its handle is then gone. Two different views of a
+  project with more than about 2,000 files cannot be open together.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
 [Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·

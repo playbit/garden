@@ -445,6 +445,7 @@ def main():
                 (pool.submit(project, "fs_project_branches", 4), "two branches and a pinned revision reopened with their own files and receipts"),
                 (pool.submit(project, "fs_branch_merge", 3), "a reviewed merge landed across a rename, a lost reply and refused publications"),
                 (pool.submit(project, "fs_branch_offline", 6), "two devices that worked apart agree in either order of delivery"),
+                (pool.submit(project, "fs_branch_records", 2), "hostile and concurrent branch records were refused or installed whole"),
             ]:
                 done.result()
                 print("Garden fs:", shown)
