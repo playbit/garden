@@ -1,0 +1,197 @@
+--- a/src/sys/home/clock.g
++++ b/src/sys/home/clock.g
+@@ -1,18 +1,10 @@
+--- The clock this desktop shows reads its display offset from an ordinary
+--- text file. The desktop remembers which file by identity, so a rename
+--- keeps the choice and another desktop can choose another file.
+---
+---     # Los Angeles in winter
+---     offset_minutes = -480
+---
+--- Blank lines and lines starting with # are the person's own. Anything
+--- else refuses the whole document (docs/home.md, "The Clock document").
++-- Disposable G documents only. HOURS is the one allowed helper.
+ const FIRST int = -720
+
+ const LAST int = 840
+-const KEY str = "offset_minutes"
++const KEY str = "const OFFSET_MINUTES int"
+
+-type Problem = enum#u32 Fine#0 | Unknown#1 | Number#2 | Range#3 | Repeated#4 | Absent#5 | Text#6 | Both#7
++type Problem = enum#u32 Fine#0 | Unknown#1 | Number#2 | Range#3 | WrongType#4 | Absent#5 | Text#6 | Both#7
+
+ -- The value's place in the text lets a save keep every other byte.
+ type Parsed = rec
+@@ -20,54 +12,27 @@
+   line int,
+   offset int,
+   start int,
+-  end int
++  end int,
++  expression bool
+
+-fn space c byte -> bool = c == 32 || c == 9
+-
+ fn parse text str -> Parsed = {
++  let r = checked.read text
++  if r.error.len != 0 then return (Parsed { problem = Number, line = r.line })
+   var found = Parsed { problem = Absent }
+-  var line = 0
+-  var next = 0
+-  while next < text.len {
+-    line = line + 1
+-    var a = next
+-    var b = next
+-    while b < text.len && text[b] != 10 { b = b + 1 }
+-    next = b + 1
+-    while a < b && space text[a] { a = a + 1 }
+-    while b > a && space text[b - 1] { b = b - 1 }
+-    if a == b || text[a] == 35 then continue
+-    if b - a <= KEY.len || !data.same text[a..a + KEY.len] KEY then return Parsed { problem = Unknown, line = line }
+-    a = a + KEY.len
+-    while a < b && space text[a] { a = a + 1 }
+-    if a == b || text[a] != 61 then return Parsed { problem = Unknown, line = line }
+-    if found.problem == Fine then return Parsed { problem = Repeated, line = line }
+-    a = a + 1
+-    while a < b && space text[a] { a = a + 1 }
+-    found = number text a b
+-    found.line = line
+-    if found.problem != Fine then return found
++  for i in 0..r.items.len {
++    let item = r.items[i]
++    let name = text[item.name..item.name_end]
++    let helper = data.same name "HOURS"
++    if !helper && !data.same name "OFFSET_MINUTES" then return (Parsed { problem = Unknown, line = item.line })
++    if !item.signed then return (Parsed { problem = WrongType, line = item.line })
++    if helper then continue
++    if item.magnitude > u64 (if item.negative then -FIRST else LAST) then return (Parsed { problem = Range, line = item.line })
++    let minutes = int item.magnitude
++    found = Parsed { problem = Fine, line = item.line, offset = (if item.negative then -minutes else minutes), start = item.start, end = item.end, expression = !item.literal }
+   }
+   found
+ }
+
+--- Clamp while reading, so no length of number can overflow.
+-fn number text str, start int, end int -> Parsed = {
+-  var i = start
+-  let negative = i < end && text[i] == 45
+-  if i < end && (negative || text[i] == 43) then i = i + 1
+-  if i == end then return Parsed { problem = Number }
+-  var n = 0
+-  while i < end {
+-    if text[i] < 48 || text[i] > 57 then return Parsed { problem = Number }
+-    n = look.min (LAST + 1) (n * 10 + int text[i] - 48)
+-    i = i + 1
+-  }
+-  if negative then n = -n
+-  if n < FIRST || n > LAST then return Parsed { problem = Range }
+-  Parsed { problem = Fine, offset = n, start = start, end = end }
+-}
+-
+ -- Replace just the number in a document that has one. Otherwise write a
+ -- whole new document, which only an explicit choice may do. Nothing comes
+ -- back when the longer number no longer fits beside the person's notes.
+@@ -82,6 +49,7 @@
+     for c in old[p.end..old.len] { push out c }
+     return out
+   }
++  if old.len != 0 then return out
+   for c in KEY { push out c }
+   for c in " = " { push out c }
+   for c in digits { push out c }
+@@ -96,6 +64,7 @@
+ global problem Problem
+
+ global line int
++global expression bool
+ global link document.Link
+
+ -- A change waits here until its save succeeds. `sent` is the one on its
+@@ -121,7 +90,10 @@
+
+ -- A malformed document is only rewritten by an explicit replacement.
+ fn submit = {
+-  if problem == Fine then return publish document.Save
++  if problem == Fine then {
++    if !expression then publish document.Save
++    return
++  }
+   if draft then { if !link.busy then link.failure = std.fs.Conflict }
+ }
+
+@@ -147,10 +119,17 @@
+ fn publish what document.Kind = {
+   if link.busy then return
+   if let value = draft then {
+-    let text = compose (if what == document.Create then "" else link.now.text) value
++    let text = compose (if what == document.Create || problem != Fine then "" else link.now.text) value
++    if text.len > 0 then {
++      let candidate = parse text
++      if candidate.problem != Fine || candidate.offset != value then {
++        link.failure = std.fs.Conflict
++        return
++      }
++    }
+     sent = value
+     std.ui.again ()
+-    if text.len == 0 then link.failure = std.fs.Full else document.save (ref link) what "Settings/Clock" text
++    if text.len == 0 then link.failure = std.fs.Full else document.save (ref link) what "Settings/Clock.g" text
+   }
+ }
+
+@@ -174,6 +153,7 @@
+ fn adopt = {
+   let now = ref link.now
+   problem = Fine
++  expression = false
+   if now.file.file == 0 || now.status != std.fs.Ok then return
+   if now.readable != std.fs.Ok then {
+     problem = if now.readable == std.fs.Conflict then Both else Text
+@@ -182,5 +162,6 @@
+   let p = parse now.text
+   problem = p.problem
+   line = p.line
++  expression = p.expression
+   if p.problem == Fine then offset = p.offset
+ }
+--- a/src/sys/home/settings.g
++++ b/src/sys/home/settings.g
+@@ -126,6 +126,18 @@
+     }
+     return
+   }
++  if clock.expression then {
++    ui.para (look.num "Expression on line " clock.line) look.colors.quiet
++    if let value = clock.draft then {
++      if failed then ui.para (unsaved ()) look.colors.text
++      ui.box { row = true, gap = 6 } {
++        if look.button 10 (joined "Replace expression with " (zone value)) true then clock.replace ()
++        if look.button 8 "Discard" false then clock.discard ()
++      }
++      if look.button 11 "Edit as Text" false then document.edit (ref clock.link) pane.window "Clock"
++      return
++    }
++  }
+   if let value = clock.draft then if failed then {
+     ui.para (unsaved ()) look.colors.text
+     ui.box { row = true, gap = 6 } {
+@@ -161,15 +173,15 @@
+ }
+
+ fn refused -> buffer 64 byte = {
+-  if clock.problem == clock.Absent then return look.words "The document has no offset_minutes."
++  if clock.problem == clock.Absent then return look.words "The document has no OFFSET_MINUTES."
+   if clock.problem == clock.Both then return look.words "The document has two versions from different computers."
+   if clock.problem == clock.Text then return look.words "The document is not a short text file."
+   var s = look.num "Line " clock.line
+   data.add (ref s) (match clock.problem {
+-    clock.Unknown => " is not offset_minutes = a number."
++    clock.Unknown => " is not OFFSET_MINUTES or HOURS."
+     clock.Range => " must be from -720 to 840."
+-    clock.Repeated => " repeats offset_minutes."
+-    _ => " needs a whole number of minutes."
++    clock.WrongType => " needs an int."
++    _ => " failed the G constant check."
+   })
+   s
+ }
