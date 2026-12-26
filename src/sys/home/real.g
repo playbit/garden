@@ -202,7 +202,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let other = asks[i].other
   let q = match kind {
     AskDraft => Query { op = gateway.SourceSessions, session = data.workname where }
-    AskDraftHash => Query { op = gateway.SourceHash, flags = gateway.SOURCE_IF_SESSION, session = data.workname where, where = where, name = key name, base = look.unhex other }
+    AskDraftHash => if other.len == 0 then Query { op = gateway.SourceHash, where = where, name = key name } else Query { op = gateway.SourceHash, flags = gateway.SOURCE_IF_SESSION, session = data.workname where, where = where, name = key name, base = look.unhex other }
     AskHistory => Query { op = gateway.SourceLog, where = where }
     AskBefore | AskAfter => Query { op = gateway.SourceShow, flags = gateway.SOURCE_DEFINITION, where = where, name = key name }
     AskRef | AskSnapshot => Query { op = gateway.SourceLog, flags = gateway.SOURCE_HEAD, where = where }

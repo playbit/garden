@@ -1768,7 +1768,7 @@ static int request_fields(const struct source_request* q) {
     }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
         || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_IMPORT || q->kind == SOURCE_CHECK
-        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH)
+        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH || q->kind == SOURCE_ABORT)
     {
         flags |= SOURCE_IF_SESSION;
     }
