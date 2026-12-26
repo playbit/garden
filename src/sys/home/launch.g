@@ -36,7 +36,7 @@ fn note window int, message str = {
 -- Why the last program asked for on this page did not open.
 fn refusal window int = {
   let p = finder.page window
-  if p.message.len > 0 then std.ui.para p.message look.BLACK
+  if p.message.len > 0 then std.ui.para p.message look.colors.text
 }
 
 fn start window int, entry arr 32 byte, label str, space int = {

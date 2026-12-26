@@ -864,6 +864,10 @@ and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
 between accepting a stop and observing the old incarnation disappear.
 
+`./run.sh incognito=1 _build/tests/home_look.g.bin` checks every color
+Home derives from its seven base colors, and that dark palettes get light
+icons and readable text on their accent. Expect `home_look: ok`.
+
 For [live inspection](m6.md#observing-the-live-cell-list), run
 `./run.sh incognito=1 first=0 _build/tests/live_cells.bin`. Expect
 `live cells: ok` after one-record pages, a full CQ, pause, resume,
