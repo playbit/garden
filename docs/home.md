@@ -178,8 +178,8 @@ own and chooses its own document.
   Notes and spacing stay as they were.
 - **A conflicting save** changes nothing. Home reads the newer document,
   shows its offset and keeps the draft to save or discard. A draft is
-  never saved by itself over a text it was not made from. If only the
-  name changed, it is saved without asking.
+  only saved over a text it was not made from once the person has been
+  told of that text. If only the name changed, it is saved without asking.
 - **A malformed document** leaves the last valid offset showing, or UTC
   at startup. **Replace With** writes a new document over it. Reading
   never writes.
@@ -219,11 +219,15 @@ color](../src/sys/home/look.g) Home draws derives from these.
   and opens it.
 - **Trying a color** changes only the preview. **Save** writes just the
   colors that were changed. When someone else changed other colors first,
-  saving again keeps both. A theme with unsaved colors stays open until
+  saving again keeps both. Pasted colors are saved whole, as a theme's
+  are when a desktop uses it. A theme with unsaved colors stays open until
   they are saved or discarded.
 - **Colors that cannot be read** are never applied: text needs a contrast
   of 3 with windows, and window titles 2 with the desktop. Otherwise the
   page to change them back would be lost. A theme can still hold them.
+  When the desktop's own document says such colors, perhaps after two
+  people's changes were merged, the page shows them to be changed and
+  Home keeps the last ones it could use.
 
 To share a theme, press **Copy Colors** and send the text. The other
 person can read it, pastes it into the color field to try it, then saves

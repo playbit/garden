@@ -53,7 +53,7 @@ fn same a look.Palette, b look.Palette -> bool = {
 
 -- ---- The text ----
 
-type Problem = enum#u32 Fine#0 | Unknown#1 | Number#2 | Repeated#3 | Text#4 | Both#5 | Faint#6
+type Problem = enum#u32 Fine#0 | Unknown#1 | Number#2 | Repeated#3 | Text#4 | Both#5
 
 -- Each value's place in the text, 0 for a color not given. No value can
 -- be at 0, where its name is.
@@ -148,15 +148,18 @@ fn compose old str, p look.Palette, marked u32 -> buffer document.LIMIT byte = {
 -- ---- What the page works on ----
 
 -- The desktop's own document, or the theme that is open. The palette is
--- the last one read that can be used. A draft is only the colors that
--- were changed, so the others follow the file.
+-- what the file says, or what the desktop wears while its own file says
+-- nothing usable. A draft is only the colors that were changed, so the
+-- others follow the file. A whole palette is one to save in full, as a
+-- theme or a pasted one is, however many of its colors differ.
 type Sheet = rec
   link document.Link,
   palette look.Palette,
   problem Problem,
   line int,
   draft look.Palette,
-  changed u32
+  changed u32,
+  whole bool
 
 const OURS int = 0
 const THEME int = 1
@@ -180,8 +183,14 @@ global running opt task bool
 
 global shown bool
 
+-- The last colors this desktop could use, which Home is drawn with.
+global worn look.Palette
+
 -- Until a document has been read there are only the built-in colors.
-fn reset = { for i in 0..2 { sheets[i].palette = look.builtin () } }
+fn reset = {
+  worn = look.builtin ()
+  for i in 0..2 { sheets[i].palette = worn }
+}
 
 fn begin root std.fs.Root = {
   let l = ref sheets[OURS].link
@@ -223,15 +232,21 @@ fn tried s ref Sheet -> look.Palette = {
 -- desktop takes the colors, or the page to change them back is lost.
 fn legible p look.Palette -> bool = look.contrast (look.opaque p.text) (look.opaque p.window) >= 3 && look.contrast (look.opaque p.title) (look.opaque p.desktop) >= 2
 
+-- A color put back is no longer a change. In a whole palette it still is,
+-- since a document can leave out a color that is the built-in one today.
+-- News of a conflict stays: it can come in the middle of this press.
 fn change i int, rgb u32 = {
   if subject == Builtin then return
   let s = sheet ()
   if s.link.busy || !document.available (ref s.link) then return
-  if s.changed == 0 then s.link.base = s.link.now.edition else rebase s
-  s.link.failure = std.fs.Ok
+  if s.changed == 0 then {
+    s.link.base = s.link.now.edition
+    s.whole = false
+  }
   setcolor (ref s.draft) i rgb
   let bit = u32 1 << u32 i
-  s.changed = if color s.palette i == rgb then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
+  s.changed = if color s.palette i == rgb && !s.whole then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
+  if s.changed == 0 || s.link.failure != std.fs.Conflict then s.link.failure = std.fs.Ok
   std.ui.again ()
 }
 
@@ -246,13 +261,6 @@ fn discard = {
   std.ui.again ()
 }
 
--- Once a person has been told of a newer text, or there is no document to
--- save over, a draft goes on from what is shown. Any other failure leaves
--- the base, so a text that changed since is still a conflict.
-fn rebase s ref Sheet = {
-  if s.link.failure == std.fs.Conflict || s.link.now.file.file == 0 then s.link.base = s.link.now.edition
-}
-
 -- Whether a desktop wears colors no document holds, since a new one could
 -- not be made. Saving names them all.
 fn loose s ref Sheet -> bool = s.link.now.status == std.fs.Ok && s.link.now.file.file == 0 && !same s.palette (look.builtin ())
@@ -264,7 +272,7 @@ fn loose s ref Sheet -> bool = s.link.now.status == std.fs.Ok && s.link.now.file
 fn save = {
   let s = sheet ()
   if s.link.busy then return
-  rebase s
+  if s.link.failure == std.fs.Conflict || s.link.now.file.file == 0 then s.link.base = s.link.now.edition
   if loose s || s.link.now.file.file == 0 && s.link.now.text.len > 0 then return renew document.Save
   if s.problem == Fine then write s document.Save s.changed else {
     s.link.failure = std.fs.Conflict
@@ -279,6 +287,7 @@ fn renew what document.Kind = {
   if s.link.busy then return
   s.draft = tried s
   s.changed = EVERY
+  s.whole = true
   s.link.base = s.link.now.edition
   write s what EVERY
 }
@@ -316,6 +325,7 @@ fn use_shown = {
   subject = Desktop
   s.draft = p
   s.changed = EVERY
+  s.whole = true
   s.link.base = s.link.now.edition
   s.link.failure = std.fs.Ok
   std.ui.again ()
@@ -353,13 +363,18 @@ fn whole -> buffer document.LIMIT byte = {
 }
 
 -- Try the colors of a document someone sent, unless it names none or
--- there is something wrong with it.
+-- there is something wrong with it. All of them are saved, as with a theme.
 fn take text str -> Problem, int = {
   let p = parse text
   var named = 0
   for at_byte in p.places { named = named + at_byte }
   if p.problem != Fine || named == 0 then return (if named == 0 && p.problem == Fine then Unknown else p.problem), look.max 1 p.line
   for i in 0..COLORS { change i (color p.palette i) }
+  let s = sheet ()
+  if subject != Builtin && s.changed != 0 then {
+    s.changed = EVERY
+    s.whole = true
+  }
   Fine, 0
 }
 
@@ -398,7 +413,8 @@ fn answered i int, message opt document.State = {
 }
 
 -- A desktop keeps the colors it has when its document cannot be used, and
--- when a new one could not be made. A theme that was never made has none,
+-- when a new one could not be made. Colors too close to read are shown on
+-- the page to be mended, and not worn. A theme that was never made has none,
 -- so its draft is told from the built-in colors. While a read is asked
 -- for, what comes before its answer can be about the file shown before.
 fn adopt i int = {
@@ -406,6 +422,7 @@ fn adopt i int = {
   if s.link.busy && !s.link.saving then return
   let now = ref s.link.now
   s.problem = Fine
+  if i == OURS then s.palette = worn
   if now.status != std.fs.Ok then return
   if now.file.file == 0 then {
     if i == THEME then s.palette = look.builtin ()
@@ -416,11 +433,11 @@ fn adopt i int = {
     return
   }
   let p = parse now.text
-  s.problem = if p.problem == Fine && i == OURS && !legible p.palette then Faint else p.problem
+  s.problem = p.problem
   s.line = p.line
   if s.problem != Fine then return
   s.palette = p.palette
-  if i == OURS then wear s.palette
+  if i == OURS && legible s.palette then wear s.palette
 }
 
 -- What the kit puts behind selected text, on a light window or a dark
@@ -431,6 +448,7 @@ const LIGHTBLUE u64 = 0x3C003B0039003500
 const DARKBLUE u64 = 0x3C00380034002C00
 
 fn wear p look.Palette = {
+  worn = p
   look.colors = look.derive p
   let blue = if look.light look.colors.window then LIGHTBLUE else DARKBLUE
   std.ui.latin.selected = if look.contrast look.colors.text blue >= 3 then blue else look.colors.selected

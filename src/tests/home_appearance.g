@@ -136,6 +136,12 @@ fn formats = {
   assert takes "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
   assert appearance.same (appearance.parse (appearance.whole ())).palette (appearance.viewed ())
   appearance.discard ()
+  for i in 0..appearance.COLORS { appearance.change i (u32 i + 1) }
+  assert appearance.sheets[0].changed == appearance.EVERY
+  for i in 0..appearance.COLORS {
+    appearance.change i (appearance.color appearance.sheets[0].palette i)
+  }
+  assert appearance.sheets[0].changed == 0
   readable 0xFFFFFF 0x000000
   readable 0x000000 0xFFFFFF
   readable 0x000000 0x4789BC
@@ -333,6 +339,14 @@ fn themes s ref std.fs.Session, one ref Desk, two ref Desk = {
   let both = tell two Save 0 0 ""
   assert both.failure == fs.Ok && both.page.sky == 0x26323C && both.page.highlight == 0x00FF00
   print "home_appearance: two people changed one theme and both colors stayed\n"
+  home_clock.put s taken.file "window = #EEEEFF\n"
+  let raced = tell two Use 0 0 ""
+  assert raced.failure == fs.Conflict && raced.changed && raced.subject == sys.home.appearance.Desktop
+  assert (tell two Paint 3 0x000000 "").failure == fs.Conflict
+  let _ = tell two Paint 3 0xDADFE2 ""
+  assert (tell two Save 0 0 "").failure == fs.Ok
+  says s taken.file "window = #202428\ntext = #F0F0F0\naccent = #FFD400\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #26323C\nhighlight = #00FF00\n"
+  print "home_appearance: a theme used after a conflict named the built-in colors too\n"
 }
 
 fn failures s ref std.fs.Session, one ref Desk, two ref Desk = {
@@ -350,12 +364,19 @@ fn failures s ref std.fs.Session, one ref Desk, two ref Desk = {
   assert (tell two Save 0 0 "").failure == fs.Conflict
   home_clock.holds s own_file "window = blue\n"
   let _ = tell two Discard 0 0 ""
-  home_clock.put s own_file "window = #000000\n"
-  while (tell two Look 0 0 "").problem != appearance.Faint { yield () }
-  assert worn (tell two Look 0 0 "") 0x202428
   let replaced = tell two Renew 0 0 ""
   assert replaced.problem == appearance.Fine && replaced.failure == fs.Ok && replaced.file == own_file && replaced.page.text == 0xF0F0F0
   print "home_appearance: unusable colors changed no desktop and were replaced on request\n"
+  home_clock.put s own_file "# Anna's text and Ben's window\nwindow = #777777\ntext = #777777\n"
+  let merged = tell two Hears 0 0x777777 ""
+  assert merged.problem == appearance.Fine && merged.page.window == 0x777777 && merged.page.text == 0x777777 && worn merged 0x202428
+  assert worn (tell two Paint 1 0xF0F0F0 "") 0x202428
+  let mended = tell two Save 0 0 ""
+  assert mended.failure == fs.Ok && !mended.changed && worn mended 0x777777
+  home_clock.holds s own_file "# Anna's text and Ben's window\nwindow = #777777\ntext = #F0F0F0\n"
+  let _ = tell two Paint 0 0x202428 ""
+  assert worn (tell two Save 0 0 "") 0x202428
+  print "home_appearance: colors that cannot be read were shown, not worn, and mended\n"
   let file = fs.lookup s (tell two Open 0 0 "Evening").file
   assert (fs.delete s file.file (std.session.request ())).status == fs.Ok
   fs_namespace.release s file.file
