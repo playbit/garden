@@ -3368,6 +3368,7 @@ On an Apple silicon Mac, run from the repository root.
 gmake
 gmake _build/storeverify
 python3 -B tests/fs-peer.py
+python3 -B tests/fs-replicas.py
 ```
 
 For a new plain project choose a random nonzero 16-byte selector once
@@ -3383,6 +3384,26 @@ and confers no peer authority. The plain link relies on trusted operators
 and transport at both ends. Nothing on it proves who wrote a record, so it is
 not a shared project with several enrolled writers. That needs the signed
 [membership](file_system.md#membership-and-epochs-step-7-design) flow.
+
+`tests/fs-replicas.py` is the acceptance test for people working on the same
+project. Alice's disk has Weather, with [branches](file_system.md#branches-of-a-project) Main, Anna
+and Ben, and a private Clock. She mounts it with `project:HEX:branches:100-109`
+the first time. Ben starts empty and uses the plain selector, since a mount
+with `branches:` would found a Main of its own. All branches arrive over one
+link.
+
+The programs wait for files and never poll. They cover one writer alternating
+between two branches, two offline advances of Main, a resolution, Carol's edit
+that arrives after it through Ben, an outdated revision offered for Main, and
+a branch that is closed while somebody saves on it. A program reads each
+save whole before it goes on. It compares the list of saves with what the
+branch's revision follows, whatever else the disk holds.
+
+The story runs three times: in order, with one guest cut at three steps, and
+with a transport that offers the newest record first and every record twice,
+to an owner that is sometimes busy and loses contents once. All three disks
+must then agree. Writers the operator did not name are neither offered nor
+admitted.
 
 The project test sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem

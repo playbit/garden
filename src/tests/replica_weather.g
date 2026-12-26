@@ -1,0 +1,251 @@
+-- One person's side of the replica test, tests/fs-replicas.py: work on the
+-- branches of a shared Weather project. Every save adds a file named by its
+-- value and then shows that value on the display, so the saves folder of a
+-- branch lists exactly the edits its revision follows, whatever else this
+-- replica holds. The test builds the program once per PART. A part can run
+-- again after a power cut and continues from its own receipts.
+const PART int = 0
+
+-- See waits until a branch shows so many unresolved values, one of them the
+-- given one, and compares what it follows. Save then adds its own value.
+-- Fork starts a branch from Main. Stale tries to put this branch's
+-- revision in Main's place. Gone waits until a branch here is closed.
+type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5
+
+type Step = rec
+  op Op,
+  branch int,
+  count int,
+  shows str,
+  follows str,
+  value str
+
+-- Each step has a call site of its own only here: every call of a function
+-- that waits costs the program a copy of it.
+fn see branch int, count int, shows str, follows str -> Step = Step { op = See, branch = branch, count = count, shows = shows, follows = follows }
+
+fn save branch int, count int, shows str, value str -> Step = Step { op = Save, branch = branch, count = count, shows = shows, value = value }
+fn act op Op, branch int -> Step = Step { op = op, branch = branch }
+
+-- The seed births its files in this order.
+const MAIN int = 100
+
+const ANNA int = 104
+const BEN int = 105
+
+-- One writer alternates between two branches once Ben is there to see it.
+-- Ben starts on an empty disk. Fahrenheit is here and in view when he
+-- saves, and still not an ancestor of his save.
+-- Apart from each other, Alice closes both other branches while Ben
+-- saves on Anna's, and both advance Main.
+-- Alice resolves Main. Anna stays open with the save her closing did not
+-- know, and nothing brings Ben's branch back.
+-- Carol's edit is as old as Left and Right and arrives after Merged.
+-- A reopened disk, for the test to compare with the others.
+fn step n int -> opt Step = {
+  match 10 * PART + n {
+    0 => Some (save MAIN 0 "" "Celsius")
+    1 => Some (act Fork ANNA)
+    2 => Some (act Fork BEN)
+    10 => Some (save MAIN 1 "Celsius" "Fahrenheit")
+    11 => Some (see BEN 1 "Newton" "Celsius Newton ")
+    12 => Some (save ANNA 1 "Celsius" "Kelvin")
+    13 => Some (save MAIN 1 "Fahrenheit" "Rankine")
+    14 => Some (save ANNA 1 "Kelvin" "Delisle")
+    20 => Some (see MAIN 1 "Fahrenheit" "Celsius Fahrenheit ")
+    21 => Some (save BEN 1 "Celsius" "Newton")
+    22 => Some (act Stale BEN)
+    23 => Some (see MAIN 1 "Rankine" "Celsius Fahrenheit Rankine ")
+    24 => Some (see ANNA 1 "Delisle" "Celsius Delisle Kelvin ")
+    30 => Some (act Close ANNA)
+    31 => Some (act Close BEN)
+    32 => Some (save MAIN 1 "Rankine" "Left")
+    40 => Some (save MAIN 1 "Rankine" "Right")
+    41 => Some (save ANNA 1 "Delisle" "Reaumur")
+    50 => Some (see MAIN 1 "Merged" "Celsius Fahrenheit Left Merged Rankine Right ")
+    51 | 61 => Some (see ANNA 1 "Reaumur" "Celsius Delisle Kelvin Reaumur ")
+    52 | 62 => Some (act Gone BEN)
+    60 => Some (save MAIN 2 "Left" "Merged")
+    70 => Some (save MAIN 1 "Rankine" "Late")
+    80 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    81 => Some (act Gone BEN)
+    100 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    101 => Some (see MAIN 2 "Late" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    102 => Some (see ANNA 1 "Reaumur" "Celsius Delisle Kelvin Reaumur ")
+    103 => Some (act Gone BEN)
+    _ => None
+  }
+}
+
+fn name branch int -> str = if branch == MAIN then "Main" else if branch == ANNA then "Anna" else "Ben"
+
+-- The same step of a rebooted program finds its own receipts.
+fn request n int, k int -> std.fs.RequestId = std.fs.RequestId { u64 (100 + PART), u64 (2 * n + k + 1) }
+
+fn branch root ref std.fs.Root, id int -> std.fs.Session = {
+  let status, s = std.fs.branch root id
+  assert status == std.fs.Ok
+  try s
+}
+
+type Value = buffer 64 byte
+
+fn path value str -> Value = {
+  var p = buffer 64 byte
+  for b in "saves/" { push p b }
+  for b in value { push p b }
+  p
+}
+
+-- Put a whole file in place of the revision seen, or of none.
+fn store s ref std.fs.Session, name str, bytes str, seen std.fs.Token, flags int, id std.fs.RequestId -> std.fs.FileInfo = {
+  use std.fs
+  let edit = fs.open s name (if fs.same seen (fs.any ()) then fs.WRITE + fs.EXCLUSIVE else fs.WRITE) seen
+  if edit.status != fs.Ok then print "replica: opening " name " gave " (int (u32 edit.status)) "\n"
+  assert edit.status == fs.Ok
+  fs_client.put s edit.file 0 bytes
+  let done = fs.close s edit.file flags id
+  assert done.status == fs.Ok
+  done.info
+}
+
+type View = rec heads buffer 4 Value, display std.fs.Token
+
+-- Read every head of the display, whole. The project's first revision has none.
+fn heads root ref std.fs.Root, s ref std.fs.Session -> View = {
+  use std.fs
+  var view = View { }
+  let display = fs.open s "display" fs.READ (fs.any ())
+  if display.status == fs.Missing then return view
+  assert display.status == fs.Ok
+  view.display = display.info.revision
+  loop {
+    let status, head = fs.head s display.file view.heads.len
+    if status == fs.End then break
+    assert status == fs.Ok
+    let granted, pin = fs.pin root head.blob
+    assert granted == fs.Ok
+    var reader = try pin
+    let mapped, _, bytes = fs.mappayload (ref reader)
+    assert mapped == fs.Ok
+    var value = buffer 64 byte
+    for b in bytes { push value b }
+    push view.heads value
+  }
+  assert (fs.close s display.file 0 (fs_client.noid ())).status == fs.Ok
+  view
+}
+
+-- What the branch follows. A missing ancestor of a visible save is the
+-- failure this test is for.
+fn saves s ref std.fs.Session -> buffer byte = {
+  use std.fs
+  var found = buffer byte
+  let folder = fs.open s "saves" fs.READ (fs.any ())
+  if folder.status == fs.Missing then return found
+  assert folder.status == fs.Ok
+  let l = fs.list s folder.file
+  assert l.status == fs.Ok
+  loop {
+    let r = fs.next s l.file
+    if r.status == fs.End then break
+    assert r.status == fs.Ok
+    var bytes = arr 64 byte
+    let read, n = fs.read s r.file 0 bytes
+    assert read == fs.Ok && sys.fs.blobs.same bytes[0..n] r.data[0..r.count]
+    for b in r.data[0..r.count] { push found b }
+    push found 32
+    assert (fs.close s r.file 0 (fs_client.noid ())).status == fs.Ok
+  }
+  assert (fs.close s folder.file 0 (fs_client.noid ())).status == fs.Ok
+  found
+}
+
+fn shown view ref View, step ref Step -> bool = {
+  if view.heads.len != step.count then return false
+  if step.count == 0 then return true
+  for value in view.heads { if sys.fs.blobs.same value step.shows then return true }
+  false
+}
+
+-- Do one step, unless it was done before a power cut.
+-- Someone who starts empty can wait for a branch that has yet to arrive.
+-- Closing it ends the wait of everyone who has seen it.
+-- The first half is queued. The second waits until both are durable.
+fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan Step = {
+  use std.fs
+  var step = plan
+  let target = fs.FileRef { home, step.branch }
+  var seen = fs.any ()
+  loop {
+    if step.op == Fork then break
+    let there = step.op == Gone && fs.same seen (fs.any ())
+    let woke = if there then fs.Ok else fs.wait s target seen
+    let entry = fs.lookup s step.branch
+    if step.op == Gone && entry.status == fs.Missing then return
+    assert woke == fs.Ok && entry.status == fs.Ok
+    seen = entry.info.revision
+    assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
+    if step.op == Gone then continue
+    if step.op != See && step.op != Save then break
+    var files = branch root step.branch
+    if step.op == Save && (fs.recover (ref files) (request n 1)).status == fs.Ok then return
+    var view = heads root (ref files)
+    if !shown (ref view) (ref step) then continue
+    let all = saves (ref files)
+    if step.op == See then {
+      if !sys.fs.blobs.same all step.follows then print "replica: follows " all "\n"
+      assert sys.fs.blobs.same all step.follows
+      print "replica: " (name step.branch) " shows " step.shows " among " step.count "\n"
+      return
+    }
+    if (fs.recover (ref files) (request n 0)).status != fs.Ok then store (ref files) (path step.value) step.value (fs.any ()) 0 (request n 0)
+    fs_peer_left.author (store (ref files) "display" step.value view.display fs.SYNC (request n 1))
+    print "replica: saved " step.value " on " (name step.branch) "\n"
+    return
+  }
+  catalogue root s n (ref step) seen
+}
+
+-- The steps that edit the catalogue of branches itself.
+-- This revision lacks a save that Main has, so it cannot take its place.
+fn catalogue root ref std.fs.Root, s ref std.fs.Session, n int, step ref Step, seen std.fs.Token = {
+  use std.fs
+  let id = request n 0
+  if (fs.recover s id).status == fs.Ok then return
+  if step.op == Close then {
+    let entry = fs.open s (name step.branch) fs.READ seen
+    assert entry.status == fs.Ok && entry.info.file == step.branch
+    assert (fs.delete s entry.file id).status == fs.Ok
+    print "replica: closed " (name step.branch) "\n"
+    return
+  }
+  var source = branch root (if step.op == Fork then MAIN else step.branch)
+  let status, revision = fs.revision (ref source)
+  assert status == fs.Ok
+  if step.op == Fork then {
+    let made = store s (name step.branch) revision (fs.any ()) fs.SYNC id
+    assert made.file == step.branch
+    fs_peer_left.author made
+    return
+  }
+  let main = fs.open s "Main" fs.WRITE (fs.any ())
+  assert main.status == fs.Ok
+  fs_client.put s main.file 0 revision
+  assert (fs.close s main.file fs.SYNC id).status == fs.Conflict
+}
+
+fn main tx wchan std.fs.Attach = {
+  use std.fs
+  var root = fs.Root { tx }
+  var s = fs_client.connected (ref root)
+  let top = fs.lookup (ref s) 1
+  assert top.status == fs.Ok
+  assert (fs.open (ref s) "Clock" fs.READ (fs.any ())).status == fs.Missing
+  var n = 0
+  loop {
+    if let next = step n then run (ref root) (ref s) top.info.filesystem n next else break
+    n = n + 1
+  }
+  print "replica: part " PART " done\n"
+}
