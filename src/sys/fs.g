@@ -1,7 +1,17 @@
 -- Each root attachment introduces a private request/reply pair. A worker
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
-const SESSIONS int = 8
+-- Two of the cell's fixed tables bound the sessions, and running out of
+-- either ends the service. Each session takes one of 64 data stacks, beside
+-- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
+-- adds up. Each also holds three of 80 channel records: its pair and one
+-- question to the custodian or the worker. The rest is at most 48, since a
+-- message's handles take records when it arrives, and one turn can bring
+-- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an
+-- attachment on each root, 8 installed inboxes with a fault in hand each, 4
+-- faults that wait for a transfer, and the change that waits sleep on.
+-- That is 78 with ten sessions. tests.fs_records brings most of it at once.
+const SESSIONS int = 10
 
 const HANDLES int = 16
 const STAGE_BYTES int = 524288
@@ -804,15 +814,19 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   r
 }
 
--- Every waiting session holds a reader of the current Channel. Closing it
+-- Every sleeping session holds a reader of the current Channel. Closing it
 -- wakes them all, and a session that is slow to look leaves nothing behind.
 type Turn = rec open opt wchan bool, ended opt rchan bool
 
 global turn Turn
+global changes int
 
 -- Call after a change to the visible namespace, and to end the wait of a
 -- canceled session, whose select would sleep on.
-fn changed = { turn = Turn { } }
+fn changed = {
+  changes = changes + 1
+  turn = Turn { }
+}
 
 fn nextchange now ref Turn -> rchan bool = {
   if let current = now.ended then {
@@ -828,17 +842,13 @@ fn nextchange now ref Turn -> rchan bool = {
 }
 
 -- What a session keeps of its request while it waits.
-type Wait = rec
-  filesystem arr 16 byte,
-  file int,
-  seen std.fs.Token,
-  mode int
+type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
 fn waited owner int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 || fs.same w.seen (fs.any ()) || w.mode != 0 && w.mode != fs.SPARE then return Some fs.Invalid
+  if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
@@ -875,10 +885,10 @@ fn releasehandles owner int = {
 
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
--- A wait takes the next change before it compares, so anything published
--- after that point wakes it, even while the access check yields. Its select
--- is here because a function that suspends has data stacks above its
--- caller's, and a sleeping session must hold no more than an idle one.
+-- A wait counts the changes before it compares and sleeps only if there was
+-- none since, as the access check can yield. Its select is here because a
+-- function that suspends has data stacks above its caller's, and a sleeping
+-- session must hold no more than an idle one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
@@ -930,7 +940,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
         let access = if writing && port.access == fs.ReadOnly then fs.Denied else journal.check keeper port.scope payload writing
         if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
           if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else if request.op == fs.WAIT then {
-            asked = Wait { request.filesystem, request.offset, request.expected, request.mode }
+            asked = Wait { request.filesystem, request.offset, request.expected }
             waits = true
             break
           } else reply = handle owner port.scope scope request prefix keeper
@@ -950,21 +960,18 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if !waits then break
     var here = true
     loop {
-      let next = nextchange (ref turn)
+      let before = changes
       if let status = waited owner port.scope scope asked keeper then {
         here = send port.tx fs.Reply { status = status }
         break
       }
-      leases[slot].spare = asked.mode == fs.SPARE
+      if changes != before then continue
+      let next = nextchange (ref turn)
       select {
         recv next _ => { }
         recv port.rx _ => here = false
       }
-      leases[slot].spare = false
-      if !here || leases[slot].wanted then {
-        here = false
-        break
-      }
+      if !here then break
     }
     if !here || keeper.retired || keeper.owner != 0 && !authorized owner then break
   }
@@ -991,9 +998,7 @@ type Lease = rec
   bound bool,
   retired bool,
   selection std.fs.Digest,
-  payload opt std.fs.Digest,
-  spare bool,
-  wanted bool
+  payload opt std.fs.Digest
 
 global leases arr SESSIONS Lease
 
@@ -1043,20 +1048,6 @@ fn sweep table ref Sessions, custody ref membership.journal.Custody = {
   }
 }
 
--- Ask one session in a spare wait to end. It holds nothing it has to
--- finish first, so its worker's completion is next to come, unless
--- another session ends even sooner.
-fn giveway -> bool = {
-  for i in 0..SESSIONS {
-    if leases[i].spare && !leases[i].wanted then {
-      leases[i].wanted = true
-      changed ()
-      return true
-    }
-  }
-  false
-}
-
 fn installedinbox table ref Sessions, a ref std.fs.Attach, mounted std.fs.Status = {
   if let pages = a.pages then {
     var index = -1
@@ -1101,7 +1092,6 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, given std.f
       recv retired i => finish table (try i)
       default => -1
     }
-    if slot < 0 && giveway () then slot = finish table (try recv retired)
   }
   if slot >= 0 && table.count < 9223372036854775807 then {
     table.count = table.count + 1

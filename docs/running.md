@@ -1629,18 +1629,15 @@ damaged disk block. A paused waiter checks expiry when a late grant is queued.
 Two same-binary siblings submit different misses with one transfer held. One
 queues and one faults `Full`. Their parent reads its cached chunk before
 the origin releases the held response.
-With source and six pagers active, two mixed v1/v2 readers each take the
+With source and eight pagers active, two mixed v1/v2 readers each take the
 last lease and read both assets. Their IDs sort in opposite orders.
-The offline boot then keeps seven readers alive beside source, refuses an
-eighth, and admits a replacement after one exits. On the next boot the
+The offline boot then keeps nine readers alive beside source, refuses a
+tenth, and admits a replacement after one exits. On the next boot the
 origin holds a cold descriptor through init's launch timeout. A cached
 reader starts, reads and exits while the descriptor is still held. Releasing
 it lets a retry use the verified descriptor with no new GET. The corrupt
 response stays open while four readers wait, a fifth faults `Full` and
 an unrelated ping finishes. The four admitted readers then report `Damaged`.
-The fixture also checks the compiler’s stack report for eight active leases
-with each mix of ordinary and pager sessions that includes a pager, the
-browser reader, the transfer worker and the vault watcher.
 
 ### Run an atlas by source hash
 
@@ -2989,7 +2986,7 @@ whose binding has disappeared return `Missing`. A live binding outside the
 grant returns `Denied`. Publishing close returns `Conflict` if the file or
 the parent of a staged creation has disappeared.
 
-The service supports eight concurrent sessions, sixteen live handles including
+The service supports ten concurrent sessions, sixteen live handles including
 list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
@@ -3224,7 +3221,11 @@ it, saves a burst, renames it, deletes it and creates another at its name.
 Another wait follows an alias through an edit and a new target.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
-a wait in each of the other seven sessions. `tests/fs-peer.py` covers a
+a wait in each of the other nine sessions. The test first adds up the
+compiler's stack report, since a session without a data stack would end
+the service. It then brings a page fault for every installed inbox and an
+attachment on both roots at once, with every session waiting for a held
+transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
 Add `--measure` for [close and wake times](measurements/fs-wait.md).
 
@@ -3546,7 +3547,7 @@ wraps for the earlier epochs. The fourth applies a removal notice as a
 continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
-eight private session slots with read-only grants and leaves one root
+ten private session slots with read-only grants and leaves one root
 handle open in each. Half of them wait for that file to change. Sign-out
 answers those with `Denied`, closes every idle reply channel and prevents
 reattachment. After sign-in to the same account, an ordinary

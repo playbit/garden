@@ -207,7 +207,7 @@ fn watch given std.fs.Root, target std.fs.FileRef, known std.fs.Token, woke wcha
   let status, access = connect (ref root) std.fs.ReadOnly target.file
   let _ = send woke (if let session = access then {
     var s = session
-    std.fs.waitspare (ref s) target known
+    std.fs.wait (ref s) target known
   } else status)
 }
 
@@ -224,7 +224,7 @@ fn connect root ref std.fs.Root, access std.fs.Access, file int -> std.fs.Status
 fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
 
 -- Each request opens a session and gives it back. The open drawings can
--- hold all but one of the service's eight. Settle a creation of unknown
+-- hold most of the service's ten. Settle a creation of unknown
 -- outcome before saving again, or it makes two files. A rename changes
 -- the revision too. When the text is still the one the draft was made
 -- from there is nothing to ask the person, so save over it once more.
