@@ -377,6 +377,18 @@ fn open -> int = {
 -- question left. Unread is a question, so errors need a person's word.
 fn ready -> bool = sets[CANDIDATE].present && outcome != Unavailable && outcome != Failed && open () == 0
 
+-- The conflicts a person gave to the source, for planning again.
+--
+-- To take a side in a candidate already edited, plan twice, with the
+-- picks before and after. Then compare those plans as base and source
+-- with the candidate as target. That changes only what the pick changes.
+-- Where the edit is in the way, pick those conflicts too.
+fn picks -> buffer byte = {
+  var out = buffer byte
+  for d in decisions { if d.choice == Source then put (ref out) d.key }
+  out
+}
+
 -- Accept what the candidate holds for one item. It replaces an earlier
 -- answer to the same question.
 fn decide item Item, choice Choice = {
