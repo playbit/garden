@@ -198,7 +198,9 @@ _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
  * G names its path alone: its bytes are the caller's to compare.
  *
  * OUT is the items, about the candidate supplied or the one planned here.
- * FILE records give a planned one whole: every G file and bindings.
+ * A plan's changed files come among them, in path order.
+ * A plan is read with every side's assets, and the caller merges those. So
+ * review the plan itself, as the candidate it becomes, before trusting it.
  * DONE: 0, 1 when the candidate does not check and ERR says why, 2 when
  * an input could not be read here, SOURCE_UNLIKE when these files cannot
  * be compared by definition, and a caller compares them whole. */
@@ -208,7 +210,10 @@ struct source_review {
     uint32_t picks;
     uint32_t reserved;
 };
-/* The kinds are lang/edit_review.h's, which says what each means and what
+/* A G file or bindings where a plan differs from the target. Its candidate
+ * piece is the whole file, or absent when the plan deletes it. */
+#define SOURCE_REVIEW_FILE 0
+/* The other kinds are lang/edit_review.h's, which says what each means and what
  * the pieces hold. The name, then the present pieces, then zeros to 8. */
 #define SOURCE_ABSENT UINT32_MAX
 struct source_review_item {

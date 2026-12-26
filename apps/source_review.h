@@ -102,6 +102,11 @@ static int review_order(const void* a, const void* b) {
     return r ? r : (x->path_len > y->path_len) - (x->path_len < y->path_len);
 }
 
+static bool review_text(const char* path) {
+    size_t n = strlen(path);
+    return !strcmp(path, "bindings") || (n > 2 && !strcmp(path + n - 2, ".g"));
+}
+
 /* The target's files with the planned ones in their place, every asset
  * path a side has, and the bindings, as one set of frames. */
 static bool review_candidate(struct review_plan* p, const struct edit_group* group) {
@@ -114,7 +119,7 @@ static bool review_candidate(struct review_plan* p, const struct edit_group* gro
             struct source_file h;
             const char*        bytes;
             cell_assert(next_file(&f, &h, path, &bytes));
-            bool code = !strcmp(path + h.path_len - (h.path_len > 1 ? 2 : 0), ".g");
+            bool code = review_text(path);
             bool replaced = !strcmp(path, "bindings") || (code && s != EDIT_OURS);
             for (uint32_t i = 0; i < group->count && !replaced; i++)
                 replaced = !strcmp(group->files[i].path, path);
@@ -163,27 +168,81 @@ static struct checker* review_proposed(void* context, const struct edit_group* g
 
 /* ---- items --------------------------------------------------------------- */
 
-static void review_emit(void* context, const struct edit_item* item) {
-    (void)context;
+static void review_put(
+    uint32_t                kind,
+    const char*             name,
+    const struct edit_piece piece[4],
+    bool                    header,
+    const uint8_t           key[32],
+    const uint8_t           holds[32]) {
     struct source_review_item h = {
-        .kind = item->kind, .header = item->header, .name = (uint32_t)strlen(item->name)
+        .kind = kind, .header = header, .name = (uint32_t)strlen(name)
     };
     uint64_t size = sizeof h + h.name;
     for (uint32_t i = 0; i < 4; i++) {
-        h.pieces[i] = item->piece[i].bytes ? item->piece[i].len : SOURCE_ABSENT;
-        size += item->piece[i].len;
+        h.pieces[i] = piece[i].bytes ? piece[i].len : SOURCE_ABSENT;
+        size += piece[i].len;
     }
-    /* Five texts each within the import limit fit the field. */
+    /* Four texts each within the import limit fit the field. */
     uint32_t padding = (uint32_t)(-size & 7);
     h.bytes = (uint32_t)(size + padding);
-    memcpy(h.key, item->key, 32);
-    memcpy(h.holds, item->holds, 32);
+    if (key)
+        memcpy(h.key, key, 32);
+    if (holds)
+        memcpy(h.holds, holds, 32);
     out_bytes(&sink_out, (const char*)&h, sizeof h);
-    out_bytes(&sink_out, item->name, h.name);
+    out_bytes(&sink_out, name, h.name);
     for (uint32_t i = 0; i < 4; i++)
-        if (item->piece[i].len)
-            out_bytes(&sink_out, item->piece[i].bytes, item->piece[i].len);
+        if (piece[i].len)
+            out_bytes(&sink_out, piece[i].bytes, piece[i].len);
     out_bytes(&sink_out, "\0\0\0\0\0\0\0", padding);
+}
+
+static void review_emit(void* context, const struct edit_item* item) {
+    (void)context;
+    review_put(item->kind, item->name, item->piece, item->header, item->key, item->holds);
+}
+
+/* The next file Source reads in a set, or false at its end. */
+static bool review_code(struct files* f, char path[SOURCE_PATH_MAX + 1], struct edit_piece* piece) {
+    struct source_file h;
+    const char*        bytes;
+    while (f->len) {
+        cell_assert(next_file(f, &h, path, &bytes));
+        if (review_text(path)) {
+            *piece = (struct edit_piece){ bytes, h.len };
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The files that turn the target into the plan, in path order. */
+static void review_changes(struct files target, struct files plan) {
+    static char       paths[2][SOURCE_PATH_MAX + 1];
+    struct edit_piece piece[2];
+    bool              more[2] = {
+        review_code(&target, paths[0], &piece[0]), review_code(&plan, paths[1], &piece[1])
+    };
+    while (more[0] || more[1]) { /* Bound: each turn leaves a file of one set */
+        int order = !more[0] ? 1 : !more[1] ? -1 : strcmp(paths[0], paths[1]);
+        if (order || piece[0].len != piece[1].len
+            || memcmp(piece[0].bytes, piece[1].bytes, piece[0].len))
+        {
+            struct edit_piece none = { 0 };
+            review_put(
+                SOURCE_REVIEW_FILE,
+                paths[order > 0],
+                &(struct edit_piece[4]){ [EDIT_CANDIDATE] = order < 0 ? none : piece[1] }[0],
+                false,
+                NULL,
+                NULL);
+        }
+        if (order <= 0)
+            more[0] = review_code(&target, paths[0], &piece[0]);
+        if (order >= 0)
+            more[1] = review_code(&plan, paths[1], &piece[1]);
+    }
 }
 
 /* ---- bindings ------------------------------------------------------------ */
@@ -338,7 +397,9 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     if (h.reserved || h.picks > EDIT_CONFLICTS_MAX || f.len != 32 * h.picks
         || (h.sets[SOURCE_REVIEW_CANDIDATE] && h.picks))
         return SYS_E_INVALID;
-    if (!review_room() || !graph_begin(g))
+    if (!review_room())
+        return SYS_E_FULL;
+    if (!graph_begin(g))
         return graph_end(g, 2);
     static const char* const sides[] = { "base", "target", "source", "candidate" };
     for (uint32_t i = 0; i < 3; i++) {
@@ -377,17 +438,8 @@ static int review(struct graph* g, const struct source_request* q, struct files 
         return graph_end(g, dependency_missing ? 2 : SOURCE_UNLIKE);
     }
     (void)review_external(&p, NULL, 0, true, NULL);
-    if (planned) {
-        struct files all = p.candidate;
-        while (all.len) {
-            char               path[SOURCE_PATH_MAX + 1];
-            struct source_file file;
-            const char*        bytes;
-            cell_assert(next_file(&all, &file, path, &bytes));
-            if (!strcmp(path, "bindings") || !strcmp(path + file.path_len - 2, ".g"))
-                export_file(NULL, path, bytes, file.len);
-        }
-    }
+    if (planned)
+        review_changes(p.sets[EDIT_OURS], p.candidate);
     /* The items are out. The check may overwrite the candidate's reading. */
     if (review_read(&p, DIRECTORY_CHECKED) || review_read(&p, DIRECTORY_UNRESOLVED)
         || run_tree(g->ck, g->passes, &(struct out){ review_quiet, NULL }))

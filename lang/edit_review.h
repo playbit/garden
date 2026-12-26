@@ -30,7 +30,8 @@ struct edit_piece {
  * meaning. holds covers what the candidate has there. A decision keeps
  * both, and stands only while a review reports both again. For COMPETING
  * and MOVE each piece lists names, a line each: those dropped, then what
- * each side added, then those of them the candidate has. */
+ * each side added. The candidate's are the dropped names it still has and
+ * where they went, which for COMPETING is every name new to it. */
 struct edit_item {
     enum edit_kind    kind;
     bool              header; /* name is the file whose leading comment this is */

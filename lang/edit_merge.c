@@ -122,9 +122,10 @@ static enum edit_result choose(struct merge* m, struct row* r, const char* path)
         if (both < 0 || ours < 0 || theirs < 0)
             return EDIT_INVALID;
         if (!both && !ours && !theirs) {
-            /* Headings are identified by their text and occurrence.
-             * A spacing change cannot resurrect a removed heading. */
-            if (!path && !r->part[BASE].def && !r->part[OURS].def && !r->part[THEIRS].def) {
+            /* Blank lines after a definition mean nothing a person could
+             * choose between. Either side can stand, so take the same one
+             * in both directions. */
+            if (gap) {
                 r->gap = m->lo;
                 continue;
             }

@@ -31,15 +31,31 @@ fn revisions = {
 }
 
 fn ask state ref sys.gateway.State, picks str -> int = {
-  use sys.review
+  use sys.review sys.gateway.service
   let body = review.request picks
-  var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceReview, text = u32 body.len, base = sha256 body }
-  var payload = buffer byte
-  review.put (ref payload) (encode q)[8..1384]
-  review.put (ref payload) body
+  let digest = sha256 body
+  let whole = body.len <= review.TEXT
   var out = sys.gateway.Output { }
   let began = monotime ()
-  let r = sys.gateway.service.source.call state out payload
+  var r = service.SourceReply { }
+  var sent = 0
+  loop {
+    let end = if whole then body.len else review.next sent body.len
+    var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceReview, base = digest }
+    var piece = buffer byte
+    if whole then review.put (ref piece) body else {
+      q.flags = review.CHUNK
+      review.put (ref piece) (review.part body digest sent)
+    }
+    q.text = u32 piece.len
+    var payload = buffer byte
+    review.put (ref payload) (encode q)[8..1384]
+    review.put (ref payload) piece
+    r = service.source.call state out payload
+    sent = end
+    if sent == body.len then break
+    assert r.status == review.CONTINUE
+  }
   let spent = monotime () - began
   review.begin ()
   if let reply = state.service.answers.ready then {
@@ -53,7 +69,7 @@ fn ask state ref sys.gateway.State, picks str -> int = {
     state.service.answers.ready = Some reply
   }
   review.compared r.status picks
-  print "review: status " r.status ", " review.items.len " items, " (review.open ()) " open, " (int spent / 1000) " us\n"
+  print "review: status " r.status ", " review.items.len " items, " (review.open ()) " open, " body.len " bytes, " (int spent / 1000) " us\n"
   if review.said.len > 0 then print review.said[0..review.said.len]
   r.status
 }
@@ -81,7 +97,7 @@ fn file path str, text str = {
 fn check state ref sys.gateway.State = {
   use sys.review
   revisions ()
-  assert ask state "" == 0 && review.outcome == review.Compared
+  assert ask state "" == 0 && review.outcome == review.Planned
   let scale = item review.Conflict "weather.SCALE"
   has scale review.BASE "const SCALE int = 1"
   has scale review.TARGET "const SCALE int = 2"
@@ -144,6 +160,112 @@ fn retake state ref sys.gateway.State = {
   print "review: took one side and kept the person's edits\n"
 }
 
+-- Nothing is ready until this very candidate was compared.
+fn unasked state ref sys.gateway.State = {
+  use sys.review
+  let good = text "const SCALE int = 4\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n"
+  trim review.decisions
+  for n in 0..2 {
+    revisions ()
+    weather review.CANDIDATE (if n == 0 then good else "fn (")
+    assert !review.ready ()
+    if n == 0 then {
+      assert ask state "" == 0
+      review.decide (item review.Conflict "weather.SCALE") review.Edited
+      assert review.ready ()
+      weather review.CANDIDATE "fn ("
+      assert !review.ready ()
+    }
+  }
+  trim review.decisions
+  print "review: an answer lapses when the files change\n"
+}
+
+-- Install a library in three versions, so bindings name real source.
+fn library state ref sys.gateway.State, version int -> buffer byte = {
+  use sys.review std.gateway
+  var body = buffer byte
+  review.put (ref body) "fn run n int = exit "
+  digits (ref body) version
+  push body 10
+  var set = buffer byte
+  review.add (ref set) "bindings" "G1\n"
+  review.add (ref set) "lib.g" body
+  var q = gateway.AskSource { kind = gateway.MsgSource, op = gateway.SourceDerive, text = u32 set.len, base = sha256 set }
+  assert gateway.address (ref q) "" "" "lib.run" ""
+  var payload = buffer byte
+  review.put (ref payload) (encode q)[8..1384]
+  review.put (ref payload) set
+  var out = sys.gateway.Output { }
+  let r = sys.gateway.service.source.call state out payload
+  let answer = state.service.answers.ready
+  var reply = try answer
+  if r.status != 0 then print reply.bytes[8..int r.bytes]
+  assert r.status == 0
+  var line = buffer byte
+  review.put (ref line) "G1\nlib.run "
+  review.put (ref line) reply.bytes[8..72]
+  push line 10
+  state.service.answers.ready = Some reply
+  line
+}
+
+fn bound side int, bindings str = {
+  var set = buffer byte
+  sys.review.add (ref set) "a" "One letter, which is a file like any other"
+  sys.review.add (ref set) "app.g" "fn main = lib.run 1\n"
+  sys.review.add (ref set) "bindings" bindings
+  sys.review.give side set
+}
+
+-- Each side moved the project to its own version of a library.
+fn libraries state ref sys.gateway.State = {
+  use sys.review
+  var lines = buffer byte
+  for v in 1..4 { review.put (ref lines) (library state v) }
+  let n = lines.len / 3
+  var picked = arr 32 byte
+  for turn in 0..3 {
+    review.reset ()
+    for side in 0..3 {
+      bound side (if turn == 2 && side == 2 then "G1\nlib.run 0000000000000000000000000000000000000000000000000000000000000000\n" else lines[n * side..n * side + n])
+    }
+    let status = ask state (if turn == 1 then picked[0..32] else "")
+    if turn == 2 then {
+      assert status == 2 && review.outcome == review.Unavailable && review.items.len == 0
+      continue
+    }
+    assert status == 0
+    let asked = item review.Conflict "lib.run"
+    has asked review.BASE lines[11..75]
+    has asked review.SOURCE lines[2 * n + 11..2 * n + 75]
+    file "bindings" (if turn == 0 then lines[n..2 * n] else lines[2 * n..3 * n])
+    picked = asked.key
+  }
+  print "review: asked which library, and stopped without one\n"
+}
+
+-- One side deletes an icon that the other starts to use.
+fn icons side int = {
+  var set = buffer byte
+  sys.review.add (ref set) "app.g" (if side == 2 then "const ICON str = blob \"./icon.png\"\n\nfn main = exit ICON.len\n" else "fn main = exit 1\n")
+  sys.review.add (ref set) "bindings" "G1\n"
+  if side != 1 && side != 3 then sys.review.add (ref set) "icon.png" (sha256 "icon")
+  sys.review.give side set
+}
+
+fn deleted state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  for side in 0..3 { icons side }
+  assert ask state "" == 0 && review.outcome == review.Planned && !review.ready ()
+  var plan = buffer byte
+  review.put (ref plan) review.planned
+  review.give review.CANDIDATE plan
+  assert ask state "" == review.UNLIKE && review.outcome == review.Files && !review.ready ()
+  print "review: a plan without its icon is not ready\n"
+}
+
 fn destination side int, path str, body str = {
   var set = buffer byte
   sys.review.add (ref set) "bindings" "G1\n"
@@ -167,6 +289,49 @@ fn destinations state ref sys.gateway.State = {
   print "review: asked about two destinations with no caller\n"
 }
 
+const NOTE str = "-- What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project.\n"
+
+-- A project past one request, so its text goes to Source in pieces. Each
+-- side changes one definition in a file of its own.
+fn large state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  for side in 0..3 {
+    var set = buffer byte
+    review.add (ref set) "bindings" "G1\n"
+    for f in 0..40 {
+      var body = buffer byte
+      for d in 0..40 {
+        review.put (ref body) NOTE
+        review.put (ref body) "fn value"
+        digits (ref body) (1000 + d)
+        review.put (ref body) " -> int = "
+        digits (ref body) (if side == 1 && f == 3 && d == 7 || side == 2 && f == 30 && d == 9 then 5000 else 1000 + f)
+        review.put (ref body) "\n\n"
+      }
+      var path = buffer byte
+      push path 109
+      digits (ref path) (1000 + f)
+      for b in ".g" { push path b }
+      review.add (ref set) path body
+    }
+    review.give side set
+  }
+  let kept = review.revisions.len
+  for _ in 0..3 {
+    assert ask state "" == 0 && review.items.len == 2 && review.changes.len == 1 && review.open () == 0 && review.revisions.len == kept
+  }
+  print "review: compared a project in pieces\n"
+}
+
+fn digits out ref buffer byte, n int = {
+  var by = 1000
+  while by > 0 {
+    push out (byte (48 + n / by % 10))
+    by = by / 10
+  }
+}
+
 fn main boots rchan sys.gateway.Boot = {
   var state = sys.gateway.State { boots = clone boots }
   for message in boots {
@@ -178,6 +343,10 @@ fn main boots rchan sys.gateway.Boot = {
       check (ref state)
       retake (ref state)
       destinations (ref state)
+      large (ref state)
+      unasked (ref state)
+      libraries (ref state)
+      deleted (ref state)
       print "review: passed\n"
       let tx, rx = std.mailbox.split arr byte (try portgrant)
       var port = sys.gateway.Output { channel = Some tx }
