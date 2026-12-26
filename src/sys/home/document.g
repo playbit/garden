@@ -154,9 +154,15 @@ fn main start Start = {
     drop task
     resting = why != fs.Ok && why != fs.Missing
     if resting then continue
+    let known = now.status
     now.news = if asked then false else true
     if let q = asked then perform (ref root) q else read (ref root)
     resting = now.status != fs.Ok && now.status != fs.Missing
+    -- Without a free session the file was not looked at, so there is no news.
+    if now.news && now.status == fs.Full then {
+      now.status = known
+      continue
+    }
     now.file = choice.file
     now.unsettled = unsettled ()
     if !send start.answers now then return

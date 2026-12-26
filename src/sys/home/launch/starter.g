@@ -4,7 +4,7 @@
 --
 -- Without a program this opens the target in the text editor. Taking its
 -- two sessions here costs Home no coroutine stacks, which its open drawings
--- can have used up. Both reach that one file and the second only reads, to
+-- can have used up. Both are rooted at that file and the second only reads, to
 -- wait for changes with. The editor never sees the root.
 type Request = rec
   program opt cap prog std.start.Grants,
