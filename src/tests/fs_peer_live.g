@@ -7,6 +7,7 @@ const TURNS int = 8
 const LARGE int = 700000
 
 -- Receipts from both ends meet in one history, so the numbers must differ.
+-- A save without an effect is a receipt all the same, and the last to cross.
 fn main tx wchan std.fs.Attach = {
   use std.fs
   var root = fs.Root { tx }
@@ -41,5 +42,6 @@ fn main tx wchan std.fs.Attach = {
       assert woke == fs.Ok
     }
   }
+  if first then fs_aliases.metadata (ref s) "team/body" fs.EDIT_INFO (fs_aliases.kind "") 950
   print "fspeer: took turns\n"
 }
