@@ -90,7 +90,7 @@ address space, on a thread of its own, without any program changing.
 2. **Its own handles.** It holds what it was passed and what it makes.
    Nothing in G lets it name a handle of its spawner.
 3. **Its own coroutines, channels and data stacks,** each with the
-   [per-cell limits](lang.md#channels) (128 frames, 68 channels, 64 stacks).
+   [per-cell limits](lang.md#channels) (128 frames, 80 channels, 64 stacks).
 4. **Its own schedule.** It runs without waiting for its spawner and may
    run at the same time on another core. A program must be correct if it
    never does.

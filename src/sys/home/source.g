@@ -17,9 +17,9 @@ fn view mw int = {
   data.wantchanges current
   data.wantchanges data.STABLE
   if frame.front () == frame.HOME then keys ()
-  ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND } {
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.colors.window, radius = look.CARDROUND } {
     columns mw
-    ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+    ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
     if selected == PageNode then nodeview path[depth - 1] mw else {
       ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
         if onconcluded then concludedpage () else threadpage current
@@ -75,7 +75,7 @@ fn columnbox k int, last bool, body (fn) = {
       }
       body ()
     }
-    ui.rect { w = 1, h = ui.FILL, color = look.RULE }
+    ui.rect { w = 1, h = ui.FILL, color = look.colors.rule }
   }
 }
 
@@ -106,10 +106,10 @@ fn threadcolumn = {
         ui.reveal ()
         bringrow = false
       }
-      ui.icon ui.icons.Checkmark focused
+      look.icon ui.icons.Checkmark (look.ink focused)
       ui.text "Concluded Threads" (look.ink focused)
-      ui.cut (look.num "" n) (if focused then look.WHITE else look.GREY) ui.End
-      ui.icon ui.icons.ChevronRight focused
+      ui.cut (look.num "" n) (if focused then look.colors.accenttext else look.colors.quiet) ui.End
+      look.icon ui.icons.ChevronRight (look.ink focused)
     }
   }
   ui.rect { h = 8 }
@@ -146,10 +146,10 @@ fn threadrow t int, here bool = {
       ui.reveal ()
       bringrow = false
     }
-    ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) focused
+    look.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) (look.ink focused)
     ui.cut th.name (look.ink focused) ui.Start
     if th.state == data.Open && data.changecount t > 0 then look.dot focused
-    ui.icon ui.icons.ChevronRight focused
+    look.icon ui.icons.ChevronRight (look.ink focused)
   }
 }
 
@@ -342,7 +342,7 @@ fn empty w int = {
       look.note "garden src import src fills it from a repository's src/."
     } else {
       look.note "The source graph could not be read."
-      ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
+      ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.colors.quiet
     }
     if data.management then sharing.hashbuttons ()
   }
@@ -418,11 +418,11 @@ fn entryrow level int, e int = {
     use std.ui
     if p.held || p.clicked then ui.letgo ()
     if p.clicked then selectnode level e
-    ui.icon (look.kindicon data.entries[e].kind) focused
+    look.icon (look.kindicon data.entries[e].kind) (look.ink focused)
     ui.text data.entries[e].name (look.ink focused)
-    ui.cut data.entries[e].sig (if focused then look.WHITE else look.GREY) ui.Start
+    ui.cut data.entries[e].sig (if focused then look.colors.accenttext else look.colors.quiet) ui.Start
     if data.threads[current].state == data.Open && data.changed current e then look.dot focused
-    if isns e then ui.icon ui.icons.ChevronRight focused
+    if isns e then look.icon ui.icons.ChevronRight (look.ink focused)
   }
 }
 
@@ -442,15 +442,15 @@ fn threadpage t int = {
   let sh = data.shown[t]
   let n = data.changecount t
   look.pane 8 {
-    ui.text th.name look.BLACK
-    ui.para (if th.state == data.Open && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.BLACK
+    ui.text th.name look.colors.text
+    ui.para (if th.state == data.Open && n == 0 then if data.live && data.diffs[t] == data.Refused then "This thread's changes could not be read." else "No changes yet." else th.summary) look.colors.text
     ui.box { w = ui.FILL } {
-      if sh.source.len > 0 then look.kv "Source" (look.short sh.source) 63 look.GREY
-      if t == data.MAIN then look.kv "Stable" (stable ()) 63 look.GREY else if th.state != data.Branch then look.kv "From" th.origin 63 look.GREY
-      if sh.checks.len > 0 then look.kv "Checks" sh.checks 63 look.GREY
+      if sh.source.len > 0 then look.kv "Source" (look.short sh.source) 63 look.colors.quiet
+      if t == data.MAIN then look.kv "Stable" (stable ()) 63 look.colors.quiet else if th.state != data.Branch then look.kv "From" th.origin 63 look.colors.quiet
+      if sh.checks.len > 0 then look.kv "Checks" sh.checks 63 look.colors.quiet
     }
   }
-  ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+  ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
   look.pane 0 {
     if data.live && look.button 753 "Edit prelude..." false then editor.open (-1) "" t
     if t == data.MAIN && data.live && !data.management && data.preview then systemchoice ()
@@ -467,8 +467,8 @@ fn threadpage t int = {
 -- selected.
 fn concludedpage = {
   look.pane 8 {
-    std.ui.text "Concluded Threads" look.BLACK
-    std.ui.para "The threads that landed on main or were discarded, each with its conversation. Choose one in the column beside." look.GREY
+    std.ui.text "Concluded Threads" look.colors.text
+    std.ui.para "The threads that landed on main or were discarded, each with its conversation. Choose one in the column beside." look.colors.quiet
   }
 }
 
@@ -502,13 +502,13 @@ fn systemchoice = {
     if look.button 754 "Use this system on…" false then requestchoice real.AskRevision
   }
   if selectedrevision.len > 0 then {
-    ui.text "sys.garden.main at commit" look.BLACK
-    ui.para selectedrevision look.GREY
+    ui.text "sys.garden.main at commit" look.colors.text
+    ui.para selectedrevision look.colors.quiet
     if proposed == data.Unasked && look.button 755 "This instance" true then requestchoice real.AskPropose
   }
-  if choicebusy then ui.para "Home is busy. Try again." look.GREY
-  if proposed == data.Filled then ui.para "Requested local review. On the Pi, touch both bottom corners together or press F12. On Mac, use garden roots home." look.GREY
-  if proposed == data.Refused then ui.para (if selectedrevision.len == 0 then "Could not read a commit on main." else "Local review needs a confirmed installation.") look.GREY
+  if choicebusy then ui.para "Home is busy. Try again." look.colors.quiet
+  if proposed == data.Filled then ui.para "Requested local review. On the Pi, touch both bottom corners together or press F12. On Mac, use garden roots home." look.colors.quiet
+  if proposed == data.Refused then ui.para (if selectedrevision.len == 0 then "Could not read a commit on main." else "Local review needs a confirmed installation.") look.colors.quiet
   if selectedrevision.len > 0 && proposed != data.Asked && look.button 756 (if proposed == data.Unasked then "Cancel" else "Close") false then {
     trim selectedrevision
     proposed = data.Unasked
@@ -528,13 +528,13 @@ fn landed = {
     let t = data.landed[n - 1 - k]
     if t < 0 || t >= data.threads.len then continue
     ui.box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center } {
-      ui.icon ui.icons.Things false
-      if look.link (t + 1) data.threads[t].name look.BLACK then pickthread t
-      ui.cut data.shown[t].time look.GREY ui.End
+      look.icon ui.icons.Things look.colors.text
+      if look.link (t + 1) data.threads[t].name look.colors.text then pickthread t
+      ui.cut data.shown[t].time look.colors.quiet ui.End
     }
     ui.box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center } {
       look.blank ()
-      ui.cut data.threads[t].summary look.GREY ui.Start
+      ui.cut data.threads[t].summary look.colors.quiet ui.Start
     }
   }
   ui.rect { h = 12 }
@@ -542,7 +542,7 @@ fn landed = {
     data.promote ()
     ui.again ()
   }
-  if data.mergenote.len > 0 then ui.para data.mergenote look.GREY
+  if data.mergenote.len > 0 then ui.para data.mergenote look.colors.quiet
 }
 
 -- Thread t's changes, each a link to its node with the lines it added
@@ -567,15 +567,15 @@ fn changelist t int, n int = {
   for c in 0..data.nchanges {
     if data.changes[c].thread == t then {
       ui.box { row = true, w = ui.FILL, h = look.ROW, gap = look.GAP, across = ui.Center } {
-        ui.icon (look.kindicon (data.changekind c)) false
-        if data.same data.changes[c].name data.ROOTNAME then ui.text data.ROOTNAME look.BLACK else if look.link (c + 1) (look.path data.changes[c].name) look.BLACK then gonode data.changes[c].name
-        ui.cut (lines c) look.GREY ui.End
+        look.icon (look.kindicon (data.changekind c)) look.colors.text
+        if data.same data.changes[c].name data.ROOTNAME then ui.text data.ROOTNAME look.colors.text else if look.link (c + 1) (look.path data.changes[c].name) look.colors.text then gonode data.changes[c].name
+        ui.cut (lines c) look.colors.quiet ui.End
       }
     }
   }
   ui.rect { h = 12 }
   let state = data.threads[t].state
-  if state == data.Open && branch.holds t then ui.para "Finish the branch operation in the browser first." look.GREY else if state == data.Open then {
+  if state == data.Open && branch.holds t then ui.para "Finish the branch operation in the browser first." look.colors.quiet else if state == data.Open then {
     let lands = data.landable t
     let even = n == 0 && lands && (data.hasref[t] || data.hassession[t]) && data.waiting t == 0 && data.activity[t].len == 0
     ui.box { row = true, gap = look.GAP } {
@@ -595,9 +595,9 @@ fn changelist t int, n int = {
     if n > 0 && !lands then unmerged t
     if even then {
       ui.rect { h = 8 }
-      ui.para "Nothing in this thread differs from main." look.GREY
+      ui.para "Nothing in this thread differs from main." look.colors.quiet
     }
-  } else ui.text (if state == data.Landed then "Landed on main." else "Discarded.") look.GREY
+  } else ui.text (if state == data.Landed then "Landed on main." else "Discarded.") look.colors.quiet
 }
 
 -- Under Discard, why thread t's page offers no Merge: its session holds
@@ -605,7 +605,7 @@ fn changelist t int, n int = {
 -- while that is being asked.
 fn unmerged t int = {
   std.ui.rect { h = 8 }
-  if data.compared[t] == data.Filled then std.ui.para "Uncommitted edits in this thread's session: Merge lands what is committed, so it waits until the agent commits them." look.GREY else if data.compared[t] == data.Refused then std.ui.para "Whether this thread's session holds uncommitted edits could not be read." look.GREY
+  if data.compared[t] == data.Filled then std.ui.para "Uncommitted edits in this thread's session: Merge lands what is committed, so it waits until the agent commits them." look.colors.quiet else if data.compared[t] == data.Refused then std.ui.para "Whether this thread's session holds uncommitted edits could not be read." look.colors.quiet
 }
 
 -- What change c did to its node's lines: "+1 -1", or "new", or
@@ -637,12 +637,12 @@ fn runrow c int, bymachine bool = {
   look.row (100000 + cell.id) 0 false false { p =>
     use std.ui
     if p.clicked then selectcell cell.id
-    ui.icon ui.icons.Circle false
+    look.icon ui.icons.Circle look.colors.text
     ui.box { w = ui.fill 3 } {
-      ui.cut (if bymachine then data.machines[cell.machine].name else cell.label) look.BLACK ui.Start
+      ui.cut (if bymachine then data.machines[cell.machine].name else cell.label) look.colors.text ui.Start
     }
     ui.box { w = ui.fill 2 } {
-      ui.cut (if bymachine then cell.follows else data.machines[cell.machine].name) look.GREY (if bymachine then ui.End else ui.Start)
+      ui.cut (if bymachine then cell.follows else data.machines[cell.machine].name) look.colors.quiet (if bymachine then ui.End else ui.Start)
     }
   }
 }
@@ -657,13 +657,13 @@ fn nodeview e int, mw int = {
   if mw >= 640 then {
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {
       ui.box { w = ui.FILL, h = ui.FILL, scroll = true } { nodepage e (mw - INSPECTW) }
-      ui.rect { w = 1, h = ui.FILL, color = look.RULE }
+      ui.rect { w = 1, h = ui.FILL, color = look.colors.rule }
       ui.box { w = INSPECTW - 1, h = ui.FILL, scroll = true } { inspector e }
     }
   } else {
     ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       nodepage e mw
-      ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+      ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
       inspector e
     }
   }
@@ -695,7 +695,7 @@ fn nodepage e int, w int = {
         prose shown
       }
     }
-    ui.rect { w = ui.FILL, h = 1, color = look.RULE }
+    ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
   }
   ui.box { w = ui.FILL, padx = PADX, pady = 16 } {
     if isns e then {
@@ -705,19 +705,19 @@ fn nodepage e int, w int = {
         if data.entries[d].parent == e && ui.count < stop then {
           look.row (d + 1) 0 false false { p =>
             if p.clicked then selectnode depth d
-            ui.icon (look.kindicon data.entries[d].kind) false
-            ui.text data.entries[d].name look.BLACK
-            ui.cut data.entries[d].sig look.GREY ui.Start
+            look.icon (look.kindicon data.entries[d].kind) look.colors.text
+            ui.text data.entries[d].name look.colors.text
+            ui.cut data.entries[d].sig look.colors.quiet ui.Start
           }
         }
       }
-      if more > 0 then ui.text (look.num2 more " more, not shown") look.GREY
+      if more > 0 then ui.text (look.num2 more " more, not shown") look.colors.quiet
     } else {
       let width = look.max 1 (w - 2 * PADX)
       real.fitto (columnsof width)
       let full = data.fullname e
       let version = ui.mix (ui.mix (u64 data.nodeserial) (u64 data.nodetext.len)) (ui.mix (ui.mix (u64 data.nrefs) (u64 width)) (u64 ui.count))
-      ui.memo 1 (ui.mix version (u64 stop)) { w = ui.FILL } {
+      ui.memo 1 (ui.mix (ui.mix version (u64 stop)) (ui.mix look.colors.text look.colors.quiet)) { w = ui.FILL } {
         code data.nodetext width (space full) stop
       }
     }
@@ -731,13 +731,10 @@ fn prose s str = {
   while a < s.len {
     var b = a
     while b < s.len && s[b] != 10 { b = b + 1 }
-    if b > a then std.ui.paraheight s[a..b] PROSE LINEHEIGHT
+    if b > a then std.ui.paraheight s[a..b] look.colors.prose LINEHEIGHT
     a = b + 1
   }
 }
-
--- Black at 80% opacity: a comment's prose.
-const PROSE u64 = 0x3A66000000000000
 
 const LINEHEIGHT int = 16
 
@@ -769,8 +766,8 @@ fn inspector e int = {
   if entry.source.len > 0 || isfn then {
     ui.box { w = ui.FILL, padx = 16, pady = 16 } {
       if data.live && look.ishex entry.source then {
-        look.kv "Source" (look.short (look.sourcehash entry.source)) 72 look.BLACK
-      } else if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.BLACK
+        look.kv "Source" (look.short (look.sourcehash entry.source)) 72 look.colors.text
+      } else if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.colors.text
       let work = data.hassession[current] && data.same data.listedat (data.sessionname current)
       let function = data.live && entry.kind == data.Function && look.ishex entry.source
       if function && work && committed == data.Unasked && real.offer real.AskCommitted data.mainrequest (data.fullname e) (data.refname current) "" then committed = data.Asked
@@ -782,7 +779,7 @@ fn inspector e int = {
           }
         }
       }
-      if isfn then look.kv "Program" (look.short entry.program) 72 look.BLACK
+      if isfn then look.kv "Program" (look.short entry.program) 72 look.colors.text
     }
   }
   ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 12 } {
@@ -820,11 +817,11 @@ fn running e int = {
       }
     }
     if data.management then ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
-      if pending then ui.text "Building..." look.GREY else if look.button 7001 "Run" true then {
+      if pending then ui.text "Building..." look.colors.quiet else if look.button 7001 "Run" true then {
         if !data.live then data.runerror full data.listedat "Source is offline." else if full.len >= 128 || full.len + 1 + data.listedat.len >= 191 then data.runerror full data.listedat "The program and branch name are too long." else if !real.queue real.AskRun 0 full data.listedat "" then data.runerror full data.listedat "Home is busy. Try again."
         ui.again ()
       }
-      if !pending && data.same data.runprogram full && data.same data.runwhere data.listedat && data.runtext.len > 0 then ui.para data.runtext look.GREY
+      if !pending && data.same data.runprogram full && data.same data.runwhere data.listedat && data.runtext.len > 0 then ui.para data.runtext look.colors.quiet
     }
   }
 }
@@ -877,7 +874,7 @@ fn code text str, width int, home str, stop int = {
     line = line + 1
     s = e + 1
   }
-  if line > shown then std.ui.text (look.num2 (line - shown) (if line == shown + 1 then " line not shown in full" else " lines not shown in full")) look.GREY
+  if line > shown then std.ui.text (look.num2 (line - shown) (if line == shown + 1 then " line not shown in full" else " lines not shown in full")) look.colors.quiet
 }
 
 const LINES int = 200
@@ -947,14 +944,14 @@ fn codepiece s str, a int, b int, base int, uses view str, home str, limit int -
       let end = look.min e b
       if r >= 0 then {
         if std.ui.count >= limit then return false
-        if i > plain then std.ui.text s[plain..i] look.BLACK
-        if look.link (base + i) s[i..end] look.BLACK then gonode data.refs[r].name
+        if i > plain then std.ui.text s[plain..i] look.colors.text
+        if look.link (base + i) s[i..end] look.colors.text then gonode data.refs[r].name
         plain = end
       }
       i = end
     } else i = i + 1
   }
-  if b > plain then std.ui.text s[plain..b] look.BLACK
+  if b > plain then std.ui.text s[plain..b] look.colors.text
   true
 }
 
@@ -1082,12 +1079,12 @@ fn edgelist e int, dir data.Direction, title str = {
       if data.refs[r].dir == dir then {
         look.row (int (u32 dir) * 100 + r + 1) 0 false false { p =>
           if p.clicked then gonode data.refs[r].name
-          ui.icon (look.kindicon data.refs[r].kind) false
+          look.icon (look.kindicon data.refs[r].kind) look.colors.text
           let ns = space data.refs[r].name
-          ui.cut (last data.refs[r].name) look.BLACK ui.Start
+          ui.cut (last data.refs[r].name) look.colors.text ui.Start
           if !data.same ns home then {
             let where = look.path ns
-            ui.box { maxw = WHEREW } { ui.cut where look.GREY ui.End }
+            ui.box { maxw = WHEREW } { ui.cut where look.colors.quiet ui.End }
           }
         }
       }
