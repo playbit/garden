@@ -165,12 +165,12 @@ fn arriving root ref std.fs.Root, s ref std.fs.Session, folder std.fs.FileInfo =
   let task = spawn coro telling (reading root folder.file) (fs_aliases.reference file) woke
   yield ()
   fs_client.save s "arriving" "edited" 77
+  let dest = fs.lookup s folder.file
+  let source = fs_moves.reader s "arriving"
   select {
     recv wakes _ => panic "woke for a file outside the grant"
     default => { }
   }
-  let dest = fs.lookup s folder.file
-  let source = fs_moves.reader s "arriving"
   assert (fs.move s source dest "arrived" 0 (fs_client.id 78)).status == fs.Ok
   assert try recv wakes == fs.Ok
   try await task
