@@ -59,6 +59,7 @@ static bool          build_granted;
 static uint32_t      init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int           is_init;                    /* PID 1 of the Garden image */
 uint64_t             bedrock_start_ns;
+static bool          recovery_sd, recovery_trial;
 
 _Noreturn void bedrock_exit(int64_t code) {
     if (code
@@ -83,11 +84,22 @@ _Noreturn void bedrock_exit(int64_t code) {
                 print_str(BEDROCK_STDOUT, "bedrock: boot report was not acknowledged\n");
         }
         /* A one-shot panel desktop returns to the regular system on exit. */
-        if (gpu_local) {
+        if (gpu_local || recovery_sd) {
             /* Only store_flush above waits for the lock-free writer.
              * A fatal exit can itself be on that writer's thread. */
             if (code != BEDROCK_EXIT_BEDROCK_ERROR)
                 host_store_close_sd();
+            /* <linux/reboot.h>, drivers/firmware/raspberrypi.c:
+             * RESTART2 sets the firmware's one-shot flag. */
+            if (recovery_trial)
+                (void)linux_call6(
+                    LINUX_NR_reboot,
+                    LINUX_REBOOT_MAGIC1,
+                    LINUX_REBOOT_MAGIC2,
+                    0xa1b2c3d4,
+                    (intptr_t)"0 tryboot",
+                    0,
+                    0);
             (void)linux_call6(
                 LINUX_NR_reboot,
                 LINUX_REBOOT_MAGIC1,
@@ -2177,6 +2189,8 @@ static void init_ended(int64_t code) {
             bedrock_exit(code == 0 ? 0 : BEDROCK_EXIT_CELL_DEAD);
         }
     }
+    if (code == 0)
+        boot_confirm_foundation();
 }
 
 /* ---- The exits owed to init ---------------------------------------------- */
@@ -3164,7 +3178,11 @@ static void refuse_from_here(const char** envp) {
 
 /* PID 1's start: the console, with no binary this Bedrock's hash first, the
  * mounts, the store, and with no binary the root to boot (bedrock/boot.h). */
-static void init_start(uint64_t argc, const char** envp) {
+static void init_start(uint64_t argc, const char** argv, const char** envp) {
+    const char* recovery = env_value(envp, "store=/sd/garden-recovery.store");
+    const char* trial = env_value(envp, "paired=trial");
+    recovery_sd = recovery && !*recovery;
+    recovery_trial = recovery_sd && trial && !*trial;
     console_open();
     const char* dhcp = env_value(envp, "dhcp=");
     if (dhcp) {
@@ -3177,6 +3195,7 @@ static void init_start(uint64_t argc, const char** envp) {
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_build_check();
     boot_words_check(argc > 1);
+    boot_foundation_check(argc, argv);
     if (argc == 1) {
         boot_self(auxv_get(envp, LINUX_AT_HWCAP)); /* the life's first line */
     }
@@ -3227,6 +3246,7 @@ static void init_start(uint64_t argc, const char** envp) {
      * whose disk is another device (unkernel's kwblk, /dev/wda). */
     const char* disk = env_value(envp, "store=");
     store_open(disk != NULL ? disk : "/dev/vda", auxv_get(envp, LINUX_AT_HWCAP));
+    boot_foundation();
     if (argc == 1) {
         boot_root_choose(); /* a root of the boot space, or the power off */
     }
@@ -3262,7 +3282,7 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
      * target compiles its cells for its host, and one Bedrock serves them all. */
     cell_host_isa(auxv_get(envp, LINUX_AT_HWCAP));
     if (is_init) {
-        init_start(argc, envp);
+        init_start(argc, argv, envp);
     }
     if (argc == 1 && !is_init) {
         bedrock_die("usage: bedrock <binary>...");

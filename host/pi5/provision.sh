@@ -3,6 +3,16 @@
 set -eu
 case "${1-}" in
   "") seed=_build/pi-gpu/initial.store; target=/garden.store ;;
+  recovery)
+    profile=$(mktemp -d)
+    trap 'rm -rf "$profile"' EXIT
+    seed=$profile/disk.img
+    target=/garden-recovery.store
+    mkfile -n 256m "$seed"
+    GARDEN_BUILD_PORT=0 _build/vzrun _build/linux/Image _build/initramfs.cpio \
+      "console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/_build/tests/hello.bin" \
+      2048 4 "share=$PWD" "disk=$seed" > "$profile/boot.log" 2>&1
+    grep -q 'cell 0: exit 0:' "$profile/boot.log" ;;
   installed)
     # Never publish a profile key in the Mac's writable guest share.
     profile=$(mktemp -d)
@@ -14,7 +24,7 @@ case "${1-}" in
     test "$(stat -f %Lp "$seed")" = 600
     test "$(stat -f %z "$key")" = 32
     test "$(stat -f %Lp "$key")" = 600 ;;
-  *) echo "usage: sh host/pi5/provision.sh [installed]" >&2; exit 1 ;;
+  *) echo "usage: sh host/pi5/provision.sh [installed|recovery]" >&2; exit 1 ;;
 esac
 test "$(stat -f %z "$seed")" = 268435456
 digest=$(shasum -a 256 "$seed")

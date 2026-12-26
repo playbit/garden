@@ -2050,6 +2050,57 @@ only for that kernel boot. With the same build, run
 check the Bedrock identities, compiler launches, failures, visits and
 output hashes against fresh Mac runs.
 
+#### Independent foundation recovery
+
+After `gmake`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
+It boots fresh VMs on disposable disks without the checkout, network
+or build port. One disk tests interrupted staging, a failure before
+the first cell, a broken compiler, interrupted confirmation, promotion
+and return. A second disk checks a foreign approval and a compiler
+result that disagrees with the expected executable. The suite also
+rejects unsupported stores and reader ranges and an update that cannot
+fit without exhausting the working store. A counter in the
+same store checks that returning to an earlier build preserves edits.
+
+The fixed Linux image and rescue loader run first on every boot.
+Make an initramfs with `python3 tools/foundation-image.py FILE`.
+With no other arguments this builds the rescue image alone. Each of
+`--install` and `--candidate` takes five files in order, Bedrock,
+cell launcher, trusted G first cell, compiler and public asset catalog.
+The test produces examples in `_build/native/foundation/`. Inspect
+the inputs before use. Both Bedrocks are privileged. Use compatible
+versions on a disposable store. The loader cannot undo bad writes.
+
+1. Boot `pairs.cpio` with `foundation=install` to install a known good
+   A on an empty disk. Installation never replaces an existing selection.
+2. Boot with `foundation=boot` to run the default and review the console.
+   Compare the default, candidate and any retained pair being replaced
+   with the [expected digests](store.md#independent-foundations).
+   An approval covers the installation, current choices and proposed pair.
+   Control of the boot line is the authority to approve.
+3. Boot with `foundation=<approval>` using the printed 64 hex digits.
+   The loader consumes this choice before transferring control. Reset
+   with the same line to boot the default, even if B hangs. The test's
+   first cell compiles the stored request locally, checks the executable
+   digest and waits for the program to commit its visit and exit.
+   Only a clean end of that trusted first cell with no live children
+   promotes B. Compare `running`, `confirmed` and the next `default`.
+4. Remove both installation inputs by booting `offline.cpio`. The
+   inactive pair is now the candidate. Use its new approval to return.
+
+For a [coordinated Pi 5 trial](pi5.md), use a kernel built with the
+installed store driver. From the Mac run `sh host/pi5/provision.sh recovery`
+once while Pi OS is running. This creates a separate 1 GiB
+`/garden-recovery.store` and refuses to replace it. Keep the regular boot
+untouched. Use the one-shot configuration with `set_reboot_arg1=71`,
+a serial console, `store=/sd/garden-recovery.store` and the same
+`foundation=` choices. A trial exit requests one more one-shot boot
+to verify the default. A default exit restarts Pi OS. For the failure
+case use `bad-bedrock.cpio` for review and trial. Verify on UART that
+the trial fails before the first cell and the next boot reports the
+old digest and next visit. Restore the boot files and remove only the
+disposable store after the exercise.
+
 #### Compiler preparation and bootstrap
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
@@ -2664,6 +2715,20 @@ single file named by `INPUT` (up to 1 MiB). The harness writes each
 position, object kind, source mask, requested mask and core decision
 (1 allows). Lean stops on a mismatch and reports the inputs. Other
 operations run in the harness without a Lean comparison.
+
+For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
+`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+the same Lean version. It runs `gmake conform`, builds the isolated
+executable at `_build/native/bedrock/clone` and runs it alone in a
+second VM. To repeat just the comparison and timings without a compiler
+or Garden instance, run
+
+```sh
+_build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
+```
+
+Look for `Space SNAPSHOT: 0 with bit 63: -6` and `clone comparison passed`.
+The two tick columns cover the same calls, with first runner alternating.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
