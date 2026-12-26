@@ -394,8 +394,11 @@ static int review(struct graph* g, const struct source_request* q, struct files 
         f.at += h.sets[i];
         f.len -= h.sets[i];
     }
-    if (h.reserved || h.picks > EDIT_CONFLICTS_MAX || f.len != 32 * h.picks
-        || (h.sets[SOURCE_REVIEW_CANDIDATE] && h.picks))
+    if (h.picks > EDIT_CONFLICTS_MAX) {
+        out_put(g->err, "source: more conflicts were picked than one review can take\n");
+        return SYS_E_INVALID;
+    }
+    if (h.reserved || f.len != 32 * h.picks || (h.sets[SOURCE_REVIEW_CANDIDATE] && h.picks))
         return SYS_E_INVALID;
     if (!review_room())
         return SYS_E_FULL;

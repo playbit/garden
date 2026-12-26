@@ -14,8 +14,9 @@ const TARGET int = 1
 const SOURCE int = 2
 const CANDIDATE int = 3
 
--- The first seven are Source's (lang/edit_review.h). An item from
--- Competing to Whole and Unread asks. A move is only pointed out.
+-- The first seven are Source's (lang/edit_review.h). A conflict, a
+-- competing name, a rebound caller, a whole file and an unread candidate
+-- ask. A move is only pointed out.
 type Kind = enum#u32 Nothing#0 | FromTarget#1 | FromSource#2 | OnBoth#3 | Conflict#4 | Competing#5 | Rebound#6 | Move#7 | Whole#8 | Unread#9
 
 -- Bytes in a text. An absent alternative differs from an empty one.
@@ -31,11 +32,15 @@ type Item = rec
   key Hash,
   holds Hash
 
--- What the person accepted, for this question, seeing this answer. Ours
--- and Theirs are kept to say so again. Neither one is evidence.
+-- What the person accepted, for this question, seeing this answer. Target
+-- and Source are kept to say so again. Neither one is evidence.
 type Choice = enum#byte Target#0 | Source#1 | Edited#2
 
 type Decision = rec key Hash, holds Hash, choice Choice
+
+-- What takes the source's side, by key: first the conflicts Source plans,
+-- as many as names says, then whole files.
+type Picks = rec names int, keys buffer byte
 
 -- Unasked: nothing was compared since the inputs last changed. Planned:
 -- planned holds a candidate, which is a proposal until it is reviewed.
@@ -53,6 +58,10 @@ global sets arr 4 Span
 -- What the last comparison found. Names and pieces are in texts.
 global outcome Outcome
 
+-- The request that may still be answered, and none once an input changes.
+global asked opt Hash
+
+global taken buffer byte
 global items buffer Item
 global texts buffer byte
 global planned buffer byte
@@ -84,6 +93,7 @@ fn reset = {
 
 fn forget = {
   outcome = Unasked
+  asked = None
   trim items
   trim changes
   trim texts
@@ -164,8 +174,8 @@ fn paths out ref buffer byte, set str = {
 -- ---- asking Source --------------------------------------------------------
 
 -- The text of a REVIEW, whose base is its SHA-256. An absent candidate
--- plans one. Picks are the keys that take the source's side.
-fn request picks str -> buffer byte = {
+-- plans one, in which picks take the source's side.
+fn request picks Picks -> buffer byte = {
   var out = buffer byte
   for _ in 0..24 { push out 0 }
   for i in 0..4 {
@@ -174,8 +184,11 @@ fn request picks str -> buffer byte = {
     paths (ref out) revisions[set.start..set.end]
     store out (4 * i) (u32 (out.len - start))
   }
-  put (ref out) picks
-  store out 16 (u32 (picks.len / 32))
+  put (ref out) picks.keys[0..32 * picks.names]
+  store out 16 (u32 picks.names)
+  trim taken
+  put (ref taken) picks.keys[32 * picks.names..picks.keys.len]
+  asked = Some (sha256 out)
   out
 }
 
@@ -209,7 +222,6 @@ fn pad out ref buffer byte = { while out.len % 8 != 0 { push out 0 } }
 global answer buffer byte
 
 fn begin = {
-  forget ()
   trim answer
   trim said
 }
@@ -322,15 +334,15 @@ fn hashspan out ref buffer byte, s Span = {
   if s.present then put out (sha256 revisions[s.start..s.end])
 }
 
-fn picked picks str, key Hash -> bool = {
-  for i in 0..picks.len / 32 { if same picks[32 * i..32 * i + 32] key then return true }
+fn picked key Hash -> bool = {
+  for i in 0..taken.len / 32 { if same taken[32 * i..32 * i + 32] key then return true }
   false
 }
 
 -- Files Source does not read, or every file when it could read none. When
 -- planning, the fourth set holds what Source planned, and the candidate
 -- is written. Otherwise the fourth set is the candidate to judge.
-fn others picks str, every bool, planning bool = {
+fn others every bool, planning bool = {
   var last = Span { }
   loop {
     let path = if let p = after revisions[last.start..last.end] (!last.present) then p else {
@@ -350,7 +362,7 @@ fn others picks str, every bool, planning bool = {
       hashspan (ref key) path
       for i in 0..3 { hashspan (ref key) side[i] }
       item.key = sha256 key
-      if planning then keep = if item.kind == FromSource || item.kind == Whole && picked picks item.key then side[SOURCE] else side[TARGET]
+      if planning then keep = if item.kind == FromSource || item.kind == Whole && picked item.key then side[SOURCE] else side[TARGET]
       var held = buffer byte
       hashspan (ref held) keep
       item.holds = sha256 held
@@ -371,10 +383,13 @@ fn others picks str, every bool, planning bool = {
 
 const UNLIKE int = 6
 
--- What Source answered, with the files it does not read. Without a
--- candidate, picks are those the request had, and planned receives one.
--- The plan is no candidate until it is a revision of its own.
-fn compared status int, picks str = {
+-- What Source answered to the request with this digest, with the files it
+-- does not read. An answer about earlier inputs is dropped. Without a
+-- candidate, planned receives one. The plan is no candidate until it is a
+-- revision of its own.
+fn compared digest Hash, status int = {
+  let current = if let a = asked then same a digest else false
+  if !current then return
   let planning = !sets[CANDIDATE].present
   forget ()
   trim planned
@@ -390,7 +405,7 @@ fn compared status int, picks str = {
     sets[CANDIDATE] = piece (ref revisions) planned
     trim planned
   }
-  others picks (outcome == Files) planning
+  others (outcome == Files) planning
   if outcome != Compared then unread planning
   if planning then {
     release CANDIDATE
@@ -432,16 +447,26 @@ fn open -> int = {
 -- question left. Unread is a question, so errors need a person's word.
 fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Files) && open () == 0
 
--- The conflicts a person gave to the source, for planning again.
+-- What a person gave to the source in the last comparison, for planning
+-- again. Read it before the inputs change.
 --
 -- To take a side in a candidate already edited, plan twice, with the
 -- picks before and after. Then compare those plans as base and source
 -- with the candidate as target. That changes only what the pick changes.
 -- Where the edit is in the way, pick those conflicts too.
-fn picks -> buffer byte = {
-  var out = buffer byte
-  for d in decisions { if d.choice == Source then put (ref out) d.key }
+fn picks -> Picks = {
+  var out = Picks { }
+  given (ref out.keys) Conflict
+  out.names = out.keys.len / 32
+  given (ref out.keys) Whole
   out
+}
+
+fn given out ref buffer byte, kind Kind = {
+  for item in items {
+    if item.kind != kind then continue
+    for d in decisions { if d.choice == Source && same d.key item.key then put out d.key }
+  }
 }
 
 -- Accept what the candidate holds for one item. It replaces an earlier
