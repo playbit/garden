@@ -2046,7 +2046,8 @@ together. Text not sent yet stays with its branch too. The conversation
 is stored like any [thread](#3-threads) but has no ref and no session in
 the source graph, so nothing is derived from its number. It stays
 readable when access to the branch ends. A new branch that takes the
-name starts an empty one. Agents can read it and write to it. They
+name starts an empty one. Agents can read it, and write to it while Home
+may open the branch. They
 cannot edit a project's files yet, so none is told that a message waits.
 
 ```mermaid

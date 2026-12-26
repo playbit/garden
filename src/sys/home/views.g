@@ -15,7 +15,9 @@ type View = rec
   apart bool,
   closed bool
 
-const LIMIT int = 64
+-- A closed branch that has a conversation keeps its view, and Home keeps
+-- 64 conversations.
+const LIMIT int = 128
 
 -- Home's own volume is the first view. Its worker holds the root.
 const PERSONAL int = 0
@@ -47,6 +49,9 @@ fn find s Selector -> int = {
 fn admit s Selector, project str, name str, root std.fs.Root -> int = {
   let v = show s project name
   if v < 0 then return -1
+  let p = node (home v)
+  trim p.entry.name
+  for b in project { push p.entry.name b }
   roots[v] = Some root
   all[v].closed = false
   if data.live then recall ()
@@ -62,13 +67,14 @@ fn recall = {
     let th = ref data.threads[t]
     if th.state != data.Project then continue
     let s = Selector { filesystem = th.filesystem, branch = th.branch }
-    let v = find s
-    if v < 0 then {
-      let _ = show s th.project th.origin
-    } else if !data.same th.origin all[v].name then {
-      th.origin = all[v].name
-      renamed = true
-    }
+    var v = find s
+    if v < 0 then v = show s th.project th.origin
+    if v < 0 then continue
+    let project = look.words (title (home v))
+    if data.same th.origin all[v].name && data.same th.project project then continue
+    th.origin = all[v].name
+    th.project = project
+    renamed = true
   }
   if renamed then data.save ()
 }
@@ -213,6 +219,15 @@ fn leaf id int -> bool = (node id).kind == File || (node id).kind == Talk
 
 fn talk id int -> bool = dynamic id && (node id).kind == Talk
 fn thread v int -> int = data.talk all[v].selector.filesystem all[v].selector.branch
+
+-- Whether a conversation takes messages, from a person or an agent. A
+-- project's does while Home may open its branch.
+fn open t int -> bool = {
+  let th = ref data.threads[t]
+  if th.state != data.Project then return true
+  let v = find { filesystem = th.filesystem, branch = th.branch }
+  v >= 0 && granted v
+}
 
 fn say v int, text str -> bool = {
   if !granted v then return false
@@ -535,12 +550,14 @@ fn view pane ref files.Browser, w int = {
   if n.state == data.Unasked then want id
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
     var row = child id 0
-    if row == 0 then ui.box { pad = 8 } {
-      ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
-    }
+    var found = 0
     while row != 0 {
+      if (node row).kind != Talk then found = found + 1
       files.link pane row (note row) ""
       row = child id (index row + 1)
+    }
+    if found == 0 then ui.box { pad = 8 } {
+      ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
 }
