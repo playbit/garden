@@ -134,9 +134,10 @@ running. Garden sends logs here and provides no login shell.
 working desktop and KVM keyboard. Use `shot` for the rendered picture
 and the physical display for local review. The KVM presents a real
 USB keyboard to the Pi, so its function keys can change boot state.
-On an editable image F12 opens or closes review. Verify the proposed
+On an editable image, touch both bottom corners on the built-in panel
+or press F12 to open review. Tap Close or press F12 to leave. Verify the proposed
 commit and build on the board before using the
-[prepare, select or restart keys](running.md#edit-and-restart-the-pi-desktop-locally).
+[prepare, select or restart controls](running.md#edit-and-restart-the-pi-desktop-locally).
 Ethernet input is refused during review.
 
 ## Exercise Garden over Ethernet

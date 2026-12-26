@@ -147,6 +147,8 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- cannot bring unbudgeted rows into view.
 -- A change of face starts another packet. Each non-ASCII scalar
 -- has at least two bytes, enough for a switch and a switch back.
+-- Keys can open after the panel is described. Reserve the largest
+-- layout even then, with five rows, one box and 47 button/label pairs.
 fn shownfrom t int, panelwidth int -> int = {
   use std.ui
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
@@ -164,8 +166,9 @@ fn shownfrom t int, panelwidth int -> int = {
     let cost = textcost editor.message (look.max 1 (look.min 800 ui.winw - 40))
     let rows = 440 / ui.latin.LINE + 2 + 2 * ui.OVERSCAN
     let perpacket = std.scene.store.TEXT_MAX / (std.scene.PLACEMENT + 1)
-    elements = elements - cost.elements - 2 * rows - 32
-    nodes = nodes - cost.nodes - 4 * rows - 32 - editor.field.len / perpacket
+    let controls = 32 + 6 + 2 * 47
+    elements = elements - cost.elements - 2 * rows - controls
+    nodes = nodes - cost.nodes - 4 * rows - controls - editor.field.len / perpacket
     for b in editor.code[0..editor.field.len] {
       if b >= 128 then nodes = nodes - 1
       if nodes <= 0 then return data.messages.len
