@@ -426,6 +426,18 @@ def main():
         subprocess.run([BUILD / "storeverify", fork], check=True)
         print("Garden fs: fork retained competing tips, independent writes, receipts and aliases")
 
+        branches = tmp / "branches.img"
+        with branches.open("wb") as out:
+            out.truncate(256 << 20)
+        for stage in range(6):
+            line = "console=hvc0 driver_async_probe=virtio-pci cellshare=2 -- /tests/fs_project_branches.g.bin"
+            log = subprocess.check_output([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                           line, "2048", "4", f"disk={branches}"], cwd=ROOT,
+                                          stderr=subprocess.STDOUT, text=True, timeout=90)
+            assert f"fs: branches stage {min(stage, 4)} " in log and "bedrock: cell 0: exit 0:" in log, log[-4000:]
+        subprocess.run([BUILD / "storeverify", branches], check=True)
+        print("Garden fs: two branches and a pinned revision reopened with their own files and receipts")
+
 
 if __name__ == "__main__":
     main()

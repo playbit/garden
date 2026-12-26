@@ -742,7 +742,7 @@ fn commit keeper ref std.vault.Link, subject Subject, owner int, grant int, clos
   }
   info.revision = std.fs.Token { author filesystem subject.id epoch, closing.file.serial }
   var saved = Saved { info = info, request = closing.id, grant = grant, session = owner, closed = closing.file, sync = closing.flags != 0 }
-  var command = publication.closecmd f.parent f.path first f.fields saved
+  var command = publication.closecmd 0 f.parent f.path first f.fields saved
   publish keeper subject owner i f.membership command saved closing.retained closing.staged
 }
 

@@ -211,6 +211,10 @@ def check_projects(tmp):
     for allocation in (":300-399", ""):
         log = fs_local.boot(owner, project + allocation, program="fs_project_values")
         assert "mixed project values verified" in log, log[-3000:]
+    # The project's owner turns it into one with branches. Main keeps its history.
+    for selected in (":branches:400-499", ":branches", ""):
+        log = fs_local.boot(owner, project + selected, program="fs_branch_client")
+        assert "fs: Main kept the project" in log, log[-3000:]
     subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
     escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
