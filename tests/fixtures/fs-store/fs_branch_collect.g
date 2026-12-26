@@ -95,6 +95,14 @@ fn collected = {
   var live = fs_project_branches.view (fs_project_branches.fork s "Live" start 6).file
   assert write live "map" 4 7 == fs.Ok
   let after = fs_project_branches.selected live
+  let place = fs.lookup s 1
+  assert place.status == fs.Ok
+  let ready = fs.result (fs.call s { op = fs.COPY_PREPARE, destination = place.file, filesystem = lastinfo.filesystem, path = "Copied", mode = fs.EXCLUSIVE, request = fs_client.id 17 })
+  assert ready.status == fs.Ok
+  let from_entry = fs_client.opened s "Gone" fs.READ (fs.any ())
+  var packet = fs.call s { op = fs.COPY_EXPORT, file = from_entry, mode = fs.EXCLUSIVE, expected = ready.file, filesystem = lastinfo.filesystem }
+  assert packet.status == fs.Ok
+  assert (fs.close s from_entry 0 (fs_client.noid ())).status == fs.Ok
   assert shut s "Gone" 8 == fs.Ok
   assert shut s "Live" 9 == fs.Ok
   var lent = fs_project_branches.view (fs_project_branches.fork s "Lent" start 14).file
@@ -119,6 +127,8 @@ fn collected = {
   churn s start 36 4
   swept last 10
   swept after 11
+  let copied = fs.call s { op = fs.COPY_IMPORT, file = ready.file, memory = packet.memory, count = packet.count, request = fs_client.id 17 }
+  assert copied.status == fs.Missing
   shows pinned "map" BODY 2
 
   -- What a swept branch had can be saved again.
@@ -134,7 +144,8 @@ fn full = {
   shows trunk "map" BODY 3
   var pinned = fs_project_branches.view (fs_project_branches.entry s "Pin").file
   shows pinned "map" BODY 2
-  drop pinned
+  let start = fs_project_branches.selected trunk
+  fs_project_branches.fork s "Spare" start 18
   var kept = 0
   while kept < 40 {
     let status = write trunk "map" (200 + kept) (100 + u64 kept)
@@ -176,18 +187,34 @@ fn full = {
   print "branches: and " notes " notes\n"
   assert notes < 200
 
-  -- Closing a branch still works, and its room can be used.
+  -- Closing a branch still works.
   assert shut s "Pin" 13 == fs.Ok
-  for i in 0..60 { assert writes trunk "small" SMALL (500 + i) (600 + u64 i) == fs.Ok }
+
+  -- Its room can be used once the service has seen that the view is gone.
+  drop pinned
+  while writes trunk "small" SMALL 499 599 != fs.Ok { yield () }
+  for i in 0..40 { assert writes trunk "small" SMALL (500 + i) (600 + u64 i) == fs.Ok }
   assert write trunk "map" 6 15 == fs.Full
   shows trunk "map" BODY (199 + kept)
+}
+
+-- The reserve is gone. Small saves can't take what the next close needs.
+fn spent = {
+  use std.fs
+  var s = fs_project_branches.catalogue ()
+  var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
+  var more = 0
+  while more < 400 && writes trunk "note" 5 more (1000 + u64 more) == fs.Ok { more = more + 1 }
+  print "branches: and " more " without a reserve\n"
+  assert more < 400
+  assert shut s "Spare" 19 == fs.Ok
 }
 
 fn finished = {
   var s = fs_project_branches.catalogue ()
   fs_project_branches.names s "Main "
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
-  shows trunk "small" SMALL 559
+  shows trunk "small" SMALL 539
   let f = fs_client.opened trunk "map" std.fs.READ (std.fs.any ())
   var word = arr 8 byte
   let status, _ = std.fs.read trunk f 0 word
@@ -231,7 +258,7 @@ fn guards = {
   sys.fs.retention.writing = 0
   assert sys.fs.retention.intact old
 
-  -- A copy holds what it is copying until it is refused.
+  -- A copy holds what it is copying.
   let g = ref sys.fs.publication.groups[slot]
   trim sys.fs.copies.rows
   for f in sys.fs.publication.facts[g.start..g.start + g.count] {
@@ -242,7 +269,8 @@ fn guards = {
   }
   sweep ()
   assert sys.fs.retention.intact old
-  sys.fs.retention.forget ()
+  trim sys.fs.copies.rows
+  sweep ()
   assert !sys.fs.retention.intact old
 }
 
@@ -251,18 +279,32 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
   match stage {
     0 => collected ()
     1 => full ()
-    _ => finished ()
+    2 => finished ()
+    _ => spent ()
   }
   try send finish true
+}
+
+fn run stage int = {
+  let finish, ended = channel bool 1
+  let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
+  assert try recv ended
 }
 
 fn main = {
   let stage = fs_project_branches.next 2
   let worker = fs_project_branches.mount (try decode arr 16 byte "weather-collects") sys.fs.MOUNT_COLLECTION stage
-  let finish, ended = channel bool 1
-  let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
-  assert try recv ended
-  if stage == 0 then guards ()
+  run stage
+  match stage {
+    0 => guards ()
+    1 => {
+      assert sys.fs.retention.spend ()
+      run (-1)
+      -- The mark of a finished stage needs room too.
+      let _ = sys.fs.retention.spend ()
+    }
+    _ => { }
+  }
   fs_project_branches.done stage 2
   drop worker
 }

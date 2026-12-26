@@ -115,32 +115,30 @@ fn describe tips Tips, created int, modified int -> std.fs.BlobInfo = {
 -- from the save that advanced the branch. Files on a branch can hold any
 -- bytes, so none of theirs is a revision.
 fn named d str -> opt Tips = {
-  if d.len != 64 || load int d 8 > SIZE then return None
-  if let r = recent then if blobs.same d r.descriptor then return Some r.tips
+  let _, tips = recall d
+  tips
+}
+
+-- False with nothing: the store could not read the body.
+fn recall d str -> bool, opt Tips = {
+  if d.len != 64 || load int d 8 > SIZE then return true, None
+  if let r = recent then if blobs.same d r.descriptor then return true, Some r.tips
   for j in 0..history.len {
     let i = history.len - 1 - j
     let h = ref history[i]
     if h.branch != 0 && blobs.same h.entry d then {
       var tips = buffer TIPS std.fs.Token
       push tips h.stamp
-      return Some tips
+      return true, Some tips
     }
     if h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor d then {
       var bytes = arr SIZE byte
       let n = load int d 8
-      if compact.read i 0 bytes[0..n] != blobs.Ok then return None
-      return parse bytes[0..n]
+      if compact.read i 0 bytes[0..n] != blobs.Ok then return false, None
+      return true, parse bytes[0..n]
     }
   }
-  None
-}
-
--- Did `named` find no revision because the body's record did not read?
-fn unread d str -> bool = {
-  if d.len != 64 || load int d 8 > SIZE then return false
-  let i = compact.find (sha256 d)
-  var bytes = arr SIZE byte
-  i >= 0 && compact.read i 0 bytes[0..load int d 8] != blobs.Ok
+  return true, None
 }
 
 -- The saves that two revisions share. Both are closed, so what they share

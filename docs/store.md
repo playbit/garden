@@ -1265,12 +1265,14 @@ refuses room for a write and nothing holds the body. These hold it:
 - What an open view has shown since it opened, with every save it follows.
 - A body that a session has pinned, that a copy is reading or that a
   running cell was started from.
-- A save from before the project had branches. A
-  [local branch](#local-project-branches-grdnbrn1) of that time can share
-  it. None can be taken from a project that has branches.
 - What the record being written selects. The sweep runs inside the refused
   write, without a suspension, so nothing can select a body between its
   check and its removal.
+
+A project that had saves before it had branches gives back no body. A
+[local branch](#local-project-branches-grdnbrn1) of that time can share
+any of them, and the project's mount can't see it. None can be taken from
+a project that has branches.
 
 A save whose body is gone keeps its receipt and its place in the ancestry
 of others. A new entry or an exact view that would need such a body is
@@ -1284,10 +1286,10 @@ The record at SHA-256 of `GRDNROOM` and eight zero bytes is 2 MiB of room
 that closing a branch on a full disk gives back. A save rewrites up to
 three of the store's 2 MiB blocks and is refused before that many are
 free, so without it a full project could refuse the close that would empty
-it. The next mount or edit of the catalogue makes it again when there is
-room. Its bytes mean nothing. A refused save or copy removes its bodies. A
-crash between a body's record and the save's can leave that body without a
-save, which no sweep finds.
+it. The next record makes it again, and any but a close is refused with
+`Full` while it can't. Its bytes mean nothing. A refused save or copy
+removes the bodies it brought. A crash between a body's record and the
+save's can leave that body without a save, which no sweep finds.
 
 ```mermaid
 flowchart LR

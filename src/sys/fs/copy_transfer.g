@@ -167,6 +167,7 @@ fn receive owner int, scope int, q ref std.fs.Request, gate ref membership.journ
   if i < 0 then return fs.Reply { status = fs.Stale }
   let f = ref files[i]
   if f.mode != fs.COPY_PREPARE || f.reservation.request.client != q.request.client || f.reservation.request.number != q.request.number then return fs.Reply { status = fs.Invalid }
+  trim copies.rows
   let result = imported owner scope q gate i
   if result.status != fs.Ok && collection.active then retention.forget ()
   if slot owner q.file == i then files[i].owner = 0
@@ -226,6 +227,8 @@ fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.jour
           if row.offset == 0 then continue
           let info = ref row.info
           let n = load int info.descriptor 8
+          let fresh = blobs.pin info.blob
+          row.fresh = fresh.status == blobs.Unavailable
           let kept = retain info packet[row.offset..row.offset + n]
           if kept != fs.Ok then return fs.Reply { status = kept }
         }
