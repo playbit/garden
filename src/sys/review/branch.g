@@ -31,10 +31,14 @@ fn showing root ref std.fs.Root, file int -> std.fs.Status, std.fs.Revision = {
   return read, bytes
 }
 
-fn name id str = {
+-- One folder of the catalogue holds a review, so its name is one word.
+fn name id str -> std.fs.Status = {
+  if id.len == 0 || id.len > 64 then return stop "name" std.fs.Invalid
+  for b in id { if b == 47 then return stop "name" std.fs.Invalid }
   trim folder
   for b in "reviews/" { push folder b }
   for b in id { push folder b }
+  std.fs.Ok
 }
 
 -- Save a file of the catalogue whatever it held. Only this review does.
@@ -53,12 +57,14 @@ fn keep c ref std.fs.Session -> std.fs.Status = (store c "/record" (record.write
 -- computers that answered apart leave two records. The one shown counts,
 -- and the rest is asked again.
 fn resume c ref std.fs.Session, id str -> std.fs.Status = {
-  name id
+  use std.fs
+  let named = name id
+  if named != fs.Ok then return named
   var set = buffer byte
   let status = project.alone c (inside "/record") (ref set)
-  if status != std.fs.Ok then return status
+  if status != fs.Ok then return status
   let f = try file set 0
-  if record.read set[f.bytes.start..f.bytes.end] then std.fs.Ok else stop "record" std.fs.Damaged
+  if record.read set[f.bytes.start..f.bytes.end] then fs.Ok else stop "record" fs.Damaged
 }
 
 -- The saves of both revisions, which the filesystem reduces.
@@ -88,7 +94,8 @@ fn pin c ref std.fs.Session, bytes str -> std.fs.Status = {
 -- target already has it, and Occupied that the name has a review. While the review is Preparing, call prepare, load
 -- the last comparison for planning, ask Source and call settle.
 fn start c ref std.fs.Session, root ref std.fs.Root, id str, target std.fs.FileRef, source str -> std.fs.Status = {
-  name id
+  let named = name id
+  if named != std.fs.Ok then return named
   record.start target { }
   compare c root source
 }

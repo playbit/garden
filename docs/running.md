@@ -2953,12 +2953,16 @@ fills during replacement and reboots to check the last complete revision. A dama
 Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions).
 A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
 plan, the question about the scale, a decision that lapses when the
-candidate changes, and candidates that do not check or parse. A second
-instance writes the candidate to its disk and is killed without a halt.
-Its next boot finds the same questions, settles them, keeps A3 while the
-folder moves on to A4, and compares again. It installs the settled
-candidate, and a third boot launches it by hash with Ben's edited icon. No Mac directory is read. Folders
-read through `std.fs.snapshot` stand in for revisions.
+candidate changes, and candidates that do not check or parse. One project
+shows every kind of item a review can list.
+
+Four more starts share a disk. Two computers hold the same project and
+meet through its records alone. The first plans a review of B2 on a
+candidate branch and loses power. The second finds the same questions,
+settles them, is refused because Main moved, compares again and
+publishes. Main then follows both sides, also after a second review that
+keeps its own bytes. The last start has no filesystem and launches the
+reviewed program by hash with Ben's edited icon. No Mac directory is read.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,

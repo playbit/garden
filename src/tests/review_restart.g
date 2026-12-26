@@ -137,7 +137,7 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       assert record.current.phase == record.Preparing
       good (branch.prepare c root)
       good (branch.load root (record.rounds.len - 1) true)
-      assert source_review.ask state "" == 0 && review.outcome == review.Planned
+      assert source_review.ask state (source_review.none ()) == 0 && review.outcome == review.Planned
       let made = branch.settle c root
       if made != fs.Ok then print "review: stopped at " project.stopped "\n"
       good made
@@ -155,7 +155,7 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       allready = true
       for round in 0..record.rounds.len {
         good (branch.load root round false)
-        assert source_review.ask state "" == 0
+        assert source_review.ask state (source_review.none ()) == 0
         if step == Answer then for item in review.items {
           if review.asks item.kind && !review.settled item then {
             if round > 0 then {
@@ -192,7 +192,8 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
     } else if step == Refusals then {
       let main = entry c "Main"
       expect (branch.start c root "none" main "GRDNREV2") fs.Missing
-      assert review.same project.stopped "base"
+      expect (branch.start c root "two/words" main "GRDNREV2") fs.Invalid
+      assert review.same project.stopped "name"
       let status, grant = fs.branch root (entry c "Ben").file
       good status
       var v = try grant
@@ -220,9 +221,19 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
   }
 }
 
+fn graph state ref sys.gateway.State, op std.gateway.SourceOp, where str -> sys.gateway.service.SourceReply = {
+  var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = op }
+  assert std.gateway.address (ref q) "" where "" ""
+  var out = sys.gateway.Output { }
+  sys.gateway.service.source.call state out (encode q)[8..1384]
+}
+
 -- The Mac gives its compiler to no start that names a program of its own,
 -- as the project's filesystem is here. So this start has neither.
+-- Four reviews of this project left Source no ref and no session.
 fn launch state ref sys.gateway.State = {
+  assert (graph state std.gateway.SourceSessions "").bytes == 0
+  assert (graph state std.gateway.SourceLog "main").status != 0
   var id = arr 32 byte
   assert recordread (sha256 "reviewed") 0 id == 32 && saved_program.launch state id >= 0
   print "review: launched by the reviewed hash\n"

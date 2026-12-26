@@ -311,6 +311,56 @@ fn destinations state ref sys.gateway.State = {
   print "review: asked about two destinations with no caller\n"
 }
 
+-- One project that shows a reviewer every kind of item. Home can draw it
+-- from sys.review.items. Ben's card says unit and meant weather.unit.
+-- Anna added a nearer one. Neither edited the other's file.
+-- One question lists every dropped name beside each side's new ones.
+fn every state ref sys.gateway.State = {
+  use sys.review
+  revisions ()
+  for side in 0..3 { crowd side }
+  assert ask state (none ()) == 0 && review.open () == 4
+  item review.Conflict "weather.SCALE"
+  let wind = item review.Competing "weather.read"
+  has wind review.BASE "weather.read\nweather.wind\n"
+  has wind review.TARGET "weather.trend\nweather.north.wind\nweather.panel.unit\n"
+  has wind review.SOURCE "weather.panel.card.label\nweather.south.wind\n"
+  let card = item review.Rebound "weather.panel.card.label"
+  has card review.SOURCE "fn label -> int = unit ()"
+  let icon = item review.Whole "weather/icon.svg"
+  has icon review.TARGET "Anna's"
+  has icon review.CANDIDATE "Anna's"
+  let trend = item review.FromTarget "weather.trend"
+  assert !trend.pieces[review.BASE].present && !trend.pieces[review.SOURCE].present
+  item review.FromSource "weather.POLL"
+  item review.OnBoth "weather.display"
+  item review.Move "weather.read"
+  print "review: showed every kind of item\n"
+}
+
+-- Add the rest of that project to one of the three revisions.
+fn crowd side int = {
+  use sys.review
+  let old = review.sets[side]
+  let f = try review.find review.revisions[old.start..old.end] "weather.g"
+  var body = buffer byte
+  review.put (ref body) review.revisions[old.start + f.bytes.start..old.start + f.bytes.end]
+  review.put (ref body) "\nfn unit -> int = 1\n"
+  if side == review.BASE then review.put (ref body) "\nfn wind -> int = 4\n"
+  var set = buffer byte
+  review.add (ref set) "bindings" "G1\n"
+  review.add (ref set) "weather.g" body
+  review.add (ref set) "weather/icon.svg" (if side == review.BASE then "old" else if side == review.TARGET then "Anna's" else "Ben's")
+  if side == review.TARGET then {
+    review.add (ref set) "weather/north.g" "fn wind -> int = 4\n"
+    review.add (ref set) "weather/panel.g" "fn unit -> int = 2\n"
+  }
+  if side == review.SOURCE then review.add (ref set) "weather/panel/card.g" "fn label -> int = unit ()\n"
+  if side != review.BASE then review.add (ref set) "weather/sensor.g" SENSOR
+  if side == review.SOURCE then review.add (ref set) "weather/south.g" "fn wind -> int = 5\n"
+  review.give side set
+}
+
 const NOTE str = "-- What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project.\n"
 
 -- A project past one request, so its text goes to Source in pieces. Each
@@ -366,6 +416,7 @@ fn main boots rchan sys.gateway.Boot = {
       retake (ref state)
       late ()
       destinations (ref state)
+      every (ref state)
       large (ref state)
       unasked (ref state)
       libraries (ref state)
