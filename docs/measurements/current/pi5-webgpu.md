@@ -1,5 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With default USB polling and KeyMod attached, moving delayed input
+scans off the main loop reduced median Linux to first flip from
+2.773 to 2.553 s. The second flip moved from 2.890 to 2.669 s.
+Three boots per version. [Dec 26, input discovery](../pi5-input-discovery.md)
+
 With the Openterface KeyMod connected, starting USB polling early
 for that device alone reduced the traced wait after configuration
 from 223 to 0.4 ms. Linux to first flip took 2.740 vs 2.490 s

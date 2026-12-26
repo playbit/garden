@@ -3,7 +3,8 @@
  * finds the keyboard and the pointer among the kernel's event devices
  * and turns what they send into struct sys_input records for the Input's
  * holder; bedrock/input_script.c makes the same records from input=<file>.
- * Nothing else in Bedrock names evdev. Every call is from the main thread. */
+ * Nothing else in Bedrock names evdev. The main thread reads the devices.
+ * A short-lived thread handles discovery after the first scan. */
 #ifndef BEDROCK_INPUT_H
 #define BEDROCK_INPUT_H
 
@@ -20,23 +21,23 @@
 /* Once on the Pi desktop after display setup, before evdev discovery. */
 void input_probe_panel(void);
 
-/* Opens every event device there is and joins the main thread's wait with
- * each; the kernel enumerates USB after init starts, so a timer looks
- * again every INPUT_SCAN_NS for INPUT_SCAN_TRIES or until the table is
- * full. The Mac port needs no further scan. Says what each is and keeps the
- * pointer's axes scaled to the mode. Without devices Bedrock runs on. */
+/* At setup without the lock. Scale the pointer to the display and
+ * register available devices with the main thread's wait. Arm the
+ * discovery timer unless the Mac port is ready or the table is full. */
 void input_open(const struct display_mode* mode);
+/* Once, before the cells run. Only needed if discovery is still pending. */
+void input_thread_start(void);
 /* A descriptor of the main thread's wait is readable: a device's events,
- * turned into records and given to the holder, or the scan's tick, or
- * the script's. 1 when fd was the layer's, else 0. */
+ * turned into records and given to the holder, or the script's.
+ * 1 when fd was the layer's, else 0. */
 int input_readable(int64_t fd, uint32_t signals);
 /* At the end of a run: how many records slow holders lost, if any. */
 void input_report(void);
 /* c is no longer the Input's holder: what it lost counts for the report.
  * Under the lock, from a cell's thread. */
 void input_holder_gone(const struct cell* c);
-/* Whether input may still come: a device is open, or the script has
- * events left. The deadlock rule asks before it ends a run of waiters. */
+/* Under the lock, for the deadlock check. A device is open, a scan
+ * is in progress or a script has events left. */
 int input_pending(void);
 
 /* Under the Bedrock lock, a move sets the pointer, every other
