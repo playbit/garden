@@ -1748,7 +1748,7 @@ After `gmake`, run `python3 -B tools/sharing/test-weather.py`. It boots
 offscreen instances, edits the G text and SVG independently, replays an
 earlier pin, collects the derived objects and reconstructs the selection
 after restart and in a fresh store. Separate recipients check the exact
-function and namespace packs and all Blob provider reads. They build
+function, namespace and constant packs and all Blob provider reads. They build
 offline with the ordinary filesystem after the author and fixture are gone.
 
 For a small [directory selection](source.md#a-directory-selection) on a
@@ -1769,6 +1769,14 @@ _build/garden run -w 15 "$hash"
 Set `hash` to the first output line. After an edit, repeat the first
 command to get a new pin. Both hashes work until dropped. Use `display`
 as the selection to include all its members and comments.
+
+Keep a sibling `palette.g` private by leaving it out of that selection.
+The test checks a captured copy with `_build/lang check` and verifies
+that even a broken edit leaves Weather's revision unchanged. For a
+separate, explicit selection, save the [palette example](home.md#trying-g-constants-in-home)
+and run `_build/garden src derive palette.HIGHLIGHT "$dir" palette.g`.
+Inspect with `_build/garden src list --pin "$hash" palette` using the new
+hash. Only `src publish` offers it to a peer.
 
 ### Share a program between two Gardens
 
