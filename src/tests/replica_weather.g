@@ -9,8 +9,9 @@ const PART int = 0
 -- See waits until a branch shows so many unresolved values, one of them the
 -- given one, and compares what it follows. Save then adds its own value.
 -- Fork starts a branch from Main. Stale tries to put this branch's
--- revision in Main's place. Gone waits until a branch here is closed.
-type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5
+-- revision in Main's place. Gone waits until a branch here is closed. Note is
+-- an ordinary file beside the branches, too large to travel in its record.
+type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5 | Note#6
 
 type Step = rec
   op Op,
@@ -32,6 +33,8 @@ const MAIN int = 100
 
 const ANNA int = 104
 const BEN int = 105
+const README int = 106
+const TEXT str = "Weather belongs to all three of us. Main is what the station shows, and everyone tries things on a branch of their own."
 
 -- One writer alternates between two branches once Ben is there to see it.
 -- Ben starts on an empty disk. Fahrenheit is here and in view when he
@@ -47,6 +50,7 @@ fn step n int -> opt Step = {
     0 => Some (save MAIN 0 "" "Celsius")
     1 => Some (act Fork ANNA)
     2 => Some (act Fork BEN)
+    3 | 25 | 104 => Some (act Note README)
     10 => Some (save MAIN 1 "Celsius" "Fahrenheit")
     11 => Some (see BEN 1 "Newton" "Celsius Newton ")
     12 => Some (save ANNA 1 "Celsius" "Kelvin")
@@ -119,6 +123,7 @@ fn heads root ref std.fs.Root, s ref std.fs.Session -> View = {
   if display.status == fs.Missing then return view
   assert display.status == fs.Ok
   view.display = display.info.revision
+  if PART == 10 then identity "display" display.info
   loop {
     let status, head = fs.head s display.file view.heads.len
     if status == fs.End then break
@@ -134,6 +139,12 @@ fn heads root ref std.fs.Root, s ref std.fs.Session -> View = {
   }
   assert (fs.close s display.file 0 (fs_client.noid ())).status == fs.Ok
   view
+}
+
+-- A reopened disk must give each file the same identity and revision too, or a
+-- later save would conflict on one disk alone.
+fn identity name str, info std.fs.FileInfo = {
+  print "replica: " name " is file " info.file " at " info.revision.epoch[0] " " info.revision.epoch[1] " " info.revision.serial "\n"
 }
 
 -- What the branch follows. A missing ancestor of a visible save is the
@@ -155,6 +166,7 @@ fn saves s ref std.fs.Session -> buffer byte = {
     assert read == fs.Ok && sys.fs.blobs.same bytes[0..n] r.data[0..r.count]
     for b in r.data[0..r.count] { push found b }
     push found 32
+    if PART == 10 then identity r.data[0..r.count] r.info
     assert (fs.close s r.file 0 (fs_client.noid ())).status == fs.Ok
   }
   assert (fs.close s folder.file 0 (fs_client.noid ())).status == fs.Ok
@@ -178,7 +190,7 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
   let target = fs.FileRef { home, step.branch }
   var seen = fs.any ()
   loop {
-    if step.op == Fork then break
+    if step.op == Fork || step.op == Note then break
     let there = step.op == Gone && fs.same seen (fs.any ())
     let woke = if there then fs.Ok else fs.wait s target seen
     let entry = fs.lookup s step.branch
@@ -204,7 +216,20 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
     print "replica: saved " step.value " on " (name step.branch) "\n"
     return
   }
-  catalogue root s n (ref step) seen
+  if step.op == Note then note s home n else catalogue root s n (ref step) seen
+}
+
+fn note s ref std.fs.Session, home arr 16 byte, n int = {
+  use std.fs
+  if PART == 0 then store s "README" TEXT (fs.any ()) fs.SYNC (request n 0)
+  assert fs.wait s fs.FileRef { home, README } (fs.any ()) == fs.Ok
+  let f = fs.open s "README" fs.READ (fs.any ())
+  assert f.status == fs.Ok && f.info.file == README
+  var bytes = arr 256 byte
+  let read, size = fs.read s f.file 0 bytes
+  assert read == fs.Ok && sys.fs.blobs.same bytes[0..size] TEXT
+  assert (fs.close s f.file 0 (fs_client.noid ())).status == fs.Ok
+  print "replica: read the note\n"
 }
 
 -- The steps that edit the catalogue of branches itself.

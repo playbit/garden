@@ -139,7 +139,9 @@ fn lacking c ref publication.Command -> bool = {
 
 fn names slot int, id std.fs.Digest -> bool = {
   for g in publication.groups {
-    if !std.fs.same (publication.token g.edit.stamp) history[slot].stamp then continue
+    var author = publication.token g.edit.stamp
+    if collection.catalogued g.edit.stamp then author.serial = author.serial ^ collection.CATALOG
+    if !std.fs.same author history[slot].stamp then continue
     for f in publication.facts[g.start..g.start + g.count] {
       let bytes = f.fields.body.bytes
       if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then return true

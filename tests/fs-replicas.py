@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -28,6 +29,18 @@ FAULT = re.compile(r"assert failed|bedrock: cell \d+: fault:|init: FAILED|panic:
 SEED = "100-109"
 CLEAN = (0, 0), (0, 0)
 STEP = re.compile(r"fspeer: in step, (\d+) waiting, (\d+) refused\r?\n")
+
+
+def attached(start, *args, **options):
+    """Virtualization.framework may still hold a disk just after its guest was cut."""
+    until = time.monotonic() + 10
+    while True:
+        try:
+            return start(*args, **options)
+        except (AssertionError, RuntimeError) as error:
+            if "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
+                raise
+            time.sleep(.1)
 
 
 def compile_program(tmp, tree, name, program):
@@ -56,6 +69,7 @@ class Person:
 
     def __init__(self, tmp, name, first, copy=None):
         self.name, self.disk, self.next = name, tmp / f"{name}.img", first
+        self.sent = bytearray()  # everything that left this machine
         self.range = f"{first}-{first + 99}"
         # Every author whose records this disk may hold, with its birth range.
         self.authors = dict(copy.authors) if copy else {}
@@ -76,7 +90,7 @@ class Person:
             self.authors[f"{int(a):016x}{int(b):016x}"] = self.range
 
     def alone(self, part, ids=None):
-        log = fs_peer.fs_local.boot(self.disk, f"fsids={PROJECT}:{ids or self.take()}", program=part)
+        log = attached(fs_peer.fs_local.boot, self.disk, f"fsids={PROJECT}:{ids or self.take()}", program=part)
         assert re.search(r"replica: part \d done", log), log[-3000:]
         self.wrote(log)
         return log
@@ -95,11 +109,12 @@ def grants(me, peer, only=None):
     return "+".join(side("send", me, peer, "self") + side("pull", peer, me, "peer"))
 
 
-def link(a, b, part_a, part_b, *, transport=None, owner=None, cut=None, only=(None, None), left=CLEAN):
+def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN):
     """Join two people until both programs end and the link is in step.
 
-    cut=(side, text): kill that guest when its log shows the text, and boot it
-    again on the same disk with the same program and a new author.
+    cuts=[(side, text)]: kill that guest when its log shows the text, and boot
+    it again on the same disk with the same program and a new author. One after
+    the other. stops is the owner that the second person starts with.
     left: the records each side cannot deliver, waiting and refused."""
     people, parts = (a, b), (part_a, part_b)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsr-") as sockets, ExitStack() as stack:
@@ -110,21 +125,21 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cut=None, only=(No
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
                     f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i])} -- "
-                    f"{owner or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
+                    f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
                     f"{(parts[i] or '') + ' '}/apps/init.bin")
             boots[i] += 1
-            return fs_peer.start_peer(stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
+            return attached(fs_peer.start_peer, stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
         peers = [start(0), start(1)]
         logs = ["", ""]
-        was_cut = False
+        ahead = list(cuts)
         until = time.monotonic() + 60
         while time.monotonic() < until:
             logs = [console.read_text(errors="replace") for _, _, console in peers]
             if any(FAULT.search(log) for log in logs) or (left == CLEAN and any("refused group" in log for log in logs)) or any(vm.poll() is not None for vm, _, _ in peers):
                 break
-            if cut and not was_cut and cut[1] in logs[cut[0]]:
-                i = cut[0]
+            if ahead and ahead[0][1] in logs[ahead[0][0]]:
+                i = ahead.pop(0)[0]
                 vm, sock, _ = peers[i]
                 vm.kill()
                 vm.wait()
@@ -132,17 +147,13 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cut=None, only=(No
                 people[i].wrote(logs[i])
                 subprocess.run([BUILD / "storeverify", people[i].disk], check=True, stdout=subprocess.DEVNULL)
                 peers[i] = start(i)
-                was_cut = True
                 until = time.monotonic() + 60
                 continue
             ended = all(not part or "bedrock: cell 2: exit 0:" in log for part, log in zip(parts, logs))
             steps = [STEP.findall(log) for log in logs]
-            if ended and all(steps) and (not cut or was_cut):
+            if ended and all(steps) and not ahead:
                 assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, steps
-                # Records can still be on their way after the last program ends.
-                quiet = time.monotonic() + .3
-                while time.monotonic() < quiet:
-                    forward(peers)
+                assert cuts or not any("link restarted" in log for log in logs), logs
                 for (vm, _, _), person, log in zip(peers, people, logs):
                     vm.kill()
                     vm.wait()
@@ -151,15 +162,16 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cut=None, only=(No
                     # Each now holds what the other had, relayed authors included.
                     a.authors, b.authors = [{**a.authors, **b.authors} for _ in range(2)]
                 return logs
-            forward(peers)
+            forward(peers, people)
         raise AssertionError("\n".join(f"=== {p.name}\n{log[-3600:]}" for p, log in zip(people, logs)))
 
 
-def forward(peers):
+def forward(peers, people):
     socks = [sock for _, sock, _ in peers]
     for sock in select.select(socks, [], [], .02)[0]:
         data = sock.recv(65536)
         if data:
+            people[socks.index(sock)].sent += data
             other = socks[1 - socks.index(sock)]
             try:
                 other.sendall(data)
@@ -169,8 +181,8 @@ def forward(peers):
 
 def snapshot(person, programs, part=10):
     """Every effective file, revision and selected body of the reopened project."""
-    log = fs_peer.fs_local.boot(person.disk, f"fsids={PROJECT}", program=programs[part],
-                                service="/tests/fs_peer_inspect.g.bin")
+    log = attached(fs_peer.fs_local.boot, person.disk, f"fsids={PROJECT}", program=programs[part],
+                   service="/tests/fs_peer_inspect.g.bin")
     count = re.search(r"fspeer: verified archive (\d+) groups (\d+)\r?\n", log)
     assert count, log[-4000:]
     subprocess.run([BUILD / "storeverify", person.disk], check=True, stdout=subprocess.DEVNULL)
@@ -182,10 +194,12 @@ def together(*jobs):
         return [job.result() for job in [pool.submit(*job) for job in jobs]]
 
 
-def story(tmp, programs, *, cuts=False, **options):
-    """Alice, Ben and Carol. A cut ends one guest as soon as it has said the step is done."""
-    def cut(side, text):
-        return dict(options, cut=(side, text)) if cuts else options
+def story(tmp, programs, *, stops=None, **options):
+    """Alice, Ben and Carol. A cut ends one guest as soon as its log shows a text.
+
+    stops: an owner that stops with a complete record in hand, not yet stored."""
+    def cut(*cuts):
+        return {"cuts": cuts} if stops else options
 
     tmp.mkdir()
     alice = Person(tmp, "alice", 1000)
@@ -193,23 +207,23 @@ def story(tmp, programs, *, cuts=False, **options):
     alice.alone(programs[0], "branches:" + SEED)
     alice.range = "1000-1099"
     # A second mount on Alice's disk keeps her Clock project to itself.
-    fs_peer.fs_local.boot(alice.disk, "fsids=100-199", program="fs_project_clock")
+    private = attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program="fs_project_clock")
     ben = Person(tmp, "ben", 2000)
 
     # Ben's empty disk receives Weather. Alice alternates between Main and
     # Anna, and Ben answers on his own branch, all on one link.
-    logs = link(alice, ben, programs[1], programs[2], **cut(0, "saved Kelvin on Anna"))
+    logs = link(alice, ben, programs[1], programs[2], stops=stops, **cut((1, "fspeer: power cut"), (0, "saved Kelvin on Anna")))
 
     # Everyone is offline. Alice and Ben both advance Main, Alice closes Anna
     # while Ben saves to it, and Carol starts from Ben's copy.
     carol = Person(tmp, "carol", 3000, copy=ben)
     together(*[(who.alone, programs[part]) for who, part in ((alice, 3), (ben, 4), (carol, 7))])
-    logs += link(alice, ben, programs[6], programs[5], **cut(1, "shows Merged among 1"))
+    logs += link(alice, ben, programs[6], programs[5], **cut((0, "saved Merged on Main"), (1, "shows Merged among 1")))
 
     # Carol's edit is concurrent with that resolution. It arrives after it,
     # and reaches Alice only through Ben.
-    logs += link(ben, carol, programs[8], programs[8], **cut(0, "shows Merged among 2"))
-    if not cuts and not options:
+    logs += link(ben, carol, programs[8], programs[8], **cut((0, "shows Merged among 2")))
+    if not stops and not options:
         authority(tmp, programs, alice, ben, carol)
     logs += link(alice, ben, programs[8], None, **options)
     for text in ("waits for an ancestor", "offers it again", "no room yet", "loses the contents") if options else ():
@@ -217,7 +231,12 @@ def story(tmp, programs, *, cuts=False, **options):
     ends = together(*[(snapshot, who, programs) for who in (alice, ben, carol)])
     assert ends[0] == ends[1] == ends[2], [count for _, count in ends]
     rows = ends[0][0]
-    assert not any(b"Clock".hex() in row for row in rows), rows
+    # Clock stays with Alice: neither its name nor its writer was ever on a link.
+    a, b = re.search(r"fspeer: author (\d+) (\d+)", private).groups()
+    writer = b"".join(bytes([255, c - 253]) if c >= 253 else bytes([c]) for c in struct.pack("<QQ", int(a), int(b)))
+    assert b"Fahrenheit" in alice.sent
+    assert b"Clock" not in alice.sent + ben.sent and writer not in alice.sent + ben.sent
+    assert any("display is file" in row for row in rows) and any("README".encode().hex() in row for row in rows), rows
     return ends[0]
 
 
@@ -269,6 +288,17 @@ def authority(tmp, programs, alice, ben, carol):
     print("replicas: an unnamed writer is neither offered nor admitted, a missing ancestor is withheld")
 
 
+# This owner has all of a branch save, the fourth it gets, and stops there.
+STOP = [
+    ("sys/fs/peer.g", "type Stage = rec start", "global branched int\n\ntype Stage = rec start"),
+    ("sys/fs/peer.g", "      let result = publish grants", """      if blobs.same stage.bytes[0..8] "GRDNFIL9" then branched = branched + 1
+      if branched == 4 then {
+        print "fspeer: power cut\\n"
+        tests.blobs.stop ()
+      }
+      let result = publish grants"""),
+]
+
 # The link's own order is causal. This copy offers the newest record first
 # and every accepted record once more. Its owner is busy the first time it
 # gets every fifth record of a writer, and cannot keep the first contents.
@@ -318,15 +348,17 @@ def main():
             return compile_program(tmp, tree, f"part-{n}", "tests.replica_weather.main")
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
-        *programs, transport, owner = together(*[(part, n) for n in range(11)],
+        stopping = copy_source(tmp, "src-stopping", STOP)
+        *programs, transport, owner, stops = together(*[(part, n) for n in range(11)],
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
-                                        (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"))
+                                        (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"),
+                                        (compile_program, tmp, stopping, "stopping", "sys.fs.peer.main"))
         print(f"replicas: built after {time.monotonic() - began:.0f} s")
         plain, cut, shuffle = together(
             (lambda: story(tmp / "story-plain", programs),),
-            (lambda: story(tmp / "story-cuts", programs, cuts=True),),
+            (lambda: story(tmp / "story-cuts", programs, stops=stops),),
             (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),))
-        for name, (rows, count) in (("in order", plain), ("cut at three steps", cut), ("reversed and repeated", shuffle)):
+        for name, (rows, count) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
             print(f"replicas: {name}: three disks agree on {count} records and {len(rows)} rows")
         print(f"replicas: done after {time.monotonic() - began:.0f} s")
 

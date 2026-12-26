@@ -236,7 +236,8 @@ sees complete records of granted writers and nothing else.
 
 A record is one `GRDNFIL7`, or on explicit plain projects one
 [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8), which carries its
-body. A send grant hands over the contents of every file its records name.
+body. In a project with branches it is a `GRDNFIL9`, which has either form
+inside and says which. A send grant hands over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,
@@ -279,7 +280,7 @@ wakes the transport for each. Nothing polls.
 | 10 `BODY` | 0, descriptor 64 bytes | Contents start. `PART`s follow, as for a record. |
 
 **Contents first.** A save becomes visible only when all of it can be read. A
-`GRDNFIL8` carries its contents. For any other record the receiving owner
+record of that form carries its contents. For any other the receiving owner
 looks for each file's contents and asks for the first it lacks. The sender's
 owner reads them only if that record names them and its grant allows the
 record. The receiver checks them against their Blob ID and tries the record
