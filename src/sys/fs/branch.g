@@ -11,17 +11,21 @@ global selected Descriptor
 
 -- Only the local branch entry point can select this view. Installed
 -- roots and paired owners retain their original mount messages.
-type Boot = rec mount Mount, branch arr 16 byte, fork int
+type Boot = rec mount Mount, branch arr 16 byte, mode int
 
 global id arr 16 byte
-global fork int
+global mode int
 
-fn requested -> bool = fork != 0 || !blobs.same id (arr 16 byte)
+const REOPEN int = 0
+const FORK int = 1
+const BASE int = 2
+
+fn requested -> bool = mode != REOPEN || !blobs.same id (arr 16 byte)
 
 fn main boot rchan Boot = {
   var b = try recv boot
   id = b.branch
-  fork = b.fork
+  mode = b.mode
   let m = ref b.mount
   let mounted = if requested () then mount m else std.fs.Invalid
   sessions m mounted
@@ -63,11 +67,11 @@ fn prefix count int -> std.fs.Status, std.fs.Digest = {
 fn prepare m ref Mount -> std.fs.Status = {
   use std.fs
   if m.error != MOUNT_PROJECT || membership.journal.current.pinned || journalbase != 0 then return fs.Denied
-  if fork != 0 && fork != 1 || blobs.same id (arr 16 byte) || blobs.same filesystem (arr 16 byte) then return fs.Invalid
+  if mode < REOPEN || mode > BASE || blobs.same id (arr 16 byte) || blobs.same filesystem (arr 16 byte) then return fs.Invalid
   var bytes = arr 80 byte
   let n = recordread (key id 0) 0 bytes
   if n == -66 then {
-    if fork == 0 then return fs.Missing
+    if mode != FORK then return fs.Missing
     let orphan = recordread (key id 1) 0 bytes[0..0]
     if orphan == -66 then return fs.Ok
     return if orphan < 0 then status (blobs.failure orphan) else fs.Damaged
@@ -76,7 +80,7 @@ fn prepare m ref Mount -> std.fs.Status = {
   if n != bytes.len then return fs.Damaged
   let d = try decode Descriptor bytes
   if d.magic != load u64 "GRDNBRN1" 0 || !blobs.same d.filesystem filesystem || !blobs.same d.id id || d.base < 0 || d.base > GENERATIONS then return fs.Damaged
-  if fork == 1 then return fs.Occupied
+  if mode == FORK then return fs.Occupied
   let checked, digest = prefix d.base
   if checked != fs.Ok then return checked
   if !blobs.same d.digest digest then return fs.Damaged

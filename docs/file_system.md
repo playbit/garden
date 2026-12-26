@@ -1253,7 +1253,7 @@ sequenceDiagram
 | `Ok` | The revision differs. Reread the file by identity. |
 | `Missing` | The file was deleted or left the grant. A new file at the old name has another identity. |
 | `DanglingAlias`, `AliasLoop` | The file is an alias that no longer leads to one. |
-| `Denied` | The file is an alias that leads outside the grant or the filesystem, or the session lost its access, for example after sign-out. |
+| `Denied` | The file is an alias that leads outside the grant or the filesystem, the session lost access, or the session reads a retained branch base. |
 | `Offline` | The session closed. Reconnect through its grantor. |
 | `Invalid`, `CrossFilesystem` | The FileRef or revision cannot come from a read of this filesystem. |
 
@@ -1275,8 +1275,9 @@ sequenceDiagram
 - **Handles stay pinned.** A reader opened before the wait keeps its bytes.
 - **One wait occupies its session.** Another call on it returns `Busy`. An
   editor that saves while it waits needs a second session. A read-only
-  grant of the file suffices for the wait. Every session counts toward
-  the service's limit of ten.
+  grant of the file suffices on a live mount. A retained branch base
+  cannot advance and returns `Denied` for a wait. Every session counts
+  toward the service's limit of ten.
 - **Dropping the waiting task ends the wait and closes its session**, as
   for any exchange whose reply is abandoned. The service releases the slot.
 - **A wake says nothing about durability.** The writer's `SYNC` receipt does.

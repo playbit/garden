@@ -195,6 +195,8 @@ def check_projects(tmp):
     assert edit != forked
     log = fs_local.boot(owner, project + ":branch:" + branch, program="fs_project_read", service=program)
     assert author(log) == forked
+    base = fs_local.boot(owner, project + ":base:" + branch, program="fs_project_base", service=program)
+    assert author(base) == author(seed)
     transfer(seeded, edit, "200-299")
     # A fresh recipient must reject the dependent edit and still accept a full replay.
     transfer(empty, edit, "200-299", deny=True)

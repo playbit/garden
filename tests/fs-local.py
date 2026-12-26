@@ -417,7 +417,7 @@ def main():
         fork = tmp / "local-branch.img"
         with fork.open("wb") as out:
             out.truncate(256 << 20)
-        for stage in range(4):
+        for stage in range(5):
             line = "console=hvc0 driver_async_probe=virtio-pci cellshare=2 -- /tests/fs_local_branch.g.bin"
             log = subprocess.check_output([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                                            line, "2048", "4", f"disk={fork}"], cwd=ROOT,

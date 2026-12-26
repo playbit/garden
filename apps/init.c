@@ -1514,7 +1514,8 @@ static uint8_t  fs_key[28] = "fs.mount.1";
 static uint32_t fs_key_len = 10;
 
 static uint8_t fs_branch[16];
-static bool    fs_fork, fs_branched;
+static bool    fs_branched;
+static enum { FS_REOPEN, FS_FORK, FS_BASE } fs_branch_mode;
 
 static const char* fs_selector(const char* p, uint8_t id[16]) {
     if (length(p, 32) != 32)
@@ -1539,10 +1540,16 @@ static void fs_selection(const char* p) {
         memcpy(fs_key, "fs.project.1", 12);
         fs_key_len = sizeof fs_key;
         p = fs_selector(p + 8, fs_key + 12);
-        fs_fork = length(p, 5) == 5 && !memcmp(p, "fork:", 5);
-        fs_branched = fs_fork || (length(p, 7) == 7 && !memcmp(p, "branch:", 7));
+        if (length(p, 5) == 5 && !memcmp(p, "fork:", 5))
+            fs_branch_mode = FS_FORK;
+        else if (length(p, 5) == 5 && !memcmp(p, "base:", 5))
+            fs_branch_mode = FS_BASE;
+        else
+            fs_branch_mode = FS_REOPEN;
+        fs_branched =
+            fs_branch_mode != FS_REOPEN || (length(p, 7) == 7 && !memcmp(p, "branch:", 7));
         if (fs_branched)
-            p = fs_selector(p + (fs_fork ? 5 : 7), fs_branch);
+            p = fs_selector(p + (fs_branch_mode == FS_REOPEN ? 7 : 5), fs_branch);
     }
     if (!*p)
         return;
@@ -3649,8 +3656,8 @@ static int64_t send_fs_mount(
         struct {
             struct fs_mount mount;
             uint8_t         branch[16];
-            int64_t         fork;
-        } boot = { .mount = *m, .fork = fs_fork };
+            int64_t         mode;
+        } boot = { .mount = *m, .mode = fs_branch_mode };
         memcpy(boot.branch, fs_branch, sizeof fs_branch);
         return cell_msg_send(admin, &boot, sizeof boot, caps, n, 0);
     }

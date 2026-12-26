@@ -926,6 +926,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     provider.out = Some work
   }
   var port = a
+  if branch.mode == branch.BASE && !source && port.access == fs.Ordinary then port.access = fs.ReadOnly
   let payload = port.access == fs.Payload
   var ready = if source && (port.scope != 0 || port.access != fs.Ordinary) then fs.Invalid else mounted
   var info = fs.FileInfo { }
@@ -965,7 +966,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
         for b in request.path { push prefix b }
         continue
       }
-      if source then {
+      if branch.mode == branch.BASE && request.op == fs.WAIT && ready == fs.Ok then reply.status = fs.Denied else if source then {
         let progress = if request.op == fs.SHARE_EXPORT_RANGE && request.mode == 1 then Some (clone port.tx) else None
         if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_HOLDS then reply.status = cache.holds request else reply = shared.call provider request progress
       } else if payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
@@ -1238,6 +1239,7 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   }
 }
 
+-- The common base ends at the verified prefix, even if both sides grew.
 fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Status = {
   use membership.journal std.fs
   initialize m
@@ -1262,10 +1264,11 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
     let prepared = branch.prepare m
     if prepared != fs.Ok then return prepared
   }
-  let mounted = archive.restore GENERATIONS
+  let limit = if branch.mode == branch.BASE then branch.selected.base else GENERATIONS
+  let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
-  if branch.fork == 1 then return branch.create branch.id
+  if branch.mode == branch.FORK then return branch.create branch.id
   journal.replay ()
 }
 
