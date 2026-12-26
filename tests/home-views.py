@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Work on Main, a branch and an exact revision of one project in Home.
+"""Start a branch of a project in Home, and work on both versions at once.
 
-Home gets three real roots from tests/fixtures/home_views.g. The scenario
-opens Sketch and the text editor through pointer, keyboard and Garden's own
+Home gets the root of one real project from tests/fixtures/home_views.g. The
+scenario starts, renames and closes branches in Home. It opens Sketch and the text editor through pointer, keyboard and Garden's own
 clipboard, over three boots of one store:
 
-  1  Two versions run at once and keep separate work. A slow open keeps the
-     version it was asked in. Two aliases share one drawing. Links are
-     copied and opened.
+  1  A branch starts from the work on screen. Both versions run at once and
+     keep separate work. A slow open keeps the version it was asked in. Two
+     aliases share one drawing. Links are copied and opened. Another person's
+     save shows without a click.
   2  Both versions come back with their own saves. A drawing is closed and
      opened again.
-  3  Another branch took the name Draft. The old link opens nothing and an
-     open that outlives its grant shows nothing.
+  3  The branch is closed and another takes its first name. The old link
+     opens nothing, and an open that outlives its branch shows nothing.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -159,10 +160,24 @@ def write(text):
     wait(f'"{text}"')
 
 
+def start(source, name):
+    """Start a branch from a version's own page."""
+    outline(source)
+    wait(f'"Cove   /   {source}"[\\s\\S]*"New Branch..."')
+    click("New Branch...")
+    wait('"New branch from what is saved here"')
+    keys(name + "\n")
+    wait(f'"Cove   /   {name}"[\\s\\S]*"Everyone who has this project can see what is saved here."')
+
+
 def first(shot):
     outline("File Systems", "Cove")
-    wait('"Main"[\\s\\S]*"Draft"[\\s\\S]*"Before the edit"')
+    wait('"Main"')
     shot("project")
+    outline("Main")
+    wait('"Cove   /   Main"[\\s\\S]*"Second"')
+    shot("branch")
+    start("Main", "Draft")
     show("Main", "Cove")
     click("Open")
     wait('"Cove   ·   Main"')
@@ -193,18 +208,15 @@ def first(shot):
     shot("main")
 
     # An exact revision has a picture and no program.
-    show("Before the edit", "Cove")
-    wait('"This revision never changes."')
-    assert '"Copy Branch Link"' not in garden("tree")
-    click("Preview")
-    wait(r'visible \d+,\d+ 360x360 image')
-    assert canvases() == {main_view, draft_view}
-    shot("revision")
+    show("Main", "Cove")
     click("Copy Revision Link")
     pinned = paste()
     assert pinned.startswith("garden:1/revision/")
-    wait('"Copy Revision Link"')
+    wait('"This revision never changes."')
+    wait(r'visible \d+,\d+ 360x360 image')
+    assert '"Copy Branch Link"' not in garden("tree")
     assert canvases() == {main_view, draft_view}
+    shot("revision")
 
     # Two editors hold unsaved text for one file number.
     for version, letter in (("Main", "m"), ("Draft", "d")):
@@ -221,7 +233,7 @@ def first(shot):
     show("Draft", "Note")
     click("Copy Branch Link")
     link = paste()
-    assert link.startswith("garden:1/branch/2/3/")
+    assert re.match(r"garden:1/branch/\d+/\d+/", link)
     time.sleep(3)
     # The link found the open editor and its unsaved text.
     assert garden("tree").count('"seedd"') == 1
@@ -229,7 +241,7 @@ def first(shot):
     command(31)
     wait('"Saved"')
     shot("notes")
-    paste("garden:1/branch/9/3/" + link.rpartition("/")[2])
+    paste("garden:1/branch/999/3/" + link.rpartition("/")[2])
     wait('"This link leads to nothing you can open[^"]*"')
     shot("refused")
     click("Cancel")
@@ -250,11 +262,22 @@ def first(shot):
     talk("Main")
     wait('"not sent"')
     assert '"make the sky grey"' not in garden("tree")
+
+    # Anna saves on her branch while its page is open.
+    start("Main", "Anna")
+    wait('"Cove   /   Anna"[\\s\\S]*"Forecast"')
+    shot("anna")
+    print("Another person's save showed on the open page", flush=True)
     return blank, drawn, link
 
 
 def second(blank, drawn, shot):
-    outline("File Systems", "Cove")
+    outline("File Systems", "Cove", "Draft")
+    click("Rename...")
+    wait('"Rename this branch for everyone"')
+    command(30)
+    keys("Harbour\n")
+    wait('"Cove   /   Harbour"')
     for version, expected, text in (("Main", blank, "seedm"), ("Harbour", drawn, "seedd")):
         show(version, "First")
         click("Open")
@@ -283,25 +306,31 @@ def second(blank, drawn, shot):
 
 
 def third(link, shot):
-    outline("File Systems", "Cove")
+    outline("File Systems", "Cove", "Harbour")
+    wait('"Close..."')
+    click("Close...")
+    wait('"Close this branch for everyone[^"]*"')
+    shot("closing")
+    click("Close Branch")
+    wait('"This branch is closed[^"]*"')
+    start("Main", "Draft")
     paste(link)
     wait('"This link leads to nothing you can open[^"]*"')
     click("Cancel")
-    # Access ends during the last request of an open and of a preview.
-    for view, version, action in ((2, "Draft", "Open"), (3, "Before the edit", "Preview")):
-        show(version, "Cove")
-        click(action)
-        home.wait_console(f"views: withdrew {view}")
-        wait('"No access"')
-        time.sleep(2)
-        assert not re.search(r'visible \S+ (512x512|360x360) image', garden("tree"))
-        shot(f"ended-{view}")
     talk("Draft")
     wait('"No messages yet[^"]*"')
     talk("Harbour")
-    wait('"make the sky grey"[\\s\\S]*"You no longer have access to this version."')
+    wait('"make the sky grey"[\\s\\S]*"This branch is closed[^"]*"')
     shot("kept")
-    print("A replacement with the same name did not inherit the link or an ended grant", flush=True)
+    # The branch closes during the last request of an open.
+    show("Draft", "Cove")
+    click("Open")
+    home.wait_console("views: closed Draft")
+    wait('"This branch is closed[^"]*"|"This link leads to nothing[^"]*"')
+    time.sleep(2)
+    assert not re.search(r'visible \S+ 512x512 image', garden("tree"))
+    shot("ended")
+    print("A replacement with the same name inherited neither the link nor the conversation", flush=True)
 
 
 def main():
@@ -328,10 +357,10 @@ def main():
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, ("main", "project"))
+                built = pool.map(compile, ("main", "project", "person"))
                 prepare(Path(tmp))
-                launcher, project = built
-            programs = ["programs/sys/home/drawings/volume.g.bin", project.removeprefix("_build/"),
+                launcher, project, person = built
+            programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", project.removeprefix("_build/"), person.removeprefix("_build/"),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
                         "programs/sketch/window.g.bin"]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]

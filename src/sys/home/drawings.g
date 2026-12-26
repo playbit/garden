@@ -460,7 +460,7 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
   }
   if testing && trial.cancelled then return fs.Busy
   if !views.granted view then return fs.Missing
-  let grant, access = fs.subtree root selected.target.file
+  let grant, access = fs.connect root fs.Ordinary (views.scope view) selected.target.file
   if grant != fs.Ok then return grant
   if !views.granted view then return fs.Missing
   if testing then {
@@ -717,7 +717,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
         var held = if owner.view == views.PERSONAL then Some fs.Root { clone root.tx } else views.root owner.view
         if let supplied = held then {
           var source = supplied
-          let grant, access = fs.subtree (ref source) target.file
+          let grant, access = fs.connect (ref source) fs.Ordinary (views.scope owner.view) target.file
           if grant != fs.Ok then return grant
           access
         } else return fs.Missing

@@ -16,9 +16,8 @@ const MAX int = 128
 
 type Link = rec selector views.Selector, file int
 
-fn text t views.Target -> buffer MAX byte = {
-  let s = views.all[t.view].selector
-  let exact = views.exact t.view
+fn text s views.Selector, file int -> buffer MAX byte = {
+  let exact = !std.ap.equal s.revision (arr 32 byte)
   var out = buffer MAX byte
   for b in PREFIX { push out b }
   for b in if exact then "revision/" else "branch/" { push out b }
@@ -28,7 +27,7 @@ fn text t views.Target -> buffer MAX byte = {
     push out b
   }
   push out 47
-  for b in look.num "" t.file { push out b }
+  for b in look.num "" file { push out b }
   push out 47
   for b in std.base58.encode s.filesystem { push out b }
   out
@@ -91,7 +90,7 @@ fn parse whole str -> opt Link = {
 -- Home was not given and a branch that never was all read the same.
 fn open pane ref files.Browser -> std.fs.Status = {
   if let link = parse pane.input[0..pane.field.len] then {
-    let v = views.find link.selector
+    let v = projects.reach link.selector
     if v < 0 || !views.granted v then return std.fs.Missing
     files.choice = files.Entry { view = v, id = link.file }
     return std.fs.Ok
