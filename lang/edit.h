@@ -22,6 +22,7 @@ struct edit_file {
  * observed heads and grants together. Data lives until the next plan. */
 struct edit_group {
     uint8_t          revision[32];
+    uint8_t          other[32]; /* second observed head of a merge, zero for ordinary edits */
     uint32_t         count;
     struct edit_file files[2 * FILES_MAX];
     uint32_t         used;
