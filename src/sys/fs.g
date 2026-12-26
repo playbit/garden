@@ -885,8 +885,9 @@ type Turn = rec open opt wchan bool, ended opt rchan bool
 global turn Turn
 global changes int
 
--- Call after a change to the visible namespace, and to end the wait of a
--- canceled session, whose select would sleep on.
+-- Call after a change to the visible namespace or a new receipt, which a peer
+-- needs too, and to end the wait of a canceled session, whose select would
+-- sleep on.
 fn changed = {
   changes = changes + 1
   turn = Turn { }
