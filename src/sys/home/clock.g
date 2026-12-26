@@ -98,6 +98,11 @@ global problem Problem
 global line int
 global link document.Link
 
+-- What the desktop needs to open the document in another program.
+type Volume = rec tx opt wchan std.fs.Attach
+
+global volume Volume
+
 -- A change waits here until its save succeeds. `sent` is the one on its
 -- way, so another press meanwhile cannot be mistaken for the saved one.
 global draft opt int
@@ -158,6 +163,19 @@ fn discard = {
   draft = None
   link.failure = std.fs.Ok
   std.ui.again ()
+}
+
+-- Open the document in the text editor. The page follows its saves.
+fn edit window int = {
+  if let root = lend (ref volume) then launch.edit window root link.now.file "Clock"
+}
+
+fn lend held ref Volume -> opt std.fs.Root = {
+  if let tx = held.tx then {
+    held.tx = Some (clone tx)
+    return Some std.fs.Root { tx }
+  }
+  None
 }
 
 -- A press made during a save goes out next, from the text just saved. A

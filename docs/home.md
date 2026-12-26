@@ -90,8 +90,7 @@ to one window.
    The built-in default is UTC when no document has been chosen.
 2. **Another editor.** Edit the same file outside the Settings page.
    [Observe the revision](file_system.md#waiting-for-a-change)
-   and reopen it. For now Home reads the file when it
-   starts, on **Read Again** and after a conflicting save. Each reader validates the whole document before
+   and reopen it. Each reader validates the whole document before
    switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
@@ -137,6 +136,12 @@ alone knows what the text means. The first change creates
 After that the file can be renamed or moved. A second desktop runs its
 own and chooses its own document.
 
+- **Another editor's save** shows as soon as it lands. Home waits on the
+  revision it read with a read-only session, and gives that session back
+  before it saves. After a failed read, or when no session is free, Home
+  looks again every two seconds. **Edit as Text** opens the document in
+  the [text editor](../src/sys/text_editor.g). Its two sessions start at
+  this file, so the rest of Personal is out of reach.
 - **Saving** replaces the revision last read, and only the number in it.
   Notes and spacing stay as they were.
 - **A conflicting save** changes nothing. Home reads the newer document,

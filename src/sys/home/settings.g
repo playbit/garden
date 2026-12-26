@@ -68,7 +68,11 @@ fn view pane ref files.Browser, id int, w int = {
     let narrow = w < 240
     if narrow then ui.text (now false) look.colors.text else look.kv "Clock" (now false) 100 look.colors.quiet
     look.kv "Display offset" (zone clock.offset) 100 look.colors.quiet
-    date narrow
+    ui.key (100 + clock.link.others)
+    ui.box { w = ui.FILL, gap = 12 } {
+      date pane narrow
+      launch.refusal pane.window
+    }
   } else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.colors.quiet
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
@@ -88,8 +92,10 @@ fn joined a str, b str -> buffer 64 byte = {
 }
 
 -- The clock keeps its last valid offset whatever happens to the file.
--- Every failure says what is shown now and offers the way out.
-fn date narrow bool = {
+-- Every failure says what is shown now and offers the way out. The page
+-- is keyed by the texts others wrote, so a press begun before one came is
+-- lost and never taken for an answer to it.
+fn date pane ref files.Browser, narrow bool = {
   use std.ui std.fs
   let drafting = if clock.draft then true else false
   if !document.available (ref clock.link) then {
@@ -113,8 +119,8 @@ fn date narrow bool = {
     ui.para (refused ()) look.colors.text
     ui.para (if drafting && failed then "Your offset has not been saved. Repair the document, or replace all of it." else "Repair the document, or replace all of it.") look.colors.quiet
     ui.box { row = true, gap = 6 } {
-      if look.button 9 "Read Again" true then document.reread (ref clock.link)
-      if look.button 10 (joined "Replace With " (zone (wish ()))) false then clock.replace ()
+      if clock.problem != clock.Both && look.button 11 "Edit as Text" true then clock.edit pane.window
+      if look.button 10 (joined "Replace With " (zone (wish ()))) (clock.problem == clock.Both) then clock.replace ()
       if drafting && look.button 8 "Discard" false then clock.discard ()
     }
     return
@@ -139,6 +145,7 @@ fn date narrow bool = {
     }
   }
   ui.para (if drafting then "Saving..." else if clock.link.busy then "Reading your Clock document..." else if clock.link.now.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.colors.quiet
+  if clock.link.now.file.file != 0 && look.button 11 "Edit as Text" false then clock.edit pane.window
 }
 
 -- What a new or replaced document would say.
