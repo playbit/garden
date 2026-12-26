@@ -1,5 +1,8 @@
--- The local operator binds this session to one authored epoch and subtree.
--- The bridge sees immutable records through these two directions only.
+-- The local operator names each author, subtree, birth range and direction
+-- that this link can carry. The bridge sees no other record. A zero author is
+-- the mount that writes that direction: this one when sending, and the mount
+-- that the other end announces when pulling. An earlier mount or a third
+-- author must be named exactly.
 type Grant = rec
   author std.fs.Epoch,
   scope int,
@@ -9,15 +12,20 @@ type Grant = rec
 
 type Boot = rec
   mount Mount,
-  grants arr 2 Grant,
+  grants arr GRANTS Grant,
   rx opt rchan Frame,
   tx opt wchan Frame
+
+-- Two directions with three more authors each fit init's boot message.
+const GRANTS int = 8
 
 const PART int = 1024
 const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copy_wire.ROW_MAX) + 255
 
--- Start(direction), List(index), Read(index, offset), Begin(serial, digest, size),
--- Append(offset, bytes), Finish. One response per local request.
+-- Start(pass) resets the staged group. List(slot) finds the next record of
+-- that pass. Read(slot, offset), Begin(serial, digest, size), Append(offset,
+-- bytes) and Finish move one record. Announce names the other end's mount.
+-- One response per local request. CHANGED comes by itself, in the live pass.
 type Frame = rec
   op int,
   index int,
@@ -26,10 +34,45 @@ type Frame = rec
   digest std.fs.Digest,
   data arr PART byte
 
-fn allowed g Grant, entry ref Saved -> bool = entry.grant == g.scope && entry.stamp.epoch[0] == g.author[0] && entry.stamp.epoch[1] == g.author[1]
+const PULL int = 0
+const SERVE int = 1
+const LIVE int = 2
+const CHANGED int = 1
+const WITHHELD int = 2
+const REFUSED int = 3
 
-fn description slot int, g Grant -> Frame = {
-  if slot < 0 || slot >= history.len || !allowed g (ref history[slot]) then return Frame { op = -1 }
+-- Every mount the other end has announced since this one started. A writer
+-- that restarts still has to deliver what it saved before.
+global announced buffer 16 std.fs.Epoch
+
+fn sameepoch a std.fs.Epoch, b std.fs.Epoch -> bool = a[0] == b[0] && a[1] == b[1]
+
+fn granted grants ref arr GRANTS Grant, pulling int, author std.fs.Epoch, scope int -> int = {
+  for i in 0..GRANTS {
+    let g = ref grants[i]
+    if g.scope != scope || g.pulling != pulling then continue
+    if g.author[0] | g.author[1] != 0 then {
+      if sameepoch g.author author then return i
+    } else if pulling == 0 then {
+      if sameepoch epoch author then return i
+    } else for known in announced {
+      if sameepoch known author then return i
+    }
+  }
+  -1
+}
+
+fn allowed grants ref arr GRANTS Grant, pulling int, slot int -> bool = granted grants pulling history[slot].stamp.epoch history[slot].grant >= 0
+
+fn announce author std.fs.Epoch -> bool = {
+  if author[0] | author[1] == 0 || sameepoch author epoch then return false
+  for known in announced { if sameepoch known author then return true }
+  if announced.len == 16 then return false
+  push announced author
+  true
+}
+
+fn description slot int -> Frame = {
   let k = key (slot + 1)
   var header = arr 8 byte
   let size = recordread k 0 header
@@ -42,18 +85,25 @@ fn description slot int, g Grant -> Frame = {
 }
 
 -- Admission can intern external alias domains while interpreting a record.
-fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
+fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int -> std.fs.Status = {
   use std.fs
   if membership.journal.current.pinned || epoch_archive.active () then return fs.Denied
   if bytes.len < 8 || bytes.len > MAX || bytes.len != start.size || !compact.valid bytes[0..8] bytes.len || !blobs.same (sha256 bytes) start.digest then return fs.Damaged
-  if g.pulling != 1 || !blobs.same bytes[24..40] filesystem || load u64 bytes 40 != g.author[0] || load u64 bytes 48 != g.author[1] || load int bytes 56 != start.index || load int bytes 64 != g.scope then return fs.Denied
+  if !blobs.same bytes[24..40] filesystem || load int bytes 56 != start.index then return fs.Denied
+  let author = try decode fs.Epoch bytes[40..56]
+  let chosen = granted grants 1 author (load int bytes 64)
+  if chosen < 0 then return fs.Denied
+  var g = grants[chosen]
+  g.author = author
   for i in 0..history.len {
     if fs.same history[i].stamp fs.Token { g.author, u64 start.index } then {
-      let old = description i g
+      let old = description i
+      slot = i
       return if old.size == bytes.len && blobs.same old.digest start.digest then fs.Ok else fs.Conflict
     }
   }
   if history.len >= GENERATIONS then return fs.Full
+  slot = history.len
   if blobs.same bytes[0..8] "GRDNFIL8" then return group_wire.admit "" bytes.len g bytes
   let stage = cache.stage bytes.len
   if stage < 0 then return status (blobs.failure stage)
@@ -70,26 +120,28 @@ fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
 
 type Stage = rec start Frame, bytes buffer byte
 
-fn request g Grant, q Frame, stage ref Stage, limit int -> Frame = {
+-- A record leaves this disk only once it is durable here. Otherwise a cut
+-- could forget an edit that the peer keeps, and its repeat would collide.
+fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Frame = {
   var r = Frame { }
   match q.op {
     0 => {
-      var wire = arr 48 byte
-      store wire 0 (load u64 "GRDNFSI1" 0)
+      var wire = arr 24 byte
+      store wire 0 (load u64 "GRDNFSI2" 0)
       store wire 8 filesystem
-      store wire 24 g.author
-      store wire 40 g.scope
       r.digest = sha256 wire
       store r.data 0 epoch
+      store r.data 16 filesystem
     }
     1 => {
-      if q.index < 0 || q.index > limit then return Frame { op = -1 }
+      if q.index < 0 || q.index > history.len then return Frame { op = -1 }
+      if pass != PULL then cache.settle ()
       var i = q.index
-      while i < limit && !allowed g (ref history[i]) { i = i + 1 }
-      if i == limit then r.index = -1 else r = description i g
+      while i < history.len && !allowed grants (if pass == PULL then 1 else 0) i { i = i + 1 }
+      if i == history.len then r.index = -1 else r = description i
     }
     2 => {
-      if g.pulling != 0 || q.index < 0 || q.index >= limit || !allowed g (ref history[q.index]) then return Frame { op = -1 }
+      if q.index < 0 || q.index >= history.len || !allowed grants 0 q.index then return Frame { op = -1 }
       let k = key (q.index + 1)
       let size = recordread k 0 r.data[0..0]
       if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
@@ -97,7 +149,7 @@ fn request g Grant, q Frame, stage ref Stage, limit int -> Frame = {
       if recordread k q.offset r.data[0..r.size] != size then return Frame { op = -1 }
     }
     3 => {
-      if g.pulling != 1 || q.index < 1 || q.index > GENERATIONS || q.size < compact.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
+      if q.index < 1 || q.index > GENERATIONS || q.size < compact.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
       stage.start = q
       stage.bytes = buffer byte
     }
@@ -107,32 +159,65 @@ fn request g Grant, q Frame, stage ref Stage, limit int -> Frame = {
     }
     5 => {
       if stage.start.size == 0 then return Frame { op = -1 }
-      let result = publish g (ref stage.start) stage.bytes
-      if result != std.fs.Ok then {
+      var slot = -1
+      let result = publish grants (ref stage.start) stage.bytes slot
+      r.index = slot
+      if result == std.fs.Missing then {
+        print "fspeer: group " stage.start.index " waits for an ancestor\n"
+        r.op = WITHHELD
+      } else if result != std.fs.Ok then {
         print "fspeer: refused group " stage.start.index "\n"
-        r.op = -1
+        r.op = REFUSED
       }
       stage.start = Frame { }
       trim stage.bytes
     }
+    6 => if !announce (try decode std.fs.Epoch q.data[0..16]) then return Frame { op = -1 }
     _ => return Frame { op = -1 }
   }
   r
 }
 
-fn serve grants arr 2 Grant, rx rchan Frame, tx wchan Frame -> int = {
+-- An operator names a mount by this word in a later link's grants.
+fn introduce = {
+  var name = buffer 32 byte
+  for word in epoch {
+    for i in 0..16 { push name "0123456789abcdef"[int (word >> u64 (60 - 4 * i) & 15)] }
+  }
+  print "fspeer: this mount writes as " name "\n"
+}
+
+-- In the live pass a sleeping bridge hears of each new generation once. A
+-- record it just delivered counts as heard, since its reply names the slot.
+fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
+  introduce ()
+  var known = grants
   var stage = Stage { }
-  var pass = 0
-  var limit = history.len
-  for q in rx {
-    if q.op == 0 then {
-      if q.index < 0 || q.index >= grants.len || grants[q.index].scope <= 0 then break
-      pass = q.index
-      limit = history.len
+  var pass = PULL
+  var heard = 0
+  loop {
+    if pass == LIVE && history.len != heard then {
+      heard = history.len
+      if !send tx Frame { op = CHANGED } then break
+    }
+    let next = nextchange (ref turn)
+    var asked = Frame { op = -1 }
+    var woken = false
+    select {
+      recv next _ => woken = true
+      recv rx message => if let q = message then asked = q
+    }
+    if woken then continue
+    if asked.op < 0 then break
+    if asked.op == 0 then {
+      if asked.index < PULL || asked.index > LIVE then break
+      pass = asked.index
       stage = Stage { }
     }
-    let reply = request grants[pass] q (ref stage) limit
-    if !send tx reply || reply.op != 0 then break
+    let before = history.len
+    let reply = request known pass asked (ref stage)
+    if asked.op == 5 && heard == before then heard = history.len
+    if !send tx reply || reply.op < 0 then break
   }
   0
 }

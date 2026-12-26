@@ -73,11 +73,11 @@ def start_peer(stack, path, disk, line):
 
 
 def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin", cut=None,
-         cut_side=1, deny=False, scope=100, allocations=("", ""), observer=None, wire=None, pull_ids=None):
+         cut_side=1, deny=False, scope=100, allocations=("", ""), observer=None, wire=None, pull_ids=None, withheld=0):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets, ExitStack() as stack:
         disks = (sender, receiver)
         # For the inventory cut, deliver the sender's initial RESTART and READY.
-        # Keep its next READY and KVTS ROOT in the relay while the receiver reboots.
+        # Keep its next READY and greeting in the relay while the receiver reboots.
         inventory_cut = cut == "inventory"
         ready_size = 1 + 2 * 32
         opening = 1 + 32 + ready_size
@@ -109,7 +109,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             logs = [console.read_text(errors="replace") for _, _, console in peers]
             if any(re.search(r"assert failed|bedrock: cell \d+: fault:|init: FAILED|panic:", log) for log in logs):
                 break
-            at_cut = len(queued) >= ready_size + 88 if inventory_cut else f"fspeer: power cut {cut}" in logs[cut_side]
+            at_cut = len(queued) >= ready_size + 32 if inventory_cut else f"fspeer: power cut {cut}" in logs[cut_side]
             if cut is not None and recovered is None and at_cut:
                 vm, sock, _ = peers[cut_side]
                 vm.kill()
@@ -121,23 +121,28 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 peers[cut_side] = start(cut_side, restarting=True)
                 open_ports.append(peers[cut_side][1])
                 if queued:
-                    assert queued[0] == 254 and struct.unpack_from("<IB", queued, ready_size) == (88, 2)
+                    assert queued[0] == 254
                     peers[cut_side][1].sendall(queued)
                 until = time.monotonic() + 45
                 continue
+            steps = [re.findall(r"fspeer: in step, (\d+) waiting, (\d+) refused\r?\n", log) for log in logs]
+            if (all(steps)
+                    and (cut is None or recovered is not None)
+                    and (not observer or "bedrock: cell 2: exit 0:" in logs[1])):
+                # The link has no end. Both owners acknowledged durable records, so
+                # a power cut here is as good as any other stop.
+                left = [tuple(map(int, step[-1])) for step in steps]
+                assert left[1] == (0, 0) and left[0][0] == withheld, left
+                assert deny == (left[0][1] > 0 and "fspeer: refused group" in logs[1]), left
+                for vm, sock, _ in peers:
+                    vm.kill()
+                    vm.wait()
+                if observer:
+                    return logs[1]
+                if cut is not None:
+                    assert "fspeer: link restarted" in logs[1 - cut_side]
+                return recovered
             if all(vm.poll() is not None for vm, _, _ in peers):
-                if deny and "fspeer: refused group" in logs[1] and all(
-                        vm.returncode == 0 and "bedrock: cell 1: exit 1:" in log
-                        for (vm, _, _), log in zip(peers, logs)):
-                    return
-                if not deny and all(vm.returncode == 0 and "fspeer: sync complete" in log
-                                    and "bedrock: cell 1: exit 0:" in log
-                                    for (vm, _, _), log in zip(peers, logs)):
-                    if observer:
-                        return logs[1]
-                    if cut is not None:
-                        assert recovered is not None and "fspeer: peer restarted" in logs[1 - cut_side]
-                    return recovered
                 break
             # The merge waits in the sender's port until the observer is about to wait.
             held = observer and "fspeer: waiting for a merge" not in logs[1]
@@ -198,8 +203,8 @@ def check_projects(tmp):
     base = fs_local.boot(owner, project + ":base:" + branch, program="fs_project_base", service=program)
     assert author(base) == author(seed)
     transfer(seeded, edit, "200-299")
-    # A fresh recipient must reject the dependent edit and still accept a full replay.
-    transfer(empty, edit, "200-299", deny=True)
+    # A fresh recipient must withhold the dependent edit and still accept a full replay.
+    transfer(empty, edit, "200-299", withheld=1)
     transfer(empty, author(seed), "100-199")
     transfer(empty, edit, "200-299")
     transfer(empty, edit, "200-299")
@@ -215,7 +220,7 @@ def check_projects(tmp):
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
     escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
     assert b"Weather station" in wire and b"Clock" not in wire and escaped not in wire
-    print("fspeer: empty and seeded projects matched, missing ancestor refused, Clock stayed private")
+    print("fspeer: empty and seeded projects matched, missing ancestor withheld, Clock stayed private")
 
 
 def check_boot_options(tmp, disk, epochs, filesystem):
@@ -395,7 +400,7 @@ def fault_service(tmp):
            "  if writing then tests.fspeerfault.projecting = true")
     insert(resolver, "names.assign out groups",
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
-    insert(peer, "let result = publish g (ref stage.start) stage.bytes",
+    insert(peer, "let result = publish grants (ref stage.start) stage.bytes slot",
            "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
     source = tmp / "cut.c"
     with source.open("wb") as out:
@@ -444,7 +449,7 @@ def main():
         assert len(bundle) == 15  # eight physical rows and seven bodies
         scratch = tmp / "interrupted.img"
         copy_disk(disks[1], scratch)
-        pair(disks[0], scratch, epochs[0], grants[0], pull_ids="1010-1099", deny=True)
+        pair(disks[0], scratch, epochs[0], grants[0], pull_ids="1010-1099", deny=True, withheld=7)
         assert inspect(scratch) == before
         print("fspeer: refused out-of-range group, original generation reopened")
         recovered = pair(disks[0], scratch, epochs[0], grants[0], cut="inventory")

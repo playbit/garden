@@ -287,12 +287,15 @@ static struct {
     int64_t        boot;
     uint64_t       next, deadline;
 } fs_restarting;
-/* A disposable link admits one author's epoch in one subtree and birth range. */
+/* A disposable link carries one author's epoch in one subtree, birth range
+ * and direction per grant (sys.fs.peer.Grant). A zero author is the mount
+ * that writes that direction. */
+#define FS_PEER_GRANTS 8
 struct fs_peer_grant {
     uint64_t author[2];
     int64_t  scope, first, last, pulling;
 };
-static struct fs_peer_grant fs_pair[2];
+static struct fs_peer_grant fs_pair[FS_PEER_GRANTS];
 static int64_t              fs_peer_local;
 static void                 fs_pairing(const char* p);
 
@@ -1561,19 +1564,11 @@ static void fs_selection(const char* p) {
         fail("fsids=: invalid allocation interval");
 }
 
-static const char* fs_grant(const char* p, struct fs_peer_grant* g) {
-    if (length(p, 6) < 6 || (memcmp(p, "pull,", 5) && memcmp(p, "send,", 5)))
-        fail("fspeer=: expected pull or send");
-    g->pulling = *p == 'p';
-    p += 5;
-    g->scope = fs_number(&p);
-    if (*p++ != ',')
-        fail("fspeer=: expected allocation interval");
-    g->first = fs_number(&p);
-    if (*p++ != '-')
-        fail("fspeer=: expected first-last");
-    g->last = fs_number(&p);
-    if (*p++ != ',' || length(p, 32) < 32 || g->scope < 1 || g->first < 2 || g->last < g->first)
+static const char* fs_author(const char* p, struct fs_peer_grant* g) {
+    const char* own = g->pulling ? "peer" : "self";
+    if (length(p, 4) == 4 && !memcmp(p, own, 4))
+        return p + 4;
+    if (length(p, 32) < 32)
         fail("fspeer=: invalid scope, interval or author");
     for (uint32_t i = 0; i < 32; i++) {
         int d = hex_digit(p[i]);
@@ -1581,17 +1576,39 @@ static const char* fs_grant(const char* p, struct fs_peer_grant* g) {
             fail("fspeer=: expected a hexadecimal epoch");
         g->author[i / 16] = g->author[i / 16] * 16 + (uint32_t)d;
     }
+    if (!(g->author[0] | g->author[1]))
+        fail("fspeer=: expected a hexadecimal epoch");
     return p + 32;
 }
 
+/* ROLE,SCOPE,FIRST-LAST,AUTHOR[/AUTHOR...] and further grants after +. */
 static void fs_pairing(const char* p) {
-    p = fs_grant(p, &fs_pair[0]);
-    if (*p == '+') {
-        p = fs_grant(p + 1, &fs_pair[1]);
-        if (fs_pair[0].pulling == fs_pair[1].pulling
-            || (fs_pair[0].first <= fs_pair[1].last && fs_pair[1].first <= fs_pair[0].last)
-            || !memcmp(fs_pair[0].author, fs_pair[1].author, sizeof fs_pair[0].author))
-            fail("fspeer=: return direction needs a distinct writer and birth range");
+    uint32_t n = 0;
+    for (;;) { /* Bound: the grants, or the end of the message */
+        struct fs_peer_grant g = { 0 };
+        if (length(p, 6) < 6 || (memcmp(p, "pull,", 5) && memcmp(p, "send,", 5)))
+            fail("fspeer=: expected pull or send");
+        g.pulling = *p == 'p';
+        p += 5;
+        g.scope = fs_number(&p);
+        if (*p++ != ',')
+            fail("fspeer=: expected allocation interval");
+        g.first = fs_number(&p);
+        if (*p++ != '-')
+            fail("fspeer=: expected first-last");
+        g.last = fs_number(&p);
+        if (*p != ',' || g.scope < 1 || g.first < 2 || g.last < g.first)
+            fail("fspeer=: invalid scope, interval or author");
+        do {
+            if (n == FS_PEER_GRANTS)
+                fail("fspeer=: too many authors");
+            g.author[0] = g.author[1] = 0;
+            p = fs_author(p + 1, &g);
+            fs_pair[n++] = g;
+        } while (*p == '/');
+        if (*p != '+')
+            break;
+        p++;
     }
     if (*p)
         fail("fspeer=: unexpected text after epoch");
@@ -1632,7 +1649,7 @@ static void roles(void) {
     display_owner = role("compositor=");
     gateway = role("gateway=");
     peer_cell = role("peer=");
-    for (uint32_t i = 0; i < 2; i++) {
+    for (uint32_t i = 0; i < FS_PEER_GRANTS; i++) {
         const struct fs_peer_grant* g = &fs_pair[i];
         if (g->scope
             && (peer_cell == NONE || fs == NONE
@@ -3178,16 +3195,10 @@ static void wire_session(void) {
         if (fs_pair[0].scope) {
             int64_t child, admin = boot_channel(&child);
             int64_t caps[] = { peer, fs_peer_local };
-            /* sys.fs.transport.Boot: two directions and two Mailbox slots. */
+            /* sys.fs.transport.Boot */
             struct {
-                int64_t             first, second;
                 struct sys_cap_slot port, owner;
-            } boot = {
-                .first = fs_pair[0].pulling,
-                .second = fs_pair[1].scope ? fs_pair[1].pulling : -1,
-                .port.tag = 1,
-                .owner.tag = 1
-            };
+            } boot = { .port.tag = 1, .owner.tag = 1 };
             if (cell_msg_send(admin, &boot, sizeof boot, caps, 2, 0) < 0)
                 fail("filesystem peer boot");
             drop(admin);
@@ -3670,9 +3681,10 @@ static int64_t send_fs_mount(
         return r;
     struct {
         struct fs_mount      mount;
-        struct fs_peer_grant grants[2];
+        struct fs_peer_grant grants[FS_PEER_GRANTS];
         struct sys_cap_slot  rx, tx;
-    } paired = { .mount = *m, .grants = { fs_pair[0], fs_pair[1] }, .rx.tag = 1, .tx.tag = 1 };
+    } paired = { .mount = *m, .rx.tag = 1, .tx.tag = 1 };
+    memcpy(paired.grants, fs_pair, sizeof fs_pair);
     uint32_t count = n;
     r = cell_cap_clone(service, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     if (r >= 0) {

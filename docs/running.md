@@ -3380,13 +3380,15 @@ original default filesystem. These standalone boots exclude installed
 roots, Source, the replicator and the vault. Use the signed invitation
 flow below for account sharing. The selector identifies a filesystem
 and confers no peer authority. The plain link relies on trusted operators
-and transport at both ends.
+and transport at both ends. Nothing on it proves who wrote a record, so it is
+not a shared project with several enrolled writers. That needs the signed
+[membership](file_system.md#membership-and-epochs-step-7-design) flow.
 
 The project test sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
-name and epoch, tries a missing parent, reconnects and verifies the
-reopened receipts. A plain paired group can arrive before its blob.
+name and epoch, sees an edit withheld for its missing parent, reconnects and
+verifies the reopened receipts. A plain paired group can arrive before its blob.
 An explicit project grant also transfers the bytes of eligible single-file
 closes up to 96 bytes. Give that grant only to a recipient authorized for
 those contents. The test reopens the changed bytes and maps the original.
@@ -3400,14 +3402,25 @@ use 2 GiB. For each connection the harness boots both disks with the paired
 filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
 transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
 It connects their private Unix sockets and
-forwards bytes. Init supplies the local grant from
-`fspeer=send,scope,first-last,epoch` or `fspeer=pull,scope,first-last,epoch`.
-Here `scope` is the subtree File ID and `epoch` is the author's two
-unsigned mount words, each printed as 16 hexadecimal digits. Use fresh
+forwards bytes. The [link](kvts.md#paired-filesystem-link) stays open and
+carries each new edit until a guest stops.
+
+Init takes the local grants from `fspeer=`, joined with `+`:
+
+```text
+fspeer=send,1,1000-1099,self/6a0f…+pull,1,2000-2099,peer
+```
+
+Each grant is `send` or `pull`, the subtree's File ID, the range that its new
+files may use, and up to eight writers over all grants, separated by `/`. A
+writer is one mount. Every mount writes under a new name, which the owner
+prints as `fspeer: this mount writes as` 32 hexadecimal digits. `self` is this
+mount when sending. `peer` is whichever mount the other end announces when
+pulling. Name an earlier mount, or a third person whose edits this link
+relays, by those digits on both sides. The value holds 231 bytes. Use fresh
 disjoint birth ranges on writable boots. The trusted host chooses both ports
-and grants. A pull installs only complete groups from the named epoch.
-Append a second grant with `+` to reverse direction on the same connection.
-Each side names the same two authors in the same order, with complementary roles.
+and grants. When both ends have nothing left to send, each transport prints
+`fspeer: in step` with the records that wait for an ancestor and those refused.
 
 The test boots both disks again with the ordinary filesystem protocol.
 It compares every visible row, conditional token, body head and index entry,
@@ -3416,7 +3429,7 @@ the target filesystem offline. For power cuts it builds a temporary copy of
 the same owner with stop points, kills the VM at the selected point, inspects
 the rebooted disk, then reconnects it to the same surviving transport. One
 cut restarts the recipient during inventory comparison with an old ready
-and root still queued in the relay. The return-direction test also cuts the
+and greeting still queued in the relay. The return-direction test also cuts the
 original sender while it is receiving.
 Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment
