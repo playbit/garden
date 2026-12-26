@@ -45,6 +45,15 @@ fn refused = {
   assert fs.restore m std.fs.Ok == std.fs.Denied
 }
 
+-- A project that could not get branches keeps the disk's room.
+fn abandoned = {
+  use sys.fs
+  assert fs.retention.reserve () == 0
+  fs.collection.abandon ()
+  var none = arr 1 byte
+  assert recordread (fs.retention.reservekey ()) 0 none[0..0] < 0
+}
+
 fn main = {
   use sys.fs.branch sys.fs
   let stage = fs_project_branches.next 3
@@ -60,6 +69,7 @@ fn main = {
   let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
   assert try recv ended
   if stage == 0 then assert branch.create (name ()) == std.fs.Ok
+  if stage == 0 then abandoned ()
   if stage == 1 then {
     swept ()
     assert branch.create (late ()) == std.fs.Ok
