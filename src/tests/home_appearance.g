@@ -350,12 +350,19 @@ fn failures s ref std.fs.Session, one ref Desk, two ref Desk = {
   assert (tell two Save 0 0 "").failure == fs.Conflict
   home_clock.holds s own_file "window = blue\n"
   let _ = tell two Discard 0 0 ""
-  home_clock.put s own_file "window = #000000\n"
-  while (tell two Look 0 0 "").problem != appearance.Faint { yield () }
-  assert worn (tell two Look 0 0 "") 0x202428
   let replaced = tell two Renew 0 0 ""
   assert replaced.problem == appearance.Fine && replaced.failure == fs.Ok && replaced.file == own_file && replaced.page.text == 0xF0F0F0
   print "home_appearance: unusable colors changed no desktop and were replaced on request\n"
+  home_clock.put s own_file "# Anna's text and Ben's window\nwindow = #777777\ntext = #777777\n"
+  let merged = tell two Hears 0 0x777777 ""
+  assert merged.problem == appearance.Fine && merged.page.window == 0x777777 && merged.page.text == 0x777777 && worn merged 0x202428
+  assert worn (tell two Paint 1 0xF0F0F0 "") 0x202428
+  let mended = tell two Save 0 0 ""
+  assert mended.failure == fs.Ok && !mended.changed && worn mended 0x777777
+  home_clock.holds s own_file "# Anna's text and Ben's window\nwindow = #777777\ntext = #F0F0F0\n"
+  let _ = tell two Paint 0 0x202428 ""
+  assert worn (tell two Save 0 0 "") 0x202428
+  print "home_appearance: colors that cannot be read were shown, not worn, and mended\n"
   let file = fs.lookup s (tell two Open 0 0 "Evening").file
   assert (fs.delete s file.file (std.session.request ())).status == fs.Ok
   fs_namespace.release s file.file

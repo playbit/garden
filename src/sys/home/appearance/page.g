@@ -184,9 +184,10 @@ fn state pane ref files.Browser, f ref Form, p look.Palette = {
     }
   }
   let waiting = s.changed != 0 || loose s
+  let usable = theme || legible p
   ui.box { row = true, gap = 6 } {
     if waiting then {
-      if (theme || legible p) && look.button 65 "Save" true then save ()
+      if usable && look.button 65 "Save" true then save ()
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
     if theme then use_button p (s.changed == 0)
@@ -194,13 +195,13 @@ fn state pane ref files.Browser, f ref Form, p look.Palette = {
     if s.changed == 0 && link.now.file.file != 0 && look.button 63 "Edit as Text" false then document.edit link pane.window (title ())
     if s.changed == 0 then send_button ()
   }
-  if link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
-  if waiting && (theme || legible p) then return ui.para (if theme then "Save or discard these changes to open another theme." else "These changes have not been saved.") look.colors.quiet
+  if usable && link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
+  if waiting && usable then return ui.para (if theme then "Save or discard these changes to open another theme." else "These changes have not been saved.") look.colors.quiet
   about p
 }
 
 fn about p look.Palette = {
-  if !legible p then return std.ui.para "A desktop cannot use these. Text needs more contrast with windows, or window titles with the desktop." look.colors.text
+  if !legible p then return std.ui.para (if subject == Desktop then "These are too hard to read, so the desktop keeps its last colors. Text needs more contrast with windows, or window titles with the desktop." else "A desktop cannot use these. Text needs more contrast with windows, or window titles with the desktop.") look.colors.text
   if subject != Desktop && sheets[OURS].changed != 0 then return std.ui.para "This desktop has unsaved changes. Save or discard them to use these colors." look.colors.quiet
   if same p sheets[OURS].palette then std.ui.para "This desktop uses these colors." look.colors.quiet
 }
@@ -240,12 +241,8 @@ fn unsaved failure std.fs.Status -> str = match failure {
 
 fn refused problem Problem, line int -> buffer 128 byte = {
   var out = buffer 128 byte
-  if problem == Text || problem == Both || problem == Faint then {
-    data.add128 (ref out) (match problem {
-      Text => "The document is not a short text file."
-      Both => "The document has two versions from different computers."
-      _ => "The document's text or window titles are too hard to read, so the colors stayed."
-    })
+  if problem == Text || problem == Both then {
+    data.add128 (ref out) (if problem == Text then "The document is not a short text file." else "The document has two versions from different computers.")
     return out
   }
   data.add128 (ref out) (look.num "Line " line)

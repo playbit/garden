@@ -119,6 +119,13 @@ fn answered l ref Link, message opt State -> bool = {
   false
 }
 
+-- Once a person has been told of a newer text, or there is no document to
+-- save over, a draft goes on from what is shown. Any other failure leaves
+-- the base, so a text that changed since is still a conflict.
+fn rebase l ref Link = {
+  if l.failure == std.fs.Conflict || l.now.file.file == 0 then l.base = l.now.edition
+}
+
 -- What the desktop needs to open a document in another program.
 type Volume = rec tx opt wchan std.fs.Attach
 

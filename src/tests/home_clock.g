@@ -183,11 +183,15 @@ fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   assert kept.status == fs.Ok && kept.problem == sys.home.clock.Fine
   let pressed = tell desk Change 15
   assert pressed.failure == fs.Full && pressed.status == fs.Ok && pressed.draft
-  let _ = tell desk Discard 0
   print "home_clock: the last reading stood while every session was taken\n"
   put s kept.file "offset_minutes = 90\n"
   trim held
-  assert (tell desk Hears 90).status == fs.Ok
+  assert (tell desk Hears 90).draft
+  let late = tell desk Save 0
+  assert late.failure == fs.Conflict && late.draft && late.offset == 90
+  holds s kept.file "offset_minutes = 90\n"
+  let _ = tell desk Discard 0
+  print "home_clock: a save that failed did not go over a later one\n"
   assert (tell desk Change 255).offset == 345
   print "home_clock: the file was followed again once a session was free\n"
 }

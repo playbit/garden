@@ -127,7 +127,7 @@ fn submit = {
 
 fn save = {
   if link.busy then return
-  link.base = link.now.edition
+  document.rebase (ref link)
   submit ()
 }
 
