@@ -17,7 +17,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from compiler_checks import no_compiler
-from desktop.recovery import HOME, show_home
+from desktop.recovery import HOME, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -526,18 +526,19 @@ fn finish = {
                 assert "second edition" in garden("src", "show", "main", "child.main")
                 assert "build port unavailable" in garden("src", "build", "child.main", ok=False).lower()
 
-                def click(text, after=0):
+                def click(text, after=0, before=1280):
                     while True:
                         scene = garden("tree")
                         for x, y in re.findall(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*"{text}"', scene):
-                            if float(x) > after and float(y) >= 103:  # below the window title and thread toolbar
+                            if after < float(x) < before and float(y) >= 32:  # below the caption
                                 garden("input", f"move {round(float(x))+4} {round(float(y))+4}", "down left", "up left")
                                 return float(x)
                         assert time.monotonic() < until, scene
                         time.sleep(.05)
 
-                click("Source")
-                column = click("child")
+                # The gateway inspector also has a field labelled Source.
+                click("Source", before=256)
+                column = click("child", after=256)
                 click("main", column)
                 expected = f"G4 Home: {definition[0]} {definition[0]} {definition[1]}"
                 while True:
@@ -575,8 +576,17 @@ fn finish = {
         changed = stage()
         assert changed != desktop
         garden("halt")
-        log = garden("boot", "console=1", "network=0", "buildport=0", "offscreen=1",
-                     "input=tests/boot-home.input", "system=" + changed)
+        garden("boot", "service=0", "network=0", "buildport=0", "offscreen=1",
+               "input=tests/boot-home.input", "system=" + changed)
+        show_home(garden)
+        garden("input", "move 16 71", "down left", "up left")
+        garden("input", "move 1096 764", "down left", "up left")
+        keys = (34, 30, 19, 32, 18, 49)  # garden
+        garden("input", *(f"key {key} {event}" for key in keys for event in ("down", "up")))
+        wait(lambda: '"garden"' in garden("tree"), "the typed draft")
+        garden("input", "key 105 down", "key 105 up")
+        log = wait_off()
+        assert f"the root {changed} in slot trial" in log, log
         assert "G4 Home: expanded Source and typed garden" in log, log
         first_frame = log.index("compositor: frame 1 composited")
         assert first_frame < log.index("G4 Home: drawing") < log.index("init: G root ready"), log
