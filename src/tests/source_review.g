@@ -30,7 +30,15 @@ fn revisions = {
   weather sys.review.SOURCE (text "const SCALE int = 3\n\nconst POLL int = 30\n\n" SHOWN "")
 }
 
-fn ask state ref sys.gateway.State, picks str -> int = {
+fn none -> sys.review.Picks = sys.review.Picks { }
+
+fn one key arr 32 byte -> sys.review.Picks = {
+  var out = sys.review.Picks { names = 1 }
+  sys.review.put (ref out.keys) key
+  out
+}
+
+fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
   use sys.review sys.gateway.service
   let body = review.request picks
   let digest = sha256 body
@@ -68,7 +76,7 @@ fn ask state ref sys.gateway.State, picks str -> int = {
     }
     state.service.answers.ready = Some reply
   }
-  review.compared r.status picks
+  review.compared digest r.status
   print "review: status " r.status ", " review.items.len " items, " (review.open ()) " open, " body.len " bytes, " (int spent / 1000) " us\n"
   if review.said.len > 0 then print review.said[0..review.said.len]
   r.status
@@ -97,7 +105,7 @@ fn file path str, text str = {
 fn check state ref sys.gateway.State = {
   use sys.review
   revisions ()
-  assert ask state "" == 0 && review.outcome == review.Planned
+  assert ask state (none ()) == 0 && review.outcome == review.Planned
   let scale = item review.Conflict "weather.SCALE"
   has scale review.BASE "const SCALE int = 1"
   has scale review.TARGET "const SCALE int = 2"
@@ -110,10 +118,10 @@ fn check state ref sys.gateway.State = {
   file "weather/sensor.g" SENSOR
   file "weather.g" (text "const SCALE int = 2\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
   print "review: retained the common move once, trend and the poll fix\n"
-  assert ask state scale.key == 0
+  assert ask state (one scale.key) == 0
   file "weather.g" (text "const SCALE int = 3\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
   weather review.CANDIDATE (text "const SCALE int = 4\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
-  assert ask state "" == 0 && review.open () == 1
+  assert ask state (none ()) == 0 && review.open () == 1
   let edited = item review.Conflict "weather.SCALE"
   assert review.same edited.key scale.key && !review.same edited.holds scale.holds
   has edited review.CANDIDATE "const SCALE int = 4"
@@ -121,15 +129,15 @@ fn check state ref sys.gateway.State = {
   assert review.ready ()
   revisions ()
   weather review.CANDIDATE (text "const SCALE int = 5\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
-  assert ask state "" == 0 && review.open () == 1 && !review.ready ()
+  assert ask state (none ()) == 0 && review.open () == 1 && !review.ready ()
   print "review: bound the decision to the candidate that was checked\n"
   revisions ()
   weather review.CANDIDATE (text "const SCALE int = true\n\nconst POLL int = 30\n\n" SHOWN "")
-  assert ask state "" == 1 && review.outcome == review.Unchecked && review.said.len > 0
+  assert ask state (none ()) == 1 && review.outcome == review.Unchecked && review.said.len > 0
   item review.Unread ""
   revisions ()
   weather review.CANDIDATE "fn ("
-  assert ask state "" == review.UNLIKE && review.outcome == review.Files
+  assert ask state (none ()) == review.UNLIKE && review.outcome == review.Files
   item review.Whole "weather.g"
   item review.Unread ""
   assert !review.ready ()
@@ -141,23 +149,37 @@ fn retake state ref sys.gateway.State = {
   use sys.review
   var plans = arr 2 review.Span
   var kept = buffer byte
+  var picks = review.Picks { }
   trim review.decisions
   for i in 0..2 {
     revisions ()
-    assert ask state (review.picks ()) == 0
+    assert ask state picks == 0
     let start = kept.len
     review.put (ref kept) review.planned
     plans[i] = review.Span { true, start, kept.len }
     review.decide (item review.Conflict "weather.SCALE") review.Source
+    picks = review.picks ()
   }
   review.reset ()
   review.give review.BASE kept[plans[0].start..plans[0].end]
   weather review.TARGET (text "-- Mine\n\nconst SCALE int = 2\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
   review.give review.SOURCE kept[plans[1].start..plans[1].end]
-  assert ask state "" == 0 && review.open () == 0
+  assert ask state (none ()) == 0 && review.open () == 0
   file "weather.g" (text "-- Mine\n\nconst SCALE int = 3\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
   trim review.decisions
   print "review: took one side and kept the person's edits\n"
+}
+
+-- An answer that arrives after an input changed says nothing about it.
+fn late = {
+  use sys.review
+  revisions ()
+  let digest = sha256 (review.request (none ()))
+  weather review.TARGET "const SCALE int = 5\n"
+  review.begin ()
+  review.compared digest 0
+  assert review.outcome == review.Unasked && !review.ready ()
+  print "review: dropped a late answer\n"
 }
 
 -- Nothing is ready until this very candidate was compared.
@@ -170,7 +192,7 @@ fn unasked state ref sys.gateway.State = {
     weather review.CANDIDATE (if n == 0 then good else "fn (")
     assert !review.ready ()
     if n == 0 then {
-      assert ask state "" == 0
+      assert ask state (none ()) == 0
       review.decide (item review.Conflict "weather.SCALE") review.Edited
       assert review.ready ()
       weather review.CANDIDATE "fn ("
@@ -230,7 +252,7 @@ fn libraries state ref sys.gateway.State = {
     for side in 0..3 {
       bound side (if turn == 2 && side == 2 then "G1\nlib.run 0000000000000000000000000000000000000000000000000000000000000000\n" else lines[n * side..n * side + n])
     }
-    let status = ask state (if turn == 1 then picked[0..32] else "")
+    let status = ask state (if turn == 1 then one picked else none ())
     if turn == 2 then {
       assert status == 2 && review.outcome == review.Unavailable && review.items.len == 0
       continue
@@ -258,11 +280,11 @@ fn deleted state ref sys.gateway.State = {
   use sys.review
   review.reset ()
   for side in 0..3 { icons side }
-  assert ask state "" == 0 && review.outcome == review.Planned && !review.ready ()
+  assert ask state (none ()) == 0 && review.outcome == review.Planned && !review.ready ()
   var plan = buffer byte
   review.put (ref plan) review.planned
   review.give review.CANDIDATE plan
-  assert ask state "" == review.UNLIKE && review.outcome == review.Files && !review.ready ()
+  assert ask state (none ()) == review.UNLIKE && review.outcome == review.Files && !review.ready ()
   print "review: a plan without its icon is not ready\n"
 }
 
@@ -282,7 +304,7 @@ fn destinations state ref sys.gateway.State = {
   destination review.BASE "" ""
   destination review.TARGET "w/sensor.g" "fn read -> int = 1\n"
   destination review.SOURCE "w/device.g" "fn read -> int = 2\n"
-  assert ask state "" == 0 && review.open () == 1
+  assert ask state (none ()) == 0 && review.open () == 1
   let asked = item review.Competing "w.read"
   has asked review.TARGET "w.sensor.read\n"
   has asked review.SOURCE "w.device.read\n"
@@ -319,7 +341,7 @@ fn large state ref sys.gateway.State = {
   }
   let kept = review.revisions.len
   for _ in 0..3 {
-    assert ask state "" == 0 && review.items.len == 2 && review.changes.len == 1 && review.open () == 0 && review.revisions.len == kept
+    assert ask state (none ()) == 0 && review.items.len == 2 && review.changes.len == 1 && review.open () == 0 && review.revisions.len == kept
   }
   print "review: compared a project in pieces\n"
 }
@@ -342,6 +364,7 @@ fn main boots rchan sys.gateway.Boot = {
     } else if b.kind == u32 sys.BootAgent then {
       check (ref state)
       retake (ref state)
+      late ()
       destinations (ref state)
       large (ref state)
       unasked (ref state)
