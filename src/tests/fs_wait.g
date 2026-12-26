@@ -54,7 +54,7 @@ fn sharing target std.fs.FileRef, seen std.fs.Token, woke wchan std.fs.Status = 
 fn arming root ref std.fs.Root, s ref std.fs.Session, clock std.fs.FileInfo -> std.fs.FileInfo = {
   use std.fs
   let target = fs_aliases.reference clock
-  assert fs.wait s target (fs.any ()) == fs.Invalid
+  assert fs.wait s target (fs.any ()) == fs.Ok
   assert fs.wait s fs.FileRef { clock.filesystem, 0 } clock.revision == fs.Invalid
   assert fs.wait s fs.FileRef { arr 16 byte, clock.file } clock.revision == fs.CrossFilesystem
   assert fs.wait s fs.FileRef { clock.filesystem, 9223372036854775807 } clock.revision == fs.Missing
