@@ -51,7 +51,7 @@ fn threads g ref std.gateway.Gateway = {
     let r = if bound then buffer 64 byte else data.refname t
     let s = if bound then buffer 64 byte else data.sessionname t
     let waits = if bound || llm.on || llm.running t then 0 else data.waiting t
-    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) th.name th.summary r s th.origin then print "home: thread " t " was not sent to the gateway\n"
+    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) th.name th.summary r s th.origin[0..look.fit th.origin 63] then print "home: thread " t " was not sent to the gateway\n"
   }
   done g std.gateway.MsgThreads data.threads.len
 }
@@ -106,7 +106,7 @@ fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
 fn say g ref std.gateway.Gateway, q std.gateway.ThreadSay, text str = {
   use std.gateway std.ui
   let t = int q.thread
-  if t >= data.threads.len || data.threads[t].state == data.Branch || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
+  if t >= data.threads.len || data.threads[t].state == data.Branch || !views.open t || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
     done g gateway.MsgThreadSay (-1)
     return
   }
@@ -150,7 +150,7 @@ fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
     return
   }
   let name = q.which == u32 gateway.ThreadName
-  let ok = t < data.threads.len && data.threads[t].state != data.Branch && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
+  let ok = t < data.threads.len && data.threads[t].state != data.Branch && views.open t && text.len > 0 && oneline text && (name && text.len < 64 || q.which == u32 gateway.ThreadSummary && text.len < 256)
   if !ok then {
     done g gateway.MsgThreadSet (-1)
     return

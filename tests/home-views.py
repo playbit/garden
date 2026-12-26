@@ -300,6 +300,12 @@ def third(link, shot):
     wait('"No messages yet[^"]*"')
     talk("Harbour")
     wait('"make the sky grey"[\\s\\S]*"You no longer have access to this version."')
+    for words in (("say", "2", "still here"), ("name", "2", "Another name")):
+        try:
+            garden("thread", *words)
+        except subprocess.CalledProcessError:
+            continue
+        raise AssertionError(("an agent wrote after access ended", words))
     shot("kept")
     print("A replacement with the same name did not inherit the link or an ended grant", flush=True)
 

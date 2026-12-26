@@ -42,7 +42,11 @@ fn moved v int = {
 
 -- Cut anywhere, it is no link or names a project Home does not have.
 fn main = {
-  use sys.home.views sys.home sys.home.links sys.home.files std.fs std.ap
+  use sys.home.views sys.home sys.home.links sys.home.files sys.home.data std.fs std.ap
+  data.live = false
+  data.begin ()
+  data.branch "main" ""
+  data.branch "stable" ""
   let project = try decode arr 16 byte "identity-project"
   let revision = sha256 "R100"
   let grants, _ = channel fs.Attach 1
@@ -80,7 +84,14 @@ fn main = {
   let first = links.text views.Target { draft, 100 }
   let _ = std.ui.set (ref pane.field) pane.input first
   assert links.open pane == fs.Ok && files.choice.view == draft && files.choice.id == 100
+  assert data.discuss project 12 "Weather" "Draft" "make the sky grey"
+  let t = data.talk project 12
+  assert t >= 0 && views.open t
+  let _ = views.admit { filesystem = project, branch = 12 } "Climate" "Draft" fs.Root { clone grants }
+  views.recall ()
+  assert data.same data.threads[t].project "Climate"
   views.withdraw draft
+  assert !views.open t
   assert links.open pane == fs.Missing
   let other = views.admit { filesystem = project, branch = 13 } "Weather" "Draft" fs.Root { clone grants }
   assert other == 4 && links.open pane == fs.Missing
