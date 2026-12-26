@@ -29,7 +29,9 @@ fn view file int -> std.fs.Session = {
 fn pinned info ref std.fs.FileInfo -> std.fs.Session = {
   let status, s = std.fs.exact (ref root) (try decode std.fs.Digest info.descriptor[32..64])
   assert status == std.fs.Ok
-  try s
+  var exact = try s
+  assert sys.fs.blobs.same (sha256 (selected exact)) info.descriptor[32..64]
+  exact
 }
 
 fn selected s ref std.fs.Session -> std.fs.Revision = {
