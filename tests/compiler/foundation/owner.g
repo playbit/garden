@@ -78,6 +78,10 @@ fn report name str, bytes str = {
 
 fn build authority ref cap Instance, compiler ref Image, index int, name str -> Image = {
   let input = if index == 3 && edited.len != 0 then image edited[0..edited.len] else image (request index)
+  compile authority compiler input name
+}
+
+fn compile authority ref cap Instance, compiler ref Image, input Image, name str -> Image = {
   let tx, rx = channel arr byte 2
   let child = start authority compiler "compiler" builder.Job { clone input.binary, input.size, tx }
   var stream = tests.direct_link.Input { rx = rx }

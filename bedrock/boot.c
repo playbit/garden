@@ -19,6 +19,7 @@
 #include "cell/sys.h"
 #include "bedrock/cap.h"
 #include "bedrock/linux.h"
+#include "bedrock/host.h"
 #include "bedrock/print.h"
 #include "bedrock/sha256.h"
 #include "bedrock/store.h"
@@ -174,9 +175,19 @@ static void boot_id(uint64_t id[2]) {
     memcpy(id, h, 2 * sizeof(uint64_t));
 }
 
+static void foundation_id(uint64_t id[2]) {
+    static const char salt[] = "garden foundation";
+    uint8_t           h[32];
+    sha256(salt, sizeof salt, h);
+    memcpy(id, h, 16);
+}
+
 int boot_space_is(const uint64_t id[2]) {
     uint64_t b[2];
     boot_id(b);
+    if (id[0] == b[0] && id[1] == b[1])
+        return 1;
+    foundation_id(b);
     return id[0] == b[0] && id[1] == b[1];
 }
 
@@ -193,35 +204,36 @@ uint32_t boot_space_index(void) {
     return (uint32_t)space;
 }
 
-/* SHA-256 of the file Bedrock was executed from, into self_hash, read in
- * pieces. Bound: 1,024 pieces of 64 KiB, far above any Bedrock. */
-static void hash_self(void) {
+/* Bound each immutable boot file to 1024 reads of 64 KiB. An absent
+ * or unreadable inactive image cannot disqualify the working one. */
+static bool hash_file(int64_t dir, const char* path, uint8_t out[32]) {
     static uint8_t piece[65536];
-    int64_t        fd = linux_openat(LINUX_AT_FDCWD, self, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
-    if (fd < 0) {
-        bedrock_die("boot: cannot open the file Bedrock was executed from");
-    }
+    int64_t        fd = linux_openat(
+        dir, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW | LINUX_O_NONBLOCK);
+    if (fd < 0)
+        return false;
     struct sha256 h;
     sha256_init(&h);
-    uint32_t turn = 0;
-    for (; turn < 1024; turn++) {
+    bool complete = false;
+    for (uint32_t i = 0; i < 1024; i++) {
         int64_t n = linux_read(fd, piece, sizeof piece);
-        if (n == -LINUX_EINTR) {
+        if (n == -LINUX_EINTR)
             continue;
-        }
-        if (n < 0) {
-            bedrock_die("boot: cannot read the file Bedrock was executed from");
-        }
-        if (n == 0) {
+        if (n <= 0) {
+            complete = n == 0 && i != 0;
             break;
         }
         sha256_update(&h, piece, (uint64_t)n);
     }
-    if (turn == 1024 || linux_close(fd) < 0) {
-        bedrock_die(
-            "boot: the file Bedrock was executed from is larger than 64 MiB, or will not close");
-    }
-    sha256_final(&h, self_hash);
+    if (linux_close(fd) < 0 || !complete)
+        return false;
+    sha256_final(&h, out);
+    return true;
+}
+
+static void hash_self(void) {
+    if (!hash_file(LINUX_AT_FDCWD, self, self_hash))
+        bedrock_die("boot: cannot hash the running Bedrock");
 }
 
 uint8_t build_grants[7][SHA256_SIZE];
@@ -462,23 +474,310 @@ static uint32_t choose_system(uint32_t space, const char* w) {
     power_off("nothing to boot");
 }
 
-/* Slot k's attempts, as slot_buf holds them, one more, committed with the
- * flush before anything of the slot runs: 1, or 0 with nothing changed
- * when the store has no room for the write. */
-static int count_attempt(uint32_t space, uint32_t k) {
-    struct sys_boot_slot* s = (struct sys_boot_slot*)slot_buf;
+/* The matching read filled slot_buf and slot_node. Make the new
+ * selection durable before any instruction of the trial executes. */
+static int save_block(uint32_t space, uint32_t k) {
     if (store_admit(space, k, 1) < 0) {
         return 0;
     }
     struct store_edit* e = store_edit(space, k);
     store_tx_space(space);
-    s->attempts++;
     if (store_stage(space, k, slot_buf, &slot_node, NULL, NULL, e) < 0)
         bedrock_die("bug: boot slot write failed after admission");
     store_forget(space, e);
     (void)store_tx_end();
     (void)store_flush();
     return 1;
+}
+
+static int count_attempt(uint32_t space, uint32_t k) {
+    struct sys_boot_slot* s = (struct sys_boot_slot*)slot_buf;
+    s->attempts++;
+    if (save_block(space, k))
+        return 1;
+    s->attempts--;
+    return 0;
+}
+
+/* A headless development foundation has five private files. Reserve one
+ * 64 MiB sparse range per file (hash_file's bound). A single 2 MiB
+ * block at index zero selects one of two complete sets. An inactive
+ * range is never reused while its descriptor is still published. */
+static const char* const members[] = { "bedrock", "cell", "owner", "seed", "system-assets" };
+enum {
+    MEMBERS = sizeof members / sizeof members[0],
+    FILE_BLOCKS = (64 << 20) / SYS_BLOCK_SIZE,
+    PAIR_BLOCKS = MEMBERS * FILE_BLOCKS
+};
+
+struct foundation {
+    uint8_t  digest[32];
+    uint32_t size[MEMBERS];
+};
+
+struct selection {
+    uint8_t           magic[8];
+    uint64_t          serial;
+    uint64_t          good;
+    struct foundation pair[2];
+};
+
+_Static_assert(sizeof(struct selection) == 128, "foundation selection on disk");
+
+static const uint8_t    foundation_magic[] = "GRDNAB01";
+static uint32_t         foundation_space;
+static bool             confirming;
+static struct selection running;
+
+/* Include the running kernel version. The installer is responsible for
+ * the shared kernel image itself, outside this loader's trust boundary. */
+static bool measure_pair(const char* dir, uint8_t out[32]) {
+    int64_t fd = linux_openat(
+        LINUX_AT_FDCWD,
+        dir,
+        LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW | 0x4000 /* O_DIRECTORY */);
+    if (fd < 0)
+        return false;
+    uint8_t hashes[MEMBERS + 1][32];
+    bool    ok = hash_file(LINUX_AT_FDCWD, "/proc/version", hashes[0]);
+    for (uint32_t i = 0; ok && i < MEMBERS; i++)
+        ok = hash_file(fd, members[i], hashes[i + 1]);
+    if (linux_close(fd) < 0 || !ok)
+        return false;
+    sha256(hashes, sizeof hashes, out);
+    return true;
+}
+
+static bool read_block(uint32_t k) {
+    return store_block_read(foundation_space, k, slot_buf, &slot_node) >= 0;
+}
+
+static bool publish(void) {
+    if (!read_block(0))
+        return false;
+    memcpy(slot_buf, &running, sizeof running);
+    return save_block(foundation_space, 0);
+}
+
+static bool stage_file(int64_t fd, uint32_t first, uint32_t* length) {
+    int64_t size = linux_lseek(fd, 0, LINUX_SEEK_END);
+    if (size <= 0 || (uint64_t)size > FILE_BLOCKS * SYS_BLOCK_SIZE)
+        return false;
+    *length = (uint32_t)size;
+    for (uint32_t i = 0; i < FILE_BLOCKS && size > 0; i++) {
+        uint32_t n = (uint64_t)size > SYS_BLOCK_SIZE ? SYS_BLOCK_SIZE : (uint32_t)size;
+        if (!read_block(first + i) || linux_pread64(fd, slot_buf, n, i * SYS_BLOCK_SIZE) != n)
+            return false;
+        memset(slot_buf + n, 0, SYS_BLOCK_SIZE - n);
+        if (!save_block(foundation_space, first + i))
+            return false;
+        size -= n;
+    }
+    return size == 0;
+}
+
+static bool stage_pair(const char* dir, uint32_t bank, struct foundation* pair) {
+    int64_t base = linux_openat(
+        LINUX_AT_FDCWD, dir, LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW);
+    if (base < 0)
+        return false;
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < MEMBERS; i++) {
+        int64_t fd = linux_openat(
+            base, members[i], LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW);
+        if (fd < 0) {
+            ok = false;
+            break;
+        }
+        ok = stage_file(fd, 1 + bank * PAIR_BLOCKS + i * FILE_BLOCKS, &pair->size[i]);
+        if (linux_close(fd) < 0)
+            ok = false;
+    }
+    return linux_close(base) == 0 && ok;
+}
+
+static bool restore_file(int64_t fd, uint32_t first, uint32_t size) {
+    if (!size || size > FILE_BLOCKS * SYS_BLOCK_SIZE)
+        return false;
+    for (uint32_t i = 0; i < FILE_BLOCKS && size > 0; i++) {
+        uint32_t n = size > SYS_BLOCK_SIZE ? SYS_BLOCK_SIZE : size;
+        if (!read_block(first + i) || write_all(fd, slot_buf, n) < 0)
+            return false;
+        size -= n;
+    }
+    return size == 0;
+}
+
+/* Reconstruct only the chosen files into an empty initramfs directory.
+ * A failed trial readback is overwritten with the confirmed set. */
+static bool restore_pair(uint32_t bank, const struct foundation* pair) {
+    for (uint32_t i = 0; i < MEMBERS; i++) {
+        int64_t fd = linux_openat_create(members[i], 0700);
+        if (fd < 0)
+            return false;
+        bool ok = restore_file(fd, 1 + bank * PAIR_BLOCKS + i * FILE_BLOCKS, pair->size[i]);
+        if (linux_close(fd) < 0 || !ok)
+            return false;
+    }
+    uint8_t actual[32];
+    return measure_pair(".", actual) && !memcmp(actual, pair->digest, 32);
+}
+
+/* No capability names this private, ownerless Space. A crash during the
+ * initial copy leaves an empty descriptor. Only installation can retry. */
+static void load_foundation(bool install) {
+    uint64_t id[2];
+    foundation_id(id);
+    int64_t space = store_space_find(id);
+    if (space < 0 && install)
+        space = store_space_create(id, 1 + 2 * PAIR_BLOCKS, SYS_SPACE_PRIVATE, STORE_NO_OWNER);
+    if (space < 0)
+        power_off("foundation: no installation");
+    foundation_space = (uint32_t)space;
+    uint64_t blocks, generation, flags;
+    store_space_info(foundation_space, id, &blocks, &generation, &flags);
+    if (blocks != 1 + 2 * PAIR_BLOCKS || flags != SYS_SPACE_PRIVATE
+        || store_space_owner(foundation_space) != STORE_NO_OWNER || !read_block(0))
+        power_off("foundation: invalid selection space");
+    memcpy(&running, slot_buf, sizeof running);
+    const struct selection blank = { 0 };
+    if (install && !memcmp(&running, &blank, sizeof blank)) {
+        memcpy(running.magic, foundation_magic, 8);
+        if (!measure_pair("/a", running.pair[0].digest) || !stage_pair("/a", 0, &running.pair[0])
+            || !restore_pair(0, &running.pair[0]) || !publish())
+            power_off("foundation: cannot install");
+    }
+    if (memcmp(running.magic, foundation_magic, 8) || running.good > 1)
+        power_off("foundation: unknown selection");
+}
+
+static void show_pair(const char* label, const uint8_t hash[32]) {
+    print_str(BEDROCK_STDERR, "foundation: ");
+    print_str(BEDROCK_STDERR, label);
+    print_hash(hash);
+    print_str(BEDROCK_STDERR, "\n");
+}
+
+/* Bind approval to the store, both retained choices, attempt and exact
+ * replacement. The ticket is a compare-and-swap value, not a credential.
+ * Only the operator can change the trusted kernel command line. */
+static bool approved(const char* choice, const uint8_t other[32]) {
+    uint64_t identity[2];
+    store_identity(identity);
+    struct sha256 h;
+    uint8_t       ticket[32];
+    sha256_init(&h);
+    sha256_update(&h, identity, sizeof identity);
+    sha256_update(&h, &running, sizeof running);
+    sha256_update(&h, other, 32);
+    sha256_final(&h, ticket);
+    show_pair("candidate ", other);
+    show_pair("approval ", ticket);
+    char text[65];
+    hex(ticket, text);
+    return has_key(choice, text) && !choice[64] && running.serial != UINT64_MAX;
+}
+
+/* Consume before dispatch. The same command after any reset boots
+ * the default. Publish the incoming descriptor only after readback. */
+static bool try_pair(const char* choice, uint32_t bank) {
+    struct foundation* other = &running.pair[bank];
+    struct foundation  incoming = { 0 };
+    bool               replace =
+        measure_pair("/b", incoming.digest)
+        && memcmp(incoming.digest, running.pair[running.good].digest, 32)
+        && memcmp(incoming.digest, other->digest, 32);
+    if (other->size[0])
+        show_pair(replace ? "replacing " : "retained ", other->digest);
+    if ((!replace && !other->size[0])
+        || !approved(choice, replace ? incoming.digest : other->digest))
+        return false;
+    running.serial++;
+    if (replace)
+        memset(other, 0, sizeof *other);
+    if (!publish())
+        return false;
+    if (!replace)
+        return restore_pair(bank, other);
+    if (!stage_pair("/b", bank, &incoming) || !restore_pair(bank, &incoming))
+        return false;
+    *other = incoming;
+    return publish();
+}
+
+static bool exact(const char* value, const char* expected) {
+    if (!value)
+        return false;
+    for (uint32_t i = 0; i < 64; i++) {
+        if (value[i] != expected[i])
+            return false;
+        if (!expected[i])
+            return true;
+    }
+    return false;
+}
+
+static _Noreturn void select_pair(const char* choice, const char* disk) {
+    /* Linux asm-generic/unistd.h, chdir and chroot. The payload comes
+     * only from checked store blocks, never the legacy boot slots. */
+    if (linux_call6(49, (intptr_t)"/run", 0, 0, 0, 0, 0) < 0)
+        power_off("foundation: missing run directory");
+    load_foundation(exact(choice, "install"));
+    uint32_t good = (uint32_t)running.good;
+    show_pair("default ", running.pair[good].digest);
+    bool trial = try_pair(choice, 1 - good);
+    if (!trial && !restore_pair(good, &running.pair[good]))
+        power_off("foundation: missing confirmed pair");
+    show_pair(trial ? "trial " : "boot ", running.pair[trial ? 1 - good : good].digest);
+    host_store_close_sd();
+    if (linux_call6(51, (intptr_t)".", 0, 0, 0, 0, 0) < 0)
+        power_off("foundation: cannot enter pair");
+    const char* argv[] = { "/bedrock", "/seed", "/owner", NULL };
+    const char* envp[] = { "first=1", trial ? "paired=trial" : "paired=default", disk, NULL };
+    linux_execve(argv[0], argv, envp);
+    power_off("foundation: cannot execute selected Bedrock");
+}
+
+/* Recheck after execve. Only this fixed line can reach confirmation.
+ * No system= selection, fallback root or checkout program participates. */
+void boot_foundation(uint64_t argc, const char** argv) {
+    const char* choice = word("foundation=");
+    const char* pair = word("paired=");
+    if (!choice && !pair)
+        return;
+    if (boot_again() || word("system=") || word("slot=") || boot_build_worker())
+        power_off("foundation: conflicting launch");
+    if (choice && !pair && argc == 1) {
+        const char* disk = word("store=");
+        if (disk && !exact(disk, "/sd/garden-recovery.store"))
+            power_off("foundation: unexpected store");
+        select_pair(choice, disk ? "store=/sd/garden-recovery.store" : NULL);
+    }
+    confirming = exact(pair, "trial");
+    if (choice || argc != 3 || (!confirming && !exact(pair, "default"))
+        || !exact(word("first="), "1") || !exact(self, "/bedrock") || !exact(argv[1], "/seed")
+        || !exact(argv[2], "/owner"))
+        power_off("foundation: unexpected launch");
+    load_foundation(false);
+    uint8_t actual[32];
+    if (!measure_pair("/", actual)
+        || memcmp(actual, running.pair[running.good ^ confirming].digest, 32))
+        power_off("foundation: running pair changed");
+    show_pair("running ", actual);
+}
+
+/* Only a clean exit of the exact trusted owner, after a local build
+ * and a useful reply, confirms. A halt or another cell's exit cannot.
+ * Its committed work must be durable before changing the default. */
+void boot_confirm_foundation(void) {
+    if (!confirming)
+        return;
+    (void)store_flush();
+    running.good ^= 1;
+    if (!publish())
+        power_off("foundation: cannot confirm");
+    confirming = false;
+    show_pair("confirmed ", running.pair[running.good].digest);
 }
 
 /* Confirmation is for this exact build. One source hash can be staged

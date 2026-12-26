@@ -99,7 +99,7 @@ static void install_compiler_key(int64_t dir) {
         ((volatile uint8_t*)key)[i] = 0;
 }
 
-static void* open_sd_store(bool installed, uint64_t* size) {
+static void* open_sd_store(const char* path, bool installed, uint64_t* size) {
     mount_sd();
     int64_t dir = LINUX_AT_FDCWD;
     if (installed) {
@@ -113,7 +113,7 @@ static void* open_sd_store(bool installed, uint64_t* size) {
     }
     sd_fd = linux_openat(
         dir,
-        installed ? "store" : "/sd/garden.store",
+        installed ? "store" : path,
         LINUX_O_RDWR | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW);
     if (installed && linux_close(dir) < 0)
         bedrock_die("store: closing desktop directory failed");
@@ -128,8 +128,7 @@ static void* open_sd_store(bool installed, uint64_t* size) {
     return &sd_fd;
 }
 
-/* Compare through the terminator. Only the two fixed files are eligible
- * for the SD mount and neither may be formatted on open. */
+/* Only the fixed files are eligible for the SD mount. Never format on open. */
 static bool store_path(const char* path, const char* expected, uint32_t size) {
     for (uint32_t i = 0; i < size; i++) {
         if (path[i] != expected[i])
@@ -154,10 +153,12 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
     sha256_selftest();
     static const char sd[] = "/sd/garden.store";
     static const char installed[] = "/sd/garden-dev/store";
+    static const char recovery[] = "/sd/garden-recovery.store";
     bool              desktop = store_path(path, installed, sizeof installed);
-    *format_empty = !desktop && !store_path(path, sd, sizeof sd);
+    *format_empty = !desktop && !store_path(path, sd, sizeof sd)
+                 && !store_path(path, recovery, sizeof recovery);
     if (!*format_empty)
-        return open_sd_store(desktop, size);
+        return open_sd_store(path, desktop, size);
     fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC);
     if (fd < 0) {
         print_str(BEDROCK_STDERR, "bedrock: store: cannot open ");

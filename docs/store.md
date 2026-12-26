@@ -2384,6 +2384,31 @@ Root 0 retains every authored object, including objects from an aborted
 session (docs/source.md 4). An abort deletes the session entry and its conflicts. The pages a write copies are the
 key-value store's, which a compaction reclaims (docs/kv.md 4).
 
+## Independent foundations
+
+The [headless recovery loader](running.md#independent-foundation-recovery)
+reserves a private ownerless Space with the first 16 bytes of SHA-256
+of `garden foundation` including its NUL as id. No cell can open it.
+It has 321 sparse blocks. Block zero starts with `GRDNAB01`, then a
+little-endian 64-bit attempt count, a 64-bit confirmed bank index
+(0 or 1) and two 52-byte descriptors. A descriptor holds a 32-byte
+digest and five little-endian 32-bit byte lengths. Zero means absent.
+The rest of the block is zero. Bank 0 begins at block 1 and bank 1
+at 161. Each reserves 32 blocks per file for Bedrock, launcher, first
+cell, compiler and catalog in that order. Hash the bytes of
+`/proc/version` and each file separately with SHA-256, concatenate
+the six raw hashes in order and hash again for the pair digest.
+The installer must separately verify the shared kernel and loader.
+
+An approval is SHA-256 of the 16-byte store identity, 128-byte
+selection and candidate digest. Commit the incremented count and
+clear a superseded descriptor before reusing its blocks. Publish
+a replacement only after flushing, restoring and verifying all five
+files. Hand off by executing the restored Bedrock inside that set.
+It verifies the digest again. Flush the first cell's committed work
+before committing the new default. The G4 slots below are independent
+of these banks. A reset discards the pending decision in RAM.
+
 ## The boot space
 
 A raw space of three blocks (docs/source.md 9), no key-value page in it.
