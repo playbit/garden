@@ -218,6 +218,11 @@ fn mixed s ref std.fs.Session = {
 fn labelled = {
   assert deliver 20 (small 20 1003 1 (none ()) "labelled" "x" 0 0 (none ()) 8) == std.fs.Ok
   assert deliver 21 (small 21 1003 0 (one (event 20)) "" "GRDNREV2" 0 0 (none ()) 8) == std.fs.Ok
+  -- Neither a new branch nor a new body for one can bring a kind along.
+  var s = fs_project_branches.catalogue ()
+  let empty = fs_project_branches.entry s "labelled"
+  assert deliver 23 (large 23 1009 1 3 (one (event 21)) empty.descriptor "typed" "k") == std.fs.Damaged
+  assert deliver 24 (large 24 1003 0 3 (one (event 21)) empty.descriptor "" "k") == std.fs.Damaged
   let d = std.fs.blobinfo 1 5 6 (sha256 "x")
   assert deliver 22 (large 22 1003 0 2 (one (event 20)) d "" "k") == std.fs.Ok
   var theirs = fs_project_branches.view 1003
