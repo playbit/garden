@@ -1410,8 +1410,9 @@ Take the digest from `info.descriptor[32..64]` of an entry. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body. A project without
-branches refuses both views with `Invalid`, and a file or digest that
-names none returns `Missing`. An all-zero digest is `Invalid`.
+branches refuses both views with `Invalid`. So does a file that is no
+branch, or an all-zero digest. A file or revision that is not there
+returns `Missing`.
 
 ```mermaid
 sequenceDiagram

@@ -97,15 +97,16 @@ fn mark slot int, ready ref views.Selection = {
   }
 }
 
--- The last revision a commit decoded, for the record it has yet to write.
+-- The revision that the running commit decoded, whose record is yet to be
+-- written. Whatever its result, nothing may find it here afterwards.
 type Recent = rec descriptor std.fs.BlobInfo, tips Tips
 
-global recent Recent
+global recent opt Recent
 
 fn describe tips Tips, created int, modified int -> std.fs.BlobInfo = {
   let bytes = encode tips
   let d = std.fs.blobinfo bytes.len created modified (sha256 bytes)
-  recent = Recent { d, tips }
+  recent = Some Recent { d, tips }
   d
 }
 
@@ -115,7 +116,7 @@ fn describe tips Tips, created int, modified int -> std.fs.BlobInfo = {
 -- bytes, so none of theirs is a revision.
 fn named d str -> opt Tips = {
   if d.len != 64 || load int d 8 > SIZE then return None
-  if blobs.same d recent.descriptor then return Some recent.tips
+  if let r = recent then if blobs.same d r.descriptor then return Some r.tips
   for j in 0..history.len {
     let i = history.len - 1 - j
     let h = ref history[i]

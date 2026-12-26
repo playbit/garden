@@ -5,10 +5,12 @@
 type View = rec
   branch int,
   digest std.fs.Digest,
-  tips revision.Tips,
+  shown Groups,
   root int,
-  count int,
   sessions int
+
+-- One bit for each of the journal's groups.
+type Groups = rec bits arr group_wire.WORDS u64
 
 const VIEWS int = SESSIONS + 1
 
@@ -42,19 +44,33 @@ fn mounted count int -> Selection = {
   ready
 }
 
--- Which of the first count groups a view shows.
-fn selection view int, count int -> Selection = {
+fn packed ready view resolver.Admission -> Groups = {
+  var g = Groups { }
+  for i in 0..ready.len {
+    if ready[i] == resolver.Ready then g.bits[i / 64] = g.bits[i / 64] | u64 1 << u64 (i % 64)
+  }
+  g
+}
+
+-- The groups whose files the view has now. A closed branch keeps those its
+-- open sessions last saw.
+fn installed view int -> Selection = {
+  let count = publication.groups.len
   if view == 0 then return mounted count
   var ready = pending count
+  let g = ref slots[view].shown
+  for i in 0..count {
+    if g.bits[i / 64] & u64 1 << u64 (i % 64) != 0 then ready[i] = resolver.Ready
+  }
+  ready
+}
+
+-- What the view showed when the journal had just its first count groups.
+fn selection view int, count int -> Selection = {
   let v = ref slots[view]
-  if v.branch == 0 then {
-    for t in v.tips { revision.mark (revision.slotof t) ready }
-    return ready
-  }
-  if count == publication.groups.len then {
-    assert revision.markentry projection.currentheads v.branch ready
-    return ready
-  }
+  if view == 0 then return mounted count
+  if v.branch == 0 || count == publication.groups.len then return installed view
+  var ready = pending count
   var before = buffer resolver.Row
   var assignments = buffer resolver.Head
   assert project count (mounted count) before assignments
@@ -70,26 +86,24 @@ fn standing branch int -> bool = {
   revision.markentry projection.currentheads branch ready
 }
 
--- How much of the journal a view shows. A closed branch keeps the selection
--- its open sessions last saw.
-fn extent view int -> int = {
+-- Will these catalogue rows change what an open branch view shows? Any edit
+-- can do that: a rename or a close that saw little of a branch leaves its
+-- entry with fewer saves, or brings it back.
+fn moved view int, catalogue view resolver.Row, assignments view resolver.Head, ready ref Selection -> bool = {
   let v = ref slots[view]
-  if v.branch == 0 || standing v.branch then publication.groups.len else v.count
+  ready = pending publication.groups.len
+  if v.sessions == 0 || v.branch == 0 || resolver.rowof catalogue (publication.file v.branch) < 0 then return false
+  if !revision.markentry assignments v.branch ready then return false
+  let next = packed ready
+  for i in 0..next.bits.len { if next.bits[i] != v.shown.bits[i] then return true }
+  false
 }
 
 fn show view int = {
   if cached == view then return
-  let count = extent view
-  let ready = selection view count
-  assert project count ready rows heads
+  let ready = installed view
+  assert project ready.len ready rows heads
   cached = view
-}
-
-fn find branch int -> int = {
-  if branch != 0 then for i in 1..VIEWS {
-    if slots[i].sessions != 0 && slots[i].branch == branch then return i
-  }
-  0
 }
 
 fn rootrow -> buffer resolver.Row = {
@@ -107,17 +121,20 @@ fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
     return fs.Ok, 0
   }
   if !collection.active then return fs.Invalid, -1
-  var next = View { digest = name, count = publication.groups.len, sessions = 1 }
-  var ready = pending next.count
+  let count = publication.groups.len
+  var next = View { digest = name, sessions = 1 }
+  var ready = pending count
   if load int name 8 == 1 && blobs.same name[16..32] (arr 16 byte) then {
     next.branch = load int name 0
     if tree.live (tree.byid next.branch) != fs.Ok then return fs.Missing, -1
     if !revision.markentry projection.currentheads next.branch ready then return fs.Invalid, -1
   } else {
     if access != fs.ReadOnly then return fs.Denied, -1
-    if let tips = revision.find name then next.tips = tips else return fs.Missing, -1
-    for t in next.tips { revision.mark (revision.slotof t) ready }
+    if let tips = revision.find name then {
+      for t in tips { revision.mark (revision.slotof t) ready }
+    } else return fs.Missing, -1
   }
+  next.shown = packed ready
   var slot = -1
   for i in 1..VIEWS {
     if slots[i].sessions == 0 then slot = i else if blobs.same slots[i].digest name then {
@@ -127,12 +144,12 @@ fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   }
   assert slot > 0
   cached = 0
-  if !project next.count ready rows heads then return fs.Damaged, -1
+  if !project count ready rows heads then return fs.Damaged, -1
   let nodes, bindings = tree.spare ()
   if rows.len > nodes || rows.len > bindings then return fs.Full, -1
   next.root = tree.addnode slot 1
   slots[slot] = next
-  projection.installview slot (rootrow ()) (buffer resolver.Head) rows heads next.count history.len
+  projection.installview slot (rootrow ()) (buffer resolver.Head) rows heads count history.len
   cached = slot
   return fs.Ok, slot
 }

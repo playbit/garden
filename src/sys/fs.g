@@ -1085,9 +1085,8 @@ fn initialize m ref Mount = {
 fn revisionreply view int, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
   if view <= 0 || q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
-  views.show view
   var tokens = buffer fs.Token
-  let ready = views.selection view (views.extent view)
+  let ready = views.installed view
   for t in compact.parents (collection.contextof ready) { push tokens t }
   let status, tips = revision.reduce tokens
   if status != fs.Ok then return fs.Reply { status = status }
