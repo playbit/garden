@@ -3295,6 +3295,12 @@ on one disk. It exercises simultaneous tips, an alias, separate births,
 orphan suffix and damaged prefix checks, and cold reads of the branch
 and its shared base after both histories advance.
 
+For the [branch identity comparison](measurements/branch-identity.md),
+run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
+The disposable launcher opens Main, a draft and a fixed base together.
+It runs Sketch and text edits headlessly and checks each disk after
+every boot. Branch removal and name reuse happen in the test launcher.
+
 ### Create a private filesystem
 
 On a development instance, sign in to the account that will own the
