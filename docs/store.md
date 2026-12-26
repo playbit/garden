@@ -874,7 +874,19 @@ publishes the decoded revision. [Encoder and reader](../src/sys/fs/private_blob.
 
 In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
 value, the ID of an init-owned PRIVATE archive space. Init commits the space
-and its ID synchronously on creation. The archive ID is the filesystem ID.
+and its ID synchronously on creation. The archive ID remains the filesystem
+ID for this default plain mount. Reading it requires no conversion.
+
+An explicitly selected plain project has its own version 1 key in the same
+root, the twelve ASCII bytes `fs.project.1` followed by the 16 selector bytes
+in input order. Its value and creation transaction are the same as above.
+The first 16 bytes of SHA-256 of the complete 28-byte key identify the
+logical filesystem. Each replica creates its own physical archive. The
+selector never serves as a space ID. Neither lookup falls back to the other.
+Earlier boots continue to use `fs.mount.1` and ignore project keys.
+At the 32-block cap Init compacts the index and refuses a new project
+if still full. Selecting an existing one requires no index write.
+
 Each boot receives 16 fresh random bytes from Bedrock. Init derives
 each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and
 the little-endian uint64 mount count starting at 1. Tokens pair this epoch
@@ -2383,6 +2395,33 @@ is the session's own text.
 Root 0 retains every authored object, including objects from an aborted
 session (docs/source.md 4). An abort deletes the session entry and its conflicts. The pages a write copies are the
 key-value store's, which a compaction reclaims (docs/kv.md 4).
+
+## Independent foundations
+
+The [headless recovery loader](running.md#independent-foundation-recovery)
+reserves a private ownerless Space with the first 16 bytes of SHA-256
+of `garden foundation` including its NUL as id. No cell can open it.
+It has 321 sparse blocks. Block zero starts with `GRDNAB01`, then a
+little-endian 64-bit attempt count, a 64-bit confirmed bank index
+(0 or 1) and two 52-byte descriptors. A descriptor holds a 32-byte
+digest and five little-endian 32-bit byte lengths. Zero means absent.
+The rest of the block is zero. Bank 0 begins at block 1 and bank 1
+at 161. Each reserves 32 blocks per file for Bedrock, launcher, first
+cell, compiler and catalog in that order. Hash the bytes of
+`/proc/version` and each file separately with SHA-256, concatenate
+the six raw hashes in order and hash again for the pair digest.
+The installer must separately verify the shared kernel and loader.
+
+An approval is SHA-256 of the 16-byte store identity, 128-byte
+selection and candidate digest. Commit the incremented count before
+starting a trial. Reserve space for a complete replacement, leaving
+room for the root and selector to write. Replace the descriptor and
+all five files in one transaction, discarding unused tail blocks.
+Restore and verify the bytes and the Bedrock reader range before
+flushing that transaction. Hand off by executing the restored Bedrock
+inside that set. It verifies the digest again. Flush the first cell's committed work
+before committing the new default. The G4 slots below are independent
+of these banks. A reset discards the pending decision in RAM.
 
 ## The boot space
 

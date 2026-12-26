@@ -26,6 +26,27 @@ bytes and names, including work that raced with deletion.
 Every file belongs to exactly one filesystem and has one containment parent,
 except the root. Only the root lacks a parent and name. A person's desktop
 may present several roots together. Opening a root requires a grant.
+
+For [standalone projects](running.md#paired-filesystem-sync), create the
+filesystem at the intended sharing boundary. Give Weather its own
+root before the first edit. The default filesystem can keep Clock private.
+All dependencies are recorded at publication, including a required
+parent that another peer may still need to fetch.
+
+```mermaid
+flowchart LR
+  I[Init] -->|default| C[Clock archive]
+  I -->|project selector| W[Weather archive]
+  W -->|births 100 and 101| P[Empty Weather replica]
+  W -->|edit 101 with both parents| P
+```
+
+A subtree grant inside a mixed archive still cannot export history that
+depends on private edits outside the grant. Never drop those parents.
+An independent history at an authorized checkpoint would need verifiable
+initial bindings, identities, concurrent heads, grants and evidence for
+a writer returning with an older base. A copy into a new filesystem
+assigns new FileRefs and cannot establish that history.
 Filesystem membership is the unit of inter-account sharing and end-to-end
 encryption (E2EE). Moving a file inside it preserves the audience. A move
 between roots of different filesystems fails with `CrossFilesystem`.
@@ -790,7 +811,7 @@ Bedrock selects the endpoint from the running executable's own
 table. The filesystem takes the ID from its session and checks the
 offset against the authenticated length. A reader receives a read-only
 Space for the verified record. A same-binary spawn inherits the table.
-Each nonempty pager opened through an ordinary lookup takes one of the eight filesystem session
+Each nonempty pager opened through an ordinary lookup takes one of the ten filesystem session
 leases until the last table reference closes its SEND endpoint. Init waits
 up to ten seconds per lookup or admission. If it abandons a cold lookup,
 the worker can finish caching the descriptor. The reply belongs only to
@@ -832,7 +853,7 @@ of that cell, with no address or page grant reserved. Damage, malformed
 replies and resource failures retain their errors. After binding, the slice
 has a stable address and length. An unavailable or damaged later chunk
 ends the cell at the fault. Installed inboxes
-remain available independently of the eight ordinary session leases.
+remain available independently of the ten ordinary session leases.
 
 The session serves verified cache hits directly, including while a transfer
 worker awaits an unrelated origin. The filesystem shares one transfer and
@@ -961,10 +982,10 @@ A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
 full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
-Each session takes one of the filesystem's eight leases. Looking up a
+Each session takes one of the filesystem's ten leases. Looking up a
 complete local grant or a range descriptor takes none. A pager for a
 nonempty v2 range outside the image catalog keeps its lease until the last table referencing it goes away. An ordinary
-start that requires another lease is refused while all eight are occupied.
+start that requires another lease is refused while all ten are occupied.
 A grant's capability is one object of
 the filesystem's share until init takes the answer, and one of init's
 until init has bound it and dropped it, one grant at a time
@@ -1207,7 +1228,7 @@ sequenceDiagram
     participant E as Editor · its own session
     C->>F: lookup and read, revision 12
     C->>F: wait(file, 12)
-    Note over F: take the change Channel, then compare
+    Note over F: compare, then sleep on the change Channel
     E->>F: close against 12
     F->>F: publish 13, close the change Channel
     F-->>E: revision 13
@@ -1243,7 +1264,7 @@ sequenceDiagram
 - **One wait occupies its session.** Another call on it returns `Busy`. An
   editor that saves while it waits needs a second session. A read-only
   grant of the file suffices for the wait. Every session counts toward
-  the service's limit.
+  the service's limit of ten.
 - **Dropping the waiting task ends the wait and closes its session**, as
   for any exchange whose reply is abandoned. The service releases the slot.
 - **A wake says nothing about durability.** The writer's `SYNC` receipt does.

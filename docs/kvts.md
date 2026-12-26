@@ -336,6 +336,15 @@ sequenceDiagram
 
 ## 8) Scope of synchronization
 
+For [branches in one history](file_system_plan.md#branches-in-one-history),
+replicate the authorized facts for the collection together. Repair missing
+parents and branch selections through ordinary inventory. Payloads can
+arrive on demand. Learning Anna's work leaves Ben's branch untouched.
+Two offline advances of Main must converge on the same alternatives even
+on a replica without Source. Resolving them is another publication. Test
+both delivery orders and duplicate replies without a branch-specific
+transport, compiler or online coordinator.
+
 Two empty trees yield SAME. The puller checks incoming leaves by point
 lookup and keeps local-only entries. Each direction uses its own session.
 The peer engine synchronizes tree roots. Pushed transaction deltas,

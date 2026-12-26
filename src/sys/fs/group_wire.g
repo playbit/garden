@@ -124,6 +124,23 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
   fs.Ok
 }
 
+-- The rows a branched record's author saw, from exactly its context. False
+-- if they do not give the revision the author replaced.
+fn authored c ref publication.Command, ctx slice resolver.Stamp, base ref buffer resolver.Row -> bool = {
+  var admitted = buffer resolver.Admission
+  for i in 0..publication.groups.len {
+    push admitted (if resolver.includes ctx publication.groups[i].edit.stamp then resolver.Ready else resolver.Pending)
+  }
+  var heads = buffer resolver.Head
+  var work = resolver.Work { }
+  if !resolver.snapshot 1 publication.groups publication.facts admitted base heads (ref work) then return false
+  if std.fs.same c.prior (std.fs.any ()) then return true
+  let i = resolver.rowof base (publication.file c.file)
+  if i < 0 then return false
+  let bodies = projection.alternatives heads c.file
+  std.fs.same c.prior (projection.revision base[i] bodies)
+}
+
 fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
   use std.fs
   var c = publication.Command { }
@@ -139,23 +156,9 @@ fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
       if row.info.file < grant.first || row.info.file > grant.last then return fs.Denied
     }
   }
-  let e = publication.event c.stamp ctx
+  var e = publication.event c.stamp ctx
   var base = publication.rows
-  if ctx.len != publication.groups.len then {
-    var admitted = buffer resolver.Admission
-    for g in publication.groups {
-      push admitted (if resolver.includes ctx g.edit.stamp then resolver.Ready else resolver.Pending)
-    }
-    var heads = buffer resolver.Head
-    var work = resolver.Work { }
-    if !resolver.snapshot 1 publication.groups publication.facts admitted base heads (ref work) then return fs.Damaged
-    if !fs.same c.prior (fs.any ()) then {
-      let i = resolver.rowof base (publication.file c.file)
-      if i < 0 then return fs.Damaged
-      let bodies = projection.alternatives heads c.file
-      if !fs.same c.prior (projection.revision base[i] bodies) then return fs.Damaged
-    }
-  }
+  if ctx.len != publication.groups.len && !authored (ref c) ctx base then return fs.Damaged
   publication.apply base e (ref c) (ref saved) receiving receiving
 }
 

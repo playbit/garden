@@ -1,0 +1,241 @@
+-- Two desktops and another editor share one real filesystem service.
+-- Each desktop is a named cell with its own choice of Clock document.
+-- The second must neither see nor take the first one's file.
+-- run: home_clock: ok
+type Step = rec what Kind, value int, reply wchan Shown
+
+type Desk = rec steps wchan Step
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Ends#7
+
+type Shown = rec
+  offset int,
+  file int,
+  draft bool,
+  failure std.fs.Status,
+  status std.fs.Status,
+  problem sys.home.clock.Problem
+
+fn hear = select { recv sys.home.clock.link.answers state => sys.home.clock.answered state }
+
+-- Run the page's state and the production document cell, without a
+-- window. An early press comes before the first read has answered.
+fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
+  use sys.home.clock sys.home sys.home.document
+  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) std.fs.Root { root })
+  if early != 0 then clock.change early
+  while clock.link.busy { hear () }
+  for step in steps {
+    match step.what {
+      Look => document.reread (ref clock.link)
+      Ends => {
+        clock.link.child = None
+        while document.available (ref clock.link) { hear () }
+      }
+      Change => clock.change step.value
+      Save => clock.save ()
+      Replace => clock.replace ()
+      Discard => clock.discard ()
+      Recreate => clock.recreate ()
+      Twice => {
+        clock.change step.value
+        clock.change step.value
+      }
+    }
+    while clock.link.busy { hear () }
+    try send step.reply Shown { clock.offset, clock.link.now.file.file, (if clock.draft then true else false), clock.link.failure, clock.link.now.status, clock.problem }
+  }
+}
+
+-- A desktop that stopped after it asked for a new file and before it
+-- heard back. Its document's cell starts with only the request.
+fn stopped start sys.home.document.Start, lost std.fs.RequestId = {
+  use sys.home.document
+  document.choice = document.Choice { request = lost }
+  document.main start
+}
+
+fn asked ask wchan sys.home.document.Ask, states rchan sys.home.document.State -> sys.home.document.State = {
+  assert send ask sys.home.document.Ask { }
+  try recv states
+}
+
+fn tell desk ref Desk, what Kind, value int -> Shown = {
+  let reply, shown = channel Shown 1
+  assert send desk.steps Step { what, value, reply }
+  try recv shown
+}
+
+fn refuses text str, problem sys.home.clock.Problem = {
+  assert (sys.home.clock.parse text).problem == problem
+}
+
+fn formats = {
+  use sys.home.clock sys.home std.ap
+  assert (clock.parse "offset_minutes = 60\n").offset == 60
+  let p = clock.parse "# Kiritimati\n\n\toffset_minutes=+840 "
+  assert p.problem == clock.Fine && p.line == 3 && p.offset == 840
+  assert (clock.parse "offset_minutes = -720").offset == -720
+  assert (clock.parse "").problem == clock.Absent
+  assert (clock.parse "# only a note\n").problem == clock.Absent
+  assert (clock.parse "offset_minutes = 841\n").problem == clock.Range
+  assert (clock.parse "offset_minutes = -721\n").problem == clock.Range
+  assert (clock.parse "offset_minutes = 99999999999999999999\n").problem == clock.Range
+  assert (clock.parse "offset_minutes = 00060\n").offset == 60
+  refuses "offset_minutes =\n" clock.Number
+  refuses "offset_minutes = -\n" clock.Number
+  refuses "offset_minutes = 6x\n" clock.Number
+  refuses "offset_minutes = 60 # late\n" clock.Number
+  refuses "offset_minutes\n" clock.Unknown
+  refuses "offset_minutes 60\n" clock.Unknown
+  refuses "offset_minutess = 60\n" clock.Unknown
+  refuses "{\"offset\": 60}\n" clock.Unknown
+  let twice = clock.parse "offset_minutes = 0\noffset_minutes = 0\n"
+  assert twice.problem == clock.Repeated && twice.line == 2
+  assert ap.equal (clock.compose "" (-480)) "offset_minutes = -480\n"
+  assert ap.equal (clock.compose "# home\n offset_minutes = 5 \n# end" (-480)) "# home\n offset_minutes = -480 \n# end"
+  var full = buffer home.document.LIMIT byte
+  for c in "offset_minutes = 5\n#" { push full c }
+  while full.len < home.document.LIMIT { push full 45 }
+  assert (clock.compose full 7).len == home.document.LIMIT && (clock.compose full 60).len == 0
+}
+
+fn put s ref std.fs.Session, id int, text str = {
+  use std.fs
+  let old = fs.lookup s id
+  assert old.status == fs.Ok
+  let w = fs.replace s fs.FileRef { old.info.filesystem, id } old.info.revision
+  assert w.status == fs.Ok
+  let _ = fs.close s old.file 0 { }
+  fs_client.put s w.file 0 text
+  assert (fs.close s w.file fs.SYNC (std.session.request ())).status == fs.Ok
+}
+
+fn holds s ref std.fs.Session, id int, text str = {
+  let file = std.fs.lookup s id
+  assert file.status == std.fs.Ok
+  fs_client.reads s file.file text
+  fs_namespace.release s file.file
+}
+
+fn rename s ref std.fs.Session, id int, name str = {
+  use std.fs
+  let source = fs.lookup s id
+  let folder = fs_moves.reader s "Settings"
+  assert (fs.move s source folder name fs.EXCLUSIVE (std.session.request ())).status == fs.Ok
+  fs_namespace.release s source.file
+  fs_namespace.release s folder.file
+}
+
+fn main tx wchan std.fs.Attach = {
+  use std.fs sys.home.clock sys.home.document
+  formats ()
+  print "home_clock: format accepts notes, refuses the rest, keeps other bytes\n"
+  var root = fs.Root { tx = clone tx }
+  var s = fs_client.connected (ref root)
+  let first, a = channel Step
+  let second, b = channel Step
+  let desk1 = try spawn cell desktop "first" (clone tx) a 0
+  let _ = try spawn cell desktop "second" (clone tx) b 0
+  var one = Desk { first }
+  var two = Desk { second }
+  let fresh = tell (ref one) Look 0
+  if fresh.file == 0 then {
+    assert fresh.offset == 0 && fresh.status == fs.Ok
+    let made = tell (ref one) Change (-480)
+    assert made.offset == -480 && made.file > 0 && !made.draft && made.failure == fs.Ok
+    holds (ref s) made.file "offset_minutes = -480\n"
+    assert (tell (ref two) Look 0).offset == 0
+    let other = tell (ref two) Change 60
+    assert other.offset == 60 && other.file != made.file
+    assert (tell (ref one) Look 0).offset == -480
+    print "home_clock: two desktops keep separate documents\n"
+    put (ref s) made.file "# mine\noffset_minutes = 120\n"
+    let stale = tell (ref one) Change 15
+    assert stale.failure == fs.Conflict && stale.draft && stale.offset == 120
+    assert (tell (ref one) Save 0).offset == -465
+    put (ref s) made.file "# mine\noffset_minutes = 90\n"
+    let twice = tell (ref one) Twice (-60)
+    assert twice.failure == fs.Conflict && twice.draft && twice.offset == 90
+    holds (ref s) made.file "# mine\noffset_minutes = 90\n"
+    let _ = tell (ref one) Discard 0
+    assert (tell (ref one) Change (-555)).offset == -465
+    holds (ref s) made.file "# mine\noffset_minutes = -465\n"
+    rename (ref s) made.file "Los Angeles"
+    let moved = tell (ref one) Change 15
+    assert moved.offset == -450 && !moved.draft && moved.file == made.file
+    assert (tell (ref one) Change (-15)).offset == -465
+    print "home_clock: stale save refused, kept as a draft, rename followed\n"
+    put (ref s) made.file "offset_minutes = noon\n"
+    let bad = tell (ref one) Look 0
+    assert bad.problem == clock.Number && bad.offset == -465 && bad.status == fs.Ok
+    holds (ref s) made.file "offset_minutes = noon\n"
+    put (ref s) made.file "offset_minutes = 330\n"
+    let repaired = tell (ref one) Look 0
+    assert repaired.problem == clock.Fine && repaired.offset == 330
+    put (ref s) made.file "?"
+    assert (tell (ref one) Look 0).problem == clock.Unknown
+    assert (tell (ref one) Replace 0).problem == clock.Fine
+    holds (ref s) made.file "offset_minutes = 330\n"
+    let kept = "# mine\noffset_minutes = noon\n"
+    put (ref s) made.file kept
+    let lost = tell (ref one) Change 15
+    assert lost.failure == fs.Conflict && lost.draft && lost.problem == clock.Number
+    assert (tell (ref one) Save 0).failure == fs.Conflict
+    holds (ref s) made.file kept
+    let _ = tell (ref one) Discard 0
+    assert (tell (ref one) Replace 0).offset == 330
+    print "home_clock: malformed text kept the last offset until repaired or replaced\n"
+    let shared = fs_client.save (ref s) "Settings/Shared" "offset_minutes = 30\n" 900
+    fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO (fs_aliases.target shared) 901
+    let aliased = tell (ref one) Change 15
+    assert aliased.status == fs.CrossFilesystem && aliased.failure == aliased.status && aliased.draft && aliased.offset == 330
+    let _ = tell (ref one) Discard 0
+    let instead = tell (ref one) Recreate 0
+    assert instead.status == fs.Ok && instead.offset == 330 && instead.file != made.file && instead.file != shared.file
+    print "home_clock: a document out of reach was left alone and another created\n"
+    let file = fs.lookup (ref s) instead.file
+    assert (fs.delete (ref s) file.file (std.session.request ())).status == fs.Ok
+    fs_namespace.release (ref s) file.file
+    let gone = tell (ref one) Change 15
+    assert gone.status == fs.Missing && gone.failure == fs.Missing && gone.offset == 330
+    let _ = tell (ref one) Discard 0
+    let again = tell (ref one) Recreate 0
+    assert again.status == fs.Ok && again.offset == 330 && again.file != instead.file
+    let latest = tell (ref one) Change 15
+    assert latest.offset == 345
+    print "home_clock: a removed document kept its offset and was created again\n"
+  }
+  let before = tell (ref one) Look 0
+  let ended = tell (ref one) Ends 0
+  assert ended.offset == before.offset && !ended.draft
+  let unsaved = tell (ref one) Change 15
+  assert unsaved.draft && unsaved.offset == before.offset
+  print "home_clock: a desktop whose document's cell ended kept its offset\n"
+  drop one
+  assert try await desk1 == 0
+  let retry, c = channel Step
+  let _ = try spawn cell desktop "first" (clone tx) c 60
+  var three = Desk { retry }
+  let early = tell (ref three) Look 0
+  assert early.draft && early.failure == fs.Conflict
+  let restarted = tell (ref three) Discard 0
+  assert restarted.offset == 345 && restarted.file > 0 && restarted.problem == clock.Fine
+  assert (tell (ref two) Look 0).offset == 60
+  let lost = std.session.request ()
+  let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
+  fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
+  let made = fs.close (ref s) w.file fs.SYNC lost
+  let ask3, asks3 = channel document.Ask 1
+  let reply3, states3 = channel document.State 1
+  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3 } lost
+  let settled = asked ask3 states3
+  assert settled.file.file == made.info.file && std.ap.equal settled.text "offset_minutes = 45\n"
+  let ask4, asks4 = channel document.Ask 1
+  let reply4, states4 = channel document.State 1
+  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4 } (std.session.request ())
+  let unmade = asked ask4 states4
+  assert unmade.file.file == 0 && unmade.text.len == 0 && unmade.status == fs.Ok
+  print "home_clock: a creation without its reply was found by receipt\n"
+  print "home_clock: both desktops reopened their own documents\n"
+  print "home_clock: ok\n"
+}

@@ -81,7 +81,7 @@ fn received entry arr 32 byte = {
 }
 
 fn progress = {
-  std.ui.text (if starting then "Opening..." else if cancelled then "Cancelling..." else "Preparing...") look.GREY
+  std.ui.text (if starting then "Opening..." else if cancelled then "Cancelling..." else "Preparing...") look.colors.quiet
   if !starting && !cancelled && look.button 17 "Cancel" false then {
     cancelled = true
     if waiting then {
@@ -257,15 +257,15 @@ fn row i int, item files.Entry = {
   use std.ui
   let selected = item.id == origin.id
   let blank = item.id == 0
-  let r = ui.press (20 + i) { w = ui.FILL, row = true, h = 54, padx = 10, gap = 12, across = ui.Center, color = (if selected then look.WHITE else look.PAPER), hover = look.LIGHTGREY, radius = 5 } {
-    ui.box { w = 38, h = 38, color = look.WHITE, across = ui.Center, along = ui.Center, border = 0.5, bordercolor = look.OUTLINE } {
-      if !blank then ui.icon ui.icons.File false
+  let r = ui.press (20 + i) { w = ui.FILL, row = true, h = 54, padx = 10, gap = 12, across = ui.Center, color = (if selected then look.colors.window else look.colors.chrome), hover = look.colors.well, radius = 5 } {
+    ui.box { w = 38, h = 38, color = look.colors.window, across = ui.Center, along = ui.Center, border = 0.5, bordercolor = look.colors.outline } {
+      if !blank then look.icon ui.icons.File look.colors.text
     }
     ui.box { w = ui.FILL, gap = 4 } {
-      if blank then ui.cuttitle "Blank drawing" look.BLACK ui.Start else if files.shorten[i] then files.filename i look.BLACK else ui.cuttitle item.name look.BLACK ui.Start
-      ui.label (if blank then "No source drawing" else "Personal   ·   Last saved revision") look.GREY 11 false
+      if blank then ui.cuttitle "Blank drawing" look.colors.text ui.Start else if files.shorten[i] then files.filename i look.colors.text else ui.cuttitle item.name look.colors.text ui.Start
+      ui.label (if blank then "No source drawing" else "Personal   ·   Last saved revision") look.colors.quiet 11 false
     }
-    ui.icon ui.icons.ChevronRight false
+    look.icon ui.icons.ChevronRight look.colors.text
   }
   if r.clicked then {
     origin = item
@@ -282,10 +282,10 @@ fn dialog = {
       return
     }
   }
-  ui.press 689 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
-    ui.box { w = ui.min (if phase == Review then 654 else 526) ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
-      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
-        if phase == Review then ui.title (updatecommand false) look.BLACK else ui.title (if phase == Keep then "Keep as Copy" else if phase == Discard then "Discard Trial" else "Try Privately") look.BLACK
+  ui.press 689 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.SHADE } {
+    ui.box { w = ui.min (if phase == Review then 654 else 526) ui.winw, radius = 5, clip = true, color = look.colors.chrome, shadow = 24, shadowy = 12, shadowcolor = look.SHADOW, border = 0.5, bordercolor = look.colors.outline } {
+      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.colors.titlebar } {
+        if phase == Review then ui.title (updatecommand false) look.colors.text else ui.title (if phase == Keep then "Keep as Copy" else if phase == Discard then "Discard Trial" else "Try Privately") look.colors.text
       }
       ui.box { w = ui.FILL, pad = 20, gap = (if phase == Review && ui.winh >= 600 then 30 else 16) } {
         var submit = false
@@ -297,38 +297,38 @@ fn dialog = {
           var heading = look.words "Test "
           data.add (ref heading) (programs.pretty branch)
           files.heading heading
-          ui.label (std.base58.encode hash) look.BLACK 11 false
-          ui.text "Start from" look.GREY
+          ui.label (std.base58.encode hash) look.colors.text 11 false
+          ui.text "Start from" look.colors.quiet
           var choices = buffer files.LIMIT int
           for i in 0..files.split () { if eligible files.rows[i] then push choices i }
           let count = choices.len + 1
           ui.list 690 { w = ui.FILL, h = ui.min (ui.max 54 (ui.winh - 280)) (ui.min 216 (count * 54)) } count 54 { j =>
             if j == choices.len then row files.LIMIT ({ }) else row choices[j] files.rows[choices[j]]
           }
-          ui.para "Only the saved picture is copied. The trial cannot edit the original." look.GREY
+          ui.para "Only the saved picture is copied. The trial cannot edit the original." look.colors.quiet
           if origin.id != 0 then {
             action = look.words (if origin.name.len > 30 then "Try Drawing" else "Try ")
             if origin.name.len <= 30 then data.add (ref action) origin.name
           }
         } else if phase == Keep then {
           files.heading "Keep this trial as a private drawing?"
-          ui.label (std.base58.encode hash) look.BLACK 11 false
+          ui.label (std.base58.encode hash) look.colors.text 11 false
           if grab then {
             ui.grab ()
             grab = false
           }
-          submit = ui.latin.field 1 (ref field) input { w = ui.FILL, pad = 6, color = look.WHITE, radius = 3 } look.BLACK "Drawing name" look.GREY (ui.latin.medium ()) { what gesture text =>
+          submit = ui.latin.field 1 (ref field) input { w = ui.FILL, pad = 6, color = look.colors.window, radius = 3 } look.colors.text "Drawing name" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
             if what == ui.edit.PASTE then clip.sourcepaste gesture
             what != ui.edit.PASTE && clip.publish text
           }
-          ui.para "The copy keeps your strokes and the tested program. Other drawings stay on their current versions." look.GREY
+          ui.para "The copy keeps your strokes and the tested program. Other drawings stay on their current versions." look.colors.quiet
           action = look.words "Keep as Copy"
         } else if phase == Discard then {
           files.heading "Discard private test strokes?"
-          ui.para (if branch.len == 0 then "Closing this temporary drawing discards your strokes. Keep a copy to save them in Drawings." else "The trial will close and its private strokes will be lost. Your drawings and source branch stay unchanged.") look.BLACK
+          ui.para (if branch.len == 0 then "Closing this temporary drawing discards your strokes. Keep a copy to save them in Drawings." else "The trial will close and its private strokes will be lost. Your drawings and source branch stay unchanged.") look.colors.text
           action = look.words "Discard"
         }
-        if phase != Choose && message.len > 0 then ui.para message look.BLACK
+        if phase != Choose && message.len > 0 then ui.para message look.colors.text
         ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
           let once = phase == Discard && branch.len == 0 && owns slot && files.sheets[slot].scene != 0
           if look.button 3 (if phase == Failed then "OK" else "Cancel") false then dismiss () else if once && look.button 5 "Keep as Copy..." true then keep () else if phase != Failed && (look.button 4 action (!once) || submit) then confirm ()
@@ -353,21 +353,21 @@ fn controls i int, w int, panel int, x f32, y f32 = {
   let version = std.base58.encode files.sheets[i].entry
   ui.key (5100 + i)
   ui.box { w = w, h = panel, offsetx = x, offsety = y + f32 gap } {
-    ui.press 29 { w = w, h = panel - gap, clip = true, color = look.PAPER, radius = 4, border = 0.5, bordercolor = look.OUTLINE, shadow = 16, shadowy = 7, shadowcolor = look.PRESS } {
-      if large then ui.box { w = ui.FILL, h = 24, color = look.TITLE, across = ui.Center, along = ui.Center } {
-        ui.title (if private then "Sketch   ·   Trial controls" else if adopted then "Sketch   ·   Updated drawing" else "Original drawing") look.MUTED
+    ui.press 29 { w = w, h = panel - gap, clip = true, color = look.colors.chrome, radius = 4, border = 0.5, bordercolor = look.colors.outline, shadow = 16, shadowy = 7, shadowcolor = look.SHADOW } {
+      if large then ui.box { w = ui.FILL, h = 24, color = look.colors.titlebar, across = ui.Center, along = ui.Center } {
+        ui.title (if private then "Sketch   ·   Trial controls" else if adopted then "Sketch   ·   Updated drawing" else "Original drawing") look.colors.faint
       }
       ui.box { w = ui.FILL, h = ui.FILL, gap = 10, pad = (if large then 18 else 11) } {
         ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
-          if large then ui.icon (if private then ui.icons.Branch else ui.icons.File) false
-          if large && private then ui.cuttitle (programs.pretty branch) look.BLACK ui.Start else if large then ui.cuttitle "Saved program" look.BLACK ui.Start else ui.cuttitle (if private then "Trial controls" else if adopted then "Updated drawing" else "Original drawing") look.BLACK ui.Start
-          ui.label version[0..ui.min 10 version.len] look.GREY 11 false
+          if large then look.icon (if private then ui.icons.Branch else ui.icons.File) look.colors.text
+          if large && private then ui.cuttitle (programs.pretty branch) look.colors.text ui.Start else if large then ui.cuttitle "Saved program" look.colors.text ui.Start else ui.cuttitle (if private then "Trial controls" else if adopted then "Updated drawing" else "Original drawing") look.colors.text ui.Start
+          ui.label version[0..ui.min 10 version.len] look.colors.quiet 11 false
         }
-        if large then ui.para (if private then "Strokes on this page stay private. Keep a copy to save them separately." else if adopted then "Updated to the tested program. Your latest strokes are here. Trial marks stayed private." else "This drawing still uses its saved program. Changes here go to the original.") look.BLACK
+        if large then ui.para (if private then "Strokes on this page stay private. Keep a copy to save them separately." else if adopted then "Updated to the tested program. Your latest strokes are here. Trial marks stayed private." else "This drawing still uses its saved program. Changes here go to the original.") look.colors.text
         ui.rect { h = ui.FILL }
         ui.box { w = ui.FILL, row = true, gap = 8, across = ui.Center } {
           if private && files.busy && (files.pending == files.Update || files.pending == files.CheckUpdate) then {
-            ui.text (if files.pending == files.Update then "Updating drawing..." else "Checking latest save...") look.GREY
+            ui.text (if files.pending == files.Update then "Updating drawing..." else "Checking latest save...") look.colors.quiet
           } else if private then {
             if look.button 21 "Discard..." false then discard ()
             ui.rect { w = ui.FILL }
@@ -464,15 +464,15 @@ fn outcome action files.Action, status std.fs.Status = {
 fn summary = {
   use std.ui
   ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 22 } {
-    ui.box { w = 116, h = 116, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, across = ui.Center, along = ui.Center } {
+    ui.box { w = 116, h = 116, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, across = ui.Center, along = ui.Center } {
       if files.pairimage.w > 0 && std.scene.store.resourceof 0 files.pairimage.name >= 0 then ui.image.region files.pairimage 0 0 512 512 104 104 else files.largeicon ui.icons.File
     }
     ui.box { w = ui.FILL, gap = 10 } {
       files.heading "Use the version you tested?"
       let i = files.findfile origin.id
-      if i >= 0 then files.filename i look.BLACK
-      ui.label (look.num "Personal    ·    Saved revision " (int reviewed.revision.serial)) look.GREY 12 false
-      ui.label "Only you use this local drawing." look.GREY 12 false
+      if i >= 0 then files.filename i look.colors.text
+      ui.label (look.num "Personal    ·    Saved revision " (int reviewed.revision.serial)) look.colors.quiet 12 false
+      ui.label "Only you use this local drawing." look.colors.quiet 12 false
     }
   }
   ui.box { w = ui.FILL, gap = 5 } {
@@ -481,6 +481,6 @@ fn summary = {
     files.property "Branch now" now
   }
   files.rule ()
-  ui.para (if std.fs.same reviewed.revision origin.revision then "The drawing keeps its saved strokes and opens with the tested program. Your trial strokes stay private." else "The original has changed since you started the trial. Its latest saved strokes stay in the drawing. Your trial strokes stay private.") look.BLACK
-  ui.para "Other drawings and the default for new drawings stay the same." look.GREY
+  ui.para (if std.fs.same reviewed.revision origin.revision then "The drawing keeps its saved strokes and opens with the tested program. Your trial strokes stay private." else "The original has changed since you started the trial. Its latest saved strokes stay in the drawing. Your trial strokes stay private.") look.colors.text
+  ui.para "Other drawings and the default for new drawings stay the same." look.colors.quiet
 }

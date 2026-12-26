@@ -65,8 +65,8 @@ _Static_assert(
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
-/* An installed G entry borrows its Program at independent start. Only
- * the display and filesystem keep a handle for a later restart. */
+/* A start borrows its Program. Installed services can retain it for the
+ * whole boot. Development clients move their hold with the restart plan. */
 struct boot_program {
     int64_t                handle;
     struct sys_program_key key;
@@ -119,12 +119,12 @@ struct binary {
  * record free is refused with SYS_E_FULL before anything is started. */
 #define INIT_CELLS_MAX 64
 struct launch {
-    struct boot_program* program;
-    int64_t              mem;
-    uint64_t             size, ram_share;
-    uint32_t             flags;
-    uint8_t              object, role;
-    char                 name[SYS_BOOT_PATH_MAX];
+    struct boot_program program;
+    int64_t             mem;
+    uint64_t            size, ram_share;
+    uint32_t            flags;
+    uint8_t             object, role;
+    char                name[SYS_BOOT_PATH_MAX];
 };
 
 enum { STOP_FOR_LABEL = 1, STOP_FOR_DISPLAY };
@@ -193,6 +193,7 @@ static int64_t source_asset_session, source_asset_updates, fs_root;
 static int64_t blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
 static int64_t blob_read_port;
 static int64_t fs_number(const char** cursor);
+static void    fs_selection(const char* p);
 static int64_t clipboard = NONE, clipboard_device, clipboard_admin;
 static bool    compositor_clipboard; /* offered to the current display owner, once */
 /* While the display boot queue is full: its private receive handle or a negative refusal. */
@@ -1157,28 +1158,35 @@ static int64_t cell_start(
     bool                  services = false;
     uint64_t              argument = 0;
     struct sys_attachment peer;
+    if ((!program || mem) && check_argument(mem, size, boot, flags, &services) < 0) {
+        drop(runtime);
+        drop(assets);
+        return SYS_E_INVALID;
+    }
     if (program) {
+        cell_assert(!runtime && program->handle > 0);
+        peer = a.boot;
+        a.boot = (struct sys_attachment){ 0 };
+        a.binary = (uint64_t)program->handle;
+        a.size = 0;
+        memcpy(a.key.boot, program->key.boot, 32);
+    }
+    if (program && services) {
+        /* CHECK needs a value, but must not start a service session. */
+        a.payload = (uintptr_t)&argument;
+        a.bytes = sizeof argument;
+    } else if (program && program->direction) {
         /* The sole attachment carries the declared Channel direction.
          * A private display boot cannot delegate. The raw Mailbox keeps
          * both directions. Readiness already carries only SEND. */
-        cell_assert(!mem && !size && !replace_hash && !runtime && program->handle > 0);
-        if (!boot || !program->direction
-            || (program->direction & ~(SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
+        if (!boot || (program->direction & ~(SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
             return SYS_E_INVALID;
-        peer = a.boot;
-        if (program->direction == SYS_RIGHT_RECV)
-            peer.rights = SYS_RIGHT_RECV | (private_display_boot ? 0 : SYS_RIGHT_DELEGATE);
-        a.boot = (struct sys_attachment){ 0 };
-        a.binary = (uint64_t)program->handle;
-        memcpy(a.key.boot, program->key.boot, 32);
+        if (program->direction == SYS_RIGHT_RECV || (mem && program->direction == SYS_RIGHT_SEND))
+            peer.rights = program->direction | (private_display_boot ? 0 : SYS_RIGHT_DELEGATE);
         a.payload = (uintptr_t)&argument;
         a.bytes = sizeof argument;
         a.caps = (uintptr_t)&peer;
         a.ncaps = 1;
-    } else if (check_argument(mem, size, boot, flags, &services) < 0) {
-        drop(runtime);
-        drop(assets);
-        return SYS_E_INVALID;
     }
     if (flags & INIT_START_PREVIEW)
         replace_hash = NULL;
@@ -1215,7 +1223,9 @@ static int64_t cell_start(
             made->handle = r;
             made->incarnation = a.incarnation;
             r = (int64_t)a.index;
-            if (!program && a.boot.handle != (uint64_t)boot)
+            /* A prepared argumentless client leaves the peer here,
+             * just as the raw entry drops an unused boot endpoint. */
+            if (services || (program && !program->direction))
                 drop(boot);
             if (offer->server) {
                 struct vault_client* v = &vault_clients[offer->slot];
@@ -1349,8 +1359,8 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot, uint8_t rol
     if (program && !program->restartable) {
         drop(program->handle);
         program->handle = 0;
-    } else {
-        c->launch.program = program;
+    } else if (program) {
+        c->launch.program = *program;
     }
     c->launch.role = role;
     c->launch.mem = binaries[k].mem;
@@ -1436,17 +1446,10 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             return;
         case SYS_BOOT_FS_MOUNT: {
             const char* p = m->path + sizeof fs_nonce;
-            if (cap || fs_first || m->path[sizeof m->path - 1])
+            if (cap || fs_nonce[0] || fs_nonce[1] || m->path[sizeof m->path - 1])
                 fail("invalid fsids grant");
             memcpy(fs_nonce, m->path, sizeof fs_nonce);
-            if (!*p)
-                return;
-            fs_first = fs_number(&p);
-            if (*p++ != '-')
-                fail("fsids=: expected first-last");
-            fs_last = fs_number(&p);
-            if (*p || fs_first < 2 || fs_last < fs_first || fs_last == INT64_MAX)
-                fail("fsids=: invalid allocation interval");
+            fs_selection(p);
             return;
         }
         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
@@ -1505,6 +1508,39 @@ static int64_t fs_number(const char** cursor) {
     }
     *cursor = p;
     return n;
+}
+
+static uint8_t  fs_key[28] = "fs.mount.1";
+static uint32_t fs_key_len = 10;
+
+/* The operator selects a project before the archive or peer port opens.
+ * Its selector never names a physical space. */
+static void fs_selection(const char* p) {
+    if (length(p, 8) == 8 && !memcmp(p, "project:", 8)) {
+        p += 8;
+        if (length(p, 32) != 32)
+            fail("fsids=: short project selector");
+        memcpy(fs_key, "fs.project.1", 12);
+        fs_key_len = sizeof fs_key;
+        uint32_t any = 0;
+        for (uint32_t i = 0; i < 16; i++) {
+            int hi = hex_digit(*p++), lo = hex_digit(*p++);
+            if (hi < 0 || lo < 0)
+                fail("fsids=: expected a hexadecimal project selector");
+            fs_key[12 + i] = (uint8_t)(hi * 16 + lo);
+            any |= fs_key[12 + i];
+        }
+        if (!any || (*p && (*p++ != ':' || !*p)))
+            fail("fsids=: invalid project selector");
+    }
+    if (!*p)
+        return;
+    fs_first = fs_number(&p);
+    if (*p++ != '-')
+        fail("fsids=: expected first-last");
+    fs_last = fs_number(&p);
+    if (*p || fs_first < 2 || fs_last < fs_first || fs_last == INT64_MAX)
+        fail("fsids=: invalid allocation interval");
 }
 
 static const char* fs_grant(const char* p, struct fs_peer_grant* g) {
@@ -1591,6 +1627,9 @@ static void roles(void) {
     quic = role("quic=");
     quic_client = role("quic_client=");
     vault = role("vault=");
+    if (fs_key_len == sizeof fs_key
+        && (fs == NONE || vault != NONE || replicator != NONE || source_cell != NONE))
+        fail("fsids=: a project needs an explicit standalone filesystem");
     store_owner = role("storeowner=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     llm_cell = role("llm=");
@@ -1772,6 +1811,8 @@ static void read_boot(void) {
         }
         cell_event_done();
     }
+    if (root_boot && fs_key_len == sizeof fs_key)
+        fail("fsids=: installed roots cannot select a project");
     if (!root_boot) { /* a root's words are made from its line (root_binaries) */
         SAY("init: ");
         put_u64(binary_count);
@@ -3500,12 +3541,11 @@ static int64_t room(uint64_t bytes) {
 /* The archive is an init-owned PRIVATE space. Publish its birth and ID together.
  * Reopening an existing archive leaves the filesystem and init's store clean. */
 static int64_t fs_archive(uint64_t id[2]) {
-    static const uint8_t key[] = "fs.mount.1";
-    int64_t              owner = cell_store_handle(), t = cache_read();
+    int64_t owner = cell_store_handle(), t = cache_read();
     if (t < 0)
         return t;
     const uint8_t* bytes;
-    int64_t        n = kv_get(cache, t, key, sizeof key - 1, &bytes);
+    int64_t        n = kv_get(cache, t, fs_key, fs_key_len, &bytes);
     if (n == 16)
         memcpy(id, bytes, 16);
     cell_assert(kv_end_read(cache, t) == 0);
@@ -3513,13 +3553,23 @@ static int64_t fs_archive(uint64_t id[2]) {
         return cell_space_open(owner, id);
     if (n != KV_E_NOTFOUND)
         return n < 0 ? n : KV_E_FORMAT;
+    /* A new selector adds a persistent row. A standalone boot can
+     * compact the index without the compiler grant required by collect. */
+    if (fs_key_len == sizeof fs_key && cache_full(cache, 0)) {
+        int64_t compacted = kv_compact(cache);
+        int64_t settled = cache_commit();
+        if (compacted < 0 || settled < 0)
+            return compacted < 0 ? store_error(compacted) : settled;
+        if (cache_full(cache, 0))
+            return SYS_E_FULL;
+    }
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
     int64_t r = cache_writer();
     if (r >= 0) {
         int64_t w = r;
-        r = kv_put(cache, w, key, sizeof key - 1, (const uint8_t*)id, 16);
+        r = kv_put(cache, w, fs_key, fs_key_len, (const uint8_t*)id, 16);
         if (r < 0) {
             r = cache_abort(w, r);
         } else {
@@ -3647,6 +3697,11 @@ static int64_t fs_boot(void) {
         .error = archive < 0 ? archive : 0
     };
     memcpy(m.epoch, digest, sizeof m.epoch);
+    if (fs_key_len == sizeof fs_key) {
+        sha256(fs_key, fs_key_len, digest);
+        memcpy(m.id, digest, sizeof m.id);
+        cell_assert(m.id[0] || m.id[1]);
+    }
     /* Mount counters start at one. Counter zero gives this boot's trusted
      * fs cells a private key for authenticating physical copy snapshots. */
     seed[2] = 0;
@@ -3891,9 +3946,12 @@ static int64_t retire_label(
     return desktop_count ? SYS_E_BUSY : 0;
 }
 
+/* A development start holds the root while preparing its direct edges. */
+static int64_t preparing_object = -1;
+
 /* Live launches and retained restart plans both pin their binary. */
 static uint32_t object_users(uint32_t o) {
-    uint32_t n = 0;
+    uint32_t n = preparing_object == o;
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         n += cells[i].launch.object == o + 1;
     }
@@ -6246,7 +6304,7 @@ static bool attempt_live(bool require_display);
 /* A client waiting for a frame can fault on the closed scene Channel
  * before the supervisor asks for a replacement. Keep just its launch.
  * Entry zero is for the display. Only its supervisor starts recovery. */
-static void remember_client(const struct cell* c) {
+static void remember_client(struct cell* c) {
     /* Once replay begins, every attached client is already in the plan.
      * A fault during that replay must never enqueue a second start. */
     if (desktop_next)
@@ -6259,6 +6317,7 @@ static void remember_client(const struct cell* c) {
     desktop[desktop_count++] = (struct restart){
         .launch = c->launch, .index = c->index, .home = c->launch.role == ROLE_HOME
     };
+    c->launch.program.handle = 0;
 }
 
 static void retire_desktop(struct cell* comp) {
@@ -6300,7 +6359,7 @@ static int64_t restart_slot(
                 b->flags,
                 b->mem,
                 b->size,
-                b->program,
+                b->program.handle ? &b->program : NULL,
                 b->name,
                 boot,
                 r == &desktop[0] && (system_root.replies || (!r->home && clipboard_admin)),
@@ -6342,6 +6401,7 @@ static int record_restart(struct restart* r, int64_t k, const struct started* ma
     if (c == NULL)
         fail("no record for a restarted cell");
     c->launch = r->launch;
+    r->launch.program.handle = 0;
     return finish(c, c->launch.flags, made, 0, c->launch.name) == k;
 }
 
@@ -6549,6 +6609,7 @@ static void restore_desktop(void) {
             return;
         if (k < 0) {
             say_cell(r->index, "could not recover its vault grant; continuing the desktop restart");
+            drop(r->launch.program.handle);
             drop(restarting.scene);
             drop(restarting.boot);
             offer_drop(&restarting.offer);
@@ -6665,6 +6726,8 @@ static void completed(struct cell* c, struct sys_ended end) {
     }
     if (!recovering && holds_role(c))
         role_ended(c, end.code);
+    if (!c->launch.program.restartable)
+        drop(c->launch.program.handle);
     drop(c->handle);
     memset(c, 0, sizeof *c);
     if (replace_fs) {
@@ -6734,6 +6797,8 @@ static int64_t retire_data(const char* name) {
     return init_data->retiring[0] ? INIT_E_RETIRING : r;
 }
 
+static int64_t prepare_target(const struct sys_program_key*, const struct build_choice*);
+
 /* START's checks before anything is made, then its binary object: its
  * index, or the refusal. A label with '#' is refused, so that a name
  * with one is an unnamed spawned cell's alone, its parent's, '#' and the
@@ -6744,7 +6809,8 @@ static int64_t retire_data(const char* name) {
  * (bedrock/space.c, space_table_id); a
  * system cell's label is refused, since its heap and store are the
  * system's. */
-static int64_t start_prepare(const struct init_request* q) {
+static int64_t start_prepare(
+    const struct init_request* q, bool linked, struct boot_program* program) {
     uint64_t n = length(q->name, sizeof q->name);
     int      hash_sign = 0;
     for (uint64_t i = 0; i < n; i++) {
@@ -6788,15 +6854,53 @@ static int64_t start_prepare(const struct init_request* q) {
     }
     int64_t             o = object_for(q->hash);
     struct build_result result;
-    /* A preview already linked. Its digest names only the returned bytes. */
-    if (o == INIT_E_NOBINARY && !q->incarnation && !(q->flags & INIT_START_PREVIEW))
-        return resolve_code(q->hash, NULL, &result);
+    if (!linked) {
+        /* A raw byte start never consults the compiler. Only a missing
+         * byte hash can be a request to build a program by code hash. */
+        if (o != INIT_E_NOBINARY || q->incarnation || (q->flags & INIT_START_PREVIEW))
+            return o;
+        o = resolve_code(q->hash, NULL, &result);
+        if (o < 0 || !result.meta.count)
+            return o;
+    }
+    if (o < 0)
+        return o;
+    struct sys_program trailer;
+    if (objects[o].size < sizeof trailer)
+        return INIT_E_BUILD;
+    object_trailer(o, &trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8))
+        return INIT_E_BUILD;
+    if (linked) {
+        /* The gateway has just linked by name. Authenticate P -> B
+         * before following any edges from the returned byte hash. */
+        if (!build_jobs)
+            return INIT_E_COMPILER;
+        uint8_t key[COMPILED_KEY];
+        compiled_key(key, trailer.key.code, active_toolchain);
+        int64_t r = compiled_row(key, &result);
+        if (r < 0)
+            return r;
+        if (memcmp(result.meta.binary, q->hash, 32) || result.meta.size != objects[o].size
+            || !compatible_build(&result.meta))
+            return INIT_E_BUILD;
+        if (!result.meta.count)
+            return o;
+    } else if (memcmp(trailer.key.code, q->hash, 32))
+        return INIT_E_BUILD;
+    /* Native spawn only admits a declared child in the caller's selection.
+     * Prepare the complete graph before retiring an existing launch. */
+    preparing_object = o;
+    int64_t handle = prepare_target(&trailer.key, NULL);
+    preparing_object = -1;
+    if (handle < 0)
+        return handle;
+    program->handle = handle;
+    program->key = trailer.key;
+    program->direction = trailer.direction;
     return o;
 }
 
-/* Whether cell holds a role of the root's that the gateway may neither
- * stop nor pause: the compositor, the gateway, the replicator, the GPU's
- * cell, the source cell, the home or another system cell. */
 /* START replies as soon as this launch is wired. */
 static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
     /* START is serialized. Reserve before start_prepare can replace an app,
@@ -6828,7 +6932,10 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
         q->flags = c->launch.flags & SYS_CELL_CLIENT;
         q->size = c->launch.ram_share;
     }
-    int64_t o = start_prepare(q);
+    struct boot_program program = { 0 };
+    bool                linked = (q->flags & INIT_START_LINKED) != 0;
+    q->flags &= ~(uint32_t)INIT_START_LINKED;
+    int64_t o = start_prepare(q, linked, &program);
     if (o < 0) {
         return o;
     }
@@ -6846,7 +6953,7 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
             q->flags,
             objects[o].mem,
             objects[o].size,
-            NULL,
+            program.handle ? &program : NULL,
             q->name,
             e1,
             false,
@@ -6861,6 +6968,7 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
             r = INIT_E_ASSETS;
     }
     if (r < 0) {
+        drop(program.handle);
         drop(e0);
         drop(e1);
         return made.prepared_pin ? cache_settle(r) : r;
@@ -6876,6 +6984,10 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
     }
     *incarnation = made.incarnation;
     r = finish_start(c, q->flags, &made, e0, q->name, q->hash, (uint32_t)o, q->size);
+    if (is_client)
+        c->launch.program = program;
+    else
+        drop(program.handle);
     if (watch && r >= 0) {
         watch->target = (struct agent_target){ .cell = c->index, .incarnation = c->incarnation };
         watch->end.flags = WATCH_PENDING;
