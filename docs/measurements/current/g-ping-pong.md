@@ -1,10 +1,5 @@
 # G same-cell rendezvous (`tests.ping_pong`), round trip
 
-M4 Pro, eight alternating pairs. 20.46 ns with 68 channels a cell and
-20.19 ns with 96.
-
-- [Dec 25, channel limit](../channel-limit.md)
-
-M5 Max, 20.17 ns with explicit demand and 20.66 ns before, eight alternating pairs.
+20.17 ns with explicit demand and 20.66 ns before, eight alternating pairs.
 
 - [Dec 15, Mailbox](../mailbox-demand.md)

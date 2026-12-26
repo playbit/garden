@@ -24,14 +24,9 @@
  * it: the size of each frame, each buffer's count and element size, and
  * the most cases of one select. Transferable variable-size values get whole
  * slots. Only a local-only variable-size queue shares a byte allowance
- * across its slots (lang.md 4).
- *
- * Two programs need the most channels. The file service's worst case is 78
- * (sys.fs.SESSIONS). Home needs 7 for each of its 6 windows and its own,
- * 28 in an offscreen boot and about 40 by reading the source when it also
- * has the vault, the account, the clipboard and the model. */
+ * across its slots (lang.md 4). */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      96u    /* channels live at once, about 82 in Home */
+#define CO_CHANNELS_MAX      80u    /* the file service's worst case is 78 (sys.fs.SESSIONS) */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
