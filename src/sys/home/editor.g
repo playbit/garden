@@ -124,8 +124,10 @@ fn open c int, name str, t int = {
   ask Opening
 }
 
+-- A later read-only inspection must not keep this draft open in llm.release.
 fn close = {
   phase = Closed
+  trim session
   keyboard = false
   symbols = false
   shift = false
