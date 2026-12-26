@@ -310,15 +310,66 @@ selected input as eligible to be reached and shared. Omit private inputs
 when granting access. The fixture carries no filesystem grants or privacy
 labels.
 
+### Reviewing two revisions
+
+`SOURCE_REVIEW` in [cell/source.h](../cell/source.h) compares a target and
+a source revision with the one they share. Each is a selection as above.
+The request carries all three and Source stores nothing, so an
+interrupted review is asked again.
+
+```mermaid
+flowchart LR
+  P["Weather 100, A3 and B2"] --> S["Source"]
+  S -->|"trend, poll and one move"| C["Planned candidate"]
+  S -->|"scale differs"| Q["Question with a key"]
+  C -->|"saved on a branch, then edited"| E["Candidate"]
+  E --> S
+  Q -->|"answered for what the candidate holds"| D["Decision"]
+```
+
+[The planner](../lang/edit_merge.h) decides what merges and
+[the review](../lang/edit_review.h) reports each changed definition. It
+asks about a conflict, a definition whose text now means something else,
+and a name both sides removed while each added its own, even when nothing
+calls it. A possible move is only pointed out. Bindings merge by name.
+
+A question's key covers its alternatives and what they resolve to. Its
+second hash covers what the candidate has there, and for competing names
+every name new to the candidate, since the answer may be a third. A
+decision that accepts the candidate keeps both and stands only while a
+review reports both again. A decision for one side of a conflict or a
+whole file stands once the candidate has that side's text, unless both
+sides have the same text. Compiling or running a candidate settles
+nothing. A candidate with errors, or text that is not G, stays editable.
+[sys.review](../src/sys/review.g) compares files that Source does not
+read by their whole bytes.
+
+Text longer than one transfer goes in pieces. Each conflict plans the
+merge again, up to 256 times, and Source answers nothing else meanwhile.
+The candidate also gets the ordinary whole-program check, which takes
+longer than the comparison in a large project.
+
+The three readings stay in one Memory object after the first review. It
+is promised whole, about 561 MiB, and backed only where a review writes.
+
 ### Sharing source by hash
 
-The shareable identity of a function is its **source hash**. It names an
+The shareable identity of a function or constant is its **source hash**. It names an
 immutable definition containing its logical name, canonical source and direct
 references, each a pair of a logical name and the source hash of the definition
 it reaches. An instance that has just the hash of `app.pong.main` can retrieve
 those objects recursively. Names display and edit the program. Hashes select
 the exact source, including when a different version of the same name exists
 in the receiving Garden. A namespace hash also brings its other members.
+
+Checking a private file does not select it for a build or publish it.
+For example, leave `palette.g` out of Weather's selection unless Weather
+needs it. To share just `const HIGHLIGHT u32 = ACCENT`, derive
+`palette.HIGHLIGHT` from `palette.g` and publish the resulting hash.
+The recipient gets the expression and its exact `palette.ACCENT`.
+An unrelated private entry stays out of that closure. A desktop
+[applying a theme](home.md#trying-g-constants-in-home) copies all the
+reviewed colors by value, including defaults it resolved locally.
 
 ```mermaid
 flowchart LR
@@ -369,15 +420,16 @@ flowchart LR
   N --> I
 ```
 
-Home lists installed programs by source hash, skipping namespace pins.
+Home lists installed programs by source hash, skipping constants and namespaces.
 Source verifies the object at that hash in the authored store or the local
 cache. A singleton group
 gives the entry name directly. A selector names a recursive group and
 the member's position in it. Source verifies the entire group's encoding
-before showing the name. If either object is missing or malformed, the
+and reads the declaration keyword from the entry's text to distinguish
+a constant from a function. If a required object is unavailable, the
 row keeps the pin's hash and shows `<unavailable>`. A readable name says
 nothing about the availability of the program's dependencies. Installation,
-publication and execution still require their program checks.
+publication and execution still require their respective checks.
 
 For a typed launch, `SOURCE_HASH` with `SOURCE_BUILD_PINNED` accepts
 an installed or on-demand **function source hash** in `where` and the

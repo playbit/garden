@@ -4,12 +4,24 @@
 
 #include "lang/check.h"
 
-/* The reader supplies a fresh parse, check_begin and resolve_all for every
- * pin and overlay. Missing files or an incomplete enumeration fail the read.
- * A pin covers the whole collection, including absences and external inputs. */
+/* Parse and run check_begin afresh for each pin and overlay. Project
+ * readers resolve_all, including drafts. A checked document reader must
+ * also check every definition, e.g. program_reach on all its constants
+ * followed by check_def for each. Apply the same checks to candidates.
+ * A pin covers the whole collection, including absences and external
+ * inputs. Missing files or an incomplete enumeration fail the read. */
 struct edit_snapshot {
     uint8_t         revision[32];
     struct checker* ck;
+    /* The project's first file and namespace. The external definitions a
+     * selection binds are read before them and are never merged. */
+    uint32_t first_file, first_ns;
+};
+
+/* A checker range belongs to one reading. off is relative to its file. */
+struct edit_range {
+    struct edit_snapshot source;
+    uint32_t             file, off, len;
 };
 
 struct edit_file {
@@ -36,10 +48,19 @@ typedef struct checker* edit_read(void* context, const struct edit_group* group)
 /* Byte offset of an entry including its attached comments. Zero node
  * means end of file. Offsets are absolute in u->src. */
 uint32_t edit_start(const struct unit* u, const struct file* file, uint32_t node);
-void     edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns);
+bool     edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns);
 
 int edit_equal(struct unit* a, uint32_t x, struct unit* b, uint32_t y);
 
+/* Replace exactly the selected bytes. The reader checks the candidate.
+ * A standalone text has one root file named by its relative leaf. */
+bool edit_replace(
+    const struct edit_snapshot* base,
+    const struct edit_range*    range,
+    const char*                 text,
+    edit_read*                  read,
+    void*                       context,
+    struct edit_group*          group);
 bool edit_add(
     const struct edit_snapshot* base,
     const char*                 ns,

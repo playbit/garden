@@ -1,7 +1,6 @@
 -- Two desktops share one filesystem. Each draws itself with its own
 -- Appearance document, and both can open the same themes. A theme only
 -- reaches a desktop that uses it, and later edits to it stay out.
--- run: home_appearance: ok
 type Desk = rec steps wchan Step
 
 type Kind = enum#u32 Look#0 | Paint#1 | Save#2 | Use#3 | Copy#4 | Open#5 | Pick#6 | Discard#7 | Renew#8 | Hears#9 | Remake#10

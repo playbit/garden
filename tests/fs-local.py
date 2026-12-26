@@ -25,8 +25,8 @@ def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bi
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
         words = f"fs=0 fsclient=1 {grant} first={3 if restart else 2}"
-        programs = f"{service} /tests/{program}.g.bin"
-        if service.startswith("/garden/"):
+        programs = f"{service} {program if program.startswith('/') else f'/tests/{program}.g.bin'}"
+        if "/garden/" in programs:
             words += " share=garden"
         if restart:
             words += " gateway=2 cells=12"
@@ -37,7 +37,7 @@ def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bi
         command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                    f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
                    str(memory_mib), "4", f"disk={disk}"]
-        if service.startswith("/garden/"):
+        if "/garden/" in programs:
             command.append(f"share={ROOT}")
         # A run with an agent socket takes its deadline from this harness.
         if restart or timeout > 120:

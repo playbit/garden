@@ -424,12 +424,24 @@ what she saw. Distinguish the last received revision while offline.
 Opening a link requires access. Running a preview leaves deployment alone.
 
 Show who can see saved drafts when forking. Offer a private copy for a
-different audience. A thread keeps its conversation and branch. Review
-pins both inputs. If Anna saves A4 during review of A3, merge only A3
-and leave the thread open. Show both concurrent updates to Main and
-offer Compare and Resolve. Resume unfinished reviews after restart.
-Verify these cases before removing the separate Source ref and session
-checks in the current workflow below.
+different audience. People and agents edit the same ordinary branch.
+Associate the conversation with its stable ID, independent of the title
+and branch name. Keep unsaved input local. Preserve the
+[selected view](sessions_plan.md#identity-and-state) through navigation,
+opening and reconnect.
+
+Review pins both inputs. If Anna saves A4 during review of A3, merge
+only A3 and leave the thread open. Show concurrent updates to Main and
+offer Compare and Resolve. Let Ben edit and run the candidate, quit
+and finish on another instance. Keep Main usable throughout. If Main
+advanced, show what changed and keep Ben's work.
+
+Verify this in the installed browser without Project Tools. As projects
+move, replace [session-name parsing](../src/sys/home/programs.g), the
+fixed branch list and thread-number-derived ref and session names
+with ordinary listing and selection. Keep the conversation history.
+
+**Current Source workflow.**
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source

@@ -1,7 +1,8 @@
 # Source pack v2
 
-Milestone 13 shares the closure of one program or namespace. Each direction of an ordered
-duplex conversation supports one outgoing request at a time. A local retry
+Milestone 13 shares the closure of one function, constant or namespace.
+Each direction of an ordered duplex conversation supports one outgoing
+request at a time. A local retry
 chooses a fresh nonzero 64-bit ID. The provider serves only published pins.
 For interoperability, [the two Pong exchanges](../lang/test/source-pack-v2.hex)
 give one complete frame per line in hex, `>` toward the provider. The model
@@ -59,16 +60,17 @@ nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 
 ## Namespace roots
 
-A function hash selects just its reachable source. A namespace hash
+A function or constant hash selects just its reachable source. A namespace hash
 selects one [kind-2 object](store.md#the-source-graph), its ordered
-definitions and everything they reach. Both use the same GET and
-inventory checks. Older receivers refuse a namespace object.
+definitions and everything they reach. All use the same GET and
+inventory checks. Older receivers refuse root kinds they do not support,
+including a constant on versions that require a function for a definition.
 
 The namespace must have at least one bound definition and no child
 namespaces or binary entries. The receiver verifies that the definitions
 belong to the same namespace and match its ordered names and hashes. It
 restores free comments and order, verifies bindings, checks the resulting
-tree and retains all its Blob IDs. Publication and Add accept either root.
+tree and retains all its Blob IDs. Publication and Add accept all three roots.
 For an on-demand run the root must be a [function](source.md#sharing-source-by-hash).
 
 ## Backpressure on the direct byte link

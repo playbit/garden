@@ -8,6 +8,7 @@ enum { BASE, OURS, THEIRS };
 
 struct merge {
     struct checker*           ck[3];
+    uint32_t                  first_file[3], first_ns[3];
     struct edit_group*        group;
     struct edit_conflict*     conflict;
     const struct edit_choice* choices;
@@ -121,9 +122,10 @@ static enum edit_result choose(struct merge* m, struct row* r, const char* path)
         if (both < 0 || ours < 0 || theirs < 0)
             return EDIT_INVALID;
         if (!both && !ours && !theirs) {
-            /* Headings are identified by their text and occurrence.
-             * A spacing change cannot resurrect a removed heading. */
-            if (!path && !r->part[BASE].def && !r->part[OURS].def && !r->part[THEIRS].def) {
+            /* Blank lines after a definition mean nothing a person could
+             * choose between. Either side can stand, so take the same one
+             * in both directions. */
+            if (gap) {
                 r->gap = m->lo;
                 continue;
             }
@@ -248,9 +250,10 @@ static enum edit_result merge_file(struct merge* m, const struct file* f[3], con
     return EDIT_CLEAN;
 }
 
-static const struct file* find_file(const struct unit* u, const char* name) {
-    uint32_t ns = *name ? ns_full(u, name) : NS_ROOT;
-    for (uint32_t i = 0; i < u->file_count; i++)
+static const struct file* find_file(const struct merge* m, uint32_t side, const char* name) {
+    const struct unit* u = m->ck[side]->u;
+    uint32_t           ns = *name ? ns_full(u, name) : NS_ROOT;
+    for (uint32_t i = m->first_file[side]; i < u->file_count; i++)
         if (u->files[i].ns == ns)
             return &u->files[i];
     return NULL;
@@ -263,7 +266,7 @@ static enum edit_result merge_files(struct merge* m) {
         const struct unit* u = m->ck[s]->u;
         char               name[DEF_STR_MAX];
         for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
-            if (!u->nss[n].is_binary)
+            if (n < m->first_ns[s] || !u->nss[n].is_binary)
                 continue;
             const struct unit* next = m->ck[(s + 1) % 3]->u;
             uint32_t           other = ns_full(next, ns_str(u, n, name, sizeof name));
@@ -271,16 +274,17 @@ static enum edit_result merge_files(struct merge* m) {
                 || memcmp(u->nss[n].digest, next->nss[other].digest, 32))
                 return EDIT_INVALID;
         }
-        for (uint32_t i = 0; i < u->file_count; i++) {
+        for (uint32_t i = m->first_file[s]; i < u->file_count; i++) {
             const struct file* f[3];
             uint32_t           ns = u->files[i].ns;
             ns_str(u, ns, name, sizeof name);
             for (uint32_t k = 0; k < 3; k++)
-                f[k] = find_file(m->ck[k]->u, name);
+                f[k] = find_file(m, k, name);
             if ((s > BASE && f[BASE]) || (s > OURS && f[OURS]))
                 continue;
             char path[DEF_STR_MAX + 10];
-            edit_path(path, u, ns);
+            if (!edit_path(path, u, ns))
+                return EDIT_INVALID;
             enum edit_result status = merge_file(m, f, path);
             if (status != EDIT_CLEAN)
                 return status;
@@ -336,7 +340,16 @@ enum edit_result edit_merge(
     memset(selected, 0, sizeof selected);
     for (uint32_t s = 0; s < 3; s++) {
         m.ck[s] = pins[s]->ck;
+        m.first_file[s] = pins[s]->first_file;
+        m.first_ns[s] = pins[s]->first_ns;
         if (!m.ck[s] || m.ck[s]->errors)
+            return EDIT_INVALID;
+        const struct unit* u = m.ck[s]->u;
+        const struct unit* first = m.ck[BASE]->u;
+        if (u->has_text != first->has_text
+            || (u->has_text
+                && (u->file_count != 1
+                    || strcmp(u->paths + u->files[0].path, first->paths + first->files[0].path))))
             return EDIT_INVALID;
         memcpy(pending.revision[s], pins[s]->revision, 32);
     }

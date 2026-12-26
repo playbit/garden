@@ -19,6 +19,7 @@
  *   ./run.sh agent=1 incognito=1 gateway=0 source=1 _build/apps/gateway.g.bin
  *       _build/apps/source.bin, then _build/garden src import src */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cell/cell.h"
@@ -27,6 +28,7 @@
 #include "cell/build_cache.h"
 #include "cell/system_assets.h"
 #include "lib/sha256.h"
+#include "lang/edit_review.h"
 #include "lang/graph_in.h"
 #include "lang/share.h"
 #include "lang/out.h"
@@ -1410,7 +1412,7 @@ static const struct live_pin* checked_pin(
     memcpy(pin->root, root, 32);
     pin->assets = *assets;
     if (!graph.ck->root)
-        return pin; /* A namespace holds assets but has no launch contract. */
+        return pin; /* Constants and namespaces can hold assets without a launch contract. */
 
     /* Only the resolved parameter token identifies the declaration. The
      * code hash can be the same for two different named types. */
@@ -1659,6 +1661,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_PLACE] = F_SESSION | F_NAME | F_OTHERF,
     [SOURCE_IMPORT] = F_SESSION | F_TEXT,
     [SOURCE_DERIVE] = F_NAME | F_TEXT,
+    [SOURCE_REVIEW] = F_TEXT,
     [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT,
     [SOURCE_MERGE] = F_WHERE | F_OTHER,
     [SOURCE_CONFLICTS] = F_SESSION,
@@ -1706,15 +1709,15 @@ static int request_fields(const struct source_request* q) {
     }
     uint16_t u = uses[q->kind];
     uint32_t flags =
-        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
-        : q->kind == SOURCE_FIND                             ? SOURCE_REFS
-        : q->kind == SOURCE_LOG                              ? SOURCE_HEAD
-        : q->kind == SOURCE_DERIVE                           ? SOURCE_CHUNK
-        : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
-        : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
-        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
+        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE       ? SOURCE_AFTER
+        : q->kind == SOURCE_FIND                               ? SOURCE_REFS
+        : q->kind == SOURCE_LOG                                ? SOURCE_HEAD
+        : q->kind == SOURCE_DERIVE || q->kind == SOURCE_REVIEW ? SOURCE_CHUNK
+        : q->kind == SOURCE_IMPORT                             ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_PUBLISH                            ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_BUILD                              ? SOURCE_IF_ROOT | SOURCE_LINK
+        : q->kind == SOURCE_EXPORT                             ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
+        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW   ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
@@ -1785,7 +1788,7 @@ static int request_fields(const struct source_request* q) {
                    || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && (q->kind == SOURCE_DERIVE
+        && (q->kind == SOURCE_DERIVE || q->kind == SOURCE_REVIEW
             || (q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION | SOURCE_TREE)) != 0)
                == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
@@ -2240,6 +2243,7 @@ static int64_t import_files(const struct source_request* q) {
 }
 
 #include "apps/source_directory.h"
+#include "apps/source_review.h"
 
 /* A source pin has no project history. Reconstitute only the definitions
  * verified by the closure walk. Reading creates no graph roots. A copy
@@ -2359,6 +2363,7 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_PLACE:  return graph_place(g, q->session, q->name, after);
         case SOURCE_IMPORT: return import_files(q);
         case SOURCE_DERIVE: return derive_files(q);
+        case SOURCE_REVIEW: return review_files(q);
         case SOURCE_COMMIT: {
             static char message[GRAPH_MESSAGE_MAX + 1];
             if (q->text > GRAPH_MESSAGE_MAX || memchr(transfer, 0, q->text) != NULL) {

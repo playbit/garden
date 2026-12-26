@@ -226,73 +226,108 @@ end, since one session at a time is the rule.
   (docs/store.md), which every cell's boot info carries and the replica id
   mixes in. No new op.
 
-### Paired filesystem inventory
+### Paired filesystem link
 
-The explicit filesystem test link carries one pull in each configured
-direction. Init gives the [G transport](../src/sys/fs/transport.g) the
-peer port and a session on the [filesystem owner](../src/sys/fs/peer.g).
-Both are duplex Mailboxes. Only the owner holds the private archive. The owner fixes
-the inventory at the start of each direction and offers complete records from
-the granted subtree and author epoch. Both sides use
-a volatile KVT with key `SHA256("GRDNFSI1" || filesystem[16] || epoch[16] ||
-scope_le64)`. Each leaf key is the big-endian uint64 author sequence followed
-by SHA-256 of the complete namespace record. The tag is `GRDNFIL7`
-or, on explicit plain projects, [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8).
-A project grant includes the latter's inline body. Only use it with
-recipients authorized for those bytes.
-Each leaf has clock 1 and an empty value.
-Distinct contents at one sequence produce separate keys so the owner can
-detect an identity conflict. The puller collects the missing keys in sequence
-order. Every dependency outside this inventory must already be installed,
-including earlier edits under a different grant in the same author epoch.
+The explicit filesystem test link joins two owners of one filesystem and stays
+open. Init gives the [G transport](../src/sys/fs/transport.g) the peer port
+and a session on the [filesystem owner](../src/sys/fs/peer.g). Both are duplex
+Mailboxes. Only the owner holds the archive and init's grants. The transport
+sees complete records of granted writers and nothing else.
 
-[`std.kvts`](../src/std/kvts.g) gives the transport one in-memory key
-set per cell. `reset` starts a new set, `insert` adds keys and `begin`
-seals it for a pull or a serve. The [runtime](../cell/inventory.c) calls
-the C engine. `next` copies an outgoing frame or a missing key into G
-memory, requests a frame from `feed`, or reports completion or an error.
-The transport drains outgoing frames before acting on errors. Resetting
-also discards an interrupted walk without touching an owner's store.
+A record is one `GRDNFIL7`, or on explicit plain projects one
+[`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8), which carries its
+body. A send grant hands over the contents of every file its records name.
 
-A new transport sends raw byte 253 (restart) followed by its 16-byte local
-mount epoch, each byte encoded as two nibbles, high first. Its peer answers
-with raw byte 254 (ready), its own epoch and the requester's epoch in the same
-encoding. The connecting transport discards stale bytes until a ready echoes
-its own epoch. It then answers with a ready for the responder's epoch, so
-two newly booted ends can finish even if one initial restart was lost.
+**Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
+ID, each byte as two nibbles, high first. It sends them again after 1 second,
+then 2, 4 and so on up to about 8 minutes, and at once when the peer calls. The peer answers with raw byte 254 (ready), its own
+ID and the requester's. Each attempt has a new ID, the mount epoch combined
+with an attempt number. An end discards bytes until a ready echoes its ID, and
+then answers with a ready for the other. A restart interrupts any partial
+read, unless it repeats the request answered last. Data bytes 253 through 255
+travel as 255 followed by 0 through 2, so a control wins over a truncated
+escape. The host forwards the stream unread.
 
-During transfer a restart interrupts any partial read. The survivor answers
-ready, discards its volatile comparison and staged bytes, selects the first
-grant and rebuilds the inventory from its committed archive. It skips surplus
-ready messages. All ordinary data bytes 253 through 255 are encoded as 255
-followed by 0 through 2 respectively. A new control takes precedence over
-a truncated escape or control. The host forwards this stream transparently.
+**Greet.** Each end sends its mount epoch and filesystem ID. An end that
+reads another filesystem starts over. The owner hears the other mount's epoch,
+which a `peer` grant stands for. The end with the lower epoch pulls first.
 
-After KVTS BYE the puller requests each missing 40-byte key. The sender
-looks it up in its scoped inventory, sends the uint32 little-endian record
-length, and streams at most 1,024 bytes per piece. Byte `A` admits the next
-piece. For the final piece, `A` acknowledges durable publication and `N`
-reports refusal. A zero key ends the pull and `E` confirms the end. For a two-way pairing,
-the transports then reverse roles and compare the return grant's inventory.
-A fresh pull reconstructs its inventory from committed archive records.
-Body availability and upload queues have their own lifetimes.
+**Compare.** Both use a volatile KVT with key
+`SHA256("GRDNFSI2" || filesystem[16])`. A leaf key is the big-endian uint64
+author sequence and the SHA-256 of the complete record. It has clock 1 and an
+empty value. Distinct contents at one sequence give two keys, so the owner can
+detect an identity conflict. The puller lists its records under pull grants,
+the server those under send grants. The puller answers with the 40-byte keys it
+lacks and a zero key. The two ends then change roles.
+
+**Stay in step.** Both ends now send at once. A sender offers what the peer
+lacks in its own archive order, which puts every ancestor first. It continues
+with each new record once that record is durable on its own disk. The owner
+wakes the transport for each. Nothing polls.
+
+| Frame | Fields after the kind byte | Meaning |
+|---|---|---|
+| 1 `GROUP` | slot u32, key 40 bytes, size u32 | A record starts. |
+| 2 `PART` | size u32, up to 1,024 bytes | Its next bytes. |
+| 3 `ACCEPT` | slot u32 | The record is complete, checked and durable here. |
+| 4 `WAIT` | slot u32 | An ancestor is missing. Nothing was stored. |
+| 5 `CREDIT` | bytes u32 | Part bytes taken out of the port. |
+| 6 `IDLE` | 0 | Nothing left to offer. |
+| 7 `REFUSE` | slot u32 | The owner's checks refused the record. |
+| 8 `LATER` | slot u32 | The owner had no room or was busy. Nothing was stored. |
+| 9 `WANT` | slot u32, Blob ID 32 bytes | These contents, named by the record, are missing. |
+| 10 `BODY` | 0, descriptor 64 bytes | Contents start. `PART`s follow, as for a record. |
+
+**Contents first.** A save becomes visible only when all of it can be read. A
+`GRDNFIL8` carries its contents. For any other record the receiving owner
+looks for each file's contents and asks for the first it lacks. The sender's
+owner reads them only if that record names them and its grant allows the
+record. The receiver checks them against their Blob ID and tries the record
+again, or asks for its next contents. The sender holds back the records behind
+it until the answer. Contents whose record never lands stay on the
+receiver's disk, so an admitted writer can fill it. A receiver that already
+has contents does not ask, which tells a peer that knows a descriptor so.
+
+A sender has at most 512 KiB of parts without credit. This keeps one large
+record from filling the 1 MiB port behind it. It offers a waiting record again
+after the next one the peer accepts, a `LATER` one after 30 seconds, then
+60 and so on up to an hour, and all of them on every connection. A refused record stays with its writer. Its
+descendants wait, and everything else continues. An end that is owed an answer for five seconds opens a new connection, as does
+one that reads a broken frame. After connections that fail before both ends
+are in step it pauses up to 8 seconds. An idle link has no deadline.
+
+After a cut both ends compare again. A record the receiver made durable before
+its `ACCEPT` was lost is then in both inventories. A record offered twice is
+accepted by its digest.
+
+[`std.kvts`](../src/std/kvts.g) gives the transport one in-memory key set per
+cell. `reset` starts a new set, `insert` adds keys and `begin` seals it for a
+pull or a serve. The [runtime](../cell/inventory.c) calls the C engine. `next`
+copies an outgoing frame or a missing key into G memory, requests a frame from
+`feed`, or reports completion or an error. The transport drains outgoing
+frames before acting on errors. Resetting also discards an interrupted walk.
 
 ```mermaid
 sequenceDiagram
-    participant S as Sender filesystem
-    participant T as Paired transports
-    participant R as Recipient filesystem
-    S->>T: Scoped inventory
-    R->>T: Installed inventory
-    T->>T: KVTS collect missing immutable keys
-    T->>S: Fetch missing group
-    S->>T: Complete v7 or inline v8 record in pieces
-    T->>R: Stage record and verify identity
-    R->>R: Check grant and causal base, resolve, commit, install indexes
-    R->>T: Publication complete
-    Note over T: If the recipient reboots here, restart from committed inventories
-    Note over T: Otherwise the final ACK reaches the sender
-    Note over S,R: Reverse roles for the return grant
+    participant A as Alice's filesystem
+    participant T as Transports
+    participant B as Ben's filesystem
+    A->>T: Inventory of what Ben may have
+    B->>T: Inventory of what Alice may send
+    T->>T: Compare, then the same in the other direction
+    T->>A: Read what Ben lacks, oldest first
+    A->>B: GROUP and PARTs
+    B->>B: Check writer, scope and ancestors, resolve, commit
+    B->>A: ACCEPT, durable at Ben
+    Note over A,B: Both wait. Alice now saves Weather.
+    A->>A: Durable at Alice
+    A->>T: CHANGED
+    A->>B: GROUP and PARTs
+    B->>A: WANT, if a file's contents are missing
+    A->>B: BODY and PARTs
+    B->>B: Commit and wake the programs that wait for that file
+    B->>A: ACCEPT
+    Note over A,B: If either restarts, connect and compare again
 ```
 
 ## 6) Programs
@@ -340,13 +375,20 @@ sequenceDiagram
 ## 8) Scope of synchronization
 
 For [branches in one history](file_system_plan.md#branches-in-one-history),
-replicate the authorized facts for the collection together. Repair missing
-parents and branch selections through ordinary inventory. Payloads can
-arrive on demand. Learning Anna's work leaves Ben's branch untouched.
-Two offline advances of Main must converge on the same alternatives even
-on a replica without Source. Resolving them is another publication. Test
-both delivery orders and duplicate replies without a branch-specific
-transport, compiler or online coordinator.
+replicate authorized groups and branch assignments through one
+collection inventory. Repair missing dependencies through the same
+path. A writer can alternate between two branches. Sequence order
+helps find missing records but only selected parents establish ancestry.
+Learning Anna's work leaves Ben's branch untouched. A missing payload
+can arrive on demand. Report it unavailable until verified.
+
+Test two offline advances of Main, duplicate and relayed delivery,
+both orders, a late third advance and restart during repair. Replicas
+must converge on the same alternatives without Source. Resolving them
+is another publication. Reuse ordinary waits. Measure first visibility,
+local durability and durable receipt separately, then repeat the
+[verified peer read](measurements/project-peer-reads.md) on two machines.
+Distinguish the plain paired control from enrolled writers.
 
 Two empty trees yield SAME. The puller checks incoming leaves by point
 lookup and keeps local-only entries. Each direction uses its own session.
