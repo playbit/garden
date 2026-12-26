@@ -1,0 +1,1 @@
+const ACCENT u32 = 0x1000000
