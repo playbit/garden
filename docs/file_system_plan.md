@@ -45,8 +45,11 @@ A FileRef identifies an editable file. A revision selects a consistent
 state. A content hash identifies bytes. A subtree view pins the selected
 descendants together. A directory entry's own change token alone cannot
 identify that view. Test a changed grandchild under an unchanged parent.
-Try identifying history by the maximal immutable edit groups and their
-parents. Concurrent tips can coexist. Keep local handle tokens private.
+Identify a revision by its immutable edit groups and their ancestry.
+Name only the tips, in canonical order, since each includes its parents.
+Equal file bytes alone cannot establish ancestry. Exclude delivery
+order, local slots and handle tokens from the identity. Two replicas
+can receive groups in opposite orders and reopen the same revision.
 
 | Operation | Result |
 |---|---|
@@ -58,52 +61,70 @@ parents. Concurrent tips can coexist. Keep local handle tokens private.
 
 ### Branches in one history
 
-**Membership selects the audience. A branch selects the work.** Within
-one filesystem, Main, Anna and Ben share immutable revisions and one
-replication relationship. A branch has a stable identity, an editable
-name and one or more current heads. Fork from an exact revision without
-copying descendants. Each save advances only the selected branch. Retain
-the common base. A checkpoint stays fixed. Saved drafts on a branch
-sync to members automatically. Keep unsaved input local.
+**Membership selects the audience. A branch selects the work.** A
+branch is a named, mutable reference to an immutable revision. Keep
+the named entries outside the trees they select. Each has a stable ID
+and [directly retains its selection](measurements/branch-retention.md).
+Reuse listing, rename, grants, conditional writes, receipts and waits.
+This avoids a selector file whose contents the collector must interpret.
 
-Keep two relationships distinct. Seeing Ben's latest save during sync
-does not incorporate it into Anna's next edit. Derive her revision from
-her selected parents. Track the changes to each branch selection with
-the ordinary observed-write rules. A local archive prefix can reproduce
-a fork point on one machine. Replicas that received records in different
-orders must still identify the same revision.
+Fork any retained revision, including one on another branch, by adding
+one entry without copying files. A save advances only the selected
+branch. A checkpoint retains an exact read-only revision. Select the
+[view in the session](sessions_plan.md#identity-and-state). Keep
+inherited FileRefs and allocate distinct new file and event identities
+across branches and writers.
 
-1. Advance a branch against the exact heads reviewed. A known mismatch
-   leaves the proposal intact. A concurrent advance learned later
-   survives as another head. Show both until resolved. Equal content
-   alone cannot establish ancestry.
-2. Retain the selected inputs and decisions through restart. Install the
-   complete result, its ancestry and the new selection in one visible
-   publication. Retry a lost reply without a second advance. Closing a
-   branch must leave revisions reachable by another branch, an active
-   review, a checkpoint or an installed pin intact.
-3. Test two offline advances of Main, a late third edit, deletion racing
-   a save, reordered delivery and repair from an empty peer. A stale
-   replica cannot erase work or recreate a closed branch by name. Keep
-   concurrent work available for recovery. Measure fork, first use,
-   cold reopen and retained bytes separately.
+Derive each edit from the selected parents. Receiving Ben's work never
+adds it to Anna's next save. Use the same projection to reconstruct the
+author's input, open a reader and supply a [merge base](source_plan.md#branches-and-checkpoints).
+For new work replace the [mount-wide local context](../src/sys/fs/publication.g)
+and [trunk prefix and suffix](../src/sys/fs/branch.g) with selected
+ancestry. Keep [stored local branches](store.md#local-project-branches-grdnbrn1)
+readable. The existing prefix digest depends on one archive's order.
 
-**Two representation trials.** Keep both out of the stored contract
-until they pass.
+#### Publishing and retaining a selection
 
-- [File identity in a view](sessions_plan.md#identity-and-state).
-  Start with the existing FileRef inside a selected session. Compare
-  durable links carrying a branch or exact revision with a stable
-  namespace identity per view. Neither needs new membership per branch.
-  Keep inherited identity for three-way comparison and disjoint new
-  births across writers. A local handle cannot serve as a durable link.
-- Try ordinary files for branch selections outside the trees they
-  select. Compare a direct retained selection. Exercise listing, rename,
-  conditional replacement, wait, conflicts and collection. A copied
-  digest neither pins its target nor grants access. Prove retention
-  across a crash without circular hashes, dangling heads or a second
-  editable index. [Store clones](store_plan.md#6-clones) have family
-  limits and do not clone ownership.
+```mermaid
+flowchart LR
+  B["Forecast at A3"] -->|"Save against A3"| V["Verify authority, heads and dependencies"]
+  P["Prepared A4 with parent A3"] --> V
+  V -->|"Still at A3"| C["Commit Forecast → A4 once"]
+  V -->|"Heads changed"| D["Keep the draft"]
+  C -->|"Retry by request ID"| R["Original result"]
+  C -->|"Trace A4 and its parents"| G["Keep reachable history"]
+```
+
+1. Prepare immutable changes. Verify the grant, branch ID, reviewed
+   heads and complete dependencies. A rename alone leaves an authorized
+   save by ID valid. A closed or replaced branch cannot receive it.
+2. Commit one assignment naming the request, the assignments it
+   supersedes and the selected revision. This is both the retry receipt
+   and the collector's root. Exclude collection from verification through
+   commit or hold a temporary pin. Expose all changed files, ancestry
+   and selection together. After a lost reply return the original
+   outcome without advancing again.
+3. [Replicate assignments](kvts.md#8-scope-of-synchronization). Only
+   supersede the assignments observed by the writer. Keep the evidence.
+   Show a revision once if two writers independently select it. Omit
+   tips already included in another selected descendant from the display.
+   Concurrent, incomparable tips remain available for comparison and
+   resolution. A known target change stops a stale merge. An unseen
+   concurrent change arriving later survives it.
+4. Close retires the ID permanently. A racing offline save remains
+   recoverable under that ID. Reusing the name requires a new ID.
+   Trace ancestry from all live and recovery heads, checkpoints, active
+   readers, unfinished reviews and installed pins before reclaiming
+   anything. A copied digest neither retains a revision nor grants access.
+   Reclaiming unreachable groups leaves [compaction of reachable
+   history](#cost-and-convergence) as a separate problem.
+
+Qualify on actual Garden storage. Alternate one author's saves between
+two branches, race rename and close with saves, repeat a fast-forward
+on two replicas and interrupt publication on either side of commit.
+Reopen cold, collect and retry with a reader still using the old base.
+Check bounded failure without a partial advance. Measure fork, first
+edit, reopening, retained pages and bytes written per edit separately.
 
 ### Sharing one directory
 
