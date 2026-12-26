@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Skipping the HDMI framebuffer with the KVM attached reduced the
+interval from reading Garden’s configuration to loading its archive
+from 461 to 295 ms in one pair. The firmware read the configuration
+over five seconds into both reboots.
+[Dec 26, firmware startup](../pi5-firmware-startup.md)
+
 With default USB polling and KeyMod attached, moving delayed input
 scans off the main loop reduced median Linux to first flip from
 2.773 to 2.553 s. The second flip moved from 2.890 to 2.669 s.
