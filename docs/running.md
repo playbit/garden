@@ -242,7 +242,9 @@ capture device attached.
 For a **7-inch Touch Display 2** on CAM/DISP 1, substitute
 `gmake pi5-display` below. All three targets write the same four filenames.
 The display image uses the Pi OS overlays for RP1 DSI and the ILI9881
-panel. Garden init grants Display and Input to [tests.panel](../src/tests/panel.g).
+panel. This test image keeps up to 25 reads of the touchscreen ID
+because it has no post-display retry. Garden init grants Display and
+Input to [tests.panel](../src/tests/panel.g).
 Look for GARDEN at the upper left and two orbiting discs. Drag a finger
 across the glass to check that the mint trail follows it. The test runs
 for one minute from its first drawing loop, then exits and powers off.

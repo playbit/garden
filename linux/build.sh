@@ -317,14 +317,16 @@ if [ "${1-}" = virt ]; then
   exit 0
 fi
 if [ "${1-}" = pi5 ]; then
-  # Keep the driver's two ID reads even in a previously patched tree.
-  # The GT911 may have no power until the panel comes up. Bedrock
-  # probes an unbound controller again after display setup.
+  # The GT911 may have no power until the panel comes up. Only the
+  # KMS desktop probes it again after display setup. Restore the
+  # longer initial probe when reusing the tree for the panel test.
+  reads=25
+  if [ "${2-}" = kms ]; then reads=2; fi
   # No GT911 IRQ in the Touch Display 2 overlay. The driver's 17 ms
   # delayed work rounds up to five ticks at HZ=250, plus I2C and dispatch.
   # Request one tick so motion can arrive within a display refresh.
   driver=drivers/input/touchscreen/goodix.c
-  awk '
+  awk -v reads="$reads" '
     /^#define GOODIX_POLL_INTERVAL_MS[[:space:]]+(17|4)([[:space:]]|$)/ {
       $0 = "#define GOODIX_POLL_INTERVAL_MS 4"
       interval++
@@ -332,7 +334,7 @@ if [ "${1-}" = pi5 ]; then
     /^static int goodix_i2c_test\(/ { probe=1 }
     /^}/ { probe=0 }
     probe && /while \(retry\+\+ < (2|25)\)/ {
-      sub(/retry\+\+ < 25\)/, "retry++ < 2)")
+      sub(/retry\+\+ < (2|25)\)/, "retry++ < " reads ")")
       found++
     }
     { print }
