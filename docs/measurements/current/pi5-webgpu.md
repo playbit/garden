@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Separating box, image and outline shaders cut traced pipeline
+creation from 584 to 479 ms. The service waited longer for the
+next request. On two normal boots per version, Linux to first
+flip took 2.735–2.781 s before and 2.744–2.785 s after.
+[Dec 26, paint stages](../pi5-paint-stages.md)
+
 Restoring two initial Goodix reads reduced a failed probe from
 675 to 53 ms. Linux to display took 0.953 s vs 1.540 s in one
 pair with the same traced image. Both registered touch after
