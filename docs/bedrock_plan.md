@@ -8,8 +8,9 @@ The starter already chooses a root's data.
 **Next, [model the state behind a clone](#a6-model-the-operation-stream).**
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
 [Moving Bedrock to G](#track-c-the-core-in-g) has isolated trials for
-[clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup)
-and [the two together](#lookup-and-clone-rights-together).
+[clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup),
+[the two together](#lookup-and-clone-rights-together) and
+[slot reservation](#reserving-one-clone-slot).
 
 ## Track A. The core under test
 
@@ -248,6 +249,52 @@ from lookup through the decision. Reservation, installation and any
 lock release remain outside the trial.
 
 [Combined timings and stack](measurements/bedrock-clone-check.md)
+
+### Reserving one clone slot
+
+The [reservation trial](../bedrock/test/reserve.c) takes the combined
+check one step further. After the source and rights pass, the reference
+calls `cell_cap_reserve(c, 1)`. The other path asks
+[G](../bedrock/test/clone_reserve.g) for the next action. A successful
+reservation guarantees at least one free slot. It leaves the head on
+the free list and the next generation unchanged.
+
+```mermaid
+flowchart TD
+  A["Clone passed lookup and rights"] --> B["G checks free count and table size"]
+  B -->|Free slot| R["Ready · no slot consumed"]
+  B -->|Index limit| F["SYS_E_FULL"]
+  B -->|"128 slots, none free"| S["Shell checks the charged share"]
+  S -->|Fits| M["G requests a machine memory check"]
+  S -->|Denied| F
+  M -->|Denied| F
+  M -->|Fits| G["G authorizes growth by 128 slots"]
+  G --> C["Shell grows the table and charges the share"]
+  C --> R
+```
+
+The shell passes the free count and table size as two unsigned 32-bit
+values. The two signed answers start at −1 for unasked, then become
+zero for no or one for yes. G can ask first for the share check and
+then for the machine check. The shell calls G at most three times.
+Order matters because `cell_share_fits` can reclaim idle stack aliases
+and `room_has` can recount. An index, share or machine refusal increments
+the corresponding counter and returns `SYS_E_FULL`.
+
+On G's growth decision the shell uses production `cap_table_grow` and
+`share_add`. One step adds 128 slots and receiver records, charging
+13 KiB to the payer and updating what its ancestors count. The caller
+and payer occupy different slots in the fixture. A separate prediction
+of both free lists and charges checks the resulting bytes on each path.
+
+The trial owns its storage on one thread. It supplies a fixed machine
+memory answer and has no stack aliases to evict. A live caller must
+keep the Bedrock lock through the grant. Space object admission,
+installation and charging the new capability still follow reservation.
+The live core stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-reserve.md)
 
 ### C1. Lean from G
 

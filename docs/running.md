@@ -2773,7 +2773,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone, lookup and combined trials](bedrock_plan.md#lookup-and-clone-rights-together)
+[clone, lookup, combined and reservation trials](bedrock_plan.md#reserving-one-clone-slot)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2781,6 +2781,7 @@ timings without a compiler or Garden instance, run
 _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2793,6 +2794,12 @@ stale handles, then `clone_check comparison passed` after the timings.
 It checks a valid and a stale handle for each row of the rights trace
 and times the valid handles. The two tick columns cover the same calls,
 with first runner alternating.
+
+The fourth trial checks the reservation decision at every table size,
+then compares the resulting slots, receiver records, charges and refusal
+counters with the fixture. Look for separate timings for a free slot
+(`free`), machine memory refusal (`room`) and one step of table growth
+(`grow`), followed by `reserve comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
