@@ -47,6 +47,19 @@ builds the selected program. No project node type or second editable tree.
    dependency is unavailable. Keep installed and published objects
    independently of the project and derived indexes.
 
+### Editing a constant in one file
+
+Try the same operations on a [private palette](home.md#trying-g-constants-in-home).
+A control replaces only the checked literal in the exact input, preserving
+comments and unrelated bytes. Ask before replacing a computed expression.
+Recheck the candidate and save against the revision read. On a race keep
+the draft and recompute ranges from fresh input. Ordinary text edits can
+still save broken source. Neither checking nor editing publishes source.
+
+Merge independent definitions, ask about competing changes to one and
+recheck dependent expressions. Save the whole file together. Even a clean
+merge needs the application's validation before use.
+
 ### Preserving a reference across a structural edit
 
 In `x.g`, define `fn a -> int = 1`. In `x/mine/sub.g`, define
