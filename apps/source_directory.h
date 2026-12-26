@@ -19,6 +19,10 @@ static int directory_load(struct unit* u, void* arg) {
     return 1;
 }
 
+/* Whether the last reading stopped for want of a dependency, which a
+ * fetch can bring, and not for what the files say. */
+static bool dependency_missing;
+
 /* The first line selects the language. Read the union once, even when
  * two exact imports share dependencies. The compiler passes start later. */
 static int bindings(struct graph* g, const char* data, uint32_t size) {
@@ -50,6 +54,7 @@ static int bindings(struct graph* g, const char* data, uint32_t size) {
     if (!count)
         return 1;
     if (share_bind(g, roots, count, &closure) != SHARE_OK) {
+        dependency_missing = true;
         out_put(g->err, "source: unavailable dependency in bindings\n");
         return 0;
     }
@@ -78,6 +83,8 @@ invalid:
 static int directory_read(struct graph* g, struct files f, struct directory* dir) {
     char previous[SOURCE_PATH_MAX + 1] = { 0 };
     bool bound = false;
+    dir->count = dir->asset_count = 0;
+    dependency_missing = false;
     graph_model_clear(g->m);
     while (f.len) {
         char               path[SOURCE_PATH_MAX + 1];
@@ -146,7 +153,6 @@ static int              hold_directory_assets(const struct share_assets* assets)
 }
 
 static int derive(struct graph* g, const struct source_request* q, struct files f) {
-    dir.count = dir.asset_count = 0;
     uint8_t root[32], digest[32];
     sha256(f.at, f.len, digest);
     if (memcmp(digest, q->base, 32)) {

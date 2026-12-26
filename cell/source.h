@@ -90,7 +90,8 @@ enum source_ap_op {
 #define SOURCE_ON_DEMAND    33 /* where: source hash, prepare to run with first-touch assets */
 #define SOURCE_EXPORT_RANGE 34 /* where: base58 public blob ID; OUT retained range ID */
 #define SOURCE_DERIVE       35 /* name, base: SHA256 of the selected file frames, text (CHUNK) */
-#define SOURCE_KINDS        35
+#define SOURCE_REVIEW       36 /* base: SHA256 of the text, text (CHUNK): a source_review */
+#define SOURCE_KINDS        36
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
@@ -108,8 +109,8 @@ enum source_ap_op {
  * fresh session on an unborn ref. SHOW with empty name is for a function
  * pin only and prefixes the entry's definition with its qualified name. */
 #define SOURCE_BASE    0x2
-#define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
-#define SOURCE_CHUNK   0x8  /* IMPORT, DERIVE: text is a source_import_chunk and its bytes */
+#define SOURCE_SESSION 0x4 /* MERGE: session names the merge session to make if it is not clean */
+#define SOURCE_CHUNK   0x8 /* IMPORT, DERIVE, REVIEW: text is a source_import_chunk and its bytes */
 #define SOURCE_IF_ROOT 0x10 /* COMMIT, EXPORT, SHOW, BUILD: require the root in base */
 /* SHOW: return the namespace's own editable G text, including comments.
  * Empty name selects the root. Child namespaces have their own text. */
@@ -187,7 +188,40 @@ struct source_import_chunk {
 };
 #define SOURCE_CONTINUE 4 /* DONE for a nonfinal piece of an import or a blob put */
 #define SOURCE_CHANGED  5 /* the guarded session changed before this operation */
+#define SOURCE_UNLIKE   6 /* REVIEW: compare these files whole */
 _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
+
+/* REVIEW compares two revisions of one selection with the one they share
+ * and holds nothing afterwards. The text is this header, each set's
+ * source_file frames as DERIVE takes them and the picks, 32-byte keys of
+ * the conflicts that take the source's side. A selected file other than
+ * G names its path alone: its bytes are the caller's to compare.
+ *
+ * OUT is the items, about the candidate supplied or the one planned here.
+ * FILE records give a planned one whole: every G file and bindings.
+ * DONE: 0, 1 when the candidate does not check and ERR says why, 2 when
+ * an input could not be read here, SOURCE_UNLIKE when these files cannot
+ * be compared by definition, and a caller compares them whole. */
+enum { SOURCE_REVIEW_BASE, SOURCE_REVIEW_TARGET, SOURCE_REVIEW_SOURCE, SOURCE_REVIEW_CANDIDATE };
+struct source_review {
+    uint32_t sets[4]; /* bytes of each set, zero for no candidate */
+    uint32_t picks;
+    uint32_t reserved;
+};
+/* The kinds are lang/edit_review.h's, which says what each means and what
+ * the pieces hold. The name, then the present pieces, then zeros to 8. */
+#define SOURCE_ABSENT UINT32_MAX
+struct source_review_item {
+    uint32_t bytes; /* this header and what follows it */
+    uint32_t kind;
+    uint32_t header; /* the name is a file's, whose leading comment this is */
+    uint32_t name;
+    uint32_t pieces[4]; /* base, target, source, candidate */
+    uint8_t  key[32];
+    uint8_t  holds[32];
+};
+_Static_assert(sizeof(struct source_review) == 24, "a review's header");
+_Static_assert(sizeof(struct source_review_item) == 96, "a review item's header");
 
 /* A blob put is its bytes in order, each request a piece: where the piece's
  * bytes go, how long the blob is and a number the sender picks for this
@@ -214,7 +248,7 @@ _Static_assert(sizeof(struct source_blob_part) == 24, "blob part header");
 struct source_reply {
     uint32_t kind;  /* SOURCE_PART, SOURCE_DONE */
     uint32_t bytes; /* of records in the reply object, from its first byte */
-    /* DONE: graph status (0–3), SOURCE_CHANGED, SOURCE_CONTINUE for another piece,
+    /* DONE: graph status (0–3), SOURCE_CHANGED, SOURCE_UNLIKE, SOURCE_CONTINUE for another piece,
      * or a negative error for a refused request. */
     int64_t status;
 };

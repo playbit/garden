@@ -58,7 +58,7 @@ typedef void edit_report(void* context, const struct edit_item* item);
 bool edit_review(
     const struct edit_snapshot pins[3],
     struct checker*            candidate,
-    uint32_t                   candidate_first, /* its first project file */
+    const uint32_t*            candidate_first, /* its first project file, once it is read */
     const struct edit_pick*    picks,
     uint32_t                   count,
     edit_read*                 read,

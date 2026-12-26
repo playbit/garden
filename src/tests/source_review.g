@@ -1,0 +1,139 @@
+-- A test gateway asks the real Source cell about Weather 100, Anna's A3
+-- and Ben's B2, held as sets. tests/source-review.py boots it.
+const SENSOR str = "fn read -> int = 10\n"
+
+const HEAD str = "-- Weather station\n\n"
+const SHOWN str = "fn display  -> int = sensor.read () * SCALE -- shown\n"
+
+fn weather side int, body str = {
+  use sys.review
+  var set = buffer byte
+  review.add (ref set) "bindings" "G1\n"
+  review.add (ref set) "weather.g" body
+  if side != review.BASE then review.add (ref set) "weather/sensor.g" SENSOR
+  review.give side set
+}
+
+fn text a str, b str, c str -> buffer byte = {
+  var out = buffer byte
+  sys.review.put (ref out) HEAD
+  sys.review.put (ref out) a
+  sys.review.put (ref out) b
+  sys.review.put (ref out) c
+  out
+}
+
+fn revisions = {
+  sys.review.reset ()
+  weather sys.review.BASE (text "fn read -> int = 10\n\n" "const SCALE int = 1\n\nconst POLL int = 60\n\n" "fn display  -> int = read () * SCALE -- shown\n")
+  weather sys.review.TARGET (text "const SCALE int = 2\n\nconst POLL int = 60\n\n" SHOWN "\nfn trend -> int = 1\n")
+  weather sys.review.SOURCE (text "const SCALE int = 3\n\nconst POLL int = 30\n\n" SHOWN "")
+}
+
+fn ask state ref sys.gateway.State, picks str -> int = {
+  use sys.review
+  let body = review.request picks
+  var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceReview, text = u32 body.len, base = sha256 body }
+  var payload = buffer byte
+  review.put (ref payload) (encode q)[8..1384]
+  review.put (ref payload) body
+  var out = sys.gateway.Output { }
+  let began = monotime ()
+  let r = sys.gateway.service.source.call state out payload
+  let spent = monotime () - began
+  review.begin ()
+  if let reply = state.service.answers.ready then {
+    let end = int r.bytes
+    var pos = 0
+    while pos < end {
+      let size = int (load u32 reply.bytes (pos + 4))
+      review.take (load u32 reply.bytes pos) reply.bytes[pos + 8..pos + 8 + size]
+      pos = pos + 8 + size
+    }
+    state.service.answers.ready = Some reply
+  }
+  review.compared r.status picks
+  print "review: status " r.status ", " review.items.len " items, " (review.open ()) " open, " (int spent / 1000) " us\n"
+  if review.said.len > 0 then print review.said[0..review.said.len]
+  r.status
+}
+
+fn item kind sys.review.Kind, name str -> sys.review.Item = {
+  for i in sys.review.items {
+    if i.kind == kind && sys.review.same sys.review.texts[i.name.start..i.name.end] name then return i
+  }
+  panic "missing item"
+}
+
+fn has item sys.review.Item, side int, text str = {
+  let p = item.pieces[side]
+  assert p.present && sys.review.same sys.review.texts[p.start..p.end] text
+}
+
+fn file path str, text str = {
+  let f = try sys.review.find sys.review.planned path
+  assert sys.review.same sys.review.planned[f.bytes.start..f.bytes.end] text
+}
+
+-- A person writes a third scale, then accepts it.
+-- The accepted answer does not cover a later edit of it.
+-- Errors and unreadable text stay the person's to edit or accept.
+fn check state ref sys.gateway.State = {
+  use sys.review
+  revisions ()
+  assert ask state "" == 0 && review.outcome == review.Compared
+  let scale = item review.Conflict "weather.SCALE"
+  has scale review.BASE "const SCALE int = 1"
+  has scale review.TARGET "const SCALE int = 2"
+  has scale review.SOURCE "const SCALE int = 3"
+  item review.FromTarget "weather.trend"
+  item review.FromSource "weather.POLL"
+  item review.OnBoth "weather.display"
+  has (item review.Move "weather.read") review.TARGET "weather.sensor.read\n"
+  assert review.open () == 1 && !review.ready ()
+  file "weather/sensor.g" SENSOR
+  file "weather.g" (text "const SCALE int = 2\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
+  print "review: retained the common move once, trend and the poll fix\n"
+  assert ask state scale.key == 0
+  file "weather.g" (text "const SCALE int = 3\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
+  weather review.CANDIDATE (text "const SCALE int = 4\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
+  assert ask state "" == 0 && review.open () == 1
+  let edited = item review.Conflict "weather.SCALE"
+  assert review.same edited.key scale.key && !review.same edited.holds scale.holds
+  has edited review.CANDIDATE "const SCALE int = 4"
+  review.decide edited review.Edited
+  assert review.ready ()
+  revisions ()
+  weather review.CANDIDATE (text "const SCALE int = 5\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
+  assert ask state "" == 0 && review.open () == 1 && !review.ready ()
+  print "review: bound the decision to the candidate that was checked\n"
+  revisions ()
+  weather review.CANDIDATE (text "const SCALE int = true\n\nconst POLL int = 30\n\n" SHOWN "")
+  assert ask state "" == 1 && review.outcome == review.Unchecked && review.said.len > 0
+  item review.Unread ""
+  revisions ()
+  weather review.CANDIDATE "fn ("
+  assert ask state "" == review.UNLIKE && review.outcome == review.Files
+  item review.Whole "weather.g"
+  item review.Unread ""
+  assert !review.ready ()
+  print "review: malformed candidates remain open\n"
+}
+
+fn main boots rchan sys.gateway.Boot = {
+  var state = sys.gateway.State { boots = clone boots }
+  for message in boots {
+    var b = message
+    let portgrant = b.port
+    if b.kind == 7 then state.inspect.instance = b.instance else if b.kind == u32 sys.BootSource then {
+      sys.gateway.sourceport (ref state) (try portgrant)
+    } else if b.kind == u32 sys.BootAgent then {
+      check (ref state)
+      print "review: passed\n"
+      let tx, rx = std.mailbox.split arr byte (try portgrant)
+      var port = sys.gateway.Output { channel = Some tx }
+      sys.gateway.run state port (Some rx)
+      return
+    }
+  }
+}

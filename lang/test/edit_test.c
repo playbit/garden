@@ -435,6 +435,7 @@ struct seen {
 };
 static struct seen seen[32];
 static uint32_t    seen_count;
+static uint32_t    whole; /* these fixtures have no external files */
 
 static void remember(void* context, const struct edit_item* i) {
     (void)context;
@@ -471,7 +472,7 @@ static bool plan_review(
     const struct edit_pick*    picks,
     uint32_t                   count) {
     seen_count = 0;
-    return edit_review(pins, NULL, 0, picks, count, overlay, ours, remember, NULL, &group);
+    return edit_review(pins, NULL, &whole, picks, count, overlay, ours, remember, NULL, &group);
 }
 
 /* A person's candidate, read beside the same three pins. */
@@ -479,7 +480,7 @@ static bool check_review(const struct edit_snapshot pins[3], const struct fixtur
     struct edit_snapshot c = pin(3, 9, candidate);
     assert(c.ck);
     seen_count = 0;
-    bool r = edit_review(pins, c.ck, 0, NULL, 0, NULL, NULL, remember, NULL, &group);
+    bool r = edit_review(pins, c.ck, &whole, NULL, 0, NULL, NULL, remember, NULL, &group);
     assert(!group.count);
     return r;
 }
@@ -666,7 +667,8 @@ static void bound(void) {
     for (uint32_t i = 0; i < 3; i++)
         pins[i].first_file = 1;
     seen_count = 0;
-    assert(edit_review(pins, NULL, 1, NULL, 0, overlay, more, remember, NULL, &group));
+    assert(edit_review(
+        pins, NULL, &pins[1].first_file, NULL, 0, overlay, more, remember, NULL, &group));
     assert(seen_count == 1 && item_of(EDIT_KIND_THEIRS, "x.f") && group.count == 1);
 }
 

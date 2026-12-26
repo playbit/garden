@@ -118,6 +118,18 @@ int graph_cache_object(struct graph* g, const uint8_t* value, uint32_t size, uin
 int graph_cache_sources(struct graph* g, uint32_t entry, uint32_t ns);
 /* Append the selected files to the external model in g->m. The caller
  * holds graph readers. Only the selection goes into the local cache. */
+enum directory_depth {
+    DIRECTORY_UNRESOLVED, /* names only, for a check to resolve */
+    DIRECTORY_RESOLVED,
+    DIRECTORY_CHECKED, /* and the external definitions keep their meaning */
+};
+int graph_directory(
+    struct graph*        g,
+    graph_loader         load,
+    void*                arg,
+    enum directory_depth depth,
+    uint32_t*            external,
+    uint32_t*            names);
 int graph_derive(struct graph* g, const char* name, graph_loader load, void* arg, uint8_t root[32]);
 const uint8_t* graph_source_id(struct graph* g, uint32_t d);
 int            graph_full_word(const uint8_t* name, uint32_t len);

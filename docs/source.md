@@ -310,6 +310,39 @@ selected input as eligible to be reached and shared. Omit private inputs
 when granting access. The fixture carries no filesystem grants or privacy
 labels.
 
+### Reviewing two revisions
+
+`SOURCE_REVIEW` in [cell/source.h](../cell/source.h) compares a target and
+a source revision with the one they share. Each is a selection as above.
+The request carries all three and Source stores nothing, so an
+interrupted review is asked again.
+
+```mermaid
+flowchart LR
+  P["Weather 100, A3 and B2"] --> S["Source"]
+  S -->|"trend, poll and one move"| C["Planned candidate"]
+  S -->|"scale differs"| Q["Question with a key"]
+  C -->|"saved on a branch, then edited"| E["Candidate"]
+  E --> S
+  Q -->|"answered for what the candidate holds"| D["Decision"]
+```
+
+[The planner](../lang/edit_merge.h) decides what merges and
+[the review](../lang/edit_review.h) reports each changed definition. It
+asks about a conflict, a definition whose text now means something else,
+and a name both sides removed while each added its own, even when nothing
+calls it. A possible move is only pointed out. Bindings merge by name.
+
+A question's key covers its alternatives and what they resolve to. Its
+second hash covers what the candidate has there. A decision keeps both
+and stands only while a review reports both again. Compiling or running a
+candidate settles nothing. A candidate with errors, or text that is not
+G, stays editable. [sys.review](../src/sys/review.g) compares files that
+Source does not read by their whole bytes.
+
+The three readings stay in one Memory object after the first review. It
+is promised whole, near 530 MiB, and backed only where a review writes.
+
 ### Sharing source by hash
 
 The shareable identity of a function is its **source hash**. It names an

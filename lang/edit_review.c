@@ -408,7 +408,7 @@ static struct checker* unread(void* context, const struct edit_group* group) {
 bool edit_review(
     const struct edit_snapshot pins[3],
     struct checker*            candidate,
-    uint32_t                   candidate_first,
+    const uint32_t*            candidate_first,
     const struct edit_pick*    picks,
     uint32_t                   count,
     edit_read*                 read,
@@ -426,7 +426,6 @@ bool edit_review(
         if (!r.ck[s] || r.ck[s]->errors)
             return false;
     }
-    r.first[EDIT_CANDIDATE] = candidate_first;
 
     /* Collect every conflict, with the bytes picked so far in its place. */
     uint32_t             asked = 0;
@@ -457,6 +456,7 @@ bool edit_review(
         group->count = r.files;
         group->used = r.used;
     }
+    r.first[EDIT_CANDIDATE] = *candidate_first;
     r.report = report;
     r.arg = arg;
     for (uint32_t i = 0; i < asked; i++)

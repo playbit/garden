@@ -2950,6 +2950,11 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
+Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions)
+in one boot. A test gateway gives the Source cell Weather 100, A3 and B2.
+It checks the plan, the question about the scale, a decision that lapses
+when the candidate changes, and candidates that do not check or parse.
+
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
 save one as `Programs/Game`, rename it and reuse its path for the other.
