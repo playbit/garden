@@ -44,11 +44,19 @@ fn heads = {
   }
 }
 
-fn resolved i int, result int, text str = {
+-- HEAD also returns a session's base. Only publish a named ref when
+-- Source confirms that this name does not belong to a session.
+fn head i int, result int, text str = {
+  if result == 0 && !real.cut && text.len == 65 && text[64] == 10 && look.ishex text[0..64] then {
+    if real.offer real.AskRefName i "" (tipname i) text[0..64] then return
+  }
+  tips[i].state = data.Refused
+}
+
+fn checked i int, result int, pin buffer 64 byte = {
   let tip = ref tips[i]
   tip.state = data.Refused
-  if result != 0 || real.cut || text.len != 65 || text[64] != 10 || !look.ishex text[0..64] then return
-  let pin = look.words text[0..64]
+  if result != std.gateway.SOURCE_CHANGED then return
   if tip.id != 0 && data.same (node tip.id).tag pin then {
     tip.state = data.Filled
     return

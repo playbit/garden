@@ -122,7 +122,7 @@ fn sendone g ref std.gateway.Gateway, window int -> bool = {
   use std.gateway
   let p = page window
   let r = data.refname p.thread
-  let s = data.sessionname p.thread
+  let s = if p.action == Promote then r else data.sessionname p.thread
   let main = look.words "main"
   let check = gateway.SOURCE_IF_SESSION
   let definition = check | gateway.SOURCE_DEFINITION
@@ -245,10 +245,15 @@ fn promotion p ref Page, result int, text str, err str = {
       return ask p Integrate
     }
     p.stable = stable
-    if data.same stable p.head then return finish p "Stable already points to this commit."
-    if stable.len > 0 then return ask p Compare
+    if stable.len > 0 then return ask p Session
     p.step = Review
     return
+  }
+  if p.step == Session then {
+    if result == 0 then return fail p "A Source session is named stable. Finish that session before promoting."
+    if result != std.gateway.SOURCE_CHANGED then return fail p "Could not verify the stable ref. Try again."
+    if data.same p.stable p.head then return finish p "Stable already points to this commit."
+    return ask p Compare
   }
   if result != 0 then return fail p (if err.len > 0 then err else "Source could not complete the promotion.")
   if p.step == Compare then {
@@ -435,7 +440,7 @@ fn view pane ref files.Browser, width int = {
     if p.action == Promote then {
       files.heading "Garden  /  main"
       ui.para (look.sourcehash p.head) look.colors.text
-      if p.stable.len > 0 then {
+      if p.stable.len > 0 && (reviewing || p.step == Done) then {
         ui.title "Stable at review" look.colors.text
         ui.para (look.sourcehash p.stable) look.colors.quiet
       }
