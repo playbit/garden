@@ -103,8 +103,7 @@ enum {
 };
 static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
-/* The highest id a channel has had. A new one takes the lowest free. */
-static uint32_t       highest;
+static uint32_t       highest; /* channel id so far: a new one takes the lowest free */
 static struct task    tasks[CO_FRAMES_MAX + 1];
 static struct queue   runnable;
 static uint32_t       current = 1;
