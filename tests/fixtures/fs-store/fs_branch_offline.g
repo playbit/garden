@@ -140,12 +140,26 @@ fn met = {
   assert (fs_project_branches.selected both).len == 56
   let saved, contents = fs_branch_merge.heads both "forecast"
   assert saved == 2 && contents == 2
+
+  -- The entry's own digest names one of the two saves. A review of only
+  -- that one cannot publish over the other.
+  var entry = fs_project_branches.entry s "Both"
+  let joined = fs_project_branches.selected both
+  let status, all = fs.selected s entry.file
+  assert status == fs.Ok && sys.fs.blobs.same all joined
+  assert !sys.fs.blobs.same (fs_branch_merge.digest entry) (sha256 joined)
+  assert (fs.publish s (fs_branch_merge.reference entry) (fs_branch_merge.digest entry) joined (fs_client.id 40)).status == fs.Conflict
 }
 
 -- A save from both parents leaves one assignment on the entry.
 fn resolved = {
   met ()
   var s = fs_project_branches.catalogue ()
+  var entry = fs_project_branches.entry s "Both"
+  let _, joined = std.fs.selected s entry.file
+  assert (std.fs.publish s (fs_branch_merge.reference entry) (sha256 joined) joined (fs_client.id 41)).status == std.fs.Ok
+  let one, _ = fs_branch_merge.heads s "Both"
+  assert one == 1
   var both = fs_project_branches.view (fs_project_branches.entry s "Both").file
   fs_client.save both "forecast" "agreed" 30
   settled ()
@@ -175,6 +189,26 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
   try send finish true
 }
 
+-- An app on the far device is there before the project's first branch, with
+-- one session that waits and one that read the empty project.
+fn app port wchan std.fs.Attach, ready wchan bool, start rchan bool, seen wchan bool = {
+  use std.fs
+  var root = fs.Root { port }
+  var s = fs_client.connected root
+  let top = fs.lookup s 1
+  var waiting = fs_client.connected root
+  if let tx = waiting.tx then {
+    try send tx fs.Request { op = fs.WAIT, filesystem = top.info.filesystem, offset = 1, expected = top.info.revision }
+  }
+  fs_project_branches.names s ""
+  try send ready true
+  assert try recv start
+  assert (fs.close s top.file 0 (fs_client.noid ())).status == fs.Ok
+  let status, trunk = fs.branch root (fs_project_branches.entry s "Main").file
+  assert status == fs.Ok
+  if let _ = trunk then try send seen true
+}
+
 -- The far device starts as a plain empty project and learns of the
 -- branches from the near one's records. Stage 2 is still apart from it.
 fn main = {
@@ -184,7 +218,17 @@ fn main = {
   fs.journalbase = if near then 0 else FAR
   let kind = if stage == 1 then fs.MOUNT_PROJECT else fs.MOUNT_COLLECTION
   let worker = fs_project_branches.mount (try decode arr 16 byte "weather-offline!") kind stage
+  let ready, waits = channel bool 1
+  let start, told = channel bool 1
+  let seen, done = channel bool 1
+  let early_app = if stage == 1 then spawn cell app (clone fs_project_branches.root.tx) ready told seen else None
+  if stage == 1 then assert try recv waits
   let early = if stage == 0 || stage == 2 then 0 else deliver (if near then FAR else 0) (stage == 3)
+  if stage == 1 then {
+    try send start true
+    assert try recv done
+  }
+  drop early_app
   if stage == 3 then {
     assert early > 0
     assert fs.membership.journal.write (sha256 "offline shown") (shown ()) true == std.fs.Ok

@@ -225,7 +225,10 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   var small = packet.len != 0
   if branched then {
     let found, form, end = link k size packet trail
-    if found != fs.Ok then return found
+    if found != fs.Ok then {
+      if k.len == 0 && packet.len == 0 then { assert recordfinish "" == 0 }
+      return found
+    }
     payload = end
     small = form == 8
   }
@@ -260,7 +263,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   if first then {
     var body = buffer byte
     if let bytes = c.inlinebody then { for b in bytes { push body b } }
-    let started = collection.begin body
+    let started = collection.begin body receiving
     if started != fs.Ok then return started
   }
   let result = collection.admit ctx entryctx (ref c) (ref saved) receiving

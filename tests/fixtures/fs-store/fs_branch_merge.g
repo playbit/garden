@@ -1,5 +1,5 @@
--- Two people's branches meet in a review, and its result becomes Main, over
--- two cold starts of one disposable store.
+-- Two people's branches meet in a review, and its result becomes Main. Each
+-- stage starts cold on one disposable store.
 fn joined a str, b str -> buffer byte = {
   var bytes = buffer byte
   for x in a { push bytes x }
@@ -41,6 +41,29 @@ fn cutpublish target ref std.fs.FileInfo, body str, n u64 = {
   fs_client.put s r.file 0 body
   if let tx = s.tx then { try send tx fs.Request { op = fs.CLOSE, file = r.file, mode = fs.SYNC, request = fs_client.id n } } else panic "expected a session"
   drop s
+}
+
+-- Rename Main just before each of the first two closes that pass through.
+fn relay requests rchan std.fs.Request, answer wchan std.fs.Reply, port wchan std.fs.Attach = {
+  fs_project_branches.root = std.fs.Root { port }
+  var s = fs_project_branches.catalogue ()
+  var renames = 0
+  for var q in requests {
+    if q.op == std.fs.CLOSE && q.mode == std.fs.SYNC then {
+      if renames == 0 then renaming s "Main" "Hub" 11
+      if renames == 1 then renaming s "Hub" "Trunk" 18
+      renames = renames + 1
+    }
+    if !send answer (std.fs.call s q) then return
+  }
+}
+
+fn crossed target std.fs.FileRef, reviewed std.fs.Digest, next str, n u64 -> std.fs.Result = {
+  let ask, requests = channel std.fs.Request 1
+  let answer, replies = channel std.fs.Reply 1
+  let _ = try spawn cell relay requests answer (clone fs_project_branches.root.tx)
+  var s = std.fs.Session { Some ask, Some replies, false }
+  std.fs.publish s target reviewed next (fs_client.id n)
 }
 
 fn renaming s ref std.fs.Session, source_name str, to str, n u64 = {
@@ -107,10 +130,9 @@ fn review = {
   let right, q = fs.common s result b
   assert left == fs.Ok && right == fs.Ok && sys.fs.blobs.same l a && sys.fs.blobs.same q b
 
-  -- Main is renamed and Ben saves again while the review is open.
-  renaming s "Main" "Trunk" 11
+  -- Ben saves again, and Main is renamed twice while it is published.
   fs_client.save his "forecast" "fog" 12
-  let landed = fs.publish s (reference main) reviewed result (fs_client.id 13)
+  let landed = crossed (reference main) reviewed result 13
   assert landed.status == fs.Ok && landed.info.file == main.file
   fs_client.body trunk "forecast" shown[0..n]
   fs_client.body trunk "notes" "ben"
@@ -137,7 +159,7 @@ fn fork2 s ref std.fs.Session, name str, body str, n u64 -> std.fs.FileInfo = {
 fn refusals = {
   use std.fs
   var s = fs_project_branches.catalogue ()
-  let trunk = fs_project_branches.entry s "Trunk"
+  var trunk = fs_project_branches.entry s "Trunk"
   let ben = fs_project_branches.entry s "Ben"
   var his = fs_project_branches.view ben.file
   let start = fs_project_branches.selected his
@@ -170,10 +192,21 @@ fn refusals = {
   let w = fs_client.opened s "Three" fs.WRITE (fs.any ())
   fs_client.put s w 0 "hello"
   assert (fs.close s w fs.SYNC (fs_client.id 43)).status == fs.Invalid
-  let note = fs_client.save s "readme" "about this project" 44
+  var note = fs_client.save s "readme" "about this project" 44
   let refused, none = fs.branch (ref fs_project_branches.root) note.file
   assert refused == fs.Invalid
   if let _ = none then panic "a note is no branch"
+  let plain, _ = fs.selected s note.file
+  assert plain == fs.Invalid
+  assert (fs.publish s (reference note) (digest note) last (fs_client.id 46)).status == fs.Invalid
+  -- A session has fewer handles than this.
+  for _ in 0..20 { assert (fs.publish s (reference trunk) (sha256 last) last (fs_client.noid ())).status == fs.Invalid }
+  let ready, narrow = fs.subtree (ref fs_project_branches.root) note.file
+  assert ready == fs.Ok
+  var part = try narrow
+  let outside, _ = fs.common part last last
+  let hidden, _ = fs.selected part trunk.file
+  assert outside == fs.Denied && hidden == fs.Missing
   var bogus = buffer byte
   for b in last { push bogus b }
   bogus[8] = bogus[8] ^ 1

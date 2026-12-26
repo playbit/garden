@@ -62,39 +62,43 @@ fn within a view resolver.Admission, b view resolver.Admission -> bool = {
 }
 
 -- Check the branch bodies among a catalogue edit's effects. An entry's
--- revision can only grow: what replaces it contains every save it had.
--- Return the entry whose selection changed, if any.
-fn entries heads view resolver.Head, changes view resolver.Fact, c ref publication.Command, stamp resolver.Stamp -> std.fs.Status, int = {
+-- revision can only grow: what replaces it contains every save it had. An
+-- edit of the kind or the alias alone keeps the body it found. A branch
+-- takes neither, not even with a new body or from the start. An edit can
+-- remove one that arrived beside its body.
+fn entries heads view resolver.Head, changes view resolver.Fact, c ref publication.Command, stamp resolver.Stamp -> std.fs.Status = {
   use std.fs
-  var target = 0
   for f in changes {
     if f.op != resolver.Birth && f.op != resolver.Change then continue
-    let assigned = resolver.same f.fields.body.stamp stamp
+    var old = views.pending publication.groups.len
+    let was = f.op == resolver.Change && revision.markentry heads f.id old
+    let given = resolver.same f.fields.kind.stamp stamp && f.fields.kind.bytes.len != 0 || resolver.same f.fields.alias.stamp stamp && f.fields.alias.target.id != 0
+    if !resolver.same f.fields.body.stamp stamp then {
+      if was && given then return fs.Invalid
+      continue
+    }
     var next = views.pending publication.groups.len
     var isbranch = false
-    if assigned then {
-      if let body = c.inlinebody then if revision.marked body then {
-        if let tips = revision.parse body then {
-          let status, reduced = revision.reduce tips
-          if status != fs.Ok then return status, 0
-          if !blobs.same (revision.encode reduced) body then return fs.Invalid, 0
-          revision.recent = revision.Recent { try decode fs.BlobInfo f.fields.body.bytes, tips }
-        } else return fs.Invalid, 0
-      }
-      if let tips = revision.named f.fields.body.bytes then {
-        isbranch = true
-        for t in tips { revision.mark (revision.slotof t) next }
-      }
+    if let body = c.inlinebody then if revision.marked body then {
+      if let tips = revision.parse body then {
+        let status, reduced = revision.reduce tips
+        if status != fs.Ok then return status
+        if !blobs.same (revision.encode reduced) body then return fs.Invalid
+        revision.recent = Some revision.Recent { try decode fs.BlobInfo f.fields.body.bytes, tips }
+      } else return fs.Invalid
     }
+    if let tips = revision.named f.fields.body.bytes then {
+      isbranch = true
+      for t in tips { revision.mark (revision.slotof t) next }
+    }
+    if isbranch && given then return fs.Invalid
     if f.op == resolver.Birth then continue
-    var old = views.pending publication.groups.len
-    if revision.markentry heads f.id old then {
-      if !isbranch then return fs.Invalid, 0
-      if !within old next then return fs.Conflict, 0
+    if was then {
+      if !isbranch then return fs.Invalid
+      if !within old next then return fs.Conflict
     }
-    if isbranch then target = f.id
   }
-  return fs.Ok, target
+  return fs.Ok
 }
 
 -- The save's branch now selects exactly this save and what it follows.
@@ -131,44 +135,40 @@ fn retract groups int, facts int = {
 
 -- Check one edit against what its author saw: the rows and assignments of
 -- the tree or catalogue, and for a save also the catalogue as far as its
--- branch's entry goes. Append its events, and return the entry whose
--- selection they change.
-fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.Row, ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved -> std.fs.Status, int = {
+-- branch's entry goes. Append its events.
+fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.Row, ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   let branch = c.link.branch
-  if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 || receiptin branch saved.grant saved.request != 0 then return fs.Damaged, 0
-  for past in history { if fs.same past.stamp c.stamp then return fs.Damaged, 0 }
-  if history.len == GENERATIONS then return fs.Full, 0
+  if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 || receiptin branch saved.grant saved.request != 0 then return fs.Damaged
+  for past in history { if fs.same past.stamp c.stamp then return fs.Damaged }
+  if history.len == GENERATIONS then return fs.Full
   saved.stamp = c.stamp
   saved.branch = branch
   c.deps = compact.parents ctx
   var e = event c.stamp ctx (branch == 0)
   var changes = buffer resolver.Fact
-  if !publication.effects base e c saved changes then return fs.Damaged, 0
-  var target = branch
+  if !publication.effects base e c saved changes then return fs.Damaged
   if branch == 0 then {
-    let checked, id = entries seen changes c e.stamp
-    if checked != fs.Ok then return checked, 0
-    target = id
+    let checked = entries seen changes c e.stamp
+    if checked != fs.Ok then return checked
   }
-  if changes.len == 0 then return fs.Ok, 0
+  if changes.len == 0 then return fs.Ok
   let groups = publication.groups.len
   let facts = publication.facts.len
   if !resolver.receive publication.groups publication.facts e changes || !resolver.validbase base changes e || branch != 0 && !advance entry entryctx c saved then {
     retract groups facts
-    return fs.Damaged, 0
+    return fs.Damaged
   }
-  return fs.Ok, target
+  return fs.Ok
 }
 
--- Project the accepted events, write the record and install both views.
--- Every projection and limit is settled before the record is written, and
--- nothing suspends. A local author saw all that its view shows, so that
--- view also gives the new files their revisions.
-fn settle target int, c ref publication.Command, saved ref Saved, groups int, own bool, writing bool, sync bool -> std.fs.Status = {
+-- Project the accepted events, write the record and install every open view
+-- that they change. Every projection and limit is settled before the record
+-- is written, and nothing suspends. A local author saw all that its view
+-- shows, so that view also gives the new files their revisions. A save
+-- changes one view, and an edit of the catalogue seldom several.
+fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writing bool, sync bool -> std.fs.Status = {
   use std.fs
-  let view = views.find target
-  if view != 0 then views.show view
   var rows = buffer resolver.Row
   var heads = buffer resolver.Head
   var viewrows = buffer resolver.Row
@@ -177,13 +177,15 @@ fn settle target int, c ref publication.Command, saved ref Saved, groups int, ow
   let changes = publication.groups[groups].count
   if !views.project count (views.mounted count) rows heads then return fs.Damaged
   var births, bindings = projection.need 0 rows
-  let shown = view != 0 && resolver.rowof rows (publication.file target) >= 0
-  if shown then {
-    var ready = views.pending count
-    if !revision.markentry heads target ready || !views.project count ready viewrows viewheads then return fs.Damaged
+  var ready = views.pending count
+  var last = 0
+  for view in 1..views.VIEWS {
+    if !views.moved view rows heads ready then continue
+    if !views.project count ready viewrows viewheads then return fs.Damaged
     let nodes, links = projection.need view viewrows
     births = births + nodes
     bindings = bindings + links
+    last = view
   }
   let nodes, links = tree.spare ()
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
@@ -192,20 +194,27 @@ fn settle target int, c ref publication.Command, saved ref Saved, groups int, ow
     if r != fs.Ok then return r
   }
   let start = publication.groups[groups].start
-  if !own then remember groups c saved.op else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else projection.remember publication.facts[start..start + changes] viewrows viewheads c saved.op
+  if !own then remember groups c saved.op else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
+    assert last == c.view
+    projection.remember publication.facts[start..start + changes] viewrows viewheads c saved.op
+  }
   for f in publication.facts[start..start + changes] {
     if f.op == resolver.Birth && nextid >= 2 && f.id >= nextid && f.id <= lastid then nextid = if f.id == 9223372036854775807 then 0 else f.id + 1
   }
   let gen = history.len + 1
   projection.installview 0 publication.rows projection.currentheads rows heads count gen
-  publication.rows = rows
-  projection.currentheads = heads
-  if shown then {
+  for i in 0..last {
+    let view = last - i
+    if !views.moved view rows heads ready then continue
+    if i != 0 then assert views.project count ready viewrows viewheads
+    views.show view
     projection.installview view views.rows views.heads viewrows viewheads count gen
     views.rows = viewrows
     views.heads = viewheads
-    views.slots[view].count = count
+    views.slots[view].shown = views.packed ready
   }
+  publication.rows = rows
+  projection.currentheads = heads
   push history (copy saved)
   changed ()
   fs.Ok
@@ -222,7 +231,7 @@ fn remember group int, c ref publication.Command, op int = {
   projection.remember publication.facts[g.start..g.start + g.count] rows heads c op
 }
 
-fn commit status std.fs.Status, target int, c ref publication.Command, saved ref Saved, groups int, facts int, own bool, writing bool, sync bool -> std.fs.Status = {
+fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, groups int, facts int, own bool, writing bool, sync bool -> std.fs.Status = {
   use std.fs
   if status != fs.Ok then return status
   if publication.groups.len == groups then {
@@ -233,7 +242,7 @@ fn commit status std.fs.Status, target int, c ref publication.Command, saved ref
     push history (copy saved)
     return fs.Ok
   }
-  let result = settle target c saved groups own writing sync
+  let result = settle c saved groups own writing sync
   if result != fs.Ok then retract groups facts
   result
 }
@@ -241,26 +250,39 @@ fn commit status std.fs.Status, target int, c ref publication.Command, saved ref
 fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status = {
   let groups = publication.groups.len
   let facts = publication.facts.len
-  let status, target = acceptlocal c saved
-  commit status target c saved groups facts true true sync
+  revision.recent = None
+  let status = acceptlocal c saved
+  let result = commit status c saved groups facts true true sync
+  revision.recent = None
+  result
 }
 
-fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status, int = {
+fn plain f ref resolver.Fields -> bool = resolver.same f.kind.stamp { } && resolver.same f.alias.stamp { }
+
+-- An entry can carry a kind from a concurrent edit that no save on the
+-- branch follows. Its causes then show the entry without it, as a peer
+-- will see it.
+fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status = {
   let count = publication.groups.len
   if c.view == 0 then {
     let ctx = contextof (views.mounted count)
-    let status, target = accept publication.rows projection.currentheads publication.rows ctx ctx c saved
-    return status, target
+    return accept publication.rows projection.currentheads publication.rows ctx ctx c saved
   }
   let branch = views.slots[c.view].branch
-  if branch == 0 then return std.fs.Denied, 0
-  if tree.live (tree.byid branch) != std.fs.Ok then return std.fs.Missing, 0
+  if branch == 0 then return std.fs.Denied
+  if !views.standing branch then return std.fs.Missing
   views.show c.view
   let entryctx = assignments projection.currentheads branch
   c.link = Link { branch, walltime (), compact.parents entryctx }
   let ctx = contextof (views.selection c.view count)
-  let status, target = accept views.rows views.heads publication.rows ctx entryctx c saved
-  return status, target
+  let i = resolver.rowof publication.rows (publication.file branch)
+  if i >= 0 && plain publication.rows[i].fields then {
+    return accept views.rows views.heads publication.rows ctx entryctx c saved
+  }
+  var entry = buffer resolver.Row
+  var heads = buffer resolver.Head
+  if !views.project count (admitted entryctx) entry heads then return std.fs.Damaged
+  return accept views.rows views.heads entry ctx entryctx c saved
 }
 
 -- A record from the journal or a peer. The branch must have selected what
@@ -268,43 +290,45 @@ fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status, int 
 fn admit ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved, writing bool -> std.fs.Status = {
   let groups = publication.groups.len
   let facts = publication.facts.len
-  let status, target = acceptremote ctx entryctx c saved
-  commit status target c saved groups facts false writing writing
+  revision.recent = None
+  let status = acceptremote ctx entryctx c saved
+  let result = commit status c saved groups facts false writing writing
+  revision.recent = None
+  result
 }
 
-fn acceptremote ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved -> std.fs.Status, int = {
+fn acceptremote ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   let count = publication.groups.len
   let branch = c.link.branch
-  for s in ctx { if catalogued s != (branch == 0) then return fs.Damaged, 0 }
-  for s in entryctx { if !catalogued s then return fs.Damaged, 0 }
+  for s in ctx { if catalogued s != (branch == 0) then return fs.Damaged }
+  for s in entryctx { if !catalogued s then return fs.Damaged }
   let seen = admitted ctx
   var entry = buffer resolver.Row
   var heads = buffer resolver.Head
   if branch != 0 then {
-    if !views.project count (admitted entryctx) entry heads then return fs.Damaged, 0
+    if !views.project count (admitted entryctx) entry heads then return fs.Damaged
     var selected = views.pending count
-    if !revision.markentry heads branch selected || !within selected seen || !within seen selected then return fs.Damaged, 0
-    if (assignments heads branch).len != entryctx.len then return fs.Damaged, 0
+    if !revision.markentry heads branch selected || !within selected seen || !within seen selected then return fs.Damaged
+    if (assignments heads branch).len != entryctx.len then return fs.Damaged
   }
   var base = buffer resolver.Row
-  if !views.project count seen base heads || !group_wire.replaces c base heads then return fs.Damaged, 0
-  let status, target = accept base heads entry ctx entryctx c saved
-  return status, target
+  if !views.project count seen base heads || !group_wire.replaces c base heads then return fs.Damaged
+  return accept base heads entry ctx entryctx c saved
 }
 
 -- The first catalogue event turns a plain project into a collection. Its
 -- entry must select every save the project has, or some would be on no
--- branch. Their receipts move to that branch with them.
-fn begin body str -> std.fs.Status = {
+-- branch. Their receipts move to that branch with them. Only the owner's
+-- mount does this to a project with saves: a peer's record can make
+-- branches of an empty one.
+fn begin body str, receiving bool -> std.fs.Status = {
   use std.fs
   if active then return fs.Ok
-  if publication.groups.len != 0 then {
-    if views.slots[0].sessions != 0 then return fs.Busy
-    let status, tips = everything ()
-    if status != fs.Ok then return status
-    if !blobs.same (revision.encode tips) body then return fs.Denied
-  }
+  if receiving && history.len != 0 then return fs.Denied
+  let status, tips = everything ()
+  if status != fs.Ok then return status
+  if !blobs.same (revision.encode tips) body then return fs.Denied
   active = true
   views.remount ()
   fs.Ok
@@ -324,18 +348,19 @@ fn everything -> std.fs.Status, revision.Tips = {
   return status, tips
 }
 
--- Give a new or a plain project its first branch, durably.
+-- Give a new or a plain project its first branch, durably. The branch's
+-- files must fit in the tree beside the catalogue's root and its entry.
 fn found name str -> std.fs.Status = {
   use std.fs
   if active then return fs.Ok
-  if history.len == GENERATIONS || nextid < 2 || nextid > lastid then return fs.Full
+  if history.len == GENERATIONS || nextid < 2 || nextid > lastid || publication.rows.len + 2 > tree.NODES then return fs.Full
   let status, tips = everything ()
   if status != fs.Ok then return status
   let bytes = revision.encode tips
   var body = buffer compact.LIMIT byte
   for b in bytes { push body b }
   let now = walltime ()
-  let started = begin bytes
+  let started = begin bytes false
   if started != fs.Ok then return started
   let d = revision.describe tips now now
   let id = nextid

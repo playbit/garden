@@ -1406,11 +1406,14 @@ file are therefore the operations on a branch.
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
-Take the digest from `info.descriptor[32..64]` of an entry. Both take the
+The digest is the SHA-256 of the revision's bytes. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
-that such a session shows, ready to be an entry's body. A project without
-branches refuses both views with `Invalid`.
+that such a session shows, ready to be an entry's body, and
+`std.fs.selected(session, file)` those of a branch on a catalogue session.
+A project without branches refuses both views with `Invalid`. So does a
+file that is no branch, or an all-zero digest. A file or revision that is
+not there returns `Missing`.
 
 To review a merge, `common(session, a, b)` on a catalogue session returns
 the revision of every save that two revisions share. Fork the candidate
@@ -1418,9 +1421,10 @@ with both revisions' saves in one body: `GRDNREV2`, then each 24-byte
 token. The entry keeps the maximal ones in order. Save a file there to
 resolve it. The save has both parents even if its bytes equal one side's.
 `publish(session, target, reviewed, next, request)` then makes the target
-select `next` only if the target still selects `reviewed`. It is a
-`replace` that tries again when something else about the entry changed,
-such as its name. After a lost reply, call `recover` with the request.
+select `next` only if the target still shows the revision whose digest is
+`reviewed`. It is a `replace` that tries again when something else about
+the entry changed, such as its name. After a lost reply, call `recover`
+with the request.
 
 ```mermaid
 sequenceDiagram
@@ -1432,7 +1436,7 @@ sequenceDiagram
     Note over F: one record: the file and Anna's entry
     F-->>A: receipt
     F-->>R: Ok, the entry differs
-    R->>F: exact(the entry's digest) and test it
+    R->>F: selected(Anna's entry), fork it and test it
     R->>F: publish(Main's entry, reviewed revision, Anna's revision)
     F-->>R: Ok, or Conflict if Main moved or would lose a save
 ```
@@ -1443,23 +1447,29 @@ sequenceDiagram
 - **An entry only grows.** Replacing its body with a revision that lacks
   one of its saves returns `Conflict`. Any installed saves can be given;
   the entry keeps the maximal ones, and more than three return `Full`. An
-  ordinary body in a branch's place returns `Invalid`, and a save this
-  journal lacks `Missing`.
+  ordinary body, a kind or an alias on an entry returns `Invalid`, and a
+  save this journal lacks `Missing`.
 - **Devices that work apart can leave an entry several assignments.** The
   branch then shows all their saves together. `head` on the open entry
-  returns each assignment. Those with equal `descriptor[32..64]` select the
-  same revision, as after the same fast-forward on two devices. The next
-  save or publication there replaces them all.
+  returns each assignment. Its `descriptor[32..64]` is the digest of the
+  revision it selects, and equal ones select the same, as after the same
+  fast-forward on two devices. The entry's own `info` names only one, so
+  review what `selected` returns. The next save or publication there
+  replaces them all.
 - **An entry retains everything its revision contains.** To pin a
   revision, give it an entry. A copied digest retains nothing.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
   waits return `Missing`. A save made on another device before it heard of
-  the close brings the branch back under its File ID, with that save.
+  the close brings the branch back under its File ID, with that save. A
+  rename there does too, with the saves that device had.
 - **Sessions on the same view share it.** Exact views take no `wait` or
-  `recover`. Every view keeps its files in the one tree, so opening a view
-  returns `Full` when the tree has no room for it.
+  `recover`. All open views share the one tree's 4,096 files and folders,
+  catalogue included. Opening a view returns `Full` when its files do not
+  fit. A save that adds files can also return `Full` while somebody else's
+  view is open, and its handle is then gone. Two different views of a
+  project with more than about 2,000 files cannot be open together.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
 [Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
