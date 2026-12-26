@@ -65,7 +65,11 @@ def images():
     image("offline", None, None)
     image("bad-compiler", a, (BEDROCK, D / "broken.bin", b[2]))
     image("bad-bedrock", a, (D / "refusal", D / "broken.bin", b[2]))
-    image("no-exec", None, (D / "edited", SEED, b[2]))
+    invalid = D / "invalid"
+    invalid.write_bytes(b"not an ELF" + BEDROCK.read_bytes()[-16:])
+    image("no-exec", None, (invalid, SEED, b[2]))
+    invalid.write_bytes(BEDROCK.read_bytes()[:-8] + bytes(8))
+    image("incompatible", (invalid, SEED, a[2]), (invalid, SEED, b[2]))
     image("cut-stage", None, b, D / "cut")
     image("cut-return", None, None, D / "cut")
     image("cut-confirm", None, (D / "cut", SEED, b[2]))
@@ -95,6 +99,12 @@ def check(disk):
         assert f"pair ready {visit}\n" in log
         assert "cell 11: exit 0:" in log and ": fault:" not in log
 
+    denied = boot("pairs", "install store=/dev/vda")
+    assert "foundation: unexpected store" in denied
+    with disk.open("rb") as raw:
+        blank = bytes(1 << 20)
+        assert all(chunk == blank for chunk in iter(lambda: raw.read(len(blank)), b""))
+    assert "foundation: cannot install" in boot("incompatible", "install")
     install = boot("pairs", "install")
     a = field(install, "default")
     b = field(install, "candidate")
@@ -119,8 +129,28 @@ def check(disk):
     failed = f.boot(other, "no-exec", once)
     assert "cannot execute selected Bedrock" in failed and "bedrock: cell " not in failed
     ready(f.boot(other, "offline", once), "before", 6, a)
-    # Replacing or removing the inactive build invalidates the review.
-    missing = boot("offline", ticket)
+    # Each file needs the final EOF probe. Four need more space than
+    # this disk can reserve. Neither partial writes nor the approval
+    # may survive as an armed trial.
+    with tempfile.TemporaryDirectory(dir=D) as tmp:
+        huge = Path(tmp) / "large"
+        with huge.open("xb") as output:
+            output.truncate((64 << 20) - 1)
+        name = str((Path(tmp) / "full").resolve())
+        subprocess.run(["python3", "tools/foundation-image.py", name + ".cpio",
+                        "--loader", BEDROCK, "--candidate", BEDROCK, *([huge] * 4)], check=True)
+        review = f.boot(other, name, "foundation=boot")
+        once = "foundation=" + field(review, "approval")
+        full = f.boot(other, name, once)
+        assert "cannot reserve entire bank" in full
+        ready(full, "before", 8, a)
+        again = f.boot(other, name, once)
+        assert "cannot reserve entire bank" not in again
+        ready(again, "before", 9, a)
+
+    # Replacing the inactive build invalidates the review.
+    missing = boot("incompatible", ticket)
+    assert "foundation: candidate" not in missing
     ready(missing, "before", 2, a)
     assert "foundation: trial" not in missing
     review = boot("bad-bedrock", ticket)
@@ -142,14 +172,19 @@ def check(disk):
         review = boot("bad-compiler" if visit == 4 else "pairs")
         ready(review, "before", visit + 1, a)
 
-    # Cut after consuming the approval and after the first payload
-    # block's first and second barriers. No restart may replay the trial.
+    # Cut after consuming the approval and at both barriers of the
+    # transaction replacing the bank. No restart may replay the trial.
+    retained = field(review, "replacing")
     for cut in (2, 3, 4):
         once = field(review, "approval")
         log = boot("cut-stage", once + f" cut={cut}")
         assert "cut at store barrier" in log and "foundation: trial" not in log
         review = boot("pairs", once)
         assert field(review, "default") == a and "foundation: trial" not in review
+        if cut < 4:
+            assert field(review, "replacing") == retained
+        else:
+            assert field(review, "retained") == b
         ready(review, "before", 6 + cut, a)
 
     review = boot("cut-confirm")

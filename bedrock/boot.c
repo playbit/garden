@@ -204,35 +204,57 @@ uint32_t boot_space_index(void) {
     return (uint32_t)space;
 }
 
-/* Bound each immutable boot file to 1024 reads of 64 KiB. An absent
+/* The static ELF's final 16 bytes advertise the store versions the
+ * binary reads, the first and the last (the Makefile's GRDNSV01 trailer):
+ * a root whose Bedrock reads no version 7 store, as every one built before it,
+ * cannot boot this one. The slot's hash covers the trailer along with the
+ * executable. */
+static bool supports_store(const uint8_t* trailer) {
+    _Static_assert(OSTORE_VERSION == 7, "update the Makefile's Bedrock reader trailer");
+    uint32_t first, last;
+    memcpy(&first, trailer + 8, sizeof first);
+    memcpy(&last, trailer + 12, sizeof last);
+    return !memcmp(trailer, "GRDNSV01", 8) && first <= OSTORE_VERSION && OSTORE_VERSION <= last;
+}
+
+/* Allow 1024 reads of 64 KiB plus the EOF probe. An absent
  * or unreadable inactive image cannot disqualify the working one. */
-static bool hash_file(int64_t dir, const char* path, uint8_t out[32]) {
+static uint32_t hash_file(int64_t dir, const char* path, uint8_t out[32], bool bedrock) {
     static uint8_t piece[65536];
     int64_t        fd = linux_openat(
         dir, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW | LINUX_O_NONBLOCK);
     if (fd < 0)
-        return false;
+        return 0;
     struct sha256 h;
     sha256_init(&h);
-    bool complete = false;
-    for (uint32_t i = 0; i < 1024; i++) {
+    uint32_t size = 0;
+    bool     complete = false;
+    for (uint32_t i = 0; i <= 1024; i++) {
         int64_t n = linux_read(fd, piece, sizeof piece);
         if (n == -LINUX_EINTR)
             continue;
         if (n <= 0) {
-            complete = n == 0 && i != 0;
+            complete = n == 0 && size != 0;
             break;
         }
+        size += (uint32_t)n;
+        if (size >= (64u << 20))
+            break;
         sha256_update(&h, piece, (uint64_t)n);
     }
+    if (bedrock && complete) {
+        uint8_t trailer[16];
+        complete = size >= 16 && linux_pread64(fd, trailer, 16, size - 16) == 16
+                && supports_store(trailer);
+    }
     if (linux_close(fd) < 0 || !complete)
-        return false;
+        return 0;
     sha256_final(&h, out);
-    return true;
+    return size;
 }
 
 static void hash_self(void) {
-    if (!hash_file(LINUX_AT_FDCWD, self, self_hash))
+    if (!hash_file(LINUX_AT_FDCWD, self, self_hash, false))
         bedrock_die("boot: cannot hash the running Bedrock");
 }
 
@@ -273,22 +295,6 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 static const char slot_empty[] = "empty";
 static const char slot_incompatible[] = "its Bedrock cannot open this store format";
 
-/* The static ELF's final 16 bytes advertise the store versions the
- * binary reads, the first and the last (the Makefile's GRDNSV01 trailer):
- * a root whose Bedrock reads no version 7 store, as every one built before it,
- * cannot boot this one. The slot's hash covers the trailer along with the
- * executable. */
-static int slot_supports(uint32_t version) {
-    _Static_assert(OSTORE_VERSION == 7, "update the Makefile's Bedrock reader trailer");
-    const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
-    if (s->bedrock_size < 16)
-        return 0;
-    const uint8_t* trailer = slot_buf + SYS_BOOT_SLOT_BEDROCK + s->bedrock_size - 16;
-    uint32_t       first, last;
-    memcpy(&first, trailer + 8, sizeof first);
-    memcpy(&last, trailer + 12, sizeof last);
-    return !memcmp(trailer, "GRDNSV01", 8) && first <= version && version <= last;
-}
 _Static_assert(
     SYS_BOOT_SLOT_VERSION == 2 && SYS_BOOT_LINE_MAX == 1024,
     "slot_check's refusals say 2 and 1,024");
@@ -355,8 +361,11 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         print_str(BEDROCK_STDERR, " cannot be read: not a root\n");
         return "unreadable";
     }
-    const char* why = slot_check();
-    if (!why && !slot_supports(OSTORE_VERSION))
+    const char*                 why = slot_check();
+    const struct sys_boot_slot* slot = (const struct sys_boot_slot*)slot_buf;
+    if (!why
+        && (slot->bedrock_size < 16
+            || !supports_store(slot_buf + SYS_BOOT_SLOT_BEDROCK + slot->bedrock_size - 16)))
         why = slot_incompatible;
     if (why != NULL && why != slot_empty) {
         print_str(BEDROCK_STDERR, "bedrock: boot: slot ");
@@ -531,7 +540,7 @@ static struct selection running;
 
 /* Include the running kernel version. The installer is responsible for
  * the shared kernel image itself, outside this loader's trust boundary. */
-static bool measure_pair(const char* dir, uint8_t out[32]) {
+static bool measure_pair(const char* dir, struct foundation* pair) {
     int64_t fd = linux_openat(
         LINUX_AT_FDCWD,
         dir,
@@ -539,12 +548,14 @@ static bool measure_pair(const char* dir, uint8_t out[32]) {
     if (fd < 0)
         return false;
     uint8_t hashes[MEMBERS + 1][32];
-    bool    ok = hash_file(LINUX_AT_FDCWD, "/proc/version", hashes[0]);
-    for (uint32_t i = 0; ok && i < MEMBERS; i++)
-        ok = hash_file(fd, members[i], hashes[i + 1]);
+    bool    ok = hash_file(LINUX_AT_FDCWD, "/proc/version", hashes[0], false) != 0;
+    for (uint32_t i = 0; ok && i < MEMBERS; i++) {
+        pair->size[i] = hash_file(fd, members[i], hashes[i + 1], i == 0);
+        ok = pair->size[i] != 0;
+    }
     if (linux_close(fd) < 0 || !ok)
         return false;
-    sha256(hashes, sizeof hashes, out);
+    sha256(hashes, sizeof hashes, pair->digest);
     return true;
 }
 
@@ -557,43 +568,6 @@ static bool publish(void) {
         return false;
     memcpy(slot_buf, &running, sizeof running);
     return save_block(foundation_space, 0);
-}
-
-static bool stage_file(int64_t fd, uint32_t first, uint32_t* length) {
-    int64_t size = linux_lseek(fd, 0, LINUX_SEEK_END);
-    if (size <= 0 || (uint64_t)size > FILE_BLOCKS * SYS_BLOCK_SIZE)
-        return false;
-    *length = (uint32_t)size;
-    for (uint32_t i = 0; i < FILE_BLOCKS && size > 0; i++) {
-        uint32_t n = (uint64_t)size > SYS_BLOCK_SIZE ? SYS_BLOCK_SIZE : (uint32_t)size;
-        if (!read_block(first + i) || linux_pread64(fd, slot_buf, n, i * SYS_BLOCK_SIZE) != n)
-            return false;
-        memset(slot_buf + n, 0, SYS_BLOCK_SIZE - n);
-        if (!save_block(foundation_space, first + i))
-            return false;
-        size -= n;
-    }
-    return size == 0;
-}
-
-static bool stage_pair(const char* dir, uint32_t bank, struct foundation* pair) {
-    int64_t base = linux_openat(
-        LINUX_AT_FDCWD, dir, LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW);
-    if (base < 0)
-        return false;
-    bool ok = true;
-    for (uint32_t i = 0; ok && i < MEMBERS; i++) {
-        int64_t fd = linux_openat(
-            base, members[i], LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW);
-        if (fd < 0) {
-            ok = false;
-            break;
-        }
-        ok = stage_file(fd, 1 + bank * PAIR_BLOCKS + i * FILE_BLOCKS, &pair->size[i]);
-        if (linux_close(fd) < 0)
-            ok = false;
-    }
-    return linux_close(base) == 0 && ok;
 }
 
 static bool restore_file(int64_t fd, uint32_t first, uint32_t size) {
@@ -619,8 +593,77 @@ static bool restore_pair(uint32_t bank, const struct foundation* pair) {
         if (linux_close(fd) < 0 || !ok)
             return false;
     }
-    uint8_t actual[32];
-    return measure_pair(".", actual) && !memcmp(actual, pair->digest, 32);
+    struct foundation actual;
+    return measure_pair(".", &actual) && !memcmp(&actual, pair, sizeof actual);
+}
+
+/* Reserve every changed block before starting. The whole Space fits
+ * one group. Leave room for a root write and the next selection even
+ * when the payload is incompressible. Unused promises die at exec. */
+static bool reserve_pair(uint32_t bank, const struct foundation* pair) {
+    if (store_admit(foundation_space, 0, 1) < 0)
+        return false;
+    for (uint32_t i = 0; i < MEMBERS; i++) {
+        uint32_t first = 1 + bank * PAIR_BLOCKS + i * FILE_BLOCKS;
+        for (uint32_t k = 0; k < FILE_BLOCKS && k * SYS_BLOCK_SIZE < pair->size[i]; k++)
+            if (store_admit(foundation_space, first + k, 1) < 0)
+                return false;
+    }
+    return store_available() >= 2 * (OSTORE_RUN_PAGES + 2);
+}
+
+static void stage_reserved(uint32_t index) {
+    struct store_edit* e = store_edit(foundation_space, index);
+    if (store_stage(foundation_space, index, slot_buf, &slot_node, NULL, NULL, e) < 0)
+        power_off("foundation: cannot stage block");
+    store_forget(foundation_space, e);
+}
+
+static void stage_file(int64_t dir, uint32_t bank, uint32_t i, uint32_t size) {
+    int64_t fd = linux_openat(dir, members[i], LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW);
+    if (fd < 0)
+        power_off("foundation: missing file");
+    uint32_t first = 1 + bank * PAIR_BLOCKS + i * FILE_BLOCKS;
+    for (uint32_t k = 0; k < FILE_BLOCKS; k++) {
+        if (!size) {
+            if (store_tx_discard(foundation_space, first + k) < 0)
+                power_off("foundation: cannot discard replaced block");
+            continue;
+        }
+        uint32_t n = size > SYS_BLOCK_SIZE ? SYS_BLOCK_SIZE : size;
+        if (!read_block(first + k) || linux_pread64(fd, slot_buf, n, k * SYS_BLOCK_SIZE) != n)
+            power_off("foundation: cannot read file");
+        memset(slot_buf + n, 0, SYS_BLOCK_SIZE - n);
+        stage_reserved(first + k);
+        size -= n;
+    }
+    if (linux_close(fd) < 0 || size)
+        power_off("foundation: incomplete file");
+}
+
+/* One transaction replaces the descriptor and all its bytes. Read the
+ * new root back before the only flush. A fatal exit skips that flush,
+ * so the last durable selection still names the complete old bank. */
+static bool stage_pair(const char* dir, uint32_t bank, const struct foundation* pair) {
+    if (!reserve_pair(bank, pair) || !read_block(0)) {
+        print_str(BEDROCK_STDERR, "foundation: cannot reserve entire bank\n");
+        return false;
+    }
+    int64_t base = linux_openat(
+        LINUX_AT_FDCWD, dir, LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW);
+    if (base < 0)
+        return false;
+    running.pair[bank] = *pair;
+    memcpy(slot_buf, &running, sizeof running);
+    store_tx_space(foundation_space);
+    stage_reserved(0);
+    for (uint32_t i = 0; i < MEMBERS; i++)
+        stage_file(base, bank, i, pair->size[i]);
+    (void)store_tx_end();
+    if (linux_close(base) < 0 || !restore_pair(bank, pair))
+        power_off("foundation: cannot verify staged pair");
+    (void)store_flush();
+    return true;
 }
 
 /* No capability names this private, ownerless Space. A crash during the
@@ -643,8 +686,8 @@ static void load_foundation(bool install) {
     const struct selection blank = { 0 };
     if (install && !memcmp(&running, &blank, sizeof blank)) {
         memcpy(running.magic, foundation_magic, 8);
-        if (!measure_pair("/a", running.pair[0].digest) || !stage_pair("/a", 0, &running.pair[0])
-            || !restore_pair(0, &running.pair[0]) || !publish())
+        struct foundation initial;
+        if (!measure_pair("/a", &initial) || !stage_pair("/a", 0, &initial))
             power_off("foundation: cannot install");
     }
     if (memcmp(running.magic, foundation_magic, 8) || running.good > 1)
@@ -684,7 +727,7 @@ static bool try_pair(const char* choice, uint32_t bank) {
     struct foundation* other = &running.pair[bank];
     struct foundation  incoming = { 0 };
     bool               replace =
-        measure_pair("/b", incoming.digest)
+        measure_pair("/b", &incoming)
         && memcmp(incoming.digest, running.pair[running.good].digest, 32)
         && memcmp(incoming.digest, other->digest, 32);
     if (other->size[0])
@@ -693,16 +736,11 @@ static bool try_pair(const char* choice, uint32_t bank) {
         || !approved(choice, replace ? incoming.digest : other->digest))
         return false;
     running.serial++;
-    if (replace)
-        memset(other, 0, sizeof *other);
     if (!publish())
         return false;
     if (!replace)
         return restore_pair(bank, other);
-    if (!stage_pair("/b", bank, &incoming) || !restore_pair(bank, &incoming))
-        return false;
-    *other = incoming;
-    return publish();
+    return stage_pair("/b", bank, &incoming);
 }
 
 static bool exact(const char* value, const char* expected) {
@@ -738,32 +776,39 @@ static _Noreturn void select_pair(const char* choice, const char* disk) {
     power_off("foundation: cannot execute selected Bedrock");
 }
 
-/* Recheck after execve. Only this fixed line can reach confirmation.
- * No system= selection, fallback root or checkout program participates. */
-void boot_foundation(uint64_t argc, const char** argv) {
+/* Validate the line before opening or formatting any device. */
+void boot_foundation_check(uint64_t argc, const char** argv) {
     const char* choice = word("foundation=");
     const char* pair = word("paired=");
     if (!choice && !pair)
         return;
+    const char* disk = word("store=");
+    if (disk && !exact(disk, "/sd/garden-recovery.store"))
+        power_off("foundation: unexpected store");
     if (boot_again() || word("system=") || word("slot=") || boot_build_worker())
         power_off("foundation: conflicting launch");
-    if (choice && !pair && argc == 1) {
-        const char* disk = word("store=");
-        if (disk && !exact(disk, "/sd/garden-recovery.store"))
-            power_off("foundation: unexpected store");
-        select_pair(choice, disk ? "store=/sd/garden-recovery.store" : NULL);
-    }
+    if (choice && !pair && argc == 1)
+        return;
     confirming = exact(pair, "trial");
     if (choice || argc != 3 || (!confirming && !exact(pair, "default"))
         || !exact(word("first="), "1") || !exact(self, "/bedrock") || !exact(argv[1], "/seed")
         || !exact(argv[2], "/owner"))
         power_off("foundation: unexpected launch");
+}
+
+/* Recheck after execve. No G4 fallback or checkout root can confirm. */
+void boot_foundation(void) {
+    const char* choice = word("foundation=");
+    if (choice)
+        select_pair(choice, word("store=") ? "store=/sd/garden-recovery.store" : NULL);
+    if (!word("paired="))
+        return;
     load_foundation(false);
-    uint8_t actual[32];
-    if (!measure_pair("/", actual)
-        || memcmp(actual, running.pair[running.good ^ confirming].digest, 32))
+    struct foundation actual;
+    if (!measure_pair("/", &actual)
+        || memcmp(&actual, &running.pair[running.good ^ confirming], sizeof actual))
         power_off("foundation: running pair changed");
-    show_pair("running ", actual);
+    show_pair("running ", actual.digest);
 }
 
 /* Only a clean exit of the exact trusted owner, after a local build

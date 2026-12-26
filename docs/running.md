@@ -2042,7 +2042,9 @@ It boots fresh VMs on disposable disks without the checkout, network
 or build port. One disk tests interrupted staging, a failure before
 the first cell, a broken compiler, interrupted confirmation, promotion
 and return. A second disk checks a foreign approval and a compiler
-result that disagrees with the expected executable. A counter in the
+result that disagrees with the expected executable. The suite also
+rejects unsupported stores and reader ranges and an update that cannot
+fit without exhausting the working store. A counter in the
 same store checks that returning to an earlier build preserves edits.
 
 The fixed Linux image and rescue loader run first on every boot.

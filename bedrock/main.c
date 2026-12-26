@@ -3192,6 +3192,7 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_build_check();
     boot_words_check(argc > 1);
+    boot_foundation_check(argc, argv);
     if (argc == 1) {
         boot_self(auxv_get(envp, LINUX_AT_HWCAP)); /* the life's first line */
     }
@@ -3230,7 +3231,7 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
      * whose disk is another device (unkernel's kwblk, /dev/wda). */
     const char* disk = env_value(envp, "store=");
     store_open(disk != NULL ? disk : "/dev/vda", auxv_get(envp, LINUX_AT_HWCAP));
-    boot_foundation(argc, argv);
+    boot_foundation();
     if (argc == 1) {
         boot_root_choose(); /* a root of the boot space, or the power off */
     }

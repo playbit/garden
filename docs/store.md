@@ -2401,11 +2401,13 @@ the six raw hashes in order and hash again for the pair digest.
 The installer must separately verify the shared kernel and loader.
 
 An approval is SHA-256 of the 16-byte store identity, 128-byte
-selection and candidate digest. Commit the incremented count and
-clear a superseded descriptor before reusing its blocks. Publish
-a replacement only after flushing, restoring and verifying all five
-files. Hand off by executing the restored Bedrock inside that set.
-It verifies the digest again. Flush the first cell's committed work
+selection and candidate digest. Commit the incremented count before
+starting a trial. Reserve space for a complete replacement, leaving
+room for the root and selector to write. Replace the descriptor and
+all five files in one transaction, discarding unused tail blocks.
+Restore and verify the bytes and the Bedrock reader range before
+flushing that transaction. Hand off by executing the restored Bedrock
+inside that set. It verifies the digest again. Flush the first cell's committed work
 before committing the new default. The G4 slots below are independent
 of these banks. A reset discards the pending decision in RAM.
 

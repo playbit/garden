@@ -20,3 +20,6 @@ foundation: guest-input $(B)/native/snapshot $(APP_LANG) $(APP_OBJS) $(BEDROCK_O
 	@$(CC) $(BEDROCK_FLAGS) -I$(B) -static -fuse-ld=lld -Wl,--no-pie \
 	  -Wl,--wrap=boot_start,--wrap=ostore_host_sync,--wrap=boot_confirm_foundation \
 	  tests/compiler/foundation/cut.c $(BEDROCK_OBJS) -o $(FOUNDATION)/cut
+	@for name in sequence refusal candidate cut; do \
+	  printf 'GRDNSV01\007\000\000\000\007\000\000\000' >> $(FOUNDATION)/$$name || exit 1; \
+	done
