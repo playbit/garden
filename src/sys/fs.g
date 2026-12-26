@@ -1081,18 +1081,25 @@ fn initialize m ref Mount = {
 }
 
 -- The revision a branch or an exact view shows now, for a fork, a review
--- or a link to name.
+-- or a link to name. On the catalogue a request without bytes asks for the
+-- branch whose File ID it gives, and one with two revisions for the saves
+-- that they share.
 fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
   var tokens = buffer fs.Token
-  if view == 0 then {
-    if !collection.active || q.offset < 0 || q.count < q.offset || q.count > q.data.len then return fs.Reply { status = fs.Invalid }
+  if view == 0 && !collection.active || q.offset < 0 then return fs.Reply { status = fs.Invalid }
+  if view == 0 && q.count != 0 then {
+    if q.count < q.offset || q.count > q.data.len then return fs.Reply { status = fs.Invalid }
     if scope != 1 then return fs.Reply { status = fs.Denied }
     let known = revision.common q.data[0..q.offset] q.data[q.offset..q.count] tokens
     if known != fs.Ok then return fs.Reply { status = known }
   } else {
-    if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
-    let ready = views.installed view
+    var ready = views.installed view
+    if view == 0 then {
+      if tree.access (tree.byid scope) (tree.byid q.offset) != fs.Ok then return fs.Reply { status = fs.Missing }
+      ready = views.pending publication.groups.len
+      if !revision.markentry projection.currentheads q.offset ready then return fs.Reply { status = fs.Invalid }
+    } else if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
     for t in compact.parents (collection.contextof ready) { push tokens t }
   }
   let status, tips = revision.reduce tokens
