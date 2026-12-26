@@ -59,6 +59,10 @@ global sets arr 4 Span
 -- What the last comparison found. Names and pieces are in texts.
 global outcome Outcome
 
+-- Whether only changed meanings are asked about, as in a comparison that a
+-- later one replaces.
+global earlier bool
+
 -- The request that may still be answered, and none once an input changes.
 global asked opt Hash
 
@@ -90,6 +94,7 @@ fn reset = {
   forget ()
   trim revisions
   sets = arr 4 Span
+  earlier = false
 }
 
 fn forget = {
@@ -434,7 +439,14 @@ fn unread planning bool = {
 
 -- ---- decisions ------------------------------------------------------------
 
-fn asks kind Kind -> bool = kind == Conflict || kind == Competing || kind == Rebound || kind == Whole || kind == Unread
+fn asks item Item -> bool = {
+  let kind = item.kind
+  if kind == Rebound then return true
+  if earlier then return false
+  if kind == FromTarget || kind == OnBoth then return !alike item TARGET CANDIDATE
+  if kind == FromSource then return !alike item SOURCE CANDIDATE
+  kind == Conflict || kind == Competing || kind == Whole || kind == Unread
+}
 
 -- Only the same question with the same answer in place is settled. An
 -- edit, a new revision or another meaning opens it again. Asking for a side
@@ -459,7 +471,7 @@ fn alike item Item, a int, b int -> bool = {
 
 fn open -> int = {
   var n = 0
-  for item in items { if asks item.kind && !settled item then n = n + 1 }
+  for item in items { if asks item && !settled item then n = n + 1 }
   n
 }
 
@@ -471,23 +483,25 @@ fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Fi
 -- again. Read it before the inputs change. Picking a whole G file counts
 -- only while a plan goes by file. One by definition asks about what still
 -- conflicts there.
---
--- To take a side in a candidate already edited, plan twice, with the
--- picks before and after. Then compare those plans as base and source
--- with the candidate as target. That changes only what the pick changes.
--- Where the edit is in the way, pick those conflicts too.
-fn picks -> Picks = {
+fn picks -> Picks = keysof false
+
+-- Every conflict of the last comparison, for taking its source throughout.
+fn conflicts -> Picks = keysof true
+
+fn keysof all bool -> Picks = {
   var out = Picks { }
-  given (ref out.keys) Conflict
+  given (ref out.keys) Conflict all
   out.names = out.keys.len / 32
-  given (ref out.keys) Whole
+  given (ref out.keys) Whole all
   out
 }
 
-fn given out ref buffer byte, kind Kind = {
+fn given out ref buffer byte, kind Kind, all bool = {
   for item in items {
     if item.kind != kind then continue
-    for d in decisions { if d.choice == Source && same d.key item.key then put out d.key }
+    if all then put out item.key else for d in decisions {
+      if d.choice == Source && same d.key item.key then put out d.key
+    }
   }
 }
 

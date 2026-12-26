@@ -150,38 +150,6 @@ fn check state ref sys.gateway.State = {
   print "review: malformed candidates remain open\n"
 }
 
--- Take Ben's scale in a candidate that a person has edited elsewhere.
--- Asked for Ben's side, and the candidate now has it.
-fn retake state ref sys.gateway.State = {
-  use sys.review
-  var plans = arr 2 review.Span
-  var kept = buffer byte
-  var picks = review.Picks { }
-  trim review.decisions
-  for i in 0..2 {
-    revisions ()
-    assert ask state picks == 0
-    let start = kept.len
-    review.put (ref kept) review.planned
-    plans[i] = review.Span { true, start, kept.len }
-    review.decide (item review.Conflict "weather.SCALE") review.Source
-    picks = review.picks ()
-  }
-  review.reset ()
-  review.give review.BASE kept[plans[0].start..plans[0].end]
-  weather review.TARGET (text "-- Mine\n\nconst SCALE int = 2\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
-  review.give review.SOURCE kept[plans[1].start..plans[1].end]
-  assert ask state (none ()) == 0 && review.open () == 0
-  var mine = buffer byte
-  review.put (ref mine) review.planned
-  file "weather.g" (text "-- Mine\n\nconst SCALE int = 3\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
-  revisions ()
-  review.give review.CANDIDATE mine
-  assert ask state (none ()) == 0 && review.ready ()
-  trim review.decisions
-  print "review: took one side and kept the person's edits\n"
-}
-
 -- One project's caller and the name it reads, which one side brings nearer.
 fn caller side int, body str = {
   var set = buffer byte
@@ -499,7 +467,6 @@ fn main boots rchan sys.gateway.Boot = {
       sys.gateway.sourceport (ref state) (try portgrant)
     } else if b.kind == u32 sys.BootAgent then {
       check (ref state)
-      retake (ref state)
       late ()
       whole (ref state)
       meanings (ref state)

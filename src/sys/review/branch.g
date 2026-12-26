@@ -1,19 +1,26 @@
 -- A review kept in its project's catalogue, so it travels with the project.
 -- reviews/NAME/candidate is an ordinary branch, which anyone can edit, run
--- and rename. comparisons has the exact inputs, a file for each comparison,
--- and record the answers. A file named by a hash keeps one joined input.
+-- and rename, and record is what sys.review.record says. A file named by a
+-- hash keeps one joined input.
 --
--- The candidate starts from the target and the source together. It then
--- follows both, whatever bytes a person chooses, and keeps every input of
--- the review reachable. Nothing here changes the target until publish.
+-- What is asked never depends on what the record remembers. It comes from
+-- the target as it is now, the source and the candidate, so a change of
+-- either side that the candidate lacks is always a question. The record
+-- adds the answers, and the joins that can change what a person's own code
+-- means.
 --
--- start or resume. Then prepare, load the comparison that pending names for
--- planning, ask Source and settle. To judge, look. Then for every comparison
--- load, ask Source and judged. publish takes only what was judged.
+-- start or resume. Then while prepare says Ok, ask Source with wanted and
+-- settle. To judge, look, then for each of count () load, ask Source and
+-- judged. publish takes only what was judged. To give a question to one
+-- side, take it, ask Source with wanted for as long as retake says Ok,
+-- settle, and look again. When something stops, project.stopped names it.
 global folder buffer 255 byte
 
--- The candidate's revision that load reads and publish offers.
+-- The candidate's revision that load reads and publish offers, and the
+-- target's that it was compared with.
 global checked buffer 80 byte
+
+global main buffer 80 byte
 
 -- The candidate's files with their icons, as a build takes them.
 global whole buffer byte
@@ -21,8 +28,30 @@ global whole buffer byte
 -- The comparison in sys.review, and which of them checked has settled.
 global loaded int
 
-global planning bool
-global passed buffer record.ROUNDS bool
+const COMPARISONS int = 17
+
+global passed buffer COMPARISONS bool
+
+-- What the plan in sys.review is for. Giving one question to a side in a
+-- candidate that people have edited takes the plan with the other side,
+-- the plan with this one, and then what differs between them merged into
+-- the candidate. Over merges again where the candidate's own text for that
+-- question is in the way.
+type Planning = enum#byte Nothing#0 | Joining#1 | Other#2 | This#3 | Merge#4 | Over#5 | Taken#6
+
+global planning Planning
+global chosen Choice
+
+-- When project.stopped names a file, the side that has it: a person settles
+-- two versions there.
+global stopped_in int
+
+-- What the next request picks for the source.
+global wanted Picks
+
+global later Picks
+global plans buffer byte
+global half int
 
 fn inside leaf str -> buffer byte = {
   var path = buffer byte
@@ -59,97 +88,52 @@ fn name id str -> std.fs.Status = {
   std.fs.Ok
 }
 
--- Save a file of the catalogue whatever it held. Only this review does.
-fn store c ref std.fs.Session, leaf str, bytes str -> std.fs.Result = {
-  use std.fs
-  let path = inside leaf
-  let old = fs.open c path fs.READ (fs.any ())
-  if old.status != fs.Ok && old.status != fs.Missing then return old
-  if old.status == fs.Ok then { let _ = fs.close c old.file 0 { } }
-  project.saved c path (if old.status == fs.Ok then old.info.revision else fs.any ()) bytes
-}
-
--- Save the answers. Another copy of the record can only lose answers,
--- which are then asked again.
+-- Save the record whatever it held. Another copy of it can only lose
+-- answers, which are then asked again.
 fn keep c ref std.fs.Session -> std.fs.Status = {
-  if decisions.len > record.DECISIONS then return stop "record" std.fs.Full
-  (store c "/record" (record.write ())).status
+  use std.fs
+  if decisions.len > record.DECISIONS then return stop "record" fs.Full
+  let path = inside "/record"
+  let old = fs.open c path fs.READ (fs.any ())
+  if old.status == fs.Ok then {
+    let _ = fs.close c old.file 0 { }
+  } else if old.status != fs.Missing then return stop "record" old.status
+  let made = (project.saved c path (if old.status == fs.Ok then old.info.revision else fs.any ()) (record.write ())).status
+  if made == fs.Ok then fs.Ok else stop "record" made
 }
 
 -- Open a review that was started, here or on another computer.
 fn resume c ref std.fs.Session, id str -> std.fs.Status = {
+  use std.fs
+  forget ()
+  unchecked ()
+  record.start { } ""
   let known = name id
-  if known != std.fs.Ok then return known
-  trim passed
-  record.start { }
+  if known != fs.Ok then return known
   var set = buffer byte
   let status = project.alone c (inside "/record") (ref set)
-  if status != std.fs.Ok then return status
+  if status != fs.Ok then return status
   let f = try file set 0
-  if !record.read set[f.bytes.start..f.bytes.end] then return stop "record" std.fs.Damaged
-  comparisons c
+  if record.read set[f.bytes.start..f.bytes.end] then fs.Ok else stop "record" fs.Damaged
 }
 
--- Read every comparison. Two computers can have made the same one, which
--- counts once.
-fn comparisons c ref std.fs.Session -> std.fs.Status = {
+-- Name a new review of what a target branch should take. Occupied means
+-- that the name has one. Nothing is saved before prepare.
+fn start c ref std.fs.Session, id str, target std.fs.FileRef, source str -> std.fs.Status = {
   use std.fs
-  let held = fs.open c (inside "/comparisons") fs.READ (fs.any ())
-  if held.status == fs.Missing then return fs.Ok
-  if held.status != fs.Ok then return stop "comparisons" held.status
-  let list = fs.list c held.file
-  var status = list.status
-  while status == fs.Ok {
-    let row = fs.next c list.file
-    if row.status == fs.End then break
-    status = row.status
-    if status != fs.Ok then break
-    let size = try decode int row.info.descriptor[8..16]
-    var set = buffer byte
-    status = if size < 0 || size > record.COMPARISON then fs.Damaged else project.copied c row.file "" size (ref set)
-    let _ = fs.close c row.file 0 { }
-    if status != fs.Ok then break
-    let f = try file set 0
-    let known = record.compared set[f.bytes.start..f.bytes.end]
-    if let one = known then {
-      let i = alike one
-      if i >= 0 then record.rounds[i].planned = record.rounds[i].planned || one.planned else if record.rounds.len == record.ROUNDS then status = fs.Full else push record.rounds one
-    } else status = fs.Damaged
-  }
-  if list.status == fs.Ok then { let _ = fs.close c list.file 0 { } }
-  let _ = fs.close c held.file 0 { }
-  if status == fs.Ok then fs.Ok else stop "comparisons" status
+  let there = resume c id
+  if there != fs.Ok && there != fs.Missing then return there
+  if record.joins.len > 0 || record.current.candidate.file != 0 then return fs.Occupied
+  if !record.revision source then return stop "source" fs.Invalid
+  record.start target source
+  fs.Ok
 }
 
--- A comparison's name, which its plan does not change.
-fn called r record.Round -> arr 32 byte = {
-  var bare = r
-  bare.planned = false
-  sha256 (record.comparison bare)
-}
-
-fn alike r record.Round -> int = {
-  let id = called r
-  for i in 0..record.rounds.len { if same (called record.rounds[i]) id then return i }
-  -1
-}
-
--- A comparison waits again while the candidate lacks its source, as when
--- two computers each made a candidate and the record names one of them.
-fn waiting c ref std.fs.Session, mine str -> std.fs.Status = {
-  for i in 0..record.rounds.len {
-    let source = side (ref record.rounds[i]) SOURCE
-    let known, has = std.fs.common c mine source
-    if known != std.fs.Ok then return stop "candidate" known
-    if !same has source then record.rounds[i].planned = false
-  }
-  std.fs.Ok
-}
-
--- The comparison whose plan the candidate still waits for, or -1.
-fn pending -> int = {
-  for i in 0..record.rounds.len { if !record.rounds[i].planned then return i }
-  -1
+fn unchecked = {
+  trim checked
+  trim main
+  trim passed
+  planning = Nothing
 }
 
 -- The saves of both revisions, which the filesystem reduces.
@@ -172,184 +156,34 @@ fn pin c ref std.fs.Session, bytes str -> std.fs.Status = {
   if made == fs.Occupied then fs.Ok else made
 }
 
-fn side r ref record.Round, i int -> buffer byte = {
-  var out = buffer byte
-  put (ref out) r.sides[i].bytes[0..r.sides[i].size]
-  out
+-- Whether a revision has every save of another.
+fn has c ref std.fs.Session, all str, part str -> std.fs.Status, bool = {
+  let status, both = std.fs.common c all part
+  return status, same both part
 }
 
--- Name a new review of what a target branch should take. Occupied means
--- that the name has one. Nothing is saved before prepare.
-fn start c ref std.fs.Session, id str, target std.fs.FileRef -> std.fs.Status = {
+-- Give sys.review a target, a source and what they share, and checked too
+-- when judging. Everything is read here, so an input that is missing or has
+-- two versions of a file stops a review before the candidate changes.
+fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, judging bool -> std.fs.Status = {
   use std.fs
-  let there = resume c id
-  if there != fs.Ok && there != fs.Missing then return there
-  if record.rounds.len > 0 then return fs.Occupied
-  record.start target
-  fs.Ok
-}
-
--- Make the next comparison and give the candidate what it needs. source is
--- the revision under review and counts for the first comparison alone. A
--- later one compares the candidate with what the target became, so a
--- conflict keeps the person's bytes. End means that the target already has
--- the source, or is as a comparison found it.
---
--- After a loss of power this and settle find what is there and do the
--- rest. What a person saved on the candidate meanwhile belongs in the
--- plan, so the waiting comparison is made again with it. When look says
--- Busy, a comparison waits for its plan again.
-fn prepare c ref std.fs.Session, root ref std.fs.Root, source str -> std.fs.Status = {
-  use std.fs
-  for _ in 0..4 {
-    var candidate = record.current.candidate
-    if candidate.file == 0 && record.rounds.len > 0 then {
-      let first = ref record.rounds[0]
-      let both = joined (side first TARGET) (side first SOURCE)
-      let there = fs.open c (inside "/candidate") fs.READ (fs.any ())
-      if there.status == fs.Ok then { let _ = fs.close c there.file 0 { } }
-      let made = if there.status == fs.Missing then project.saved c (inside "/candidate") (fs.any ()) both else there
-      if made.status != fs.Ok then return stop "candidate" made.status
-      candidate = fs.FileRef { made.info.filesystem, made.info.file }
-    }
-    var tips = arr 2 fs.Revision
-    for k in 0..2 {
-      let file = if k == 0 then record.current.target.file else candidate.file
-      if file == 0 then continue
-      let status, one = showing root file
-      if status != fs.Ok then return stop (if k == 0 then "target" else "candidate") status
-      tips[k] = one
-    }
-    let i = pending ()
-    var next = buffer byte
-    if i >= 0 then {
-      next = side (ref record.rounds[i]) SOURCE
-      let known, has = fs.common c tips[1] next
-      if known != fs.Ok then return stop "candidate" known
-      let joins = !same has next
-      if !joins || same tips[1] (side (ref record.rounds[i]) TARGET) then {
-        if joins then {
-          let grown = select_more c candidate tips[1] (joined tips[1] next)
-          if grown == fs.Conflict then continue
-          if grown != fs.Ok then return stop "candidate" grown
-        }
-        if record.current.candidate.file != 0 then return fs.Ok
-        record.current.candidate = candidate
-        return keep c
-      }
-    } else if record.rounds.len == 0 then put (ref next) source else {
-      if seen tips[0] then return fs.End
-      put (ref next) tips[0]
-    }
-    let compared = compare c root i tips[if record.rounds.len == 0 then 0 else 1] next
-    if compared != fs.Ok then return compared
-  }
-  stop "candidate" fs.Busy
-}
-
--- Whether some comparison had the review's target at this revision.
-fn seen main str -> bool = {
-  for i in 0..record.rounds.len {
-    let r = ref record.rounds[i]
-    let k = if r.first then TARGET else SOURCE
-    if same r.sides[k].bytes[0..r.sides[k].size] main then return true
-  }
-  false
-}
-
--- Add a comparison, or give one that waits for its plan a newer target.
--- Everything it needs is read first, so one that cannot be made leaves the
--- review as it was. The record comes first, since saving it makes the folder
--- that the inputs go in.
-fn compare c ref std.fs.Session, root ref std.fs.Root, at_ int, target str, source str -> std.fs.Status = {
-  use std.fs
+  reset ()
   let known, base = fs.common c target source
   if known != fs.Ok then return stop "base" known
   if base.len <= 8 then return stop "base" fs.Missing
-  let first = if at_ < 0 then record.rounds.len == 0 else record.rounds[at_].first
-  if first && same base source then return fs.End
-  if at_ < 0 && record.rounds.len == record.ROUNDS then return stop "comparisons" fs.Full
-  var r = record.Round { first = first }
-  r.sides[BASE] = record.named base
-  r.sides[TARGET] = record.named target
-  r.sides[SOURCE] = record.named source
-  if first then {
-    let kept = keep c
-    if kept != fs.Ok then return kept
-  }
-  for i in 0..4 {
-    let pinned = pin c (if i == CANDIDATE then joined target source else side (ref r) i)
-    if pinned != fs.Ok then return stop "inputs" pinned
-  }
-  let read = view root r true
-  if read != fs.Ok then return read
-  var old = buffer byte
-  if at_ < 0 then push record.rounds r else {
-    old = noted record.rounds[at_]
-    record.rounds[at_] = r
-  }
-  let made = mark c (if at_ < 0 then record.rounds.len - 1 else at_)
-  if made != fs.Ok || at_ < 0 || same old (noted r) then return made
-  let there = fs.open c (inside old) fs.READ (fs.any ())
-  let gone = if there.status == fs.Ok then fs.delete c there.file (project.request ()) else there
-  if there.status == fs.Ok then { let _ = fs.close c there.file 0 { } }
-  if gone.status == fs.Ok || gone.status == fs.Missing then fs.Ok else stop "comparisons" gone.status
-}
-
-fn noted r record.Round -> buffer byte = {
-  var leaf = buffer byte
-  put (ref leaf) "/comparisons/"
-  hex (ref leaf) (called r)
-  leaf
-}
-
-fn mark c ref std.fs.Session, i int -> std.fs.Status = {
-  let made = (store c (noted record.rounds[i]) (record.comparison record.rounds[i])).status
-  if made == std.fs.Ok then std.fs.Ok else stop "comparisons" made
-}
-
--- Make a branch select more, if it still selects what the caller saw. The
--- filesystem refuses a revision that would lose one of its saves.
-fn select_more c ref std.fs.Session, entry std.fs.FileRef, was str, bytes str -> std.fs.Status = (std.fs.publish c entry (sha256 was) bytes (project.request ())).status
-
--- Take the candidate as it is now, for load and publish.
-fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
-  use std.fs
-  trim checked
-  trim passed
-  let status, now = showing root record.current.candidate.file
-  if status != fs.Ok then return stop "candidate" status
-  let known = waiting c now
-  if known != fs.Ok then return known
-  if pending () >= 0 then return stop "comparisons" fs.Busy
-  let pinned = pin c now
-  if pinned != fs.Ok then return stop "candidate" pinned
-  for b in now { push checked b }
-  for _ in record.rounds { push passed false }
-  fs.Ok
-}
-
--- Give sys.review one comparison to ask about. Planning leaves out the
--- candidate. Otherwise every comparison is judged against the same one.
-fn load root ref std.fs.Root, i int, plan bool -> std.fs.Status = {
-  if !plan && checked.len == 0 then return stop "candidate" std.fs.Invalid
-  loaded = i
-  planning = plan
-  view root record.rounds[i] plan
-}
-
-fn view root ref std.fs.Root, r record.Round, plan bool -> std.fs.Status = {
-  use std.fs
-  reset ()
   for i in 0..5 {
-    if i > SOURCE && plan then break
+    if i > SOURCE && !judging then break
     let what = if i == BASE then "base" else if i == TARGET then "target" else if i == SOURCE then "source" else "candidate"
-    let digest = if i > SOURCE then sha256 checked else sha256 r.sides[i].bytes[0..r.sides[i].size]
-    let status, grant = fs.exact root digest
+    var bytes = buffer byte
+    if i == BASE then put (ref bytes) base else if i == TARGET then put (ref bytes) target else if i == SOURCE then put (ref bytes) source else put (ref bytes) checked
+    let pinned = pin c bytes
+    if pinned != fs.Ok then return stop what pinned
+    let status, grant = fs.exact root (sha256 bytes)
     if status != fs.Ok then return stop what status
     var s = try grant
     var set = buffer byte
     let read = project.read s (i > CANDIDATE) (ref set)
+    stopped_in = i
     if read != fs.Ok then return read
     if i <= CANDIDATE then give i set else {
       trim whole
@@ -359,52 +193,244 @@ fn view root ref std.fs.Root, r record.Round, plan bool -> std.fs.Status = {
   fs.Ok
 }
 
--- Write the plan that Source just made for the waiting comparison.
+-- Read the target and the candidate as they are now, and say what the
+-- candidate has to take in next. The first join makes it from the target
+-- and the source. A later one takes in what the target became. End means
+-- that nothing is left, or that the target already has it all.
+fn wants c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, record.Join = {
+  use std.fs
+  unchecked ()
+  let none = record.Join { }
+  let source = record.bytes record.current.source
+  let there, now = showing root record.current.target.file
+  if there != fs.Ok then return stop "target" there, none
+  for b in now { push main b }
+  if record.current.candidate.file == 0 then {
+    let known, all = has c now source
+    if known != fs.Ok then return stop "source" known, none
+    if all then return fs.End, none
+    return fs.Ok, record.Join { true, record.named now, record.named source }
+  }
+  let here, mine = showing root record.current.candidate.file
+  if here != fs.Ok then return stop "candidate" here, none
+  let one, over = has c now mine
+  let two, current = has c mine now
+  let three, all = has c mine source
+  let bad = if one != fs.Ok then one else if two != fs.Ok then two else three
+  if bad != fs.Ok then return stop "candidate" bad, none
+  if over && all then return fs.End, none
+  for b in mine { push checked b }
+  if current && all then return fs.End, none
+  return fs.Ok, record.Join { false, record.named mine, record.named (if current then source else now) }
+}
+
+-- Load the next join for a plan, in which a conflict keeps the person's
+-- bytes. End means that nothing is left to take in.
+--
+-- The join is saved before the candidate has it, and only once everything
+-- it needs could be read. After a loss of power this loads the same one.
+-- Saving the record makes the folder that the inputs go in.
+-- Together they can have more saves than a branch can name.
+fn prepare c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+  use std.fs
+  unchecked ()
+  var j = record.Join { }
+  if record.current.waiting then j = record.joins[record.joins.len - 1] else {
+    let status, next = wants c root
+    unchecked ()
+    if status != fs.Ok then return status
+    if record.joins.len == record.JOINS then return stop "joins" fs.Full
+    j = next
+    let kept = if j.first then keep c else fs.Ok
+    if kept != fs.Ok then return kept
+  }
+  let read = view c root (record.bytes j.had) (record.bytes j.took) false
+  if read != fs.Ok then return read
+  let fits = pin c (joined (record.bytes j.had) (record.bytes j.took))
+  if fits != fs.Ok then return stop "candidate" fits
+  planning = Joining
+  wanted = Picks { }
+  if record.current.waiting then return fs.Ok
+  push record.joins j
+  record.current.waiting = true
+  keep c
+}
+
+-- Take the candidate and the target as they are now, for load and publish.
+-- Busy means that prepare has something to do first, and End that the
+-- target has everything.
+fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+  use std.fs
+  forget ()
+  unchecked ()
+  if record.current.waiting || record.current.candidate.file == 0 then return stop "candidate" fs.Busy
+  let status, _ = wants c root
+  if status == fs.Ok then {
+    unchecked ()
+    return stop "candidate" fs.Busy
+  }
+  if status != fs.End || checked.len == 0 then return status
+  for _ in 0..count () { push passed false }
+  loaded = -1
+  fs.Ok
+}
+
+-- The comparisons that a candidate is judged by. The first is of the target
+-- and the source, and asks everything. The others are its joins, which only
+-- ask about code that means something else since.
+fn count -> int = 1 + record.joins.len
+
+-- Give sys.review one comparison to ask about.
+fn load c ref std.fs.Session, root ref std.fs.Root, i int -> std.fs.Status = {
+  if checked.len == 0 || i < 0 || i >= passed.len then return stop "candidate" std.fs.Invalid
+  planning = Nothing
+  loaded = i
+  var j = record.Join { had = record.named main, took = record.current.source }
+  if i > 0 then j = record.joins[i - 1]
+  let read = view c root (record.bytes j.had) (record.bytes j.took) true
+  earlier = i > 0
+  read
+}
+
+-- Note whether the loaded comparison has a question left. True once none
+-- has. Call it again after an answer.
+fn judged -> bool = {
+  if planning == Nothing && loaded >= 0 && loaded < passed.len then passed[loaded] = ready ()
+  for p in passed { if !p then return false }
+  passed.len > 0
+}
+
+-- Give a question of the first comparison to the target or the source.
+-- Only a conflict has a side to take. The answer stands once the candidate
+-- has that side's text.
+fn take item Item, choice Choice -> std.fs.Status = {
+  if planning != Nothing || checked.len == 0 || loaded != 0 || choice == Accepted || item.kind != Conflict && item.kind != Whole then return stop "choice" std.fs.Invalid
+  decide item (if choice == Source then Target else Source)
+  wanted = picks ()
+  decide item choice
+  later = picks ()
+  trim plans
+  chosen = choice
+  planning = Other
+  std.fs.Ok
+}
+
+-- Load what Source has to answer next with wanted. End means that settle
+-- can write the plan.
+fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+  use std.fs
+  if planning == Taken then return fs.End
+  if planning == Nothing || planning == Joining || planning != Other && outcome != Planned then return stop "plan" fs.Invalid
+  if planning == Over then {
+    wanted = conflicts ()
+    planning = Taken
+    return if wanted.keys.len == 0 then fs.End else fs.Ok
+  }
+  if planning != Other then {
+    put (ref plans) planned
+    if planning == This then half = plans.len
+    if planning == This then wanted = later else wanted = Picks { }
+  }
+  let read = view c root main (record.bytes record.current.source) (planning == Merge)
+  if read != fs.Ok then return read
+  if planning == Merge then {
+    var mine = buffer byte
+    put (ref mine) revisions[sets[CANDIDATE].start..sets[CANDIDATE].end]
+    reset ()
+    give BASE plans[0..half]
+    give TARGET mine
+    give SOURCE plans[half..plans.len]
+  }
+  planning = if planning == Other then This else if planning == This then Merge else Over
+  fs.Ok
+}
+
+-- Make a branch select more, if it still selects what the caller saw. The
+-- filesystem refuses a revision that would lose one of its saves.
+fn select_more c ref std.fs.Session, entry std.fs.FileRef, was str, bytes str -> std.fs.Status = (std.fs.publish c entry (sha256 was) bytes (project.request ())).status
+
+-- Write the plan that Source just made, for a join or for the side that
+-- take gave a question to. What a person saved since then stays, and what
+-- it lacks is asked about.
 fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
-  let i = pending ()
-  if i < 0 then return fs.Ok
-  if outcome != Planned || !planning || loaded != i then return stop "plan" fs.Invalid
+  let joining = planning == Joining
+  if outcome != Planned || !joining && planning != Taken then return stop "plan" fs.Invalid
+  let last = if joining then record.joins[record.joins.len - 1] else record.Join { }
+  let had = if joining then record.bytes last.had else record.bytes (record.named checked)
+  let took = if joining then record.bytes last.took else if chosen == Target then record.bytes (record.named main) else record.bytes record.current.source
+  if joining then {
+    let status = follow c root had took
+    if status != fs.Ok then return status
+  }
   let here, mine = fs.branch root record.current.candidate.file
   if here != fs.Ok then return stop "candidate" here
-  let one, ours = fs.exact root (sha256 (side (ref record.rounds[i]) TARGET))
+  let one, ours = fs.exact root (sha256 had)
   if one != fs.Ok then return stop "target" one
-  let two, theirs = fs.exact root (sha256 (side (ref record.rounds[i]) SOURCE))
+  let two, theirs = fs.exact root (sha256 took)
   if two != fs.Ok then return stop "source" two
   var work = try mine
   var target = try ours
   var source = try theirs
   var plan = buffer byte
   put (ref plan) planned
-  let written = project.write work plan target source
-  if written != fs.Ok then return written
-  record.rounds[i].planned = true
-  mark c i
+  let written = project.write work plan target source joining
+  unchecked ()
+  forget ()
+  if written != fs.Ok || !joining then return written
+  record.current.waiting = false
+  if last.first then trim record.joins
+  keep c
 }
 
--- Note that the loaded comparison has no question left for this candidate.
--- True once none has.
-fn judged -> bool = {
-  if !planning && loaded < passed.len && ready () then passed[loaded] = true
-  for p in passed { if !p then return false }
-  passed.len > 0 && passed.len == record.rounds.len
+-- Make the candidate follow a join. One that is there already was made
+-- before power went.
+fn follow c ref std.fs.Session, root ref std.fs.Root, had str, took str -> std.fs.Status = {
+  use std.fs
+  if record.current.candidate.file == 0 then {
+    var made = project.saved c (inside "/candidate") (fs.any ()) (joined had took)
+    if made.status == fs.Occupied then {
+      made = fs.open c (inside "/candidate") fs.READ (fs.any ())
+      if made.status == fs.Ok then { let _ = fs.close c made.file 0 { } }
+    }
+    if made.status != fs.Ok then return stop "candidate" made.status
+    record.current.candidate = fs.FileRef { made.info.filesystem, made.info.file }
+  }
+  for _ in 0..4 {
+    let status, now = showing root record.current.candidate.file
+    if status != fs.Ok then return stop "candidate" status
+    let one, ours = has c now had
+    let two, theirs = has c now took
+    if one != fs.Ok || two != fs.Ok then return stop "candidate" fs.Missing
+    if ours && theirs then return fs.Ok
+    let more = if ours then joined now took else joined now had
+    let grown = select_more c record.current.candidate now more
+    if grown != fs.Ok && grown != fs.Conflict then return stop "candidate" grown
+  }
+  stop "candidate" fs.Busy
 }
 
 -- Make the target select the candidate that was judged, if the target still
--- is what a comparison read. Conflict means that it moved. Asking again
--- after a lost answer finds the target already there.
+-- is what it was judged against. Conflict means that it moved, and prepare
+-- has something to do. Asking again after a lost answer finds the target
+-- already there.
+-- The target has what these joins would ask about.
 fn publish c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
-  var open = passed.len == 0 || passed.len != record.rounds.len
-  for p in passed { if !p then open = true }
-  if open then return stop "questions" fs.Invalid
+  if !judged () then return stop "questions" fs.Invalid
   let there, now = showing root record.current.target.file
   if there != fs.Ok then return stop "target" there
   var next = buffer byte
   put (ref next) checked
-  let known, both = fs.common c now next
+  let known, all = has c now next
   if known != fs.Ok then return stop "candidate" known
-  if same both next then return fs.Ok
-  if !seen now then return fs.Conflict
-  select_more c record.current.target now next
+  if !all then {
+    if !same now main then return fs.Conflict
+    let done = select_more c record.current.target now next
+    if done != fs.Ok then return done
+  }
+  trim record.joins
+  unchecked ()
+  let _ = keep c
+  fs.Ok
 }

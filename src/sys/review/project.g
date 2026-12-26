@@ -251,18 +251,32 @@ fn has m ref Mark, save std.fs.Token -> bool = {
   false
 }
 
+-- The file that a revision has by a name, or 0.
+fn named s ref std.fs.Session, path str -> int = {
+  use std.fs
+  let held = fs.open s path fs.READ (fs.any ())
+  if held.status != fs.Ok then return 0
+  let _ = fs.close s held.file 0 { }
+  held.info.file
+}
+
 -- Make a candidate hold a planned set. It starts from the target and the
 -- source together, so a file that only one side changed is there already
 -- and one that both changed has two versions until it is saved. A save
 -- that is neither side's and not the plan's is a person's. That file
 -- stays, and stops the plan with Conflict where it has another version
 -- too. Writing the same plan again finishes one that was interrupted.
-fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
+--
+-- A name that neither has is a person's, as after a rename, and so is
+-- removing one. Two files that the sides gave one name are the exception:
+-- the plan has one of them, and the other goes.
+fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session, joined bool -> std.fs.Status = {
   use std.fs
   let status = walk s
   if status != fs.Ok then return status
   var pos = 0
   var n = 0
+  var twins = buffer int
   loop {
     var path = buffer byte
     var id = 0
@@ -286,6 +300,18 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
     var have = Mark { status = fs.Missing }
     var hash = arr 32 byte
     if want.present then hash = if text path then sha256 plan[want.start..want.end] else try decode arr 32 byte plan[want.start..want.end]
+    let ours = named target path
+    let theirs = if joined then named source path else 0
+    var known = ours != 0 || theirs != 0
+    if want.present then {
+      if id != 0 then {
+        if ours != 0 && ours != id then push twins ours
+        if theirs != 0 && theirs != id then push twins theirs
+      }
+    } else for i in twins {
+      if i == id then known = true
+    }
+    if known == (id == 0) then continue
     if id != 0 then {
       have = mark s id
       if have.status != fs.Ok then return refuse path have.status

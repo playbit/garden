@@ -352,35 +352,45 @@ travels and reopens wherever the project does.
 flowchart LR
   M["Main · A3"] --> C["reviews/weather/candidate"]
   B["Ben · B2"] --> C
-  R["reviews/weather/comparisons<br/>exact inputs"] -.-> C
+  R["reviews/weather/record<br/>source, answers, joins"] -.-> C
   C -->|"publish, if Main is still A3"| N["Main follows A3 and B2"]
-  C -->|"Main is A4"| D["Compare A3, the candidate and A4"]
+  C -->|"Main is A4"| D["Join A4 to the candidate"]
   D --> C
 ```
 
 - **The candidate is an ordinary branch.** It starts from both revisions
   together, so it follows both whichever bytes a person keeps, and it
   retains every input. Writing the plan leaves alone each file that a
-  person saved there. Where such a file also has another version, it stops
-  with `Conflict` until someone saves the file they want.
-- **A comparison is a file of its own** in `comparisons`, with three exact
-  revisions and whether its plan was written. Its name is a hash of those
-  revisions, so two people or two computers add theirs up. A later save by
-  Anna or Ben changes nothing in it. Only a comparison that still waits
-  for its plan is made again, when somebody saved on the candidate.
-- **The record** has the target, the candidate and the answers. If two
-  computers answered apart, one record counts and the rest is asked again.
-  A second candidate made apart stays an ordinary branch beside the first,
-  and a comparison waits for its plan again if the first lacks its source.
-- **When the target moves**, publishing returns `Conflict`. `prepare` compares
-  the candidate with what the target gained. A conflict leaves the
-  person's bytes in place and asks. The candidate has to settle every
-  comparison before `publish` takes it.
+  person saved, renamed or removed there. Where a saved file also has
+  another version, it stops with `Conflict` until someone saves the file
+  they want.
+- **Questions come from the inputs.** Judging compares the target as it is
+  now with the source, and both with the candidate. A change that only one
+  of them made is a question too when the candidate lacks it, so work that
+  a save dropped is seen whatever the record remembers.
+- **The record** names the target, the candidate and the exact source, and
+  has the answers. A later save by Ben changes nothing in it. If two
+  computers saved it apart, one copy counts, and answers in the other are
+  asked again.
+- **When the target moves**, publishing returns `Conflict`. `prepare` plans
+  what the target gained into the candidate, where a conflict leaves the
+  person's bytes in place and asks. The record keeps each such join until
+  the review is published, to ask where a caller that a person wrote now
+  means something else. It has room for 16. A longer review goes on as a
+  new one with the candidate's revision as its source.
+- **One question can go to a side.** `take` gives it Main's or Ben's text
+  and leaves the other edits in the candidate.
 - **A review stops** when the two revisions share no save, when a save is
   missing here, or when a file in an input or in what they share has two
   versions. `sys.review.project.stopped` names the input or file. Nothing
-  is added to the review then, and earlier work goes on.
+  joins the candidate then.
 - **Merging the same revision again** finds that the target has it.
+
+Two computers that are apart when each starts the project's first review
+make two `reviews` folders. After they meet, the second has a
+[conflict name](file_system.md#branches-of-a-project), and its candidates
+are still branches to edit or to review. A review opens by name only from
+the first.
 
 An input that joins several saves is named by a branch entry of its own in
 the review's folder, called by its SHA-256. It keeps those saves here and

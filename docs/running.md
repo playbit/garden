@@ -2965,10 +2965,10 @@ keeps its own bytes. The last start has no filesystem and launches the
 reviewed program by hash with Ben's edited icon. No Mac directory is read.
 
 [Another program](../src/tests/review_apart.g) tells what can go wrong as
-a list of acts: people who save meanwhile, an older copy of the record,
-power lost between two saves, work that two computers did apart and
-inputs that cannot be compared. It writes the other computer's files
-itself.
+a list of acts: people who save meanwhile or remove a file, a change that
+a save dropped, questions given to one side, an older copy of the record,
+power lost between two saves, a candidate from another computer and inputs
+that cannot be compared. It writes the other computer's files itself.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
