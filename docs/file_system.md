@@ -1464,8 +1464,12 @@ sequenceDiagram
   contains and no open session shows. An entry or an exact view for a
   revision that lost one returns `Missing`. Work that was published to
   another branch stays, also after its own branch is closed.
-- **A full disk can always close a branch.** The service keeps room for
-  that. Everything else returns `Full` until enough is given back. The
+- **A full disk can close a branch.** The service sets 2 MiB aside for that
+  at the first mount or change of the catalogue that finds the room. A
+  project that gets its branches on a disk without it can refuse the close.
+  Everything else returns `Full` until enough is given back. A write that
+  finds the disk full removes what it needs before it returns, and the
+  project's other sessions wait meanwhile. The
   1,024 saves and 9,216 file changes that a project's journal can hold are
   a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get

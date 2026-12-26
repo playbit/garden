@@ -97,8 +97,18 @@ fn collected = {
   let after = fs_project_branches.selected live
   assert shut s "Gone" 8 == fs.Ok
   assert shut s "Live" 9 == fs.Ok
+  var lent = fs_project_branches.view (fs_project_branches.fork s "Lent" start 14).file
+  assert writes lent "map" SMALL 5 15 == fs.Ok
+  let status, grant = fs.pin (ref fs_project_branches.root) (fs_project_branches.entry lent "map").blob
+  assert status == fs.Ok
+  var one = try grant
+  drop lent
+  assert shut s "Lent" 16 == fs.Ok
 
   churn s start 0 36
+  let window = fs.maprange one { } 4096 4096
+  assert window.status == fs.Ok
+  drop one
   shows trunk "map" BODY 1
   var pinned = fs_project_branches.pinned pin
   shows pinned "map" BODY 2
@@ -111,7 +121,7 @@ fn collected = {
   swept after 11
   shows pinned "map" BODY 2
 
-  -- The same bytes can be saved again after their body went.
+  -- What a swept branch had can be saved again.
   assert write trunk "map" 3 12 == fs.Ok
   shows trunk "map" BODY 3
   print "branches: 320 MiB of closed branches passed through\n"
@@ -220,7 +230,19 @@ fn guards = {
   sweep ()
   sys.fs.retention.writing = 0
   assert sys.fs.retention.intact old
+
+  -- A copy holds what it is copying until it is refused.
+  let g = ref sys.fs.publication.groups[slot]
+  trim sys.fs.copies.rows
+  for f in sys.fs.publication.facts[g.start..g.start + g.count] {
+    let d = f.fields.body.bytes
+    if d.len != 64 then continue
+    let info = std.fs.FileInfo { blob = sha256 d, descriptor = try decode std.fs.BlobInfo d }
+    push sys.fs.copies.rows sys.fs.copies.Row { parent = -1, info = info }
+  }
   sweep ()
+  assert sys.fs.retention.intact old
+  sys.fs.retention.forget ()
   assert !sys.fs.retention.intact old
 }
 

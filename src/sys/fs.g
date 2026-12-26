@@ -338,7 +338,6 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     if code < 0 then return status (blobs.failure code)
     f.spilled = false
     let p = try preparation.pin
-    retention.sealed = p.id
     info.blob = p.id
     info.descriptor = p.descriptor
     return fs.Ok
@@ -369,7 +368,6 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     blobs.discardstage sync
     return status sealed.status
   }
-  retention.sealed = sealed.pin.id
   info.blob = sealed.pin.id
   info.descriptor = sealed.pin.descriptor
   fs.Ok
@@ -994,11 +992,9 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if found.status == blobs.Unavailable then {
       found = blobs.descriptor (blobs.cachekey port.blob) port.blob
       cached = found.status == blobs.Ok
-      if cached then {
-        leases[slot].payload = Some port.blob
-        cache.touch port.blob
-      }
+      if cached then cache.touch port.blob
     }
+    if found.status == blobs.Ok then leases[slot].payload = Some port.blob
     ready = status found.status
     info = fs.FileInfo { blob = port.blob, descriptor = found.pin.descriptor }
   }
@@ -1352,6 +1348,10 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
+  if collection.active then {
+    if branch.requested () then return fs.Denied
+    retention.reserve ()
+  }
   if m.error == MOUNT_COLLECTION then return collection.found "Main"
   journal.replay ()
 }

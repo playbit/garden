@@ -135,6 +135,14 @@ fn named d str -> opt Tips = {
   None
 }
 
+-- Did `named` find no revision because the body's record did not read?
+fn unread d str -> bool = {
+  if d.len != 64 || load int d 8 > SIZE then return false
+  let i = compact.find (sha256 d)
+  var bytes = arr SIZE byte
+  i >= 0 && compact.read i 0 bytes[0..load int d 8] != blobs.Ok
+}
+
 -- The saves that two revisions share. Both are closed, so what they share
 -- is closed too, and its maximal saves name it.
 fn common a str, b str, tokens ref buffer std.fs.Token -> std.fs.Status = {

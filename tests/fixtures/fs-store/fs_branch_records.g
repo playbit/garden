@@ -225,6 +225,9 @@ fn labelled = {
   assert deliver 24 (large 24 1003 0 3 (one (event 21)) empty.descriptor "" "k") == std.fs.Damaged
   let d = std.fs.blobinfo 1 5 6 (sha256 "x")
   assert deliver 22 (large 22 1003 0 2 (one (event 20)) d "" "k") == std.fs.Ok
+  -- Nor does a file that has a kind become one.
+  assert deliver 25 (large 25 1009 1 3 (one (event 21)) d "typed" "k") == std.fs.Ok
+  assert deliver 26 (large 26 1009 0 1 (one (event 25)) empty.descriptor "" "k") == std.fs.Damaged
   var theirs = fs_project_branches.view 1003
   fs_client.save theirs "new" "kept" 15
 }
@@ -246,11 +249,14 @@ fn revived s ref std.fs.Session, trunk ref std.fs.Session = {
   var v = fs_project_branches.view file
   fs_client.save v "d/x" "1" 31
   let seen = last ()
-  fs_client.save v "d/y" "2" 32
+  let later = (fs_client.save v "d/y" "2" 32).revision
   let gone = std.fs.open s "Revived" std.fs.READ (std.fs.any ())
   assert (std.fs.delete s gone.file (fs_client.id 33)).status == std.fs.Ok
   assert deliver 40 (record { } 40 std.fs.MOVE file 1 0 (one seen) (buffer int) "Back" 0 0 (none ())) == std.fs.Ok
   assert (std.fs.open v "d/y" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  -- A file opened before that can still be read, so the view holds its save.
+  var kept = sys.fs.retention.held ()
+  assert sys.fs.retention.has (ref kept) (sys.fs.revision.slotof later)
   let d = std.fs.open v "d" std.fs.READ (std.fs.any ())
   assert (std.fs.delete v d.file (fs_client.id 34)).status == std.fs.Ok
 }

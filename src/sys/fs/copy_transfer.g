@@ -168,6 +168,7 @@ fn receive owner int, scope int, q ref std.fs.Request, gate ref membership.journ
   let f = ref files[i]
   if f.mode != fs.COPY_PREPARE || f.reservation.request.client != q.request.client || f.reservation.request.number != q.request.number then return fs.Reply { status = fs.Invalid }
   let result = imported owner scope q gate i
+  if result.status != fs.Ok && collection.active then retention.forget ()
   if slot owner q.file == i then files[i].owner = 0
   result
 }
