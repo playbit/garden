@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-#include "lang/edit_merge.h"
+#include "lang/edit_review.h"
 #include "lang/graph_in.h"
 
 struct fixture {
@@ -97,7 +97,9 @@ static struct checker* read_files(unsigned slot, struct inputs in) {
 }
 
 static struct edit_snapshot pin(unsigned slot, uint8_t revision, const struct fixture* files) {
-    return (struct edit_snapshot){ { revision }, read_files(slot, (struct inputs){ files, NULL }) };
+    return (struct edit_snapshot){
+        .revision = { revision }, .ck = read_files(slot, (struct inputs){ files, NULL })
+    };
 }
 
 static struct checker* overlay(void* context, const struct edit_group* edits) {
@@ -425,12 +427,332 @@ static void placement(const char* before, const char* left, const char* right, c
     expect_file("m.g", result);
 }
 
+/* ---- a review of two revisions ------------------------------------------- */
+
+struct seen {
+    struct edit_item item;
+    char             text[4][512];
+};
+static struct seen seen[32];
+static uint32_t    seen_count;
+static uint32_t    whole; /* these fixtures have no external files */
+
+static void remember(void* context, const struct edit_item* i) {
+    (void)context;
+    assert(seen_count < 32);
+    struct seen* s = &seen[seen_count++];
+    s->item = *i;
+    for (uint32_t k = 0; k < 4; k++) {
+        assert(i->piece[k].len < sizeof s->text[k]);
+        strcpy(s->text[k], i->piece[k].bytes ? "" : "absent");
+        if (i->piece[k].bytes) {
+            memcpy(s->text[k], i->piece[k].bytes, i->piece[k].len);
+            s->text[k][i->piece[k].len] = 0;
+        }
+    }
+}
+
+static const struct seen* item_of(enum edit_kind kind, const char* name) {
+    for (uint32_t i = 0; i < seen_count; i++)
+        if (seen[i].item.kind == kind && !strcmp(seen[i].item.name, name))
+            return &seen[i];
+    return NULL;
+}
+
+static uint32_t asks(void) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < seen_count; i++)
+        n += seen[i].item.kind >= EDIT_KIND_CONFLICT && seen[i].item.kind <= EDIT_KIND_REBOUND;
+    return n;
+}
+
+static bool plan_review(
+    const struct edit_snapshot pins[3],
+    struct fixture*            ours,
+    const struct edit_pick*    picks,
+    uint32_t                   count) {
+    seen_count = 0;
+    return edit_review(pins, NULL, &whole, picks, count, overlay, ours, remember, NULL, &group);
+}
+
+/* A person's candidate, read beside the same three pins. */
+static bool check_review(const struct edit_snapshot pins[3], const struct fixture* candidate) {
+    struct edit_snapshot c = pin(3, 9, candidate);
+    assert(c.ck);
+    seen_count = 0;
+    bool r = edit_review(pins, c.ck, &whole, NULL, 0, NULL, NULL, remember, NULL, &group);
+    assert(!group.count);
+    return r;
+}
+
+/* Anna and Ben both have the sensor moved. Anna adds a trend, Ben fixes
+ * the poll, and they disagree about the scale. */
+static void weather(void) {
+    struct fixture r100[] = {
+        { "weather.g",
+          "-- Weather station\n\nfn read -> int = 10\n\nconst SCALE int = 1\n\n"
+          "const POLL int = 60\n\nfn display  -> int = read () * SCALE -- shown\n" },
+        { NULL, NULL },
+    };
+    const char*    sensor = "fn read -> int = 10\n";
+    struct fixture a3[] = {
+        { "weather.g",
+          "-- Weather station\n\nconst SCALE int = 2\n\nconst POLL int = 60\n\n"
+          "fn display  -> int = sensor.read () * SCALE -- shown\n\nfn trend -> int = 1\n" },
+        { "weather/sensor.g", sensor },
+        { NULL, NULL },
+    };
+    struct fixture b2[] = {
+        { "weather.g",
+          "-- Weather station\n\nconst SCALE int = 3\n\nconst POLL int = 30\n\n"
+          "fn display  -> int = sensor.read () * SCALE -- shown\n" },
+        { "weather/sensor.g", sensor },
+        { NULL, NULL },
+    };
+    struct edit_snapshot pins[3] = { pin(0, 100, r100), pin(1, 3, a3), pin(2, 2, b2) };
+    assert(plan_review(pins, a3, NULL, 0));
+    const struct seen* scale = item_of(EDIT_KIND_CONFLICT, "weather.SCALE");
+    assert(scale && asks() == 1 && !strcmp(scale->text[0], "const SCALE int = 1"));
+    assert(!strcmp(scale->text[1], "const SCALE int = 2"));
+    assert(!strcmp(scale->text[2], "const SCALE int = 3"));
+    assert(!strcmp(scale->text[3], "const SCALE int = 2"));
+    assert(item_of(EDIT_KIND_OURS, "weather.trend"));
+    assert(item_of(EDIT_KIND_THEIRS, "weather.POLL"));
+    assert(item_of(EDIT_KIND_BOTH, "weather.display"));
+    const struct seen* move = item_of(EDIT_KIND_MOVE, "weather.read");
+    assert(move && !strcmp(move->text[1], "weather.sensor.read\n"));
+    assert(!strcmp(move->text[2], move->text[1]) && !strcmp(move->text[3], move->text[1]));
+    /* The common move is already in ours, so only one file changes. */
+    const char* ours_scale =
+        "-- Weather station\n\nconst SCALE int = 2\n\nconst POLL int = 30\n\n"
+        "fn display  -> int = sensor.read () * SCALE -- shown\n\nfn trend -> int = 1\n";
+    const char* theirs_scale =
+        "-- Weather station\n\nconst SCALE int = 3\n\nconst POLL int = 30\n\n"
+        "fn display  -> int = sensor.read () * SCALE -- shown\n\nfn trend -> int = 1\n";
+    assert(group.count == 1);
+    expect_file("weather.g", ours_scale);
+    struct edit_pick pick;
+    memcpy(pick.key, scale->item.key, 32);
+    uint8_t ours_holds[32];
+    memcpy(ours_holds, scale->item.holds, 32);
+    assert(plan_review(pins, a3, &pick, 1) && group.count == 1);
+    expect_file("weather.g", theirs_scale);
+    scale = item_of(EDIT_KIND_CONFLICT, "weather.SCALE");
+    assert(scale && !memcmp(scale->item.key, pick.key, 32));
+    assert(memcmp(scale->item.holds, ours_holds, 32));
+
+    /* The person writes a third scale. The question is the same one, and a
+     * later edit elsewhere leaves what they accepted alone. */
+    struct fixture edited[] = {
+        { "weather.g",
+          "-- Weather station\n\nconst SCALE int = 4\n\n"
+          "const POLL int = 30\n\nfn display  -> int = sensor.read () * "
+          "SCALE -- shown\n\nfn trend -> int = 1\n" },
+        a3[1],
+        { NULL, NULL }
+    };
+    assert(check_review(pins, edited) && asks() == 1);
+    scale = item_of(EDIT_KIND_CONFLICT, "weather.SCALE");
+    assert(scale && !memcmp(scale->item.key, pick.key, 32));
+    assert(!strcmp(scale->text[3], "const SCALE int = 4"));
+    uint8_t accepted[32];
+    memcpy(accepted, scale->item.holds, 32);
+    edited[0].text =
+        "-- Weather station\n\nconst SCALE int = 4\n\nconst POLL int = 30\n\n"
+        "fn display  -> int = sensor.read () * SCALE\n\nfn trend -> int = 7\n";
+    assert(check_review(pins, edited));
+    scale = item_of(EDIT_KIND_CONFLICT, "weather.SCALE");
+    assert(!memcmp(scale->item.holds, accepted, 32));
+    edited[0].text = "const SCALE int = 5\nconst POLL int = 30\n";
+    assert(check_review(pins, edited));
+    scale = item_of(EDIT_KIND_CONFLICT, "weather.SCALE");
+    assert(!memcmp(scale->item.key, pick.key, 32) && memcmp(scale->item.holds, accepted, 32));
+    assert(!strcmp(item_of(EDIT_KIND_OURS, "weather.trend")->text[3], "absent"));
+
+    /* A4 is another input. The same question about unchanged alternatives
+     * keeps its key, and a changed alternative makes a new one. */
+    struct fixture a4[] = { a3[0], a3[1], { NULL, NULL } };
+    a4[0].text = "-- Weather station\n\nconst SCALE int = 2\n\nconst POLL int = 60\n\n"
+                 "fn display  -> int = sensor.read () * SCALE -- shown\n\nfn trend -> int = 2\n";
+    pins[1] = pin(1, 4, a4);
+    assert(plan_review(pins, a4, NULL, 0));
+    scale = item_of(EDIT_KIND_CONFLICT, "weather.SCALE");
+    assert(!memcmp(scale->item.key, pick.key, 32));
+    a4[0].text = "const SCALE int = 6\nconst POLL int = 60\n";
+    pins[1] = pin(1, 5, a4);
+    assert(plan_review(pins, a4, NULL, 0));
+    assert(memcmp(item_of(EDIT_KIND_CONFLICT, "weather.SCALE")->item.key, pick.key, 32));
+}
+
+/* #815: one name dropped by both and a different destination on each side,
+ * with nothing calling it. The merge is clean and the review still asks. */
+static void destinations(void) {
+    struct fixture old[] = { { "w.g", "fn read -> int = 1\nfn on = 1\n" }, { NULL, NULL } };
+    struct fixture a[] = {
+        { "w.g", "fn on = 1\n" }, { "w/sensor.g", "fn read -> int = 1\n" }, { NULL, NULL }
+    };
+    struct fixture b[] = {
+        { "w.g", "fn on = 1\n" }, { "w/device.g", "fn read -> int = 2\n" }, { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    struct edit_conflict none;
+    assert(
+        edit_merge(&pins[0], &pins[1], &pins[2], NULL, 0, &none, overlay, a, &group) == EDIT_CLEAN);
+    assert(plan_review(pins, a, NULL, 0) && asks() == 1);
+    const struct seen* c = item_of(EDIT_KIND_COMPETING, "w.read");
+    assert(c && !item_of(EDIT_KIND_MOVE, "w.read"));
+    assert(!strcmp(c->text[0], "w.read\n") && !strcmp(c->text[1], "w.sensor.read\n"));
+    assert(!strcmp(c->text[2], "w.device.read\n"));
+    assert(!strcmp(c->text[3], "w.sensor.read\nw.device.read\n"));
+    /* Keeping one of them is what the person accepts. */
+    uint8_t key[32], holds[32];
+    memcpy(key, c->item.key, 32);
+    memcpy(holds, c->item.holds, 32);
+    assert(check_review(pins, a));
+    c = item_of(EDIT_KIND_COMPETING, "w.read");
+    assert(c && !memcmp(key, c->item.key, 32) && memcmp(holds, c->item.holds, 32));
+    assert(!strcmp(c->text[3], "w.sensor.read\n"));
+    /* A deletion opposite a move is no competing destination. */
+    b[1] = (struct fixture){ NULL, NULL };
+    pins[2] = pin(2, 4, b);
+    assert(plan_review(pins, a, NULL, 0) && !asks());
+    assert(!strcmp(item_of(EDIT_KIND_MOVE, "w.read")->text[2], "absent"));
+}
+
+/* What the person compares can change with no word of it rewritten, and
+ * the answer can be a name that neither side has. */
+static void destination_answers(void) {
+    struct fixture old[] = {
+        { "w.g", "fn read -> int = helper ()\nfn helper -> int = 1\n" },
+        { "w/sensor.g", "fn helper -> int = 2\n" },
+        { NULL, NULL },
+    };
+    struct fixture a[] = {
+        { "w.g", "fn helper -> int = 1\n" },
+        { "w/sensor.g", "fn helper -> int = 2\nfn read -> int = helper ()\n" },
+        { NULL, NULL },
+    };
+    struct fixture a4[] = {
+        a[0], { "w/sensor.g", "fn read -> int = helper ()\n" }, { NULL, NULL }
+    };
+    struct fixture b[] = { a[0], old[1], { "w/device.g", "fn read -> int = 3\n" }, { NULL, NULL } };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    uint8_t              key[32], none[32];
+    assert(plan_review(pins, a, NULL, 0));
+    memcpy(key, item_of(EDIT_KIND_COMPETING, "w.read")->item.key, 32);
+    pins[1] = pin(1, 4, a4);
+    assert(plan_review(pins, a4, NULL, 0));
+    assert(memcmp(item_of(EDIT_KIND_COMPETING, "w.read")->item.key, key, 32));
+
+    pins[1] = pin(1, 2, a);
+    struct fixture dropped[] = { a[0], old[1], { NULL, NULL } };
+    struct fixture third[] = {
+        a[0], { "w/probe.g", "fn read -> int = 4\n" }, old[1], { NULL, NULL }
+    };
+    assert(check_review(pins, dropped));
+    const struct seen* c = item_of(EDIT_KIND_COMPETING, "w.read");
+    assert(!strcmp(c->text[3], "absent"));
+    memcpy(none, c->item.holds, 32);
+    assert(check_review(pins, third));
+    c = item_of(EDIT_KIND_COMPETING, "w.read");
+    assert(!strcmp(c->text[3], "w.probe.read\n") && memcmp(c->item.holds, none, 32));
+}
+
+/* Three spacings of one text leave a person nothing to choose. */
+static void spacing(void) {
+    struct fixture       old[] = { { "m.g", "fn a = 1\nfn b = 2\n" }, { NULL, NULL } };
+    struct fixture       a[] = { { "m.g", "fn a = 1\n\nfn b = 2\n" }, { NULL, NULL } };
+    struct fixture       b[] = { { "m.g", "fn a = 1\n\n\nfn b = 2\n" }, { NULL, NULL } };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    assert(plan_review(pins, a, NULL, 0) && !asks());
+}
+
+/* A caller neither side edited binds to the name the other side added.
+ * The plan survives for the person to edit. */
+static void shadowed(void) {
+    struct fixture old[] = { { "x.g", "fn a -> int = 1\n" }, { NULL, NULL } };
+    struct fixture caller[] = { old[0], { "x/sub/m.g", "fn e -> int = a ()\n" }, { NULL, NULL } };
+    struct fixture nearer[] = { old[0], { "x/sub.g", "fn a -> int = 2\n" }, { NULL, NULL } };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, caller), pin(2, 3, nearer) };
+    assert(plan_review(pins, caller, NULL, 0) && asks() == 1);
+    assert(item_of(EDIT_KIND_REBOUND, "x.sub.m.e") && group.count == 1);
+    expect_file("x/sub.g", nearer[1].text);
+    struct fixture fixed[] = { old[0], caller[1], nearer[1], { NULL, NULL } };
+    fixed[1].text = "fn  e -> int = a () -- the nearer one\n";
+    assert(check_review(pins, fixed));
+    assert(item_of(EDIT_KIND_REBOUND, "x.sub.m.e")); /* layout settles nothing */
+    fixed[1].text = "fn e -> int = x.a ()\n";
+    assert(check_review(pins, fixed) && !asks());
+}
+
+/* The sides differ in layout and in meaning. The plan has our spacing and
+ * their nearer name, which is neither side's definition. */
+static void respaced(void) {
+    struct fixture old[] = {
+        { "w.g", "fn read -> int = 1\n" },
+        { "w/a.g", "fn show -> int = read ()\n" },
+        { NULL, NULL },
+    };
+    struct fixture a[] = { old[0], { "w/a.g", "fn show  -> int = read ()\n" }, { NULL, NULL } };
+    struct fixture b[] = {
+        old[0], { "w/a.g", "fn read -> int = 2\n\nfn show -> int = read ()\n" }, { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    assert(plan_review(pins, a, NULL, 0) && asks() == 2);
+    assert(item_of(EDIT_KIND_CONFLICT, "w.a.show") && item_of(EDIT_KIND_REBOUND, "w.a.show"));
+    assert(check_review(pins, a) && asks() == 1);
+    assert(check_review(pins, b) && asks() == 1);
+}
+
+/* Theirs still calls what ours deleted. A missing name is a draft's, so
+ * the plan is there to edit, and its new caller is asked about. */
+static void deleted(void) {
+    struct fixture old[] = { { "x.g", "fn a -> int = 1\nfn b = 1\n" }, { NULL, NULL } };
+    struct fixture gone[] = { { "x.g", "fn b = 1\n" }, { NULL, NULL } };
+    struct fixture uses[] = {
+        { "x.g", "fn a -> int = 1\nfn b = 1\nfn c -> int = a ()\n" }, { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, gone), pin(2, 3, uses) };
+    assert(plan_review(pins, gone, NULL, 0) && asks() == 1 && group.count == 1);
+    assert(item_of(EDIT_KIND_THEIRS, "x.c") && item_of(EDIT_KIND_REBOUND, "x.c"));
+    expect_file("x.g", "fn b = 1\nfn c -> int = a ()\n");
+}
+
+/* What a selection binds is read before the project and is never merged,
+ * even when the two sides reach different definitions of it. */
+static void bound(void) {
+    struct fixture old[] = {
+        { "lib.g", "fn a -> int = 1\n" }, { "x.g", "fn e -> int = lib.a ()\n" }, { NULL, NULL }
+    };
+    struct fixture more[] = {
+        { "lib.g", "fn a -> int = 1\nfn b -> int = 2\n" },
+        { "x.g", "fn e -> int = lib.a ()\nfn f -> int = lib.b ()\n" },
+        { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, old), pin(2, 3, more) };
+    assert(plan_review(pins, more, NULL, 0) && item_of(EDIT_KIND_THEIRS, "lib.b"));
+    for (uint32_t i = 0; i < 3; i++)
+        pins[i].first_file = 1;
+    seen_count = 0;
+    assert(edit_review(
+        pins, NULL, &pins[1].first_file, NULL, 0, overlay, more, remember, NULL, &group));
+    assert(seen_count == 1 && item_of(EDIT_KIND_THEIRS, "x.f") && group.count == 1);
+}
+
 void edit_test(struct graph* g, struct out* err) {
     diagnostics = err;
     shadow(g);
     moves(g);
     offline();
     rebound();
+    weather();
+    destinations();
+    destination_answers();
+    spacing();
+    shadowed();
+    respaced();
+    deleted();
+    bound();
     placement(
         "fn top = 1\n\n-- Section\n\nfn end = 0\n",
         "fn top = 1\n\n-- left\nfn one = 1\n\n-- Section\n\nfn end = 0\n",
