@@ -315,7 +315,7 @@ def pressure(peer, target, files, page):
     image = link(peer, target, data, bundle(files), page, stress=12)
     obj = link(peer, target, data, b"", page, stress=13)
     expected, table = control([d or obj for d in files], page, False)
-    assert image == expected and len(image) > 1 << 20
+    assert image == expected and len(image) > 2 << 20
     assert len([name for name in table if name.startswith("g") and name[1:].isdigit()]) >= 7000
     verify(image, table, target, page)
     log = run("pressure", image)

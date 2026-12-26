@@ -349,6 +349,7 @@ fn duplicate = {
   moved = subject == Desktop
   t.draft = viewed ()
   t.changed = EVERY
+  t.whole = true
   subject = Theme
   put t document.Create text
 }
@@ -404,6 +405,7 @@ fn answered i int, message opt document.State = {
       for c in 0..COLORS {
         if color ours.draft c == color s.draft c then ours.changed = ours.changed & (0xFFFFFFFF ^ u32 1 << u32 c)
       }
+      ours.whole = false
       if ours.changed == 0 then ours.link.failure = std.fs.Ok
       moved = false
     }

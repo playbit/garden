@@ -388,11 +388,13 @@ static enum share_result checked(
         return SHARE_ERROR;
     /* Only the current program check can supply a member hash. */
     memset(g->ck->program_hash, 0, g->ck->def_count * sizeof g->ck->program_hash[0]);
-    if (*name) {
-        uint32_t d = names_full(g->ck, name);
-        if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
+    uint32_t entry = *name ? names_full(g->ck, name) : 0;
+    if (entry && g->ck->defs[entry].kind == D_FN) {
+        if (run_program(g->ck, g->passes, name, 1, NULL))
             return SHARE_ERROR;
     } else {
+        if (mode != SNAPSHOT || (*name && (!entry || g->ck->defs[entry].kind != D_CONST)))
+            return SHARE_ERROR;
         struct out summary = { skip_summary, NULL };
         if (run_tree(g->ck, g->passes, &summary))
             return SHARE_ERROR;
@@ -560,8 +562,8 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
     return finish(g, ok) ? 0 : 2;
 }
 
-/* Home lists programs. Return an empty name for a namespace, NULL
- * for an unavailable program. Naming a program needs only its group. */
+/* Home lists programs. Return an empty name for a namespace or constant,
+ * NULL for an unavailable program. */
 static const char* installed_name(struct graph* g, const uint8_t root[32]) {
     const uint8_t* b;
     int            len = share_lookup(g, root, &b);
@@ -586,7 +588,21 @@ static const char* installed_name(struct graph* g, const uint8_t root[32]) {
     uint32_t count = read_group(g, b, (uint32_t)len);
     if (index >= count || selector != (count > 1))
         return NULL;
-    return g->walk->members[index].name;
+    /* A group stores names, not declaration kinds. Skip attached comments
+     * in the root text without loading or checking its dependencies. */
+    const struct source_member* m = &g->walk->members[index];
+    len = share_lookup(g, m->text, &b);
+    if (len <= 0 || *b != KIND_DEF)
+        return NULL;
+    uint32_t quotes = 0;
+    for (uint32_t i = 1; i < (uint32_t)len;) {
+        struct tok t;
+        lex((const char*)b + i, (uint32_t)len - i, 0, &t, 1, &quotes);
+        if (t.kind != T_COMMENT)
+            return t.kind == T_CONST ? "" : m->name;
+        i += t.off + t.len;
+    }
+    return NULL;
 }
 
 int share_list_installed(struct graph* g) {
