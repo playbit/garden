@@ -18,7 +18,9 @@ type Order = rec
   request std.fs.RequestId
 
 -- One branch, or the end of an order when branch is 0. An order that did
--- not finish lists nothing. made is the branch that a Fork started.
+-- not finish lists nothing. made is the branch that a Fork started. merged
+-- says that the first branch has every save from here. reviews is the branch
+-- whose work a review's result takes in, and name is then the review's.
 type Event = rec
   project int,
   kind OrderKind,
@@ -27,6 +29,8 @@ type Event = rec
   filesystem arr 16 byte,
   revision std.fs.Digest,
   apart bool,
+  merged bool,
+  reviews int,
   status std.fs.Status,
   made int
 
@@ -88,37 +92,101 @@ fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status
 
 const MAGIC str = "GRDNREV2"
 
--- A folder or a note may lie beside the branches.
--- Two devices that saved apart leave two saves, or two assignments.
+type Found = rec e Event, bytes std.fs.Revision
+
+-- One more than Home takes, which tells it that a list was cut.
+global found buffer 65 Found
+
+-- What the last list compared. The answer for two revisions never changes.
+type Compared = rec main std.fs.Digest, revision std.fs.Digest, merged bool
+
+global compared buffer 65 Compared
+
+-- A folder or a note may lie beside the branches. The reviews' results are
+-- branches in a folder of their own.
 fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status = {
   use std.fs
   let status, grant = fs.readonly root 1
   if status != fs.Ok then return status
   var s = try grant
-  let it = fs.list (ref s) (fs.any ())
-  if it.status != fs.Ok then return it.status
-  loop {
-    let row = fs.next (ref s) it.file
-    if row.status == fs.End then return fs.Ok
-    if row.status != fs.Ok then return row.status
-    let info = row.info
-    var head = arr 80 byte
-    let read, n = if fs.hasblob info then fs.read (ref s) row.file 0 head else fs.End, 0
-    if read == fs.Ok && n >= 32 && std.ap.equal head[0..8] MAGIC then {
-      let more, _ = fs.head (ref s) row.file 1
-      var e = Event { project = project, branch = info.file, filesystem = info.filesystem, apart = n > 32 || more == fs.Ok }
-      std.blit e.revision info.descriptor[32..64]
-      if more == fs.Ok then {
-        let all, bytes = fs.selected (ref s) info.file
-        if all != fs.Ok then return all
-        e.revision = sha256 bytes
-      }
-      for b in row.data[0..look.fit row.data[0..row.count] 64] { push e.name b }
-      if !send events e then return fs.Offline
+  trim found
+  for pass in 0..2 {
+    var parent = fs.any ()
+    if pass == 1 then {
+      let folder = fs.open (ref s) "reviews" fs.READ (fs.any ())
+      if folder.status == fs.Missing then break
+      if folder.status != fs.Ok then return folder.status
+      parent = folder.file
     }
-    let closed = fs.close (ref s) row.file 0 { }
-    if closed.status != fs.Ok then return closed.status
+    let it = fs.list (ref s) parent
+    if it.status != fs.Ok then return it.status
+    loop {
+      let row = fs.next (ref s) it.file
+      if row.status == fs.End then break
+      if row.status != fs.Ok then return row.status
+      let name = look.words row.data[0..look.fit row.data[0..row.count] 64]
+      let read = if pass == 0 then branch (ref s) project row.file row.info name 0 else result (ref s) project row.file name
+      if read != fs.Ok then return read
+      let closed = fs.close (ref s) row.file 0 { }
+      if closed.status != fs.Ok then return closed.status
+    }
   }
+  var main = 0
+  for i in 0..found.len { if found[i].e.reviews == 0 && found[i].e.branch < found[main].e.branch then main = i }
+  var next = buffer 65 Compared
+  for i in 0..found.len {
+    var e = found[i].e
+    let c = Compared { found[main].e.revision, e.revision, false }
+    let known = before c
+    e.merged = if known >= 0 then compared[known].merged else has (ref s) found[main].bytes found[i].bytes
+    push next Compared { c.main, c.revision, e.merged }
+    if !send events e then return fs.Offline
+  }
+  compared = next
+  fs.Ok
+}
+
+fn before c Compared -> int = {
+  for i in 0..compared.len { if std.ap.equal compared[i].main c.main && std.ap.equal compared[i].revision c.revision then return i }
+  -1
+}
+
+fn has s ref std.fs.Session, main str, bytes str -> bool = {
+  let status, both = std.fs.common s main bytes
+  status == std.fs.Ok && std.ap.equal both bytes
+}
+
+-- Two devices that saved apart leave two saves, or two assignments.
+fn branch s ref std.fs.Session, project int, file std.fs.Token, info std.fs.FileInfo, name str, reviews int -> std.fs.Status = {
+  use std.fs
+  if found.len == 65 || !fs.hasblob info then return fs.Ok
+  var head = arr 80 byte
+  let read, n = fs.read s file 0 head
+  if read != fs.Ok || n < 32 || !std.ap.equal head[0..8] MAGIC then return fs.Ok
+  let more, _ = fs.head s file 1
+  var f = Found { e = { project = project, branch = info.file, filesystem = info.filesystem, reviews = reviews, apart = n > 32 || more == fs.Ok } }
+  if more == fs.Ok then {
+    let all, bytes = fs.selected s info.file
+    if all != fs.Ok then return all
+    f.bytes = bytes
+  } else { for b in head[0..n] { push f.bytes b } }
+  f.e.revision = sha256 f.bytes
+  for b in name { push f.e.name b }
+  push found f
+  fs.Ok
+}
+
+-- A review's folder is named by the branch it takes work from (review.name).
+fn result s ref std.fs.Session, project int, folder std.fs.Token, name str -> std.fs.Status = {
+  use std.fs
+  let source = review.source name
+  if source == 0 then return fs.Ok
+  let f = fs.openat s folder "candidate" fs.READ (fs.any ())
+  if f.status == fs.Missing then return fs.Ok
+  if f.status != fs.Ok then return f.status
+  let read = branch s project f.file f.info name source
+  let closed = fs.close s f.file 0 { }
+  if read != fs.Ok then read else closed.status
 }
 
 -- ---- In Home ----
