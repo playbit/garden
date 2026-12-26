@@ -72,8 +72,7 @@ static struct edit_piece header(const struct review* r, uint32_t side, const cha
     for (uint32_t i = r->first[side]; i < u->file_count; i++) {
         const struct file* f = &u->files[i];
         char               own[DEF_STR_MAX + 10];
-        edit_path(own, u, f->ns);
-        if (strcmp(own, path))
+        if (!edit_path(own, u, f->ns) || strcmp(own, path))
             continue;
         uint32_t n = f->entries;
         if (n && u->nodes[n].kind == N_FREE)

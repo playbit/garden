@@ -2623,10 +2623,11 @@ int graph_derive(
     files_of(g);
     uint32_t d = names_full(g->ck, name);
     uint32_t ns = d ? 0 : ns_full(&g->u, name);
-    if (d ? g->ck->defs[d].kind != D_FN || g->ck->defs[d].file < external
+    if (d ? (g->ck->defs[d].kind != D_FN && g->ck->defs[d].kind != D_CONST)
+                || g->ck->defs[d].file < external
           : !ns || g->file_of[ns] <= external)
     {
-        out_put3(g->err, "source: no selected function or namespace named ", name, "\n");
+        out_put3(g->err, "source: no selected function, constant or namespace named ", name, "\n");
         return 2;
     }
     if (ns) {

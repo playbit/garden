@@ -1,0 +1,149 @@
+--- a/src/sys/home.g
++++ b/src/sys/home.g
+@@ -373,6 +373,7 @@
+ }
+
+ fn carry w ref std.ui.Window = {
++  actions.perform ()
+   appearance.tend ()
+   if launch.closing >= 0 then {
+     launch.requestclose launch.closing
+--- a/src/sys/home/settings.g
++++ b/src/sys/home/settings.g
+@@ -111,7 +111,7 @@
+     if drafting && failed then ui.para "Your offset has not been saved." look.colors.quiet
+     ui.box { row = true, gap = 6 } {
+       if clock.link.now.status != fs.Missing && look.button 9 "Try Again" true then document.reread (ref clock.link)
+-      if !clock.link.now.unsettled && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.link.now.status == fs.Missing) then clock.recreate ()
++      if !clock.link.now.unsettled && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.link.now.status == fs.Missing) then actions.queue actions.Recreate 0 0
+       if drafting && look.button 8 "Discard" false then clock.discard ()
+     }
+     return
+@@ -121,7 +121,7 @@
+     ui.para (if drafting && failed then "Your offset has not been saved. Repair the document, or replace all of it." else "Repair the document, or replace all of it.") look.colors.quiet
+     ui.box { row = true, gap = 6 } {
+       if clock.problem != clock.Both && look.button 11 "Edit as Text" true then document.edit (ref clock.link) pane.window "Clock"
+-      if look.button 10 (joined "Replace With " (zone (wish ()))) (clock.problem == clock.Both) then clock.replace ()
++      if look.button 10 (joined "Replace With " (zone (wish ()))) (clock.problem == clock.Both) then actions.queue actions.Replace 0 0
+       if drafting && look.button 8 "Discard" false then clock.discard ()
+     }
+     return
+@@ -131,7 +131,7 @@
+     if let value = clock.draft then {
+       if failed then ui.para (unsaved ()) look.colors.text
+       ui.box { row = true, gap = 6 } {
+-        if look.button 10 (joined "Replace expression with " (zone value)) true then clock.replace ()
++        if look.button 10 (joined "Replace expression with " (zone value)) true then actions.queue actions.Replace 0 0
+         if look.button 8 "Discard" false then clock.discard ()
+       }
+       if look.button 11 "Edit as Text" false then document.edit (ref clock.link) pane.window "Clock"
+@@ -141,20 +141,20 @@
+   if let value = clock.draft then if failed then {
+     ui.para (unsaved ()) look.colors.text
+     ui.box { row = true, gap = 6 } {
+-      if look.button 6 (joined "Save " (zone value)) true then clock.save ()
++      if look.button 6 (joined "Save " (zone value)) true then actions.queue actions.Save 0 0
+       if look.button 8 "Discard" false then clock.discard ()
+     }
+     return
+   }
+   ui.box { row = !narrow, gap = 6 } {
+     ui.box { row = true, gap = 6 } {
+-      if look.button 1 "-1 h" false then clock.change (-60)
+-      if look.button 2 "-15 m" false then clock.change (-15)
+-      if look.button 3 "UTC" false then clock.utc ()
++      if look.button 1 "-1 h" false then actions.queue actions.Change (-60) 0
++      if look.button 2 "-15 m" false then actions.queue actions.Change (-15) 0
++      if look.button 3 "UTC" false then actions.queue actions.Utc 0 0
+     }
+     ui.box { row = true, gap = 6 } {
+-      if look.button 4 "+15 m" false then clock.change 15
+-      if look.button 5 "+1 h" false then clock.change 60
++      if look.button 4 "+15 m" false then actions.queue actions.Change (15) 0
++      if look.button 5 "+1 h" false then actions.queue actions.Change (60) 0
+     }
+   }
+   ui.para (if drafting then "Saving..." else if clock.link.busy then "Reading your Clock document..." else if clock.link.now.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.colors.quiet
+--- a/src/sys/home/appearance/page.g
++++ b/src/sys/home/appearance/page.g
+@@ -168,7 +168,7 @@
+     ui.para (if link.now.status == fs.Missing then "The document was removed. The colors shown can go in a new one." else "The document could not be opened.") look.colors.text
+     ui.box { row = true, gap = 6 } {
+       if link.now.status != fs.Missing && look.button 60 "Try Again" true then document.reread link
+-      if theme then copy_button f else if !link.now.unsettled && legible p && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
++      if theme then copy_button f else if !link.now.unsettled && legible p && look.button 61 "Create New" (link.now.status == fs.Missing) then actions.queue actions.Create 0 0
+       if s.changed != 0 && look.button 62 "Discard" false then discard ()
+     }
+     if !theme && !legible p then about p
+@@ -179,7 +179,7 @@
+     ui.para "Repair the document, or replace all of it with the colors shown here." look.colors.quiet
+     return ui.box { row = true, gap = 6 } {
+       if s.problem != Both && look.button 63 "Edit as Text" true then document.edit link pane.window (title ())
+-      if (theme || legible p) && look.button 64 "Replace" (s.problem == Both) then renew document.Save
++      if (theme || legible p) && look.button 64 "Replace" (s.problem == Both) then actions.queue actions.Renew 0 0
+       if s.changed != 0 && look.button 62 "Discard" false then discard ()
+     }
+   }
+@@ -191,7 +191,7 @@
+   let waiting = s.changed != 0 || loose s
+   ui.box { row = true, gap = 6 } {
+     if waiting then {
+-      if (theme || legible p) && look.button 65 "Save" true then save ()
++      if (theme || legible p) && look.button 65 "Save" true then actions.queue actions.SaveColors 0 0
+       if s.changed != 0 && look.button 62 "Discard" false then discard ()
+     }
+     if theme then use_button p (s.changed == 0)
+@@ -214,7 +214,7 @@
+   let ours = ref sheets[OURS]
+   if ours.source.expressions != 0 then return std.ui.para "Resolve this desktop’s expressions first." look.colors.text
+   if ours.link.busy || ours.changed != 0 || !document.available (ref ours.link) || !legible p || same p ours.palette && ours.problem == Fine then return
+-  if look.button 66 "Use on This Desktop" primary then use_shown ()
++  if look.button 66 "Use on This Desktop" primary then actions.queue actions.Apply 0 0
+ }
+
+ fn copy_button f ref Form = {
+@@ -233,7 +233,7 @@
+
+ -- The document's text, to send to another person.
+ fn send_button = {
+-  if clip.available && look.button 68 "Copy Colors" false then { let _ = clip.publish (whole ()) }
++  if clip.available && look.button 68 "Copy Colors" false then actions.queue actions.Copy 0 0
+ }
+
+ fn unsaved failure std.fs.Status -> str = match failure {
+@@ -281,7 +281,7 @@
+       trim name
+       for c in s { push name c }
+       f.naming = false
+-      duplicate ()
++      actions.queue actions.Duplicate 0 0
+     }
+     if look.button 72 "Cancel" false then {
+       f.naming = false
+@@ -385,7 +385,7 @@
+         return
+       }
+     }
+-    if look.button 92 "Replace with literal" false then replace f.selected
++    if look.button 92 "Replace with literal" false then actions.queue actions.Literal f.selected 0
+     return
+   }
+   for level in 0..7 {
+@@ -393,7 +393,7 @@
+       for hue in 0..12 {
+         let rgb = if level == 6 then u32 0x10101 * u32 (hue * 255 / 11) else shade hue level
+         let hit = ui.press (100 + 12 * level + hue) { w = 18, h = 18, radius = 3, color = look.opaque rgb, border = (if rgb == now then 2 else 0), bordercolor = look.colors.text } { }
+-        if hit.clicked then change f.selected rgb
++        if hit.clicked then actions.queue actions.Paint f.selected rgb
+       }
+     }
+   }
+@@ -407,7 +407,7 @@
+   if done then {
+     let value = number f.digits[0..f.field.len]
+     trim f.wrong
+-    if value >= 0 then change f.selected (u32 value) else data.add128 (ref f.wrong) "Use six digits, as in #8A9CA9."
++    if value >= 0 then actions.queue actions.Paint f.selected (u32 value) else data.add128 (ref f.wrong) "Use six digits, as in #8A9CA9."
+     ui.again ()
+   }
+   if f.wrong.len > 0 then ui.para f.wrong look.colors.text else if clip.available then ui.para "Paste copied colors to try them." look.colors.quiet

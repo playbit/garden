@@ -1,4 +1,4 @@
--- Exceed one runtime page in a single function and one MiB across
+-- Exceed one runtime page in a single function and two MiB across
 -- the object. Put the ABI test's live literal pool after all the
 -- private calls so a short PC-relative address cannot reach it.
 fn stress obj ref sys.compiler.arm64.object.File = {
@@ -14,7 +14,7 @@ fn stress obj ref sys.compiler.arm64.object.File = {
   for i in 0..7000 {
     let id = compiler.program.symbol obj (obj.count + 1)
     let count = if i == 0 then 96 else 14
-    f.na = if i == 0 then 16 else 2
+    f.na = if i == 0 then 16 else 4
     f.nv = 2 + count
     while f.values.len <= f.nv { push f.values ssa.Value { } }
     f.blocks[1].end = f.nv + 1
@@ -27,7 +27,7 @@ fn stress obj ref sys.compiler.arm64.object.File = {
     assert object.add obj f id
     if i == 0 then assert obj.symbols[id].size > 4096
   }
-  assert obj.text > 1048576 && obj.nr > 98000
+  assert obj.text > 0x200000 && obj.nr > 98000
 }
 
 -- Lengths of the checked stream, selected runtime, namespaces, assets
