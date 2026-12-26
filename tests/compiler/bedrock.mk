@@ -2,7 +2,7 @@
 # Bedrock's entry, memory and console routines. No cell objects or SDK.
 TRIAL := $(B)/native/bedrock
 TRIAL_FLAGS := $(BEDROCK_FLAGS) -ffunction-sections -fdata-sections -I$(TRIAL)
-TRIAL_SRC := bedrock/print.c bedrock/stdout.c tests/compiler/abi.S
+TRIAL_SRC := bedrock/print.c tests/compiler/abi.S
 $(TRIAL)/clone.o: $(TRIAL)/clone.inc bedrock/cell.c
 $(TRIAL)/lookup.o: bedrock/cap.c
 $(TRIAL)/%.o: bedrock/test/%.c bedrock/test/trial.h $(BEDROCK_TEST_H) tests/compiler/bedrock.mk Makefile
