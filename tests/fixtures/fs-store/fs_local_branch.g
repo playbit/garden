@@ -59,10 +59,10 @@ fn damaged m ref sys.fs.Mount, id arr 16 byte = {
   var bad = id
   bad[0] = bad[0] ^ 1
   branch.id = bad
-  branch.fork = 1
+  branch.mode = branch.FORK
   assert journal.write (branch.key bad 1) "orphan" true == fs.Ok
   assert branch.prepare m == fs.Damaged
-  branch.fork = 0
+  branch.mode = branch.REOPEN
   let d = branch.Descriptor { load u64 "GRDNBRN1" 0, m.filesystem, bad, 5, arr 32 byte }
   assert journal.write (branch.key bad 0) (encode d) true == fs.Ok
   assert branch.prepare m == fs.Damaged
@@ -75,25 +75,30 @@ fn micros start int -> int = (cpuTicks () - start) * 1000000 / cpuHz ()
 fn main = {
   use sys.fs.branch sys.fs
   let id = try decode arr 16 byte "weather-fork-001"
-  let stage = if !exists (fs.physicalkey 1) then 0 else if !exists (branch.key id 0) then 1 else if !exists (fs.physicalkey 6) then 2 else 3
+  let checked = sha256 "branch suffix checked"
+  let stage = if exists checked then 4 else if !exists (fs.physicalkey 1) then 0 else if !exists (branch.key id 0) then 1 else if !exists (fs.physicalkey 6) then 2 else 3
   let tx, rx = channel std.fs.Attach 1
   let first = 2 + stage * 10
   var m = fs.Mount { root = rx, filesystem = try decode arr 16 byte "weather-base-001", error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 (stage + 1)
-  if stage == 1 || stage == 3 then branch.id = id
-  if stage == 1 then branch.fork = 1
+  if stage == 1 || stage >= 3 then branch.id = id
+  if stage == 1 then branch.mode = branch.FORK
+  if stage == 4 then branch.mode = branch.BASE
   let start = cpuTicks ()
   assert fs.restore m std.fs.Ok == std.fs.Ok
   let mounted = micros start
   if stage == 0 then {
-    branch.fork = 1
+    branch.mode = branch.FORK
     assert branch.prepare m == std.fs.Invalid
-    branch.fork = 0
+    branch.mode = branch.REOPEN
     branch.id = id
     m.error = 0
     assert branch.prepare m == std.fs.Denied
     m.error = fs.MOUNT_PROJECT
     assert branch.prepare m == std.fs.Missing
+    branch.mode = branch.BASE
+    assert branch.prepare m == std.fs.Missing
+    branch.mode = branch.REOPEN
     branch.id = arr 16 byte
   } else if stage == 1 then {
     assert branch.selected.base == 5 && branch.prepare m == std.fs.Occupied
@@ -104,9 +109,9 @@ fn main = {
   var s = fs_client.connected (ref root)
   if stage == 0 then seed (ref s)
   let before = cpuTicks ()
-  fs_client.body (ref s) "alert" (if stage < 3 then "rain" else "cloud")
+  fs_client.body (ref s) "alert" (if stage == 3 then "cloud" else "rain")
   let read = micros before
-  if stage < 3 then competing (ref s)
+  if stage != 3 then competing (ref s)
   if stage == 1 || stage == 2 then {
     let data = if stage == 1 then "cloud" else "snow"
     let saved = fs_client.save (ref s) "Weather/display" data 6
@@ -121,6 +126,11 @@ fn main = {
     fs_client.body (ref s) "Weather/display" "cloud"
     fs_client.body (ref s) "forecast" "cloud"
     assert (std.fs.lookup s 22).status == std.fs.Missing
+    assert fs.membership.journal.write checked "verified" true == std.fs.Ok
+  } else if stage == 4 then {
+    assert fs.history.len == 5
+    assert (std.fs.recover s (fs_client.id 6)).status == std.fs.Missing
+    assert (std.fs.open s "forecast" std.fs.READ (std.fs.any ())).status == std.fs.Missing
   }
   print "fs: local branch stage " stage " mount " mounted " us read " read " us\n"
   drop worker
