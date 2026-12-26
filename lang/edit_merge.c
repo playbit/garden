@@ -280,7 +280,8 @@ static enum edit_result merge_files(struct merge* m) {
             if ((s > BASE && f[BASE]) || (s > OURS && f[OURS]))
                 continue;
             char path[DEF_STR_MAX + 10];
-            edit_path(path, u, ns);
+            if (!edit_path(path, u, ns))
+                return EDIT_INVALID;
             enum edit_result status = merge_file(m, f, path);
             if (status != EDIT_CLEAN)
                 return status;
@@ -337,6 +338,13 @@ enum edit_result edit_merge(
     for (uint32_t s = 0; s < 3; s++) {
         m.ck[s] = pins[s]->ck;
         if (!m.ck[s] || m.ck[s]->errors)
+            return EDIT_INVALID;
+        const struct unit* u = m.ck[s]->u;
+        const struct unit* first = m.ck[BASE]->u;
+        if (u->has_text != first->has_text
+            || (u->has_text
+                && (u->file_count != 1
+                    || strcmp(u->paths + u->files[0].path, first->paths + first->files[0].path))))
             return EDIT_INVALID;
         memcpy(pending.revision[s], pins[s]->revision, 32);
     }

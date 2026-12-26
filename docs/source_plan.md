@@ -25,9 +25,12 @@ Source interprets a pinned revision as G, edits it and derives immutable
 [public source identities](source.md#sharing-source-by-hash). The compiler
 builds the selected program. No project node type or second editable tree.
 
-[Build Weather station](running.md#build-weather-station) exercises the
-read and publication path with immutable selected bytes. Attaching a
-filesystem revision grant, editing by name and merging remain separate.
+[Build Weather station](running.md#build-weather-station) currently uses
+a stable Mac directory. Replace that capture with one scoped filesystem
+reading. Keep the [selection digest](source.md#a-directory-selection)
+for verifying the supplied bytes and the source hash for running the
+program. Neither identifies the history being reviewed. Two different
+merges can produce identical inputs.
 
 ### From ordinary files to a program
 
@@ -53,16 +56,21 @@ filesystem revision grant, editing by name and merging remain separate.
 
 ### Editing a constant in one file
 
-Try the same operations on a [private palette](home.md#trying-g-constants-in-home).
+The [host test](../lang/test/edit_test.c) also opens a single private
+[`Appearance.g`](home.md#trying-g-constants-in-home) as standalone G text.
+It uses the existing checker to fold the constants and locate the written
+tokens. Changing `ACCENT` changes the value of `HIGHLIGHT` while leaving
+`HIGHLIGHT u32 = ACCENT` intact. Replacing that reference is a separate edit.
+
 A control replaces only the checked literal in the exact input, preserving
 comments and unrelated bytes. Ask before replacing a computed expression.
 Recheck the candidate and save against the revision read. On a race keep
 the draft and recompute ranges from fresh input. Ordinary text edits can
 still save broken source. Neither checking nor editing publishes source.
 
-Merge independent definitions, ask about competing changes to one and
-recheck dependent expressions. Save the whole file together. Even a clean
-merge needs the application's validation before use.
+Competing edits to `ACCENT` need a decision. Independent changes to
+`WINDOW` and `TEXT` merge into one checked file even when both become
+`0x777777`. Home decides whether the result has enough contrast to use.
 
 ### Preserving a reference across a structural edit
 
@@ -118,53 +126,67 @@ keeps no session, ref or binding table between calls.
 
 ### Branches and checkpoints
 
-Customize forks a selected revision. Use the
-[filesystem's branches](file_system_plan.md#branches-in-one-history)
-for drafts, named checkpoints and [review in Home](home.md#3-threads).
-An application supplies the meaning of a merge. The filesystem retains
-the inputs, publishes a reviewed result and replicates it.
+**A review proposes a change to a particular revision. Its result is
+ordinary work.** Customize forks the selected revision. A checkpoint
+keeps it fixed. Use [one filesystem history](file_system_plan.md#branches-in-one-history)
+for both. The filesystem retains the inputs and publishes the result.
+Source proposes G edits. [Home](home.md#3-threads) lets people decide.
 
 Anna and Ben both start at Weather 100. Both move `weather.read` to
 `weather.sensor.read`. Anna adds `trend`, Ben fixes `poll` and they
-change `scale` differently. Anna continues to A4 during review of A3.
+change `scale` differently. Main advances to A3. While Ben reviews B2
+against it, Anna continues to A4.
 
 ```mermaid
 flowchart LR
-  R["Weather 100"] --> A["Anna A3"]
-  R --> B["Ben B2"]
-  A --> L["Anna A4 stays on her branch"]
-  A -->|"Main advances to A3"| M["Resolve scale on a working branch"]
-  B -->|"Review B2"| M
-  M -->|"Main still at A3"| T["Main includes A3 and B2"]
+  W["Weather 100"] --> A["Anna A3"]
+  W --> B["Ben B2"]
+  A -->|"Main advances to A3"| R["Review A3 and B2"]
+  B --> R
+  A --> L["Anna keeps editing A4"]
+  R -->|"Resolve scale and run"| C["Checked candidate"]
+  C -->|"Main still selects A3"| M["Main includes A3 and B2"]
 ```
 
-1. Pin the exact source and target heads. An input already incorporated
-   needs no work. Fast-forward to a reviewed descendant. Otherwise use
-   a verified common ancestor. Stop for missing ancestry. Reuse
-   [Source's three-way rules](source.md#5-history-sync-and-merge).
-2. Keep the move once, take `trend` and `poll`, and ask about `scale`.
-   Recheck bindings even in unchanged callers. A clean merge can advance
-   directly. For conflicts, use an ordinary editable branch with the
-   pinned inputs and outstanding decisions. Leave both originals alone.
-   Reopen, edit, run, share or discard the proposal. Compiling it cannot
-   settle a decision. Keep conflict markers out of program text.
-3. Publish conditionally against the reviewed target. Record both inputs
-   as ancestors even when choosing one side's bytes. A repeat merge of
-   B2 does nothing. A4 remains for later review. If Main moved, retain
-   the prepared result, compare it with the new Main and review changes
-   again. Reuse decisions only where the reviewed inputs still match.
+Pin the source and target heads. If the target already includes the
+source, finish without a write. If the source includes the target,
+fast-forward to that exact revision without rebuilding it. Otherwise
+use a verified common base. Stop for missing or ambiguous ancestry.
+Preserve both inputs. Apply the [file rules](file_system_plan.md#editing-and-resolving)
+and [three-way G merge](source.md#5-history-sync-and-merge).
 
-**Refactoring trial.** Compare inference from deleted and added names,
-optional validated move evidence from the editor, and persistent
-definition IDs. Race a move with a fix, identical moves, different
-destinations with and without a caller, and two identical bodies.
-Today's name comparison can retain both destinations without a conflict.
-Expose ambiguity. Test plain text saves with no hints. Evidence may help
-propose a merge. It must never change a program's meaning or source
-hash.
+Keep the common move once, take `trend` and `poll`, and ask about
+`scale`. A clean result can publish directly. For work requiring a
+decision, open an ordinary editable branch. Retain the base, both inputs
+and outstanding decisions outside the program tree. Bind decisions to
+the exact alternatives and recheck the candidate after edits. Keep
+conflict markers out of G. Incomplete text stays editable.
 
-Resume a saved review on another machine. Keep unsaved editor
-state local. Test restart, discard and a late third edit.
+Ben can run the candidate, ask an agent to change it, share it or resume
+on another machine. Running it settles no decision. Record both inputs
+as parents of the resolution even when choosing one side's bytes.
+Only after all decisions are settled can Main advance to the exact
+reviewed result. Check the reviewed target heads at publication.
+Repeating the merge of B2 does nothing. A4 remains for later review.
+If Main has advanced, keep the candidate, compare it to the new Main
+and review again. Reuse decisions only where the reviewed inputs
+still match. An offline advance learned later remains an alternative.
+
+#### Matching refactorings
+
+Use names. If both sides remove the same definition and each adds a
+name absent from both the base and the other side, show the deletion
+and both sets of candidates for review, even without a caller. Keep
+ordinary delete/edit conflicts. Identical moves collapse. A person can
+confirm a proposed move and the editor can replay it and verify bindings.
+
+The [move study](measurements/refactoring.md) found that even exact
+replay can apply a fix to a lookalike. Treat similarities and editor
+hints as suggestions only. Avoid permanent definition IDs and a move
+log. An opaque save that replaces a definition under the same name
+with identical text leaves no evidence of that intent.
+
+#### What the planner does today
 
 The [three-way planner](../lang/edit_merge.h) takes the common ancestor
 and two complete pinned readings. The filesystem supplies ancestry and
@@ -195,13 +217,13 @@ check every selected full form, including callers in untouched files.
 Resolve a rebound by disambiguating the caller and reviewing again.
 Changed binary leaves require a file-level decision first.
 
-A successful resolution observes both heads even when it keeps all our
-bytes. A third edit arriving during review invalidates publication on a
-stale pin. An offline edit delivered later remains a new alternative.
-Neither can be dismissed by replaying a previous choice.
-
 ### Acceptance and retirement
 
+- Review Weather on two installed Gardens. Interrupt the review, resume
+  on the other replica and run the exact candidate with its edited icon
+  without a Mac directory. Check a late source save, a changed target,
+  a third offline head and a repeat merge after restart. Recover both
+  parents. Neither preview nor merge changes the installed boot choice.
 - Start with Weather station. Have `display.main` use the icon,
   `const FOO int = 123` and an exact library. Include an unused definition
   and a private sibling. Changing the icon must preserve unrelated

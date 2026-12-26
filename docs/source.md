@@ -312,13 +312,22 @@ labels.
 
 ### Sharing source by hash
 
-The shareable identity of a function is its **source hash**. It names an
+The shareable identity of a function or constant is its **source hash**. It names an
 immutable definition containing its logical name, canonical source and direct
 references, each a pair of a logical name and the source hash of the definition
 it reaches. An instance that has just the hash of `app.pong.main` can retrieve
 those objects recursively. Names display and edit the program. Hashes select
 the exact source, including when a different version of the same name exists
 in the receiving Garden. A namespace hash also brings its other members.
+
+Checking a private file does not select it for a build or publish it.
+For example, leave `palette.g` out of Weather's selection unless Weather
+needs it. To share just `const HIGHLIGHT u32 = ACCENT`, derive
+`palette.HIGHLIGHT` from `palette.g` and publish the resulting hash.
+The recipient gets the expression and its exact `palette.ACCENT`.
+An unrelated private entry stays out of that closure. A desktop
+[applying a theme](home.md#trying-g-constants-in-home) copies all the
+reviewed colors by value, including defaults it resolved locally.
 
 ```mermaid
 flowchart LR
@@ -369,15 +378,16 @@ flowchart LR
   N --> I
 ```
 
-Home lists installed programs by source hash, skipping namespace pins.
+Home lists installed programs by source hash, skipping constants and namespaces.
 Source verifies the object at that hash in the authored store or the local
 cache. A singleton group
 gives the entry name directly. A selector names a recursive group and
 the member's position in it. Source verifies the entire group's encoding
-before showing the name. If either object is missing or malformed, the
+and reads the declaration keyword from the entry's text to distinguish
+a constant from a function. If a required object is unavailable, the
 row keeps the pin's hash and shows `<unavailable>`. A readable name says
 nothing about the availability of the program's dependencies. Installation,
-publication and execution still require their program checks.
+publication and execution still require their respective checks.
 
 For a typed launch, `SOURCE_HASH` with `SOURCE_BUILD_PINNED` accepts
 an installed or on-demand **function source hash** in `where` and the
