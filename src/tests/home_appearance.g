@@ -138,7 +138,9 @@ fn formats = {
   appearance.discard ()
   for i in 0..appearance.COLORS { appearance.change i (u32 i + 1) }
   assert appearance.sheets[0].changed == appearance.EVERY
-  for i in 0..appearance.COLORS { appearance.change i (appearance.color (look.builtin ()) i) }
+  for i in 0..appearance.COLORS {
+    appearance.change i (appearance.color appearance.sheets[0].palette i)
+  }
   assert appearance.sheets[0].changed == 0
   readable 0xFFFFFF 0x000000
   readable 0x000000 0xFFFFFF
