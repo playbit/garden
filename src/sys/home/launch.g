@@ -5,6 +5,7 @@ type Window = rec
   space int,
   title buffer 64 byte,
   branch buffer 64 byte,
+  file views.Target,
   hash arr 32 byte,
   child opt cell,
   request opt wchan bool
@@ -17,6 +18,7 @@ global started opt rchan starter.Started
 global hash arr 32 byte
 global title buffer 64 byte
 global owner int
+global edited views.Target
 global pending int
 global closing int = -1
 
@@ -53,21 +55,30 @@ fn start window int, entry arr 32 byte, label str, space int = {
   } else note window "Preparation is unavailable in this Garden."
 }
 
+-- One editor owns the draft of a file in one view.
+fn editing t views.Target -> int = {
+  for i in 0..files.VIEWS {
+    if windows[i].scene != 0 && views.equal windows[i].file t then return i
+  }
+  -1
+}
+
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
-fn edit window int, root std.fs.Root, target std.fs.FileRef, name str = {
+fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str = {
   assert frame.isbrowser window
+  let open = editing views.Target { view, target.file }
+  if open >= 0 then return frame.open (frame.APP - open)
   if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
   if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."
   if !drawings.room () then return note window "Close a window to make room, then try again."
   if control then {
     var label = buffer 255 byte
     for b in name { push label b }
-    var end = look.min name.len 64
-    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
     owner = window
     pending = 0
-    title = look.words name[0..end]
+    edited = views.Target { view, target.file }
+    title = look.words name[0..look.fit name 64]
     hash = sourceof text_editor.main
     let reply, result = channel starter.Started 1
     started = Some result
@@ -82,6 +93,7 @@ fn cancel = {
   started = None
   owner = 0
   pending = 0
+  edited = views.Target { }
   std.ui.again ()
 }
 
@@ -133,9 +145,7 @@ fn drafttitle name str, entry arr 32 byte, branchname str -> buffer 64 byte = {
     label = look.words "Draft "
     data.add (ref label) pin[0..6]
     data.add (ref label) "  ·  "
-    var end = look.min name.len (64 - label.len)
-    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
-    data.add (ref label) name[0..end]
+    data.add (ref label) name[0..look.fit name (64 - label.len)]
   }
   if label.len + 3 + branchname.len <= 64 then {
     data.add (ref label) " / "
@@ -148,6 +158,7 @@ fn open answer opt starter.Started = {
   let window = owner
   if window == 0 then return
   let space = pending
+  let file = edited
   cancel ()
   if let value = answer then {
     var app = value
@@ -161,6 +172,7 @@ fn open answer opt starter.Started = {
       }
     }
     if slot < 0 || !drawings.room () then return note window "Close a window to make room, then try again."
+    if file.file != 0 && !views.granted file.view then return note window "You no longer have access to this version."
     let id = drawings.sceneid ()
     var label = title
     var branch = buffer 64 byte
@@ -172,7 +184,7 @@ fn open answer opt starter.Started = {
       data.add (ref label) "   ·   Trial   /   "
       data.add (ref label) (programs.pretty branch)
     }
-    windows[slot] = Window { id, space, label, branch, hash, app.child, app.request }
+    windows[slot] = Window { id, space, label, branch, file, hash, app.child, app.request }
     select {
       send control std.scene.host.Boot { kind = u32 BootClient, cell = id, send = app.down, recv = app.up } ok => if !ok then {
         windows[slot] = Window { }
