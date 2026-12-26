@@ -1,0 +1,45 @@
+--- a/src/sys/compiler/unit.g
++++ b/src/sys/compiler/unit.g
+@@ -1847,7 +1847,7 @@
+
+ -- Tag uniqueness belongs to the declaration, even for an enum
+ -- that is never constructed.
+-fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, b ref bind.Bindings, scope ref resolve.Scope, names ref Names, args ref buffer bind.Argument, sites ref buffer bind.Call, mode Mode, covered view bool, programs view bool, out ref buffer byte -> int = {
++fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, b ref bind.Bindings, scope ref resolve.Scope, names ref Names, args ref buffer bind.Argument, sites ref buffer bind.Call, mode Mode, covered view bool, programs view bool, checked_output opt ref sys.home.checked.Result, out ref buffer byte -> int = {
+   var tree = types.Source { input = parse.Input { input.source, input.tokens }, nodes = p.nodes[0..p.nodes.len], refs = scope.refs[0..2 * input.tokens.len] }
+   var uses = buffer instance.Use
+   var loans = buffer instance.Loan
+@@ -2042,11 +2042,14 @@
+     return 1
+   }
+   if out.len != 0 then return 1
++  if let r = checked_output then return sys.home.checked.extract r tree t
+   if mode == Named || mode == Whole then report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
+   0
+ }
+
+-fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, root str, build bool, out ref buffer byte -> int = {
++fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, root str, build bool, out ref buffer byte -> int = checking s p input root build None out
++
++fn checking s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, root str, build bool, checked_output opt ref sys.home.checked.Result, out ref buffer byte -> int = {
+   var count = s.definitions.len
+   for n in p.nodes { if n.kind == parse.Variant then count = count + 1 }
+   if count > 65535 then return 2
+@@ -2092,7 +2095,7 @@
+     push programs false
+   }
+   let mode = if s.standalone && root.len == 0 then if build then Text else Whole else if build then Program else if root.len == 0 then Declarations else Named
+-  let status = check_root s p input b scope names args sites mode covered[0..covered.len] programs[0..programs.len] out
++  let status = check_root s p input b scope names args sites mode covered[0..covered.len] programs[0..programs.len] checked_output out
+   if status != 0 || mode != Declarations then return status
+   var total = 0
+   for pass in 0..2 {
+@@ -2107,7 +2110,7 @@
+         s.definitions[j].mark = 0
+         s.definitions[j].roles = 0
+       }
+-      let result = check_root s p input b scope names args sites (if pass == 0 then Program else Definition) covered[0..covered.len] programs[0..programs.len] out
++      let result = check_root s p input b scope names args sites (if pass == 0 then Program else Definition) covered[0..covered.len] programs[0..programs.len] None out
+       if result != 0 then return result
+     }
+   }

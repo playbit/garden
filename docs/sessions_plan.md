@@ -65,7 +65,8 @@ flowchart LR
 ```
 
 1. Resolve aliases under the caller's grants. Serialize local opens by
-   resolved FileRef. Reuse an authorized live owner when present.
+   [filesystem view and resolved FileRef](#identity-and-state).
+   Reuse an authorized live owner when present.
    Focusing its window suffices for the first local case.
 2. Otherwise read the prefix from a pinned revision. [Obtain missing
    source](sharing_plan.md#opening-software-received-from-another-garden)
@@ -82,17 +83,30 @@ flowchart LR
 
 ## Identity and state
 
-**Branch acceptance test.** The single-view rule below needs the
-[selected view](file_system_plan.md#branches-in-one-history) when
-branches arrive. Open the same inherited drawing on Main and a branch.
-Keep edits, waits and live owners independent. Two aliases within one
-view still reach one authorized owner. A pinned preview stays read-only.
-Repeat after rename, restart and branch deletion. An old link must
-never attach to a replacement with the same name.
+**Target for [project branches](file_system_plan.md#branches-in-one-history).**
+The filesystem view selects a branch or a fixed revision. Windows on
+the same branch can share an owner. Keep FileRef relative to the
+supplied filesystem session. A link leaving it
+includes the stable branch ID to follow work or an exact revision for
+a read-only preview. Keep existing references in their original context.
+No per-view namespace or reverse lookup is needed. A link alone grants
+no access and keeps no history alive.
+
+Carry the selection through delayed opens, waits, reconnect and receipt
+recovery. Recheck the view and the original lookup under the caller's
+grant after a yield, before reusing an owner. The opener, file revision
+and resolved FileRef can all agree across different branches.
+
+Repeat the [Sketch and text test](measurements/branch-identity.md) with
+production sessions. Two aliases in Draft reach one authorized owner.
+Opening the inherited drawing on Main starts an independent owner.
+Saving on Draft leaves Main's waiter asleep. Repeat after renaming,
+restart and closing Draft. An old link must never attach to a replacement
+with the same name.
 
 | Question | Proposed answer for Sketch |
 | --- | --- |
-| Which session? | The [FileRef](file_system.md#1-identities-sharing-and-authority) of the resolved session file. Use the filesystem and file ID together. Renaming or moving within the filesystem preserves it. |
+| Which session? | The selected view and the [FileRef](file_system.md#1-identities-sharing-and-authority) of the resolved session file. A rename within the view preserves it. |
 | Which program? | Home selects [the opener it was built with](lang.md#source-identity) at creation. Retain the opening function's exact source closure for offline use. Copying a hash alone cannot do this. |
 | What survives? | A versioned file body holds the hash and a committed drawing checkpoint. Start with the ordered segments in the body. One publication selects a coherent pair. |
 | What is live? | The owner tracks participants, permissions in use, connections, in-progress gestures and current execution. Inspect these through an authorized connection. Expire stale presence. |
@@ -103,7 +117,7 @@ and reuse [Sketch's ordered stream](../src/sketch/drawing.g). Reopen from the
 file alone. Start without a second persistent buffer or a label per
 drawing. Measure bytes written and save latency on short and nearly
 full sheets before adding storage machinery. Any later cache must
-match both the resolved FileRef and the published revision. Never
+match the view, resolved FileRef and published revision. Never
 take a storage label, raw pointer, live handle or grant from the file.
 The G launcher supplies scoped file access to the owner. A view needs
 only its window and drawing connection. Keep the stroke format in Sketch.
@@ -184,8 +198,9 @@ exercises this interface independently of Home.
 - **Inspect.** Show a preview, window status and execution separately.
   Expand People, Source, Memory, Running on and Activity as views over
   available data. A Sessions list collects active and recent items
-  across authorized locations. Deduplicate aliases by target. Show an
-  unreachable owner as unavailable. A missing heartbeat alone cannot
+  across authorized locations. Deduplicate aliases by target within a
+  filesystem view. Show an unreachable owner as unavailable.
+  A missing heartbeat alone cannot
   authorize starting a second writer.
 - **Close** drops this view. **Leave** ends my participation. An owner
   serving June keeps working. When idle it may commit and release its
