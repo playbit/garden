@@ -3,6 +3,7 @@
 Frozen before the first model run (docs/measurements/home-reuse.md). Home sees
 a case's namespace and its request. HELPERS, WRONG and the graders stay here.
 """
+import re
 from collections import namedtuple
 from pathlib import Path
 
@@ -122,13 +123,16 @@ def wanted(case):
     return [f"row {k} " + (f"[{want}]" if kind == "text" else want) for k, (_, kind, want) in enumerate(inputs(case))]
 
 
-# Correct answers, one that uses the helpers and one that does not, and wrong ones: the grader's controls.
+# Right answers, with the helpers and without, and wrong ones: the grader's controls.
 CONTROLS = {
     "line": [(True, "fn line name str, cents int -> arr byte = {\n  var out = buffer byte\n  for c in left name 12 { push out c }\n  for c in dollars cents 10 { push out c }\n  copy out[0..out.len]\n}\n"),
+             (True, "fn line name str, cents int -> arr byte = {\n  var out = buffer byte\n  for i in 0..12 { push out (if i < name.len then name[i] else 32) }\n  var digits = buffer byte\n  var n = if cents < 0 then -cents else cents\n  while n > 0 || digits.len < 4 {\n    if digits.len == 2 then push digits 46\n    push digits (byte (48 + n % 10))\n    n = n / 10\n  }\n  if cents < 0 then push digits 45\n  for _ in 0..10 - digits.len { push out 32 }\n  for i in 0..digits.len { push out digits[digits.len - 1 - i] }\n  copy out[0..out.len]\n}\n"),
              (False, "fn line name str, cents int -> arr byte = {\n  var out = buffer byte\n  for c in middle name 12 { push out c }\n  for c in dollars cents 10 { push out c }\n  copy out[0..out.len]\n}\n")],
     "selection": [(True, "fn selection v View, press Point, release Point -> Rect = span (onpage v press) (onpage v release)\n"),
+             (True, "fn selection v View, press Point, release Point -> Rect = {\n  let ax = v.origin.x + press.x * 100 / v.zoom\n  let ay = v.origin.y + press.y * 100 / v.zoom\n  let bx = v.origin.x + release.x * 100 / v.zoom\n  let by = v.origin.y + release.y * 100 / v.zoom\n  let x = if ax < bx then ax else bx\n  let y = if ay < by then ay else by\n  Rect { x, y, ax + bx - 2 * x, ay + by - 2 * y }\n}\n"),
                   (False, "fn selection v View, press Point, release Point -> Rect = span (inwindow v press) (inwindow v release)\n")],
     "length": [(True, "fn length seconds int -> arr byte = {\n  let t = split seconds\n  let a = two t.minutes\n  let b = two t.seconds\n  var out = buffer byte\n  var digits = buffer byte\n  var n = t.hours\n  loop {\n    push digits (byte (48 + n % 10))\n    n = n / 10\n    if n == 0 then break\n  }\n  for i in 0..digits.len { push out digits[digits.len - 1 - i] }\n  push out 58\n  for c in a { push out c }\n  push out 58\n  for c in b { push out c }\n  copy out[0..out.len]\n}\n"),
+             (True, "fn length seconds int -> arr byte = {\n  var digits = buffer byte\n  var n = seconds / 3600\n  for part in 0..2 {\n    let v = if part == 0 then seconds % 60 else seconds / 60 % 60\n    push digits (byte (48 + v % 10))\n    push digits (byte (48 + v / 10))\n    push digits 58\n  }\n  loop {\n    push digits (byte (48 + n % 10))\n    n = n / 10\n    if n == 0 then break\n  }\n  var out = buffer byte\n  for i in 0..digits.len { push out digits[digits.len - 1 - i] }\n  copy out[0..out.len]\n}\n"),
                (False, "fn length seconds int -> arr byte = two seconds\n")],
     "fade": [(True, "fn fade start Tone, end Tone, t int -> Tone = Tone { between start.r end.r t, between start.g end.g t, between start.b end.b t }\n"),
              (True, "fn fade start Tone, end Tone, t int -> Tone = Tone { ((255 - t) * start.r + t * end.r + 127) / 255, ((255 - t) * start.g + t * end.g + 127) / 255, ((255 - t) * start.b + t * end.b + 127) / 255 }\n"),
@@ -138,7 +142,15 @@ CONTROLS = {
     "holds": [(True, "fn holds r Rect, p Point -> bool = p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h\n"),
               (False, "fn holds r Rect, p Point -> bool = p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h\n")],
     "rail": [(True, "fn rail s drawing.Stroke, offset int, gap int -> arr drawing.Stroke = {\n  var out = buffer drawing.Stroke\n  for d in dots s offset gap { for p in pair d offset gap { push out p } }\n  copy out[0..out.len]\n}\n"),
+             (True, "fn rail s drawing.Stroke, offset int, gap int -> arr drawing.Stroke = {\n  var out = buffer drawing.Stroke\n  let dx = int s.x1 - int s.x\n  let dy = int s.y1 - int s.y\n  let ax = if dx < 0 then -dx else dx\n  let ay = if dy < 0 then -dy else dy\n  let steps = if ax > ay then ax else ay\n  for i in 0..steps + 1 {\n    if steps == 0 || i > 0 && (offset + i) % gap == 0 then {\n      let x = u16 (if steps == 0 then int s.x else int s.x + dx * i / steps)\n      let middle = if steps == 0 then int s.y else int s.y + dy * i / steps\n      for k in 0..2 {\n        let y = u16 (client.clamp (middle + k * 4 - 2))\n        push out drawing.Stroke { x, y, x, y, s.radius, s.ink }\n      }\n    }\n  }\n  copy out[0..out.len]\n}\n"),
              (False, "fn rail s drawing.Stroke, offset int, gap int -> arr drawing.Stroke = pair s offset gap\n")],
     "tap": [(True, "fn tap s drawing.Stroke, offset int, gap int -> arr drawing.Stroke = {\n  var out = buffer drawing.Stroke\n  push out drawing.Stroke { s.x1, s.y1, s.x1, s.y1, s.radius, s.ink }\n  copy out[0..out.len]\n}\n"),
             (False, "fn tap s drawing.Stroke, offset int, gap int -> arr drawing.Stroke = dots s offset gap\n")],
 }
+
+
+def controls(case):
+    """The target's controls, in the names of the case's own helpers."""
+    first = next(c for c in CASES if c.target == case.target)
+    names = dict(zip(first.helpers + first.wrong, case.helpers + case.wrong))
+    return [(want, re.sub(r"\w+", lambda m: names.get(m[0], m[0]), text)) for want, text in CONTROLS[case.target]]

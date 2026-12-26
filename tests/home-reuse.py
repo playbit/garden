@@ -247,15 +247,13 @@ def edit(vm, ref, *puts):
         vm.src("abort", "grade", check=False)
 
 
-def hashes(vm, ref, case):
-    """The case's helpers in ref, each name's hash. Main's do not change in a run."""
-    key = (vm.name, case.namespace)
+def hashes(vm, ref, namespace):
+    """The functions of a namespace in ref, each name's hash. Main's do not change in a run."""
+    key = (vm.name, namespace)
     if ref == "main" and key in hashes.main:
         return hashes.main[key]
-    names = [n for n in case.helpers + case.wrong if n != case.target]
-    listed = vm.src("list", ref, case.namespace)
+    listed = vm.src("list", ref, namespace)
     found = {m[2]: m[1] for m in re.finditer(r"^([0-9a-f]{64}) (?:scrub |raw )?fn (\w+)", listed, re.M)}
-    found = {n: found.get(n) for n in names}
     if ref == "main":
         hashes.main[key] = found
     return found
@@ -270,26 +268,25 @@ def definition(vm, ref, name):
 
 
 def called(vm, ref, case):
-    """The case's functions the target reaches, through any helper the answer added. From the source graph."""
+    """The case's functions the target reaches, through any helper the answer added.
+    A definition is shown with the signature of everything it refers to, as the compiler resolved it."""
     known = set(case.helpers + case.wrong)
-    listed = {m[1] for m in re.finditer(r"^[0-9a-f]{64} (?:scrub |raw )?fn (\w+)", vm.src("list", ref, case.namespace), re.M)}
-    seen, queue = set(), [case.target]
+    seen, queue = {case.target}, [case.target]
     while queue:
-        name = queue.pop()
-        body = definition(vm, ref, f"{case.namespace}.{name}")
-        for other in listed - seen - {name}:
-            if re.search(r"(?<![\w.])(?:" + case.namespace.split(".")[-1] + r"\.)?" + other + r"\b", body.split("=", 1)[-1]):
+        shown = vm.src("show", ref, f"{case.namespace}.{queue.pop()}", check=False)
+        for other in re.findall(r"^(?:scrub |raw )?fn " + re.escape(case.namespace) + r"\.(\w+)", shown, re.M):
+            if other not in seen:
                 seen.add(other)
                 if other not in known:
                     queue.append(other)
-    return sorted(seen & known)
+    return sorted((seen - {case.target}) & known)
 
 
 def grade(vm, ref, case, label):
     """Run the hidden checks on ref's answer in a ref of their own."""
     vm.src("merge", label, ref)
-    before, after = hashes(vm, "main", case), hashes(vm, ref, case)
-    changed = [h for h in before if before[h] != after[h]]
+    before, after = hashes(vm, "main", case.namespace), hashes(vm, ref, case.namespace)
+    changed = [n for n in case.helpers + case.wrong if before[n] != after.get(n)]
     if case.namespace.startswith("sketch"):
         ok, why, log = sketch_case.grade(vm, label, case, edit, execute)
     else:
@@ -311,10 +308,10 @@ def control(pattern):
         seen, failed = set(), 0
         for case in cases.CASES:
             changed = case.name == "sketch-changed"
-            if (case.target, changed) in seen or not re.search(pattern, case.name):
+            if (case.namespace, case.target, changed) in seen or not re.search(pattern, case.name):
                 continue
-            seen.add((case.target, changed))
-            for k, (want, text) in enumerate([(False, None)] + cases.CONTROLS[case.target]):
+            seen.add((case.namespace, case.target, changed))
+            for k, (want, text) in enumerate([(False, None)] + cases.controls(case)):
                 ref = f"{case.name}-{k}"
                 vm.src("merge", ref, "main")
                 if text:
@@ -358,6 +355,8 @@ def run(arm, patch, named, pattern):
                 text = cases.message(case, named)
                 answers.append((case, text, reply(vm, *submit(vm, paste, text))))
                 print(arm, case.name, answers[-1][2]["seconds"], "s", flush=True)
+                if not answers[-1][2]["asks"]:
+                    raise RuntimeError("the request did not reach the model: " + answers[-1][2]["chat"])
                 # The source graph has 16 sessions, and Home keeps one open for each thread.
                 vm.src("abort", f"thread-{answers[-1][2]['thread']}-work", check=False)
         finally:
