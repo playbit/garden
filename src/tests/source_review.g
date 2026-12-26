@@ -182,6 +182,49 @@ fn retake state ref sys.gateway.State = {
   print "review: took one side and kept the person's edits\n"
 }
 
+-- One project's caller and the name it reads, which one side brings nearer.
+fn caller side int, body str = {
+  var set = buffer byte
+  sys.review.add (ref set) "bindings" "G1\n"
+  sys.review.add (ref set) "w.g" "fn read -> int = 1\n"
+  sys.review.add (ref set) "w/a.g" body
+  sys.review.give side set
+}
+
+-- A side's text with another meaning is not that side.
+fn meanings state ref sys.gateway.State = {
+  use sys.review
+  trim review.decisions
+  review.reset ()
+  caller review.BASE "fn show -> int = read ()\n"
+  caller review.TARGET "fn show  -> int = read ()\n"
+  caller review.SOURCE "fn read -> int = 2\n\nfn show -> int = read ()\n"
+  assert ask state (none ()) == 0
+  var plan = buffer byte
+  review.put (ref plan) review.planned
+  review.give review.CANDIDATE plan
+  assert ask state (none ()) == 0 && review.open () == 2
+  review.decide (item review.Conflict "w.a.show") review.Target
+  let nearer = item review.Rebound "w.a.show"
+  review.decide nearer review.Target
+  assert review.open () == 1
+  review.decide nearer review.Accepted
+  assert review.ready ()
+  review.reset ()
+  caller review.BASE "fn show -> int = 0\n"
+  caller review.TARGET "fn show -> int = read ()\n"
+  caller review.SOURCE "fn read -> int = 2\n\nfn show -> int = read ()\n"
+  caller review.CANDIDATE "fn read -> int = 2\n\nfn show -> int = read ()\n"
+  assert ask state (none ()) == 0 && review.open () == 1
+  let same = item review.Conflict "w.a.show"
+  review.decide same review.Source
+  assert review.open () == 1
+  review.decide same review.Accepted
+  assert review.ready ()
+  trim review.decisions
+  print "review: told one text with two meanings apart\n"
+}
+
 -- An answer that arrives after an input changed says nothing about it.
 fn late = {
   use sys.review
@@ -459,6 +502,7 @@ fn main boots rchan sys.gateway.Boot = {
       retake (ref state)
       late ()
       whole (ref state)
+      meanings (ref state)
       destinations (ref state)
       every (ref state)
       large (ref state)

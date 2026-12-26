@@ -685,6 +685,25 @@ static void shadowed(void) {
     assert(check_review(pins, fixed) && !asks());
 }
 
+/* The sides differ in layout and in meaning. The plan has our spacing and
+ * their nearer name, which is neither side's definition. */
+static void respaced(void) {
+    struct fixture old[] = {
+        { "w.g", "fn read -> int = 1\n" },
+        { "w/a.g", "fn show -> int = read ()\n" },
+        { NULL, NULL },
+    };
+    struct fixture a[] = { old[0], { "w/a.g", "fn show  -> int = read ()\n" }, { NULL, NULL } };
+    struct fixture b[] = {
+        old[0], { "w/a.g", "fn read -> int = 2\n\nfn show -> int = read ()\n" }, { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    assert(plan_review(pins, a, NULL, 0) && asks() == 2);
+    assert(item_of(EDIT_KIND_CONFLICT, "w.a.show") && item_of(EDIT_KIND_REBOUND, "w.a.show"));
+    assert(check_review(pins, a) && asks() == 1);
+    assert(check_review(pins, b) && asks() == 1);
+}
+
 /* Theirs still calls what ours deleted. A missing name is a draft's, so
  * the plan is there to edit, and its new caller is asked about. */
 static void deleted(void) {
@@ -731,6 +750,7 @@ void edit_test(struct graph* g, struct out* err) {
     destination_answers();
     spacing();
     shadowed();
+    respaced();
     deleted();
     bound();
     placement(

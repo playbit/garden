@@ -337,8 +337,9 @@ A question's key covers its alternatives and what they resolve to. Its
 second hash covers what the candidate has there, and for competing names
 every name new to the candidate, since the answer may be a third. A
 decision that accepts the candidate keeps both and stands only while a
-review reports both again. A decision for one side stands once the
-candidate has that side's text. Compiling or running a candidate settles
+review reports both again. A decision for one side of a conflict or a
+whole file stands once the candidate has that side's text, unless both
+sides have the same text. Compiling or running a candidate settles
 nothing. A candidate with errors, or text that is not G, stays editable.
 [sys.review](../src/sys/review.g) compares files that Source does not
 read by their whole bytes.
