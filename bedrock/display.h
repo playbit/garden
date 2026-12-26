@@ -9,6 +9,7 @@
 #ifndef BEDROCK_DISPLAY_H
 #define BEDROCK_DISPLAY_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct display_mode {
@@ -47,6 +48,9 @@ uint64_t display_frame(uint64_t* when_ns);
  * from, which holds it until the holder draws there again; 0 and NULL
  * before the first. For the inspector (bedrock/inspect.c). */
 uint64_t display_presented(const uint8_t** pixels);
+/* The last shown frame as a PNG file of the share, in a simulated run, where
+ * the frame after it may be presented already. false before the first. */
+bool display_shot(const char* path);
 /* At the end of a run: how late after their vblank the frame events were
  * read, min, mean and max, on the console
  * (docs/measurements/m4-step-8-numbers.md). */

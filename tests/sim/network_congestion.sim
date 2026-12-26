@@ -1,0 +1,37 @@
+garden-sim 1
+# Two QUIC ends in two cells send a mebibyte over a link of 2 Mbit/s and
+# 20 ms with room for eight packets, which loses, delays and reorders some.
+# Then the link gets fast and clean, and what was lost is made good.
+world garden
+seed 5
+limit 20000
+boot simlink=1 _build/tests/sim_link/sender.g.bin _build/tests/sim_link/receiver.g.bin
+
+do link both latency 20ms
+do link both jitter 2ms
+do link both rate 250000
+do link both queue 9000
+do link both loss 10
+do link both reorder 20
+
+# Congested: the queue is full, packets are dropped at it and the ends go on.
+until "link 0>1 drop full"
+expect link0.waiting > 8000
+run start+5s
+expect link0.full > 2
+expect link0.lost > 0
+expect event "received 131072 bytes in order"
+expect no event "received the end"
+
+# Relieved: nothing more is dropped at the queue.
+mark relieved
+do link both rate 12500000
+do link both queue 262144
+do link both loss 0
+do link both reorder 0
+do link both jitter 0
+until "all acknowledged"
+expect event "received the end after 1048576 bytes"
+expect no event "drop full"
+expect link0.unheard == 0
+expect link1.unheard == 0

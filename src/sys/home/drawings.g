@@ -152,6 +152,7 @@ fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.sce
     return
   }
   files.stage = files.Reading
+  clock.volume.tx = Some (clone root.tx)
   clock.link.child = spawn prog document.main "clock" (document.begin (ref clock.link) std.fs.Root { clone root.tx })
   serve actions notify out (ref root) session
 }

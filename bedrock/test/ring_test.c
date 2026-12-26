@@ -1455,7 +1455,8 @@ int udp_peer(uint32_t object) {
     return 0;
 }
 
-int64_t udp_send(const uint8_t* bytes, uint64_t size) {
+int64_t udp_send(uint32_t object, const uint8_t* bytes, uint64_t size) {
+    (void)object;
     (void)bytes;
     (void)size;
     fail("udp_send with no socket", 0);

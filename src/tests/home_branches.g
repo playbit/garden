@@ -237,9 +237,10 @@ fn editing = {
 
 -- Run Draft uses this session revision, never the snapshot or a later
 -- edit. Cancelling a request also retires its queued gateway replies.
+-- With no session open, the branch's head is what was saved last.
 fn preview = {
-  use sys.home sys.home.real sys.home.data sys.home.sources sys.home.sharing sys.home.frame
-  use sys.home.files sys.home.branch std.gateway
+  use sys.home sys.home.real sys.home.data sys.home.sharing sys.home.sources sys.home.frame
+  use sys.home.files sys.home.finder sys.home.branch std.gateway
   let t = data.start "North pier" "main"
   let code = home.work.ensure t - 3
   let pin = "1020304050607080900010203040506070809000102030405060708090000000"
@@ -250,8 +251,21 @@ fn preview = {
   sources.listed space 0 "1020304050607080900010203040506070809000102030405060708090000000 fn main startup std.start.Grants\n1020304050607080900010203040506070809000102030405060708090000000 fn caption -> str\n"
   assert sources.runnable (sources.key (sources.node space).first - 1) == space
   let window = frame.FILES
+  let tx, rx = channel std.scene.Msg 2
+  var g = gateway.Gateway { out = tx, inbox = rx }
   real.nasks = 0
   real.nsent = 0
+  sharing.rundraft window space ""
+  sharing.answer real.asks[0] gateway.SOURCE_CHANGED "" "No source session is named thread-2-work."
+  assert real.asks[1].kind == real.AskDraftHash && real.sendone (ref g) 1
+  let head = try recv g.inbox
+  assert load u32 head 8 == u32 gateway.SourceHash && load u32 head 12 == 0
+  let branchname = data.refname t
+  assert data.same head[128..128 + branchname.len] branchname
+  sharing.answer real.asks[1] 0 "3020304050607080900010203040506070809000102030405060708090000000 - tide_clock.main" ""
+  assert real.asks[2].kind == real.AskStatus && data.same real.asks[2].where entry
+  finder.leave window
+  real.nasks = 0
   sharing.rundraft window space ""
   assert real.asks[0].kind == real.AskDraft && sharing.receiving ()
   var state = buffer 512 byte
@@ -266,8 +280,6 @@ fn preview = {
   sharing.answer real.asks[0] 0 state ""
   let lookup = real.asks[1]
   assert lookup.kind == real.AskDraftHash && data.same lookup.name "tide_clock.main"
-  let tx, rx = channel std.scene.Msg 2
-  var g = gateway.Gateway { out = tx, inbox = rx }
   assert real.sendone (ref g) 1
   let msg = try recv g.inbox
   let draft = real.Draft { home.look.unhex pin, home.look.unhex tree }
@@ -275,18 +287,18 @@ fn preview = {
   assert data.same msg[24..56] (sha256 (encode draft))
   let session = data.sessionname t
   assert data.same msg[56..56 + session.len] session
-  home.finder.leave window
+  finder.leave window
   let answer = "3020304050607080900010203040506070809000102030405060708090000000 - tide_clock.main"
   sharing.rundraft window space lookup.other
   sharing.answer lookup 0 answer ""
   assert real.nasks == 3 && sharing.root.len == 0
   sharing.answer real.asks[2] gateway.SOURCE_CHANGED "" ""
-  assert sharing.phase == sharing.Closed && real.has (home.finder.page window).message "changed"
+  assert sharing.phase == sharing.Closed && real.has (finder.page window).message "changed"
   sharing.rundraft window space lookup.other
   sharing.answer real.asks[3] 0 answer ""
   assert real.asks[4].kind == real.AskStatus && data.same real.asks[4].where entry
   assert data.same (sources.node space).tag pin
-  home.finder.leave window
+  finder.leave window
   let editor = window - 1
   let root = (sources.node code).parent
   (files.bywindow window).place = files.Place { root = root, id = root - 1 }
