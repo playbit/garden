@@ -1,5 +1,5 @@
-/* Installed desktop without an Ethernet listener. The only command
- * source is the board's physical keyboard through Bedrock's pipe. */
+/* Installed desktop without an Ethernet listener. Bedrock forwards
+ * physical keys and built-in panel gestures on a private socket. */
 #include "review.h"
 #include <grp.h>
 #include <poll.h>

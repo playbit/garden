@@ -15,6 +15,7 @@
 #include "bedrock/port.h"
 #include "bedrock/print.h"
 #include "bedrock/time.h"
+#include "host/pi5/review.h"
 
 #define NAME_MAX   64
 #define EVENTS_MAX 64 /* events read at a time: a report is a few */
@@ -40,6 +41,9 @@ struct device {
     int                  has_abs;  /* a pointer: ABS_X and ABS_Y */
     bool                 recovery; /* the Pi 5 board button */
     bool                 review_down;
+    bool                 review_panel;
+    uint64_t             touch_start;
+    uint16_t             touch_key;
     uint32_t             buttons; /* presses delivered before local review */
     bool                 direct;  /* touchscreen, including single-contact fallback */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
@@ -307,6 +311,12 @@ static void look(uint32_t i) {
         keyboard = 1;
     if (d->has_abs && multitouch(d)) {
         contacts_restore(d);
+        if (port_review) {
+            struct input_id id;
+            if (linux_ioctl(fd, EVIOCGID, &id) < 0)
+                bedrock_die("operator: missing panel bus");
+            d->review_panel = id.bustype == BUS_I2C;
+        }
     }
     say_device(i, name, d);
     count++;
@@ -969,6 +979,80 @@ static void review_interrupt(struct device* d, uint64_t now) {
     }
 }
 
+enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
+
+static uint16_t review_target(int32_t x, int32_t y) {
+    if (y < REVIEW_TOP || y >= REVIEW_BOTTOM)
+        return 0;
+    if (x >= REVIEW_CLOSE && x < REVIEW_CLOSE + REVIEW_WIDTH)
+        return F12;
+    if (x >= REVIEW_PREPARE && x < REVIEW_PREPARE + REVIEW_WIDTH)
+        return F11;
+    if (x >= REVIEW_SELECT && x < REVIEW_SELECT + REVIEW_WIDTH)
+        return F10;
+    return 0;
+}
+
+/* Only the built-in panel's evdev frames reach this point. Opening
+ * requires both bottom corners. In review a fresh single contact
+ * must stay inside one button. Send its down time, never its lift
+ * time, so a page presented in between cannot accept the tap. */
+static uint16_t review_touch(struct device* d, uint32_t toggles, uint64_t* stamp) {
+    struct contacts* t = &d->contacts;
+    if (toggles > 1 || (!toggles && (!t->changed || t->blocked)))
+        return 0;
+    uint32_t n = 0, top = 0, bottom = 0;
+    uint16_t key = 0;
+    for (uint32_t i = 0; i < SYS_TOUCH_SLOTS; i++) {
+        const struct sys_touch* p = &t->points[i];
+        if (!p->id)
+            continue;
+        uint32_t fraction;
+        int32_t  x = scaled(p->x, &d->x, width, 0, &fraction);
+        int32_t  y = scaled(p->y, &d->y, height, 0, &fraction);
+        uint32_t side = x < 96 ? 1 : x >= 1184 ? 2 : 0;
+        if (y < 96)
+            top |= side;
+        if (y >= 624)
+            bottom |= side;
+        key = review_target(x, y);
+        n++;
+    }
+    if (!toggles)
+        return n == 2 && bottom == 3 ? F12 : 0;
+    /* A deliberate chord, independent of any request from Home.
+     * Hold both top corners for a second, then lift. */
+    if (d->touch_key == F9 && n < 2 && *stamp >= d->touch_start + 1000000000)
+        bedrock_restart_panel();
+    if (!n && t->count == 1) {
+        uint16_t tap = d->touch_key;
+        d->touch_key = 0;
+        *stamp = d->touch_start;
+        return tap == F9 ? 0 : tap;
+    }
+    if (n == 2 && top == 3)
+        key = F9;
+    else if (n != 1)
+        key = 0;
+    if (t->changed && ((!t->count && n == 1) || (key == F9 && t->count < 2))) {
+        d->touch_key = key;
+        d->touch_start = *stamp;
+    } else if (t->changed || d->touch_key != key) {
+        d->touch_key = 0;
+    }
+    return 0;
+}
+
+static void review_toggle(uint64_t stamp, uint64_t now, uint32_t* toggles) {
+    if (port_review_key(F12, stamp)) {
+        (*toggles)++;
+        for (uint32_t i = 0; i < count; i++) {
+            devices[i].touch_key = 0;
+            review_interrupt(&devices[i], now);
+        }
+    }
+}
+
 /* Reserve physical function keys only on an installed panel. Hold
  * ordinary input until the local review has actually left the screen. */
 static bool review_event(struct device* d, const struct input_event* e, uint64_t now) {
@@ -982,19 +1066,30 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
         }
     }
     uint64_t stamp = (uint64_t)e->sec * 1000000000 + (uint64_t)e->usec * 1000;
-    if (e->type == EV_SYN && e->code == SYN_DROPPED)
+    if (e->type == EV_SYN && e->code == SYN_DROPPED) {
         d->review_down = false;
+        d->touch_key = 0;
+    }
+    if (d->review_panel && e->type == EV_SYN && e->code == SYN_REPORT && !d->contacts.dropped
+        && stamp > closed_at)
+    {
+        uint16_t key = review_touch(d, toggles, &stamp);
+        if (key == F12)
+            review_toggle(stamp, now, &toggles);
+        else if (key)
+            (void)port_review_key(key, stamp);
+    }
     if (!d->has_abs && e->type == EV_KEY) {
-        enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
         if (e->code == F9 && d->review_down && e->value == 1)
             bedrock_restart_panel();
         if (e->code == F12 || e->code == F11 || e->code == F10) {
             if (e->code == F12 && e->value != 2)
                 d->review_down = e->value == 1;
-            if (e->value == 1 && port_review_key(e->code, stamp) && e->code == F12) {
-                toggles++;
-                for (uint32_t i = 0; i < count; i++)
-                    review_interrupt(&devices[i], now);
+            if (e->value == 1) {
+                if (e->code == F12)
+                    review_toggle(stamp, now, &toggles);
+                else
+                    (void)port_review_key(e->code, stamp);
             }
             return true;
         }

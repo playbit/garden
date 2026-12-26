@@ -459,16 +459,20 @@ program may already be present, in which case there is no compiler job.
 
 1. In Home, open **Source**, edit a definition on main, save and commit
    the draft. For example, change the value of `sys.home.frame.BAR`.
+   Tap **Keys** in the namespace editor to type without a keyboard.
+   **Shift** affects the next character and **#+=** opens punctuation.
 2. Return to main and select **Use this system on…** then **This instance**.
    The request identifies the commit even if main later moves.
-3. On a USB keyboard, press **F12**. Compare the commit on the Pi's
-   review screen with the one in Home. **F11** prepares that source on the
-   Pi and replaces the trial slot. The running desktop stays selected.
-   During a build, use **F12** to return to Home and **F12** again to
-   inspect the result.
-4. Review the resulting build. **F10** selects it for the next start.
-   **F12** closes the review without changing a saved choice.
-5. Hold **F12** and press **F9** to flush the store and restart the
+3. Touch both bottom corners together and lift, or press **F12**.
+   Compare the commit on the Pi's review screen with the one in Home.
+   **Prepare** (**F11**) builds that source on the Pi and replaces the
+   trial slot. The running desktop stays selected. During a build, use
+   **Close** (**F12**) to return to Home. Reopen review to see the result.
+4. Review the resulting build. **Select** (**F10**) chooses it for the
+   next start. Each button requires a new tap after its page appears.
+   **Close** leaves the boot choice unchanged.
+5. On the review screen, hold both top corners for one second and lift.
+   Or hold **F12** and press **F9**. This flushes the store and restarts the
    development desktop. Save open work first. Linux stays up. Bedrock
    stops the cells and the local services, executes itself and waits
    for the old processes to exit before opening the selected desktop.
@@ -479,14 +483,16 @@ program may already be present, in which case there is no compiler job.
 flowchart LR
     H[Home] -->|commit| G[Gateway]
     K[USB keyboard] -->|F12| O[Local review]
+    T[Built-in touchscreen] -->|both bottom corners| O
     O -->|inspect| G
     G -->|commit and slots| O
-    O -->|F11 source| I[Init via gateway]
+    O -->|Prepare source| I[Init via gateway]
     I -->|build| C[Source and sys.compiler]
     C -->|trial build| I
-    O -->|F10 build| I
+    O -->|Select build| I
     I -->|current| S[SD store]
     K -->|F12 + F9| B[Restart Bedrock]
+    O -->|hold both top corners| B
     B -->|read selection| S
 ```
 

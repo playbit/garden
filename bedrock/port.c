@@ -283,7 +283,7 @@ int            port_debug;
 int            port_review;
 static int32_t review_keys[2];
 
-/* Only physical function keys reach the Pi operator. Never wait behind
+/* Only physical keys and panel actions reach the Pi operator. Never wait behind
  * a build or replay a dropped press. Timestamp before the review begins. */
 bool port_review_key(uint16_t key, uint64_t now) {
     uint64_t packet[2] = { now, key };

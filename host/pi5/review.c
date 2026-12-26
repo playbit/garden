@@ -1,6 +1,6 @@
-/* The Pi's local operator. Only Bedrock writes fd 0, from physical
- * function keys. The agent port on fd 3 is serialized with the optional
- * debug listener. No TLS request reaches review_key. */
+/* Only Bedrock writes fd 0, from physical keys or the built-in panel.
+ * The agent port on fd 3 is serialized with the optional debug
+ * listener. No TLS request reaches review_key. */
 #include "review.h"
 #include "cell/init.h"
 #include "cell/source.h"
@@ -76,7 +76,13 @@ static void screen(const char* title, const char* instruction) {
         hex(p.lines[11], pending.trial.binding);
     }
     snprintf(p.lines[13], 72, "%s", instruction);
-    strcpy(p.lines[14], "F12   Close                            Hold F12 + F9   Restart Garden");
+    p.active = action == PREPARE ? REVIEW_PREPARE : action == CHOOSE ? REVIEW_SELECT : 0;
+    strcpy(p.lines[12], "Restart: hold both top corners 1s and lift, or hold F12 and tap F9.");
+    strcpy(p.lines[14], "      Close  F12");
+    if (p.active == REVIEW_PREPARE)
+        strcpy(&p.lines[14][29], "Prepare  F11");
+    if (p.active == REVIEW_SELECT)
+        strcpy(&p.lines[14][54], "Select  F10");
     latest = p;
     if (!hidden)
         show(&latest);
@@ -241,7 +247,7 @@ void review_key(void) {
         return;
     if (action == PREPARE && key == KEY_F11) {
         action = NOTICE;
-        screen("Preparing on this Pi", "F12   Work in Home. Press F12 again to check the build.");
+        screen("Preparing on this Pi", "Close to work in Home. Reopen review to check the build.");
         preparing = 1;
         int64_t result = submit(0);
         preparing = 0;

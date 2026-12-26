@@ -507,7 +507,7 @@ fn systemchoice = {
     if proposed == data.Unasked && look.button 755 "This instance" true then requestchoice real.AskPropose
   }
   if choicebusy then ui.para "Home is busy. Try again." look.GREY
-  if proposed == data.Filled then ui.para "Requested local review. Press F12 on the Pi or use garden roots home on the Mac." look.GREY
+  if proposed == data.Filled then ui.para "Requested local review. On the Pi, touch both bottom corners together or press F12. On Mac, use garden roots home." look.GREY
   if proposed == data.Refused then ui.para (if selectedrevision.len == 0 then "Could not read a commit on main." else "Local review needs a confirmed installation.") look.GREY
   if selectedrevision.len > 0 && proposed != data.Asked && look.button 756 (if proposed == data.Unasked then "Cancel" else "Close") false then {
     trim selectedrevision
