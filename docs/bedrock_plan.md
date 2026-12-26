@@ -7,7 +7,8 @@ The starter already chooses a root's data.
 
 **Next, [model the state behind a clone](#a6-model-the-operation-stream).**
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
-[Moving Bedrock to G](#track-c-the-core-in-g) starts with the [isolated clone check](#a-freestanding-rights-check).
+[Moving Bedrock to G](#track-c-the-core-in-g) has isolated trials for
+[clone rights](#a-freestanding-rights-check) and [lookup](#bounded-capability-lookup).
 
 ## Track A. The core under test
 
@@ -163,14 +164,51 @@ the source and submission alone. A zero request is already `SYS_E_INVALID`
 at dispatch. The leaf would deny it if called directly. Lookup, reservation,
 accounting and installation stay outside the decision.
 
-The next step, lookup, needs a bounded read of a slot after checking its
-index. Either the locked shell supplies the selected fields by value or
-the compiler must support a checked borrow of Bedrock storage with known
-layout and lifetime. A failing index must return an error before any
-load. An ordinary cell trap cannot recover here. Calling back into the
-shell also needs explicit imports and bounds for the whole call chain.
-This experiment proves neither synchronization across lock releases
-nor safety of a live replacement.
+### Bounded capability lookup
+
+The [second executable](../bedrock/test/lookup.c) compares two G
+functions and their C caller with the production [cap_lookup](../bedrock/cap.c).
+Only the caller touches Bedrock storage. The live lookup stays in C.
+[Run both comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Lookup timings and stack](measurements/bedrock-lookup.md)
+
+```mermaid
+flowchart TD
+  H["Handle for slot 3, generation 7"] --> I["G checks handle and table bounds"]
+  I -->|Invalid| N["Return NULL"]
+  I -->|3| S["Shell reads slot 3"]
+  S -->|"Generation 7, active, Memory"| M["G checks generation, dormancy and kind"]
+  M -->|Match| P["Return slot 3"]
+  M -->|Stale or wrong kind| N
+```
+
+1. [lookup_index](../bedrock/test/lookup_index.g) takes the full handle
+   and the table's exclusive upper bound, both unsigned 64-bit values.
+   Bit 63, a zero generation, slot zero and indices outside the table
+   return zero before a slot load.
+2. The shell checks the returned index against the handle and bound.
+   It reads one slot and extracts the handle generation with
+   `SYS_HANDLE_GENERATION`. Even constant shifts currently lower to a
+   checked operation with a trap block in G. The shell reads an object
+   kind only for a matching, active slot and a specific requested kind.
+   A free slot's object field is a free-list link.
+3. [lookup_match](../bedrock/test/lookup_match.g) takes both 64-bit
+   generations and three 32-bit values for dormancy, actual kind and
+   requested kind. It requires equal generations and an active slot.
+   Requested kind zero accepts any kind. Only a return value of one
+   gives the caller the slot. Zero gives `NULL`.
+
+The test checks the exact slot or refusal against the fixture and C,
+then compares table, slot and object bytes with their starting values.
+It sweeps every index at three table sizes. The expected answers for
+lookup come from the fixture. Lean still covers only clone rights.
+
+Both calls run on one thread. A live caller would have to keep the
+Bedrock lock through both calls and use of the slot. A release would
+require a fresh lookup. Direct table access in G still needs a bounded
+borrow with a known layout and lifetime, and bounds failures that return
+without a trap. Calling the shell from G needs explicit imports and a
+stack bound across the call chain. Neither trial changes cell authority.
 
 ### C1. Lean from G
 
