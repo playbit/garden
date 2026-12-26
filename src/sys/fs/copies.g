@@ -1,10 +1,12 @@
 -- One private staging area. Namespace operations run to completion without
 -- suspension. Rows have parent-before-child order and never follow an alias.
+-- A fresh row's body came to the store with this command.
 type Row = rec
   parent int,
   name buffer 255 byte,
   info std.fs.FileInfo,
-  offset int
+  offset int,
+  fresh bool
 
 global rows buffer tree.NODES Row
 

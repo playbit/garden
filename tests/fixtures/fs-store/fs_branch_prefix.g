@@ -28,13 +28,9 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
 fn swept = {
   use sys.fs
   fs_branch_collect.sweep ()
-  var gone = 0
-  for i in 0..fs.publication.groups.len {
-    var one = fs.views.Groups { }
-    fs.retention.set one i true
-    if !fs.retention.intact one then gone = gone + 1
-  }
-  assert gone == 1
+  var all = fs.views.Groups { }
+  for i in 0..fs.publication.groups.len { fs.retention.set all i true }
+  assert fs.retention.intact all
 }
 
 -- A local branch can't be taken from a project that has branches.
