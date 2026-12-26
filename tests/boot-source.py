@@ -568,8 +568,8 @@ fn finish = {
             '  select { until (monotime () + 1200000000) => print "G4 Home: drawing\\n" }\n'
             '  toggle SOURCEROW', 1))
         sidebar = tree / "sys/home/sidebar.g"
-        sidebar.write_text(sidebar.read_text().replace('    ui.text "Source" look.ONCHROME',
-            '''    ui.text "Garden source" look.ONCHROME
+        sidebar.write_text(sidebar.read_text().replace('    ui.text "Source" look.colors.text',
+            '''    ui.text "Garden source" look.colors.text
     if data.live && data.cellsstate == data.Filled && !isclosed SOURCEROW && data.same drafttext[0..draft.len] "garden" then print "G4 Home: expanded Source and typed garden\\n"'''))
         manage()
         changed = stage()

@@ -1206,14 +1206,14 @@ and an ink. Inside a press, the folder and its label can change
 colour together without waking Home.
 
 ```text
-ui.icon icons.Folder 16 look.BLACK
-ui.states 0 look.WHITE
-ui.text "Documents" look.BLACK
-ui.states 0 look.WHITE
+ui.icon icons.Folder 16 look.colors.text
+ui.states 0 look.colors.accenttext
+ui.text "Documents" look.colors.text
+ui.states 0 look.colors.accenttext
 
-ui.icon icons.Folder 32 look.BLACK
-ui.icon icons.ChevronLeft 16 look.MUTED
-ui.icon maps.Entrance 24 look.BLACK
+ui.icon icons.Folder 32 look.colors.text
+ui.icon icons.ChevronLeft 16 look.colors.faint
+ui.icon maps.Entrance 24 look.colors.text
 ```
 
 Try a small G value for both stock and app artwork. It identifies a
