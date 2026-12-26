@@ -96,7 +96,7 @@ fn refuses text str, problem sys.home.appearance.Problem, line int = {
 
 -- What someone sent is tried, and what is no document changes nothing.
 fn formats = {
-  use sys.home.appearance sys.home sys.home.document sys.home.look std.ap
+  use sys.home.appearance sys.home sys.home.look sys.home.document std.ap
   assert appearance.same (appearance.parse "").palette (look.builtin ())
   assert appearance.same (appearance.parse "# only a note\n\n").palette (look.builtin ())
   let p = appearance.parse "# Evening\n\twindow=#1e1E1e \nhighlight = #FFFFFF"
@@ -131,6 +131,22 @@ fn formats = {
   assert appearance.take "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
   assert appearance.same (appearance.parse (appearance.whole ())).palette (appearance.viewed ())
   appearance.discard ()
+  readable 0xFFFFFF 0x000000
+  readable 0x000000 0xFFFFFF
+  readable 0x000000 0x4789BC
+  readable 0xFFFFFF 0x7A7A7A
+  appearance.wear (look.builtin ())
+}
+
+-- Selected words can be read in any colors a desktop may use.
+fn readable window u32, text u32 = {
+  use sys.home.look
+  var p = look.builtin ()
+  p.window = window
+  p.text = text
+  assert sys.home.appearance.legible p
+  sys.home.appearance.wear p
+  assert look.contrast look.colors.text std.ui.latin.selected >= 2.5
 }
 
 -- A desktop whose new document cannot be made keeps its colors. No file

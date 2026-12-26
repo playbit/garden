@@ -412,13 +412,16 @@ fn adopt i int = {
   if i == OURS then wear s.palette
 }
 
--- What the kit puts behind selected text, under light words or dark.
+-- What the kit puts behind selected text, on a light window or a dark
+-- one. Words that are too close to that blue get the color of a chosen
+-- row, which is made from the window's.
 const LIGHTBLUE u64 = 0x3C003B0039003500
 
 const DARKBLUE u64 = 0x3C00380034002C00
 
 fn wear p look.Palette = {
   look.colors = look.derive p
-  std.ui.latin.selected = if look.light look.colors.window then LIGHTBLUE else DARKBLUE
+  let blue = if look.light look.colors.window then LIGHTBLUE else DARKBLUE
+  std.ui.latin.selected = if look.contrast look.colors.text blue >= 3 then blue else look.colors.selected
   std.ui.again ()
 }
