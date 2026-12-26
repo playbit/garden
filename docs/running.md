@@ -2425,9 +2425,14 @@ edits, breaks, repairs and removes them from another session, and each
 desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
+Run the same two boots with `home_appearance` in place of `home_clock`.
+Each desktop keeps its own [colors](home.md#the-appearance-document) while
+both edit one theme. Expect `home_appearance: ok` from each.
+
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
-to change the offset in Home's Settings and in the text editor, reboot
-and find it kept, with a screenshot of each step. It uses a disposable store.
+to change the offset and the colors in Home's Settings and in the text
+editor, reboot and find them kept, with a screenshot of each step. It uses
+a disposable store.
 
 ### Drawings in Home
 
@@ -3412,6 +3417,12 @@ receipts for the same Weather replacement. `tests/fs-local.py` boots the
 on one disk. It exercises simultaneous tips, an alias, separate births,
 orphan suffix and damaged prefix checks, and cold reads of the branch
 and its shared base after both histories advance.
+
+For the [branch identity comparison](measurements/branch-identity.md),
+run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
+The disposable launcher opens Main, a draft and a fixed base together.
+It runs Sketch and text edits headlessly and checks each disk after
+every boot. Branch removal and name reuse happen in the test launcher.
 
 ### Create a private filesystem
 
