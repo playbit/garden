@@ -3388,12 +3388,12 @@ The project test sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
 name and epoch, sees an edit withheld for its missing parent, reconnects and
-verifies the reopened receipts. A plain paired group can arrive before its blob.
-An explicit project grant also transfers the bytes of eligible single-file
-closes up to 96 bytes. Give that grant only to a recipient authorized for
-those contents. The test reopens the changed bytes and maps the original.
-It also covers empty, 32, 64, 96 and 97-byte values and a copied body.
-The default mount still exercises `Unavailable` for absent blobs.
+verifies the reopened receipts. A save arrives with the contents of its files.
+Give a send grant only to a recipient authorized for those contents. The test
+reopens the changed bytes and maps the original. It also covers empty, 32, 64,
+96 and 97-byte values and a copied body. In a later case two programs take
+turns on one file while the link stays open. One of their saves is 700,000
+bytes.
 
 The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB

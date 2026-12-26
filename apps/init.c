@@ -1604,6 +1604,10 @@ static void fs_pairing(const char* p) {
                 fail("fspeer=: too many authors");
             g.author[0] = g.author[1] = 0;
             p = fs_author(p + 1, &g);
+            for (uint32_t i = 0; i < n; i++)
+                if (fs_pair[i].pulling == g.pulling && fs_pair[i].scope == g.scope &&
+                    !memcmp(fs_pair[i].author, g.author, sizeof g.author))
+                    fail("fspeer=: one author twice");
             fs_pair[n++] = g;
         } while (*p == '/');
         if (*p != '+')

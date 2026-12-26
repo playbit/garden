@@ -236,7 +236,7 @@ sees complete records of granted writers and nothing else.
 
 A record is one `GRDNFIL7`, or on explicit plain projects one
 [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8), which carries its
-body. Give a project grant only to recipients authorized for those bytes.
+body. A send grant hands over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1, 2, 4
@@ -244,12 +244,13 @@ and then every 8 seconds. The peer answers with raw byte 254 (ready), its own
 ID and the requester's. Each attempt has a new ID, the mount epoch combined
 with an attempt number. An end discards bytes until a ready echoes its ID, and
 then answers with a ready for the other. A restart interrupts any partial
-read. Data bytes 253 through 255 travel as 255 followed by 0 through 2, so a
-control wins over a truncated escape. The host forwards the stream unread.
+read, unless it repeats the request answered last. Data bytes 253 through 255
+travel as 255 followed by 0 through 2, so a control wins over a truncated
+escape. The host forwards the stream unread.
 
-**Greet.** Each end sends its mount epoch and filesystem ID. Different
-filesystems end the transport. The owner hears the other mount's epoch, which
-a `peer` grant stands for. The end with the lower epoch pulls first.
+**Greet.** Each end sends its mount epoch and filesystem ID. An end that
+reads another filesystem starts over. The owner hears the other mount's epoch,
+which a `peer` grant stands for. The end with the lower epoch pulls first.
 
 **Compare.** Both use a volatile KVT with key
 `SHA256("GRDNFSI2" || filesystem[16])`. A leaf key is the big-endian uint64
@@ -273,13 +274,25 @@ wakes the transport for each. Nothing polls.
 | 5 `CREDIT` | bytes u32 | Part bytes taken out of the port. |
 | 6 `IDLE` | 0 | Nothing left to offer. |
 | 7 `REFUSE` | slot u32 | The owner's checks refused the record. |
+| 8 `LATER` | slot u32 | The owner had no room or was busy. Nothing was stored. |
+| 9 `WANT` | slot u32, Blob ID 32 bytes | These contents, named by the record, are missing. |
+| 10 `BODY` | 0, descriptor 64 bytes | Contents start. `PART`s follow, as for a record. |
+
+**Contents first.** A save becomes visible only when all of it can be read. A
+`GRDNFIL8` carries its contents. For any other record the receiving owner
+looks for each file's contents and asks for the first it lacks. The sender's
+owner reads them only if that record names them and its grant allows the
+record. The sender then offers the record again, and holds back the records
+behind it until the answer. The receiver checks the contents against their
+Blob ID. They stay on its disk if a cut comes before the record.
 
 A sender has at most 512 KiB of parts without credit. This keeps one large
 record from filling the 1 MiB port behind it. It offers a waiting record again
-after the next one the peer accepts, and on every connection. A refused record
-stays with its writer. Its descendants wait, and everything else continues.
-An end that is owed an answer for five seconds opens a new connection. An
-idle link has no deadline.
+after the next one the peer accepts, a `LATER` one after 30 seconds, and all
+of them on every connection. A refused record stays with its writer. Its
+descendants wait, and everything else continues. An end that is owed an answer for five seconds opens a new connection, as does
+one that reads a broken frame. After connections that fail before both ends
+are in step it pauses up to 8 seconds. An idle link has no deadline.
 
 After a cut both ends compare again. A record the receiver made durable before
 its `ACCEPT` was lost is then in both inventories. A record offered twice is

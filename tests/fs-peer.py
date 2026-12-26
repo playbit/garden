@@ -44,7 +44,7 @@ def inspect(disk):
     assert rows and summary[1] == summary[2], log
     subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
     if int(summary[1]) == 27:
-        assert "retained and unavailable bodies, offline external alias verified" in log
+        assert "both writers' bodies, offline external alias verified" in log
         assert "duplicate, conflicting identity and missing dependency checked" in log
     return rows, int(summary[1])
 
@@ -376,6 +376,28 @@ def expected(snapshot, external, epochs, base_author, filesystem):
     assert {i: sorted(h) for i, h in heads.items()} == {i: sorted(h) for i, h in expected_heads.items()}
 
 
+def take_turns(disks):
+    """Two programs answer each other's saves over one link that stays open."""
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets, ExitStack() as stack:
+        peers = []
+        for i, (mine, theirs) in enumerate((("1100-1199", "2100-2199"), ("2100-2199", "1100-1199"))):
+            line = (f"console=hvc0 share=garden fs=0 peer=1 fsclient=2 first=3 fsids={mine} "
+                    f"fspeer=send,1,{mine},self+pull,1,{theirs},peer -- /apps/fspeer.g.bin "
+                    f"/apps/fstransport.g.bin /tests/fs_peer_live.g.bin /apps/init.bin")
+            peers.append(start_peer(stack, Path(sockets) / str(i), disks[i], line))
+        ports = [sock for _, sock, _ in peers]
+        until = time.monotonic() + 45
+        while time.monotonic() < until:
+            logs = [console.read_text(errors="replace") for _, _, console in peers]
+            if any(re.search(r"assert failed|bedrock: cell \d+: fault:|panic:|fspeer: refused|link restarted", log) for log in logs):
+                break
+            if all("bedrock: cell 2: exit 0:" in log for log in logs):
+                return
+            for sock in select.select(ports, [], [], .04)[0]:
+                ports[1 - ports.index(sock)].sendall(sock.recv(65536))
+        raise AssertionError("\n".join(log[-4400:] for log in logs))
+
+
 def fault_service(tmp):
     """Build the normal peer owner with deterministic stops in a disposable source tree."""
     tree = tmp / "src"
@@ -433,6 +455,10 @@ def main():
             snapshots.append(snapshot)
         assert snapshots[0] == snapshots[1]
         print("fspeer: both delivery orders converged, rebooted and matched expected rows, heads and indexes")
+
+        take_turns(replicas)
+        assert inspect(replicas[0]) == inspect(replicas[1])
+        print("fspeer: two programs took turns on one file over a live link, each save with its bytes")
 
         scratch = tmp / "observed.img"
         copy_disk(disks[1], scratch)

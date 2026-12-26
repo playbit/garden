@@ -62,14 +62,22 @@ global ids arr 64 byte
 
 fn emit p ref Port, data str = { if std.mailbox.submit p.link.tx data < 0 then refuse () }
 
+-- The connection request answered last.
+global answered arr 32 byte
+
+-- The port fills while no peer reads it. The requests in it still count.
 fn signal p ref Port, kind byte = {
   var packet = arr 65 byte
   packet[0] = kind
   store packet 1 epochid
   if kind == READY then {
     std.blit packet[33..65] ids[0..32]
+    std.blit answered ids[0..32]
     emit p packet
-  } else emit p packet[0..33]
+    return
+  }
+  let sent = std.mailbox.submit p.link.tx packet[0..33]
+  if sent < 0 && sent != -5 then refuse ()
 }
 
 fn put p ref Port, data str = {
@@ -166,6 +174,7 @@ fn connect p ref Port, epoch str = {
 -- has our READY. Lost means that this end must open a new connection.
 type End = enum#u32 Done#0 | Again#1 | Lost#2
 
+-- A peer that waited for its link has sent one request many times.
 fn read p ref Port, dst view byte -> End = {
   let end = monotime () + PATIENCE
   var escaped = false
@@ -173,11 +182,11 @@ fn read p ref Port, dst view byte -> End = {
   while n < dst.len {
     var c = byte 0
     if let next = wirebyte p end then c = next else return Lost
+    if c == READY || c == RESTART && blobs.same ids[0..32] answered then continue
     if c == RESTART then {
       signal p READY
       return Again
     }
-    if c == READY then continue
     if escaped then {
       if c > ESC - RESTART then return Lost
       dst[n] = c + RESTART
@@ -194,12 +203,23 @@ fn read p ref Port, dst view byte -> End = {
 -- Inventory keys sort by unsigned big-endian serial, then record hash.
 type Key = arr 40 byte
 
-type Item = rec key Key, slot int, size int
+-- A record whose files' contents travel apart from it is alone on the link
+-- until its answer, so that nothing behind it arrives too early.
+type Item = rec
+  key Key,
+  slot int,
+  size int,
+  apart bool,
+  contents bool
 
 -- What the other end has of each local archive slot. A record it holds for a
--- missing ancestor is offered again after the next one it accepts. One it
--- refuses stays with its author, and stops nothing but its own descendants.
-type State = enum#u32 Unsent#0 | Sent#1 | Held#2 | Waiting#3 | Refused#4
+-- missing ancestor is offered again after the next one it accepts, and one it
+-- has no room for after RETRY. One it refuses stays with its author, and
+-- stops nothing but its own descendants. Lacking waits for contents that
+-- the peer asked for and that go ahead of the record's next offer.
+type State = enum#u32 Unsent#0 | Sent#1 | Held#2 | Waiting#3 | Refused#4 | Blocked#5 | Lacking#6
+
+const RETRY Duration = 30sec
 
 global states arr GENERATIONS State
 global items buffer GENERATIONS Item
@@ -221,7 +241,7 @@ fn listed owner ref Link, start int -> opt Item = {
   var row = local owner { op = 1, index = start }
   if row.index == -1 then return None
   if row.index < 1 || row.index > GENERATIONS || row.offset < start || row.offset >= GENERATIONS || row.size < 1 || row.size > peer.MAX then refuse ()
-  Some Item { keyof row, row.offset, row.size }
+  Some Item { keyof row, row.offset, row.size, row.data[0] != 0, false }
 }
 
 fn inventory owner ref Link, pass int = {
@@ -248,7 +268,7 @@ fn compare p ref Port, pulling bool -> End = {
       kvts.DONE => return Done
       kvts.OUTPUT => put p wire[0..count]
       kvts.KEY => {
-        if wants.len >= GENERATIONS || count != 40 then refuse ()
+        if wants.len >= GENERATIONS || count != 40 then return Lost
         var k = arr 40 byte
         std.blit k wire[0..count]
         push wants k
@@ -294,9 +314,8 @@ fn survey p ref Port, owner ref Link, pulling bool -> End = {
         found = true
       }
     }
-    if !found then refuse ()
+    if !found then return Lost
   }
-  refuse ()
   Lost
 }
 
@@ -311,6 +330,9 @@ const WAIT byte = 4
 const CREDIT byte = 5
 const IDLE byte = 6
 const REFUSE byte = 7
+const LATER byte = 8
+const WANT byte = 9
+const BODY byte = 10
 const PARTED int = 5 + peer.PART
 const WINDOW int = 512 * 1024
 
@@ -318,13 +340,18 @@ type Live = rec
   next int,
   waiting int,
   refused int,
+  blocked int,
+  retry MonoTime,
   item Item,
   sent int,
+  alone int,
+  wanted std.fs.Digest,
   owed int,
   window int,
   idle bool,
   origin int,
   size int,
+  contents bool,
   taken int,
   used int,
   heard MonoTime,
@@ -336,6 +363,11 @@ fn answer p ref Port, kind byte, value int = {
   frame[0] = kind
   store frame 1 (u32 value)
   put p frame
+}
+
+fn again l ref Live, state State = {
+  for i in 0..GENERATIONS { if states[i] == state then states[i] = Unsent }
+  l.next = 0
 }
 
 -- Take one frame. Only the owner's durable publication is accepted.
@@ -353,17 +385,30 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       let size = int (load u32 rest 40)
       var serial = u64 0
       for i in 0..8 { serial = serial << 8 | u64 rest[i] }
-      if l.size != 0 || value >= GENERATIONS || serial == 0 || serial > u64 GENERATIONS || size < 1 || size > peer.MAX then return Lost
+      if l.size != 0 || value >= GENERATIONS || serial == 0 || serial > u64 GENERATIONS || size < compact.HEADER || size > peer.MAX then return Lost
       var digest = arr 32 byte
       std.blit digest rest[8..40]
       let _ = local owner { op = 3, index = int serial, size = size, digest = digest }
       l.origin = value
       l.size = size
       l.taken = 0
+      l.contents = false
+    }
+    BODY => {
+      var q = peer.Frame { op = 9 }
+      let more = read p q.data[0..64]
+      if more != Done then return more
+      let size = load int q.data 8
+      if l.size != 0 || size < 0 || size > blobs.CAPACITY - blobs.HEADER then return Lost
+      if (exchange owner q).op != 0 then return Lost
+      l.size = size
+      l.taken = 0
+      l.contents = true
+      if size == 0 then { let _ = local owner { op = 11 } }
     }
     PART => {
       if value < 1 || value > peer.PART || value > l.size - l.taken then return Lost
-      var q = peer.Frame { op = 4, offset = l.taken, size = value }
+      var q = peer.Frame { op = (if l.contents then 10 else 4), offset = l.taken, size = value }
       let more = read p q.data[0..value]
       if more != Done then return more
       let _ = local owner q
@@ -375,25 +420,41 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       }
       if l.taken == l.size then {
         l.size = 0
+        if l.contents then {
+          let _ = local owner { op = 11 }
+          return Done
+        }
         let done = exchange owner { op = 5 }
+        if done.op == peer.LACKING then {
+          var ask = arr 37 byte
+          ask[0] = WANT
+          store ask 1 (u32 l.origin)
+          std.blit ask[5..37] done.digest
+          put p ask
+          return Done
+        }
         if done.op == 0 then {
           if done.index < 0 || done.index >= GENERATIONS then refuse ()
           states[done.index] = Held
         }
-        answer p (if done.op == 0 then ACCEPT else if done.op == peer.WITHHELD then WAIT else REFUSE) l.origin
+        answer p (if done.op == 0 then ACCEPT else if done.op == peer.WITHHELD then WAIT else if done.op == peer.BLOCKED then LATER else REFUSE) l.origin
       }
     }
     CREDIT => {
       if value < 1 || value > l.window then return Lost
       l.window = l.window - value
     }
-    ACCEPT | WAIT | REFUSE => {
+    ACCEPT | WAIT | REFUSE | LATER => {
       if value >= GENERATIONS then return Lost
       if states[value] != Sent then return Done
       l.owed = l.owed - 1
       if head[0] == WAIT then {
         states[value] = Waiting
         l.waiting = l.waiting + 1
+      } else if head[0] == LATER then {
+        states[value] = Blocked
+        if l.blocked == 0 then l.retry = monotime () + RETRY
+        l.blocked = l.blocked + 1
       } else if head[0] == REFUSE then {
         states[value] = Refused
         l.refused = l.refused + 1
@@ -401,11 +462,17 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       } else {
         states[value] = Held
         if l.waiting != 0 then {
-          for i in 0..GENERATIONS { if states[i] == Waiting then states[i] = Unsent }
+          again l Waiting
           l.waiting = 0
-          l.next = 0
         }
       }
+    }
+    WANT => {
+      let more = read p l.wanted
+      if more != Done then return more
+      if value >= GENERATIONS || value != l.alone || states[value] != Sent then return Lost
+      l.owed = l.owed - 1
+      states[value] = Lacking
     }
     IDLE => l.theirs = true
     _ => return Lost
@@ -415,6 +482,11 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
 
 -- Send at most one part, and say whether there was one to send.
 fn offer p ref Port, owner ref Link, l ref Live -> bool = {
+  if l.item.size == 0 && l.alone >= 0 then {
+    if states[l.alone] == Sent then return false
+    if states[l.alone] == Lacking then return contents p owner l
+    l.alone = -1
+  }
   if l.item.size == 0 then {
     while l.next < GENERATIONS && states[l.next] != Unsent { l.next = l.next + 1 }
     if l.next == GENERATIONS then return false
@@ -424,6 +496,7 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
       if states[item.slot] != Unsent then return true
       l.item = item
       l.sent = 0
+      if item.apart then l.alone = item.slot
       var head = arr 49 byte
       head[0] = GROUP
       store head 1 (u32 item.slot)
@@ -437,7 +510,7 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
     } else return false
   }
   if l.window + peer.PART > WINDOW then return false
-  let part = local owner { op = 2, index = l.item.slot, offset = l.sent }
+  let part = local owner { op = (if l.item.contents then 8 else 2), index = l.item.slot, offset = l.sent }
   if part.size < 1 || part.size > peer.PART || part.size > l.item.size - l.sent then refuse ()
   var head = arr PARTED byte
   head[0] = PART
@@ -448,14 +521,45 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
   l.window = l.window + part.size
   if l.sent == l.item.size then {
     l.item.size = 0
-    l.next = l.next + 1
+    if l.item.contents then states[l.item.slot] = Unsent
+    l.next = l.next + (if l.item.contents then 0 else 1)
   }
   true
 }
 
+-- Start the contents the peer asked for. The record follows once more.
+fn contents p ref Port, owner ref Link, l ref Live -> bool = {
+  let slot = l.alone
+  l.next = slot
+  let found = exchange owner { op = 7, index = slot, digest = l.wanted }
+  if found.op != 0 then {
+    states[slot] = Refused
+    l.refused = l.refused + 1
+    print "fspeer: the record in slot " (slot + 1) " names contents that are not here\n"
+    return true
+  }
+  var head = arr 69 byte
+  head[0] = BODY
+  std.blit head[5..69] found.data[0..64]
+  put p head
+  if !owing l then l.heard = monotime ()
+  l.item = Item { slot = slot, size = found.size, contents = true }
+  l.sent = 0
+  if found.size == 0 then states[slot] = Unsent
+  true
+}
+
+fn owing l ref Live -> bool = l.owed != 0 || l.size != 0 || l.item.size != 0
+
+-- An idle link sets no timer.
+fn deadline l ref Live -> opt MonoTime = {
+  if owing l then return Some (l.heard + PATIENCE)
+  if l.blocked != 0 then Some l.retry else None
+}
+
 fn live p ref Port, owner ref Link -> End = {
   let _ = local owner { index = peer.LIVE }
-  var l = Live { heard = monotime () }
+  var l = Live { alone = -1, heard = monotime () }
   loop {
     while p.pos < p.pending.len {
       let taken = take p owner l
@@ -478,7 +582,8 @@ fn live p ref Port, owner ref Link -> End = {
     }
     if l.idle && l.theirs && !l.step then {
       l.step = true
-      print "fspeer: in step, " l.waiting " waiting, " l.refused " refused\n"
+      joined = true
+      print "fspeer: in step, " (l.waiting + l.blocked) " waiting, " l.refused " refused\n"
     }
     if news then continue
     var broken = false
@@ -490,12 +595,22 @@ fn live p ref Port, owner ref Link -> End = {
       recv owner.rx message => if let bytes = message then {
         if (notice bytes).op != peer.CHANGED then broken = true
       } else broken = true
-      until (l.heard + (if l.owed != 0 || l.size != 0 then PATIENCE else 24hour)) => if l.owed != 0 || l.size != 0 then return Lost
+      until (deadline l) => {
+        let now = monotime ()
+        if owing l && now >= l.heard + PATIENCE then return Lost
+        if l.blocked != 0 && now >= l.retry then {
+          again l Blocked
+          l.blocked = 0
+        }
+      }
     }
     if broken then refuse ()
   }
   Lost
 }
+
+-- Whether this connection got as far as being in step.
+global joined bool
 
 -- Both ends must open the same filesystem. Each then tells its owner which
 -- mount writes the other direction. The lower epoch pulls first.
@@ -504,7 +619,10 @@ fn greet p ref Port, owner ref Link, root peer.Frame, first ref bool -> End = {
   var theirs = arr 32 byte
   let got = read p theirs
   if got != Done then return got
-  if !blobs.same theirs[16..32] root.data[16..32] then refuse ()
+  if !blobs.same theirs[16..32] root.data[16..32] || blobs.same theirs[0..16] root.data[0..16] || blobs.same theirs[0..16] (arr 16 byte) then {
+    write "fspeer: the other end has another filesystem\n"
+    return Lost
+  }
   var q = peer.Frame { op = 6 }
   std.blit q.data[0..16] theirs[0..16]
   let _ = local owner q
@@ -524,6 +642,7 @@ fn session p ref Port, owner ref Link, root peer.Frame -> End = {
   live p owner
 }
 
+-- Connections that keep failing are tried less often.
 fn main boots rchan Boot = {
   var b = try recv boots
   let device = b.port
@@ -532,9 +651,17 @@ fn main boots rchan Boot = {
   var owner = open (try service)
   let root = local owner { }
   connect p root.data[0..16]
+  var pause = 0sec
   loop {
+    joined = false
     let end = session p owner root
     write "fspeer: link restarted\n"
-    if end == Lost then connect p root.data[0..16]
+    if end != Lost then continue
+    if joined then pause = 0sec else {
+      let resume = monotime () + pause
+      select { until resume => { } }
+      pause = if pause == 0sec then 1sec else if pause < 8sec then 2 * pause else pause
+    }
+    connect p root.data[0..16]
   }
 }
