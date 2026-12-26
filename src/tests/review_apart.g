@@ -19,17 +19,19 @@ type Line = rec
 
 const CANDIDATE int = 4
 
-fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else if i == 7 then "Other" else "Apart"
+fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else if i == 7 then "Other" else if i == 8 then "Apart" else "Nested"
 
 fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
   if i == CANDIDATE then return sys.review.record.current.candidate
   review_restart.entry c (who i)
 }
 
--- Text 2 is a note and every other one is weather.g.
+-- Texts 2 and 16 are a note, 14 and 15 belong inside it, and every other one is
+-- weather.g.
 fn words i int -> buffer byte = {
   use sys.review
   if i == 2 then return review_restart.text "later\n"
+  if i > 13 then return review_restart.text (if i == 14 then "more\n" else if i == 15 then "still more\n" else "much later\n")
   var out = if i == 1 then review_restart.settled () else if i >= 6 && i <= 8 then review_restart.ben () else review_restart.anna (if i == 3 then "6" else if i == 4 then "7" else if i == 9 || i == 5 then "5" else "8")
   if i < 6 || i > 8 then review.put (ref out) "\nfn extra -> int = 7\n"
   if i == 5 || i == 10 || i == 11 then review.put (ref out) "\nfn more -> int = 8\n"
@@ -39,7 +41,7 @@ fn words i int -> buffer byte = {
   out
 }
 
-fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
+fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 16 then "much later" else if i > 13 then "more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
 
 fn contains text str, part str -> bool = {
   for i in 0..text.len - part.len + 1 {
@@ -61,7 +63,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       let status, grant = fs.branch root (place c line.branch).file
       assert status == fs.Ok
       var v = try grant
-      let path = if line.other == 2 then "notes.txt" else "weather.g"
+      let path = if line.other == 2 || line.other == 16 then "notes.txt" else if line.other > 13 then "notes.txt/more.txt" else "weather.g"
       if act == Save then review_restart.save v path (words line.other) else if act == Remove then {
         let old = fs.open v path fs.READ (fs.any ())
         assert old.status == fs.Ok
@@ -113,7 +115,9 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         if act == Choose then {
           for item in review.items {
             let theirs = item.pieces[review.SOURCE]
-            if item.kind == review.Conflict && contains review.texts[theirs.start..theirs.end] (sought 12) then got = branch.take item (if line.other == 1 then review.Source else review.Target)
+            let named = review.texts[item.name.start..item.name.end]
+            let wanted = if line.branch == 0 then item.kind == review.Conflict && contains review.texts[theirs.start..theirs.end] (sought 12) else item.kind == review.Whole && review.same named "notes.txt"
+            if wanted then got = branch.take item (if line.other == 1 then review.Source else review.Target)
           }
           break
         }
@@ -293,6 +297,30 @@ fn ambiguous story ref buffer Line = {
   add story Judge 0 0 12
 }
 
+-- Ben removes a note and the one inside it, and Main edits both. A person
+-- gives only the outer one to Ben. It cannot go alone, so that stops. Once
+-- the person removes the inner one, it goes.
+fn nested story ref buffer Line = {
+  add story Save 0 2 0
+  add story Save 0 14 0
+  add story Fork 9 0 0
+  add story Remove 9 2 0
+  add story Save 0 16 0
+  add story Save 0 15 0
+  add story Start 0 9 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Judge 0 2 0
+  add story Choose 2 1 0
+  add story Settle 0 0 9
+  add story Holds 4 15 0
+  add story Remove 4 15 0
+  add story Judge 0 2 0
+  add story Choose 2 1 0
+  add story Settle 0 0 0
+  add story Holds 4 2 1
+}
+
 -- Too many answers, and a record whose source has no save in it.
 fn damaged story ref buffer Line = {
   add story Many 0 0 4
@@ -314,6 +342,7 @@ fn check state ref sys.gateway.State = {
   forgotten (ref story)
   replaced (ref story)
   ambiguous (ref story)
+  nested (ref story)
   damaged (ref story)
   tell state (ref root) (ref c) story
 }

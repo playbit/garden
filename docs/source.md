@@ -388,7 +388,7 @@ flowchart LR
 
 Two computers that are apart when each starts the project's first review
 make two `reviews` folders. After they meet, the second has a
-[conflict name](file_system.md#branches-of-a-project), and its candidates
+[conflict name](file_system.md#sibling-name-collisions), and its candidates
 are still branches to edit or to review. A review opens by name only from
 the first.
 

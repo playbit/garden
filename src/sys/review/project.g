@@ -270,6 +270,9 @@ fn named s ref std.fs.Session, path str -> int = {
 -- A name that neither has is a person's, as after a rename, and so is
 -- removing one. Two files that the sides gave one name are the exception:
 -- the plan has one of them, and the other goes.
+--
+-- Files go last to first, so a file's own children go before it. Occupied
+-- means that one stays, and deleting its parent would take it along.
 fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session, joined bool -> std.fs.Status = {
   use std.fs
   let status = walk s
@@ -291,8 +294,8 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
         if same names[entries[i].start..entries[i].end] path then id = entries[i].file
       }
     } else if n < order.len then {
-      let e = entries[order[n]]
       n = n + 1
+      let e = entries[order[order.len - n]]
       put (ref path) names[e.start..e.end]
       if let _ = find plan path then continue
       id = e.file
@@ -331,13 +334,24 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
       let old = fs.lookup s id
       made = old.status
       if made == fs.Ok then {
-        made = (fs.delete s old.file (request ())).status
+        made = childless s old.file
+        if made == fs.Ok then made = (fs.delete s old.file (request ())).status
         let _ = fs.close s old.file 0 { }
       }
     }
     if made != fs.Ok then return refuse path made
   }
   fs.Ok
+}
+
+fn childless s ref std.fs.Session, file std.fs.Token -> std.fs.Status = {
+  use std.fs
+  let list = fs.list s file
+  if list.status != fs.Ok then return list.status
+  let row = fs.next s list.file
+  if row.status == fs.Ok then { let _ = fs.close s row.file 0 { } }
+  let _ = fs.close s list.file 0 { }
+  if row.status == fs.End then fs.Ok else if row.status == fs.Ok then fs.Occupied else row.status
 }
 
 -- A plan has a G file's bytes, and only the identity of any other.
