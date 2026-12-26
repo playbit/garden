@@ -1,6 +1,6 @@
 -- Read a selected project from a filesystem session and write a plan to
--- an editable one. A session over one generation, as std.fs.snapshot
--- gives, makes a reading consistent. The caller chooses the revisions.
+-- an editable one. A session on one revision, as std.fs.exact gives, makes
+-- a reading consistent. The caller chooses the revisions.
 
 type Entry = rec
   file int,
@@ -15,17 +15,19 @@ global names buffer byte
 global order buffer int
 
 -- The path at which the last call stopped, empty when it did not.
-global stopped buffer byte
+global stopped buffer PATHS byte
 
 const FILES int = 1085
 const PATHS int = 1024
 const BYTES int = 16777216
 
+fn say path str = { for i in 0..path.len { if i < PATHS then push stopped path[i] } }
+
 fn stop at_ int, status std.fs.Status -> std.fs.Status = {
   trim stopped
   if at_ >= 0 then {
     let e = entries[at_]
-    put (ref stopped) names[e.start..e.end]
+    say names[e.start..e.end]
   }
   status
 }
@@ -178,22 +180,22 @@ fn request -> std.fs.RequestId = {
   requests
 }
 
-fn saved s ref std.fs.Session, path str, expected std.fs.Token, bytes str -> std.fs.Status = {
+fn saved s ref std.fs.Session, path str, expected std.fs.Token, bytes str -> std.fs.Result = {
   use std.fs
   let mode = if fs.same expected (fs.any ()) then fs.WRITE + fs.EXCLUSIVE else fs.WRITE
   let file = fs.open s path mode expected
-  if file.status != fs.Ok then return file.status
+  if file.status != fs.Ok then return file
   var pos = 0
   while pos < bytes.len {
     let end = if bytes.len - pos < fs.CHUNK then bytes.len else pos + fs.CHUNK
     let status, n = fs.write s file.file pos bytes[pos..end]
     if status != fs.Ok || n != end - pos then {
       let _ = fs.close s file.file fs.DISCARD ({ })
-      return if status == fs.Ok then fs.Damaged else status
+      return fs.Result { status = (if status == fs.Ok then fs.Damaged else status) }
     }
     pos = end
   }
-  (fs.close s file.file fs.SYNC (request ())).status
+  fs.close s file.file fs.SYNC (request ())
 }
 
 fn alone s ref std.fs.Session, path str, out ref buffer byte -> std.fs.Status = {
@@ -208,63 +210,107 @@ fn alone s ref std.fs.Session, path str, out ref buffer byte -> std.fs.Status = 
 
 fn refuse path str, status std.fs.Status -> std.fs.Status = {
   trim stopped
-  put (ref stopped) path
+  say path
   status
 }
 
--- Make a candidate hold a planned set. It is a fork of the target, so an
--- icon it lacks is the source's. Each save replaces only what this
--- reading saw, so a later edit stops it. Writing the same plan again
--- finishes one that was interrupted.
-fn write s ref std.fs.Session, plan str, source ref std.fs.Session -> std.fs.Status = {
+-- A file by its ID, which every branch shares, and its last save.
+type Mark = rec
+  status std.fs.Status,
+  info std.fs.FileInfo,
+  save std.fs.Token,
+  several bool
+
+fn mark s ref std.fs.Session, file int -> Mark = {
   use std.fs
-  var held = buffer byte
-  let status = read s false (ref held)
+  let held = fs.lookup s file
+  var m = Mark { status = held.status, info = held.info }
+  if held.status != fs.Ok then return m
+  for i in 0..2 {
+    let status, h = fs.head s held.file i
+    if i == 0 && status == fs.Ok then m.save = h.assignment
+    if i == 1 then m.several = status == fs.Ok
+    if status != fs.Ok && status != fs.End then m.status = status
+  }
+  let _ = fs.close s held.file 0 { }
+  m
+}
+
+-- Make a candidate hold a planned set. It starts from the target and the
+-- source together, so a file that only one side changed is there already
+-- and one that both changed has two versions until it is saved. A file
+-- last saved on the candidate itself is the person's and stays. Writing
+-- the same plan again therefore finishes one that was interrupted.
+fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
+  use std.fs
+  let status = walk s
   if status != fs.Ok then return status
   var pos = 0
-  while pos < plan.len {
-    let f = try file plan pos
-    pos = f.next
-    let path = plan[f.path.start..f.path.end]
-    let bytes = plan[f.bytes.start..f.bytes.end]
-    if let have = find held path then {
-      if same held[have.bytes.start..have.bytes.end] bytes then continue
+  var n = 0
+  loop {
+    var path = buffer byte
+    var id = 0
+    var want = Span { }
+    if pos < plan.len then {
+      let f = try file plan pos
+      pos = f.next
+      put (ref path) plan[f.path.start..f.path.end]
+      want = f.bytes
+      want.present = true
+      for i in order {
+        if same names[entries[i].start..entries[i].end] path then id = entries[i].file
+      }
+    } else if n < order.len then {
+      let e = entries[order[n]]
+      n = n + 1
+      put (ref path) names[e.start..e.end]
+      if let _ = find plan path then continue
+      id = e.file
+    } else break
+    var have = Mark { status = fs.Missing }
+    if id != 0 then {
+      have = mark s id
+      if have.status != fs.Ok then return refuse path have.status
+      if !have.several then {
+        if want.present && holds have.info path plan[want.start..want.end] then continue
+        let a = mark target id
+        let b = mark source id
+        if !(a.status == fs.Ok && fs.same a.save have.save) && !(b.status == fs.Ok && fs.same b.save have.save) then continue
+      }
     }
-    let made = put_file s path bytes source
+    var made = fs.Ok
+    if want.present then made = placed s path have.info.revision plan[want.start..want.end] target source else {
+      let old = fs.lookup s id
+      made = old.status
+      if made == fs.Ok then {
+        made = (fs.delete s old.file (request ())).status
+        let _ = fs.close s old.file 0 { }
+      }
+    }
     if made != fs.Ok then return refuse path made
-  }
-  pos = 0
-  while pos < held.len {
-    let f = try file held pos
-    pos = f.next
-    let path = held[f.path.start..f.path.end]
-    if let _ = find plan path then continue
-    let old = fs.open s path fs.READ (fs.any ())
-    if old.status != fs.Ok then return refuse path old.status
-    let gone = fs.delete s old.file (request ())
-    let _ = fs.close s old.file 0 { }
-    if gone.status != fs.Ok then return refuse path gone.status
   }
   fs.Ok
 }
 
-fn put_file s ref std.fs.Session, path str, bytes str, source ref std.fs.Session -> std.fs.Status = {
-  use std.fs
-  let old = fs.open s path fs.READ (fs.any ())
-  if old.status != fs.Ok && old.status != fs.Missing then return old.status
-  let expected = if old.status == fs.Ok then old.info.revision else fs.any ()
-  if old.status == fs.Ok then { let _ = fs.close s old.file 0 { } }
+-- A plan has a G file's bytes, and only the identity of any other.
+fn holds info std.fs.FileInfo, path str, bytes str -> bool = same info.descriptor[32..64] (if text path then sha256 bytes else try decode arr 32 byte bytes)
+
+fn placed s ref std.fs.Session, path str, expected std.fs.Token, bytes str, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   var out = buffer byte
   if text path then add (ref out) path bytes else {
-    let found = alone source path (ref out)
-    if found != fs.Ok then return found
-    if !holds out bytes then return fs.Stale
+    var found = alone source path (ref out)
+    if found != std.fs.Ok || !icon out bytes then {
+      trim out
+      found = alone target path (ref out)
+    }
+    if found != std.fs.Ok then return found
+    if !icon out bytes then return std.fs.Stale
   }
   let f = try file out 0
-  saved s path expected out[f.bytes.start..f.bytes.end]
+  (saved s path expected out[f.bytes.start..f.bytes.end]).status
 }
 
-fn holds icon str, id str -> bool = {
-  let f = try file icon 0
-  same (sha256 icon[f.bytes.start..f.bytes.end]) id
+fn icon set str, id str -> bool = {
+  let f = try file set 0
+  same (sha256 set[f.bytes.start..f.bytes.end]) id
 }

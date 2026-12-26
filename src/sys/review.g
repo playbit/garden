@@ -48,7 +48,6 @@ type Outcome = enum#byte Unasked#0 | Planned#1 | Compared#2 | Unchecked#3 | File
 -- is judged, the candidate. An absent candidate is planned into planned.
 global revisions buffer byte
 
-global moving buffer byte
 global sets arr 4 Span
 
 -- What the last comparison found. Names and pieces are in texts.
@@ -94,7 +93,7 @@ fn forget = {
 fn release side int = {
   if !sets[side].present then return
   sets[side] = Span { }
-  trim moving
+  var moving = buffer byte
   put (ref moving) revisions
   trim revisions
   for i in 0..4 {
@@ -432,18 +431,6 @@ fn open -> int = {
 -- A candidate may be published once it was compared and nobody has a
 -- question left. Unread is a question, so errors need a person's word.
 fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Files) && open () == 0
-
--- The conflicts a person gave to the source, for planning again.
---
--- To take a side in a candidate already edited, plan twice, with the
--- picks before and after. Then compare those plans as base and source
--- with the candidate as target. That changes only what the pick changes.
--- Where the edit is in the way, pick those conflicts too.
-fn picks -> buffer byte = {
-  var out = buffer byte
-  for d in decisions { if d.choice == Source then put (ref out) d.key }
-  out
-}
 
 -- The conflicts a person gave to the source, for planning again.
 --

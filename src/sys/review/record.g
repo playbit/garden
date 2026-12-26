@@ -8,7 +8,10 @@ const MAGIC str = "GRDNRVW1"
 -- no question is lost. The candidate has to satisfy each of them.
 const ROUNDS int = 16
 
-const REVISION int = 1024
+-- A joined revision of three saves, and three of those for each round.
+const REVISION int = 80
+
+const NAMED int = ROUNDS * 3 * REVISION
 const DECISIONS int = 4096
 const BYTES int = 393216
 
@@ -22,8 +25,8 @@ type Round = rec base Span, target Span, source Span
 type Record = rec phase Phase, target std.fs.FileRef, candidate std.fs.FileRef
 
 global current Record
-global rounds buffer Round
-global revisions buffer byte
+global rounds buffer ROUNDS Round
+global revisions buffer NAMED byte
 
 fn start target std.fs.FileRef, candidate std.fs.FileRef = {
   current = Record { Preparing, target, candidate }
@@ -34,7 +37,7 @@ fn start target std.fs.FileRef, candidate std.fs.FileRef = {
 
 fn revision bytes str -> Span = {
   let first = revisions.len
-  put (ref revisions) bytes
+  for b in bytes { push revisions b }
   Span { true, first, revisions.len }
 }
 

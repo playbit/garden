@@ -341,16 +341,36 @@ candidate settles nothing. A candidate with errors, or text that is not
 G, stays editable. [sys.review](../src/sys/review.g) compares files that
 Source does not read by their whole bytes.
 
-[The saved review](../src/sys/review/record.g) is an ordinary file outside
-the program. It names the inputs, the target, the candidate and the
-decisions. After a restart, open the same inputs and ask again.
-[The candidate](../src/sys/review/project.g) is a fork of the target. Each
-save replaces only the revision that was read, and writing an interrupted
-plan again finishes it.
+[A review of a branch](../src/sys/review/branch.g) lives in the
+[catalogue of its project](file_system.md#branches-of-a-project), so it
+travels and reopens wherever the project does.
 
-When the target moves from A3 to A4, compare A3, A4 and the candidate.
-Keep the earlier comparison. The candidate can be published once every
-comparison's questions are settled for what it holds now.
+```mermaid
+flowchart LR
+  M["Main · A3"] --> C["reviews/weather/candidate"]
+  B["Ben · B2"] --> C
+  R["reviews/weather/record<br/>inputs and answers"] -.-> C
+  C -->|"publish, if Main is still A3"| N["Main follows A3 and B2"]
+  C -->|"Main is A4"| D["Compare A3, the candidate and A4"]
+  D --> C
+```
+
+- **The candidate is an ordinary branch.** It starts from both revisions
+  together, so it follows both whichever bytes a person keeps, and it
+  retains every input. Writing the plan again after a loss of power leaves
+  alone each file last saved on the candidate itself.
+- **The record names exact inputs** and keeps the answers. Opening the
+  review compares those again, so a later save by Anna or Ben changes
+  nothing in it.
+- **When the target moves**, publishing returns `Conflict`. `again` compares
+  the candidate with what the target gained. Earlier comparisons stay, and
+  the candidate has to settle every one. A conflict leaves the person's
+  bytes in place and asks.
+- **A review stops** when the two revisions share no save, when what they
+  share cannot be read as one version of each file, or when a save is
+  missing here. `sys.review.project.stopped` names the input or file.
+- **Merging the same revision again** finds that the target has it.
+
 Text longer than one transfer goes in pieces. Each conflict plans the
 merge again, up to 256 times, and Source answers nothing else meanwhile.
 The candidate also gets the ordinary whole-program check, which takes

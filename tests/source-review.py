@@ -9,14 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 
 
-def boot(tmp, program, phase, power_cut=False, until="review: passed"):
+def boot(tmp, program, phase, power_cut=False, until="review: passed", project=""):
     name = f"{tmp.name}{program[0]}{program[-1]}{phase}"
     socket, disk, log = BUILD / (name + ".sock"), tmp / (program + ".disk"), tmp / name
     if not disk.exists():
         with disk.open("wb") as f:
             f.truncate(1 << 30)
-    line = ("console=hvc0 share=garden driver_async_probe=virtio-pci gateway=0 source=1 fs=2 first=3 -- "
-            f"/garden/_build/tests/{program}.g.bin /apps/source.bin /apps/fs.g.bin /apps/init.bin")
+    line = ("console=hvc0 share=garden driver_async_probe=virtio-pci gateway=0 source=1 fs=2 first=3 "
+            f"{project}-- /garden/_build/tests/{program}.g.bin /apps/source.bin /apps/fs.g.bin /apps/init.bin")
     with log.open("wb") as out:
         vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                                line, "4096", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
@@ -42,14 +42,18 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed"):
 
 
 def restart(tmp):
-    first = boot(tmp, "review_restart", 1, power_cut=True)
-    assert "prepared a candidate with two questions" in first
-    second = boot(tmp, "review_restart", 2)
-    assert "compared again after the target moved" in second
+    """Each start is the other computer. Both journals are on one disk."""
+    project = "prog0=/garden/_build/tests/review_files.g.bin "
+    first = boot(tmp, "review_restart", 1, power_cut=True, project=project)
+    assert "review: 2 open questions in 1 comparisons" in first
+    second = boot(tmp, "review_restart", 2, project=project)
+    assert "review: 1 open questions in 2 comparisons" in second
+    third = boot(tmp, "review_restart", 3, project=project)
+    assert "read the reviewed hash on the first computer" in third
     # No Mac directory was ever read. The hash is on Garden's own disk.
-    third = boot(tmp, "review_restart", 3, until=": exit 337:")
-    assert "review: launched by the reviewed hash" in third
-    return first + second + third
+    fourth = boot(tmp, "review_restart", 4, until=": exit 337:")
+    assert "review: launched by the reviewed hash" in fourth
+    return first + second + third + fourth
 
 
 if __name__ == "__main__":

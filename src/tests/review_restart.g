@@ -1,24 +1,18 @@
--- Weather 100, A3 and B2 as folders on Garden's disk, each read through a
--- snapshot in place of an exact revision. The first boot prepares a
--- candidate and loses power. The second finishes the review.
+-- Anna and Ben's Weather on two computers that exchange their records, over
+-- three starts of one disk. The first prepares a candidate and loses power.
+-- The other computer reopens the review, settles it and publishes. The
+-- first then runs the reviewed program by its hash.
 const ICON str = "<svg/>\n"
 
 -- Longer than one read or write of the filesystem.
 const EDITED str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4l1.4-1.4M17 7l1.4-1.4\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/></svg>\n"
-
-fn mount rx rchan std.fs.Attach, first int = {
-  var m = sys.fs.Mount { root = rx, first = first, last = first + 99 }
-  m.filesystem[0] = 7
-  m.epoch[0] = u64 first
-  sys.fs.run m std.fs.Ok
-}
 
 fn save s ref std.fs.Session, path str, bytes str = {
   use std.fs
   let old = fs.open s path fs.READ (fs.any ())
   let expected = if old.status == fs.Ok then old.info.revision else fs.any ()
   if old.status == fs.Ok then fs_namespace.release s old.file
-  assert sys.review.project.saved s path expected bytes == fs.Ok
+  assert (sys.review.project.saved s path expected bytes).status == fs.Ok
 }
 
 fn base -> buffer byte = source_review.text "fn read -> int = 10\n\n" "const SCALE int = 1\n\nconst POLL int = 60\n\n" "fn display  -> int = read () * SCALE -- shown\n"
@@ -36,54 +30,34 @@ const APP str = "const ICON str = blob \"./weather/icon.svg\"\n\nfn main = exit 
 
 fn ben -> buffer byte = source_review.text "const SCALE int = 3\n\nconst POLL int = 30\n\n" source_review.SHOWN ""
 fn settled -> buffer byte = source_review.text "const SCALE int = 4\n\nconst POLL int = 30\n\n" source_review.SHOWN "\nfn trend -> int = 1\n"
-fn name i int -> str = if i == 0 then "w100" else if i == 1 then "a3" else if i == 2 then "b2" else "candidate"
+fn who i int -> str = if i == 0 then "Main" else if i == 1 then "Anna" else if i == 2 then "Ben" else "Dana"
+fn path i int -> str = if i == 0 then "weather.g" else if i == 1 then "weather/icon.svg" else if i == 2 then "notes.txt" else if i == 3 then "bindings" else if i == 4 then "app.g" else "weather/sensor.g"
 
--- The seed's files in order, six for each of four folders. Candidate
--- starts as a fork of A3.
-fn seedpath i int -> buffer 64 byte = {
-  var p = buffer 64 byte
-  for b in name (i / 6) { push p b }
-  for b in if i % 6 == 0 then "/weather.g" else if i % 6 == 1 then "/weather/icon.svg" else if i % 6 == 2 then "/notes.txt" else if i % 6 == 3 then "/bindings" else if i % 6 == 4 then "/weather/sensor.g" else "/app.g" {
-    push p b
-  }
-  p
+-- What one person saves on their branch, or nothing.
+fn work person int, i int -> buffer byte = {
+  var out = buffer byte
+  if i == 0 then return if person == 0 then base () else if person == 1 then anna "2" else if person == 2 then ben () else out
+  if i == 1 then return text (if person == 0 then ICON else if person == 2 then EDITED else "")
+  if i == 2 then return text (if person == 0 then "old\n" else if person == 1 then "Anna\n" else if person == 2 then "Ben\n" else "Dana\n")
+  if i == 5 then return text (if person == 1 || person == 2 then source_review.SENSOR else "")
+  text (if person > 0 then "" else if i == 3 then "G1\n" else APP)
 }
 
-fn seedbody i int -> buffer byte = {
-  let who = if i / 6 == 3 then 1 else i / 6
-  if i % 6 == 0 then return if who == 0 then base () else if who == 1 then anna "2" else ben ()
+fn text s str -> buffer byte = {
   var out = buffer byte
-  for b in if i % 6 == 1 then if who == 2 then EDITED else ICON else if i % 6 == 2 then if who == 0 then "old\n" else if who == 1 then "Anna\n" else "Ben\n" else if i % 6 == 3 then "G1\n" else if i % 6 == 4 then source_review.SENSOR else APP {
-    push out b
-  }
+  sys.review.put (ref out) s
   out
 }
 
-fn reading v ref std.fs.Session, whole bool, out ref buffer byte = {
-  trim out
-  assert sys.review.project.read v whole out == std.fs.Ok
+fn entry c ref std.fs.Session, name str -> std.fs.FileRef = {
+  use std.fs
+  let f = fs.open c name fs.READ (fs.any ())
+  assert f.status == fs.Ok && (fs.close c f.file 0 { }).status == fs.Ok
+  fs.FileRef { f.info.filesystem, f.info.file }
 }
 
-fn view root ref std.fs.Root, file int, editable bool -> std.fs.Session = {
-  let status, grant = if editable then std.fs.subtree root file else std.fs.snapshot root file
-  assert status == std.fs.Ok
-  try grant
-}
-
-fn folder s ref std.fs.Session, i int -> std.fs.FileRef = {
-  let f = fs_moves.reader s (name i)
-  fs_namespace.release s f.file
-  fs_aliases.reference f.info
-}
-
-fn stored s ref std.fs.Session, path str, out ref buffer byte = {
-  var set = buffer byte
-  assert sys.review.project.alone s path (ref set) == std.fs.Ok
-  let f = try sys.review.file set 0
-  trim out
-  sys.review.put out set[f.bytes.start..f.bytes.end]
-}
-
+-- One script per start. G copies a function that waits into each place
+-- that calls it, so each has one place here.
 -- Install the reviewed files' program. Its hash is all a launch needs.
 fn derive state ref sys.gateway.State, set str -> arr 32 byte = {
   var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceDerive, text = u32 set.len, base = sha256 set }
@@ -102,131 +76,214 @@ fn derive state ref sys.gateway.State, set str -> arr 32 byte = {
   sys.home.look.unhex hex
 }
 
-const RECORD str = "reviews-one"
+type Step = enum#byte Seed#0 | Forward#1 | Start#2 | Plan#3 | Interrupted#4 | Judge#5 | Answer#6 | Resume#7 | Edit#8 | Moves#9 | Refused#10 | Again#11 | Install#12 | Publish#13 | Parents#14 | Nothing#15 | Same#16 | Installed#17 | Refusals#18
 
--- One pass of a loop per step. G copies a function that waits into each
--- place that calls it, so each has one place here.
-type Step = enum#byte Plan#0 | Written#1 | Reopened#2 | Edited#3 | Continued#4 | Moved#5
+-- count is the number of open questions, or the person whose branch it is.
+type Do = rec step Step, count int
 
--- The first view of A3 outlives Anna's later save to the same folder.
--- When Main has A4, the candidate that has A3 is what joins it.
--- A second writing of the same plan finds nothing to do.
--- set still holds the candidate's whole files, the ones just checked.
-fn steps state ref sys.gateway.State, root ref std.fs.Root, s ref std.fs.Session, first int, last int = {
-  var a3 = buffer byte
-  var set = buffer byte
-  var saved = buffer byte
-  var question = arr 32 byte
-  var held = view root (folder s 1).file false
-  for n in first..last {
-    use sys.review sys.review.record std.fs
-    let edited = n == int (byte Edited)
-    let continued = n == int (byte Continued)
-    let moved = n == int (byte Moved)
-    if edited then save s "candidate/weather.g" (settled ())
-    if continued then save s "a3/weather.g" (anna "6")
-    if n == int (byte Reopened) then {
-      stored s RECORD (ref saved)
-      assert !record.read saved[0..saved.len - 1] && record.read saved
-      assert record.current.phase == record.Open && record.rounds.len == 1
-    }
-    reading (ref held) false (ref set)
-    if a3.len == 0 then review.put (ref a3) set else assert review.same a3 set
-    review.reset ()
-    for side in 0..5 {
-      if side == 4 && !edited then break
-      if side == 3 && (n == 0 || moved) then break
-      if side == 1 && !moved || side == 0 && moved then {
-        review.give side a3
-        continue
+global allready bool
+
+fn good status std.fs.Status = expect status std.fs.Ok
+
+fn expect status std.fs.Status, wanted std.fs.Status = {
+  if status != wanted then {
+    print "review: status " (int (u32 status)) " at " sys.review.project.stopped "\n"
+    panic "a step failed"
+  }
+}
+
+-- Two projects with no save in common, and a name in use.
+fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, script view Do = {
+  for action in script {
+    use sys.review sys.review.branch sys.review.record std.fs sys.review.project
+    let step = action.step
+    let source = action.count
+    print "review: step " (int (byte step)) "\n"
+    if step == Seed then {
+      var seed = buffer byte
+      for person in 0..4 {
+        if person > 0 then { good (project.saved c (who person) (fs.any ()) seed).status }
+        let opened_branch, grant = fs.branch root (entry c (who person)).file
+        good opened_branch
+        var v = try grant
+        for i in 0..6 {
+          let bytes = work person i
+          if bytes.len > 0 then save v (path i) bytes
+        }
+        if person == 0 then {
+          let status, now = fs.revision v
+          good status
+          review.put (ref seed) now
+        }
       }
-      var now = view root (folder s (if moved && side == 2 || side == 4 then 3 else side)).file false
-      reading (ref now) (side == 4) (ref set)
-      if side < 4 then review.give side set
-    }
-    assert source_review.ask state "" == 0
-    if n == 0 then {
-      let where = folder s 3
-      record.start where where
-      var pins = arr 3 arr 32 byte
-      for i in 0..3 { pins[i] = sha256 review.revisions[review.sets[i].start..review.sets[i].end] }
-      assert record.compare pins[0] pins[1] pins[2]
-      trim set
-      review.put (ref set) review.planned
-      var work = view root where.file true
-      var icons = view root (folder s 2).file false
-      for _ in 0..2 { assert review.project.write (ref work) set (ref icons) == fs.Ok }
-      record.current.phase = record.Open
-    } else if n == int (byte Written) || n == int (byte Reopened) then {
-      assert review.open () == 2 && !review.ready ()
-      question = (source_review.item review.Conflict "weather.SCALE").key
-      let icon = source_review.item review.FromSource "weather/icon.svg"
-      assert EDITED.len > fs.CHUNK
-      source_review.has icon review.CANDIDATE (sha256 EDITED)
-      source_review.item review.Whole "notes.txt"
-      print (if n == 1 then "review: prepared a candidate with two questions\n" else "review: reopened with the same two questions\n")
-      for i in 0..3 {
-        let r = record.rounds[0]
-        let p = if i == 0 then r.base else if i == 1 then r.target else r.source
-        assert review.same record.revisions[p.start..p.end] (sha256 review.revisions[review.sets[i].start..review.sets[i].end])
+    } else if step == Forward || step == Moves then {
+      let person = entry c "Anna"
+      let status, grant = fs.branch root person.file
+      good status
+      var v = try grant
+      if step == Moves then save v "weather.g" (anna "6")
+      let read, now = fs.revision v
+      let main = entry c "Main"
+      assert read == fs.Ok && branch.select_more c main now == fs.Ok
+      if step == Moves then print "review: kept A3 while Anna went on\n"
+    } else if step == Start || step == Nothing then {
+      let status, now = branch.showing root (entry c (who source)).file
+      good status
+      let main = entry c "Main"
+      let made = branch.start c root (if source == 2 then "weather" else "notes") main now
+      expect made (if step == Start then fs.Ok else fs.End)
+      if step == Nothing then print "review: repeating it finds nothing to do\n"
+    } else if step == Plan then {
+      assert record.current.phase == record.Preparing
+      good (branch.prepare c root)
+      good (branch.load root (record.rounds.len - 1) true)
+      assert source_review.ask state "" == 0 && review.outcome == review.Planned
+      let made = branch.settle c root
+      if made != fs.Ok then print "review: stopped at " project.stopped "\n"
+      good made
+    } else if step == Interrupted || step == Edit then {
+      let status, grant = fs.branch root record.current.candidate.file
+      good status
+      var v = try grant
+      if step == Interrupted then record.current.phase = record.Preparing
+      save v (if step == Edit then "weather.g" else "todo.txt") (if step == Edit then settled () else text "ask Ben\n")
+    } else if step == Resume then {
+      assert branch.resume c "weather" == fs.Ok && record.current.phase == record.Open
+    } else if step == Judge || step == Answer then {
+      good (branch.look c root)
+      var opened = 0
+      allready = true
+      for round in 0..record.rounds.len {
+        good (branch.load root round false)
+        assert source_review.ask state "" == 0
+        if step == Answer then for item in review.items {
+          if review.asks item.kind && !review.settled item then {
+            if round > 0 then {
+              source_review.has item review.BASE "const SCALE int = 2"
+              source_review.has item review.TARGET "const SCALE int = 4"
+              source_review.has item review.SOURCE "const SCALE int = 6"
+              print "review: compared again after the target moved\n"
+            }
+            review.decide item review.Edited
+          }
+        }
+        opened = opened + review.open ()
+        if !review.ready () then allready = false
       }
-    } else if edited then {
-      let scale = source_review.item review.Conflict "weather.SCALE"
-      assert review.same scale.key question && review.open () == 2
-      review.decide (source_review.item review.Whole "notes.txt") review.Target
-      assert !review.ready ()
-      review.decide scale review.Edited
-      assert review.ready ()
-      print "review: settled both questions\n"
-      save s "installed" (derive state set)
-    } else if continued then {
-      assert review.ready ()
-      print "review: kept A3 while Anna went on\n"
+      let theirs = try review.find branch.whole "todo.txt"
+      assert theirs.next > 0 && opened == (if step == Answer then 0 else action.count) && allready == (opened == 0)
+      good (branch.keep c)
+      print "review: " opened " open questions in " record.rounds.len " comparisons\n"
+    } else if step == Refused || step == Publish then {
+      assert allready
+      expect (branch.publish c root) (if step == Refused then fs.Conflict else fs.Ok)
+    } else if step == Again then {
+      good (branch.again c root)
+    } else if step == Install then {
+      var files = buffer byte
+      review.put (ref files) branch.whole
+      save c "installed" (derive state files)
+    } else if step == Parents then {
+      let there, main = branch.showing root (entry c "Main").file
+      let here, now = branch.showing root (entry c (who source)).file
+      let status, both = fs.common c main now
+      assert there == fs.Ok && here == fs.Ok && status == fs.Ok && review.same both now
+      print "review: Main follows both sides\n"
+    } else if step == Refusals then {
+      let main = entry c "Main"
+      expect (branch.start c root "none" main "GRDNREV2") fs.Missing
+      assert review.same project.stopped "base"
+      let status, grant = fs.branch root (entry c "Ben").file
+      good status
+      var v = try grant
+      save v "notes.txt" "Ben again\n"
+      let read, now = fs.revision v
+      good read
+      expect (branch.start c root "weather" main now) fs.Occupied
+      print "review: stopped without a base, and kept a review by its name\n"
+    } else if step == Same then {
+      let status, grant = fs.branch root (entry c "Main").file
+      good status
+      var v = try grant
+      var set = buffer byte
+      good (project.alone v "notes.txt" (ref set))
+      let f = try review.file set 0
+      assert review.same set[f.bytes.start..f.bytes.end] "Anna\n"
+      print "review: kept our own bytes\n"
     } else {
-      let again = source_review.item review.Conflict "weather.SCALE"
-      assert review.open () == 1
-      source_review.has again review.BASE "const SCALE int = 2"
-      source_review.has again review.TARGET "const SCALE int = 6"
-      source_review.has again review.SOURCE "const SCALE int = 4"
-      print "review: compared again after the target moved\n"
+      var set = buffer byte
+      good (project.alone c "installed" (ref set))
+      let f = try review.file set 0
+      assert recordstage 32 == 0 && recordwrite 0 set[f.bytes.start..f.bytes.end] == 0 && recordfinish (sha256 "reviewed") >= 0
+      print "review: read the reviewed hash on the first computer\n"
     }
-    save s RECORD (record.write ())
   }
 }
 
--- Each boot writes with its own File IDs, so count them on the disk.
-fn boots_before -> int = {
-  var nothing = arr 8 byte
-  for n in 0..8 {
-    let key = sha256 (encode n)
-    if recordread key 0 nothing[0..0] == -66 then {
-      assert recordstage 8 == 0 && recordwrite 0 "one boot" == 0 && recordfinish key >= 0
-      return n
-    }
-  }
-  panic "too many boots"
+-- The Mac gives its compiler to no start that names a program of its own,
+-- as the project's filesystem is here. So this start has neither.
+fn launch state ref sys.gateway.State = {
+  var id = arr 32 byte
+  assert recordread (sha256 "reviewed") 0 id == 32 && saved_program.launch state id >= 0
+  print "review: launched by the reviewed hash\n"
 }
+
+fn plan script ref buffer Do, step Step, count int = push script Do { step, count }
 
 fn check state ref sys.gateway.State = {
-  let past = boots_before ()
-  let tx, rx = channel std.fs.Attach 1
-  let _ = try spawn cell mount "project" rx (1000 + 100 * past)
-  var root = std.fs.Root { tx }
-  var s = fs_client.connected (ref root)
-  if past == 0 then for i in 0..24 {
-    if i % 6 == 0 then save (ref s) (name (i / 6)) "folder"
-    if i != 4 then save (ref s) (seedpath i) (seedbody i)
-  }
-  if past == 2 then {
-    var hash = buffer byte
-    stored (ref s) "installed" (ref hash)
-    var id = arr 32 byte
-    std.blit id hash
-    assert saved_program.launch state id >= 0
-    print "review: launched by the reviewed hash\n"
+  let past = review_files.started ()
+  if past == 3 then {
+    launch state
     return
   }
-  steps state (ref root) (ref s) (2 * past) (if past == 0 then 2 else 6)
+  let tx, rx = channel std.fs.Attach 1
+  let _ = try spawn prog review_files.main rx
+  var root = std.fs.Root { tx }
+  var c = fs_client.connected (ref root)
+  var script = buffer Do
+  if past == 0 then {
+    plan script Seed 0
+    plan script Forward 0
+    plan script Start 2
+    plan script Plan 0
+    plan script Interrupted 0
+    plan script Plan 0
+    plan script Judge 2
+  } else if past == 1 then {
+    plan script Resume 0
+    plan script Judge 2
+    plan script Install 0
+    plan script Judge 2
+    plan script Edit 0
+    plan script Answer 0
+    plan script Moves 0
+    plan script Judge 0
+    plan script Refused 0
+    plan script Again 0
+    plan script Plan 0
+    plan script Judge 1
+    plan script Answer 0
+    plan script Install 0
+    plan script Publish 0
+    plan script Publish 0
+    plan script Parents 2
+    plan script Nothing 2
+    plan script Start 3
+    plan script Plan 0
+    plan script Judge 1
+    plan script Answer 0
+    plan script Publish 0
+    plan script Same 0
+    plan script Parents 3
+    plan script Nothing 3
+    plan script Refusals 0
+  } else {
+    plan script Resume 0
+    plan script Parents 3
+    plan script Same 0
+    plan script Installed 0
+  }
+  steps state (ref root) (ref c) script
 }
 
 fn main boots rchan sys.gateway.Boot = {
