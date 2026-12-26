@@ -453,7 +453,7 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
   look.min (rows.len + BUILTINS + sources.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
 }
 
@@ -654,7 +654,8 @@ const SETTINGS int = -21
 const NETWORK int = -22
 const STORAGE int = -23
 const DATE_TIME int = -24
-const ACCOUNT int = -25
+const APPEARANCE int = -25
+const ACCOUNT int = -26
 const BUILTINS int = -ACCOUNT
 const TOGGLES int = BUILTINS + sources.LIMIT + 1
 
@@ -710,6 +711,7 @@ fn separate pane ref Browser = {
   let root = if folder id then id else parent id
   let window = frame.FILES - i
   windows[i] = Browser { window = window }
+  appearance.page.forms[i] = appearance.page.Form { }
   let other = ref windows[i]
   showplace other Place { root, id, pane.place.target }
   expand other root
@@ -783,6 +785,7 @@ fn title id int -> str = {
   if id == NETWORK then return "Network"
   if id == STORAGE then return "Storage"
   if id == DATE_TIME then return "Date & Time"
+  if id == APPEARANCE then return "Appearance"
   if id == ACCOUNT then return "Account"
   "My Garden"
 }
@@ -822,6 +825,7 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if id == NETWORK then return icons.Globe
   if id == STORAGE then return icons.DiskDrive
   if id == DATE_TIME then return icons.Garden
+  if id == APPEARANCE then return icons.Things
   if id == ACCOUNT then return icons.Person
   icons.Finder
 }
@@ -854,7 +858,7 @@ fn showplace pane ref Browser, target Place = {
     finder.leave pane.window
     trim (finder.page pane.window).message
   }
-  if pane.place.id == DATE_TIME then trim (finder.page pane.window).message
+  if pane.place.id == DATE_TIME || pane.place.id == APPEARANCE then trim (finder.page pane.window).message
   work.leave pane
   pane.place = target
   if running.item target.id then running.selectcell pane
@@ -1098,7 +1102,7 @@ fn sidebar pane ref Browser, width int = {
 
 fn rule = std.ui.rect { w = std.ui.FILL, h = 1, color = look.colors.rule }
 fn heading text str = std.ui.label text look.colors.text 16 true
-fn largeicon icon std.ui.icons.Icon = look.sizedicon icon look.colors.text 32
+fn largeicon icon std.ui.icons.Icon = look.sizedicon icon look.colors.text look.colors.window 32
 fn newdrawing pane ref Browser = if button 2 "New Drawing..." std.ui.icons.Plus true then edit pane Create ""
 
 fn link pane ref Browser, id int, note str, value str = {
@@ -1361,6 +1365,7 @@ fn footer pane ref Browser, id int, i int, w int = {
   }
 }
 
+-- Another program can add a theme, and a folder cannot be waited on.
 fn detail pane ref Browser, w int = {
   use std.ui
   let id = pane.place.id
@@ -1369,6 +1374,7 @@ fn detail pane ref Browser, w int = {
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
     look.icon (if id == FIND then ui.icons.Things else symbol pane id) look.colors.text
     if i >= 0 then filename i look.colors.text else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else if id == FIND then "Find a Program" else title id) look.colors.text ui.Start
+    if id == APPEARANCE && look.button 63 "Refresh" false then document.reread (ref appearance.sheets[appearance.THEME].link)
     if sources.dynamic id && (sources.node id).kind == sources.Chat then {
       if look.button 62 "Review Changes" false then reveal pane (work.roots[(sources.node id).thread] - 2)
     } else if sources.here id && pane.window == frame.FILES then {

@@ -2410,9 +2410,14 @@ edits, breaks, repairs and removes them from another session, and each
 desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
+Run the same two boots with `home_appearance` in place of `home_clock`.
+Each desktop keeps its own [colors](home.md#the-appearance-document) while
+both edit one theme. Expect `home_appearance: ok` from each.
+
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
-to change the offset in Home's Settings and in the text editor, reboot
-and find it kept, with a screenshot of each step. It uses a disposable store.
+to change the offset and the colors in Home's Settings and in the text
+editor, reboot and find them kept, with a screenshot of each step. It uses
+a disposable store.
 
 ### Drawings in Home
 

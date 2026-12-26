@@ -29,7 +29,7 @@ fn nap woke wchan bool = {
 -- other press is made from the text it last showed.
 fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
   use sys.home.clock sys.home sys.home.document std.fs
-  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) fs.Root { root })
+  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) fs.Root { root } "")
   if early != 0 then clock.change early
   while clock.link.busy { hear () }
   for step in steps {
@@ -320,12 +320,12 @@ fn main tx wchan std.fs.Attach = {
   let made = fs.close (ref s) w.file fs.SYNC lost
   let ask3, asks3 = channel document.Ask 1
   let reply3, states3 = channel document.State 1
-  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3 } lost
+  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3, buffer 64 byte } lost
   let settled = asked ask3 states3
   assert settled.file.file == made.info.file && std.ap.equal settled.text "offset_minutes = 45\n"
   let ask4, asks4 = channel document.Ask 1
   let reply4, states4 = channel document.State 1
-  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4 } (std.session.request ())
+  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4, buffer 64 byte } (std.session.request ())
   let unmade = asked ask4 states4
   assert unmade.file.file == 0 && unmade.text.len == 0 && unmade.status == fs.Ok
   print "home_clock: a creation without its reply was found by receipt\n"

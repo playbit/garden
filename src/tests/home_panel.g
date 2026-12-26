@@ -551,7 +551,7 @@ fn settingsvisit = {
   let pane = files.bywindow home.frame.FILES
   files.visit pane files.SETTINGS files.SETTINGS
   let _ = files.makeoutline pane
-  assert files.outline.len == 5 && files.outline[1] == files.NETWORK && files.outline[4] == files.ACCOUNT
+  assert files.outline.len == 6 && files.outline[1] == files.NETWORK && files.outline[5] == files.ACCOUNT
   ui.describe { files.browser pane 771 800 }
   var storage = u64 0
   for i in 0..ui.count {

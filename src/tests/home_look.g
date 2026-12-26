@@ -60,7 +60,61 @@ fn main = {
   p.desktop = 0xDADFE2
   p.title = 0x3E4549
   reads p
+  p.window = 0xFFFFFF
+  p.text = 0x808080
+  icons p
+  p.window = 0x000000
+  icons p
+  p.accent = 0x202020
+  icons p
+  p = look.Palette { window = 0x1E1E1E, text = 0xF0F0F0, accent = 0x2F6FD0, desktop = 0x101418, title = 0xC8CDD2, highlight = 0x00C8FF }
+  skies p
+  p.window = 0xFFFFFF
+  p.text = 0x8A8A8A
+  skies p
+  p.text = 0x000000
+  skies p
+  p.window = 0xF5F0E6
+  p.text = 0x3C3C3C
+  p.sky = 0x000000
+  assert (look.derive p).clock >> 48 == 0x3C00
+  look.colors = look.derive (look.builtin ())
   print "home_look: ok\n"
+}
+
+-- Skyview's clock can be read on any sky, and so can its other words as
+-- far as the window's and the text's colors go. The last palette in main
+-- had a contrast of 1.5 on screen while this was reckoned in linear light.
+fn skies given sys.home.look.Palette = {
+  var p = given
+  for r in 0..6 {
+    for g in 0..6 {
+      for b in 0..6 {
+        use sys.home.look
+        p.sky = u32 (r * 51) << 16 | u32 (g * 51) << 8 | u32 (b * 51)
+        let c = look.derive p
+        let glass = look.mix p.window p.text 0xDFF3FF
+        let under = if c.clock == look.opaque glass then glass else look.mix glass p.sky 0x5E5E5E
+        assert look.contrast c.text (look.opaque under) >= 3
+        assert look.contrast c.skytext c.sky >= 2 || look.contrast c.skytext c.sky >= look.contrast c.text c.sky && look.contrast c.skytext c.sky >= look.contrast c.window c.sky
+      }
+    }
+  }
+}
+
+-- An icon beside text or on an accent stands out from what it is on.
+fn icons p sys.home.look.Palette = {
+  use sys.home.look
+  look.colors = look.derive p
+  let c = look.colors
+  assert look.contrast c.text c.window >= 3
+  assert look.contrast (drawn c.text) c.window >= 3
+  assert look.contrast (drawn c.accenttext) c.accent >= 3
+}
+
+fn drawn ink u64 -> u64 = {
+  use sys.home.look
+  look.opaque (if look.white ink (look.ground ink) then 0xFFFFFF else 0)
 }
 
 fn is name str, got u64, want u64 = if got != want then {
@@ -81,5 +135,6 @@ fn reads p sys.home.look.Palette = {
   assert look.contrast c.text c.chrome >= 4.5 && look.contrast c.text c.selected >= 4.5
   assert look.contrast c.text c.removed >= 4.5 && look.contrast c.text c.added >= 4.5
   assert look.light c.grip != look.light c.desktop && look.light c.pressed != look.light c.desktop
+  assert look.contrast c.skytext c.sky >= 2 && look.contrast c.removed c.window >= 1.05 && look.contrast c.added c.window >= 1.05
   assert look.light c.skypressed != look.light c.sky
 }

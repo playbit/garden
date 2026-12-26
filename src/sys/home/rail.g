@@ -689,7 +689,9 @@ fn caption i int, name str = {
   ui.box { w = ui.FILL, h = GAP, row = true, across = ui.Center, fade = (if transition then 1 else 0), curve = std.scene.EaseOut, duration = 100 } {
     if selected then {
       let close = ui.press 1 { w = BUTTON, h = GAP, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } {
-        ui.box { fade = 0.08 } { look.sizedicon ui.icons.Cross look.colors.title 14 }
+        ui.box { fade = 0.08 } {
+          look.sizedicon ui.icons.Cross look.colors.title look.colors.desktop 14
+        }
       }
       if close.clicked then frame.close id
     } else ui.rect { w = BUTTON }
@@ -717,7 +719,7 @@ fn plus id int = {
   use std.ui
   ui.press 9 { w = GAP, h = BUTTON, along = ui.Center, across = ui.Center, pressed = look.colors.pressed } { p =>
     ui.box { fade = (if id == active then 0.08 else 0.76) } {
-      look.icon ui.icons.Plus look.colors.title
+      look.sizedicon ui.icons.Plus look.colors.title look.colors.desktop ui.icons.SIZE
     }
     if p.clicked then activate id
     options id true p.clicked
@@ -1403,7 +1405,7 @@ fn targets n int, m Map -> bool = {
       let size = ui.min ui.winh (int (32 / zoom))
       ui.box { overlay = true, offsetx = m.left + f32 (ui.winw - size), offsety = y } {
         let close = ui.press 1 { w = size, h = size, along = ui.Center, across = ui.Center, pressed = look.colors.skypressed } {
-          look.sizedicon ui.icons.Cross look.colors.skytext (size / 2)
+          look.sizedicon ui.icons.Cross look.colors.skytext look.colors.sky (size / 2)
         }
         closing = close.clicked
       }
@@ -1425,7 +1427,7 @@ fn targets n int, m Map -> bool = {
 fn contextitem k int, icon std.ui.icons.Icon, text str -> bool = {
   use std.ui
   let hit = ui.press k { row = true, w = ui.FILL, h = int (26 / zoom), padx = int (10 / zoom), gap = int (6 / zoom), across = ui.Center, hover = look.colors.hover, pressed = look.colors.outline } {
-    look.sizedicon icon look.colors.text (int (16 / zoom))
+    look.sizedicon icon look.colors.text look.colors.window (int (16 / zoom))
     ui.label text look.colors.text (int (13 / zoom + 0.5)) false
   }
   hit.clicked
@@ -1483,7 +1485,7 @@ fn clock m Map = {
   ui.key 61001
   ui.box { overlay = true, offsetx = f32 pad, offsety = f32 (m.tall - pad - height), fade = 1 - m.fade } {
     ui.press 1 { row = true, w = width, h = height, padx = dp 8, gap = dp 8, across = ui.Center, clip = true, radius = dp 12, color = look.colors.clock, border = 0.5 / zoom, bordercolor = look.colors.window } { _ =>
-      look.sizedicon ui.icons.Garden look.colors.text (dp 20)
+      look.sizedicon ui.icons.Garden look.colors.text look.colors.window (dp 20)
       ui.cutat (settings.now (width < dp 204)) look.colors.text ui.Start (ui.latin.medium ()) (dp (16 * 64))
     }
   }
@@ -1578,7 +1580,7 @@ fn atlas = {
       ui.key 5008
       ui.box { overlay = true, offsetx = m.left, offsety = m.button } {
         let add = ui.press 1 { w = int (40 / zoom), h = int (24 / zoom), radius = int (4 / zoom), along = ui.Center, across = ui.Center, color = (if slot.create then look.colors.highlight else look.colors.skyfill), pressed = look.colors.skypressed } {
-          look.sizedicon ui.icons.Plus look.colors.skytext (int (16 / zoom))
+          look.sizedicon ui.icons.Plus look.colors.skytext look.colors.sky (int (16 / zoom))
         }
         if add.clicked then { let _ = addrail () }
       }
