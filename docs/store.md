@@ -1246,8 +1246,9 @@ needs more than three members `Full`. An edit that only removes a kind or
 an alias is accepted. Concurrent records can still leave an ordinary body
 beside a revision. The entry is no branch until an edit that follows both
 replaces them. A rename or a close by somebody who had seen fewer saves
-can bring a closed entry back with just those. Only a body written in the catalogue is
-read as a revision. A file on a branch can hold the same bytes.
+can bring a closed entry back with just those. Only a body written in the
+catalogue is read as a revision. A file on a branch can hold the same
+bytes.
 
 The first catalogue record of a project must select every save it has.
 Their receipts move to that branch. A peer can write it only into an
