@@ -155,14 +155,17 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                     other = peers[1] if sock is peers[0][1] else peers[0]
                     if inventory_cut and recovered is None and sock is peers[0][1]:
                         n = min(opening, len(data))
-                        other[1].sendall(data[:n])
-                        opening -= n
                         queued.extend(data[n:])
-                    else:
+                        data = data[:n]
+                        opening -= n
+                    try:
                         other[1].sendall(data)
+                    except (BrokenPipeError, ConnectionResetError):
+                        until = 0  # that guest is gone, and its log says why
                 else:
                     open_ports.remove(sock)
-        raise AssertionError("\n".join(log[-4400:] for log in logs))
+        logs = [f"runner {vm.poll()}\n{console.read_text(errors='replace')[-4400:]}" for vm, _, console in peers]
+        raise AssertionError("\n".join(logs))
 
 
 def check_projects(tmp):
