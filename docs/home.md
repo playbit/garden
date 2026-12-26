@@ -1980,10 +1980,26 @@ sequenceDiagram
 #### Several versions of one project
 
 A project appears beside Personal under File Systems, with a row for
-each version Home was given. A version is a branch or one exact
-revision. Every version has its own files, though a file keeps its
-number in all of them, so Home names the version beside each file and
-in the title of each window.
+each version. A version is a branch or one exact revision. Every version
+has its own files, though a file keeps its number in all of them, so Home
+names the version beside each file and in the title of each window.
+
+**New Branch...** on a version's page starts from exactly what that
+version shows: the last save of a branch, or the revision itself. Text
+not saved yet stays in its window, and the prompt says so. **Rename...**
+and **Close...** act for everybody who has the project. Saves of a closed
+branch stay in the project's history. The branch the project began with
+cannot be closed. The page says who sees a save, which is everybody who
+has the project, and names no one, since Home is given no list of people.
+
+A branch is an entry in the
+[project's own directory](file_system.md#branches-of-a-project), so Home
+keeps no list of its own. A cell for each project holds its root, reads
+that directory and makes these changes. A slow project therefore keeps no
+other waiting while Home lists it. While one of its pages is on screen
+Home looks again every two seconds, because a wait covers one file and
+there is none for a directory. Home shows 64 branches of a project, and
+four projects.
 
 Open Cove in Main, then its alias First in Draft. Two drawings run, since
 an open window belongs to the pair of version and file. Opening Second,
@@ -2011,10 +2027,12 @@ garden:1/revision/<revision>/100/<project>
 ```
 
 **Open Link...** on the project's page takes either. A link grants
-nothing. Home looks only among the versions it holds, so a branch it was
-not given, one that was closed and one that never was give the same
+nothing. Home looks only in the projects it was given, so a branch it
+cannot open, one that was closed and one that never was give the same
 answer. A closed branch keeps its number, and a new branch that takes
-its name does not get its links.
+its name does not get its links. A revision link opens even when no
+branch shows that revision any more. Home asks the project for it first,
+and adds its row only when the project has it.
 
 An open keeps the version it was asked in and Home holds the selection
 until it finishes. Home checks its access again after each wait, before
@@ -2038,10 +2056,10 @@ flowchart LR
 ```
 
 An installed desktop does not hand Home a project yet. The
-[scenario](running.md#two-versions-of-a-project-in-home) supplies three
-real roots. Home cannot tell who receives the saves of a branch and says
-so on its page. Every request to a project takes Home's one file worker,
-so a project that is slow to answer also holds up Personal.
+[scenario](running.md#two-versions-of-a-project-in-home) supplies the
+root of a real one. Opening a file and reading a folder still take Home's
+one file worker, so a project that is slow to open also holds up
+Personal.
 
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,

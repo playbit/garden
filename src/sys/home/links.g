@@ -90,10 +90,24 @@ fn parse whole str -> opt Link = {
 -- Home was not given and a branch that never was all read the same.
 fn open pane ref files.Browser -> std.fs.Status = {
   if let link = parse pane.input[0..pane.field.len] then {
-    let v = projects.reach link.selector
+    let v = views.find link.selector
     if v < 0 || !views.granted v then return std.fs.Missing
     files.choice = files.Entry { view = v, id = link.file }
     return std.fs.Ok
   }
   std.fs.Invalid
+}
+
+-- Whether the field still holds a link into this version.
+fn names pane ref files.Browser, s views.Selector -> bool = {
+  if let link = parse pane.input[0..pane.field.len] then return views.same link.selector s
+  false
+}
+
+-- An exact revision that no window has shown yet.
+fn unseen pane ref files.Browser -> opt views.Selector = {
+  if let link = parse pane.input[0..pane.field.len] then {
+    if !std.ap.equal link.selector.revision (arr 32 byte) && views.find link.selector < 0 then return Some link.selector
+  }
+  None
 }

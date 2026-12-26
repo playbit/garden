@@ -284,6 +284,7 @@ fn ask pane ref Browser, action Action = {
   }
   if branching action then return projects.submit pane action
   if action == OpenLink then {
+    if let s = links.unseen pane then return projects.seek pane s
     status = links.open pane
     pending = Open
     if status != std.fs.Ok then return std.ui.again ()

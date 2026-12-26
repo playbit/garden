@@ -245,6 +245,12 @@ def first(shot):
     wait('"This link leads to nothing you can open[^"]*"')
     shot("refused")
     click("Cancel")
+    # The project is asked for a revision it never had. That leaves no row.
+    kind, sort, revision, rest = pinned.split("/", 3)
+    paste("/".join((kind, sort, "2" + revision[1:], rest)))
+    wait('"This link leads to nothing you can open[^"]*"')
+    assert len(set(re.findall('"Revision [^"]+"', garden("tree")))) == 1
+    click("Cancel")
     paste(link[:-3])
     wait('"This (link leads to nothing|is not a link)[^"]*"')
     click("Cancel")

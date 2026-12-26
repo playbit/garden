@@ -34,10 +34,10 @@ fn filesystem v int -> arr 16 byte = if v == PERSONAL then drawings.disk.id else
 -- An exact revision accepts no writes and never changes.
 fn exact v int -> bool = v != PERSONAL && !std.ap.equal all[v].selector.revision (arr 32 byte)
 
+fn same a Selector, b Selector -> bool = std.ap.equal (encode a) (encode b)
+
 fn find s Selector -> int = {
-  for v in PERSONAL + 1..all.len {
-    if std.ap.equal (encode all[v].selector) (encode s) then return v
-  }
+  for v in PERSONAL + 1..all.len { if same all[v].selector s then return v }
   -1
 }
 

@@ -7,7 +7,7 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4
 
 -- branch, or revision when that is not zero, is what the order is about.
 type Order = rec
@@ -40,14 +40,18 @@ fn main start Start = {
   var root = std.fs.Root { clone start.root.tx }
   for order in start.orders {
     let status, made = perform (ref root) order
-    let listed = if status == std.fs.Ok then list (ref root) start.project (clone start.events) else status
-    if !send start.events Event { project = start.project, kind = order.kind, status = listed, made = made } then return
+    let listed = if status == std.fs.Ok && order.kind != Find then list (ref root) start.project (clone start.events) else status
+    if !send start.events Event { project = start.project, kind = order.kind, revision = order.revision, status = listed, made = made } then return
   }
 }
 
 fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
   use std.fs
   if order.kind == List then return fs.Ok, 0
+  if order.kind == Find then {
+    let found, _ = fs.exact root order.revision
+    return found, 0
+  }
   let status, grant = fs.session root
   if status != fs.Ok then return status, 0
   var s = try grant
@@ -131,7 +135,9 @@ type Project = rec
   acting bool,
   looked MonoTime,
   first int,
-  window int
+  window int,
+  staged buffer 64 Event,
+  more bool
 
 const LIMIT int = 4
 
@@ -144,7 +150,6 @@ global events opt rchan Event
 type Feed = rec tx opt wchan Event
 
 global feed Feed
-global staged buffer 64 Event
 
 -- The caller decides which projects a person has. Home keeps the root and
 -- gives every program a session on one file of one branch.
@@ -187,7 +192,7 @@ fn order i int, o Order, window int -> bool = {
 }
 
 fn find filesystem arr 16 byte -> int = {
-  for i in 0..all.len { if std.ap.equal all[i].filesystem filesystem then return i }
+  for i in 0..count { if std.ap.equal all[i].filesystem filesystem then return i }
   -1
 }
 
@@ -212,20 +217,23 @@ fn take event opt Event = {
     events = None
     return
   }
+  let p = ref all[e.project]
   if e.branch != 0 then {
-    if staged.len < 64 then push staged e
+    if p.staged.len < 64 then push p.staged e else p.more = true
     return
   }
-  let p = ref all[e.project]
   if e.kind == List then p.looking = false else p.acting = false
+  if e.kind == Find then return found e
   if e.status == std.fs.Ok then arrived e.project
-  trim staged
+  trim p.staged
+  p.more = false
   if e.kind != List then answered p.window e.status e.made p.filesystem
 }
 
+-- A list that did not fit does not say which branches closed.
 fn arrived i int = {
   let p = ref all[i]
-  for e in staged {
+  for e in p.staged {
     if p.first == 0 || e.branch < p.first then {
       p.first = e.branch
       p.filesystem = e.filesystem
@@ -235,11 +243,12 @@ fn arrived i int = {
     if v < 0 || !views.granted v then if let root = lend i then v = views.admit s p.name e.name root
     if v >= 0 then views.saved v e.name e.revision e.apart
   }
+  if p.more then return
   for v in views.PERSONAL + 1..views.all.len {
     let s = views.all[v].selector
     if views.exact v || !std.ap.equal s.filesystem p.filesystem then continue
     var open = false
-    for e in staged { if e.branch == s.branch then open = true }
+    for e in p.staged { if e.branch == s.branch then open = true }
     if !open && views.granted v then {
       views.withdraw v
       views.all[v].closed = true
@@ -312,20 +321,32 @@ fn answered window int, status std.fs.Status, made int, filesystem arr 16 byte =
   if frame.front () == window then std.ui.letgo ()
   if made != 0 then {
     let v = views.find { filesystem = filesystem, branch = made }
-    if v >= 0 then files.reveal pane (views.top v)
+    if v >= 0 then files.reveal pane (views.top v) else files.status = std.fs.Full
   }
 }
 
--- A link to a revision needs no branch that still shows it. The project
--- answers whether it has that revision when the file is opened.
-fn reach s views.Selector -> int = {
-  let v = views.find s
-  if v >= 0 || std.ap.equal s.revision (arr 32 byte) then return v
+-- A link to a revision needs no branch that still shows it. Ask the
+-- project first, so that a link to nothing leaves no row behind.
+fn seek pane ref files.Browser, s views.Selector = {
   let i = find s.filesystem
-  if i < 0 then return -1
-  let root = if let r = lend i then r else return -1
+  files.requester = pane.window
+  files.status = if i < 0 then std.fs.Missing else if order i { kind = Find, revision = s.revision } pane.window then std.fs.Ok else std.fs.Busy
+  std.ui.again ()
+}
+
+-- The person may have cancelled or typed another link meanwhile.
+fn found e Event = {
+  let p = ref all[e.project]
+  let pane = files.bywindow p.window
+  std.ui.again ()
+  let s = views.Selector { filesystem = p.filesystem, revision = e.revision }
+  if pane.editing != files.OpenLink || !links.names pane s then return
+  files.requester = p.window
+  files.status = e.status
+  if e.status != std.fs.Ok then return
   let short = std.base58.encode s.revision
   var name = look.words "Revision "
   data.add (ref name) short[0..6]
-  views.admit s all[i].name name root
+  let root = if let r = lend e.project then r else return
+  if views.admit s p.name name root < 0 then files.status = std.fs.Full else files.ask pane files.OpenLink
 }
