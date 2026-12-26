@@ -242,8 +242,18 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
   }
 }
 
+-- Room is the caller's to check.
+fn text pool ref ssa.Pool, bytes str = {
+  std.blit pool.bytes[pool.n..pool.n + bytes.len] bytes
+  pool.n = pool.n + bytes.len + 1
+  pool.bytes[pool.n - 1] = 0
+}
+
 -- Store a key and its full schema consecutively in the literal pool.
 -- The schema digest alone cannot describe an earlier stored layout.
+-- The type and the full name after them are for the warning of a
+-- development start (lang/native/persist.c drop). A frozen closure has
+-- no line of the source tree to give.
 fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, member u32, prefix str, ty u32, g ref ssa.source.Global -> str = {
   let space, key = placement.key tree prefix member
   if space.len != 0 && g.space == 0 then return "missing bound storage"
@@ -252,17 +262,22 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   var schema = shape.Writer { }
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
-  let size = key.len + 1 + schema.bytes.len
+  var named = describe.Text { }
+  describe.write named t tree ty
+  let d = tree.definitions[int member]
+  let name = tree.input.source[d.name..d.end]
+  let size = key.len + schema.bytes.len + named.bytes.len + name.len + 3
   if !ssa.fits pool size then return "literal pool capacity"
   g.name = u32 pool.n
   g.length = u16 key.len
   g.schema_len = u16 schema.bytes.len
   g.size = row.size
   ssa.extend pool size
-  std.blit pool.bytes[pool.n..pool.n + key.len] key
-  pool.bytes[pool.n + key.len] = 0
-  std.blit pool.bytes[pool.n + key.len + 1..pool.n + size] schema.bytes[0..schema.bytes.len]
-  pool.n = pool.n + size
+  text pool key
+  std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
+  pool.n = pool.n + schema.bytes.len
+  text pool named.bytes[0..named.bytes.len]
+  text pool name
   ""
 }
 
@@ -479,6 +494,7 @@ fn finish_assets obj ref arm64.object.File, pool ref ssa.Pool, count int -> bool
 
 -- A scrub body also enters the C and assembly scrub wrappers.
 -- Private records own the default store even when there are no roots.
+-- The root's type and full name follow, as persistent stores them.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   use arm64.object
   var p = input.Program { }
@@ -560,6 +576,17 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
         store pool.bytes (pool.n + j * 8) (input.read data (source + 1 + j)).imm
       }
       pool.n = pool.n + g.schema_len
+      var next = source + 1 + (g.schema_len + 7) / 8
+      for _ in 0..2 {
+        let len = (input.read data next).id
+        ssa.extend pool len
+        for j in 0..(len + 7) / 8 {
+          store pool.bytes (pool.n + j * 8) (input.read data (next + 1 + j)).imm
+        }
+        pool.bytes[pool.n + len] = 0
+        pool.n = pool.n + len + 1
+        next = next + 1 + (len + 7) / 8
+      }
     }
   }
   for i in 1..p.count + 1 {
