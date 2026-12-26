@@ -1242,10 +1242,13 @@ What the entry selects there must equal the save's own context exactly.
 An entry's revision only grows. A catalogue edit that would drop a save
 the entry has returns `Conflict`, one that would put another body over a
 revision or give the entry a kind or an alias `Invalid`, and one that
-needs more than three members `Full`. Concurrent records can still leave
-an ordinary body beside a revision. The entry is no branch until an edit
-that follows both replaces them. Only a body written in the catalogue is
-read as a revision. A file on a branch can hold the same bytes.
+needs more than three members `Full`. An edit that only removes a kind or
+an alias is accepted. Concurrent records can still leave an ordinary body
+beside a revision. The entry is no branch until an edit that follows both
+replaces them. A rename or a close by somebody who had seen fewer saves
+can bring a closed entry back with just those. Only a body written in the
+catalogue is read as a revision. A file on a branch can hold the same
+bytes.
 
 The first catalogue record of a project must select every save it has.
 Their receipts move to that branch. A peer can write it only into an

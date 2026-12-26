@@ -1092,8 +1092,7 @@ fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
     if known != fs.Ok then return fs.Reply { status = known }
   } else {
     if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
-    views.show view
-    let ready = views.selection view (views.extent view)
+    let ready = views.installed view
     for t in compact.parents (collection.contextof ready) { push tokens t }
   }
   let status, tips = revision.reduce tokens
