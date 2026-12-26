@@ -7,7 +7,7 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#byte List#0 | Fork#1 | Rename#2 | Close#3
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3
 
 -- branch, or revision when that is not zero, is what the order is about.
 type Order = rec
@@ -21,6 +21,7 @@ type Order = rec
 -- not finish lists nothing. made is the branch that a Fork started.
 type Event = rec
   project int,
+  kind OrderKind,
   branch int,
   name buffer 64 byte,
   filesystem arr 16 byte,
@@ -40,7 +41,7 @@ fn main start Start = {
   for order in start.orders {
     let status, made = perform (ref root) order
     let listed = if status == std.fs.Ok then list (ref root) start.project (clone start.events) else status
-    if !send start.events Event { project = start.project, status = listed, made = made } then return
+    if !send start.events Event { project = start.project, kind = order.kind, status = listed, made = made } then return
   }
 }
 
@@ -51,11 +52,7 @@ fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
   if status != fs.Ok then return status, 0
   var s = try grant
   if order.kind == Fork then {
-    let exact = !std.ap.equal order.revision (arr 32 byte)
-    let shown, view = if exact then fs.exact root order.revision else fs.branch root order.branch
-    if shown != fs.Ok then return shown, 0
-    var origin = try view
-    let read, bytes = fs.revision (ref origin)
+    let read, bytes = body root (ref s) order
     if read != fs.Ok then return read, 0
     let f = fs.open (ref s) order.name (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
     if f.status != fs.Ok then return f.status, 0
@@ -69,6 +66,20 @@ fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
   let folder = fs.lookup (ref s) 1
   if folder.status != fs.Ok then return folder.status, 0
   (fs.move (ref s) f folder order.name fs.EXCLUSIVE order.request).status, 0
+}
+
+-- The bytes that name what a version shows now.
+fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status, std.fs.Revision = {
+  use std.fs
+  if std.ap.equal order.revision (arr 32 byte) then {
+    let status, bytes = fs.selected s order.branch
+    return status, bytes
+  }
+  let status, view = fs.exact root order.revision
+  if status != fs.Ok then return status, buffer 80 byte
+  var origin = try view
+  let read, bytes = fs.revision (ref origin)
+  read, bytes
 }
 
 const MAGIC str = "GRDNREV2"
@@ -93,6 +104,11 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
       let more, _ = fs.head (ref s) row.file 1
       var e = Event { project = project, branch = info.file, filesystem = info.filesystem, apart = n > 32 || more == fs.Ok }
       std.blit e.revision info.descriptor[32..64]
+      if more == fs.Ok then {
+        let all, bytes = fs.selected (ref s) info.file
+        if all != fs.Ok then return all
+        e.revision = sha256 bytes
+      }
       for b in row.data[0..look.fit row.data[0..row.count] 64] { push e.name b }
       if !send events e then return fs.Offline
     }
@@ -111,15 +127,18 @@ type Project = rec
   root opt std.fs.Root,
   orders opt wchan Order,
   child opt cell,
-  busy bool,
+  looking bool,
+  acting bool,
   looked MonoTime,
   first int,
-  window int,
-  kind OrderKind
+  window int
 
 const LIMIT int = 4
 
-global all buffer LIMIT Project
+-- A counted buffer cannot hold channels, so count says how many there are.
+global all arr LIMIT Project
+
+global count int
 global events opt rchan Event
 
 type Feed = rec tx opt wchan Event
@@ -130,8 +149,8 @@ global staged buffer 64 Event
 -- The caller decides which projects a person has. Home keeps the root and
 -- gives every program a session on one file of one branch.
 fn supply name str, root std.fs.Root -> bool = {
-  if all.len == LIMIT then return false
-  if all.len == 0 then {
+  if count == LIMIT then return false
+  if count == 0 then {
     let tx, rx = channel Event 1
     feed.tx = Some tx
     events = Some rx
@@ -143,23 +162,26 @@ fn supply name str, root std.fs.Root -> bool = {
   let held = f.tx
   if let tx = held then {
     f.tx = Some (clone tx)
-    p.child = spawn prog main Start { all.len, std.fs.Root { clone root.tx }, orders, tx }
+    p.child = spawn prog main Start { count, std.fs.Root { clone root.tx }, orders, tx }
   }
   p.root = Some root
-  push all p
-  order (all.len - 1) { } 0
+  all[count] = p
+  count = count + 1
+  order (count - 1) { } 0
 }
 
+-- An action waits behind a look that is under way, and nothing else.
 fn order i int, o Order, window int -> bool = {
   let p = ref all[i]
-  if p.busy then return false
+  if p.acting || o.kind == List && p.looking then return false
   select {
     send p.orders o ok => if !ok then return false
     default => return false
   }
-  p.busy = true
-  p.window = window
-  p.kind = o.kind
+  if o.kind == List then p.looking = true else {
+    p.acting = true
+    p.window = window
+  }
   p.looked = monotime ()
   true
 }
@@ -181,7 +203,7 @@ fn shown v int = {
   if i < 0 then return
   let p = ref all[i]
   let next = p.looked + AGAIN * 1sec
-  if !p.busy && monotime () >= next then { let _ = order i { } 0 }
+  if !p.looking && monotime () >= next then { let _ = order i { } 0 }
   due = Some (monotime () + AGAIN * 1sec)
 }
 
@@ -195,11 +217,10 @@ fn take event opt Event = {
     return
   }
   let p = ref all[e.project]
-  let asked = p.kind
-  p.busy = false
+  if e.kind == List then p.looking = false else p.acting = false
   if e.status == std.fs.Ok then arrived e.project
   trim staged
-  if asked != List then answered p.window e.status e.made p.filesystem
+  if e.kind != List then answered p.window e.status e.made p.filesystem
 }
 
 fn arrived i int = {
@@ -240,7 +261,7 @@ fn lend i int -> opt std.fs.Root = {
 
 fn busy v int -> bool = {
   let i = find (views.filesystem v)
-  i < 0 || all[i].busy
+  i < 0 || all[i].acting
 }
 
 fn first v int -> bool = {

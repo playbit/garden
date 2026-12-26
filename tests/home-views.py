@@ -151,7 +151,7 @@ def talk(version):
     outline(version)
     wait(f'"Cove   /   {version}"[\\s\\S]*"(No messages yet|1 message|\\d+ messages)"')
     click("Conversation")
-    wait('"Message"|"You no longer have access to this version."')
+    wait('"Message"|"This branch is closed[^"]*"')
 
 
 def write(text):

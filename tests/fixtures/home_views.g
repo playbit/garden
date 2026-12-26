@@ -57,6 +57,7 @@ fn person start Person = {
     branch_identity.seed (ref s) (ref root) (fs.branchview main)
   }
   try send start.ready true
+  if start.stage != 0 then return
   loop {
     std.time.sleep 500ms
     let hers = branch (ref root) "Anna"

@@ -602,6 +602,7 @@ fn file pane ref files.Browser, id int, w int = {
   }
 }
 
+-- Saves made apart have no one revision until somebody saves again.
 fn footer pane ref files.Browser = {
   use std.ui
   let id = pane.place.id
@@ -628,7 +629,7 @@ fn footer pane ref files.Browser = {
         let _ = clip.publish (links.text all[n.view].selector n.entry.id)
       }
       let shown = if exact n.view then all[n.view].selector.revision else all[n.view].revision
-      if !std.ap.equal shown (arr 32 byte) && files.button 56 "Copy Revision Link" icons.Copy false then {
+      if !all[n.view].apart && !std.ap.equal shown (arr 32 byte) && files.button 56 "Copy Revision Link" icons.Copy false then {
         let _ = clip.publish (links.text { filesystem = filesystem n.view, revision = shown } n.entry.id)
       }
     }
