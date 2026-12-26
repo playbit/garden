@@ -91,7 +91,10 @@ fn decode pool ref Pool, word str -> str = {
       c = byte decoded
       i = i + 1
     }
-    if pool.n == linker.PROGRAM_MAX then return "literal pool capacity"
+    if pool.n == linker.PROGRAM_MAX then {
+      pool.oversized = true
+      return "literal pool capacity"
+    }
     pool.bytes[pool.n] = c
     pool.n = pool.n + 1
   }
@@ -102,7 +105,7 @@ fn decode pool ref Pool, word str -> str = {
 -- address even when several of the arguments are empty.
 fn text f ref Func, s ref Builder, pool ref Pool, tree ref types.Source, first u32, joined bool -> str = {
   let start = pool.n
-  if start >= linker.PROGRAM_MAX then return "literal pool capacity"
+  if !fits pool 1 then return "literal pool capacity"
   var id = first
   while id != 0 {
     let arg = types.operand tree id
@@ -2641,7 +2644,7 @@ fn schema_literal f ref Func, s ref Builder, pool ref Pool, tree ref types.Sourc
   var w = compiler.shape.Writer { message = message }
   compiler.shape.write w t tree id false
   if w.failed || w.invalid || t.error.len != 0 || w.bytes.len == 0 then return "unsupported codec schema"
-  if w.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  if !fits pool w.bytes.len then return "literal pool capacity"
   extend pool w.bytes.len
   std.blit pool.bytes[pool.n..pool.n + w.bytes.len] w.bytes[0..w.bytes.len]
   let schema = emit f s { op = DATA, ty = PTR, imm = pool.n }
@@ -2677,7 +2680,7 @@ fn value_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     }
     let body = tree.nodes[int tree.nodes[int item.a].a]
     let size = 2 + 8 * int (boot.count tree body.a)
-    if size > 4096 || pool.n > linker.PROGRAM_MAX - size then return "enum schema capacity"
+    if size > 4096 || !fits pool size then return "enum schema capacity"
     extend pool size
     pool.bytes[pool.n] = 0xff
     pool.bytes[pool.n + 1] = byte (input.width tag / 8)
@@ -2981,7 +2984,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
   ""
 }
 
--- A fixed record uses an inline destination and the checked schema.
+-- A fixed message uses an inline destination and the checked schema.
 -- A byte message uses a stack header and no schema.
 fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
   var dst = 0
@@ -4037,7 +4040,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if imports.documents && instance.persistent_call word then return object_call f s pool imports tree t inferred targets stack depth step n word
     if lex.same word "sourceof" then {
       let member = compiler.fold.declaration tree (types.operand tree n.b)
-      if member < 0 || pool.n > linker.PROGRAM_MAX - 32 then return "source digest capacity"
+      if member < 0 || !fits pool 32 then return "source digest capacity"
       let base = emit f s { op = DATA, ty = PTR, imm = pool.n }
       extend pool 32
       std.blit pool.bytes[pool.n..pool.n + 32] tree.definitions[member].hash
@@ -4493,7 +4496,7 @@ fn program_digest f ref Func, s ref Builder, imports ref Imports, pool ref Pool,
   let member = compiler.fold.declaration tree (types.operand tree n.b)
   for row in imports.programs {
     if int row.member != member then continue
-    if pool.n > linker.PROGRAM_MAX - 32 then return "program digest capacity"
+    if !fits pool 32 then return "program digest capacity"
     extend pool 32
     std.blit pool.bytes[pool.n..pool.n + 32] row.digest
     let src = emit f s { op = DATA, ty = PTR, imm = pool.n }
@@ -4531,7 +4534,7 @@ fn admission f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   var found = false
   for row in imports.programs {
     if row.member != code.NAMED + item.plain then continue
-    if pool.n > linker.PROGRAM_MAX - 32 then return "admission metadata capacity"
+    if !fits pool 32 then return "admission metadata capacity"
     extend pool 32
     std.blit pool.bytes[pool.n..pool.n + 32] row.digest
     putwide s (emit f s { op = DATA, ty = PTR, imm = pool.n }) (aggregate.literal f s 32)
@@ -4569,6 +4572,8 @@ fn admission f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
 -- order. The application runtime consumes the arguments on refusal too.
 -- sys_cell_spawn uses a 32-byte boot digest and a 64-byte
 -- cell name, followed by 65-byte namespace names, all padded.
+-- The runtime copies a fixed message from an address. Materialize
+-- the evaluated scalar at its wire width, including floating point.
 fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
   let call = resolve.invocation tree.nodes n
   let head = instance.program_head tree call
@@ -4599,7 +4604,7 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
       }
     }
     if !found then return "missing program interface"
-    if pool.n > linker.PROGRAM_MAX - size then return "program metadata capacity"
+    if !fits pool size then return "program metadata capacity"
     extend pool size
     std.blit pool.bytes[pool.n..pool.n + 32] digest
     for i in 32..size { pool.bytes[pool.n + i] = 0 }
@@ -4626,7 +4631,12 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   var slots = arr input.MESSAGE_FIELDS int
   var width = 0
   var direction = 0
-  if endpoint item then direction = handle_role item else if item.kind == types.Named then {
+  if endpoint item then direction = handle_role item else if input.scalar (scalar item.kind) then {
+    width = int (placement.width item.kind)
+    direction = 4
+    let value = take s
+    put s (bind_scalar f s value ADDRESS)
+  } else if item.kind == types.Named then {
     let row = t.layouts[int item.plain]
     if row.shape > placement.HELD || row.size == 0 || row.size > 4000 || row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported program message"
     width = int row.size
@@ -4756,7 +4766,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
         while first > 0 && word[first - 1] != 46 { first = first - 1 }
         word = word[first..end]
       }
-      if word.len == 0 || word.len >= 64 || pool.n > linker.PROGRAM_MAX - 64 then return "child name capacity"
+      if word.len == 0 || word.len >= 64 || !fits pool 64 then return "child name capacity"
       extend pool 64
       std.blit pool.bytes[pool.n..pool.n + word.len] word
       for i in word.len..64 { pool.bytes[pool.n + i] = 0 }
@@ -5613,7 +5623,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
   if entry == 0 then {
     let word = fault_name tree decl
-    if word.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+    if !fits pool word.len then return "literal pool capacity"
     extend pool word.len
     f.name = pool.n
     f.length = word.len
@@ -5715,7 +5725,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         put s boot_arg
         if message != 0 then {
           locals = 1
-          s.path.slots[1] = message
+          let param = t.items[int t.items[int signature].a]
+          let ty = scalar (instance.outer t param.a).kind
+          s.path.slots[1] = if input.scalar ty then aggregate.read f s message ty else message
           if imports.message_size == 0 || imports.message_type != 0 then homes[1] = 1
           if imports.owner != 0 then {
             if t.items[int imports.owner].kind == types.Program then s.path.slots[1] = aggregate.read f s message input.CAP else retain f s imports 1 imports.owner

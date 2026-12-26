@@ -30,6 +30,23 @@ def application(tree, name, profile):
     return struct.pack("<I", 0xfffffff8) + root + lex.unit(data) + target + lex.unit(page) + sdk
 
 
+def scalar_entries(tree):
+    # Each selected child checks the argument after the real first-message
+    # handoff. Include high bits and negative values at each native width.
+    values = {"int": "-4294967297", "i8": "-119", "byte": "254", "i16": "-256", "u16": "65534",
+              "i32": "-8765432", "u32": "4100000000", "u64": "0xffffffffffffffff",
+              "bool": "true", "f32": "1.25", "float": "-1.125"}
+    workers = "".join(f"fn check_{ty} x {ty} = {{ assert x == {x} }}\n" for ty, x in values.items())
+    calls = "".join(f"  let c_{ty} = try spawn prog check_{ty} ({x})\n  assert try await c_{ty} == 0\n"
+                    for ty, x in values.items())
+    (tree / "probe.g").write_text(workers + "fn main = {\n" + calls + "}\n")
+    requests = {}
+    for name in ["main", *("check_" + ty for ty in values)]:
+        root, pack, _, _ = snapshot.freeze(tree, "probe." + name)
+        requests["scalar_" + name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    return requests
+
+
 def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
@@ -2170,7 +2187,6 @@ def qualify(model_dir, scanners):
         (nested, "constructor capacity"),
         ('fn f x ref arr byte = { let _ = copy { x } }\nfn main = { var a = copy "x"; f a }',
          "expected local array reference"),
-        ("fn main x int = { }", "unsupported application entry"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2243,6 +2259,9 @@ fn main = {
     # descriptors differently. Compare whole images across stages.
     root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
     source_cases = {"compiler.sized": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
+    with tempfile.TemporaryDirectory() as tmp:
+        scalars = scalar_entries(Path(tmp))
+        source_cases.update(scalars)
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record.
     for name, text in [
@@ -2340,19 +2359,27 @@ fn main = {
             del cases[name]
         print(program, "missing model refusal and fixture run passed")
 
-    # Supply a real first message to the source-built record receiver.
+    # Supply real first messages to the source-built receivers.
     with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
         home = Path(tmp).relative_to(Path.cwd())
         caller = home / "caller.bin"
         caller.write_bytes(images["caller", profiles[0][0]])
         child = home / "record.bin"
         child.write_bytes(images["record_entry", profiles[0][0]])
-        choice = subprocess.check_output(["python3", "tools/selection.py", "0", caller, "--fixture", child], text=True)
-        log = subprocess.check_output(["./run.sh", "incognito=1", choice.strip(), caller],
-                                      text=True, stderr=subprocess.STDOUT, timeout=90)
-        assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
+        scalar_bins = []
+        for name in scalars:
+            path = home / (name + ".bin")
+            path.write_bytes(images[name, profiles[0][0]])
+            scalar_bins.append(path)
+            del source_cases[name]
+        for parent, *children in ([caller, child], scalar_bins):
+            choice = catalog.selection(parent, *children)
+            log = subprocess.check_output(["./run.sh", "incognito=1", choice, parent],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert "cell 0: exit 0:" in log and ": fault:" not in log, log[-1800:]
+            assert log.count("spawned by cell 0") == len(children), log[-1800:]
         del cases["caller"], cases["record_entry"], cases["nested_entry"]
-        print("record entry passed")
+        print("record and scalar entries passed")
         # Run the source-built driver and its per-request compiler cell.
         driver = home / "driver.bin"
         driver.write_bytes(images["driver", profiles[0][0]])
