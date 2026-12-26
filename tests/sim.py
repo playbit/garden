@@ -129,7 +129,9 @@ def dumped():
     scenario = OUT / "home_frames.sim"
     scenario.write_text(text[:text.index("shot maximize")].replace("boot home=0", "boot frames=13 home=0")
                         + "shot dumped\nexpect presented == 13\nexpect shown == 12\n")
-    frames = [ROOT / f"_build/frames/{n}.png" for n in (12, 13)]
+    folder = ROOT / "_build/frames"
+    folder.mkdir(exist_ok=True)
+    frames = [folder / f"{n}.png" for n in (12, 13)]
     for f in frames:
         f.unlink(missing_ok=True)
     sim("run", scenario)
