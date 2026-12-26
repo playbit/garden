@@ -39,14 +39,15 @@ def planner(op, base, *args):
     cmd = ["_build/refactor", op, *base.args()]
     for arg in args:
         cmd.extend(arg.args() if isinstance(arg, Pin) else [arg])
-    p = run(cmd, capture_output=True, text=True)
+    # Universal newline translation would make CRLF and LF replays compare equal.
+    p = run(cmd, capture_output=True)
     if op == "merge" and p.returncode == 3:
-        return p.stdout
+        return p.stdout.decode()
     if op == "move" and p.returncode == 2:
         raise Review("move refused")
     if p.returncode:
         raise RuntimeError((cmd, p.stderr))
-    fields = p.stdout.split("\0")
+    fields = p.stdout.decode().split("\0")
     assert len(fields) % 2 and fields[-1] == ""
     pairs = list(zip(fields[::2], fields[1::2]))
     if op == "forms":
@@ -320,7 +321,7 @@ def weather():
 
 def excerpt(commit, path, *ranges):
     text = run(["git", "show", f"{commit}:src/{path}"], check=True,
-               text=True, capture_output=True).stdout.splitlines(keepends=True)
+               capture_output=True).stdout.decode().splitlines(keepends=True)
     return "".join("".join(text[first-1:last]) for first, last in ranges)
 
 
@@ -390,6 +391,22 @@ def graph_control():
                     for name in {SENSOR, target}:
                         assert "10" in g("show", "anna", name)
     print("graph: 6 races verified")
+
+
+def exact_replay():
+    text = (BODY + "fn display -> int = read ()\n").replace("\n", "\r\n")
+    base = save(pin({"weather.g": text}))
+    moved = structural(base, READ, SENSOR)
+    assert evidence(base, moved) == {READ: SENSOR}
+    assert all("\r\n" in data for _, data in moved.tree.files)
+    lf = pin({path: data.replace("\r\n", "\n") for path, data in moved.tree.files})
+    h, = moved.hints
+    try:
+        evidence(base, replace(save(lf, base), hints=(replace(h, after=lf.rev),)))
+    except Review as e:
+        assert str(e) == "replay mismatch"
+    else:
+        raise AssertionError("accepted a move with different line endings")
 
 
 def invariant():
@@ -490,6 +507,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O for the assertions")
     graph_control()
+    exact_replay()
     invariant()
     score([*weather(), *history()])
     measure()

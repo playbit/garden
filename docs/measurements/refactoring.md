@@ -87,7 +87,8 @@ later check stops the proposal. Same-name continuity makes no move pair.
   every file. Trusting it applies the fix to an independent definition.
   Missing evidence leaves the name conflict. Wrong pins on either end
   (even for identical files), contradictory records and a nonexistent
-  destination all stop for review.
+  destination all stop for review. A separate replay check changes CRLF
+  to LF and supplies the correct pins. It must still refuse the record.
 - Deleting and recreating `read` with identical text makes Ben's fix land
   on a replacement. IDs catch it only when the deletion was seen. With a
   single opaque save every policy misses it. This is an intent error
@@ -106,7 +107,8 @@ concurrent edits are synthetic. These are four of the 37 races.
 
 ## Cost and machinery
 
-Apple M4 Pro, pbmini1, Darwin 27.0.0, 16 KiB pages, Python 3.14.8,
+Measured at `6990c65fe` on an Apple M4 Pro, pbmini1, Darwin 27.0.0,
+16 KiB pages, Python 3.14.8,
 host only, nice 19 alongside a two-job build. Move `weather.f0` to
 `weather.sensor.f0` in a generated file of N functions. Median [min, max]
 microseconds per lookup over seven batches of 100 on already resolved
