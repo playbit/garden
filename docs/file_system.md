@@ -1265,7 +1265,9 @@ sequenceDiagram
 - **A file can be waited for before it arrives.** A link or a project names
   a file that a peer has yet to deliver. Wait with the zero revision, `any ()`.
   `Ok` means that the file is there and can be read. If it already is, the
-  wait returns at once.
+  wait returns at once. A file that was deleted or lies outside the grant
+  looks the same as one on its way, so such a wait can last until the caller
+  cancels it.
 - **A wake carries no contents.** Several changes can share one. Wait next
   against the revision actually read, even if its contents were malformed.
 - **A revision can be here before its bytes.** A paired link delivers both
