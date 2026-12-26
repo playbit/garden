@@ -1413,8 +1413,8 @@ file are therefore the operations on a branch.
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
-The digest is the SHA-256 of the bytes of one save, or of a body that an
-entry has had. Fork a joined revision first. Both take the
+The digest is the SHA-256 of a revision's bytes: one that names a single
+save, or one that an entry has had. Fork a joined revision first. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body, and
@@ -1470,11 +1470,11 @@ sequenceDiagram
   disk is full the service removes file bodies that no entry's revision
   contains and no open session shows. An entry or an exact view for a
   revision that lost one returns `Missing`. Work that was published to
-  another branch stays, also after its own branch is closed.
-- **A full disk can close a branch.** The service sets 2 MiB aside for that
-  at the first mount or change of the catalogue that finds the room. A
-  project that gets its branches on a disk without it can refuse the close.
-  Everything else returns `Full` until enough is given back. A write that
+  another branch stays, also after its own branch is closed. A project
+  that had saves before it had branches gives nothing back.
+- **A full disk can close a branch.** The service sets 2 MiB aside for that,
+  and a project can't get branches on a disk without this room. A close can
+  use it. Everything else returns `Full` until enough is given back. A write that
   finds the disk full removes what it needs before it returns, and the
   project's other sessions wait meanwhile. The
   1,024 saves and 9,216 file changes that a project's journal can hold are

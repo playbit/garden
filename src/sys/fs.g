@@ -491,9 +491,6 @@ fn revisionbody i int, info ref std.fs.FileInfo, first int -> std.fs.Status = {
   for j in 0..f.size / 24 { push tokens (try decode fs.Token stages[i][8 + 24 * j..32 + 24 * j]) }
   let status, tips = revision.reduce tokens
   if status != fs.Ok then return status
-  var next = views.Groups { }
-  retention.hold tips next
-  if !retention.intact next then return fs.Missing
   let bytes = revision.encode tips
   std.blit stages[i][0..bytes.len] bytes
   f.size = bytes.len
@@ -523,7 +520,10 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
     }
     epoch_archive.install saved true
   } else publication.local command saved true sync
-  if result != fs.Ok && collection.active && f.fields & archive.BODY != 0 && !inlinebody then retention.forget ()
+  if result != fs.Ok && collection.active && f.fields & archive.BODY != 0 && !inlinebody then {
+    copies.rows[copies.rows.len - 1].fresh = true
+    retention.forget ()
+  }
   if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }
@@ -1352,7 +1352,7 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   if !projection.check () then return fs.Damaged
   if collection.active then {
     if branch.requested () then return fs.Denied
-    retention.reserve ()
+    let _ = retention.reserve ()
   }
   if branch.mode == branch.FORK then return branch.create branch.id
   if m.error == MOUNT_COLLECTION then return collection.found "Main"

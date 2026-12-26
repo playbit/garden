@@ -3485,7 +3485,7 @@ another disk. An empty recipient can take a project that began with branches.
 One that had saves before its first branch is refused there, since the first
 branch entry would change a disk that already has saves.
 
-`tests/fs-local.py` boots six fixtures, each over several cold starts of
+`tests/fs-local.py` boots seven fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
 one writer alternates between two branches and a pin reopens. In
 [fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
@@ -3496,8 +3496,10 @@ devices work apart and take each other's records in opposite orders.
 the service malformed, hostile and concurrent records.
 [fs_branch_collect](../tests/fixtures/fs-store/fs_branch_collect.g) saves
 more on closed branches than its disk holds, then fills the disk and
-closes one more. [fs_branch_prefix](../tests/fixtures/fs-store/fs_branch_prefix.g)
+closes more. [fs_branch_prefix](../tests/fixtures/fs-store/fs_branch_prefix.g)
 sweeps a project that an older local branch shares files with.
+[fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
+what refused saves and copies leave behind.
 `tests/fs-peer.py` mounts an existing project through Init. For one
 fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 

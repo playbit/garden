@@ -28,13 +28,9 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
 fn swept = {
   use sys.fs
   fs_branch_collect.sweep ()
-  var gone = 0
-  for i in 0..fs.publication.groups.len {
-    var one = fs.views.Groups { }
-    fs.retention.set one i true
-    if !fs.retention.intact one then gone = gone + 1
-  }
-  assert gone == 1
+  var all = fs.views.Groups { }
+  for i in 0..fs.publication.groups.len { fs.retention.set all i true }
+  assert fs.retention.intact all
 }
 
 -- A local branch can't be taken from a project that has branches.
@@ -47,6 +43,15 @@ fn refused = {
   m.epoch[0] = 4
   fs.branch.id = late ()
   assert fs.restore m std.fs.Ok == std.fs.Denied
+}
+
+-- A project that could not get branches keeps the disk's room.
+fn abandoned = {
+  use sys.fs
+  assert fs.retention.reserve () == 0
+  fs.collection.abandon ()
+  var none = arr 1 byte
+  assert recordread (fs.retention.reservekey ()) 0 none[0..0] < 0
 }
 
 fn main = {
@@ -64,6 +69,7 @@ fn main = {
   let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
   assert try recv ended
   if stage == 0 then assert branch.create (name ()) == std.fs.Ok
+  if stage == 0 then abandoned ()
   if stage == 1 then {
     swept ()
     assert branch.create (late ()) == std.fs.Ok

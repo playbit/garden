@@ -14,6 +14,9 @@ const RESERVE int = 2097152
 
 global closing bool
 
+-- The room is known to be there.
+global reserved bool
+
 -- The bodies of kept saves, by the first 16 bits of their contents' digest.
 -- Most bodies to drop are not here, which saves a look at every save.
 global bodies arr 1024 u64
@@ -31,20 +34,28 @@ fn reservekey -> std.fs.Digest = {
   sha256 bytes
 }
 
--- Make the reserve unless it is there. A disk without room for it still
--- serves, and the next change to the catalogue tries again.
-fn reserve = {
+-- Make the reserve unless it is there. Every record but a close needs it, or
+-- the saves after a close that used it could take the next one's room.
+fn reserve -> int = {
+  if reserved then return 0
   let key = reservekey ()
   var part = arr 4096 byte
-  if recordread key 0 part[0..0] >= 0 || cache.stage RESERVE < 0 then return
-  for p in 0..RESERVE / part.len {
-    store part 0 (p + 1)
-    if cache.write (p * part.len) part < 0 then {
+  if recordread key 0 part[0..0] < 0 then {
+    let staged = cache.stage RESERVE
+    if staged < 0 then return staged
+    var r = 0
+    for p in 0..RESERVE / part.len {
+      store part 0 (p + 1)
+      if r >= 0 then r = cache.write (p * part.len) part
+    }
+    if r >= 0 then r = cache.finish key
+    if r < 0 then {
       let _ = recordfinish ""
-      return
+      return r
     }
   }
-  if cache.finish key < 0 then { let _ = recordfinish "" }
+  reserved = true
+  0
 }
 
 fn has kept ref views.Groups, i int -> bool = kept.bits[i / 64] & u64 1 << u64 (i % 64) != 0
@@ -68,20 +79,17 @@ fn hold tips view std.fs.Token, kept ref views.Groups = {
 }
 
 -- Every save that something still selects. A closed branch that a session
--- has open keeps what that view has shown, and all that it follows. What was
--- saved before the project had branches stays, since a local branch of that
--- time (GRDNBRN1) can share it and this mount can't see one.
+-- has open keeps what that view has shown, and all that it follows.
 fn held -> views.Groups = {
   var kept = views.Groups { }
-  var founded = false
   for i in 0..publication.groups.len {
-    let entry = collection.catalogued publication.groups[i].edit.stamp
-    if entry then founded = true
-    if entry || !founded || writing != 0 && i >= writing - 1 then keep kept i
+    if collection.catalogued publication.groups[i].edit.stamp || writing != 0 && i >= writing - 1 then keep kept i
   }
   for h in projection.currentheads {
     if tree.live (tree.byid h.id) != std.fs.Ok then continue
-    if let tips = revision.named h.body.bytes then hold tips kept else if revision.unread h.body.bytes then {
+    let read, named = revision.recall h.body.bytes
+    if let tips = named then hold tips kept
+    if !read then {
       for i in 0..publication.groups.len { keep kept i }
       return kept
     }
@@ -160,11 +168,32 @@ fn needed d str, id std.fs.Digest, kept ref views.Groups -> bool = {
   false
 }
 
+-- A local branch from before the project had branches (GRDNBRN1) can share
+-- any body with it, and this mount can't see one. A project that began with
+-- its branches has none.
+fn shared -> bool = publication.groups.len != 0 && !collection.catalogued publication.groups[0].edit.stamp
+
+fn spend -> bool = {
+  reserved = false
+  recorddrop (reservekey ()) >= 0
+}
+
+-- Copies share a body, so its removal can touch several saves.
+fn forgo d str = {
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    for j in g.start..g.start + g.count {
+      if blobs.same publication.facts[j].fields.body.bytes d then set whole i false
+    }
+  }
+}
+
 -- Drop bodies from the group at the cursor on, until a save has the room it
 -- asks for. The caller runs without yielding, so nothing can select a body
 -- between check and drop.
 fn reclaim cursor ref int -> bool = {
   if !collection.active then return false
+  if shared () then return closing && spend ()
   var kept = held ()
   mark kept
   var freed = 0
@@ -189,25 +218,20 @@ fn reclaim cursor ref int -> bool = {
       }
       let dropped = recorddrop id
       if dropped >= 0 then freed = freed + load int d 8 else if dropped != -66 then left = true
-      set whole i false
+      forgo d
     }
     if !left then set swept i true
     if freed >= 3 * RESERVE then return true
   }
   cursor = publication.groups.len
-  freed != 0 || closing && recorddrop (reservekey ()) >= 0
+  freed != 0 || closing && spend ()
 }
 
--- A refused save or copy leaves no body behind. Its record would have named
--- it, so no sweep would find it.
+-- A refused save or copy removes the bodies it brought. Its record would
+-- have named them, so no sweep would find them.
 fn forget = {
-  whole = views.Groups { }
-  var kept = held ()
-  mark kept
   for i in 0..copies.rows.len {
-    let info = ref copies.rows[i].info
-    if std.fs.hasblob (copy info) && !needed info.descriptor info.blob (ref kept) then {
-      let _ = recorddrop info.blob
-    }
+    let row = ref copies.rows[i]
+    if row.fresh then { let _ = recorddrop row.info.blob }
   }
 }

@@ -21,6 +21,7 @@ fn eligible f ref Handle, info ref std.fs.FileInfo, first int -> bool = {
 
 -- Every mounted group's known set already contains all its ancestors.
 -- Visiting stamps newest first excludes redundant parents in either direction.
+
 fn include seen view u64, i int -> bool = {
   let g = ref publication.groups[i]
   let bit = u64 1 << u64 (i % 64)
