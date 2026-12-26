@@ -340,13 +340,20 @@ sequenceDiagram
 ## 8) Scope of synchronization
 
 For [branches in one history](file_system_plan.md#branches-in-one-history),
-replicate the authorized facts for the collection together. Repair missing
-parents and branch selections through ordinary inventory. Payloads can
-arrive on demand. Learning Anna's work leaves Ben's branch untouched.
-Two offline advances of Main must converge on the same alternatives even
-on a replica without Source. Resolving them is another publication. Test
-both delivery orders and duplicate replies without a branch-specific
-transport, compiler or online coordinator.
+replicate authorized groups and branch assignments through one
+collection inventory. Repair missing dependencies through the same
+path. A writer can alternate between two branches. Sequence order
+helps find missing records but only selected parents establish ancestry.
+Learning Anna's work leaves Ben's branch untouched. A missing payload
+can arrive on demand. Report it unavailable until verified.
+
+Test two offline advances of Main, duplicate and relayed delivery,
+both orders, a late third advance and restart during repair. Replicas
+must converge on the same alternatives without Source. Resolving them
+is another publication. Reuse ordinary waits. Measure first visibility,
+local durability and durable receipt separately, then repeat the
+[verified peer read](measurements/project-peer-reads.md) on two machines.
+Distinguish the plain paired control from enrolled writers.
 
 Two empty trees yield SAME. The puller checks incoming leaves by point
 lookup and keeps local-only entries. Each direction uses its own session.
