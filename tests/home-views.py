@@ -241,13 +241,15 @@ def third(link, shot):
     paste(link)
     wait('"This link leads to nothing you can open[^"]*"')
     click("Cancel")
-    show("Draft", "Cove")
-    click("Open")
-    home.wait_console("views: withdrawn")
-    wait('"This link leads to nothing you can open[^"]*"|"No access"')
-    time.sleep(2)
-    assert not re.search(r'box at \S+ 512x512 [^\n]* image', garden("tree"))
-    shot("ended")
+    # Access ends during the last request of an open and of a preview.
+    for view, version, action in ((2, "Draft", "Open"), (3, "Before the edit", "Preview")):
+        show(version, "Cove")
+        click(action)
+        home.wait_console(f"views: withdrew {view}")
+        wait('"No access"')
+        time.sleep(2)
+        assert not re.search(r'visible \S+ (512x512|360x360) image', garden("tree"))
+        shot(f"ended-{view}")
     print("A replacement with the same name did not inherit the link or an ended grant", flush=True)
 
 

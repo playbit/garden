@@ -15,9 +15,34 @@ fn around start str, end str = {
 -- A link can lead to a file whose folder has not been read yet.
 -- Retire Draft, then let another branch take its name. The old link
 -- stays closed. The same ID coming back opens the same view again.
+-- Two moves can leave an old listing that holds its own folder. The rows
+-- must still lead up to the project, or finding a file never ends.
+fn folder v int, parent int, id int = {
+  use sys.home.views
+  views.reading = parent
+  trim views.staged
+  let row = sys.home.files.Entry { view = v, id = id, folder = true }
+  push views.staged row
+  views.listed true
+}
+
+fn moved v int = {
+  use sys.home.views
+  let whole = views.top v
+  folder v whole 200
+  let outer = views.place views.Target { v, 200 }
+  folder v outer 201
+  let inner = views.place views.Target { v, 201 }
+  folder v inner 200
+  assert (views.node outer).parent == inner && (views.node inner).parent == whole
+  assert (views.node inner).listing == views.Unlisted && (views.node whole).state == sys.home.data.Unasked
+  folder v whole 201
+  assert views.child whole 0 == inner && views.child inner 0 == outer
+}
+
 -- Cut anywhere, it is no link or names a project Home does not have.
 fn main = {
-  use sys.home.views sys.home sys.home.links sys.home.files std.fs
+  use sys.home.views sys.home sys.home.links sys.home.files std.fs std.ap
   let project = try decode arr 16 byte "identity-project"
   let revision = sha256 "R100"
   let grants, _ = channel fs.Attach 1
@@ -30,7 +55,7 @@ fn main = {
     print text "\n"
     if let link = links.parse text then {
       assert link.file == 100 && views.find link.selector == v
-      assert std.ap.equal (links.text views.Target { views.find link.selector, link.file }) text
+      assert ap.equal (links.text views.Target { views.find link.selector, link.file }) text
     } else panic "a link Home wrote was refused"
   }
   assert !views.equal views.Target { main, 100 } views.Target { draft, 100 }
@@ -38,9 +63,19 @@ fn main = {
   assert files.attached views.Target { main, 100 } == 0
   assert files.attached views.Target { draft, 100 } == -1
   assert files.attached (files.personal 100) == -1
-  let unread = views.visit views.Target { draft, 100 }
+  let unread = views.visit views.Target { draft, 100 } "Deep link"
   assert views.place views.Target { draft, 100 } == unread && views.place views.Target { main, 100 } == 0
   assert views.child (views.node unread).parent 0 == 0
+  assert ap.equal (views.caption views.Target { draft, 100 }) "Deep link   ·   Draft"
+  var long = buffer 255 byte
+  for _ in 0..80 { for b in "é" { push long b } }
+  let _ = views.visit views.Target { draft, 101 } long
+  let title = views.caption views.Target { draft, 101 }
+  assert title.len == 63 && ap.equal title[58..63] "Draft"
+  moved main
+  var blank = buffer 4096 byte
+  for _ in 0..4096 { push blank 10 }
+  assert views.lines blank == views.LINES && views.lines "one\ntwo" == 7 && views.lines "" == 0
   let pane = files.bywindow home.frame.FILES
   let first = links.text views.Target { draft, 100 }
   let _ = std.ui.set (ref pane.field) pane.input first

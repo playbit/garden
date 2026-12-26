@@ -45,10 +45,10 @@ fn project out wchan Supplied = {
   let _ = await pin
 }
 
--- Hold every session of Draft long enough to select something else
--- meanwhile. In the replacement the second one, which is the first open,
--- also outlives the grant it was asked under.
-type Slow = rec requests rchan std.fs.Attach, root wchan std.fs.Attach, view int, replaced bool
+-- Hold every session long enough to select something else meanwhile. The
+-- one numbered last also outlives the grant it was asked under. A drawing
+-- asks for the folder, the file and its own grant, a preview for two.
+type Slow = rec requests rchan std.fs.Attach, root wchan std.fs.Attach, view int, last int
 
 fn slow start rchan Slow = {
   let held = try recv start
@@ -58,9 +58,9 @@ fn slow start rchan Slow = {
   for request in requests {
     n = n + 1
     std.time.sleep 1sec
-    if held.replaced && n == 2 then {
+    if n == held.last then {
       sys.home.views.withdraw held.view
-      print "views: withdrawn\n"
+      print "views: withdrew " held.view "\n"
     }
     try send root request
   }
@@ -70,15 +70,18 @@ fn main boot rchan std.gateway.Boot = {
   use sys.home sys.home.views sys.home.drawings
   let out, supplied = channel Supplied 1
   let service = try spawn prog project "project" out
-  let hold, held = channel Slow 1
+  let hold, held = channel Slow 2
+  let _ = spawn coro slow (clone held)
   let _ = spawn coro slow held
+  var third = false
   for i in 0..3 {
     var v = try recv supplied
     let name = if i == 0 then "Main" else if i == 1 then "Draft" else "Before the edit"
     var root = std.fs.Root { clone v.root.tx }
-    if i == 1 then {
+    if i == 1 then third = v.branch == 3
+    if i == 1 || third && i == 2 then {
       let tx, rx = channel std.fs.Attach 1
-      try send hold Slow { rx, clone root.tx, i + 1, v.branch == 3 }
+      try send hold Slow { rx, clone root.tx, i + 1, if third then 4 - i else 0 }
       root = std.fs.Root { tx }
     }
     let n = views.admit views.Selector { branch_identity.project, v.branch, v.revision } "Cove" name root

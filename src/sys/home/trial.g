@@ -339,7 +339,7 @@ fn dialog = {
 }
 
 fn panel i int, w int, h int -> int = {
-  if branch.len == 0 || file == 0 || !owns i && (origin.id == 0 || files.sheets[i].original != origin.id) || h < 350 || w < 245 then return 0
+  if branch.len == 0 || file == 0 || !owns i && (origin.id == 0 || !views.equal (files.owner i) (files.personal origin.id)) || h < 350 || w < 245 then return 0
   if h >= 800 && w >= 460 then 198 else 102
 }
 
@@ -433,7 +433,7 @@ fn head id int, result int, text str = {
 fn outcome action files.Action, status std.fs.Status = {
   use std.fs
   if action == files.CheckUpdate && status == fs.Ok then {
-    files.replaceimage = true
+    files.newimage ()
     phase = Review
     return
   }
