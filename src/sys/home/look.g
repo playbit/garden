@@ -373,6 +373,13 @@ fn num2 v int, s str -> buffer 64 byte = {
   t
 }
 
+-- How much of a text fits without ending inside a character.
+fn fit s str, most int -> int = {
+  var end = min s.len most
+  while end > 0 && end < s.len && s[end] & 192 == 128 { end = end - 1 }
+  end
+}
+
 fn words s str -> buffer 64 byte = {
   var t = buffer 64 byte
   data.add (ref t) s

@@ -1988,6 +1988,57 @@ sequenceDiagram
   B->>B: Keep open visits at A and offer B under Refs
 ```
 
+#### Several versions of one project
+
+A project appears beside Personal under File Systems, with a row for
+each version Home was given. A version is a branch or one exact
+revision. Every version has its own files, though a file keeps its
+number in all of them, so Home names the version beside each file and
+in the title of each window.
+
+Open Cove in Main, then its alias First in Draft. Two drawings run, since
+an open window belongs to the pair of version and file. Opening Second,
+another alias in Draft, raises Draft's window. The text editor follows
+the same rule. An exact revision shows a picture or the beginning of the
+text and starts no program.
+
+```mermaid
+flowchart LR
+  M["Cove in Main"] --> A["Main, file 2"]
+  F["First in Draft"] --> B["Draft, file 2"]
+  S["Second in Draft"] --> B
+  P["Cove in Before the edit"] --> C["Read-only picture"]
+  A --> W1["One window"]
+  B --> W2["Another window"]
+```
+
+**Copy Branch Link** follows a branch through later saves and a new
+name. **Copy Revision Link** always leads to the same bytes. The two are
+spelled differently.
+
+```text
+garden:1/branch/12/100/<project>
+garden:1/revision/<revision>/100/<project>
+```
+
+**Open Link...** on the project's page takes either. A link grants
+nothing. Home looks only among the versions it holds, so a branch it was
+not given, one that was closed and one that never was give the same
+answer. A closed branch keeps its number, and a new branch that takes
+its name does not get its links.
+
+An open keeps the version it was asked in and Home holds the selection
+until it finishes. Home checks its access again after each wait, before
+it joins an open window or starts a program. Losing access to a version
+stops new opens there. Windows already open keep the session they were
+granted.
+
+An installed desktop does not hand Home a project yet. The
+[scenario](running.md#two-versions-of-a-project-in-home) supplies three
+real roots. Home cannot tell who receives the saves of a branch and says
+so on its page. Every request to a project takes Home's one file worker,
+so a project that is slow to answer also holds up Personal.
+
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,
 Home looks up the selected directory entry by ID, following aliases under

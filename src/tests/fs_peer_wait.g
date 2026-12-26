@@ -6,8 +6,7 @@ fn waiting grant std.fs.Session, info std.fs.FileInfo, woke wchan std.fs.Status 
   let _ = send woke (std.fs.wait s (fs_aliases.reference info) info.revision)
 }
 
--- The pair moves metadata alone, so the new revision has no bytes here.
--- The reply still names it, and the pinned reader keeps the old ones.
+-- The new revision comes with its bytes. The pinned reader keeps the old ones.
 fn main tx wchan std.fs.Attach = {
   use std.fs
   var root = fs.Root { tx }
@@ -20,7 +19,7 @@ fn main tx wchan std.fs.Attach = {
   print "fspeer: waiting for a merge\n"
   assert fs.wait s (fs_aliases.reference body.info) body.info.revision == fs.Ok
   let merged = fs.lookup s body.info.file
-  assert merged.status == fs.Unavailable && merged.info.file == body.info.file
+  assert merged.status == fs.Ok && merged.info.file == body.info.file
   assert !fs.same merged.info.revision body.info.revision
   fs_client.reads (ref s) body.file "right body"
   select {

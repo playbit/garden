@@ -256,12 +256,16 @@ bool display_shot(const char* path) {
     return true;
 }
 
-/* Frame n, presented from buffer i: its pixels hashed and printed, and
- * written to the share. The hash is of the scanlines, so it does not
- * depend on the pitch. */
+/* Frame n, presented from buffer i: its pixels written to the share,
+ * then hashed and printed. A reader on the Mac opens the file when it
+ * sees the line, so the file must be complete by then. The hash is of
+ * the scanlines, so it does not depend on the pitch. */
 static void dump(uint32_t i, uint64_t n) {
     static const char digits[] = "0123456789abcdef";
     scan(i);
+    char path[64];
+    frame_path(n, path, sizeof path);
+    write_file(path);
     uint8_t hash[SHA256_SIZE];
     sha256(scanlines, scanlines_size, hash);
     char hex[16];
@@ -278,9 +282,6 @@ static void dump(uint32_t i, uint64_t n) {
     print_str(BEDROCK_STDERR, " sha256 ");
     print_bytes(BEDROCK_STDERR, hex, sizeof hex);
     print_str(BEDROCK_STDERR, "\n");
-    char path[64];
-    frame_path(n, path, sizeof path);
-    write_file(path);
 }
 
 uint64_t display_present(uint32_t i) {
