@@ -402,7 +402,7 @@ static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
     return want == WAIT_INFO ? "compiler INFO deadline expired" : "compiler reply deadline expired";
 }
 
-#ifndef NATIVE_GUEST
+#ifdef LLVM_CONTROL
 /* A ROOM is a hint. Retain this slice until the port accepts it. */
 static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     const uint8_t* p = data;
@@ -740,8 +740,8 @@ static int64_t cache_reply(
     return INIT_E_BUILD;
 }
 
-#ifdef NATIVE_GUEST
-    #include "tests/compiler/source.h"
+#ifndef LLVM_CONTROL
+    #include "apps/source_native.h"
 #else
 /* Never interpolate graph text into the assembler. Only fixed symbol
  * names and numeric values from init's checked, frozen artifact. */
@@ -784,35 +784,31 @@ static int compile_program(
         && g->m->text_len <= GRAPH_TEXT_MAX - BUILD_C_MAX)
         build_buffer = (uint8_t*)g->m->text + GRAPH_TEXT_MAX - BUILD_C_MAX;
     if (!build_buffer) {
-        out_put(g->err, "source: graph workspace is too small for emitted C\n");
+        out_put(g->err, "source: graph workspace is too small for compiler input\n");
         return 2;
     }
-#ifdef NATIVE_FROZEN
-    /* build_files can reuse the graph model as output space. */
-    uint8_t root[32];
-    if (name) {
-        const uint8_t* id = graph_model_source(g, name);
-        if (!id)
-            return 2;
-        memcpy(root, id, sizeof root);
-    }
+#if !defined(LLVM_CONTROL) && !defined(NATIVE_CHECKED)
+    uint8_t roots[96];
+    if (native_roots(g, name, roots))
+        return 2;
 #endif
     status = build_files(g);
     if (private_build && lookup_expired())
         goto expired;
     if (status)
         return status;
+#if defined(LLVM_CONTROL) || defined(NATIVE_CHECKED)
     struct out sink = { emit_bytes, NULL };
+#endif
     unit_size = 0;
-#ifdef NATIVE_GUEST
+#ifndef LLVM_CONTROL
     bool                  runtime = x && x->kind == EXPORT_RUNTIME;
     struct native_request request = { 0 };
-    #ifdef NATIVE_FROZEN
-    if (!runtime)
-        status = native_frozen(g, name, root, &request);
-    else
+    #ifdef NATIVE_CHECKED
+    status = native_checked(g, &sink, runtime, name, &request);
+    #else
+    status = native_frozen(g, name, roots, &request);
     #endif
-        status = native_checked(g, &sink, runtime, name, &request);
     if (runtime && !status)
         goto submit;
 #else
@@ -869,7 +865,7 @@ static int compile_program(
     }
 submit:
     if (!unit_size || unit_size > BUILD_C_MAX) {
-        out_put(g->err, "source: emitted C exceeds build port bounds\n");
+        out_put(g->err, "source: compiler input exceeds build port bounds\n");
         return 2;
     }
     if (private_build && lookup_expired())
@@ -880,7 +876,7 @@ submit:
     const char* failure = wait_compiler(WAIT_INFO, until);
     if (!failure && !h.id)
         failure = "compiler job ID exhausted";
-#ifdef NATIVE_GUEST
+#ifndef LLVM_CONTROL
     if (!failure)
         failure = native_build(&request, x, link, until);
 #else
@@ -899,9 +895,11 @@ submit:
         status = build_result(x);
         complete = 0;
     } else {
+#ifdef LLVM_CONTROL
         /* An interrupted job can still have reply bytes in the stream.
          * A full queue that cannot admit them aborts the exchange like a timeout. */
         retire_compiler();
+#endif
         out_printf(g->err, "source: %s\n", failure);
         status = 2;
     }
@@ -1401,14 +1399,17 @@ static const struct live_pin* checked_pin(
         return pin;
     if (!assets) {
         char name[DEF_STR_MAX];
-        if (share_walk(&graph, root, &closure, name) != SHARE_OK)
+        if (share_snapshot(&graph, root, &closure, name) != SHARE_OK)
             return NULL;
         assets = &closure.assets;
     }
     cell_assert(pin_count < SHARE_PINS_MAX);
     pin = &pins[pin_count++];
+    memset(pin, 0, sizeof *pin);
     memcpy(pin->root, root, 32);
     pin->assets = *assets;
+    if (!graph.ck->root)
+        return pin; /* A namespace holds assets but has no launch contract. */
 
     /* Only the resolved parameter token identifies the declaration. The
      * code hash can be the same for two different named types. */
@@ -2227,7 +2228,7 @@ static int64_t import_files(const struct source_request* q) {
     return result;
 }
 
-/* A function pin has no project history. Reconstitute only the definitions
+/* A source pin has no project history. Reconstitute only the definitions
  * verified by the closure walk. Reading creates no graph roots. A copy
  * becomes visible with the new local session, never by moving a ref. */
 static int from_pin(struct graph* g, const struct source_request* q) {
@@ -2235,12 +2236,16 @@ static int from_pin(struct graph* g, const struct source_request* q) {
     if (!graph_begin(g)
         || (!share_pinned(g, q->base, SHARE_INSTALLED)
             && !share_pinned(g, q->base, SHARE_ON_DEMAND))
-        || share_walk(g, q->base, &closure, entry) != SHARE_OK)
+        || share_snapshot(g, q->base, &closure, entry) != SHARE_OK)
     {
         out_put(g->err, "The saved program is unavailable on this computer.\n");
         return graph_end(g, 2);
     }
     if (q->kind == SOURCE_SHOW) {
+        if (!q->name[0] && !entry[0]) {
+            out_put(g->err, "source: choose a definition in the namespace\n");
+            return graph_end(g, 2);
+        }
         if (!q->name[0])
             out_printf(g->out, "%s\n", entry);
         return graph_end(g, graph_definition_loaded(g, q->name[0] ? q->name : entry));
@@ -2255,7 +2260,7 @@ static int from_pin(struct graph* g, const struct source_request* q) {
         out_put(g->err, "Choose a new branch name.\n");
         return graph_end(g, 2);
     }
-    /* share_walk checked the program using compiler scratch space shared
+    /* share_snapshot checked the source using compiler scratch space shared
      * with source resolution. Rebuild the bindings before storing the tree. */
     if (graph_read_loaded(g, 1) != 0)
         return graph_end(g, 2);
@@ -2508,6 +2513,19 @@ static void wait_taken(void) {
 const uint32_t cell_starts_itself = 1;
 
 void cell_main(const struct sys_boot_info* boot) {
+#ifndef LLVM_CONTROL
+    if (boot->entry == 1) {
+        /* An unnamed fork inherits the binary's Spaces. Revoke both
+         * (including the runtime heap mapping) before reading any input.
+         * The compiler uses data stacks and private Memory for scratch. */
+        if (cell_cap_drop((int64_t)boot->store) || cell_cap_drop((int64_t)boot->heap))
+            fail("cannot release compiler Spaces");
+        struct sys_boot_info child = *boot;
+        child.entry = child.heap = child.store = 0;
+        native_main(&child);
+        return;
+    }
+#endif
     gateway = (int64_t)boot->boot_cap;
     if (gateway == 0) {
         fail("no boot endpoint: run with source=<this cell> and gateway=");

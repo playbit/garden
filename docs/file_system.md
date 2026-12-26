@@ -68,13 +68,14 @@ The latter is needed for move and delete.
 
 A caller holding `std.fs.Root` can open a fresh session rooted at a File ID.
 `std.fs.subtree` permits the operations the mount authorizes there.
-`std.fs.readonly` further restricts the session to reads. The filesystem
-worker enforces this choice for the lifetime of the session, including
-when its Channels move to another cell. Both sessions still require
-current membership on a private mount. Passing a session gives no
-ability to attach another one.
+`std.fs.readonly` further restricts the session to reads.
+[`std.fs.snapshot`](#6-read-views-and-errors) also pins the subtree as it
+stood at admission. The filesystem worker enforces this choice for the
+lifetime of the session, including when its Channels move to another cell.
+All three sessions still require current membership on a private mount.
+Passing a session gives no ability to attach another one.
 
-For example, give a trainer read-only access to the samples and ordinary
+For example, give a trainer a snapshot of the samples and ordinary
 access to a separate results subtree. The trainer can copy samples into
 results. Copying into the samples, renaming or deleting a sample and
 publishing a write there are denied. Choose disjoint subtrees so the
@@ -83,7 +84,7 @@ selected file's children.
 
 ```mermaid
 flowchart LR
-    C[Caller] -->|readonly · samples ID| F[sys.fs]
+    C[Caller] -->|snapshot · samples ID| F[sys.fs]
     C -->|subtree · results ID| F
     F -->|Two private sessions| C
     C -->|Input and output sessions| T[Trainer]
@@ -534,7 +535,12 @@ and partial extents when switching, checkpoint under the writer's private manife
 A fixed directory tracks each spilled writer's manifest.
 The file's old revision stays visible throughout the edit.
 
-At close, a buffered writer copies its payload into a flat private record.
+On a plain project mount an eligible single-file close of up to 96 bytes
+stores the complete payload with the file revision and receipt in
+[one record](store.md#inline-plain-project-close-grdnfil8). Reads verify
+the bytes against the reconstructed descriptor.
+
+Other buffered closes copy the payload into a flat private record.
 A spilled writer uses its checkpointed extents. When its body exceeds one
 extent, the writer hashes 2 MiB per turn while other sessions can publish.
 It checks the request ID, grant and namespace again before taking the
@@ -564,7 +570,9 @@ interfaces, and reads flat records created by earlier versions.
 ```mermaid
 flowchart LR
     W[Offset write] --> B[Buffer up to 512 KiB]
-    B -->|close while buffered| A[Stage payload in flat child]
+    B -->|eligible project close| I[Publish verified bytes, revision and receipt together]
+    I --> P
+    B -->|other buffered close| A[Stage payload in flat child]
     B -->|spill| E[Checkpoint extents under private manifest]
     A --> H[Hash payload and check v1 descriptor]
     E -->|close| H
@@ -581,8 +589,12 @@ flowchart LR
 ### Mapping a whole body
 
 `std.fs.mapping` and `std.fs.mappayload` give a cell the whole body of a
-pinned revision as read-only bytes. Nothing is copied and no byte of the
-body is read to do it. The filesystem answers with a capability to the
+pinned revision as read-only bytes. A first whole mapping of a nonempty
+inline body can require a verified copy into a standalone blob and can
+fail with `Full`. This keeps the rest of the publication private. Use
+`maprange` to read a window without creating a blob. With a separate blob
+already stored, the mapping itself requires no body copy. The filesystem
+answers with a capability to the
 Space its record store keeps the blob in, holding READ and TRANSFER
 alone, and the record's size. The client's runtime maps that Space into
 its own windows (`recordmap`). A body kept as 16 MiB extents, as every
@@ -811,7 +823,7 @@ Bedrock selects the endpoint from the running executable's own
 table. The filesystem takes the ID from its session and checks the
 offset against the authenticated length. A reader receives a read-only
 Space for the verified record. A same-binary spawn inherits the table.
-Each nonempty pager opened through an ordinary lookup takes one of the eight filesystem session
+Each nonempty pager opened through an ordinary lookup takes one of the ten filesystem session
 leases until the last table reference closes its SEND endpoint. Init waits
 up to ten seconds per lookup or admission. If it abandons a cold lookup,
 the worker can finish caching the descriptor. The reply belongs only to
@@ -853,7 +865,7 @@ of that cell, with no address or page grant reserved. Damage, malformed
 replies and resource failures retain their errors. After binding, the slice
 has a stable address and length. An unavailable or damaged later chunk
 ends the cell at the fault. Installed inboxes
-remain available independently of the eight ordinary session leases.
+remain available independently of the ten ordinary session leases.
 
 The session serves verified cache hits directly, including while a transfer
 worker awaits an unrelated origin. The filesystem shares one transfer and
@@ -982,10 +994,10 @@ A private file whose body must be recovered opens through the same draft
 and the same worker, so while a put has the draft that open is refused as
 full, and a recovery that keeps the worker for ten seconds ends a put
 under way.
-Each session takes one of the filesystem's eight leases. Looking up a
+Each session takes one of the filesystem's ten leases. Looking up a
 complete local grant or a range descriptor takes none. A pager for a
 nonempty v2 range outside the image catalog keeps its lease until the last table referencing it goes away. An ordinary
-start that requires another lease is refused while all eight are occupied.
+start that requires another lease is refused while all ten are occupied.
 A grant's capability is one object of
 the filesystem's share until init takes the answer, and one of init's
 until init has bound it and dropped it, one grant at a time
@@ -1228,7 +1240,7 @@ sequenceDiagram
     participant E as Editor · its own session
     C->>F: lookup and read, revision 12
     C->>F: wait(file, 12)
-    Note over F: take the change Channel, then compare
+    Note over F: compare, then sleep on the change Channel
     E->>F: close against 12
     F->>F: publish 13, close the change Channel
     F-->>E: revision 13
@@ -1265,7 +1277,7 @@ sequenceDiagram
   editor that saves while it waits needs a second session. A read-only
   grant of the file suffices on a live mount. A retained branch base
   cannot advance and returns `Denied` for a wait. Every session counts
-  toward the service's limit.
+  toward the service's limit of ten.
 - **Dropping the waiting task ends the wait and closes its session**, as
   for any exchange whose reply is abandoned. The service releases the slot.
 - **A wake says nothing about durability.** The writer's `SYNC` receipt does.
@@ -1468,8 +1480,8 @@ group before exposing its effects. Duplicate delivery is idempotent.
 Keep the previous consistent view while dependencies are in transit.
 An alias reference is metadata. Shared cross-filesystem imports admit
 only targets born in the same copy group.
-Fetching file payload bytes is independent of receiving a complete
-namespace edit.
+A paired plain project transfers inline bytes with the corresponding edit.
+Other bodies may require a separate fetch after namespace admission.
 
 A reference model can identify an edit by a persistent replica ID and
 monotonic sequence number and encode its context as a causal frontier.
@@ -1590,11 +1602,29 @@ Alias pointers are outside this graph.
 ## 6. Read views and errors
 
 All operations in a list, mapping or read view agree on the selected
-generation or blob. New opens observe the latest published local generation.
+generation or blob. New opens on live sessions observe the latest
+published local generation.
 After a delete an existing byte reader may finish its pinned revision.
 Fresh traversal follows the current namespace. Every use checks session
 and rights. A namespace mutation additionally checks current scope, even
 if the client originally obtained its handle before a move.
+
+`std.fs.snapshot(root, file)` selects the current generation once, before
+acknowledging the read-only session. Only its first request can ask to
+keep this generation with `SNAPSHOT`. The caller checks the reply before
+passing the session on. An older owner refuses the operation. The root
+capability selects the mount
+and the File ID selects the subtree. Paths, File ID lookup, child lists,
+alias targets, metadata, body heads and bytes agree on that generation,
+even for a grandchild first opened after a rename, replacement or deletion.
+A later move into the subtree cannot grant access to an older body. The
+root entry's own revision may be unchanged across these snapshots.
+
+The service keeps the generation private and walks retained binding and
+version chains on demand. Dropping the session releases the view. It ends
+on service restart. Each request still needs membership on a private mount.
+Exporting a copy also requires current access to the source entries.
+Snapshots deny `wait`, `recover` and `refs`, which query live state.
 
 Distinguish malformed input, denied authority, absent binding, occupied
 exclusive destination, failed revision precondition, containment cycle,

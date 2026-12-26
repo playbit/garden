@@ -910,7 +910,11 @@ grouped birth receives `Conflict` and can read the selected file again.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-The mount reads generations containing any mix of v1 through v7. New local publications use v7. The following legacy layouts remain readable. V2 recorded births and content replacements through the permanent root grant.
+The mount reads generations containing any mix of v1 through v7.
+New plain publications use v7 except for
+[inline project closes](#inline-plain-project-close-grdnfil8).
+The following legacy layouts remain readable. V2 recorded births and
+content replacements through the permanent root grant.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
@@ -2294,7 +2298,7 @@ Root 1, a plain map:
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`) prefix | reserved for retired local app data. Leave existing bytes untouched and ignore them. |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
-| `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
+| `p` and a 32-byte program or namespace root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
 | `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
@@ -2315,7 +2319,7 @@ Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
-program check permits the pin transaction to clear that root's pending
+program or namespace check permits the pin transaction to clear that root's pending
 entry. Both revisions read installed and published pins in the original `p`
 format. Source reads both run pin versions. Systems that restore `q`
 at startup cannot walk larger closures, so the separate `r` key keeps
@@ -2328,6 +2332,12 @@ Run can fetch those revisions again. An on-demand pin requires verified v2
 descriptors and complete v1 blobs. An installed pin also requires every
 v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory.
+
+A [namespace pin](source-pack.md#namespace-roots) uses the same `p`
+record with the hash of an existing kind-2 object. Its members carry
+bound source hashes. Readers that only walk function pins can still
+list and drop that hash, but report it as unavailable and refuse
+collection before sweeping while it is pinned.
 
 Collection traces the union of the pinned source graphs in one reader
 snapshot. It marks object locations in scratch memory, including a cached
@@ -2491,6 +2501,33 @@ is the session's own text.
 Root 0 retains every authored object, including objects from an aborted
 session (docs/source.md 4). An abort deletes the session entry and its conflicts. The pages a write copies are the
 key-value store's, which a compaction reclaims (docs/kv.md 4).
+
+## Independent foundations
+
+The [headless recovery loader](running.md#independent-foundation-recovery)
+reserves a private ownerless Space with the first 16 bytes of SHA-256
+of `garden foundation` including its NUL as id. No cell can open it.
+It has 321 sparse blocks. Block zero starts with `GRDNAB01`, then a
+little-endian 64-bit attempt count, a 64-bit confirmed bank index
+(0 or 1) and two 52-byte descriptors. A descriptor holds a 32-byte
+digest and five little-endian 32-bit byte lengths. Zero means absent.
+The rest of the block is zero. Bank 0 begins at block 1 and bank 1
+at 161. Each reserves 32 blocks per file for Bedrock, launcher, first
+cell, compiler and catalog in that order. Hash the bytes of
+`/proc/version` and each file separately with SHA-256, concatenate
+the six raw hashes in order and hash again for the pair digest.
+The installer must separately verify the shared kernel and loader.
+
+An approval is SHA-256 of the 16-byte store identity, 128-byte
+selection and candidate digest. Commit the incremented count before
+starting a trial. Reserve space for a complete replacement, leaving
+room for the root and selector to write. Replace the descriptor and
+all five files in one transaction, discarding unused tail blocks.
+Restore and verify the bytes and the Bedrock reader range before
+flushing that transaction. Hand off by executing the restored Bedrock
+inside that set. It verifies the digest again. Flush the first cell's committed work
+before committing the new default. The G4 slots below are independent
+of these banks. A reset discards the pending decision in RAM.
 
 ## The boot space
 

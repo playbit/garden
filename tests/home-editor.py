@@ -15,6 +15,7 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs, no_compiler
 from portbench import DONE, record, send
 from desktop.recovery import HOME, caption_menu, cell_records, select_window, show_home, wait, wait_fullscreen
 
@@ -160,7 +161,7 @@ def exercise(profile, shots, home):
 
         wait(preview, "inner + button")
         seconds = time.monotonic() - start
-        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
+        jobs = app_jobs(console.read_bytes()[offset:].decode(errors="replace"))
         print(f"Confirmed {root}, preview in {seconds:.3f} s, compiler jobs {jobs}", flush=True)
         assert jobs == 1
         caps = garden("caps", str(slot))
@@ -240,7 +241,7 @@ def exercise(profile, shots, home):
             wait(lambda: "init: G root ready" in console.read_text(errors="replace"), "confirmed boot")
             log = console.read_text(errors="replace")
             assert ("current copied to good" in log) == first, log
-            assert f"{digest} in slot current" in log and "cc-service:" not in log, log
+            assert f"{digest} in slot current" in log and no_compiler(log), log
             assert garden("blob", "read", artwork).strip() == "irises"
             slot = cell_records(name)[HOME][0]
             bar = rf"cell/{slot}/node/\d+ box at \d+,0 {height}x{height + 8} visible"
@@ -332,12 +333,12 @@ def exercise(profile, shots, home):
             x, y = wait(lambda: locate("Run"), "Run")
             start = time.monotonic()
             garden("input", f"move {x} {y}", "down left", "up left")
+            if jobs:
+                wait(lambda: b"native: build " in console.read_bytes()[offset:], "compiler job")
             if competing:
-                wait(lambda: b"cc-service: build" in console.read_bytes()[offset:], "compiler job")
-                assert b"cc-service: link" not in console.read_bytes()[offset:]
+                assert b"banner visits" not in console.read_bytes()[offset:]
                 race()
             elif jobs:
-                wait(lambda: b"cc-service: build" in console.read_bytes()[offset:], "compiler job")
                 # A normal CLI probe queues behind the cold build.
                 garden("tree")
             if jobs is not None:
@@ -357,7 +358,7 @@ def exercise(profile, shots, home):
                 pattern = rf'cell/{slot}/node/\d+ glyph-run [^\n]*"{re.escape(expect)}"'
                 wait(lambda: re.search(pattern, garden("tree")), expect)
             seconds = time.monotonic() - start
-            count = console.read_bytes()[offset:].count(b"cc-service: build")
+            count = app_jobs(console.read_bytes()[offset:].decode(errors="replace"))
             print(f"{expect} in {seconds:.3f} s, compiler jobs {count}", flush=True)
             assert count == (jobs or 0)
             if jobs is not None:
@@ -477,9 +478,13 @@ def exercise(profile, shots, home):
         wait(lambda: "E001" in garden("tree"), "syntax diagnostic")
         assert cell_records(name) == before
         replace(edited)
+        offset = console.stat().st_size
         click("Build runtime")
         click("Restart cell")
         wait(lambda: b"runtime visit 2 byte 71" in console.read_bytes(), "edited copy")
+        built = console.read_bytes()[offset:]
+        assert built.count(b"native: runtime") == 1 and built.count(b"native: build ") == 1
+        assert b"cc-service: build " not in built
         offset = console.stat().st_size
         wait(lambda: b"peer visit 1 byte 103" in console.read_bytes()[offset:], "peer copy")
         after = cell_records(name)

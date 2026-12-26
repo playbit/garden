@@ -70,6 +70,7 @@ fn serve state ref gateway.State, out ref Output, payload str = {
 -- A selected runtime belongs only to an exact restart. New Home runs
 -- are ordinary clients without service grants or a custom RAM share.
 -- Never let a preview reuse the writer or data of an ordinary start.
+-- Only a default link can have statically declared children.
 fn link state ref gateway.State, out ref Output, payload str, q ref Request -> int = {
   if payload.len != HEADER || load u32 payload 0 != BUILD || load u32 payload 8 != 0 then return INVALID
   let flags = load u32 payload 4
@@ -96,7 +97,10 @@ fn link state ref gateway.State, out ref Output, payload str, q ref Request -> i
   if r.bytes != 40 then return INVALID
   if let obj = state.service.answers.ready then {
     let valid = load u32 obj.bytes 0 == u32 std.gateway.MsgSourceOut && load u32 obj.bytes 4 == 32
-    if valid then std.blit q.hash obj.bytes[8..40]
+    if valid then {
+      std.blit q.hash obj.bytes[8..40]
+      if payload[784] == 0 then q.flags = q.flags | INIT_START_LINKED
+    }
     state.service.answers.ready = Some obj
     if valid then return 0
   }
