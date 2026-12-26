@@ -1,5 +1,12 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Using a single texel load for aligned group pictures cut Home log
+to first KMS from 1.461 to 1.072 s in one pair of uninstrumented
+boots with the same touch probe retry. Restart to first KMS took
+10.615 s with that retry and 10.017 s without it on the new path.
+Firmware handed off after 7.06–7.16 s across the comparison.
+[Dec 26, group blending and firmware](../pi5-blend-startup.md)
+
 Waiting for a visible pointer before preparing its shadow reduced
 Home log to first KMS from 1.73 to 1.54 s. Pi OS restart to that
 flip took 11.23 s including 7.16 s before Linux. One uninstrumented
