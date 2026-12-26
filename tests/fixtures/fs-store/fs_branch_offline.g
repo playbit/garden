@@ -140,12 +140,26 @@ fn met = {
   assert (fs_project_branches.selected both).len == 56
   let saved, contents = fs_branch_merge.heads both "forecast"
   assert saved == 2 && contents == 2
+
+  -- The entry's own digest names one of the two saves. A review of only
+  -- that one cannot publish over the other.
+  var entry = fs_project_branches.entry s "Both"
+  let joined = fs_project_branches.selected both
+  let status, all = fs.selected s entry.file
+  assert status == fs.Ok && sys.fs.blobs.same all joined
+  assert !sys.fs.blobs.same (fs_branch_merge.digest entry) (sha256 joined)
+  assert (fs.publish s (fs_branch_merge.reference entry) (fs_branch_merge.digest entry) joined (fs_client.id 40)).status == fs.Conflict
 }
 
 -- A save from both parents leaves one assignment on the entry.
 fn resolved = {
   met ()
   var s = fs_project_branches.catalogue ()
+  var entry = fs_project_branches.entry s "Both"
+  let _, joined = std.fs.selected s entry.file
+  assert (std.fs.publish s (fs_branch_merge.reference entry) (sha256 joined) joined (fs_client.id 41)).status == std.fs.Ok
+  let one, _ = fs_branch_merge.heads s "Both"
+  assert one == 1
   var both = fs_project_branches.view (fs_project_branches.entry s "Both").file
   fs_client.save both "forecast" "agreed" 30
   settled ()

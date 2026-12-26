@@ -195,19 +195,29 @@ fn common s ref Session, a str, b str -> Status, Revision = {
   return status, bytes
 }
 
--- Make a branch select next if it still selects the reviewed revision,
--- named by descriptor[32..64] of its entry. A rename or another change that
--- leaves the selection alone does not stop it. After a lost reply recover
--- the request: a second publish finds another selection and refuses.
+-- The bytes of the revision that a branch shows, by its entry's File ID on
+-- a catalogue session. Devices that worked apart can leave an entry several
+-- assignments. This joins them, and the entry's own digest names just one.
+fn selected s ref Session, file int -> Status, Revision = {
+  let status, bytes = revisionof (call s { op = REVISION, offset = file })
+  return status, bytes
+}
+
+-- Make a branch select next if it still shows the reviewed revision, named
+-- by the SHA-256 of its bytes. A rename or another change that leaves the
+-- selection alone does not stop it. After a lost reply recover the request:
+-- a second publish finds another selection and refuses.
 fn publish s ref Session, target FileRef, reviewed Digest, next str, request RequestId -> Result = {
+  if request.client == 0 || request.number == 0 then return Result { status = Invalid }
   var last = any ()
   loop {
     let entry = lookup s target.file
     if entry.status != Ok then return entry
     let _ = close s entry.file 0 { }
-    for i in 0..32 {
-      if entry.info.descriptor[32 + i] != reviewed[i] then return Result { status = Conflict }
-    }
+    let status, bytes = selected s target.file
+    if status != Ok then return Result { status = status }
+    let shown = sha256 bytes
+    for i in 0..32 { if shown[i] != reviewed[i] then return Result { status = Conflict } }
     if same entry.info.revision last then return Result { status = Conflict }
     last = entry.info.revision
     let w = replace s target last
