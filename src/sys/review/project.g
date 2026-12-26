@@ -214,33 +214,49 @@ fn refuse path str, status std.fs.Status -> std.fs.Status = {
   status
 }
 
--- A file by its ID, which every branch shares, and its last save.
+-- A file by its ID, which every branch shares, and its unmerged saves with
+-- their bytes' digests.
+const SAVES int = 4
+
+type Save = rec at_ std.fs.Token, id std.fs.Digest
+
 type Mark = rec
   status std.fs.Status,
   info std.fs.FileInfo,
-  save std.fs.Token,
-  several bool
+  count int,
+  saves arr SAVES Save
 
 fn mark s ref std.fs.Session, file int -> Mark = {
   use std.fs
   let held = fs.lookup s file
   var m = Mark { status = held.status, info = held.info }
   if held.status != fs.Ok then return m
-  for i in 0..2 {
-    let status, h = fs.head s held.file i
-    if i == 0 && status == fs.Ok then m.save = h.assignment
-    if i == 1 then m.several = status == fs.Ok
-    if status != fs.Ok && status != fs.End then m.status = status
+  loop {
+    let status, h = fs.head s held.file m.count
+    if status == fs.End then break
+    if status == fs.Ok && m.count == SAVES then m.status = fs.Full
+    if status != fs.Ok then m.status = status
+    if m.status != fs.Ok then break
+    m.saves[m.count].at_ = h.assignment
+    std.blit m.saves[m.count].id h.descriptor[32..64]
+    m.count = m.count + 1
   }
   let _ = fs.close s held.file 0 { }
   m
 }
 
+fn has m ref Mark, save std.fs.Token -> bool = {
+  if m.status != std.fs.Ok then return false
+  for i in 0..m.count { if std.fs.same m.saves[i].at_ save then return true }
+  false
+}
+
 -- Make a candidate hold a planned set. It starts from the target and the
 -- source together, so a file that only one side changed is there already
--- and one that both changed has two versions until it is saved. A file
--- last saved on the candidate itself is the person's and stays. Writing
--- the same plan again therefore finishes one that was interrupted.
+-- and one that both changed has two versions until it is saved. A save
+-- that is neither side's and not the plan's is a person's. That file
+-- stays, and stops the plan with Conflict where it has another version
+-- too. Writing the same plan again finishes one that was interrupted.
 fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   use std.fs
   let status = walk s
@@ -268,15 +284,21 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
       id = e.file
     } else break
     var have = Mark { status = fs.Missing }
+    var hash = arr 32 byte
+    if want.present then hash = if text path then sha256 plan[want.start..want.end] else try decode arr 32 byte plan[want.start..want.end]
     if id != 0 then {
       have = mark s id
       if have.status != fs.Ok then return refuse path have.status
-      if !have.several then {
-        if want.present && holds have.info path plan[want.start..want.end] then continue
-        let a = mark target id
-        let b = mark source id
-        if !(a.status == fs.Ok && fs.same a.save have.save) && !(b.status == fs.Ok && fs.same b.save have.save) then continue
+      if want.present && have.count == 1 && same have.saves[0].id hash then continue
+      var a = mark target id
+      var b = mark source id
+      var person = false
+      for i in 0..have.count {
+        let save = have.saves[i]
+        if !has (ref a) save.at_ && !has (ref b) save.at_ && !(want.present && same save.id hash) then person = true
       }
+      if person && have.count > 1 then return refuse path fs.Conflict
+      if person then continue
     }
     var made = fs.Ok
     if want.present then made = placed s path have.info.revision plan[want.start..want.end] target source else {
@@ -293,8 +315,6 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
 }
 
 -- A plan has a G file's bytes, and only the identity of any other.
-fn holds info std.fs.FileInfo, path str, bytes str -> bool = same info.descriptor[32..64] (if text path then sha256 bytes else try decode arr 32 byte bytes)
-
 fn placed s ref std.fs.Session, path str, expected std.fs.Token, bytes str, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   var out = buffer byte
   if text path then add (ref out) path bytes else {

@@ -352,7 +352,7 @@ travels and reopens wherever the project does.
 flowchart LR
   M["Main · A3"] --> C["reviews/weather/candidate"]
   B["Ben · B2"] --> C
-  R["reviews/weather/record<br/>inputs and answers"] -.-> C
+  R["reviews/weather/comparisons<br/>exact inputs"] -.-> C
   C -->|"publish, if Main is still A3"| N["Main follows A3 and B2"]
   C -->|"Main is A4"| D["Compare A3, the candidate and A4"]
   D --> C
@@ -360,19 +360,29 @@ flowchart LR
 
 - **The candidate is an ordinary branch.** It starts from both revisions
   together, so it follows both whichever bytes a person keeps, and it
-  retains every input. Writing the plan again after a loss of power leaves
-  alone each file last saved on the candidate itself.
-- **The record names exact inputs** and keeps the answers. Opening the
-  review compares those again, so a later save by Anna or Ben changes
-  nothing in it.
+  retains every input. Writing the plan leaves alone each file that a
+  person saved there. Where such a file also has another version, it stops
+  with `Conflict` until someone saves the file they want.
+- **A comparison is a file of its own** in `comparisons`, with three exact
+  revisions and whether its plan was written. None is ever replaced by
+  another, so two people or two computers add theirs up. A later save by
+  Anna or Ben changes nothing in it.
+- **The record** has the target, the candidate and the answers. If two
+  computers answered apart, one record counts and the rest is asked again.
 - **When the target moves**, publishing returns `Conflict`. `again` compares
-  the candidate with what the target gained. Earlier comparisons stay, and
-  the candidate has to settle every one. A conflict leaves the person's
-  bytes in place and asks.
-- **A review stops** when the two revisions share no save, when what they
-  share cannot be read as one version of each file, or when a save is
-  missing here. `sys.review.project.stopped` names the input or file.
+  the candidate with what the target gained. A conflict leaves the
+  person's bytes in place and asks. The candidate has to settle every
+  comparison before `publish` takes it.
+- **A review stops** when the two revisions share no save, when a save is
+  missing here, or when a file in an input or in what they share has two
+  versions. `sys.review.project.stopped` names the input or file. Nothing
+  is added to the review then, and earlier work goes on.
 - **Merging the same revision again** finds that the target has it.
+
+An input that joins several saves is named by a branch entry of its own in
+the review's folder, called by its SHA-256. It keeps those saves here and
+lets the review open them later. A list of a project's branches can leave
+out what is under `reviews`.
 
 Text longer than one transfer goes in pieces. Each conflict plans the
 merge again, up to 256 times, and Source answers nothing else meanwhile.

@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
+FILES = "prog0=/garden/_build/tests/review_files.g.bin "
 
 
 def boot(tmp, program, phase, power_cut=False, until="review: passed", project=""):
@@ -45,12 +46,11 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
 
 def restart(tmp):
     """Each start is the other computer. Both journals are on one disk."""
-    project = "prog0=/garden/_build/tests/review_files.g.bin "
-    first = boot(tmp, "review_restart", 1, power_cut=True, project=project)
+    first = boot(tmp, "review_restart", 1, power_cut=True, project=FILES)
     assert "review: 2 open questions in 1 comparisons" in first
-    second = boot(tmp, "review_restart", 2, project=project)
+    second = boot(tmp, "review_restart", 2, project=FILES)
     assert "review: 1 open questions in 2 comparisons" in second
-    third = boot(tmp, "review_restart", 3, project=project)
+    third = boot(tmp, "review_restart", 3, project=FILES)
     assert "read the reviewed hash on the first computer" in third
     # No Mac directory was ever read. The hash is on Garden's own disk.
     fourth = boot(tmp, "review_restart", 4, until=": exit 337:")
@@ -62,5 +62,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="review") as directory:
         tmp = Path(directory)
         with ThreadPoolExecutor() as pool:
-            for run in [pool.submit(boot, tmp, "source_review", 1), pool.submit(restart, tmp)]:
+            for run in [pool.submit(boot, tmp, "source_review", 1), pool.submit(restart, tmp),
+                        pool.submit(boot, tmp, "review_apart", 1, project=FILES)]:
                 print(run.result(), end="")

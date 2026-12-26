@@ -76,12 +76,20 @@ fn derive state ref sys.gateway.State, set str -> arr 32 byte = {
   sys.home.look.unhex hex
 }
 
-type Step = enum#byte Seed#0 | Forward#1 | Start#2 | Plan#3 | Interrupted#4 | Judge#5 | Answer#6 | Resume#7 | Edit#8 | Moves#9 | Refused#10 | Again#11 | Install#12 | Publish#13 | Parents#14 | Nothing#15 | Same#16 | Installed#17 | Refusals#18
+type Step = enum#byte Seed#0 | Forward#1 | Start#2 | Plan#3 | Interrupted#4 | Judge#5 | Answer#6 | Resume#7 | Edit#8 | Moves#9 | Moved#10 | Install#12 | Publish#13 | Parents#14 | Nothing#15 | Same#16 | Installed#17 | Refused#18
 
 -- count is the number of open questions, or the person whose branch it is.
 type Do = rec step Step, count int
 
 global allready bool
+
+-- The revision under review, for the first comparison.
+global offered buffer 80 byte
+
+fn advance c ref std.fs.Session, root ref std.fs.Root, entry std.fs.FileRef, next str -> bool = {
+  let status, now = sys.review.branch.showing root entry.file
+  status == std.fs.Ok && sys.review.branch.select_more c entry now next == std.fs.Ok
+}
 
 fn good status std.fs.Status = expect status std.fs.Ok
 
@@ -92,30 +100,36 @@ fn expect status std.fs.Status, wanted std.fs.Status = {
   }
 }
 
--- Two projects with no save in common, and a name in use.
+-- Nothing is planned yet, and no plan is not an empty project.
+-- Weather 100 on Main, and each person's work on a branch of their own.
+fn seed root ref std.fs.Root, c ref std.fs.Session = {
+  var first = buffer byte
+  for person in 0..4 {
+    use std.fs
+    if person > 0 then { good (sys.review.project.saved c (who person) (fs.any ()) first).status }
+    let opened_branch, grant = fs.branch root (entry c (who person)).file
+    good opened_branch
+    var v = try grant
+    for i in 0..6 {
+      let bytes = work person i
+      if bytes.len > 0 then save v (path i) bytes
+    }
+    if person == 0 then {
+      let status, now = fs.revision v
+      good status
+      sys.review.put (ref first) now
+    }
+  }
+}
+
 fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, script view Do = {
   for action in script {
-    use sys.review sys.review.branch sys.review.record std.fs sys.review.project
+    use sys.review.branch sys.review std.fs sys.review.record sys.review.project
     let step = action.step
     let source = action.count
     print "review: step " (int (byte step)) "\n"
     if step == Seed then {
-      var seed = buffer byte
-      for person in 0..4 {
-        if person > 0 then { good (project.saved c (who person) (fs.any ()) seed).status }
-        let opened_branch, grant = fs.branch root (entry c (who person)).file
-        good opened_branch
-        var v = try grant
-        for i in 0..6 {
-          let bytes = work person i
-          if bytes.len > 0 then save v (path i) bytes
-        }
-        if person == 0 then {
-          let status, now = fs.revision v
-          good status
-          review.put (ref seed) now
-        }
-      }
+      seed root c
     } else if step == Forward || step == Moves then {
       let person = entry c "Anna"
       let status, grant = fs.branch root person.file
@@ -124,19 +138,32 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       if step == Moves then save v "weather.g" (anna "6")
       let read, now = fs.revision v
       let main = entry c "Main"
-      assert read == fs.Ok && branch.select_more c main now == fs.Ok
+      assert read == fs.Ok && advance c root main now
       if step == Moves then print "review: kept A3 while Anna went on\n"
-    } else if step == Start || step == Nothing then {
-      let status, now = branch.showing root (entry c (who source)).file
-      good status
+    } else if step == Start || step == Nothing || step == Refused then {
       let main = entry c "Main"
-      let made = branch.start c root (if source == 2 then "weather" else "notes") main now
-      expect made (if step == Start then fs.Ok else fs.End)
-      if step == Nothing then print "review: repeating it finds nothing to do\n"
+      let name = if step == Nothing then "again" else if source == 0 then "two/words" else if source == 1 || source == 2 then "weather" else if source == 3 then "notes" else "none"
+      expect (branch.start c name main) (if source == 0 then fs.Invalid else if step == Refused && source == 1 then fs.Occupied else fs.Ok)
+      trim offered
+      if step == Refused then {
+        for b in "GRDNREV2" { push offered b }
+      } else {
+        let status, now = branch.showing root (entry c (who source)).file
+        good status
+        for b in now { push offered b }
+      }
     } else if step == Plan then {
-      assert record.current.phase == record.Preparing
-      good (branch.prepare c root)
-      good (branch.load root (record.rounds.len - 1) true)
+      let ready = branch.prepare c root offered
+      if source > 0 then {
+        expect ready (if source == 1 then fs.Missing else if source == 3 then fs.Conflict else fs.End)
+        if ready == fs.End then print "review: repeating it finds nothing to do\n"
+        continue
+      }
+      good ready
+      let waiting = branch.pending ()
+      assert waiting >= 0
+      expect (branch.settle c root) fs.Invalid
+      good (branch.load root waiting true)
       assert source_review.ask state (source_review.none ()) == 0 && review.outcome == review.Planned
       let made = branch.settle c root
       if made != fs.Ok then print "review: stopped at " project.stopped "\n"
@@ -145,14 +172,16 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       let status, grant = fs.branch root record.current.candidate.file
       good status
       var v = try grant
-      if step == Interrupted then record.current.phase = record.Preparing
+      if step == Interrupted then {
+        record.rounds[0].planned = false
+        review.forget ()
+      }
       save v (if step == Edit then "weather.g" else "todo.txt") (if step == Edit then settled () else text "ask Ben\n")
     } else if step == Resume then {
-      assert branch.resume c "weather" == fs.Ok && record.current.phase == record.Open
+      assert branch.resume c "weather" == fs.Ok && branch.pending () < 0
     } else if step == Judge || step == Answer then {
       good (branch.look c root)
       var opened = 0
-      allready = true
       for round in 0..record.rounds.len {
         good (branch.load root round false)
         assert source_review.ask state (source_review.none ()) == 0
@@ -168,17 +197,15 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
           }
         }
         opened = opened + review.open ()
-        if !review.ready () then allready = false
+        allready = branch.judged ()
       }
       let theirs = try review.find branch.whole "todo.txt"
       assert theirs.next > 0 && opened == (if step == Answer then 0 else action.count) && allready == (opened == 0)
       good (branch.keep c)
       print "review: " opened " open questions in " record.rounds.len " comparisons\n"
-    } else if step == Refused || step == Publish then {
+    } else if step == Moved || step == Publish then {
       assert allready
-      expect (branch.publish c root) (if step == Refused then fs.Conflict else fs.Ok)
-    } else if step == Again then {
-      good (branch.again c root)
+      expect (branch.publish c root) (if step == Moved then fs.Conflict else fs.Ok)
     } else if step == Install then {
       var files = buffer byte
       review.put (ref files) branch.whole
@@ -189,19 +216,6 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       let status, both = fs.common c main now
       assert there == fs.Ok && here == fs.Ok && status == fs.Ok && review.same both now
       print "review: Main follows both sides\n"
-    } else if step == Refusals then {
-      let main = entry c "Main"
-      expect (branch.start c root "none" main "GRDNREV2") fs.Missing
-      expect (branch.start c root "two/words" main "GRDNREV2") fs.Invalid
-      assert review.same project.stopped "name"
-      let status, grant = fs.branch root (entry c "Ben").file
-      good status
-      var v = try grant
-      save v "notes.txt" "Ben again\n"
-      let read, now = fs.revision v
-      good read
-      expect (branch.start c root "weather" main now) fs.Occupied
-      print "review: stopped without a base, and kept a review by its name\n"
     } else if step == Same then {
       let status, grant = fs.branch root (entry c "Main").file
       good status
@@ -269,8 +283,7 @@ fn check state ref sys.gateway.State = {
     plan script Answer 0
     plan script Moves 0
     plan script Judge 0
-    plan script Refused 0
-    plan script Again 0
+    plan script Moved 0
     plan script Plan 0
     plan script Judge 1
     plan script Answer 0
@@ -279,6 +292,7 @@ fn check state ref sys.gateway.State = {
     plan script Publish 0
     plan script Parents 2
     plan script Nothing 2
+    plan script Plan 12
     plan script Start 3
     plan script Plan 0
     plan script Judge 1
@@ -287,7 +301,11 @@ fn check state ref sys.gateway.State = {
     plan script Same 0
     plan script Parents 3
     plan script Nothing 3
-    plan script Refusals 0
+    plan script Plan 12
+    plan script Refused 0
+    plan script Refused 1
+    plan script Refused 4
+    plan script Plan 1
   } else {
     plan script Resume 0
     plan script Parents 3
