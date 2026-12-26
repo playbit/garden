@@ -65,7 +65,8 @@ The steps follow, in order:
 
 Seeds, times and limits are integers. A run that reaches its limit fails as a
 runaway. A world that says nothing for a minute of the host's time fails as
-stalled. Both print the last events.
+stalled. Both print the last events. A world that stalls or dies before its first
+event is a scenario that cannot run, which ends with 2.
 
 ## Traces
 

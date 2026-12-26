@@ -41,7 +41,7 @@ class Failed(Exception):
 
 
 class Ended(Failed):
-    """The world's process is gone."""
+    """The world's process is gone, or answers no more."""
 
 
 class Broken(Exception):
@@ -123,7 +123,7 @@ class World:
     def line(self):
         while b"\n" not in self.pending:
             if not select.select([self.source], [], [], self.patience)[0]:
-                raise Failed(f"stalled: no answer for {self.patience} s of the host's time")
+                raise Ended(f"stalled: no answer for {self.patience} s of the host's time")
             part = self.receive()
             if not part:
                 self.ended()
