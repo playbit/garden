@@ -1,0 +1,70 @@
+/* What a person must decide between two revisions, and what their
+ * candidate holds. Built on edit_merge, which remains the only planner.
+ * Nothing here is kept: the pins, the picks and the candidate name every
+ * answer, so an interrupted review is computed again. */
+#ifndef LANG_EDIT_REVIEW_H
+#define LANG_EDIT_REVIEW_H
+
+#include "lang/edit_merge.h"
+
+/* Ours is the target the candidate is meant for, theirs the source. */
+enum edit_side { EDIT_BASE, EDIT_OURS, EDIT_THEIRS, EDIT_CANDIDATE };
+
+enum edit_kind {
+    EDIT_KIND_OURS = 1,  /* only ours changed it */
+    EDIT_KIND_THEIRS,    /* only theirs did */
+    EDIT_KIND_BOTH,      /* the same change on both */
+    EDIT_KIND_CONFLICT,  /* asks */
+    EDIT_KIND_COMPETING, /* asks: both dropped a name and each added its own */
+    EDIT_KIND_REBOUND,   /* asks: the written definition now means something else */
+    EDIT_KIND_MOVE,      /* a possible move. No edit follows from it */
+};
+
+/* bytes is NULL when that side has no such definition. */
+struct edit_piece {
+    const char* bytes;
+    uint32_t    len;
+};
+
+/* key covers the kind, the name and every alternative with its resolved
+ * meaning. holds covers what the candidate has there. A decision keeps
+ * both, and stands only while a review reports both again. For COMPETING
+ * and MOVE each piece lists names, a line each: those dropped, then what
+ * each side added, then those of them the candidate has. */
+struct edit_item {
+    enum edit_kind    kind;
+    bool              header; /* name is the file whose leading comment this is */
+    char              name[DEF_STR_MAX + 10];
+    struct edit_piece piece[4];
+    uint8_t           key[32];
+    uint8_t           holds[32];
+};
+
+/* Take theirs for the conflict with this key. Ours is the default. */
+struct edit_pick {
+    uint8_t key[32];
+};
+
+/* An item and its pieces last for the call. */
+typedef void edit_report(void* context, const struct edit_item* item);
+
+#define EDIT_CONFLICTS_MAX 256
+
+/* With no candidate, plan one: group receives the files that differ from
+ * ours and read supplies the reading of them. With a candidate, group
+ * receives nothing and read is not called. False means these inputs
+ * cannot be compared by definition, and items already reported mean
+ * nothing. True says nothing about whether the candidate type checks. */
+bool edit_review(
+    const struct edit_snapshot pins[3],
+    struct checker*            candidate,
+    uint32_t                   candidate_first, /* its first project file */
+    const struct edit_pick*    picks,
+    uint32_t                   count,
+    edit_read*                 read,
+    void*                      context,
+    edit_report*               report,
+    void*                      arg,
+    struct edit_group*         group);
+
+#endif

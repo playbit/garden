@@ -1,0 +1,466 @@
+/* List what a merge did and what it asks, against the candidate a person
+ * may have edited since. Every comparison is of one definition's written
+ * bytes and its resolved full form, never of what it reaches. */
+#include <string.h>
+#include "lang/edit_review.h"
+#include "lib/sha256.h"
+
+struct review {
+    const struct edit_snapshot* pins;
+    struct checker*             ck[4];
+    uint32_t                    first[4];
+    edit_report*                report;
+    void*                       arg;
+    /* The proposed files as edit_merge gave them to be read. It clears its
+     * group when the result does not stand, and a person still edits it. */
+    edit_read* read;
+    void*      context;
+    uint32_t   files, used;
+    bool       merged; /* no conflict was left before the reading */
+};
+
+static struct edit_choice choices[EDIT_CONFLICTS_MAX];
+static struct edit_item   item;
+
+static struct checker* proposed(void* context, const struct edit_group* group) {
+    struct review* r = context;
+    r->merged = true;
+    r->files = group->count;
+    r->used = group->used;
+    r->ck[EDIT_CANDIDATE] = r->read(r->context, group);
+    return r->ck[EDIT_CANDIDATE];
+}
+
+/* ---- one definition ------------------------------------------------------ */
+
+static bool declared(const struct review* r, uint32_t side, uint32_t d) {
+    const struct def* e = &r->ck[side]->defs[d];
+    return e->kind != D_VARIANT && e->file >= r->first[side]
+        && e->file < r->ck[side]->u->file_count;
+}
+
+static uint32_t find(const struct review* r, uint32_t side, const char* name) {
+    if (!r->ck[side])
+        return 0;
+    uint32_t d = names_full(r->ck[side], name);
+    return d && declared(r, side, d) ? d : 0;
+}
+
+static struct edit_piece trimmed(const struct unit* u, uint32_t start, uint32_t end) {
+    while (end > start && u->src[end - 1] && strchr(" \t\n\r", u->src[end - 1]))
+        end--;
+    return (struct edit_piece){ u->src + start, end - start };
+}
+
+/* The same bytes edit_merge moves, with the attached comments. */
+static struct edit_piece written(const struct review* r, uint32_t side, uint32_t d) {
+    if (!d)
+        return (struct edit_piece){ 0 };
+    const struct checker* ck = r->ck[side];
+    const struct unit*    u = ck->u;
+    const struct file*    f = &u->files[ck->defs[d].file];
+    uint32_t              n = ck->defs[d].node;
+    return trimmed(u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
+}
+
+static struct edit_piece header(const struct review* r, uint32_t side, const char* path) {
+    if (!r->ck[side])
+        return (struct edit_piece){ 0 };
+    const struct unit* u = r->ck[side]->u;
+    for (uint32_t i = r->first[side]; i < u->file_count; i++) {
+        const struct file* f = &u->files[i];
+        char               own[DEF_STR_MAX + 10];
+        edit_path(own, u, f->ns);
+        if (strcmp(own, path))
+            continue;
+        uint32_t n = f->entries;
+        if (n && u->nodes[n].kind == N_FREE)
+            n = u->nodes[n].next;
+        return trimmed(u, f->src_off, edit_start(u, f, n));
+    }
+    return (struct edit_piece){ 0 };
+}
+
+/* Lengths keep neighbouring fields apart. */
+static void add(struct sha256* h, const void* bytes, uint32_t len) {
+    sha256_update(h, &len, sizeof len);
+    if (len)
+        sha256_update(h, bytes, len);
+}
+
+/* Absence, or the written bytes and the full form. */
+static bool state(const struct review* r, uint32_t side, uint32_t d, uint8_t out[32]) {
+    struct sha256 h;
+    sha256_init(&h);
+    if (d) {
+        struct edit_piece p = written(r, side, d);
+        struct unit*      u = r->ck[side]->u;
+        fmt_one(u, r->ck[side]->defs[d].node, FMT_STORED);
+        if (u->out_overflow)
+            return false;
+        add(&h, p.bytes, p.len);
+        add(&h, u->out, u->out_len);
+    }
+    sha256_final(&h, out);
+    return true;
+}
+
+static void begin(struct sha256* h) {
+    uint8_t kind[2] = { (uint8_t)item.kind, item.header };
+    sha256_init(h);
+    add(h, kind, sizeof kind);
+    add(h, item.name, (uint32_t)strlen(item.name));
+}
+
+static void send(struct review* r, struct sha256* key) {
+    sha256_final(key, item.key);
+    r->report(r->arg, &item);
+}
+
+/* The definition name, whose three states the caller has. */
+static bool definition(
+    struct review* r, enum edit_kind kind, const char* name, uint8_t states[3][32]) {
+    struct sha256 key;
+    item = (struct edit_item){ .kind = kind };
+    strcpy(item.name, name);
+    begin(&key);
+    for (uint32_t s = 0; s < 3; s++) {
+        item.piece[s] = written(r, s, find(r, s, name));
+        add(&key, states[s], 32);
+    }
+    uint32_t d = find(r, EDIT_CANDIDATE, name);
+    item.piece[EDIT_CANDIDATE] = written(r, EDIT_CANDIDATE, d);
+    if (!state(r, EDIT_CANDIDATE, d, item.holds))
+        return false;
+    send(r, &key);
+    return true;
+}
+
+static bool alternatives(const struct review* r, const char* name, uint8_t states[3][32]) {
+    for (uint32_t s = 0; s < 3; s++)
+        if (!state(r, s, find(r, s, name), states[s]))
+            return false;
+    return true;
+}
+
+/* ---- conflicts ----------------------------------------------------------- */
+
+static bool conflict(struct review* r, const struct edit_conflict* c) {
+    if (!c->header) {
+        uint8_t states[3][32];
+        return alternatives(r, c->name, states)
+            && definition(r, EDIT_KIND_CONFLICT, c->name, states);
+    }
+    struct sha256 key, holds;
+    item = (struct edit_item){ .kind = EDIT_KIND_CONFLICT, .header = true };
+    strcpy(item.name, c->name);
+    begin(&key);
+    sha256_init(&holds);
+    for (uint32_t s = 0; s < 4; s++) {
+        struct edit_piece p = item.piece[s] = header(r, s, c->name);
+        uint8_t           present = p.bytes != NULL;
+        add(s < 3 ? &key : &holds, &present, 1);
+        add(s < 3 ? &key : &holds, p.bytes, p.len);
+    }
+    sha256_final(&holds, item.holds);
+    send(r, &key);
+    return true;
+}
+
+/* While collecting, the key alone is wanted. */
+static void ignore(void* context, const struct edit_item* i) {
+    (void)context;
+    (void)i;
+}
+
+static bool picked(const struct edit_pick* picks, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++)
+        if (!memcmp(picks[i].key, item.key, 32))
+            return true;
+    return false;
+}
+
+/* ---- names dropped and added --------------------------------------------- */
+
+/* Which of base, ours and theirs has the name, a bit each. */
+static uint32_t present(const struct review* r, const char* name) {
+    uint32_t in = 0;
+    for (uint32_t s = 0; s < 3; s++)
+        in |= (uint32_t)(find(r, s, name) != 0) << s;
+    return in;
+}
+
+#define IN(side) (1u << EDIT_##side)
+
+/* Names of one side whose presence within mask is want, a line each, in
+ * the base's rendering buffer. Nothing renders while these are in use. */
+static bool list(
+    struct review*     r,
+    uint32_t           side,
+    uint32_t           mask,
+    uint32_t           want,
+    struct edit_piece* out,
+    uint32_t*          used) {
+    struct checker* ck = r->ck[side];
+    char*           text = r->ck[EDIT_BASE]->u->out;
+    uint32_t        start = *used;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        char name[DEF_STR_MAX];
+        if (!declared(r, side, d) || (present(r, def_str(ck, d, name)) & mask) != want)
+            continue;
+        uint32_t len = (uint32_t)strlen(name);
+        if (len + 1 > OUT_MAX - *used)
+            return false;
+        memcpy(text + *used, name, len);
+        text[*used + len] = '\n';
+        *used += len + 1;
+    }
+    *out = *used == start
+             ? (struct edit_piece){ 0 }
+             : (struct edit_piece){ text + start, *used - start };
+    return true;
+}
+
+/* The names of one list with the bytes that side has for each. For the
+ * candidate, also list those it has. */
+static bool listed(
+    struct review* r, const struct edit_piece* p, uint32_t side, struct sha256* h, uint32_t* used) {
+    char* text = r->ck[EDIT_BASE]->u->out;
+    for (uint32_t at = 0; at < p->len;) {
+        const char* line = p->bytes + at;
+        uint32_t    len = (uint32_t)((const char*)memchr(line, '\n', p->len - at) - line);
+        char        name[DEF_STR_MAX];
+        memcpy(name, line, len);
+        name[len] = 0;
+        at += len + 1;
+        struct edit_piece body = written(r, side, find(r, side, name));
+        add(h, name, len);
+        add(h, body.bytes, body.len);
+        if (side != EDIT_CANDIDATE || !body.bytes)
+            continue;
+        if (len + 1 > OUT_MAX - *used)
+            return false;
+        memcpy(text + *used, line, len + 1);
+        *used += len + 1;
+    }
+    return true;
+}
+
+static bool names(
+    struct review* r, enum edit_kind kind, struct edit_piece piece[3], uint32_t used) {
+    struct sha256 key, holds;
+    item = (struct edit_item){ .kind = kind };
+    uint32_t len =
+        (uint32_t)((const char*)memchr(piece[0].bytes, '\n', piece[0].len) - piece[0].bytes);
+    memcpy(item.name, piece[0].bytes, len);
+    begin(&key);
+    sha256_init(&holds);
+    uint32_t start = used;
+    for (uint32_t s = 0; s < 3; s++) {
+        item.piece[s] = piece[s];
+        uint8_t has = piece[s].bytes != NULL;
+        add(&key, &has, 1);
+        if (!listed(r, &piece[s], s, &key, &used))
+            return false;
+        /* A move on both sides lists the same destinations twice. */
+        if ((s < EDIT_THEIRS || piece[s].bytes != piece[EDIT_OURS].bytes)
+            && !listed(r, &piece[s], EDIT_CANDIDATE, &holds, &used))
+            return false;
+    }
+    if (used != start)
+        item.piece[EDIT_CANDIDATE] =
+            (struct edit_piece){ r->ck[EDIT_BASE]->u->out + start, used - start };
+    sha256_final(&holds, item.holds);
+    send(r, &key);
+    return true;
+}
+
+/* Distinct additions beside a common deletion could be two destinations
+ * for one move, even with no caller and no content in common. A move is
+ * never established here: the lists are what a person compares. */
+static bool moves(struct review* r) {
+    const uint32_t    all = IN(BASE) | IN(OURS) | IN(THEIRS);
+    struct edit_piece dropped, common, added[3] = { 0 };
+    uint32_t          used = 0;
+    if (!list(r, EDIT_BASE, all, IN(BASE), &dropped, &used)
+        || !list(r, EDIT_OURS, all, IN(OURS) | IN(THEIRS), &common, &used)
+        || !list(r, EDIT_OURS, all, IN(OURS), &added[EDIT_OURS], &used)
+        || !list(r, EDIT_THEIRS, all, IN(THEIRS), &added[EDIT_THEIRS], &used))
+        return false;
+    if (dropped.len && common.len
+        && !names(r, EDIT_KIND_MOVE, (struct edit_piece[3]){ dropped, common, common }, used))
+        return false;
+    if (dropped.len && added[EDIT_OURS].len && added[EDIT_THEIRS].len)
+        return names(
+            r,
+            EDIT_KIND_COMPETING,
+            (struct edit_piece[3]){ dropped, added[EDIT_OURS], added[EDIT_THEIRS] },
+            used);
+    for (uint32_t s = EDIT_OURS; s <= EDIT_THEIRS; s++) {
+        /* A name both sides moved together is no source for another move. */
+        uint32_t          mask = common.len ? all : IN(BASE) | 1u << s;
+        struct edit_piece piece[3] = { [EDIT_BASE] = { 0 } };
+        if (!added[s].len)
+            continue;
+        if (!list(r, EDIT_BASE, mask, mask & ~(1u << s), &piece[EDIT_BASE], &used))
+            return false;
+        piece[s] = added[s];
+        if (piece[EDIT_BASE].len && !names(r, EDIT_KIND_MOVE, piece, used))
+            return false;
+    }
+    return true;
+}
+
+/* ---- every definition ---------------------------------------------------- */
+
+/* Compare what was written, without layout or comments. */
+static uint32_t word(const struct unit* u, uint32_t k, uint32_t end) {
+    while (k < u->tok_count && u->toks[k].off < end
+           && (!u->toks[k].len || u->toks[k].kind == T_COMMENT))
+        k++;
+    return k < u->tok_count && u->toks[k].off < end ? k : UINT32_MAX;
+}
+
+static bool same_words(const struct review* r, uint32_t a, uint32_t x, uint32_t b, uint32_t y) {
+    const struct unit* u[] = { r->ck[a]->u, r->ck[b]->u };
+    struct edit_piece  p[] = { written(r, a, x), written(r, b, y) };
+    uint32_t           k[2], end[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t start = (uint32_t)(p[i].bytes - u[i]->src);
+        end[i] = start + p[i].len;
+        k[i] = u[i]->nodes[r->ck[i ? b : a]->defs[i ? y : x].node].tok;
+        while (k[i] && u[i]->toks[k[i] - 1].off >= start)
+            k[i]--;
+    }
+    for (;; k[0]++, k[1]++) {
+        for (uint32_t i = 0; i < 2; i++)
+            k[i] = word(u[i], k[i], end[i]);
+        if (k[0] == UINT32_MAX || k[1] == UINT32_MAX)
+            return k[0] == k[1];
+        const struct tok *l = &u[0]->toks[k[0]], *h = &u[1]->toks[k[1]];
+        if (l->len != h->len || memcmp(u[0]->src + l->off, u[1]->src + h->off, l->len))
+            return false;
+    }
+}
+
+/* A caller nobody edited can bind to a name the other side added. Compare
+ * the candidate with each side that wrote the same words. */
+static int rebound(struct review* r, const char* name) {
+    uint32_t d = find(r, EDIT_CANDIDATE, name);
+    bool     wrote = false;
+    if (!d)
+        return 0;
+    for (uint32_t s = EDIT_OURS; s <= EDIT_THEIRS; s++) {
+        uint32_t e = find(r, s, name);
+        if (!e || !same_words(r, s, e, EDIT_CANDIDATE, d))
+            continue;
+        int same = edit_equal(
+            r->ck[s]->u,
+            r->ck[s]->defs[e].node,
+            r->ck[EDIT_CANDIDATE]->u,
+            r->ck[EDIT_CANDIDATE]->defs[d].node);
+        if (same)
+            return same < 0 ? -1 : 0;
+        wrote = true;
+    }
+    return wrote;
+}
+
+static bool changes(struct review* r) {
+    for (uint32_t side = EDIT_BASE; side <= EDIT_THEIRS; side++) {
+        struct checker* ck = r->ck[side];
+        for (uint32_t d = 1; d < ck->def_count; d++) {
+            char    name[DEF_STR_MAX];
+            uint8_t states[3][32];
+            if (!declared(r, side, d) || present(r, def_str(ck, d, name)) & ((1u << side) - 1))
+                continue;
+            if (!alternatives(r, name, states))
+                return false;
+            bool ours = memcmp(states[EDIT_BASE], states[EDIT_OURS], 32) != 0;
+            bool theirs = memcmp(states[EDIT_BASE], states[EDIT_THEIRS], 32) != 0;
+            bool both = memcmp(states[EDIT_OURS], states[EDIT_THEIRS], 32) == 0;
+            if ((ours != theirs || (ours && both))
+                && !definition(
+                    r,
+                    !theirs ? EDIT_KIND_OURS
+                    : !ours ? EDIT_KIND_THEIRS
+                            : EDIT_KIND_BOTH,
+                    name,
+                    states))
+                return false;
+            int other = rebound(r, name);
+            if (other < 0 || (other && !definition(r, EDIT_KIND_REBOUND, name, states)))
+                return false;
+        }
+    }
+    return true;
+}
+
+/* ---- the review ---------------------------------------------------------- */
+
+/* The candidate to judge is the person's, not the one planned here. */
+static struct checker* unread(void* context, const struct edit_group* group) {
+    (void)group;
+    ((struct review*)context)->merged = true;
+    return NULL;
+}
+
+bool edit_review(
+    const struct edit_snapshot pins[3],
+    struct checker*            candidate,
+    uint32_t                   candidate_first,
+    const struct edit_pick*    picks,
+    uint32_t                   count,
+    edit_read*                 read,
+    void*                      context,
+    edit_report*               report,
+    void*                      arg,
+    struct edit_group*         group) {
+    struct review r = { .pins = pins, .report = ignore, .read = read, .context = context };
+    group->count = group->used = 0;
+    if (!candidate && !read)
+        return false;
+    for (uint32_t s = 0; s < 3; s++) {
+        r.ck[s] = pins[s].ck;
+        r.first[s] = pins[s].first_file;
+        if (!r.ck[s] || r.ck[s]->errors)
+            return false;
+    }
+    r.first[EDIT_CANDIDATE] = candidate_first;
+
+    /* Collect every conflict, with the bytes picked so far in its place. */
+    uint32_t             asked = 0;
+    struct edit_conflict c = { 0 };
+    enum edit_result     status;
+    for (;;) {
+        status = edit_merge(
+            &pins[EDIT_BASE],
+            &pins[EDIT_OURS],
+            &pins[EDIT_THEIRS],
+            choices,
+            asked,
+            &c,
+            candidate ? unread : proposed,
+            &r,
+            group);
+        if (status != EDIT_CONFLICT || c.rebound)
+            break;
+        if (asked == EDIT_CONFLICTS_MAX || !conflict(&r, &c))
+            return false;
+        choices[asked++] = (struct edit_choice){ c, picked(picks, count) };
+    }
+    if (!r.merged || (!candidate && !r.ck[EDIT_CANDIDATE]))
+        return false;
+    if (candidate)
+        r.ck[EDIT_CANDIDATE] = candidate;
+    else {
+        group->count = r.files;
+        group->used = r.used;
+    }
+    r.report = report;
+    r.arg = arg;
+    for (uint32_t i = 0; i < asked; i++)
+        if (!conflict(&r, &choices[i].conflict))
+            return false;
+    return moves(&r) && changes(&r);
+}
