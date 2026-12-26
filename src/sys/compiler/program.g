@@ -809,25 +809,25 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
 
 -- The entry receives a checked first message before binding its
 -- parameter. Describe its byte layout and the attached owners together.
-fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, record u32 -> str = {
-  let row = t.layouts[int record]
+fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, payload u32 -> str = {
+  let row = t.layouts[int payload]
   if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
   if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
   if row.shape == placement.HELD then {
-    imports.message_type = ssa.source.remember catalog t record
+    imports.message_type = ssa.source.remember catalog t payload
     if imports.message_type < layout.FIRST then return "missing entry descriptor"
   }
   if row.flags & placement.HANDLE != 0 then {
     var slots = arr input.MESSAGE_FIELDS int
     var checked = false
-    let roles = ssa.source.attachments imports tree t record slots true checked
+    let roles = ssa.source.attachments imports tree t payload slots true checked
     if roles == 0 then return "unsupported entry attachments"
     imports.slots = slots
     imports.direction = roles
-    imports.owner = record
+    imports.owner = payload
   }
   var schema = shape.Writer { message = true }
-  shape.write schema t tree record false
+  shape.write schema t tree payload false
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
   if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
   imports.message_size = int row.size
@@ -908,14 +908,14 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
   let direction = instance.peer_direction t functions[0].signature
   let message = decl.a != 0 && direction == 0
-  var record = u32 0
+  var payload = u32 0
   if message then {
     let signature = t.items[int t.items[int functions[0].signature].plain]
     let param = t.items[int signature.a]
     let arg = instance.outer t param.a
     if param.b != 0 then return "unsupported application entry"
-    if arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
-      record = arg.plain
+    if input.scalar (source.scalar arg.kind) || arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
+      payload = arg.plain
     } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
   if functions.len > input.FUNCTIONS then return "function capacity"
@@ -1009,7 +1009,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
   }
   push ordered 1
-  let count, issue_stacks = stack_ranges q.globals (message && (record == 0 || t.layouts[int record].shape == placement.HELD)) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
+  let count, issue_stacks = stack_ranges q.globals (message && (payload == 0 || t.layouts[int payload].shape == placement.HELD)) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
   if issue_stacks.len != 0 then return issue_stacks
   for path in paths {
     if path.task then tasks = true
@@ -1132,8 +1132,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.rootread = object.symbol obj "app_root_read"
     imports.commit = object.symbol obj (if imports.documents then "app_owner_commit" else "app_commit")
   }
-  if record != 0 then {
-    let error = entry_layout pool imports tree t catalog record
+  if payload != 0 then {
+    let error = entry_layout pool imports tree t catalog payload
     if error.len != 0 then return error
   }
   var plans = buffer source.TaskPlan

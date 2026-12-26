@@ -2177,9 +2177,11 @@ first declaration. Keep both a program and a binary pin with those bytes.
 
 Run `python3 -Bu tests/compiler/entry.py` to compile application entries
 from frozen Source packs on both builds of the G scanner. Include entries
-with a record, byte array or mailbox argument. Compare the complete flat images,
-including program identity, with the checked-stream control for Mac and
-web. Run both profiles in a disposable Mac instance with their matching
+with a record, byte array or mailbox argument. Build a caller and children
+for every scalar argument type for Mac and web. On the Mac, check the value
+each child receives in its first message. Where the checked-stream control
+supports the program, compare complete flat images including program identity
+for Mac and web. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed

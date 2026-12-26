@@ -2981,7 +2981,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
   ""
 }
 
--- A fixed record uses an inline destination and the checked schema.
+-- A fixed message uses an inline destination and the checked schema.
 -- A byte message uses a stack header and no schema.
 fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> int = {
   var dst = 0
@@ -4569,6 +4569,8 @@ fn admission f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
 -- order. The application runtime consumes the arguments on refusal too.
 -- sys_cell_spawn uses a 32-byte boot digest and a 64-byte
 -- cell name, followed by 65-byte namespace names, all padded.
+-- The runtime copies a fixed message from an address. Materialize
+-- the evaluated scalar at its wire width, including floating point.
 fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node -> str = {
   let call = resolve.invocation tree.nodes n
   let head = instance.program_head tree call
@@ -4626,7 +4628,12 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   var slots = arr input.MESSAGE_FIELDS int
   var width = 0
   var direction = 0
-  if endpoint item then direction = handle_role item else if item.kind == types.Named then {
+  if endpoint item then direction = handle_role item else if input.scalar (scalar item.kind) then {
+    width = int (placement.width item.kind)
+    direction = 4
+    let value = take s
+    put s (bind_scalar f s value ADDRESS)
+  } else if item.kind == types.Named then {
     let row = t.layouts[int item.plain]
     if row.shape > placement.HELD || row.size == 0 || row.size > 4000 || row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported program message"
     width = int row.size
@@ -5715,7 +5722,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         put s boot_arg
         if message != 0 then {
           locals = 1
-          s.path.slots[1] = message
+          let param = t.items[int t.items[int signature].a]
+          let ty = scalar (instance.outer t param.a).kind
+          s.path.slots[1] = if input.scalar ty then aggregate.read f s message ty else message
           if imports.message_size == 0 || imports.message_type != 0 then homes[1] = 1
           if imports.owner != 0 then {
             if t.items[int imports.owner].kind == types.Program then s.path.slots[1] = aggregate.read f s message input.CAP else retain f s imports 1 imports.owner
