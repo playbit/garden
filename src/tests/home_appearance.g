@@ -175,6 +175,7 @@ fn late = {
 -- or discarded since then does not return from it with the next save.
 fn kept = {
   use sys.home.appearance sys.home sys.home.document
+  appearance.reset ()
   let s = ref appearance.sheets[appearance.OURS]
   let ask, asks = channel document.Ask 2
   s.link = document.Link { asks = Some ask, busy = true, saving = true }

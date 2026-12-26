@@ -3,7 +3,6 @@
 -- statement. Others keep text, buttons and marks readable.
 --   ./run.sh incognito=1 _build/tests/home_look.g.bin
 -- run: home_look: ok
--- On screen these words had a contrast of 1.5 through the glass.
 fn main = {
   use sys.home.look
   let c = look.colors
@@ -84,7 +83,8 @@ fn main = {
 }
 
 -- Skyview's clock can be read on any sky, and so can its other words as
--- far as the window's and the text's colors go.
+-- far as the window's and the text's colors go. The last palette in main
+-- had a contrast of 1.5 on screen while this was reckoned in linear light.
 fn skies given sys.home.look.Palette = {
   var p = given
   for r in 0..6 {
