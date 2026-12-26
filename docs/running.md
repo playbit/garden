@@ -306,8 +306,10 @@ warnings and errors on serial along with the Garden logs. Set
 `loglevel=7` in the trial's `garden.txt` for kernel probe details.
 The netconsole build keeps those details enabled.
 
-The desktop expects the Touch Display 2 on DSI1. After display setup
-it checks the GT911 at `11-005d` and asks Linux to probe once more
+The desktop expects the Touch Display 2 on DSI1. The kernel uses the
+driver's [two initial ID reads](measurements/pi5-panel-probe.md).
+The panel may still be powering up. After display setup
+Bedrock checks the GT911 at `11-005d` and asks Linux to probe once more
 if it has no driver. A USB pointer can register independently. Check
 for the Goodix input device when diagnosing missing touch.
 

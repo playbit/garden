@@ -1,5 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Restoring two initial Goodix reads reduced a failed probe from
+675 to 53 ms. Linux to display took 0.953 s vs 1.540 s in one
+pair with the same traced image. Both registered touch after
+display setup. [Dec 26, panel probe](../pi5-panel-probe.md)
+
 Using a single texel load for aligned group pictures cut Home log
 to first KMS from 1.461 to 1.072 s in one pair of uninstrumented
 boots with the same touch probe retry. Restart to first KMS took

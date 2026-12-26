@@ -317,9 +317,9 @@ if [ "${1-}" = virt ]; then
   exit 0
 fi
 if [ "${1-}" = pi5 ]; then
-  # The Touch Display 2 powers the GT911 through the display MCU. If
-  # its ID is not readable after the regulator delay, allow up to 25
-  # attempts at the driver's 20 ms spacing. A first success never sleeps.
+  # Keep the driver's two ID reads even in a previously patched tree.
+  # The GT911 may have no power until the panel comes up. Bedrock
+  # probes an unbound controller again after display setup.
   # No GT911 IRQ in the Touch Display 2 overlay. The driver's 17 ms
   # delayed work rounds up to five ticks at HZ=250, plus I2C and dispatch.
   # Request one tick so motion can arrive within a display refresh.
@@ -332,7 +332,7 @@ if [ "${1-}" = pi5 ]; then
     /^static int goodix_i2c_test\(/ { probe=1 }
     /^}/ { probe=0 }
     probe && /while \(retry\+\+ < (2|25)\)/ {
-      sub(/retry\+\+ < 2\)/, "retry++ < 25)")
+      sub(/retry\+\+ < 25\)/, "retry++ < 2)")
       found++
     }
     { print }
