@@ -230,6 +230,8 @@ fn tried s ref Sheet -> look.Palette = {
 -- desktop takes the colors, or the page to change them back is lost.
 fn legible p look.Palette -> bool = look.contrast (look.opaque p.text) (look.opaque p.window) >= 3 && look.contrast (look.opaque p.title) (look.opaque p.desktop) >= 2
 
+-- A color put back is no longer a change. In a whole palette it still is,
+-- since a document can leave out a color that is the built-in one today.
 fn change i int, rgb u32 = {
   if subject == Builtin then return
   let s = sheet ()
@@ -238,7 +240,7 @@ fn change i int, rgb u32 = {
   s.link.failure = std.fs.Ok
   setcolor (ref s.draft) i rgb
   let bit = u32 1 << u32 i
-  s.changed = if color s.palette i == rgb then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
+  s.changed = if color s.palette i == rgb && s.changed != EVERY then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
   std.ui.again ()
 }
 
@@ -353,13 +355,15 @@ fn whole -> buffer document.LIMIT byte = {
 }
 
 -- Try the colors of a document someone sent, unless it names none or
--- there is something wrong with it.
+-- there is something wrong with it. All of them are saved, as with a theme.
 fn take text str -> Problem, int = {
   let p = parse text
   var named = 0
   for at_byte in p.places { named = named + at_byte }
   if p.problem != Fine || named == 0 then return (if named == 0 && p.problem == Fine then Unknown else p.problem), look.max 1 p.line
   for i in 0..COLORS { change i (color p.palette i) }
+  let s = sheet ()
+  if subject != Builtin && s.changed != 0 then s.changed = EVERY
   Fine, 0
 }
 

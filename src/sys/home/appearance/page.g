@@ -195,7 +195,10 @@ fn state pane ref files.Browser, f ref Form, p look.Palette = {
     if s.changed == 0 && link.now.file.file != 0 && look.button 63 "Edit as Text" false then document.edit link pane.window (title ())
     if s.changed == 0 then send_button ()
   }
-  if usable && link.failure != fs.Ok then return ui.para (unsaved link.failure) look.colors.text
+  if link.failure != fs.Ok then {
+    ui.para (unsaved link.failure) look.colors.text
+    if usable then return
+  }
   if waiting && usable then return ui.para (if theme then "Save or discard these changes to open another theme." else "These changes have not been saved.") look.colors.quiet
   about p
 }
@@ -232,7 +235,7 @@ fn send_button = {
 }
 
 fn unsaved failure std.fs.Status -> str = match failure {
-  std.fs.Conflict => "The document changed first. Save again to put your changed colors in it."
+  std.fs.Conflict => "The document changed first. Saving again puts your changed colors in it."
   std.fs.Full => "Out of room, or too many files are open. The colors have not been saved."
   std.fs.Occupied => "That name is taken. The colors have not been saved."
   std.fs.Invalid => "That name cannot be used. The colors have not been saved."
