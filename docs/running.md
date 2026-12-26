@@ -242,7 +242,9 @@ capture device attached.
 For a **7-inch Touch Display 2** on CAM/DISP 1, substitute
 `gmake pi5-display` below. All three targets write the same four filenames.
 The display image uses the Pi OS overlays for RP1 DSI and the ILI9881
-panel. Garden init grants Display and Input to [tests.panel](../src/tests/panel.g).
+panel. This test image keeps up to 25 reads of the touchscreen ID
+because it has no post-display retry. Garden init grants Display and
+Input to [tests.panel](../src/tests/panel.g).
 Look for GARDEN at the upper left and two orbiting discs. Drag a finger
 across the glass to check that the mint trail follows it. The test runs
 for one minute from its first drawing loop, then exits and powers off.
@@ -306,8 +308,10 @@ warnings and errors on serial along with the Garden logs. Set
 `loglevel=7` in the trial's `garden.txt` for kernel probe details.
 The netconsole build keeps those details enabled.
 
-The desktop expects the Touch Display 2 on DSI1. After display setup
-it checks the GT911 at `11-005d` and asks Linux to probe once more
+The desktop expects the Touch Display 2 on DSI1. The kernel uses the
+driver's [two initial ID reads](measurements/pi5-panel-probe.md).
+The panel may still be powering up. After display setup
+Bedrock checks the GT911 at `11-005d` and asks Linux to probe once more
 if it has no driver. A USB pointer can register independently. Check
 for the Goodix input device when diagnosing missing touch.
 

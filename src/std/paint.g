@@ -56,7 +56,7 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "GdrR5XMp8Riu39XrNGfpWjwPdFu59cfM4YwaqH9ZzMfH"
+const SHADER str = blob "5szikx1xwSVom4nXkaNPeSUjZET7KS6LMQtyxUBx198p"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -512,7 +512,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "2FEqMdkTjZ9Nz6Bee3vqMMMazBWQvrU68JuybhKFgix9"
+const BLEND str = blob "FTHjr1bbVkyHNLwi1kahwGyNh1iPBPAHfxkLTfs2aNec"
 
 fn patchbounds k Clip, b Box, s Screen, x f32, y f32 -> int, int, int, int = {
   let area = cut k (edges b s.scale) s.scale 0
@@ -607,7 +607,7 @@ fn blendpieces k Clip, b Box, q Instance, group wgpu.BindGroup, hidden Clip, pip
 -- numbers are the target's pixel at the corner of the texture's first
 -- texel, x and y, and how many texels a pixel is. Both read inside the
 -- instance's limit alone: a texel past it is the limit's nearest.
-const BACKDROP str = blob "GRXuDMChi7uT2RTbdRpc3X5byjuqPmW4MTigqY2q97op"
+const BACKDROP str = blob "BQFnhzEezYkZJJSF2VhY3o4ZsnbrQgtNAiPVhV5gBgAC"
 
 -- What a backdrop's picture is made on: two textures of w by h texels,
 -- of which a picture has the first corner, and the stages' pipelines,
