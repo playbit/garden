@@ -1797,7 +1797,7 @@ per declared slot. A short value cannot consume room from the next slot.
 Locally buffered arrays reserve space for the length and 4,000 payload
 bytes. A local-only variable-size queue retains its shared allowance
 of 1 KiB per slot. Its value must fit the available bytes and count.
-A cell has 128 coroutines at once (including entry), 80 Channel headers
+A cell has 128 coroutines at once (including entry), 96 Channel headers
 and 64 KiB for ordinary local buffers and stashed deliveries.
 The first direct buffered Channel for transferable variable-size
 messages reserves a separate 64 KiB from the cell’s RAM pool for
