@@ -64,15 +64,17 @@ fn within a view resolver.Admission, b view resolver.Admission -> bool = {
 -- Check the branch bodies among a catalogue edit's effects. An entry's
 -- revision can only grow: what replaces it contains every save it had. An
 -- edit of the kind or the alias alone keeps the body it found. A branch
--- takes neither, and an edit can remove one that arrived beside its body.
+-- takes neither, not even with a new body or from the start. An edit can
+-- remove one that arrived beside its body.
 fn entries heads view resolver.Head, changes view resolver.Fact, c ref publication.Command, stamp resolver.Stamp -> std.fs.Status = {
   use std.fs
   for f in changes {
     if f.op != resolver.Birth && f.op != resolver.Change then continue
     var old = views.pending publication.groups.len
     let was = f.op == resolver.Change && revision.markentry heads f.id old
+    let given = resolver.same f.fields.kind.stamp stamp && f.fields.kind.bytes.len != 0 || resolver.same f.fields.alias.stamp stamp && f.fields.alias.target.id != 0
     if !resolver.same f.fields.body.stamp stamp then {
-      if was && (resolver.same f.fields.kind.stamp stamp && f.fields.kind.bytes.len != 0 || resolver.same f.fields.alias.stamp stamp && f.fields.alias.target.id != 0) then return fs.Invalid
+      if was && given then return fs.Invalid
       continue
     }
     var next = views.pending publication.groups.len
@@ -89,6 +91,7 @@ fn entries heads view resolver.Head, changes view resolver.Fact, c ref publicati
       isbranch = true
       for t in tips { revision.mark (revision.slotof t) next }
     }
+    if isbranch && given then return fs.Invalid
     if f.op == resolver.Birth then continue
     if was then {
       if !isbranch then return fs.Invalid
@@ -132,8 +135,7 @@ fn retract groups int, facts int = {
 
 -- Check one edit against what its author saw: the rows and assignments of
 -- the tree or catalogue, and for a save also the catalogue as far as its
--- branch's entry goes. Append its events, and return the entry whose
--- selection they change.
+-- branch's entry goes. Append its events.
 fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.Row, ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   let branch = c.link.branch
