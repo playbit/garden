@@ -3,16 +3,17 @@
 -- progress holds. Their records stay as receipts and as the ancestry of
 -- other saves, so a revision that lost a body reads as missing.
 
--- The body that the running close has sealed or found already sealed.
+-- The body of the last close, for `forget`.
 global sealed std.fs.Digest
 
 -- One more than the first group of the publication being written, or zero.
 global writing int
 
--- Room for the record that closes a branch, which a full disk would refuse.
--- The store admits a write in blocks of 64 KiB, for the record, its index
--- and their directories.
-const RESERVE int = 262144
+-- Room to close a branch on a full disk. A save rewrites up to three of the
+-- store's 2 MiB blocks and is refused before that many are free, so the
+-- last save that fits can leave too little for a close, by less than one
+-- save's own pages. No page is all zeros, which would take no room.
+const RESERVE int = 2097152
 
 global closing bool
 
@@ -28,8 +29,9 @@ fn reserve = {
   let key = reservekey ()
   var part = arr 4096 byte
   if recordread key 0 part[0..0] >= 0 || cache.stage RESERVE < 0 then return
-  for i in 0..RESERVE / part.len {
-    if cache.write (i * part.len) part < 0 then {
+  for p in 0..RESERVE / part.len {
+    store part 0 (p + 1)
+    if cache.write (p * part.len) part < 0 then {
       let _ = recordfinish ""
       return
     }
@@ -37,19 +39,15 @@ fn reserve = {
   if cache.finish key < 0 then { let _ = recordfinish "" }
 }
 
--- One bit for each group that something still selects. A growable set would
--- take a data stack below every record write.
-type Kept = rec bits arr 32 u64
+fn has kept ref views.Groups, i int -> bool = kept.bits[i / 64] & u64 1 << u64 (i % 64) != 0
 
-fn has kept ref Kept, i int -> bool = kept.bits[i / 64] & u64 1 << u64 (i % 64) != 0
-
-fn keep kept ref Kept, slot int = {
+fn keep kept ref views.Groups, slot int = {
   let g = ref publication.groups[slot]
   kept.bits[slot / 64] = kept.bits[slot / 64] | u64 1 << u64 (slot % 64)
   for i in 0..g.known.len { kept.bits[i] = kept.bits[i] | g.known[i] }
 }
 
-fn hold tips view std.fs.Token, kept ref Kept = {
+fn hold tips view std.fs.Token, kept ref views.Groups = {
   for t in tips {
     let slot = revision.slotof t
     if slot >= 0 then keep kept slot
@@ -57,9 +55,9 @@ fn hold tips view std.fs.Token, kept ref Kept = {
 }
 
 -- Every save that something still selects. A closed branch that a session
--- has open keeps every revision it ever selected.
-fn held -> Kept = {
-  var kept = Kept { }
+-- has open keeps what that view shows, and all that it follows.
+fn held -> views.Groups = {
+  var kept = views.Groups { }
   for i in 0..publication.groups.len {
     if collection.catalogued publication.groups[i].edit.stamp || writing != 0 && i >= writing - 1 then keep kept i
   }
@@ -67,16 +65,12 @@ fn held -> Kept = {
     if tree.live (tree.byid h.id) != std.fs.Ok then continue
     if let tips = revision.named h.body.bytes then hold tips kept
   }
-  for i in 1..views.VIEWS {
-    let v = ref views.slots[i]
-    if v.sessions == 0 then continue
-    if v.branch == 0 then hold v.tips kept else if !views.standing v.branch then {
-      for f in publication.facts {
-        if f.id == v.branch then if let tips = revision.named f.fields.body.bytes then hold tips kept
-      }
+  for v in views.slots {
+    if v.sessions != 0 then for i in 0..kept.bits.len {
+      kept.bits[i] = kept.bits[i] | v.shown.bits[i]
     }
   }
-  if writing != 0 then hold revision.recent.tips kept
+  if writing != 0 then if let next = revision.recent then hold next.tips kept
   kept
 }
 
@@ -84,7 +78,7 @@ fn sealedbody d str -> bool = d.len == 64 && load int d 8 != 0 && compact.find (
 
 -- Can a new entry or view hold this revision? A sweep may have taken bodies
 -- that nothing held until now.
-fn intact next ref Kept -> bool = {
+fn intact next ref views.Groups -> bool = {
   var kept = held ()
   for i in 0..publication.groups.len {
     if !has next i || has (ref kept) i then continue
@@ -98,8 +92,7 @@ fn intact next ref Kept -> bool = {
   true
 }
 
-fn needed d str, id std.fs.Digest, kept ref Kept -> bool = {
-  if blobs.same id sealed then return true
+fn needed d str, id std.fs.Digest, kept ref views.Groups -> bool = {
   for i in 0..SESSIONS {
     if let pinned = leases[i].payload then if blobs.same pinned id then return true
   }
@@ -142,5 +135,7 @@ fn forget = {
   sealed = arr 32 byte
   var kept = held ()
   let checked = blobs.descriptor id id
-  if checked.status == blobs.Ok && !needed checked.pin.descriptor id (ref kept) then { let _ = recorddrop id }
+  if checked.status == blobs.Ok && !needed checked.pin.descriptor id (ref kept) then {
+    let _ = recorddrop id
+  }
 }

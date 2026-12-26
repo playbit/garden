@@ -187,6 +187,43 @@ fn finished = {
   assert (std.fs.recover trunk (fs_client.id 15)).status == std.fs.Missing
 }
 
+fn sweep = {
+  var cursor = 0
+  while sys.fs.retention.reclaim cursor { }
+}
+
+-- A refused record write sweeps and tries again. What it selects stays, be
+-- it an entry naming an old revision or a save that a device delivers. This
+-- runs in the service's cell on a revision that nothing else holds.
+fn guards = {
+  var kept = sys.fs.retention.held ()
+  var old = sys.fs.views.Groups { }
+  var slot = -1
+  for i in 0..sys.fs.publication.groups.len {
+    var one = sys.fs.views.Groups { }
+    sys.fs.retention.keep one i
+    if !sys.fs.retention.has (ref kept) i && sys.fs.retention.intact one then {
+      old = one
+      slot = i
+    }
+  }
+  assert slot >= 0
+  var tips = buffer sys.fs.revision.TIPS std.fs.Token
+  push tips (sys.fs.publication.token sys.fs.publication.groups[slot].edit.stamp)
+  sys.fs.revision.recent = Some sys.fs.revision.Recent { tips = tips }
+  sys.fs.retention.writing = sys.fs.publication.groups.len + 1
+  sweep ()
+  sys.fs.revision.recent = None
+  sys.fs.retention.writing = 0
+  assert sys.fs.retention.intact old
+  sys.fs.retention.writing = slot + 1
+  sweep ()
+  sys.fs.retention.writing = 0
+  assert sys.fs.retention.intact old
+  sweep ()
+  assert !sys.fs.retention.intact old
+}
+
 fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
   fs_project_branches.root = std.fs.Root { port }
   match stage {
@@ -203,6 +240,7 @@ fn main = {
   let finish, ended = channel bool 1
   let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
   assert try recv ended
+  if stage == 0 then guards ()
   fs_project_branches.done stage 2
   drop worker
 }

@@ -116,6 +116,46 @@ fn large serial int, file int, parent int, flags int, deps slice std.fs.Token, d
   wire
 }
 
+-- A v7 payload that moves or deletes. For a delete, prior is the revision of
+-- the file that its author saw, and removed the files under it.
+fn record prior std.fs.Token, serial int, op int, file int, parent int, flags int, deps slice std.fs.Token, removed slice int, name str, branch int, time int, entry slice std.fs.Token -> buffer byte = {
+  var wire = buffer byte
+  add wire "GRDNFIL9"
+  addint wire 900
+  addint wire serial
+  add wire sys.fs.filesystem
+  addtoken wire (token serial)
+  addint wire 1
+  addint wire op
+  addint wire file
+  addint wire parent
+  addint wire flags
+  addtoken wire prior
+  var counts = arr 16 byte
+  store counts 0 (u32 deps.len)
+  store counts 8 (u32 removed.len)
+  store counts 12 (u32 name.len)
+  add wire counts
+  for t in deps { addtoken wire t }
+  for i in removed { addint wire i }
+  add wire name
+  for t in entry { addtoken wire t }
+  addint wire branch
+  addint wire time
+  var tail = arr 8 byte
+  store tail 0 (u32 entry.len)
+  store tail 4 (u32 7)
+  add wire tail
+  wire
+}
+
+-- The newest catalogue event.
+fn last -> std.fs.Token = {
+  var t = std.fs.Token { }
+  for g in sys.fs.publication.groups { if sys.fs.collection.catalogued g.edit.stamp then t = sys.fs.publication.token g.edit.stamp }
+  t
+}
+
 -- A revision of a save that no journal has.
 fn unknown -> buffer 32 byte = {
   var b = buffer 32 byte
@@ -194,6 +234,47 @@ fn orphaned s ref std.fs.Session, trunk ref std.fs.Session, main int = {
   assert (std.fs.close trunk f std.fs.SYNC (fs_client.id 17)).status == std.fs.Missing
 }
 
+-- A rename by somebody who knew only the first save brings a closed branch
+-- back without the second. Its open view follows, and so does the journal.
+fn revived s ref std.fs.Session, trunk ref std.fs.Session = {
+  let file = (fs_project_branches.fork s "Revived" (fs_project_branches.selected trunk) 30).file
+  var v = fs_project_branches.view file
+  fs_client.save v "d/x" "1" 31
+  let seen = last ()
+  fs_client.save v "d/y" "2" 32
+  let gone = std.fs.open s "Revived" std.fs.READ (std.fs.any ())
+  assert (std.fs.delete s gone.file (fs_client.id 33)).status == std.fs.Ok
+  assert deliver 40 (record { } 40 std.fs.MOVE file 1 0 (one seen) (buffer int) "Back" 0 0 (none ())) == std.fs.Ok
+  assert (std.fs.open v "d/y" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  let d = std.fs.open v "d" std.fs.READ (std.fs.any ())
+  assert (std.fs.delete v d.file (fs_client.id 34)).status == std.fs.Ok
+}
+
+-- A save arrives while its branch is undecided, and a delete of the ordinary
+-- body then decides. The view had to wait for that save's file.
+fn undecided = {
+  assert deliver 41 (small 41 1005 1 (none ()) "undecided" "x" 0 0 (none ()) 8) == std.fs.Ok
+  assert deliver 42 (small 42 1005 0 (one (event 41)) "" "GRDNREV2" 0 0 (none ()) 8) == std.fs.Ok
+  var v = fs_project_branches.view 1005
+  assert deliver 43 (small 43 1005 0 (one (event 41)) "" "y" 0 0 (none ()) 8) == std.fs.Ok
+  assert deliver 44 (small 44 1006 1 (none ()) "f" "v" 1005 9 (one (event 42)) 8) == std.fs.Ok
+  assert (std.fs.open v "f" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  var ids = buffer int
+  push ids 1005
+  assert deliver 45 (record (token 43) 45 std.fs.DELETE 1005 0 0 (one (event 43)) ids "" 0 0 (none ())) == std.fs.Ok
+  fs_client.body v "f" "v"
+}
+
+-- A refused revision is forgotten. A later record that names its descriptor
+-- names nothing.
+fn refusedbody trunk ref std.fs.Session, main int = {
+  let body = sys.fs.revision.single (token 44)
+  let d = std.fs.blobinfo 32 5 6 (sha256 body)
+  assert deliver 46 (small 46 main 0 (one (started ())) "" body 0 0 (none ()) 8) != std.fs.Ok
+  assert deliver 47 (large 47 1005 0 1 (one (event 44)) d "" "") != std.fs.Ok
+  fs_client.body trunk "before" "1"
+}
+
 -- The founding event of this project.
 fn started -> std.fs.Token = {
   for g in sys.fs.publication.groups { if sys.fs.collection.catalogued g.edit.stamp then return sys.fs.publication.token g.edit.stamp }
@@ -209,6 +290,9 @@ fn faults = {
   planted trunk
   mixed s
   labelled ()
+  revived s trunk
+  undecided ()
+  refusedbody trunk main.file
   orphaned s trunk main.file
 }
 
@@ -217,6 +301,10 @@ fn finished = {
   fs_client.body mixed "new" "kept"
   var labelled = fs_project_branches.view 1003
   fs_client.body labelled "new" "kept"
+  var s = fs_project_branches.catalogue ()
+  var back = fs_project_branches.view (fs_project_branches.entry s "Back").file
+  fs_client.body back "before" "1"
+  assert (std.fs.open back "d" std.fs.READ (std.fs.any ())).status == std.fs.Missing
 }
 
 fn main = {

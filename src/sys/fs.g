@@ -493,7 +493,7 @@ fn revisionbody i int, info ref std.fs.FileInfo, first int -> std.fs.Status = {
   for j in 0..f.size / 24 { push tokens (try decode fs.Token stages[i][8 + 24 * j..32 + 24 * j]) }
   let status, tips = revision.reduce tokens
   if status != fs.Ok then return status
-  var next = retention.Kept { }
+  var next = views.Groups { }
   retention.hold tips next
   if !retention.intact next then return fs.Missing
   let bytes = revision.encode tips
@@ -1098,8 +1098,7 @@ fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
     if known != fs.Ok then return fs.Reply { status = known }
   } else {
     if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
-    views.show view
-    let ready = views.selection view (views.extent view)
+    let ready = views.installed view
     for t in compact.parents (collection.contextof ready) { push tokens t }
   }
   let status, tips = revision.reduce tokens
