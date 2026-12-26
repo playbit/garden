@@ -32,10 +32,10 @@ const WINDOW_API str = "Garden window apps use fn main startup std.start.Grants 
 -- is whole (answered); the source operation out to the gateway and
 -- whether its answer came (opdone); whether the turn is over and only its
 -- session is left to drop (over), which a discard does not stop; the
--- coroutine's wake-up channel and its task. The channel is a doorbell: what sets answered or opdone rings
--- it, and the coroutine, woken, looks at the flag it waits for, so that a
--- wake that came for something else, or one dropped because one waits
--- already, is never taken for an answer.
+-- coroutine's wake-up channel and its task. The channel is a doorbell:
+-- what sets answered or opdone rings it, and the coroutine, woken, looks
+-- at the flag it waits for, so that a wake that came for something else,
+-- or one dropped because one waits already, is never taken for an answer.
 type Slot = rec
   used bool,
   over bool,

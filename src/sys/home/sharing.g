@@ -272,7 +272,8 @@ fn rundraft window int, space int, guard str = {
   std.ui.again ()
 }
 
--- No session is open, so the branch's head is what was saved last.
+-- What Source said to rundraft: the session's state, then the entry's
+-- hash. With no session open the branch's head is what was saved last.
 fn draftreply a real.Ask, result int, text str, err str = {
   let t = (sources.node (sources.node draftspace).root).thread
   if data.concluded t then return fail "This branch is closed."
