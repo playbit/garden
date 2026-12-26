@@ -317,7 +317,8 @@ fn main tx wchan std.fs.Attach = {
   let restarted = tell (ref three) Discard 0
   assert restarted.offset == 345 && restarted.file > 0 && restarted.problem == clock.Fine
   assert (tell (ref two) Look 0).offset == 60
-  let lost = std.session.request ()
+  let any = std.session.request ()
+  let lost = fs.RequestId { any.client >> 1 | 1, any.number >> 1 | 1 }
   let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
   fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
   let made = fs.close (ref s) w.file fs.SYNC lost
