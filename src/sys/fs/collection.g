@@ -61,15 +61,19 @@ fn within a view resolver.Admission, b view resolver.Admission -> bool = {
   true
 }
 
--- Check the branch bodies among a catalogue edit's effects. An entry's
+-- Check the branch bodies among the effects of a catalogue edit, which is
+-- the last group. A closed file takes no new fields. An entry's
 -- revision can only grow: what replaces it contains every save it had. An
 -- edit of the kind or the alias alone keeps the body it found. A branch
 -- takes neither, and a file that has one can't become a branch. An edit can
 -- remove one that arrived beside its body.
 fn entries heads view resolver.Head, changes view resolver.Fact, c ref publication.Command, stamp resolver.Stamp -> std.fs.Status = {
   use std.fs
-  for f in changes {
+  let own = publication.groups.len - 1
+  for n in 0..changes.len {
+    let f = ref changes[n]
     if f.op != resolver.Birth && f.op != resolver.Change then continue
+    if revision.closedin f.id own then return fs.Invalid
     var old = views.pending publication.groups.len
     let was = f.op == resolver.Change && revision.markentry heads f.id old
     let given = resolver.same f.fields.kind.stamp stamp && f.fields.kind.bytes.len != 0 || resolver.same f.fields.alias.stamp stamp && f.fields.alias.target.id != 0
@@ -84,10 +88,10 @@ fn entries heads view resolver.Head, changes view resolver.Fact, c ref publicati
         let status, reduced = revision.reduce tips
         if status != fs.Ok then return status
         if !blobs.same (revision.encode reduced) body then return fs.Invalid
-        revision.recent = Some revision.Recent { try decode fs.BlobInfo f.fields.body.bytes, tips }
+        revision.recent = Some revision.Recent { stamp, try decode fs.BlobInfo f.fields.body.bytes, tips }
       } else return fs.Invalid
     }
-    if let tips = revision.named f.fields.body.bytes then {
+    if let tips = revision.named f.fields.body then {
       isbranch = true
       for t in tips { revision.mark (revision.slotof t) next }
     }
@@ -112,6 +116,7 @@ fn advance base view resolver.Row, ctx slice resolver.Stamp, c ref publication.C
   saved.entry = revision.describe tips (load int base[i].fields.body.bytes 16) c.link.time
   saved.entryblob = sha256 saved.entry
   var e = event c.stamp ctx true
+  revision.recent = Some revision.Recent { e.stamp, saved.entry, tips }
   var changes = buffer resolver.Fact
   var fields = base[i].fields
   fields.body = resolver.Value { e.stamp, saved.entry }
@@ -149,10 +154,6 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   var e = event c.stamp ctx (branch == 0)
   var changes = buffer resolver.Fact
   if !publication.effects base e c saved changes then return fs.Damaged
-  if branch == 0 then {
-    let checked = entries seen changes c e.stamp
-    if checked != fs.Ok then return checked
-  }
   if changes.len == 0 then return fs.Ok
   let groups = publication.groups.len
   let facts = publication.facts.len
@@ -160,7 +161,10 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
     retract groups facts
     return fs.Damaged
   }
-  return fs.Ok
+  if branch != 0 then return fs.Ok
+  let checked = entries seen changes c e.stamp
+  if checked != fs.Ok then retract groups facts
+  checked
 }
 
 -- Project the accepted events, write the record and install every open view

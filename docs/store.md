@@ -1247,11 +1247,20 @@ kind or an alias is `Invalid` too. A concurrent edit can still leave one on a
 branch. It must go in an edit of its own before the entry takes a new
 body. Concurrent records can also leave an ordinary body beside a
 revision. The entry is no branch
-until an edit that follows both replaces them. A rename by somebody who
-had seen fewer saves carries just those, so once a close has taken the
-rest, the entry stands with fewer saves than it had. Only a body written
+until an edit that follows both replaces them. Only a body written
 in the catalogue is read as a revision. A file on a branch can hold the
-same bytes.
+same bytes. The event that assigned the body, or one that it had seen,
+must have carried those bytes. So the order in which records arrive does
+not decide what is a branch.
+
+A delete in the catalogue is final for its File ID. Records whose authors
+had not seen it are still admitted, in any order, and leave the entry
+closed. An edit that follows a delete can give the same File ID no body,
+kind or alias. An assignment that no close had seen is **late**. It stays
+late until an event that has seen it assigns a body with the same saves,
+as a fork of them does. Nothing more is stored for this. A replay finds
+the same late saves. A deleted folder that still has children stays as a
+folder.
 
 The first catalogue record of a project must select every save it has.
 Their receipts move to that branch. A peer can write it only into an

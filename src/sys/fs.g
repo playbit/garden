@@ -1028,7 +1028,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
             asked = Wait { request.filesystem, request.offset, request.expected }
             waits = true
             break
-          } else reply = if request.op == fs.REVISION then revisionreply view request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
+          } else reply = if request.op == fs.REVISION then if request.mode == fs.LATE then latereply view scope request else revisionreply view request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
         }
         if keeper.owner != 0 && !authorized owner then {
           keeper.retired = true
@@ -1084,7 +1084,7 @@ fn initialize m ref Mount = {
 -- or a link to name.
 fn revisionreply view int, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
-  if view <= 0 || q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
+  if view <= 0 || q.mode != 0 || q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
   var tokens = buffer fs.Token
   let ready = views.installed view
   for t in compact.parents (collection.contextof ready) { push tokens t }
@@ -1092,6 +1092,20 @@ fn revisionreply view int, q ref std.fs.Request -> std.fs.Reply = {
   if status != fs.Ok then return fs.Reply { status = status }
   let bytes = revision.encode tips
   var r = fs.Reply { count = bytes.len }
+  std.blit r.data[0..bytes.len] bytes
+  r
+}
+
+-- A closed branch has no place in the tree, so only a session on the whole
+-- catalogue can ask.
+fn latereply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
+  use std.fs
+  if view != 0 || !collection.active || q.offset < 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
+  if tree.nodes[scope].id != 1 then return fs.Reply { status = fs.Denied }
+  let id, tips = revision.late q.offset
+  if id == 0 then return fs.Reply { status = fs.Missing }
+  let bytes = revision.encode tips
+  var r = fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = id }, count = bytes.len }
   std.blit r.data[0..bytes.len] bytes
   r
 }
