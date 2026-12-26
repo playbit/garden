@@ -619,6 +619,54 @@ static void destinations(void) {
     assert(!strcmp(item_of(EDIT_KIND_MOVE, "w.read")->text[2], "absent"));
 }
 
+/* What the person compares can change with no word of it rewritten, and
+ * the answer can be a name that neither side has. */
+static void destination_answers(void) {
+    struct fixture old[] = {
+        { "w.g", "fn read -> int = helper ()\nfn helper -> int = 1\n" },
+        { "w/sensor.g", "fn helper -> int = 2\n" },
+        { NULL, NULL },
+    };
+    struct fixture a[] = {
+        { "w.g", "fn helper -> int = 1\n" },
+        { "w/sensor.g", "fn helper -> int = 2\nfn read -> int = helper ()\n" },
+        { NULL, NULL },
+    };
+    struct fixture a4[] = {
+        a[0], { "w/sensor.g", "fn read -> int = helper ()\n" }, { NULL, NULL }
+    };
+    struct fixture b[] = { a[0], old[1], { "w/device.g", "fn read -> int = 3\n" }, { NULL, NULL } };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    uint8_t              key[32], none[32];
+    assert(plan_review(pins, a, NULL, 0));
+    memcpy(key, item_of(EDIT_KIND_COMPETING, "w.read")->item.key, 32);
+    pins[1] = pin(1, 4, a4);
+    assert(plan_review(pins, a4, NULL, 0));
+    assert(memcmp(item_of(EDIT_KIND_COMPETING, "w.read")->item.key, key, 32));
+
+    pins[1] = pin(1, 2, a);
+    struct fixture dropped[] = { a[0], old[1], { NULL, NULL } };
+    struct fixture third[] = {
+        a[0], { "w/probe.g", "fn read -> int = 4\n" }, old[1], { NULL, NULL }
+    };
+    assert(check_review(pins, dropped));
+    const struct seen* c = item_of(EDIT_KIND_COMPETING, "w.read");
+    assert(!strcmp(c->text[3], "absent"));
+    memcpy(none, c->item.holds, 32);
+    assert(check_review(pins, third));
+    c = item_of(EDIT_KIND_COMPETING, "w.read");
+    assert(!strcmp(c->text[3], "w.probe.read\n") && memcmp(c->item.holds, none, 32));
+}
+
+/* Three spacings of one text leave a person nothing to choose. */
+static void spacing(void) {
+    struct fixture       old[] = { { "m.g", "fn a = 1\nfn b = 2\n" }, { NULL, NULL } };
+    struct fixture       a[] = { { "m.g", "fn a = 1\n\nfn b = 2\n" }, { NULL, NULL } };
+    struct fixture       b[] = { { "m.g", "fn a = 1\n\n\nfn b = 2\n" }, { NULL, NULL } };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, a), pin(2, 3, b) };
+    assert(plan_review(pins, a, NULL, 0) && !asks());
+}
+
 /* A caller neither side edited binds to the name the other side added.
  * The plan survives for the person to edit. */
 static void shadowed(void) {
@@ -680,6 +728,8 @@ void edit_test(struct graph* g, struct out* err) {
     rebound();
     weather();
     destinations();
+    destination_answers();
+    spacing();
     shadowed();
     deleted();
     bound();

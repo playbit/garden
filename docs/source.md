@@ -334,11 +334,17 @@ and a name both sides removed while each added its own, even when nothing
 calls it. A possible move is only pointed out. Bindings merge by name.
 
 A question's key covers its alternatives and what they resolve to. Its
-second hash covers what the candidate has there. A decision keeps both
-and stands only while a review reports both again. Compiling or running a
+second hash covers what the candidate has there, and for competing names
+every name new to the candidate, since the answer may be a third. A
+decision keeps both and stands only while a review reports both again. Compiling or running a
 candidate settles nothing. A candidate with errors, or text that is not
 G, stays editable. [sys.review](../src/sys/review.g) compares files that
 Source does not read by their whole bytes.
+
+Text longer than one transfer goes in pieces. Each conflict plans the
+merge again, up to 256 times, and Source answers nothing else meanwhile.
+The candidate also gets the ordinary whole-program check, which takes
+longer than the comparison in a large project.
 
 The three readings stay in one Memory object after the first review. It
 is promised whole, about 561 MiB, and backed only where a review writes.

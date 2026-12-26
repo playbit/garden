@@ -37,15 +37,18 @@ type Choice = enum#byte Target#0 | Source#1 | Edited#2
 
 type Decision = rec key Hash, holds Hash, choice Choice
 
+-- Unasked: nothing was compared since the inputs last changed. Planned:
+-- planned holds a candidate, which is a proposal until it is reviewed.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
 -- Source could read. Unavailable: a dependency is not here yet.
-type Outcome = enum#byte Compared#0 | Unchecked#1 | Files#2 | Unavailable#3 | Failed#4
+type Outcome = enum#byte Unasked#0 | Planned#1 | Compared#2 | Unchecked#3 | Files#4 | Unavailable#5 | Failed#6
 
 -- A cell has one review open. The revisions are three sets and, when one
 -- is judged, the candidate. An absent candidate is planned into planned.
 global revisions buffer byte
 
+global moving buffer byte
 global sets arr 4 Span
 
 -- What the last comparison found. Names and pieces are in texts.
@@ -54,6 +57,7 @@ global outcome Outcome
 global items buffer Item
 global texts buffer byte
 global planned buffer byte
+global changes buffer Item
 global said buffer byte
 
 -- What the person accepted. The record in the project keeps these.
@@ -74,14 +78,35 @@ fn before a str, b str -> bool = {
 fn put out ref buffer byte, bytes str = { for b in bytes { push out b } }
 
 fn reset = {
+  forget ()
   trim revisions
   sets = arr 4 Span
 }
 
+fn forget = {
+  outcome = Unasked
+  trim items
+  trim changes
+  trim texts
+}
+
+-- Let go of one set's bytes, so a long review keeps only what it compares.
+fn release side int = {
+  if !sets[side].present then return
+  sets[side] = Span { }
+  trim moving
+  put (ref moving) revisions
+  trim revisions
+  for i in 0..4 {
+    let s = sets[i]
+    if s.present then sets[i] = piece (ref revisions) moving[s.start..s.end]
+  }
+}
+
 fn give side int, set str = {
-  let start = revisions.len
-  put (ref revisions) set
-  sets[side] = Span { true, start, revisions.len }
+  forget ()
+  release side
+  sets[side] = piece (ref revisions) set
 }
 
 fn word out ref buffer byte, n int = {
@@ -155,46 +180,44 @@ fn request picks str -> buffer byte = {
   out
 }
 
+-- The most text one Source request carries (SOURCE_TEXT_MAX).
+const TEXT int = 1047200
+
+-- One piece of a longer text, which goes with CHUNK set. Source answers
+-- CONTINUE until the last. next is where the following piece starts.
+const CHUNK u32 = 8
+
+const CONTINUE int = 4
+const PIECE int = 40
+
+fn next offset int, total int -> int = if total - offset < TEXT - PIECE then total else offset + TEXT - PIECE
+
+fn part text str, digest Hash, offset int -> buffer byte = {
+  var out = buffer byte
+  word (ref out) offset
+  word (ref out) text.len
+  put (ref out) digest
+  put (ref out) text[offset..next offset text.len]
+  out
+}
+
 const OUT u32 = 115
 const ERR u32 = 116
-const FILE u32 = 117
 
 fn pad out ref buffer byte = { while out.len % 8 != 0 { push out 0 } }
 
 -- Start a reply. Then take each of Source's records whole, by its kind.
 global answer buffer byte
 
-global last int
-
 fn begin = {
+  forget ()
   trim answer
-  trim planned
   trim said
-  last = 0
 }
 
--- The last file stays open, since one past a record goes on in the next.
 fn take kind u32, bytes str = {
   if kind == OUT then put (ref answer) bytes
   if kind == ERR then put (ref said) bytes
-  if kind != FILE || bytes.len < 8 then return
-  let path = 8 + int (load u32 bytes 0)
-  let end = path + int (load u32 bytes 4)
-  if end > bytes.len then return
-  if planned.len > 0 then {
-    let start = last + 8
-    let body = start + int (load u32 planned last)
-    if same planned[start..body] bytes[8..path] then {
-      put (ref planned) bytes[path..end]
-      store planned (last + 4) (u32 (planned.len - body))
-      return
-    }
-  }
-  pad (ref planned)
-  last = planned.len
-  word (ref planned) (path - 8)
-  word (ref planned) (end - path)
-  put (ref planned) bytes[8..end]
 }
 
 -- struct source_review_item, whose alternatives follow its header.
@@ -214,7 +237,7 @@ fn listed bytes str -> bool = {
     if bytes.len - pos < ITEM then return false
     let size = int (load u32 bytes pos)
     let kind = load u32 bytes (pos + 4)
-    if size < ITEM || size > bytes.len - pos || kind < 1 || kind > 7 then return false
+    if size < ITEM || size > bytes.len - pos || kind > 7 then return false
     var item = Item { kind = kinds (int kind), header = load u32 bytes (pos + 8) != 0 }
     var start = pos + ITEM
     var end = start + int (load u32 bytes (pos + 12))
@@ -230,10 +253,38 @@ fn listed bytes str -> bool = {
     }
     std.blit item.key bytes[pos + 32..pos + 64]
     std.blit item.holds bytes[pos + 64..pos + 96]
-    push items item
+    if kind == 0 then push changes item
+    if kind != 0 then push items item
     pos = pos + size
   }
   true
+}
+
+-- The target with the plan's changed files in place. Both are in path
+-- order. Source answers for G and bindings alone.
+fn overlay = {
+  let target = sets[TARGET]
+  var pos = target.start
+  var n = 0
+  loop {
+    let f = if pos < target.end then file revisions[0..target.end] pos else None
+    if n < changes.len then {
+      let c = changes[n]
+      let new = c.pieces[CANDIDATE]
+      let first = if let old = f then !before revisions[old.path.start..old.path.end] texts[c.name.start..c.name.end] else true
+      if first then {
+        if new.present then add (ref planned) texts[c.name.start..c.name.end] texts[new.start..new.end]
+        n = n + 1
+        if let old = f then if same revisions[old.path.start..old.path.end] texts[c.name.start..c.name.end] then pos = old.next
+        continue
+      }
+    }
+    if let old = f then {
+      let path = revisions[old.path.start..old.path.end]
+      if text path then add (ref planned) path revisions[old.bytes.start..old.bytes.end]
+      pos = old.next
+    } else return
+  }
 }
 
 fn kinds n int -> Kind = if n == 1 then FromTarget else if n == 2 then FromSource else if n == 3 then OnBoth else if n == 4 then Conflict else if n == 5 then Competing else if n == 6 then Rebound else Move
@@ -326,8 +377,8 @@ const UNLIKE int = 6
 -- The plan is no candidate until it is a revision of its own.
 fn compared status int, picks str = {
   let planning = !sets[CANDIDATE].present
-  trim items
-  trim texts
+  forget ()
+  trim planned
   outcome = if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
   if outcome == Unavailable || outcome == Failed then return
   if outcome != Files && !listed answer then {
@@ -335,12 +386,17 @@ fn compared status int, picks str = {
     outcome = Failed
     return
   }
-  pad (ref planned)
-  if planning then give CANDIDATE planned
-  trim planned
+  if planning then {
+    overlay ()
+    sets[CANDIDATE] = piece (ref revisions) planned
+    trim planned
+  }
   others picks (outcome == Files) planning
   if outcome != Compared then unread planning
-  if planning then sets[CANDIDATE] = Span { }
+  if planning then {
+    release CANDIDATE
+    outcome = Planned
+  }
 }
 
 -- One question stands for a candidate nobody could check. Accepting it
@@ -375,7 +431,7 @@ fn open -> int = {
 
 -- A candidate may be published once it was compared and nobody has a
 -- question left. Unread is a question, so errors need a person's word.
-fn ready -> bool = sets[CANDIDATE].present && outcome != Unavailable && outcome != Failed && open () == 0
+fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Files) && open () == 0
 
 -- The conflicts a person gave to the source, for planning again.
 --
