@@ -236,7 +236,8 @@ sees complete records of granted writers and nothing else.
 
 A record is one `GRDNFIL7`, or on explicit plain projects one
 [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8), which carries its
-body. A send grant hands over the contents of every file its records name.
+body. In a project with branches it is a `GRDNFIL9`, which has either form
+inside and says which. A send grant hands over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,
@@ -279,7 +280,7 @@ wakes the transport for each. Nothing polls.
 | 10 `BODY` | 0, descriptor 64 bytes | Contents start. `PART`s follow, as for a record. |
 
 **Contents first.** A save becomes visible only when all of it can be read. A
-`GRDNFIL8` carries its contents. For any other record the receiving owner
+record of that form carries its contents. For any other the receiving owner
 looks for each file's contents and asks for the first it lacks. The sender's
 owner reads them only if that record names them and its grant allows the
 record. The receiver checks them against their Blob ID and tries the record
@@ -375,13 +376,20 @@ sequenceDiagram
 ## 8) Scope of synchronization
 
 For [branches in one history](file_system_plan.md#branches-in-one-history),
-replicate the authorized facts for the collection together. Repair missing
-parents and branch selections through ordinary inventory. Payloads can
-arrive on demand. Learning Anna's work leaves Ben's branch untouched.
-Two offline advances of Main must converge on the same alternatives even
-on a replica without Source. Resolving them is another publication. Test
-both delivery orders and duplicate replies without a branch-specific
-transport, compiler or online coordinator.
+replicate authorized groups and branch assignments through one
+collection inventory. Repair missing dependencies through the same
+path. A writer can alternate between two branches. Sequence order
+helps find missing records but only selected parents establish ancestry.
+Learning Anna's work leaves Ben's branch untouched. A missing payload
+can arrive on demand. Report it unavailable until verified.
+
+Test two offline advances of Main, duplicate and relayed delivery,
+both orders, a late third advance and restart during repair. Replicas
+must converge on the same alternatives without Source. Resolving them
+is another publication. Reuse ordinary waits. Measure first visibility,
+local durability and durable receipt separately, then repeat the
+[verified peer read](measurements/project-peer-reads.md) on two machines.
+Distinguish the plain paired control from enrolled writers.
 
 Two empty trees yield SAME. The puller checks incoming leaves by point
 lookup and keeps local-only entries. Each direction uses its own session.

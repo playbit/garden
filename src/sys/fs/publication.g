@@ -284,6 +284,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
       if r != fs.Ok then return r
     }
     push history (copy saved)
+    if writing then changed ()
     return fs.Ok
   }
   var nextgroups = groups

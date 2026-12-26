@@ -1,0 +1,7 @@
+const WINDOW u32 = 0x777777
+const TEXT u32 = 0xF0F0F0
+const ACCENT u32 = 0x2F6FD0
+const DESKTOP u32 = 0x101418
+const TITLE u32 = 0xC8CDD2
+const SKY u32 = 0x26323C
+const HIGHLIGHT u32 = 0x00C8FF

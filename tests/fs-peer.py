@@ -26,7 +26,7 @@ def copy_disk(src, dst):
     subprocess.run(["cp", "-c", src, dst], check=True)
 
 
-def inspect(disk):
+def inspect(disk, without_effect=0):
     # Virtualization.framework may still hold the attachment after a power cut.
     until = time.monotonic() + 10
     while True:
@@ -41,7 +41,7 @@ def inspect(disk):
     summary = re.search(r"fspeer: verified archive (\d+) groups (\d+)", log)
     assert summary, log[-5000:]
     rows = sorted(line for line in log.splitlines() if line.startswith(("ROW ", "HEAD ")))
-    assert rows and summary[1] == summary[2], log
+    assert rows and int(summary[1]) == int(summary[2]) + without_effect, log
     subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
     if int(summary[1]) == 27:
         assert "both writers' bodies, offline external alias verified" in log
@@ -398,9 +398,10 @@ def take_turns(disks):
             logs = [console.read_text(errors="replace") for _, _, console in peers]
             if any(re.search(r"assert failed|bedrock: cell \d+: fault:|panic:|fspeer: refused|link restarted", log) for log in logs):
                 break
-            if all("bedrock: cell 2: exit 0:" in log for log in logs):
-                return
-            for sock in select.select(ports, [], [], .04)[0]:
+            ready = select.select(ports, [], [], .5)[0]
+            if not ready and all("bedrock: cell 2: exit 0:" in log for log in logs):
+                return  # and the last saves have crossed
+            for sock in ready:
                 ports[1 - ports.index(sock)].sendall(sock.recv(65536))
         raise AssertionError("\n".join(log[-4400:] for log in logs))
 
@@ -467,7 +468,7 @@ def main():
         print("fspeer: both delivery orders converged, rebooted and matched expected rows, heads and indexes")
 
         take_turns(replicas)
-        assert inspect(replicas[0]) == inspect(replicas[1])
+        assert inspect(replicas[0], 1) == inspect(replicas[1], 1)
         print("fspeer: two programs took turns on one file over a live link, each save with its bytes")
 
         scratch = tmp / "observed.img"

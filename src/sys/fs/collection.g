@@ -249,6 +249,7 @@ fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, grou
       if r != fs.Ok then return r
     }
     push history (copy saved)
+    if writing then changed ()
     return fs.Ok
   }
   let result = settle c saved groups own writing sync

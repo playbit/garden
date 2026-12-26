@@ -9,7 +9,7 @@ const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0.garden.
 -- CODE bounds the instruction buffer. ELF also packs the literals
 -- into this buffer. The flat linker appends them directly to the image.
 -- A program may take 4 MiB with its literals (linker.PROGRAM_MAX). With the
--- page for the headers this is the whole of two 2 MiB blocks.
+-- page for the headers a flat build takes the whole of two 2 MiB blocks.
 const CODE int = 0x400000 - 4096
 
 const REFS int = 131072
