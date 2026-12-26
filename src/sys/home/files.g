@@ -1082,6 +1082,11 @@ fn sidebar pane ref Browser, width int = {
           caption (running.name c) ink
           ui.label (look.num "#" data.cells[c].id) (if active then look.colors.accenttext else look.colors.quiet) 11 false
         } else caption (title id) ink
+        if sources.dynamic id && (sources.node id).kind == sources.Branch then {
+          let root = sources.node id
+          let tip = sources.latest root
+          if tip != 0 && tip != id then ui.label (look.short (look.sourcehash root.tag)) (if active then look.colors.accenttext else look.colors.quiet) 11 false
+        }
         if id == CELLS && data.cellsstate == data.Filled then ui.label (look.num "" data.ncells) (if active then look.colors.accenttext else look.colors.quiet) 11 false
         if sources.dynamic id && (sources.node id).kind == sources.Changes then {
           let t = (sources.node id).thread
@@ -1157,6 +1162,12 @@ fn gallery pane ref Browser, w int = {
       ui.rect { w = ui.FILL }
       ui.label "Personal  /  Drawings" look.colors.quiet 11 false
     }
+    if n == 0 && ready () then ui.box { w = ui.FILL, pady = 24, across = ui.Center, gap = 10 } {
+      largeicon ui.icons.PencilLine
+      heading "Your first drawing"
+      ui.para "Sketch saves your work in this folder as you draw." look.colors.quiet
+      newdrawing pane
+    }
     if opening && n == 0 then {
       ui.para (if busy then "Home is opening Personal on this computer. Your drawings will appear here." else "Home could not check your local drawings.") look.colors.quiet
     }
@@ -1194,6 +1205,11 @@ fn gallery pane ref Browser, w int = {
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
     link pane DEVICES (devices.summary ()) ""
     link pane INSTANCES "Running now" (look.num "" data.nmachines)
+    if !opening || n > 0 then {
+      rule ()
+      link pane PROGRAMS "Open or find a program" ""
+      link pane SOURCES "Projects, branches and conversations" ""
+    }
   }
 }
 
@@ -1319,6 +1335,14 @@ fn category pane ref Browser, id int, w int = {
     } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (if data.cellsstate == data.Filled then look.num "" data.ncells else look.words "")
+      if data.preview && !data.management then {
+        rule ()
+        ui.box { w = ui.FILL, pad = 8, gap = 8 } {
+          ui.title "System" look.colors.text
+          ui.para "Review the system from main for this instance. An operator approves the next boot separately." look.colors.quiet
+          sys.home.source.systemchoice true
+        }
+      }
     } else if id == PROGRAMS then finder.programslist pane else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
       settings.view pane id (w - 40)
     }
@@ -1355,7 +1379,7 @@ fn footer pane ref Browser, id int, i int, w int = {
       caption (if w >= 360 then "Personal   ·   This computer" else "Personal") look.colors.quiet
       if id == GARDEN then {
         if button 44 "Settings..." icons.Table1d false then reveal pane SETTINGS
-      } else if button 45 "Home" icons.Window false then frame.open frame.HOME
+      } else if button 45 "My Garden" icons.Finder false then reveal pane GARDEN
     }
   }
 }
@@ -1392,7 +1416,7 @@ fn detail pane ref Browser, w int = {
   }
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.colors.window, clip = true } {
-    if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then running.list pane else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
+    if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == CELLS then running.list pane else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.colors.quiet

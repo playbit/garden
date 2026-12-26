@@ -1,6 +1,7 @@
 -- run: home_source: independent source visits keep their commits
 -- run: home_branches: stale draft, exact merge and concurrent changes
 -- run: home_source: branch drafts and late comparisons stay separate
+-- run: home_branches: stable promotion checks its destination and keeps the reviewed commit
 -- Each Agent branch is a stable object even when the title changes.
 -- A Source notification invalidates both sides of an in-flight comparison.
 fn main = {
@@ -53,13 +54,14 @@ fn main = {
   editing ()
   preview ()
   print "home_source: branch drafts and late comparisons stay separate\n"
+  promotion ()
 }
 
 -- A ref can move while one browser is waiting for a definition.
 -- A visit or a late gateway answer must never switch to the other tip.
 -- Run uses the selected snapshot even after main moved.
 fn sourcebrowser = {
-  use sys.home.sources sys.home sys.home.real sys.home.files sys.home.data
+  use sys.home.sources sys.home sys.home.real sys.home.data sys.home.files
   real.cut = false
   real.nasks = 0
   real.nsent = 0
@@ -78,8 +80,10 @@ fn sourcebrowser = {
   files.visit b files.SOURCES files.REFS
   assert files.makeoutline a == 3
   assert files.outline.len == 5
+  assert sources.editable root == data.MAIN && sources.editable item == data.MAIN
   sources.resolved 0 0 "2020304050607080900010203040506070809000102030405060708090000000\n"
   assert sources.tips[0].id != root
+  assert sources.editable root == -1 && sources.editable item == -1
   assert data.same (sources.node (sources.node item).root).tag head[0..64]
   assert a.place.id == item && b.place.id == files.REFS
   assert sources.runnable space == space && sources.runnable (item - 1) == space
@@ -303,4 +307,38 @@ fn preview = {
   (branch.page editor).step = branch.Editing
   sources.returnto space
   assert frame.opening == editor && (branch.page editor).step == branch.Editing
+}
+
+-- Promotion uses the commit that was displayed, even when main moves.
+-- Changing the destination requires another review.
+fn promotion = {
+  use sys.home.branch sys.home sys.home.data
+  let a = home.files.bywindow home.frame.FILES
+  let p = branch.page a.window
+  let old = "1020304050607080900010203040506070809000102030405060708090000000\n"
+  let head = "2020304050607080900010203040506070809000102030405060708090000000\n"
+  assert branch.leave a
+  home.real.nasks = 0
+  home.real.nsent = 0
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 old ""
+  assert p.step == branch.Compare
+  branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  assert p.step == branch.Review
+  branch.confirm p
+  branch.answer a.window 0 head ""
+  assert p.step == branch.Failed && branch.leave a
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 old ""
+  branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  data.touched "main"
+  branch.confirm p
+  branch.answer a.window 0 old ""
+  let tx, rx = channel std.scene.Msg 1
+  var g = std.gateway.Gateway { out = tx, inbox = rx }
+  assert p.step == branch.Integrate && branch.sendone (ref g) a.window
+  let merge = try recv g.inbox
+  assert load u32 merge 8 == u32 std.gateway.SourceMerge
+  assert data.same merge[128..134] "stable" && data.same merge[792..856] head[0..64]
+  print "home_branches: stable promotion checks its destination and keeps the reviewed commit\n"
 }

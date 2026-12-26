@@ -259,7 +259,7 @@ fn insert window frame.Window = {
     frame.stack[j] = frame.stack[j - 1]
     j = j - 1
   }
-  let w = if id == frame.HOME then if files.available () then 437 else 1192 else if frame.isbrowser id then 771 else if frame.iscode id then 852 else if id <= frame.SHEET then 544 else 560
+  let w = if id == frame.HOME then 1192 else if frame.isbrowser id then 771 else if frame.iscode id then 852 else if id <= frame.SHEET then 544 else 560
   frame.stack[j] = tile
   frame.stack[j].width = w
   frame.count = frame.count + 1

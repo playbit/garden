@@ -453,7 +453,7 @@ fn threadpage t int = {
   ui.rect { w = ui.FILL, h = 1, color = look.colors.rule }
   look.pane 0 {
     if data.live && look.button 753 "Edit prelude..." false then editor.open (-1) "" t
-    if t == data.MAIN && data.live && !data.management && data.preview then systemchoice ()
+    if t == data.MAIN && data.live && !data.management && data.preview then systemchoice false
     if t == data.MAIN then landed () else if th.state != data.Branch then changelist t n
     ui.rect { h = 16 }
     var k = 0
@@ -495,17 +495,18 @@ fn requestchoice kind real.RequestKind = {
   std.ui.again ()
 }
 
-fn systemchoice = {
+fn systemchoice local bool = {
   use std.ui
   ui.rect { h = 8 }
   if selectedrevision.len == 0 && proposed != data.Asked then {
-    if look.button 754 "Use this system on…" false then requestchoice real.AskRevision
+    if look.button 754 (if local then "Review System..." else "Use this system on…") false then requestchoice real.AskRevision
   }
   if selectedrevision.len > 0 then {
     ui.text "sys.garden.main at commit" look.colors.text
     ui.para selectedrevision look.colors.quiet
-    if proposed == data.Unasked && look.button 755 "This instance" true then requestchoice real.AskPropose
+    if proposed == data.Unasked && look.button 755 (if local then "Request Review" else "This instance") true then requestchoice real.AskPropose
   }
+  if proposed == data.Asked then ui.text (if selectedrevision.len == 0 then "Reading main..." else "Requesting review...") look.colors.quiet
   if choicebusy then ui.para "Home is busy. Try again." look.colors.quiet
   if proposed == data.Filled then ui.para "Requested local review. Press F12 on the Pi or use garden roots home on the Mac." look.colors.quiet
   if proposed == data.Refused then ui.para (if selectedrevision.len == 0 then "Could not read a commit on main." else "Local review needs a confirmed installation.") look.colors.quiet
