@@ -175,7 +175,7 @@ fn receive owner int, scope int, q ref std.fs.Request, gate ref membership.journ
 fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.journal.Gate, i int -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
-  let previous = receipt tree.nodes[scope].id q.request
+  let previous = receiptat scope q.request
   if previous != 0 then {
     if history[previous - 1].op != fs.COPY then return fs.Reply { status = fs.Conflict }
     return fs.Reply { info = history[previous - 1].info }

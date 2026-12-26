@@ -52,7 +52,7 @@ fn set index ref Index, node int, key opt std.fs.Digest = {
 -- A requested alias remains in the inverse map even while its own physical
 -- children make it inactive. Its own blob is visible in that case alone.
 fn keys node int -> opt std.fs.Digest, opt std.fs.Digest = {
-  if tree.access 0 node != std.fs.Ok then return None, None
+  if tree.nodes[node].id == 0 || tree.live node != std.fs.Ok then return None, None
   let info = tree.infoat node history.len
   let body = if std.fs.hasblob info then Some info.blob else None
   if let file = info.alias then {
