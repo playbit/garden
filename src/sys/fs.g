@@ -1028,7 +1028,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
             asked = Wait { request.filesystem, request.offset, request.expected }
             waits = true
             break
-          } else reply = if request.op == fs.REVISION then revisionreply view request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
+          } else reply = if request.op == fs.REVISION then revisionreply view port.scope request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
         }
         if keeper.owner != 0 && !authorized owner then {
           keeper.retired = true
@@ -1082,15 +1082,22 @@ fn initialize m ref Mount = {
 
 -- The revision a branch or an exact view shows now, for a fork, a review
 -- or a link to name.
-fn revisionreply view int, q ref std.fs.Request -> std.fs.Reply = {
+fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
-  if view <= 0 || q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
-  views.show view
   var tokens = buffer fs.Token
-  let v = ref views.slots[view]
-  let n = if v.branch != 0 && tree.live (tree.byid v.branch) != fs.Ok then v.count else publication.groups.len
-  let ready = views.selection view n
-  for t in compact.parents (collection.contextof ready) { push tokens t }
+  if view == 0 then {
+    if !collection.active || q.offset < 0 || q.count < q.offset || q.count > q.data.len then return fs.Reply { status = fs.Invalid }
+    if scope != 1 then return fs.Reply { status = fs.Denied }
+    let known = revision.common q.data[0..q.offset] q.data[q.offset..q.count] tokens
+    if known != fs.Ok then return fs.Reply { status = known }
+  } else {
+    if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
+    views.show view
+    let v = ref views.slots[view]
+    let n = if v.branch != 0 && tree.live (tree.byid v.branch) != fs.Ok then v.count else publication.groups.len
+    let ready = views.selection view n
+    for t in compact.parents (collection.contextof ready) { push tokens t }
+  }
   let status, tips = revision.reduce tokens
   if status != fs.Ok then return fs.Reply { status = status }
   let bytes = revision.encode tips
