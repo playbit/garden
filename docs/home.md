@@ -76,7 +76,7 @@ flowchart TB
 ### Editing settings
 
 **M12–13.** The [Settings page](../src/sys/home/settings.g) in My Garden
-edits the clock's document today. The rest of this section is the target.
+edits the clock's document and Home's colors.
 Network shows examples, Storage reports on the volume and Account opens
 sign-in. Keep these distinctions visible. The sidebar toggle belongs
 to one window.
@@ -94,9 +94,10 @@ to one window.
    switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
-3. **Appearance.** Preview a copy in one window. Apply a complete
-   palette to Home in one save. Let another desktop keep its own choice.
-   Avoid coupling application colors to the scene protocol.
+3. **Appearance.** Try colors in a preview, then apply a complete
+   palette to Home in one save. Another desktop keeps its own choice. The
+   [document](#the-appearance-document) is Home's alone. Applications
+   choose their own colors and the scene protocol has none.
 
 ```mermaid
 flowchart LR
@@ -157,6 +158,48 @@ own and chooses its own document.
 - **An interrupted save** leaves the old document or the new one. The
   request is kept before a new file is created. After a restart its
   [receipt](file_system.md#publication) finds the file.
+
+#### The Appearance document
+
+An Appearance document gives any of Home's seven colors, each in Display
+P3. One it leaves out is the built-in color:
+
+```text
+# Evening
+window = #1E1E1E
+text = #F0F0F0
+accent = #2F6FD0
+desktop = #101418
+title = #C8CDD2
+sky = #26323C
+highlight = #00C8FF
+```
+
+Everything else follows the rules above: notes, blank lines, the size, a
+stale save, a malformed document and an interrupted one. [Every other
+color](../src/sys/home/look.g) Home draws derives from these.
+
+- **This desktop** is the desktop's own document, `Settings/Appearance`
+  until it is moved. Home draws itself with the last one it could use.
+- **A theme** is any such document in the folder `Appearances`. No desktop
+  follows a theme. **Use on This Desktop** copies its colors into the
+  desktop's own document, so later edits to the theme stay out of it.
+- **Duplicate** names a copy of the colors on screen, tried ones included,
+  and opens it.
+- **Trying a color** changes only the preview. **Save** writes just the
+  colors that were changed. When someone else changed other colors first,
+  saving again keeps both. A theme with unsaved colors stays open until
+  they are saved or discarded.
+- **Colors that cannot be read** are never applied: text needs a contrast
+  of 3 with windows, and window titles 2 with the desktop. Otherwise the
+  page to change them back would be lost. A theme can still hold them.
+
+To share a theme, press **Copy Colors** and send the text. The other
+person can read it, pastes it into the color field to try it, then saves
+it or duplicates it. Their copy is theirs. The page lists 16 themes. While
+it is open it follows the theme opened last with a filesystem session of
+its own. **Refresh** lists the folder again after another program added
+one.
 
 ## 2) The window
 
