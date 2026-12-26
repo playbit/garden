@@ -204,7 +204,7 @@ fn state pane ref files.Browser, f ref Form, p look.Palette = {
 }
 
 fn about p look.Palette = {
-  if !legible p then return std.ui.para (if subject == Desktop then "These are too hard to read, so the desktop keeps its last colors. Text needs more contrast with windows, or window titles with the desktop." else "A desktop cannot use these. Text needs more contrast with windows, or window titles with the desktop.") look.colors.text
+  if !legible p then return std.ui.para (if subject == Desktop && sheets[OURS].changed == 0 then "These are too hard to read, so the desktop keeps its last colors. Text needs more contrast with windows, or window titles with the desktop." else "A desktop cannot use these. Text needs more contrast with windows, or window titles with the desktop.") look.colors.text
   if subject != Desktop && sheets[OURS].changed != 0 then return std.ui.para "This desktop has unsaved changes. Save or discard them to use these colors." look.colors.quiet
   if same p sheets[OURS].palette then std.ui.para "This desktop uses these colors." look.colors.quiet
 }
