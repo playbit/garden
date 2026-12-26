@@ -181,6 +181,14 @@ fn readable window u32, text u32 = {
   assert look.contrast look.colors.text std.ui.latin.selected >= 2.5
 }
 
+fn says s ref std.fs.Session, id int, text str = {
+  var bytes = arr 256 byte
+  let file = std.fs.lookup s id
+  let _, size = std.fs.read s file.file 0 bytes
+  assert std.ap.equal bytes[0..size] text
+  fs_namespace.release s file.file
+}
+
 -- A desktop whose new document cannot be made keeps its colors. No file
 -- holds them, so the next save names all of them, not only what changed.
 fn unmade s ref std.fs.Session, tx wchan std.fs.Attach = {
@@ -208,7 +216,6 @@ fn unmade s ref std.fs.Session, tx wchan std.fs.Attach = {
   assert failed.failure != fs.Ok && failed.file == 0 && failed.changed && worn failed 0xEEEEFF
   let left = tell (ref desk) Discard 0 0 ""
   assert !left.changed && left.file == 0 && worn left 0xEEEEFF
-  var bytes = arr 256 byte
   let room = fs.lookup s taken
   assert (fs.delete s room.file (std.session.request ())).status == fs.Ok
   fs_namespace.release s room.file
@@ -216,10 +223,7 @@ fn unmade s ref std.fs.Session, tx wchan std.fs.Attach = {
   let saved = tell (ref desk) Save 0 0 ""
   assert saved.failure == fs.Ok && saved.file > 0 && worn saved 0xEEEEFF
   let all = "window = #EEEEFF\ntext = #000000\naccent = #3C3C3C\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #7F8FA0\nhighlight = #123456\n"
-  let written = fs.lookup s saved.file
-  let _, size = fs.read s written.file 0 bytes
-  assert std.ap.equal bytes[0..size] all
-  fs_namespace.release s written.file
+  says s saved.file all
   print "home_appearance: a desktop without a file saved all of its colors\n"
 }
 
@@ -369,7 +373,7 @@ fn drafts s ref std.fs.Session, one ref Desk, two ref Desk = {
   assert (tell one Copy 0 0 "..").failure != fs.Ok
   let noted = tell one Copy 0 0 "Noted"
   assert noted.failure == fs.Ok
-  home_clock.holds s noted.file "window = #EEEEFF\n# later\ntext = #000000\naccent = #3C3C3C\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #8A9CA9\nhighlight = #00C8FF\n"
+  says s noted.file "window = #EEEEFF\n# later\ntext = #000000\naccent = #3C3C3C\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #8A9CA9\nhighlight = #00C8FF\n"
   print "home_appearance: a copy that failed once kept its notes\n"
 }
 
