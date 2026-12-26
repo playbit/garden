@@ -42,6 +42,10 @@ int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes)
  * program nor verifies bindings. The caller must check both before using the code. */
 enum share_result share_source(
     struct graph* g, const uint8_t* roots, uint32_t count, struct share_inventory* inv);
+/* As above, loading the union into the compiler model for resolution.
+ * The caller must verify the bindings before using any definition. */
+enum share_result share_bind(
+    struct graph* g, const uint8_t* roots, uint32_t count, struct share_inventory* inv);
 /* Verify a program or a flat namespace. A namespace has no entry point:
  * name is empty and the checker's root is zero. */
 enum share_result share_snapshot(

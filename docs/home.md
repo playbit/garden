@@ -114,6 +114,33 @@ file throughout. The document owns the saved preference. Retire
 session-only preference storage and special navigation IDs for pages
 that become ordinary files. Keep unsaved previews local.
 
+#### Trying G constants in Home
+
+**M12–13 experiment.** Compare [checked constants](lang_plan.md#reading-checked-constants-as-data)
+in separate trial files with the same controls, observation and save
+behavior. Keep the [stored Clock contract](#the-clock-document) intact.
+Try one definition per independently editable color.
+
+```text
+const ACCENT u32 = 0x2F6FD0
+const HIGHLIGHT u32 = ACCENT
+```
+
+Check for `u32` and then for a value at most `0xFFFFFF`. Preview the
+effect on both colors when changing `ACCENT`. To change
+`HIGHLIGHT` alone, offer to edit the expression or explicitly replace
+it with a literal. Never silently break the reference. Keep previews
+local. Applying a theme copies the complete reviewed colors, including
+resolved defaults. Following another person's file is a separate choice.
+
+Check the whole palette again after a [merge](source_plan.md#branches-and-checkpoints).
+Start with window `0x1E1E1E` and text `0xF0F0F0`. Anna changes the text
+to `0x777777`. Ben changes the window to that same gray. Each change
+alone passes a minimum contrast of 3. Their definitions merge cleanly
+but the result is unreadable. Keep the last usable palette, show the
+problem and allow repair. Test a second desktop, stale saves, undo by
+restoring an earlier revision and startup with an invalid file.
+
 #### The Clock document
 
 A Clock document is a text file of at most 2,048 bytes with one setting:

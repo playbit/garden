@@ -1739,6 +1739,34 @@ For the GPU check, omit `--offscreen` on a Mac with a visible display.
 The guest renders 1,200 frames from the installed shader. To save a picture,
 pass `--capture _build/offline-gradient.png` and allow Screen Recording.
 
+### Build Weather station
+
+After `gmake`, run `python3 -B tools/sharing/test-weather.py`. It boots
+offscreen instances, edits the G text and SVG independently, replays an
+earlier pin, collects the derived objects and reconstructs the selection
+after restart and in a fresh store. Separate recipients check the exact
+function and namespace packs and all Blob provider reads. They build
+offline with the ordinary filesystem after the author and fixture are gone.
+
+For a small [directory selection](source.md#a-directory-selection) on a
+running development instance with Source, the filesystem and compiler,
+set `dir` to a directory with `bindings` containing `G1` and a newline
+and a small `display/icon.svg` file. Save the following as `display.g`.
+
+```g
+const ICON str = blob "./display/icon.svg"
+fn main = exit ICON.len
+```
+
+```sh
+_build/garden src derive display.main "$dir" display.g display/icon.svg
+_build/garden run -w 15 "$hash"
+```
+
+Set `hash` to the first output line. After an edit, repeat the first
+command to get a new pin. Both hashes work until dropped. Use `display`
+as the selection to include all its members and comments.
+
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and
@@ -2195,9 +2223,11 @@ first declaration. Keep both a program and a binary pin with those bytes.
 
 Run `python3 -Bu tests/compiler/entry.py` to compile application entries
 from frozen Source packs on both builds of the G scanner. Include entries
-with a record, byte array or mailbox argument. Compare the complete flat images,
-including program identity, with the checked-stream control for Mac and
-web. Run both profiles in a disposable Mac instance with their matching
+with a record, byte array or mailbox argument. Build a caller and children
+for every scalar argument type for Mac and web. On the Mac, check the value
+each child receives in its first message. Where the checked-stream control
+supports the program, compare complete flat images including program identity
+for Mac and web. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed
@@ -3417,6 +3447,12 @@ receipts for the same Weather replacement. `tests/fs-local.py` boots the
 on one disk. It exercises simultaneous tips, an alias, separate births,
 orphan suffix and damaged prefix checks, and cold reads of the branch
 and its shared base after both histories advance.
+
+For the [branch identity comparison](measurements/branch-identity.md),
+run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
+The disposable launcher opens Main, a draft and a fixed base together.
+It runs Sketch and text edits headlessly and checks each disk after
+every boot. Branch removal and name reuse happen in the test launcher.
 
 ### Create a private filesystem
 

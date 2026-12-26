@@ -493,7 +493,7 @@ func srcCommand(_ instance: Instance) -> Never {
         FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
         exit(2)
     }
-    guard let op = rest.first, sourceForms.contains(where: { $0.op == op }) else { refuse(sourceUsage) }
+    guard let op = rest.first, cliSourceForms.contains(where: { $0.op == op }) else { refuse(sourceUsage) }
     do {
         guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
             refuse("usage: " + sourceForm(op))

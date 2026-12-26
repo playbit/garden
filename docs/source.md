@@ -254,6 +254,62 @@ namespaces, has a copy of each in its binary, where a program that uses
 one of them twice has one copy, so the two binaries behave the same and
 differ by the copy (section 12). Different code hashes promise nothing.
 
+### A directory selection
+
+On a development Mac, supply a stable directory and name the files to
+read. The [Weather station recipe](running.md#build-weather-station)
+uses a disposable directory in place of a filesystem revision grant.
+Source reads a single immutable value. It neither follows the directory
+after capture nor creates a ref, session, mirror or history entry.
+
+```mermaid
+flowchart LR
+  G["display.g"] --> S["Source resolves the selection"]
+  I["display/icon.svg"] -->|v1 Blob ID| S
+  B["bindings"] -->|lib.read hash| S
+  S -->|display.main| F["Function pin"]
+  S -->|display| N["Namespace pin including unused"]
+  F --> C["Existing program preparation and compiler"]
+  N -->|add member by hash| F
+```
+
+`garden src derive NAME DIR [--revision HASH] FILE...` includes
+`DIR/bindings` automatically. Its first line is `G1` for the current G
+language. Each following line contains a fully qualified name, one space
+and its exact 64-digit hexadecimal source hash. Terminate every line
+with LF. These definitions and their dependencies must be available
+locally. Missing objects, conflicting bindings or a different logical
+name fail the request. The current ref has no part in resolution.
+
+The CLI captures ordinary files under DIR twice, refusing links, hidden
+components, duplicate paths or changes. The revision digest covers the
+selected relative paths and exact bytes including bindings, in bytewise
+path order. Hash the concatenated [source_file](../cell/source.h) records
+with SHA-256, including zero padding to eight bytes. The 16 MiB limit
+includes framing. Source verifies the digest before interpreting the
+records. A caller can require a known digest with `--revision`. The
+two reads can detect races but cannot make a live filesystem snapshot.
+Keep the original inputs to reproduce the revision from this digest.
+
+Each selected G file defines one namespace as in section 2. In this
+input only, `blob "./display/icon.svg"` names a selected asset at the
+directory root. Its [Blob ID](lang.md#blobs) replaces the path in the
+canonical definition. Explicit IDs retain their meaning. Source checks
+the selection and writes reachable objects into the local collectable
+cache. Only artwork needed for the pin is retained. No path lookup is
+needed to run it. A bad draft stays byte-exact on disk. A failed
+selection never falls back to the previous program.
+
+Success prints the installed source hash first, then the revision digest,
+the inventory of source hashes and byte counts, and the required Blob IDs.
+Inspect a namespace with `garden src list --pin HASH display`. A pin
+survives deletion of the directory. Drop it and collect to discard
+unreferenced source objects. Keep external dependencies independently
+if reconstruction will need them. Publication is separate. Treat every
+selected input as eligible to be reached and shared. Omit private inputs
+when granting access. The fixture carries no filesystem grants or privacy
+labels.
+
 ### Sharing source by hash
 
 The shareable identity of a function is its **source hash**. It names an
