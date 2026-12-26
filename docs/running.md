@@ -16,7 +16,7 @@ store for the Home desktop.
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | Image builds fetch the [pinned AArch64 Linux package](../deps/llvm/guest-package) with the static LLVM worker, compiler service and runtime notices. Building a new package requires CMake, Ninja, LLVM TableGen tools and a static AArch64 Linux musl/libc++ toolchain. |
+| Native guest compiler | The image builds the [G compiler](../src/sys/compiler/guest.g) into Source. Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
 | Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
@@ -35,15 +35,16 @@ Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
 
-To update the guest compiler or its service, run `gmake linux-worker-package`
+To update the Linux service or LLVM control, run `gmake linux-worker-package`
 on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
 `build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
 The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
 Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
-`gmake test-compiler-parity` and `python3 tests/source-build.py`.
+`gmake test-compiler-parity` and `python3 tests/source-build.py --llvm`.
 Publish the archive on blob.garden under the Base58 spelling of its raw
-SHA-256 and commit the HTTPS pin. Normal image builds use the pinned
-executables, including after edits to the worker or service sources.
+SHA-256 and commit the HTTPS pin. Mac development images use the pinned service, including after edits
+to its sources. Rebuilding the control package requires CMake, Ninja,
+LLVM TableGen and a static AArch64 Linux musl/libc++ toolchain.
 
 To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
 the binary and corresponding source archives under `_build/linux-build/`.
@@ -155,11 +156,12 @@ With a running instance whose source graph contains the program,
 Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
-retry, the worker's filesystem boundary and boot without the port.
-Run `gmake test-compiler-parity` on Apple silicon to check the packaged service's
-deadline against `cell/build.h`, compare the guest's Hello and Home binaries
-byte-for-byte with the pinned Mac helper and check that starting Hello by
-program hash reuses the cached binary across a reboot.
+retry and boot without the port. Add `--llvm` to exercise the former
+worker's diagnostics, deadlines and filesystem boundary in a signed
+control image. Run `gmake test-compiler-parity` on Apple silicon to
+compare Hello and Home with the Mac helper. Check the ISA, runtime,
+assets and program metadata across compilers and the exact native
+bytes on a cache hit, including after a reboot.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
@@ -273,7 +275,7 @@ and files made on the Pi disappear on reboot. There is no sync.
 Init starts Home with its compositor, GPU, clipboard, filesystem,
 local gateway and source cell. A gateway with Home as a client can
 run without an operator port. In that case it receives no input writer.
-The Pi image includes a compiler service.
+Source runs the native G compiler. The service supplies the startup grant.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
 Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
@@ -861,6 +863,10 @@ cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
 between accepting a stop and observing the old incarnation disappear.
+
+`./run.sh incognito=1 _build/tests/home_look.g.bin` checks every color
+Home derives from its seven base colors, and that dark palettes get light
+icons and readable text on their accent. Expect `home_look: ok`.
 
 For [live inspection](m6.md#observing-the-live-cell-list), run
 `./run.sh incognito=1 first=0 _build/tests/live_cells.bin`. Expect
@@ -1623,18 +1629,15 @@ damaged disk block. A paused waiter checks expiry when a late grant is queued.
 Two same-binary siblings submit different misses with one transfer held. One
 queues and one faults `Full`. Their parent reads its cached chunk before
 the origin releases the held response.
-With source and six pagers active, two mixed v1/v2 readers each take the
+With source and eight pagers active, two mixed v1/v2 readers each take the
 last lease and read both assets. Their IDs sort in opposite orders.
-The offline boot then keeps seven readers alive beside source, refuses an
-eighth, and admits a replacement after one exits. On the next boot the
+The offline boot then keeps nine readers alive beside source, refuses a
+tenth, and admits a replacement after one exits. On the next boot the
 origin holds a cold descriptor through init's launch timeout. A cached
 reader starts, reads and exits while the descriptor is still held. Releasing
 it lets a retry use the verified descriptor with no new GET. The corrupt
 response stays open while four readers wait, a fifth faults `Full` and
 an unrelated ping finishes. The four admitted readers then report `Damaged`.
-The fixture also checks the compiler’s stack report for eight active leases
-with each mix of ordinary and pager sessions that includes a pager, the
-browser reader, the transfer worker and the vault watcher.
 
 ### Run an atlas by source hash
 
@@ -1838,7 +1841,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
-| Experimental native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Runtime measurements](measurements/native-runtime.md) · [App measurements and coverage](measurements/native-qualification.md) |
+| Native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Build and execution measurements](measurements/current/native-builds.md) |
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
@@ -1962,25 +1965,22 @@ python3 -Bu tests/source-runtime.py
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
-The Mac `source.py` test also signs a disposable Source image with
-`tests.compiler.guest.frozen`. On an application miss, Source independently
-checks the admission data. The child gets the source root, stored records
-and link inputs. It checks the pack and returns a read-only executable.
-The selected runtime still uses the checked stream. Change the compiler
-on one store, repeat the selection and roll back. Verify a miss on change
-and zero jobs on hits. Build Home and the source compiler with the full
-graph resident and verify both images after reboot. Exercise runtime
-edits and rollback with both application compilers.
+The Mac `source.py` test uses the installed Source and separately
+signed controls. Source independently checks admission data. The child
+gets a program root or three runtime roots, their stored records and
+link inputs. Check that changing the compiler causes one miss and that
+verified hits launch no jobs. Build Home and the compiler with the full
+graph resident. Compare with the checked-stream control and repeat
+runtime edit and rollback with the LLVM control.
 
-For N8.7 the same test boots the installed image on a disposable disk,
-imports a program and then removes its input tree. Keep the runtime
-page and store fixed. Switch to the G compiler, edit the stored program
-and restart. Reorder just the native support objects and require one
+For N8.7 import a program on a disposable disk, remove its input tree
+and switch from LLVM to the installed G compiler. Edit the stored
+program and restart. Reorder just the support objects and require one
 new job, then a verified hit. Pair the reader with an incompatible
 compiler and check that failure leaves the previous launch pin intact.
-Restore the installed reader and LLVM compiler, rebuild the edit,
-roll back to the original program and restart with the build port off.
-The same label must reopen its counter at each step.
+Restore the LLVM compiler and its reader, rebuild the edit, roll back
+to the original program and restart with the build port off. The
+same label must reopen its counter at each step.
 
 On another disk, stage the G4 root and a persistent child using the
 G compiler. Boot that trial twice with an empty share, no network
@@ -2034,6 +2034,57 @@ only for that kernel boot. With the same build, run
 `python3 -Bu tests/compiler/foundation.py --serial /path/to/log` to
 check the Bedrock identities, compiler launches, failures, visits and
 output hashes against fresh Mac runs.
+
+#### Independent foundation recovery
+
+After `gmake`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
+It boots fresh VMs on disposable disks without the checkout, network
+or build port. One disk tests interrupted staging, a failure before
+the first cell, a broken compiler, interrupted confirmation, promotion
+and return. A second disk checks a foreign approval and a compiler
+result that disagrees with the expected executable. The suite also
+rejects unsupported stores and reader ranges and an update that cannot
+fit without exhausting the working store. A counter in the
+same store checks that returning to an earlier build preserves edits.
+
+The fixed Linux image and rescue loader run first on every boot.
+Make an initramfs with `python3 tools/foundation-image.py FILE`.
+With no other arguments this builds the rescue image alone. Each of
+`--install` and `--candidate` takes five files in order, Bedrock,
+cell launcher, trusted G first cell, compiler and public asset catalog.
+The test produces examples in `_build/native/foundation/`. Inspect
+the inputs before use. Both Bedrocks are privileged. Use compatible
+versions on a disposable store. The loader cannot undo bad writes.
+
+1. Boot `pairs.cpio` with `foundation=install` to install a known good
+   A on an empty disk. Installation never replaces an existing selection.
+2. Boot with `foundation=boot` to run the default and review the console.
+   Compare the default, candidate and any retained pair being replaced
+   with the [expected digests](store.md#independent-foundations).
+   An approval covers the installation, current choices and proposed pair.
+   Control of the boot line is the authority to approve.
+3. Boot with `foundation=<approval>` using the printed 64 hex digits.
+   The loader consumes this choice before transferring control. Reset
+   with the same line to boot the default, even if B hangs. The test's
+   first cell compiles the stored request locally, checks the executable
+   digest and waits for the program to commit its visit and exit.
+   Only a clean end of that trusted first cell with no live children
+   promotes B. Compare `running`, `confirmed` and the next `default`.
+4. Remove both installation inputs by booting `offline.cpio`. The
+   inactive pair is now the candidate. Use its new approval to return.
+
+For a [coordinated Pi 5 trial](pi5.md), use a kernel built with the
+installed store driver. From the Mac run `sh host/pi5/provision.sh recovery`
+once while Pi OS is running. This creates a separate 1 GiB
+`/garden-recovery.store` and refuses to replace it. Keep the regular boot
+untouched. Use the one-shot configuration with `set_reboot_arg1=71`,
+a serial console, `store=/sd/garden-recovery.store` and the same
+`foundation=` choices. A trial exit requests one more one-shot boot
+to verify the default. A default exit restarts Pi OS. For the failure
+case use `bad-bedrock.cpio` for review and trial. Verify on UART that
+the trial fails before the first cell and the next boot reports the
+old digest and next visit. Restore the boot files and remove only the
+disposable store after the exercise.
 
 #### Compiler preparation and bootstrap
 
@@ -2266,7 +2317,7 @@ The private checked input used to bootstrap the test compiler fits
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
-installed and frozen-source compilers on the same Hello and Home
+installed G compiler and LLVM control on the same Hello and Home
 snapshots. Sample zero warms the two images and seeds their separate
 authenticated caches. Each compiler gets ten cold builds, ten first
 hits after reboot and ten immediate repeats per program. Time the runtime
@@ -2339,6 +2390,25 @@ conditional saves, a lost reply and retry on a full page.
 The harness changes the source ref and removes the origin. It boots
 offline, cuts power during a save, then checks the pin and every replayed
 segment. [Save measurements](measurements/sketch-sessions.md)
+
+### Settings documents
+
+```sh
+truncate -s 256M _build/home_clock.img
+words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/home_clock.g.bin /apps/init.bin"
+boot="console=hvc0 driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/home_clock.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
+```
+
+Two named desktops keep separate [Clock documents](home.md#the-clock-document)
+in one filesystem while the test edits, breaks, repairs and removes them
+from another session. The second boot reads both choices back after a
+cold start. Expect `home_clock: ok` from each.
+
+After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
+to change the offset in Home's Settings, reboot and find it kept, with a
+screenshot of each step. It uses a disposable store.
 
 ### Drawings in Home
 
@@ -2465,19 +2535,27 @@ After `gmake`, open Weather station’s icon as text in a disposable Garden.
   _build/apps/compositor.g.bin _build/apps/gpu.g.bin _build/tests/text_editor/window.g.bin
 ```
 
-Click the text and change `#f80` to `#08f`. Use **Save** or Command-S. **Check** rereads the
-same file, including after a rename. A newer revision replaces a clean
-field. With a draft, compare the new contents and choose **Discard draft**
+Click the text and change `#f80` to `#08f`. Use **Save** or Command-S.
+The editor follows the same file through a rename. **Check** retries a
+failed read. A newer revision replaces a clean field. With a draft,
+compare the new contents and choose **Discard draft**
 or **Keep draft**. Keeping the draft still requires Save and checks the
 revision you compared. A deleted file needs a fresh grant even when someone
 reuses the name. Closing a dirty window asks before discarding. Copy, cut
 and paste stay within this window.
 
 The [supplier](../src/tests/text_editor/window.g) creates the file and passes
-a session rooted there, its filesystem and file IDs, a display name, the
+two sessions rooted there, its filesystem and file IDs, a display name, the
 scene connection and a close channel to
 [`sys.text_editor.main`](../src/sys/text_editor.g). The filesystem grant
 also covers descendants. Only supply a file whose subtree may be shared.
+One session handles reads and conditional writes. A second, read-only
+session waits from the last observed revision, including when the editor
+rejects its contents. If a remote revision arrives before its bytes,
+use **Check** to retry those bytes. A later revision can still wake
+the editor. Only the UI task updates the field. Closing the
+editor releases both sessions.
+
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
 tabs and LF. It refuses aliases, concurrent content heads, binary data,
 CRLF and oversized files. A successful save means the synchronous close
@@ -2498,8 +2576,10 @@ no document-specific parser.
 
 To exercise [Home’s starter](../src/sys/home/launch/starter.g) and the
 editor together, run the [launch test](../src/tests/text_editor/launch.g).
-It supplies the scene handshake, queues an edit before the first frame
-acknowledgement, requests a window close and saves with Command-S.
+It supplies the scene handshake and writes an unsupported file followed
+by valid text. Without a manual refresh, the editor appends a character
+to the repaired contents. The supplier requests close with input queued
+and saves with Command-S.
 The supplier checks the bytes before and after closing.
 
 ```sh
@@ -2620,6 +2700,20 @@ single file named by `INPUT` (up to 1 MiB). The harness writes each
 position, object kind, source mask, requested mask and core decision
 (1 allows). Lean stops on a mismatch and reports the inputs. Other
 operations run in the harness without a Lean comparison.
+
+For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
+`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+the same Lean version. It runs `gmake conform`, builds the isolated
+executable at `_build/native/bedrock/clone` and runs it alone in a
+second VM. To repeat just the comparison and timings without a compiler
+or Garden instance, run
+
+```sh
+_build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
+```
+
+Look for `Space SNAPSHOT: 0 with bit 63: -6` and `clone comparison passed`.
+The two tick columns cover the same calls, with first runner alternating.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -2961,7 +3055,7 @@ whose binding has disappeared return `Missing`. A live binding outside the
 grant returns `Denied`. Publishing close returns `Conflict` if the file or
 the parent of a staged creation has disappeared.
 
-The service supports eight concurrent sessions, sixteen live handles including
+The service supports ten concurrent sessions, sixteen live handles including
 list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
@@ -3196,7 +3290,11 @@ it, saves a burst, renames it, deletes it and creates another at its name.
 Another wait follows an alias through an edit and a new target.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
-a wait in each of the other seven sessions. `tests/fs-peer.py` covers a
+a wait in each of the other nine sessions. The test first adds up the
+compiler's stack report, since a session without a data stack would end
+the service. It then brings a page fault for every installed inbox and an
+attachment on both roots at once, with every session waiting for a held
+transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
 Add `--measure` for [close and wake times](measurements/fs-wait.md).
 
@@ -3566,7 +3664,7 @@ wraps for the earlier epochs. The fourth applies a removal notice as a
 continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
-eight private session slots with read-only grants and leaves one root
+ten private session slots with read-only grants and leaves one root
 handle open in each. Half of them wait for that file to change. Sign-out
 answers those with `Denied`, closes every idle reply channel and prevents
 reattachment. After sign-in to the same account, an ordinary

@@ -1,0 +1,59 @@
+/* Structural edits of a complete, pinned collection of G files. */
+#ifndef LANG_EDIT_H
+#define LANG_EDIT_H
+
+#include "lang/check.h"
+
+/* The reader supplies a fresh parse, check_begin and resolve_all for every
+ * pin and overlay. Missing files or an incomplete enumeration fail the read.
+ * A pin covers the whole collection, including absences and external inputs. */
+struct edit_snapshot {
+    uint8_t         revision[32];
+    struct checker* ck;
+};
+
+struct edit_file {
+    char        path[DEF_STR_MAX + 10]; /* relative, including .g */
+    const char* bytes; /* NULL deletes, non-NULL with length zero creates an empty file */
+    uint32_t    len;
+};
+
+/* Publish only on success. The filesystem must check the revision, all
+ * observed heads and grants together. Data lives until the next plan. */
+struct edit_group {
+    uint8_t          revision[32];
+    uint32_t         count;
+    struct edit_file files[2 * FILES_MAX];
+    uint32_t         used;
+    char             data[EDIT_BYTES_MAX];
+};
+
+/* Re-read the base with the proposed replacements, without publishing.
+ * Returns a separate, freshly resolved unit or NULL. */
+typedef struct checker* edit_read(void* context, const struct edit_group* group);
+
+/* Byte offset of an entry including its attached comments. Zero node
+ * means end of file. Offsets are absolute in u->src. */
+uint32_t edit_start(const struct unit* u, const struct file* file, uint32_t node);
+void     edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns);
+
+int edit_equal(struct unit* a, uint32_t x, struct unit* b, uint32_t y);
+
+bool edit_add(
+    const struct edit_snapshot* base,
+    const char*                 ns,
+    const char*                 text,
+    edit_read*                  read,
+    void*                       context,
+    struct edit_group*          group);
+bool edit_move(
+    const struct edit_snapshot* base,
+    const char*                 from,
+    const char*                 to,
+    edit_read*                  read,
+    void*                       context,
+    struct edit_group*          group);
+bool edit_diff(
+    const struct edit_snapshot* before, const struct edit_snapshot* after, struct out* out);
+
+#endif

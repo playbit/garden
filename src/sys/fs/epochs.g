@@ -137,15 +137,16 @@ fn member claims slice Member, id std.fs.Token -> int = {
 fn assignments changes view resolver.Fact, dep ref Save, facts view resolver.Fact -> bool = {
   let stamp = dep.edit.stamp
   let source = facts[dep.start..dep.start + dep.count]
-  for f in changes {
-    let v = f.fields
+  for k in 0..changes.len {
+    let f = ref changes[k]
+    let v = ref f.fields
     let body = resolver.same v.body.stamp stamp
     let kind = resolver.same v.kind.stamp stamp
     let alias = resolver.same v.alias.stamp stamp
     if !body && !kind && !alias then continue
     let i = resolver.effect source f.id
     if i < 0 then return false
-    let a = source[i].fields
+    let a = ref source[i].fields
     if body && !resolver.samevalue v.body a.body || kind && !resolver.samevalue v.kind a.kind || alias && !resolver.samealias v.alias a.alias then return false
   }
   true
@@ -199,49 +200,10 @@ fn pending closes view Close, claims slice Member -> Outcome = {
   Waiting
 }
 
--- Waiting fences a close whose selected records are still in transit.
--- Waiting and Invalid both leave the caller's last completed view intact.
--- Closed choices are final. Within a close every selected pair
--- must be consistent. Open peers are compared after validation.
-fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, includeopen bool, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
-  var epoch = first
-  var checked = buffer Checked
-  var claims = buffer Member
-  var waiting = false
-  var past = 0
-  for e in 0..closes.len + 1 {
-    if e == closes.len && waiting then return pending closes claims
-    past = checked.len
-    if e == closes.len && !includeopen then break
-    let prior = claims.len
-    var order = ordered saves epoch closes e
-    if e < closes.len then {
-      for k in closes[e].members {
-        if member claims k.publication >= 0 then return Invalid
-        let i = find saves order k
-        var clock = u64 0
-        if i < 0 then {
-          for s in saves { if same s.key k then return Invalid }
-          waiting = true
-        } else {
-          if !formed fs (ref saves[i]) facts then return Invalid
-          clock = saves[i].edit.stamp.clock
-        }
-        push claims Member { k, i, clock }
-      }
-    }
-    for i in order {
-      if waiting then {
-        let state = readiness i saves facts claims prior
-        if state == Invalid then return Invalid
-        if state == Waiting then continue
-      }
-      if e == closes.len && !formed fs (ref saves[i]) facts then continue
-      let ok = check fs i saves facts checked past (e < closes.len)
-      if !ok && e < closes.len then return Invalid
-    }
-    if e < closes.len then epoch = closes[e].head
-  }
+-- Drop the open edits that conflict and those built on them, then project
+-- what is left. These buffers are apart from project's because a callee's
+-- data stacks lie above all its caller's, and check is the deeper call.
+fn settle fs int, epoch std.fs.Digest, checked view Checked, past int, saves view Save, facts view resolver.Fact, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
   var suspended = bitmap checked.len
   for i in past..checked.len {
     for j in checked[i].rivals {
@@ -270,4 +232,50 @@ fn project fs int, first std.fs.Digest, closes view Close, saves view Save, fact
   if !resolver.snapshot fs groups facts ready rows heads (ref work) then return Invalid
   selection = Selection { epoch, admitted, open }
   Applied
+}
+
+-- Waiting fences a close whose selected records are still in transit.
+-- Waiting and Invalid both leave the caller's last completed view intact.
+-- Closed choices are final. Within a close every selected pair
+-- must be consistent. Open peers are compared after validation.
+fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, includeopen bool, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
+  var epoch = first
+  var checked = buffer Checked
+  var claims = buffer Member
+  var waiting = false
+  var past = 0
+  for e in 0..closes.len + 1 {
+    if e == closes.len && waiting then return pending closes claims
+    past = checked.len
+    if e == closes.len && !includeopen then break
+    let prior = claims.len
+    var order = ordered saves epoch closes e
+    if e < closes.len then {
+      for k in closes[e].members {
+        if member claims k.publication >= 0 then return Invalid
+        let i = find saves order k
+        var clock = u64 0
+        if i < 0 then {
+          for j in 0..saves.len { if same saves[j].key k then return Invalid }
+          waiting = true
+        } else {
+          if !formed fs (ref saves[i]) facts then return Invalid
+          clock = saves[i].edit.stamp.clock
+        }
+        push claims Member { k, i, clock }
+      }
+    }
+    for i in order {
+      if waiting then {
+        let state = readiness i saves facts claims prior
+        if state == Invalid then return Invalid
+        if state == Waiting then continue
+      }
+      if e == closes.len && !formed fs (ref saves[i]) facts then continue
+      let ok = check fs i saves facts checked past (e < closes.len)
+      if !ok && e < closes.len then return Invalid
+    }
+    if e < closes.len then epoch = closes[e].head
+  }
+  settle fs epoch checked past saves facts selection rows heads
 }

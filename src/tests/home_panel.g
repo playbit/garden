@@ -478,7 +478,7 @@ fn shimmers -> int = {
     if e.kind != ui.TextElement then continue
     if !e.lit then {
       if said ui.latin.lines[e.off].run.source "Waiting for agent..." || said ui.latin.lines[e.off].run.source "No agent connected" then {
-        assert e.color == look.DIMCHROME
+        assert e.color == look.colors.quiet
         notes = notes + 1
       }
       continue
@@ -491,7 +491,7 @@ fn shimmers -> int = {
   for i in 0..ui.nout {
     let o = ui.outs[i].n
     if o.paint != std.scene.EffectPaint then continue
-    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.ONCHROME
+    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.colors.text
     runs = runs + 1
   }
   assert runs == 0 == (n == 0)
@@ -565,7 +565,7 @@ fn settingsvisit = {
   var details = false
   for i in 0..ui.count {
     let e = ref ui.els[i]
-    if e.key == storage then highlighted = e.b.color == home.look.DARKGREY
+    if e.key == storage then highlighted = e.b.color == home.look.colors.accent
     if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Volume" then details = true
   }
   assert highlighted && details
@@ -702,9 +702,9 @@ fn pixels = {
   let chord = std.scene.MOD_ALT | std.scene.MOD_META
   assert rail.shortcut ui.KEY_UP chord == rail.ChangeSpace
   assert rail.shortcut ui.KEY_DOWN chord == rail.ChangeSpace
-  assert said (home.settings.clock 29966296 false) "Tue Dec 22, 22:16"
-  assert said (home.settings.clock 28486080 false) "Thu Feb 29, 00:00"
-  assert said (home.settings.clock (-1) false) "Wed Dec 31, 23:59"
+  assert said (home.settings.words 29966296 false) "Tue Dec 22, 22:16"
+  assert said (home.settings.words 28486080 false) "Thu Feb 29, 00:00"
+  assert said (home.settings.words (-1) false) "Wed Dec 31, 23:59"
   rail.climb ()
   assert rail.shortcut ui.KEY_UP chord == rail.Unbound
   assert rail.shortcut ui.KEY_DOWN chord == rail.Unbound
