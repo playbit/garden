@@ -1,7 +1,7 @@
 /* Track C. Take the private production decision verbatim. Section GC
  * drops the rest of cell.c, including dispatch and all cell machinery. */
 #include "bedrock/cell.c"
-#include "bedrock/linux.h"
+#include "bedrock/test/trial.h"
 
 typedef int64_t decision(uint32_t kind, uint64_t held, uint64_t request);
 extern decision g_clone_rights;
@@ -12,19 +12,6 @@ static int64_t c_clone_rights(uint32_t kind, uint64_t held, uint64_t request) {
     const struct cap      k = { .rights = (uint32_t)held };
     const struct sys_slot s = { .b = request };
     return clone_rights(kind, &k, &s);
-}
-
-/* One thread. Use Bedrock's ordinary console operations. */
-struct print_line* bedrock_print_line(void) {
-    static struct print_line line;
-    return &line;
-}
-
-static _Noreturn void finish(const char* message) {
-    print_str(BEDROCK_STDERR, message);
-    (void)linux_reboot_power_off();
-    print_str(BEDROCK_STDERR, "power off returned\n");
-    linux_exit_group(2);
 }
 
 static const struct sample {
@@ -63,12 +50,6 @@ static int64_t compare(uint32_t kind, uint32_t held, uint64_t request) {
         finish("\n");
     }
     return g;
-}
-
-static uint64_t ticks(void) {
-    uint64_t t;
-    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(t) : : "memory");
-    return t;
 }
 
 /* Same indirect call site, input loads and accumulation for both. */
@@ -114,21 +95,12 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     print_i64(BEDROCK_STDERR, compare(SYS_OBJ_SPACE, held, SYS_RIGHT_SNAPSHOT));
     print_str(BEDROCK_STDERR, " with bit 63: ");
     print_i64(BEDROCK_STDERR, compare(SYS_OBJ_SPACE, held, SYS_RIGHT_SNAPSHOT | (1ULL << 63)));
-    uint64_t hz;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
-    print_str(BEDROCK_STDERR, "\nHz ");
-    print_u64(BEDROCK_STDERR, hz);
-    print_str(BEDROCK_STDERR, " decisions ");
-    print_u64(BEDROCK_STDERR, COUNT * PASSES);
     print_str(BEDROCK_STDERR, "\n");
+    begin_samples(COUNT * PASSES);
     for (uint32_t i = 0; i < 10; i++) {
         uint64_t first = measure(i & 1 ? g_clone_rights : c_clone_rights, denied);
         uint64_t next = measure(i & 1 ? c_clone_rights : g_clone_rights, denied);
-        print_str(BEDROCK_STDERR, "ticks C G ");
-        print_u64(BEDROCK_STDERR, i & 1 ? next : first);
-        print_str(BEDROCK_STDERR, " ");
-        print_u64(BEDROCK_STDERR, i & 1 ? first : next);
-        print_str(BEDROCK_STDERR, "\n");
+        print_pair(i, first, next);
     }
     finish("clone comparison passed\n");
 }
