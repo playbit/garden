@@ -1374,7 +1374,7 @@ static int child_order(const void* a, const void* b) {
 
 /* Namespace n's object, from its file and its children's objects: its
  * hash in g->ns_hash[n]. 1, or 0 said. */
-static int ns_store(struct graph* g, uint32_t n) {
+static int ns_store(struct graph* g, uint32_t n, bool cache) {
     static struct child_ref c[NS_MAX];
     struct unit*            u = &g->u;
     uint32_t                len = NS_HEAD;
@@ -1415,6 +1415,8 @@ static int ns_store(struct graph* g, uint32_t n) {
     }
     put32(g->obj + 1 + 4, entries);
     put32(g->obj + 1 + 8, children);
+    if (cache)
+        return graph_cache_object(g, g->obj, len + 1, g->ns_hash[n]);
     return graph_object_put(g, g->obj, len, g->ns_hash[n]);
 big:
     if (!u->out_overflow) {
@@ -1447,7 +1449,7 @@ int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32
     for (uint32_t n = u->ns_count; n-- > NS_ROOT;) {
         if (u->nss[n].is_binary)
             memcpy(g->ns_hash[n], u->nss[n].digest, 32);
-        else if (!ns_store(g, n)) {
+        else if (!ns_store(g, n, false)) {
             return 0;
         }
     }
@@ -1481,6 +1483,27 @@ int graph_read_checked(struct graph* g) {
     return g->ck->errors ? 2 : 0;
 }
 
+static int verify_bindings(struct graph* g) {
+    /* A namespace promises these exact bindings. Reject a well-hashed object
+     * placed under a name or beside a dependency different from its own. */
+    for (uint32_t n = 1; n < g->m->ns_count; n++) {
+        const struct graph_ns* ns = &g->m->ns[n];
+        for (uint32_t i = ns->first; i != 0; i = g->m->e[i].next) {
+            const struct graph_entry* e = &g->m->e[i];
+            if (e->kind != GE_DEF) {
+                continue;
+            }
+            uint32_t d = names_entry(
+                g->ck, g->u.files[ns->file - 1].ns, g->m->text + e->name, e->name_len);
+            if (!d || memcmp(graph_source_id(g, d), e->source, 32)) {
+                out_put(g->err, "lang: stored source references disagree with the namespace\n");
+                return 2;
+            }
+        }
+    }
+    return 0;
+}
+
 int graph_read_loaded(struct graph* g, int resolve) {
     if (!stored_unit(g)) {
         return 2;
@@ -1500,23 +1523,8 @@ int graph_read_loaded(struct graph* g, int resolve) {
     if (!graph_source_resolve(g) || !graph_source_store(g, SOURCE_BOUND, 0)) {
         return 2;
     }
-    /* A namespace promises these exact bindings. Reject a well-hashed object
-     * placed under a name or beside a dependency different from its own. */
-    for (uint32_t n = 1; n < g->m->ns_count; n++) {
-        const struct graph_ns* ns = &g->m->ns[n];
-        for (uint32_t i = ns->first; i != 0; i = g->m->e[i].next) {
-            const struct graph_entry* e = &g->m->e[i];
-            if (e->kind != GE_DEF) {
-                continue;
-            }
-            uint32_t d = names_entry(
-                g->ck, g->u.files[ns->file - 1].ns, g->m->text + e->name, e->name_len);
-            if (!d || memcmp(graph_source_id(g, d), e->source, 32)) {
-                out_put(g->err, "lang: stored source references disagree with the namespace\n");
-                return 2;
-            }
-        }
-    }
+    if (verify_bindings(g))
+        return 2;
     /* A check or build starts with its own reachable definitions. */
     return resolve || stored_unit(g) ? 0 : 2;
 }
@@ -2555,6 +2563,69 @@ int graph_import(
         return graph_end(g, 2);
     }
     return graph_end(g, import(g, session, base, load, arg));
+}
+
+/* A directory selection is local. Reuse the receiver's collectable
+ * object keys, leaving the authored KVT, refs and sessions untouched. */
+int graph_cache_object(struct graph* g, const uint8_t* value, uint32_t size, uint8_t hash[32]) {
+    uint8_t key[33];
+    sha256(value, size, hash);
+    object_key(key, hash);
+    const uint8_t* found;
+    int64_t        n = kv_get(g->s, KV_WRITER, key, sizeof key, &found);
+    if (n == KV_E_NOTFOUND)
+        return !kv_put(g->s, KV_WRITER, key, sizeof key, value, size);
+    return n == size && !memcmp(found, value, size);
+}
+
+int graph_derive(
+    struct graph* g, const char* name, graph_loader load, void* arg, uint8_t root[32]) {
+    if (g->m->bound_defs) {
+        if (graph_read_loaded(g, 1) || !unit_make(g))
+            return 2;
+    } else {
+        graph_unit(g, 1);
+        tree_begin(&g->u);
+    }
+    uint32_t external = g->u.file_count;
+    if (!load(&g->u, arg))
+        return 2;
+    if (parse(&g->u) || check_begin(g->ck, &g->u))
+        return 1;
+    if (!graph_source_resolve(g))
+        return g->ck->errors ? 1 : 2;
+    if (external && (!graph_source_store(g, SOURCE_BOUND, 0) || verify_bindings(g)))
+        return 2;
+
+    files_of(g);
+    uint32_t d = names_full(g->ck, name);
+    uint32_t ns = d ? 0 : ns_full(&g->u, name);
+    if (d ? g->ck->defs[d].kind != D_FN || g->ck->defs[d].file < external
+          : !ns || g->file_of[ns] <= external)
+    {
+        out_put3(g->err, "source: no selected function or namespace named ", name, "\n");
+        return 2;
+    }
+    if (ns) {
+        for (uint32_t n = ns + 1; n < g->u.ns_count; n++) {
+            if (g->u.nss[n].parent == ns) {
+                out_put(g->err, "source: cannot share a namespace with children\n");
+                return 2;
+            }
+        }
+    }
+    if (kv_begin_write(g->s, 1) < 0)
+        return 2;
+    if (!graph_cache_sources(g, d, ns) || (ns && !ns_store(g, ns, true))) {
+        kv_abort(g->s, KV_WRITER);
+        out_put(g->err, "source: cannot cache the selection\n");
+        return 2;
+    }
+    memcpy(root, d ? graph_source_id(g, d) : g->ns_hash[ns], 32);
+    if (kv_commit(g->s, KV_WRITER) < 0)
+        return 2;
+    g->changed = 1;
+    return 0;
 }
 
 /* ---- commit -------------------------------------------------------------------- */
