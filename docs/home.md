@@ -377,8 +377,9 @@ text, and removes nothing: a message past them is refused with a line
 over the composer, the draft kept. A thread's ref exists once an agent
 committed to it, and until then its source is `main`'s. An agent works
 in the thread's session, `thread-<n>-work`, opened on its ref, and
-commits to the ref when the work stands; the session stays open after a
-commit. The two names are of one alphabet and never equal (docs/source.md
+commits to the ref when the work stands. An outside agent's session stays
+open after a commit. The G model's is dropped after a turn that leaves
+nothing uncommitted in it, and its next turn opens it again. The two names are of one alphabet and never equal (docs/source.md
 6), and the `THREAD` record says both, and where the thread came from,
 `main` or `stable`, which the agent service branches the ref from. While the session is open Home
 reads the thread's source there, so that a definition shows the moment
@@ -432,7 +433,9 @@ where they go. With no selection, thread N writes to `app.threadN`.
 Home checks each completed G block and returns compiler diagnostics to the
 model for repair. Its chat reply names the committed namespace or explains
 where generation stopped. If the session already had uncommitted edits,
-Home leaves the updated definitions in that draft. It answers as "G model"
+Home leaves the updated definitions in that draft. A session with nothing
+uncommitted is dropped when the turn ends, unless one of Home's editors has
+it open, so that any number of threads share the graph's 16. It answers as "G model"
 (`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
 messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.

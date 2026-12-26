@@ -72,8 +72,9 @@ then starts a fresh ask with the compiler's diagnostic. Repairs update
 the draft in place. If repair stops, definitions accepted by the graph
 remain in the session. A draft open with edits before the turn is left
 uncommitted for its owner. Home compares the draft's complete tree with its base commit,
-including free headings, and leaves pending merges to their owner. Each put,
-check and commit identifies the expected ref, base commit and draft tree.
+including free headings, and leaves pending merges to their owner. A turn that
+ends with the two equal drops the session, and the next opens it again. Each put,
+check, commit and abort identifies the expected ref, base commit and draft tree.
 Home reads all three from one session snapshot. A concurrent edit, abort
 or rebind that changes the expected state stops the turn. Fenced
 examples in lists and quotes and fences tagged with another language stay in chat.
