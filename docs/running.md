@@ -2704,15 +2704,19 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-executable at `_build/native/bedrock/clone` and runs it alone in a
-second VM. To repeat just the comparison and timings without a compiler
-or Garden instance, run
+[clone and lookup trials](bedrock_plan.md#bounded-capability-lookup)
+and runs each alone under Linux. To repeat just the comparisons and
+timings without a compiler or Garden instance, run
 
 ```sh
 _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
-Look for `Space SNAPSHOT: 0 with bit 63: -6` and `clone comparison passed`.
+Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
+and `lookup comparison passed`. Lookup checks all 65,536 indices at
+bounds 0, 128 and 65,536, plus directed cases including stale and
+dormant handles. Its timer includes the shell and both G decisions.
 The two tick columns cover the same calls, with first runner alternating.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs

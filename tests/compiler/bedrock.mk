@@ -1,12 +1,19 @@
-# An isolated Linux process. Only the test shell, the two decisions and
+# Isolated Linux processes. Only the test shell, the decisions and
 # Bedrock's entry, memory and console routines. No cell objects or SDK.
 TRIAL := $(B)/native/bedrock
-TRIAL_SRC := bedrock/test/clone.c bedrock/print.c bedrock/stdout.c tests/compiler/abi.S
-$(TRIAL)/clone.cpio: $(TRIAL)/leaf.o $(TRIAL)/clone.inc $(TRIAL_SRC) bedrock/cell.c \
-    $(BEDROCK_TEST_H) $(addprefix $(B)/obj/bedrock/,start.o mem.o) \
+TRIAL_FLAGS := $(BEDROCK_FLAGS) -ffunction-sections -fdata-sections -I$(TRIAL)
+TRIAL_SRC := bedrock/print.c bedrock/stdout.c tests/compiler/abi.S
+$(TRIAL)/clone.o: $(TRIAL)/clone.inc bedrock/cell.c
+$(TRIAL)/lookup.o: bedrock/cap.c
+$(TRIAL)/%.o: bedrock/test/%.c bedrock/test/trial.h $(BEDROCK_TEST_H) tests/compiler/bedrock.mk Makefile
+	$(CC) $(TRIAL_FLAGS) -fstack-usage -c $< -o $@
+
+$(TRIAL)/clone.cpio: $(TRIAL)/clone.o $(TRIAL)/clone_rights.o
+$(TRIAL)/lookup.cpio: $(TRIAL)/lookup.o $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o
+$(TRIAL)/%.cpio: $(TRIAL_SRC) $(addprefix $(B)/obj/bedrock/,start.o mem.o) \
     _build/linux/gen_init_cpio tests/compiler/bedrock.mk Makefile
-	$(CC) $(BEDROCK_FLAGS) -ffunction-sections -fdata-sections -I$(TRIAL) -static -fuse-ld=lld \
-	    -Wl,--no-pie,--gc-sections $(TRIAL_SRC) $(filter %.o,$^) -o $(TRIAL)/clone
+	$(CC) $(TRIAL_FLAGS) -static -fuse-ld=lld -Wl,--no-pie,--gc-sections \
+	    $(TRIAL_SRC) $(filter %.o,$^) -o $(TRIAL)/$*
 	@printf '%s\n' 'dir /dev 0755 0 0' 'nod /dev/console 0600 0 0 c 5 1' \
-	    'file /init $(TRIAL)/clone 0755 0 0' > $(TRIAL)/clone.list
-	@_build/linux/gen_init_cpio $(TRIAL)/clone.list > $@
+	    'file /init $(TRIAL)/$* 0755 0 0' > $(TRIAL)/$*.list
+	@_build/linux/gen_init_cpio $(TRIAL)/$*.list > $@
