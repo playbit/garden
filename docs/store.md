@@ -1275,8 +1275,8 @@ A project that had saves before it had branches gives back no body. A
 [local branch](#local-project-branches-grdnbrn1) of that time can share
 any of them, and the project's mount can't see it. None can be taken from
 a project that has branches. One that was taken from an empty project is
-not protected. It loses a file if the project later copies the same body
-in from another filesystem and gives it back.
+not protected. It loses a file whose body the project also had and gave
+back. A copy between filesystems keeps the body, so both can have one.
 
 A save whose body is gone keeps its receipt and its place in the ancestry
 of others. A new entry or an exact view that would need such a body is
