@@ -364,12 +364,15 @@ flowchart LR
   person saved there. Where such a file also has another version, it stops
   with `Conflict` until someone saves the file they want.
 - **A comparison is a file of its own** in `comparisons`, with three exact
-  revisions and whether its plan was written. None is ever replaced by
-  another, so two people or two computers add theirs up. A later save by
-  Anna or Ben changes nothing in it.
+  revisions and whether its plan was written. Its name is a hash of those
+  revisions, so two people or two computers add theirs up. A later save by
+  Anna or Ben changes nothing in it. Only a comparison that still waits
+  for its plan is made again, when somebody saved on the candidate.
 - **The record** has the target, the candidate and the answers. If two
   computers answered apart, one record counts and the rest is asked again.
-- **When the target moves**, publishing returns `Conflict`. `again` compares
+  A second candidate made apart stays an ordinary branch beside the first,
+  and a comparison waits for its plan again if the first lacks its source.
+- **When the target moves**, publishing returns `Conflict`. `prepare` compares
   the candidate with what the target gained. A conflict leaves the
   person's bytes in place and asks. The candidate has to settle every
   comparison before `publish` takes it.

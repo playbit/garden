@@ -8,8 +8,8 @@
 -- the review reachable. Nothing here changes the target until publish.
 --
 -- start or resume. Then prepare, load the comparison that pending names for
--- planning, ask Source and settle. To judge: look, then for every comparison load, ask
--- Source and judged. publish takes only what was judged.
+-- planning, ask Source and settle. To judge, look. Then for every comparison
+-- load, ask Source and judged. publish takes only what was judged.
 global folder buffer 255 byte
 
 -- The candidate's revision that load reads and publish offers.
@@ -90,6 +90,8 @@ fn resume c ref std.fs.Session, id str -> std.fs.Status = {
   comparisons c
 }
 
+-- Read every comparison. Two computers can have made the same one, which
+-- counts once.
 fn comparisons c ref std.fs.Session -> std.fs.Status = {
   use std.fs
   let held = fs.open c (inside "/comparisons") fs.READ (fs.any ())
@@ -110,12 +112,38 @@ fn comparisons c ref std.fs.Session -> std.fs.Status = {
     let f = try file set 0
     let known = record.compared set[f.bytes.start..f.bytes.end]
     if let one = known then {
-      if record.rounds.len == record.ROUNDS then status = fs.Full else push record.rounds one
+      let i = alike one
+      if i >= 0 then record.rounds[i].planned = record.rounds[i].planned || one.planned else if record.rounds.len == record.ROUNDS then status = fs.Full else push record.rounds one
     } else status = fs.Damaged
   }
   if list.status == fs.Ok then { let _ = fs.close c list.file 0 { } }
   let _ = fs.close c held.file 0 { }
   if status == fs.Ok then fs.Ok else stop "comparisons" status
+}
+
+-- A comparison's name, which its plan does not change.
+fn called r record.Round -> arr 32 byte = {
+  var bare = r
+  bare.planned = false
+  sha256 (record.comparison bare)
+}
+
+fn alike r record.Round -> int = {
+  let id = called r
+  for i in 0..record.rounds.len { if same (called record.rounds[i]) id then return i }
+  -1
+}
+
+-- A comparison waits again while the candidate lacks its source, as when
+-- two computers each made a candidate and the record names one of them.
+fn waiting c ref std.fs.Session, mine str -> std.fs.Status = {
+  for i in 0..record.rounds.len {
+    let source = side (ref record.rounds[i]) SOURCE
+    let known, has = std.fs.common c mine source
+    if known != std.fs.Ok then return stop "candidate" known
+    if !same has source then record.rounds[i].planned = false
+  }
+  std.fs.Ok
 }
 
 -- The comparison whose plan the candidate still waits for, or -1.
@@ -169,18 +197,18 @@ fn start c ref std.fs.Session, id str, target std.fs.FileRef -> std.fs.Status = 
 --
 -- After a loss of power this and settle find what is there and do the
 -- rest. What a person saved on the candidate meanwhile belongs in the
--- plan, so the waiting comparison is made again with it.
+-- plan, so the waiting comparison is made again with it. When look says
+-- Busy, a comparison waits for its plan again.
 fn prepare c ref std.fs.Session, root ref std.fs.Root, source str -> std.fs.Status = {
   use std.fs
   for _ in 0..4 {
-    let i = pending ()
-    var next = buffer byte
-    if i >= 0 then next = side (ref record.rounds[i]) SOURCE
     var candidate = record.current.candidate
-    if i >= 0 && candidate.file == 0 then {
+    if candidate.file == 0 && record.rounds.len > 0 then {
+      let first = ref record.rounds[0]
+      let both = joined (side first TARGET) (side first SOURCE)
       let there = fs.open c (inside "/candidate") fs.READ (fs.any ())
       if there.status == fs.Ok then { let _ = fs.close c there.file 0 { } }
-      let made = if there.status == fs.Missing then project.saved c (inside "/candidate") (fs.any ()) (joined (side (ref record.rounds[i]) TARGET) next) else there
+      let made = if there.status == fs.Missing then project.saved c (inside "/candidate") (fs.any ()) both else there
       if made.status != fs.Ok then return stop "candidate" made.status
       candidate = fs.FileRef { made.info.filesystem, made.info.file }
     }
@@ -192,7 +220,10 @@ fn prepare c ref std.fs.Session, root ref std.fs.Root, source str -> std.fs.Stat
       if status != fs.Ok then return stop (if k == 0 then "target" else "candidate") status
       tips[k] = one
     }
+    let i = pending ()
+    var next = buffer byte
     if i >= 0 then {
+      next = side (ref record.rounds[i]) SOURCE
       let known, has = fs.common c tips[1] next
       if known != fs.Ok then return stop "candidate" known
       let joins = !same has next
@@ -228,8 +259,8 @@ fn seen main str -> bool = {
 
 -- Add a comparison, or give one that waits for its plan a newer target.
 -- Everything it needs is read first, so one that cannot be made leaves the
--- review as it was.
--- Saving the record makes the folder that the inputs go in.
+-- review as it was. The record comes first, since saving it makes the folder
+-- that the inputs go in.
 fn compare c ref std.fs.Session, root ref std.fs.Root, at_ int, target str, source str -> std.fs.Status = {
   use std.fs
   let known, base = fs.common c target source
@@ -252,15 +283,28 @@ fn compare c ref std.fs.Session, root ref std.fs.Root, at_ int, target str, sour
   }
   let read = view root r true
   if read != fs.Ok then return read
-  if at_ < 0 then push record.rounds r else record.rounds[at_] = r
-  mark c (if at_ < 0 then record.rounds.len - 1 else at_)
+  var old = buffer byte
+  if at_ < 0 then push record.rounds r else {
+    old = noted record.rounds[at_]
+    record.rounds[at_] = r
+  }
+  let made = mark c (if at_ < 0 then record.rounds.len - 1 else at_)
+  if made != fs.Ok || at_ < 0 || same old (noted r) then return made
+  let there = fs.open c (inside old) fs.READ (fs.any ())
+  let gone = if there.status == fs.Ok then fs.delete c there.file (project.request ()) else there
+  if there.status == fs.Ok then { let _ = fs.close c there.file 0 { } }
+  if gone.status == fs.Ok || gone.status == fs.Missing then fs.Ok else stop "comparisons" gone.status
+}
+
+fn noted r record.Round -> buffer byte = {
+  var leaf = buffer byte
+  put (ref leaf) "/comparisons/"
+  hex (ref leaf) (called r)
+  leaf
 }
 
 fn mark c ref std.fs.Session, i int -> std.fs.Status = {
-  var leaf = buffer byte
-  put (ref leaf) "/comparisons/"
-  hex (ref leaf) (sha256 (side (ref record.rounds[i]) SOURCE))
-  let made = (store c leaf (record.comparison record.rounds[i])).status
+  let made = (store c (noted record.rounds[i]) (record.comparison record.rounds[i])).status
   if made == std.fs.Ok then std.fs.Ok else stop "comparisons" made
 }
 
@@ -273,9 +317,11 @@ fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
   trim checked
   trim passed
-  if pending () >= 0 then return stop "comparisons" fs.Busy
   let status, now = showing root record.current.candidate.file
   if status != fs.Ok then return stop "candidate" status
+  let known = waiting c now
+  if known != fs.Ok then return known
+  if pending () >= 0 then return stop "comparisons" fs.Busy
   let pinned = pin c now
   if pinned != fs.Ok then return stop "candidate" pinned
   for b in now { push checked b }

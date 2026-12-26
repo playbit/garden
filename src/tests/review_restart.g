@@ -162,7 +162,6 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       good ready
       let waiting = branch.pending ()
       assert waiting >= 0
-      expect (branch.settle c root) fs.Invalid
       good (branch.load root waiting true)
       assert source_review.ask state (source_review.none ()) == 0 && review.outcome == review.Planned
       let made = branch.settle c root

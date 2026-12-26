@@ -11,7 +11,8 @@ FILES = "prog0=/garden/_build/tests/review_files.g.bin "
 
 
 def boot(tmp, program, phase, power_cut=False, until="review: passed", project=""):
-    name = f"{tmp.name}{program[0]}{program[-1]}{phase}"
+    # Short, since a socket path has 104 bytes, and different for each program.
+    name = f"{tmp.name}{program[-4:]}{phase}"
     socket, disk, log = BUILD / (name + ".sock"), tmp / (program + ".disk"), tmp / name
     if not disk.exists():
         with disk.open("wb") as f:
@@ -26,7 +27,8 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
         deadline = time.monotonic() + 60
         while until not in (text := log.read_text(errors="replace")):
             assert vm.poll() is None, f"the instance ended with {vm.poll()}"
-            assert "fault:" not in text, "a cell faulted"
+            # The kernel prints "default:" when its console replays the early log.
+            assert ": fault:" not in text, "a cell faulted"
             assert time.monotonic() < deadline, "no answer in a minute"
             time.sleep(.1)
         if not power_cut:

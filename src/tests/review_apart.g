@@ -2,9 +2,12 @@
 -- older copy of the record, lost power between two saves and inputs that
 -- cannot be compared. Every line of the story is one act.
 
--- branch is Main, Anna, Ben, Dana, the candidate, Side or Middle. other is
--- a second branch, a text or a count. want is the status to expect.
-type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Lost#14 | Half#15 | Hostile#16 | Many#17
+-- branch is a number for who, below. other is a second branch, a text, a
+-- count or a choice. want is the status to expect. Older keeps the record
+-- as another window has it, and with 1 saves it. Lost and Half are power
+-- going before the record names the candidate, and before the candidate
+-- follows a saved comparison. Twice and Other are another computer's work.
+type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Lost#14 | Half#15 | Hostile#16 | Many#17 | Twice#18 | Other#19
 
 type Line = rec
   act Act,
@@ -14,7 +17,7 @@ type Line = rec
 
 const CANDIDATE int = 4
 
-fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else "Middle"
+fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else "Other"
 
 fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
   if i == CANDIDATE then return sys.review.record.current.candidate
@@ -43,10 +46,6 @@ fn contains text str, part str -> bool = {
   false
 }
 
--- Another window still has the record as it was.
--- The candidate exists and power went before the record named it.
--- The comparison is saved and power went before the candidate grew.
--- A revision with no save in it.
 fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, story view Line = {
   var older = buffer byte
   var offered = buffer 80 byte
@@ -78,7 +77,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         got = branch.select_more c entry was (branch.joined was now)
       } else {
         let main = place c line.branch
-        got = branch.start c (if line.branch == 3 then "none" else if line.other == 2 && record.rounds.len > 0 then "second" else "first") main
+        got = branch.start c (if line.branch == 3 then "none" else if line.other == 1 then "third" else if line.other == 2 && record.rounds.len > 0 then "second" else "first") main
         trim offered
         for b in now { push offered b }
       }
@@ -87,8 +86,10 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       got = branch.prepare c root offered
       assert record.rounds.len == before + line.other
     } else if act == Settle then {
-      got = branch.load root (branch.pending ()) true
-      assert got == fs.Ok && source_review.ask state (source_review.none ()) == 0
+      if line.other == 0 then {
+        got = branch.load root (branch.pending ()) true
+        assert got == fs.Ok && source_review.ask state (source_review.none ()) == 0
+      }
       got = branch.settle c root
     } else if act == Judge || act == Answer then {
       good (branch.look c root)
@@ -107,7 +108,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       assert opened > 0 == (line.other > 0) && all == (act == Answer || opened == 0)
       good (branch.keep c)
     } else if act == Publish then got = branch.publish c root else if act == Resume then {
-      got = branch.resume c (if line.branch == 0 then "first" else "second")
+      got = branch.resume c (if line.branch == 0 then "first" else if line.branch == 1 then "second" else "third")
       assert got != fs.Ok || record.rounds.len == line.other
     } else if act == Older then {
       if line.other == 0 then older = record.write () else got = (branch.store c "/record" older).status
@@ -119,9 +120,17 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       let there, main = branch.showing root (place c 0).file
       assert here == fs.Ok && there == fs.Ok
       got = branch.compare c root (-1) mine main
+    } else if act == Twice then {
+      var theirs = record.rounds[0]
+      theirs.planned = false
+      got = (branch.store c "/comparisons/copy [conflict: Ben]" (record.comparison theirs)).status
+    } else if act == Other then {
+      record.current.candidate = place c line.other
+      got = branch.look c root
     } else if act == Hostile then {
-      var bytes = record.comparison record.rounds[0]
-      store bytes 24 0
+      var empty = record.rounds[0]
+      empty.sides[review.BASE].size = 0
+      let bytes = record.comparison empty
       got = (branch.store c "/comparisons/hostile" bytes).status
     } else {
       for i in 0..record.DECISIONS + 1 {
@@ -141,22 +150,10 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
 fn good status std.fs.Status = review_restart.good status
 fn add story ref buffer Line, act Act, branch int, other int, want int = push story Line { act, branch, other, want }
 
--- Somebody edits a candidate that the record does not name yet.
--- Only what was judged is published.
--- A published review goes on with the next edit.
--- Main moves, and a second person saves while the plan is made.
--- An older record cannot take the third comparison away.
--- Power goes after the comparison is saved, and then somebody edits.
--- Main took Ben's first save and a resolution of its own.
--- A file in the source has two versions. No comparison is made.
--- What both share has two versions. Earlier work goes on.
--- Neither side of a saved file goes past its bounds.
-fn check state ref sys.gateway.State = {
-  let tx, rx = channel std.fs.Attach 1
-  let _ = try spawn prog review_files.main rx
-  var root = std.fs.Root { tx }
-  var c = fs_client.connected (ref root)
-  var story = buffer Line
+-- The record does not name the candidate yet when power goes, and somebody
+-- has edited it. Settling without a plan writes nothing: having none is not
+-- the same as an empty project.
+fn unnamed story ref buffer Line = {
   add story Seed 0 0 0
   add story Take 0 1 0
   add story Start 0 2 0
@@ -164,9 +161,15 @@ fn check state ref sys.gateway.State = {
   add story Save 4 2 0
   add story Lost 0 0 0
   add story Prepare 0 0 0
+  add story Settle 0 1 2
   add story Settle 0 0 0
   add story Holds 4 2 0
   add story Answer 0 1 0
+}
+
+-- Only what was judged is published. The next edit starts another
+-- comparison of the same review.
+fn published story ref buffer Line = {
   add story Save 4 1 0
   add story Publish 0 0 0
   add story Lacks 0 1 0
@@ -177,6 +180,11 @@ fn check state ref sys.gateway.State = {
   add story Answer 0 0 0
   add story Publish 0 0 0
   add story Holds 0 1 0
+}
+
+-- Main moves, and two people save on the candidate while its plan is made.
+-- An older copy of the record cannot take that comparison away.
+fn meanwhile story ref buffer Line = {
   add story Older 0 0 0
   add story Save 0 3 0
   add story Save 4 9 0
@@ -195,6 +203,11 @@ fn check state ref sys.gateway.State = {
   add story Answer 0 1 0
   add story Publish 0 0 0
   add story Holds 0 5 0
+}
+
+-- The comparison is saved and power goes before the candidate follows both.
+-- Then somebody edits, and the comparison is made again with that.
+fn half story ref buffer Line = {
   add story Save 0 4 0
   add story Save 4 10 0
   add story Half 0 0 0
@@ -204,6 +217,28 @@ fn check state ref sys.gateway.State = {
   add story Holds 4 6 0
   add story Answer 0 1 0
   add story Publish 0 0 0
+  add story Resume 0 4 0
+}
+
+-- Main takes exactly the revision under review some other way. Comparing
+-- with it again leaves the first comparison in place.
+fn forward story ref buffer Line = {
+  add story Take 1 0 0
+  add story Save 1 2 0
+  add story Start 0 1 0
+  add story Prepare 0 1 0
+  add story Settle 0 0 0
+  add story Save 4 1 0
+  add story Judge 0 0 0
+  add story Take 0 1 0
+  add story Publish 0 0 3
+  add story Prepare 0 1 0
+  add story Resume 2 2 0
+}
+
+-- Another computer made the same comparison and a candidate of its own.
+-- What both made adds up.
+fn twice story ref buffer Line = {
   add story Save 2 6 0
   add story Fork 6 2 0
   add story Save 2 7 0
@@ -211,6 +246,19 @@ fn check state ref sys.gateway.State = {
   add story Prepare 0 1 0
   add story Settle 0 0 0
   add story Answer 0 0 0
+  add story Twice 0 0 0
+  add story Resume 1 1 0
+  add story Judge 0 0 0
+  add story Fork 7 0 0
+  add story Other 0 7 11
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Judge 0 0 0
+}
+
+-- Main and Ben each settle the same two versions their own way. What they
+-- share cannot be read, so no comparison is made and earlier work goes on.
+fn ambiguous story ref buffer Line = {
   add story Take 0 6 0
   add story Start 3 0 0
   add story Prepare 0 0 3
@@ -220,9 +268,29 @@ fn check state ref sys.gateway.State = {
   add story Publish 0 0 3
   add story Prepare 0 0 3
   add story Judge 0 0 0
+}
+
+-- Too many answers, and a comparison whose revision has no save in it.
+fn damaged story ref buffer Line = {
   add story Many 0 0 4
   add story Hostile 0 0 0
   add story Resume 1 0 7
+}
+
+fn check state ref sys.gateway.State = {
+  let tx, rx = channel std.fs.Attach 1
+  let _ = try spawn prog review_files.main rx
+  var root = std.fs.Root { tx }
+  var c = fs_client.connected (ref root)
+  var story = buffer Line
+  unnamed (ref story)
+  published (ref story)
+  meanwhile (ref story)
+  half (ref story)
+  forward (ref story)
+  twice (ref story)
+  ambiguous (ref story)
+  damaged (ref story)
   tell state (ref root) (ref c) story
 }
 
