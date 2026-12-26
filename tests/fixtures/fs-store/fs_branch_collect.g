@@ -198,11 +198,26 @@ fn full = {
   shows trunk "map" BODY (199 + kept)
 }
 
+fn renamed s ref std.fs.Session, name str, n u64 -> std.fs.Status = {
+  use std.fs
+  let r = fs.open s name fs.READ (fs.any ())
+  let top = fs.lookup s 1
+  let moved = fs.move s r top name 0 (fs_client.id n)
+  assert (fs.close s r.file 0 (fs_client.noid ())).status == fs.Ok
+  assert (fs.close s top.file 0 (fs_client.noid ())).status == fs.Ok
+  moved.status
+}
+
 -- The reserve is gone. Small saves can't take what the next close needs.
 fn spent = {
   use std.fs
   var s = fs_project_branches.catalogue ()
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
+  -- A move that changes nothing is a record too.
+  var moves = 0
+  while moves < 400 && renamed trunk "note" (2000 + u64 moves) == fs.Ok { moves = moves + 1 }
+  print "branches: and " moves " empty moves\n"
+  assert moves < 400
   var more = 0
   while more < 400 && writes trunk "note" 5 more (1000 + u64 more) == fs.Ok { more = more + 1 }
   print "branches: and " more " without a reserve\n"

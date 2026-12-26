@@ -163,6 +163,18 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   return fs.Ok
 }
 
+-- Only a close can be written without the reserve. A refused write sweeps,
+-- which leaves the groups from this one on.
+fn record c ref publication.Command, saved ref Saved, groups int, sync bool -> std.fs.Status = {
+  retention.writing = groups + 1
+  retention.closing = c.link.branch == 0 && saved.op == std.fs.DELETE
+  let room = if retention.closing then 0 else retention.reserve ()
+  let r = if room < 0 then status (blobs.failure room) else group_wire.install c saved (buffer resolver.Stamp) sync
+  retention.writing = 0
+  retention.closing = false
+  r
+}
+
 -- Does the store have what these new bodies select? A peer's record can name
 -- saves that this device has swept, but no session here can bring them back.
 fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
@@ -204,12 +216,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let start = publication.groups[groups].start
   if own && c.link.branch == 0 && !selectable publication.facts[start..start + changes] publication.groups[groups].edit.stamp then return fs.Missing
   if writing then {
-    retention.writing = groups + 1
-    retention.closing = c.link.branch == 0 && saved.op == fs.DELETE
-    let room = if retention.closing then 0 else retention.reserve ()
-    let r = if room < 0 then status (blobs.failure room) else group_wire.install c saved (buffer resolver.Stamp) sync
-    retention.writing = 0
-    retention.closing = false
+    let r = record c saved groups sync
     if r != fs.Ok then return r
   }
   if !own then remember groups c saved.op else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
@@ -256,7 +263,7 @@ fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, grou
   if status != fs.Ok then return status
   if publication.groups.len == groups then {
     if writing then {
-      let r = group_wire.install c saved (buffer resolver.Stamp) sync
+      let r = record c saved groups sync
       if r != fs.Ok then return r
     }
     push history (copy saved)
@@ -359,6 +366,7 @@ fn adopt branch int = { for i in 0..history.len - 1 { history[i].branch = branch
 
 fn abandon = {
   active = false
+  let _ = retention.spend ()
   views.remount ()
 }
 

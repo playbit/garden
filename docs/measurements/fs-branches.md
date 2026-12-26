@@ -1,10 +1,11 @@
 # 2026-12-26, branches of one history, fork, save, reopen and storage
 
 **A fork is one small save.** It adds 5.4 pages (22 KiB) and copies no
-file, with 64 earlier saves or 512. A save on a branch costs what the same
-save costs on a project without branches. Reopening costs what the
-project's whole history costs. That was already so without branches, and at
-512 saves it takes over two seconds.
+file, with 64 earlier saves or 512. A save on a branch keeps as much as the
+same save on a project without branches. With 64 earlier saves, 64 bytes
+took 12.0–18.7 ms against 10.1–10.7 ms, and 207–228 KiB written against
+173–198. Reopening costs what the project's whole history costs, and at 512
+saves that takes over two seconds, with branches or without.
 
 This compares three ways of working on the same project:
 
@@ -15,7 +16,7 @@ This compares three ways of working on the same project:
 
 ## 64 earlier saves
 
-32 forks, then one save on each branch. Three rounds, with the order of the
+32 forks, then a save of 64 bytes on each branch, then one of 64 KiB. Three rounds, with the order of the
 three ways changed. Times are the range of each round's median.
 
 | Per operation | Pages kept | Written to the disk | Time |
@@ -24,13 +25,14 @@ three ways changed. Times are the range of each round's median.
 | Open a branch in a running service | 0 | 0 | 0.2 ms |
 | First edit, 64 bytes, on a branch | 5.4 | 207–228 KiB | 12.0–18.7 ms |
 | Same save, no branches | 5.6 | 173–198 KiB | 10.1–10.7 ms |
-| First edit, 64 KiB, on a branch | 26.5–26.6 | 525–583 KiB | 22.2–37.6 ms |
+| Second edit, 64 KiB, on a branch | 26.5–26.6 | 525–583 KiB | 22.2–37.6 ms |
 | Same save, no branches | 26.6 | 496–501 KiB | 22.0–25.0 ms |
 
 A page is 4 KiB. For 64 bytes the disk takes about 3,300 to 3,650 times the
 bytes saved on a branch and 2,800 to 3,200 times without. For 64 KiB it is
 8 to 9 times and 8 times. The branches were measured after the forks, so
-their history was 33 records longer. Each fork and save ends with SYNC and
+their history was 33 records longer. How much of the difference that
+explains was not measured. Each fork and save ends with SYNC and
 two to three flushes.
 
 A project's first branch also sets 2 MiB aside once, so that a branch can
@@ -51,8 +53,9 @@ Two ways, three rounds, with the order changed.
 | 64 KiB on a branch | 26.6 | 570–1,065 KiB | 29.6–36.4 ms |
 | 64 KiB, no branches | 29.8 | 958–967 KiB | 27.1–46.1 ms |
 
-What is kept does not grow with history. What is written does, with and
-without branches. In one round of the branches the store wrote about half
+What a save on a branch keeps does not grow with history. Without branches
+64 KiB kept 29.8 pages here and 26.6 with 64 saves, for a reason not looked
+into. What is written does grow, with and without branches. In one round of the branches the store wrote about half
 as much from the first boot on. The pages kept were the same. The cause is
 not known.
 
@@ -69,8 +72,9 @@ not known.
 
 The mount checks every record against the revision it was made from, so the
 time grows faster than the history. A project holds at most 1,024 records.
-A branch adds nothing measurable to this, but it does add records to the
-one history. A prefix fork with 64 to 66 records took 81 to 200 ms, since it
+Up to 129 records the project with branches took about 8 to 11%
+longer in these runs, with one record more. At 512 the ranges overlap. A
+branch also adds its own records to the one history. A prefix fork with 64 to 66 records took 81 to 200 ms, since it
 verifies the prefix before it replays it.
 
 Between about 512 and 545 records the reopen got faster both ways. The
