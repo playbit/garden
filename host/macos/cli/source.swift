@@ -9,8 +9,8 @@
 import CryptoKit
 import Foundation
 
-// Each operation and its words after it, in lang graph's order: the usage,
-// garden_src's enum and what sourcePlan takes.
+// Operations shared with garden_src. Only the CLI may select arbitrary
+// local files as inputs to derive.
 let sourceForms: [(op: String, words: String)] = [
     ("open", "<ref> <session>"), ("sessions", ""), ("abort", "<session>"),
     ("put", "<session> <namespace> [after <name>]"), ("replace-all", "<session> <namespace>"),
@@ -23,8 +23,10 @@ let sourceForms: [(op: String, words: String)] = [
     ("drop", "<source-hash>"), ("collect", ""),
 ]
 
+let cliSourceForms = sourceForms + [(op: "derive", words: "<name> <directory> [--revision <hash>] <file>...")]
+
 func sourceForm(_ op: String) -> String {
-    let words = sourceForms.first(where: { $0.op == op })?.words ?? ""
+    let words = cliSourceForms.first(where: { $0.op == op })?.words ?? ""
     return "garden src \(op)" + (words.isEmpty ? "" : " " + words) + (op == "put" || op == "replace-all" ? " < input" : "")
 }
 
@@ -35,7 +37,7 @@ let sourceWrites = "put adds definitions and changes existing ones in place, del
     + "exactly what it is given and deletes every definition not given, naming them on a line \"deleted: a, b\"."
 
 let sourceUsage = "usage: garden src [-n <name>] <operation> [words], one of:\n"
-    + sourceForms.map { "  " + sourceForm($0.op) }.joined(separator: "\n") + "\n" + sourceWrites
+    + cliSourceForms.map { "  " + sourceForm($0.op) }.joined(separator: "\n") + "\n" + sourceWrites
 
 struct MirrorSnapshot: Equatable {
     let base: [UInt8]?
@@ -71,6 +73,7 @@ func lockMirror(_ dir: String, _ lock: Int32) throws -> Int32 {
 
 enum SourcePlan {
     case request(SourceRequest)
+    case derive(request: SourceRequest, files: [UInt8])
     case sessionImport(session: String, files: [UInt8])
     case mirrorImport(dir: String, snapshot: MirrorSnapshot)
     case mirrorExport(at: String, dir: String)
@@ -130,6 +133,13 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "hash" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_HASH, at: w[0], name: w.count == 2 ? w[1] : ""))
     case "log" where w.count == 1: return .request(SourceRequest(kind: SOURCE_LOG, at: w[0]))
     case "diff" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DIFF, at: w[0], other: w[1]))
+    case "derive" where w.count >= 3:
+        let pinned = w[2] == "--revision"
+        guard !pinned || w.count >= 5 else { throw Failure("expected revision hash and files") }
+        let files = try directoryInputs(w[1], w.dropFirst(pinned ? 4 : 2))
+        let revision = Array(SHA256.hash(data: files))
+        if pinned, try parseHash(w[3]) != revision { throw Failure("directory revision mismatch") }
+        return .derive(request: SourceRequest(kind: SOURCE_DERIVE, base: revision, name: w[0]), files: files)
     case "import" where w.count == 2:
         guard !w[0].isEmpty && w[0] != "mirror" else { throw Failure("choose a session other than mirror") }
         let fd = try lockMirror(w[1], O_SHLOCK)
@@ -187,6 +197,8 @@ func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err:
         out(Array((file.path + "\n").utf8))
         return 0
     case .request(let q): return try sourceRequest(c, q, out: out, err: err)
+    case .derive(let q, let files):
+        return try sourceRequestText(c, q, files, out: out, err: err)
     case .sessionImport(let session, let files):
         return try sessionImport(c, session: session, files: files, out: out, err: err)
     case .mirrorImport(let dir, let snapshot):
@@ -758,6 +770,47 @@ private func mirrorRead(_ root: Int32, _ path: String) throws -> [UInt8] {
         defer { close(file.fd) }
         return try mirrorRead(file, path)
     }
+}
+
+// Capture a value from an immutable directory supplied by the caller.
+// Recheck the selected bytes to catch concurrent writes on a live volume.
+private func directoryInputs(_ dir: String, _ selected: ArraySlice<String>) throws -> [UInt8] {
+    let paths = (["bindings"] + selected).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+    for (i, path) in paths.enumerated() {
+        guard path.utf8.count <= SOURCE_PATH_MAX,
+              i == 0 || paths[i - 1] != path,
+              try mirrorComponents(path).allSatisfy({ !$0.hasPrefix(".") }) else {
+            throw Failure("invalid or repeated directory input: " + path)
+        }
+    }
+    let root = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard root >= 0 else { throw Failure("cannot open directory " + dir) }
+    defer { close(root) }
+    func capture() throws -> [UInt8] {
+        _ = try mirrorSpellings(paths, in: root)
+        var text = [UInt8]()
+        for path in paths {
+            try withMirrorParent(root, path) { parent, name in
+                guard let file = try mirrorOpenFile(parent, name, path) else { throw Failure("cannot open " + path) }
+                defer { close(file.fd) }
+                guard file.info.st_nlink == 1 else { throw Failure("linked directory input: " + path) }
+                let bytes = try mirrorRead(file, path)
+                let n = path.utf8.count + bytes.count
+                let padding = (8 - n % 8) % 8
+                guard text.count + 8 + n + padding <= SOURCE_IMPORT_MAX else {
+                    throw Failure("directory inputs exceed \(SOURCE_IMPORT_MAX) bytes")
+                }
+                text += le32(UInt32(path.utf8.count)) + le32(UInt32(bytes.count))
+                text += path.utf8
+                text += bytes
+                text += [UInt8](repeating: 0, count: padding)
+            }
+        }
+        return text
+    }
+    let files = try capture()
+    guard try capture() == files else { throw Failure("directory inputs changed during capture") }
+    return files
 }
 
 func mirrorACLEntryCount(_ fd: Int32) throws -> Int {
