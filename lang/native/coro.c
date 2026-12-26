@@ -103,6 +103,8 @@ enum {
 };
 static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
+/* The highest id a channel has had. A new one takes the lowest free. */
+static uint32_t       highest;
 static struct task    tasks[CO_FRAMES_MAX + 1];
 static struct queue   runnable;
 static uint32_t       current = 1;
@@ -787,6 +789,8 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
         ++id;
     if (id > CO_CHANNELS_MAX)
         fail("channel: more than G_CHANNELS_MAX channels live at once\n");
+    if (id > highest)
+        highest = id;
     struct channel* ch = &channels[id];
     uint32_t        n = (uint32_t)capacity;
     uint32_t        start = n ? reserve(n * stride, size == ARRAY_SIZE) : 0;
@@ -1235,7 +1239,7 @@ static bool pulls(void) {
             }
         }
     }
-    for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
+    for (uint32_t i = 1; i <= highest; ++i) {
         struct channel* ch = &channels[i];
         if (!ch->rx || !ch->credit || need[i])
             continue;
