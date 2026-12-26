@@ -98,6 +98,7 @@ fn show s Selector, project str, name str -> int = {
 -- more in this view until it is supplied again.
 fn withdraw v int = {
   roots[v] = None
+  if seen.target.view == v then seen = Seen { }
   std.ui.again ()
 }
 
@@ -149,15 +150,23 @@ fn place t Target -> int = {
   0
 }
 
--- The row for a file, made when nothing has listed it.
-fn visit t Target -> int = {
+-- The row of a version itself.
+fn top v int -> int = {
+  for i in 0..nodes.len { if nodes[i].kind == State && nodes[i].view == v then return key i }
+  0
+}
+
+-- The row for a file, made when nothing has listed it. Until its folder
+-- is read it has the name it was opened by. The version's own row stands
+-- in when there is no room for one.
+fn visit t Target, name str -> int = {
   let row = place t
-  if row != 0 || nodes.len == NODES then return row
-  var parent = 0
-  for i in 0..nodes.len { if nodes[i].kind == State && nodes[i].view == t.view then parent = key i }
+  if row != 0 then return row
+  if nodes.len == NODES then return top t.view
   var entry = files.Entry { view = t.view, id = t.file }
-  for b in look.num "File " t.file { push entry.name b }
-  push nodes Node { parent = parent, kind = File, view = t.view, entry = entry }
+  for b in name { push entry.name b }
+  if name.len == 0 then { for b in look.num "File " t.file { push entry.name b } }
+  push nodes Node { parent = top t.view, kind = File, view = t.view, entry = entry }
   key (nodes.len - 1)
 }
 
@@ -222,6 +231,8 @@ fn refresh id int = {
 -- A row belongs to its file, not to its name or position. A rename keeps
 -- the row and every visit to it. A file that left the folder keeps its
 -- row for Back but is no longer listed.
+-- Two moves can make an old listing the parent of its own parent.
+-- This folder's place is unknown then, until the version is read.
 fn listed ok bool = {
   let id = reading
   let n = node id
@@ -244,6 +255,14 @@ fn listed ok bool = {
       push nodes Node { view = view, kind = (if item.folder then Folder else File) }
     }
     let row = node where
+    var up = id
+    while up != 0 && up != where { up = if dynamic up then (node up).parent else 0 }
+    if up == where then {
+      let whole = top view
+      n.parent = whole
+      n.listing = Unlisted
+      if (node whole).state == data.Filled then (node whole).state = data.Unasked
+    }
     row.parent = id
     row.listing = Listed
     let interrupted = row.entry.interrupted
@@ -318,15 +337,29 @@ fn inspect row files.Entry, s ref std.fs.Session -> std.fs.Status, bool = {
     text = Some Target { row.view, file.info.file }
     return fs.Ok, true
   }
+  if !granted row.view then return fs.Missing, false
   seen = Seen { target = Target { row.view, row.id }, drawing = session }
   if session then {
     let status, record = std.session.inspect s file
-    if status == fs.Ok then drawings.adoption.thumbnail s file record.entry
-    return status, true
+    if status == fs.Ok then drawings.adoption.thumbnail s file record.entry else seen = Seen { }
+    return (if granted row.view then status else fs.Missing), true
   }
   let status = preview s file
   if status != fs.Ok then seen = Seen { }
   status, true
+}
+
+-- Every line is an element of the page, which has room for only so many.
+const LINES int = 200
+
+fn lines s str -> int = {
+  var end = 0
+  for _ in 0..LINES {
+    let _, next = std.text.line_break.paragraph s end
+    end = next
+    if end >= s.len then break
+  }
+  end
 }
 
 -- Enough of the text to recognise it. Never end inside a character.
@@ -342,7 +375,8 @@ fn preview s ref std.fs.Session, file std.fs.Result -> std.fs.Status = {
     for b in bytes[0..n] { if seen.text.len < 4096 then push seen.text b }
   }
   seen.shown = seen.text.len
-  if seen.size > seen.shown then {
+  let few = lines seen.text[0..seen.shown]
+  if few < seen.shown then seen.shown = few else if seen.size > seen.shown then {
     while seen.shown > 4092 && seen.text[seen.shown - 1] & 192 == 128 {
       seen.shown = seen.shown - 1
     }
@@ -417,17 +451,16 @@ fn home v int -> int = {
   0
 }
 
-fn caption t Target -> buffer 255 byte = {
-  var label = buffer 255 byte
+-- A title holds 64 bytes. Shorten a long file name, never the version.
+fn caption t Target -> buffer 64 byte = {
+  let version = all[t.view].name
+  let ending = look.fit version 24
   let row = place t
-  if row != 0 then {
-    let name = (node row).entry.name
-    var end = std.ui.min name.len 160
-    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
-    for b in name[0..end] { push label b }
-  }
-  for b in "   ·   " { push label b }
-  for b in all[t.view].name { push label b }
+  let name = if row != 0 then (node row).entry.name else buffer 255 byte
+  var label = buffer 64 byte
+  data.add (ref label) name[0..look.fit name (64 - 8 - ending)]
+  data.add (ref label) "   ·   "
+  data.add (ref label) version[0..ending]
   label
 }
 
@@ -490,7 +523,7 @@ fn note id int -> buffer 64 byte = {
 
 fn looked id int -> bool = {
   let n = node id
-  seen.target.file != 0 && equal seen.target Target { n.view, n.entry.id }
+  granted n.view && seen.target.file != 0 && equal seen.target Target { n.view, n.entry.id }
 }
 
 -- While a preview is on screen its image has the one preview surface.
@@ -529,7 +562,10 @@ fn file pane ref files.Browser, id int, w int = {
       }
       files.property "Status" (info id)
     }
-    ui.box { w = ui.FILL, padx = 20 } { ui.para (state n.view) look.colors.quiet }
+    ui.box { w = ui.FILL, padx = 20, gap = 8 } {
+      ui.para (state n.view) look.colors.quiet
+      launch.refusal pane.window
+    }
   }
 }
 

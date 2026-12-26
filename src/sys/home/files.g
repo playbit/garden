@@ -79,7 +79,7 @@ fn attached t views.Target -> int = {
 fn owner i int -> views.Target = views.Target { sheets[i].view, sheets[i].original }
 
 -- The browser row of an open sheet's own file.
-fn rowof i int -> int = if sheets[i].view == views.PERSONAL then sheets[i].original else views.place (owner i)
+fn rowof i int -> int = if sheets[i].view == views.PERSONAL then sheets[i].original else views.visit (owner i) ""
 
 fn vacant -> int = {
   for i in 0..VIEWS { if sheets[i].original == 0 then return i }
@@ -103,8 +103,11 @@ fn unsaved pane ref Browser -> bool = {
 }
 
 fn sheetname i int -> buffer 255 byte = {
-  if sheets[i].view != views.PERSONAL then return views.caption (owner i)
   var name = buffer 255 byte
+  if sheets[i].view != views.PERSONAL then {
+    for b in views.caption (owner i) { push name b }
+    return name
+  }
   let j = findfile sheets[i].original
   for b in if trial.owns i then trial.title else if j >= 0 then rows[j].name else "Drawing" {
     if name.len < 255 then push name b
@@ -346,6 +349,7 @@ fn answer result opt Answer = {
 -- drawing to finish a stroke before retrying.
 -- A name field may outlive its drawing when Close comes from the
 -- Window menu. Leave a draft for a different file alone.
+-- The original may be in a folder that nobody has opened.
 fn done result opt std.fs.Status = {
   use std.fs std.ui
   let pane = bywindow requester
@@ -392,7 +396,7 @@ fn done result opt std.fs.Status = {
     if pending == Review then {
       inspected = choice.id
       compared = choice.revision
-      replaceimage = true
+      newimage ()
     }
     if pending == Alias then {
       expand pane DESKTOP
@@ -404,10 +408,11 @@ fn done result opt std.fs.Status = {
         if opened >= 0 then rows[opened].interrupted = false
         reveal pane choice.id
       } else {
-        let row = views.visit views.Target { choice.view, choice.id }
-        if row != 0 then {
-          (views.node row).entry.interrupted = false
-          reveal pane row
+        let row = views.visit views.Target { choice.view, choice.id } choice.name
+        if row != 0 then reveal pane row
+        if working >= 0 then {
+          let own = views.visit (owner working) choice.name
+          if own != 0 then (views.node own).entry.interrupted = false
         }
         if let t = views.text then {
           views.text = None
@@ -415,7 +420,7 @@ fn done result opt std.fs.Status = {
           return ui.again ()
         }
         if views.exact choice.view then {
-          replaceimage = views.seen.drawing
+          if views.seen.drawing then replaceimage = true
           return ui.again ()
         }
       }
@@ -912,7 +917,7 @@ fn showplace pane ref Browser, target Place = {
     finder.leave pane.window
     trim (finder.page pane.window).message
   }
-  if pane.place.id == DATE_TIME || pane.place.id == APPEARANCE then trim (finder.page pane.window).message
+  if pane.place.id == DATE_TIME || pane.place.id == APPEARANCE || views.dynamic pane.place.id then trim (finder.page pane.window).message
   work.leave pane
   pane.place = target
   if running.item target.id then running.selectcell pane
@@ -1513,6 +1518,13 @@ type Preview = rec memory opt cap Memory, supported bool
 
 global preview Preview
 global replaceimage bool
+
+-- One image serves every preview, so a new one ends the earlier preview.
+fn newimage = {
+  replaceimage = true
+  views.seen = views.Seen { }
+}
+
 global images opt wchan std.ui.Asset
 global pairimage std.ui.image.Image
 
@@ -1564,6 +1576,7 @@ fn publish = {
   pictures.sending = false
   if tiles then {
     pairimage = image.Image { }
+    views.seen = views.Seen { }
     pictures.tiles = pictures.staged
     pictures.image = next
   } else {
