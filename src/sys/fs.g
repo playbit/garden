@@ -23,7 +23,7 @@ const MAP_MAX int = 536870848
 -- Zero is the original mount. Keep the installed boot interface unchanged.
 const MOUNT_PROJECT int = 1
 
--- A plain project with branches. The first such mount gives it one.
+-- A project whose root is the catalogue of its branches, not Main's files.
 const MOUNT_COLLECTION int = 2
 
 type Mount = rec
@@ -1071,7 +1071,8 @@ fn initialize m ref Mount = {
   project = m.error == MOUNT_PROJECT || m.error == MOUNT_COLLECTION
   filesystem = m.filesystem
   nextid = m.first
-  lastid = m.last
+  lastid = if m.last == std.fs.MAIN then m.last - 1 else m.last
+  collection.whole = m.error == MOUNT_COLLECTION
   epoch = m.epoch
   copy_transfer.domain = m.copydomain
   push tree.nodes tree.Node { id = 1 }
@@ -1346,8 +1347,13 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
+  if branch.mode == branch.FORK && collection.active then return fs.Denied
+  if project then {
+    let started = collection.begin ()
+    if started != fs.Ok then return started
+    if !projection.check () then return fs.Damaged
+  }
   if branch.mode == branch.FORK then return branch.create branch.id
-  if m.error == MOUNT_COLLECTION then return collection.found "Main"
   journal.replay ()
 }
 

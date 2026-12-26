@@ -56,7 +56,8 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
     for t in parents ctx { push tips t }
   }
   var header = arr HEADER byte
-  store header 0 (load u64 (if collection.active then "GRDNFIL9" else "GRDNFIL8") 0)
+  let tagged = collection.active && !c.link.plain
+  store header 0 (load u64 (if tagged then "GRDNFIL9" else "GRDNFIL8") 0)
   store header 8 saved.request
   store header 24 filesystem
   store header 40 c.stamp
@@ -77,7 +78,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   for b in row.name { push wire b }
   saved.bodyoffset = wire.len
   for b in body { push wire b }
-  if collection.active then { for b in group_wire.trailer (ref c.link) 8 { push wire b } }
+  if tagged then { for b in group_wire.trailer (ref c.link) 8 { push wire b } }
   let stage = cache.stage wire.len
   if stage < 0 then return status (blobs.failure stage)
   let wrote = cache.write 0 wire
@@ -130,7 +131,8 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
   let known = expand bytes[HEADER..pos] count ctx
   if known != fs.Ok then return known
   let stamp = try decode fs.Token bytes[40..64]
-  if stamp.serial <= u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
+  -- Main's birth is one more event than the records before this one.
+  if stamp.serial < u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
   for dep in ctx {
     if dep.replica[0] == stamp.epoch[0] && dep.replica[1] == stamp.epoch[1] && dep.seq & collection.CATALOG - 1 >= stamp.serial then return fs.Damaged
   }

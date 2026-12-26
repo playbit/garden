@@ -1,6 +1,6 @@
--- One project's branches over cold starts of one disposable store: a plain
--- project becomes a collection, two people save on their own branches, and
--- every view and pin opens again.
+-- One project's branches over cold starts of one disposable store: the files
+-- of a project mounted by itself are Main's, two people save on their own
+-- branches, and every view and pin opens again.
 global root std.fs.Root
 
 fn exists key std.fs.Digest -> bool = {
@@ -90,8 +90,8 @@ fn plain = {
   let top = std.fs.lookup s 1
   assert (std.fs.copyat s source top "spare" 0 (fs_client.id 4)).status == std.fs.Ok
   let refused, none = std.fs.branch (ref root) 2
-  assert refused == std.fs.Invalid
-  if let _ = none then panic "a plain project has no views"
+  assert refused == std.fs.Denied
+  if let _ = none then panic "a mount of Main opens nothing else"
 }
 
 fn collection = {
@@ -110,7 +110,7 @@ fn collection = {
   let anna = fork s "Anna" old 20
   let ben = fork s "Ben" old 21
   names s "Anna Ben Main "
-  assert anna.file != ben.file && anna.file > main.file
+  assert anna.file != ben.file && main.file == fs.MAIN
   var hers = view anna.file
   var pin = pinned main
   assert (fs.open pin "forecast" fs.WRITE (fs.any ())).status == fs.Denied

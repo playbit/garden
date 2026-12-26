@@ -43,6 +43,10 @@ const SNAPSHOT int = 46
 const REVISION int = 47
 const LATE int = 1
 const PATH_MAX int = 4096
+
+-- The branch that every project has. It can be renamed and never closed.
+const MAIN int = 9223372036854775807
+
 const PART int = 2048
 const CHUNK int = 256
 const WINDOW int = 2097152

@@ -1,6 +1,7 @@
 -- A project with branches is an ordinary filesystem, its catalogue, beside
 -- one shared log of tree saves. Each branch is a catalogue file whose body
--- is a revision. GRDNFIL9 carries a GRDNFIL7 or GRDNFIL8 payload and says
+-- is a revision. Every project has Main, and a record without a trailer is
+-- a save on it. GRDNFIL9 carries a GRDNFIL7 or GRDNFIL8 payload and says
 -- in a trailer which branch it advances. One record therefore installs a
 -- save and its branch's new revision together, or neither.
 --
@@ -12,9 +13,17 @@ const TRAILER int = 24
 
 global active bool
 
+-- Is the root the catalogue? Otherwise it is Main, and no other view opens.
+global whole bool
+
 -- Branch zero is an edit of the catalogue itself. Parents name the entry
--- assignments this save replaces, and time dates the entry's new body.
-type Link = rec branch int, time int, parents slice std.fs.Token
+-- assignments this save replaces, and time dates the entry's new body. A
+-- plain record has no trailer and stays as it is when it is stored again.
+type Link = rec
+  branch int,
+  time int,
+  parents slice std.fs.Token,
+  plain bool
 
 fn catalogued s resolver.Stamp -> bool = s.seq & CATALOG != 0
 
@@ -72,6 +81,7 @@ fn entries heads view resolver.Head, changes view resolver.Fact, c ref publicati
   let own = publication.groups.len - 1
   for n in 0..changes.len {
     let f = ref changes[n]
+    if f.op == resolver.Delete && f.id == fs.MAIN then return fs.Invalid
     if f.op != resolver.Birth && f.op != resolver.Change then continue
     if revision.closedin f.id own then return fs.Invalid
     var old = views.pending publication.groups.len
@@ -139,6 +149,14 @@ fn retract groups int, facts int = {
   }
 }
 
+-- GRDNFIL7 names every save it follows and GRDNFIL8 only the last ones.
+fn everydep ctx slice resolver.Stamp, c ref publication.Command -> buffer std.fs.Token = {
+  if let _ = c.inlinebody then return compact.parents ctx
+  var deps = buffer std.fs.Token
+  for i in 0..ctx.len { push deps (publication.token ctx[ctx.len - 1 - i]) }
+  deps
+}
+
 -- Check one edit against what its author saw: the rows and assignments of
 -- the tree or catalogue, and for a save also the catalogue as far as its
 -- branch's entry goes. Append its events.
@@ -150,7 +168,7 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   if history.len == GENERATIONS then return fs.Full
   saved.stamp = c.stamp
   saved.branch = branch
-  c.deps = compact.parents ctx
+  c.deps = if c.link.plain then everydep ctx c else compact.parents ctx
   var e = event c.stamp ctx (branch == 0)
   var changes = buffer resolver.Fact
   if !publication.effects base e c saved changes then return fs.Damaged
@@ -278,7 +296,7 @@ fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status = {
   if !views.standing branch then return std.fs.Missing
   views.show c.view
   let entryctx = assignments projection.currentheads branch
-  c.link = Link { branch, walltime (), compact.parents entryctx }
+  c.link = Link { branch = branch, time = walltime (), parents = compact.parents entryctx }
   let ctx = contextof (views.selection c.view count)
   let i = resolver.rowof publication.rows (publication.file branch)
   if i >= 0 && plain publication.rows[i].fields then {
@@ -322,59 +340,60 @@ fn acceptremote ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref p
   return accept base heads entry ctx entryctx c saved
 }
 
--- The first catalogue event turns a plain project into a collection. Its
--- entry must select every save the project has, or some would be on no
--- branch. Their receipts move to that branch with them. Only the owner's
--- mount does this to a project with saves: a peer's record can make
--- branches of an empty one.
-fn begin body str, receiving bool -> std.fs.Status = {
+-- Every project has Main. Its birth is not stored: all replicas know the same
+-- event, which selects no saves. No record has serial zero.
+fn born -> std.fs.Token = std.fs.Token { try decode std.fs.Epoch filesystem, 0 }
+
+fn giveMain = {
+  var none = buffer revision.TIPS std.fs.Token
+  let e = event (born ()) (buffer resolver.Stamp) true
+  var changes = buffer resolver.Fact
+  let body = resolver.Value { e.stamp, revision.describe none 0 0 }
+  push changes resolver.Fact { op = resolver.Birth, id = std.fs.MAIN, fields = resolver.Fields { body = body }, parent = 1, name = "Main", rank = 1, origin = e.stamp }
+  assert resolver.receive publication.groups publication.facts e changes
+}
+
+-- The catalogue events that a plain save on Main follows: the assignments
+-- made by the saves it follows. None if one of those is not here.
+fn mainctx ctx slice resolver.Stamp -> opt buffer resolver.Stamp = {
+  var ready = views.pending publication.groups.len
+  let first = revision.eventof (born ())
+  assert first >= 0
+  ready[first] = resolver.Ready
+  for s in ctx {
+    let slot = revision.eventof (publication.token s)
+    if slot < 0 then return None
+    ready[slot] = resolver.Ready
+  }
+  Some (contextof ready)
+}
+
+-- A project's records from before it had a catalogue are saves on Main.
+-- Nothing is written. A replica that has more of them can still send them.
+fn begin -> std.fs.Status = {
   use std.fs
   if active then return fs.Ok
-  if receiving && history.len != 0 then return fs.Denied
-  let status, tips = everything ()
-  if status != fs.Ok then return status
-  if !blobs.same (revision.encode tips) body then return fs.Denied
+  let count = publication.groups.len
+  giveMain ()
+  for i in 0..history.len {
+    let h = ref history[i]
+    h.branch = fs.MAIN
+    let slot = revision.slotof h.stamp
+    if slot < 0 then continue
+    assert slot < count
+    let known = resolver.expanded publication.groups publication.groups[slot]
+    if let entryctx = mainctx known.context then {
+      let e = event h.stamp entryctx true
+      var tips = buffer revision.TIPS fs.Token
+      push tips h.stamp
+      h.entry = revision.describe tips 0 0
+      h.entryblob = sha256 h.entry
+      var changes = buffer resolver.Fact
+      push changes resolver.Fact { op = resolver.Change, id = fs.MAIN, fields = resolver.Fields { body = resolver.Value { e.stamp, h.entry } } }
+      if !resolver.receive publication.groups publication.facts e changes then return fs.Damaged
+    } else return fs.Damaged
+  }
   active = true
   views.remount ()
   fs.Ok
-}
-
-fn adopt branch int = { for i in 0..history.len - 1 { history[i].branch = branch } }
-
-fn abandon = {
-  active = false
-  views.remount ()
-}
-
-fn everything -> std.fs.Status, revision.Tips = {
-  var tokens = buffer std.fs.Token
-  for g in publication.groups { push tokens (publication.token g.edit.stamp) }
-  let status, tips = revision.reduce tokens
-  return status, tips
-}
-
--- Give a new or a plain project its first branch, durably. The branch's
--- files must fit in the tree beside the catalogue's root and its entry.
-fn found name str -> std.fs.Status = {
-  use std.fs
-  if active then return fs.Ok
-  if history.len == GENERATIONS || nextid < 2 || nextid > lastid || publication.rows.len + 2 > tree.NODES then return fs.Full
-  let status, tips = everything ()
-  if status != fs.Ok then return status
-  let bytes = revision.encode tips
-  var body = buffer compact.LIMIT byte
-  for b in bytes { push body b }
-  let now = walltime ()
-  let started = begin bytes false
-  if started != fs.Ok then return started
-  let d = revision.describe tips now now
-  let id = nextid
-  var info = fs.FileInfo { filesystem = filesystem, file = id, blob = sha256 d, descriptor = d }
-  info.revision = fs.Token { epoch, u64 (history.len + 1) }
-  var saved = Saved { info = info, grant = 1, request = fs.RequestId { load u64 "GRDNFIL9" 0, 1 } }
-  var c = publication.closecmd 0 0 name id archive.BODY saved
-  c.inlinebody = Some body
-  let result = local c saved true
-  if result == fs.Ok then adopt id else abandon ()
-  result
 }

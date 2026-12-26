@@ -1,4 +1,5 @@
--- Five starts on one disposable store. The competing assignments both
+-- Five starts on one disposable store. The trunk's five saves and the
+-- branch's first two have the records of before projects had Main. The competing assignments both
 -- observe the same birth and alias, with different writer epochs.
 fn seed s ref std.fs.Session = {
   use sys.fs sys.fs.resolver
@@ -88,6 +89,7 @@ fn main = {
   let start = cpuTicks ()
   assert fs.restore m std.fs.Ok == std.fs.Ok
   let mounted = micros start
+  if stage < 2 then fs_older.older ()
   if stage == 0 then {
     branch.mode = branch.FORK
     assert branch.prepare m == std.fs.Invalid
