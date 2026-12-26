@@ -324,6 +324,7 @@ type Seen = rec
 
 global seen Seen
 
+-- The page may still show the last drawing while this one is read.
 fn inspect row files.Entry, s ref std.fs.Session -> std.fs.Status, bool = {
   use std.fs std.ap
   text = None
@@ -338,12 +339,15 @@ fn inspect row files.Entry, s ref std.fs.Session -> std.fs.Status, bool = {
     return fs.Ok, true
   }
   if !granted row.view then return fs.Missing, false
-  seen = Seen { target = Target { row.view, row.id }, drawing = session }
+  let target = Target { row.view, row.id }
   if session then {
     let status, record = std.session.inspect s file
-    if status == fs.Ok then drawings.adoption.thumbnail s file record.entry else seen = Seen { }
-    return (if granted row.view then status else fs.Missing), true
+    if status == fs.Ok then drawings.adoption.thumbnail s file record.entry
+    if !granted row.view then return fs.Missing, true
+    seen = if status == fs.Ok then Seen { target = target, drawing = true } else Seen { }
+    return status, true
   }
+  seen = Seen { target = target }
   let status = preview s file
   if status != fs.Ok then seen = Seen { }
   status, true
@@ -451,12 +455,12 @@ fn home v int -> int = {
   0
 }
 
--- A title holds 64 bytes. Shorten a long file name, never the version.
+-- A title holds 64 bytes. When the two do not fit, half goes to each.
 fn caption t Target -> buffer 64 byte = {
   let version = all[t.view].name
-  let ending = look.fit version 24
   let row = place t
   let name = if row != 0 then (node row).entry.name else buffer 255 byte
+  let ending = look.fit version (look.max 28 (56 - name.len))
   var label = buffer 64 byte
   data.add (ref label) name[0..look.fit name (64 - 8 - ending)]
   data.add (ref label) "   ·   "
