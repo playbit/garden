@@ -79,10 +79,9 @@ global targets arr 2 std.paint.sdr.Target = arr 2 std.paint.sdr.Target
 
 type TargetKind = enum#u32 DisplayTarget#0 | PictureTarget#1 | SurfaceTarget#2
 
--- The device, the pipeline, the buffers, the cursor's texture and the
--- target: the window's surface when there is one, s, which fit
--- configures, else a texture of the Display's size and the buffer it is
--- read back through.
+-- Set up the device, pipeline, buffers and target. With a window, fit
+-- configures its surface. Otherwise use a display-sized texture and
+-- readback buffer.
 fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
   use std.wgpu
   let adapter = try wgpu.requestadapter g
@@ -96,7 +95,6 @@ fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
     maketarget g DisplayTarget (u32 displayw) (u32 displayh)
     std.paint.sdr.start g targets[int (u32 DisplayTarget)]
   }
-  scene.cursor = cursor.prepare g
 }
 
 -- The surface fitted to the window: its size in pixels and the screen's
@@ -146,8 +144,10 @@ fn maketarget g ref std.wgpu.Gpu, kind TargetKind, w u32, h u32 = {
 -- which.
 -- Even a cursor-only flip advances the snapshot pair. Carry
 -- validated pictures forward without repainting or reseeding.
+-- Prepare the pointer before its first batch. Touch alone never needs it.
 fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.host.Snapshot, onto TargetKind, pointeronly bool = {
   use std.paint std.scene.store std.wgpu
+  if f.cursor && scene.cursor.curves.texture.id == 0 then scene.cursor = cursor.prepare g
   let tosurface = onto == SurfaceTarget
   let t = int (u32 onto)
   let s = if tosurface then paint.Screen { f32 scene.width, f32 scene.height, f.frame.scale } else paint.Screen { f32 targets[t].w, f32 targets[t].h, (if onto == PictureTarget then f.zoom else f.frame.scale) }

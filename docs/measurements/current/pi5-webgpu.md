@@ -1,5 +1,12 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Waiting for a visible pointer before preparing its shadow reduced
+Home log to first KMS from 1.73 to 1.54 s. Pi OS restart to that
+flip took 11.23 s including 7.16 s before Linux. One uninstrumented
+boot per version. Local desktop restart took 2.86 s median vs
+3.08 s over three trials each. The first injected mouse move paid
+about 0.22 s more. [Dec 25, firmware and first presentation](../pi5-first-frame.md)
+
 Restarting the installed desktop without restarting Linux took 3.05 s
 to the first KMS frame at the median of three trials, including one
 newly compiled Home. [Dec 25, warm restart](../pi5-warm-restart.md)
