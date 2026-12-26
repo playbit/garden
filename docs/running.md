@@ -2035,6 +2035,57 @@ only for that kernel boot. With the same build, run
 check the Bedrock identities, compiler launches, failures, visits and
 output hashes against fresh Mac runs.
 
+#### Independent foundation recovery
+
+After `gmake`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
+It boots fresh VMs on disposable disks without the checkout, network
+or build port. One disk tests interrupted staging, a failure before
+the first cell, a broken compiler, interrupted confirmation, promotion
+and return. A second disk checks a foreign approval and a compiler
+result that disagrees with the expected executable. The suite also
+rejects unsupported stores and reader ranges and an update that cannot
+fit without exhausting the working store. A counter in the
+same store checks that returning to an earlier build preserves edits.
+
+The fixed Linux image and rescue loader run first on every boot.
+Make an initramfs with `python3 tools/foundation-image.py FILE`.
+With no other arguments this builds the rescue image alone. Each of
+`--install` and `--candidate` takes five files in order, Bedrock,
+cell launcher, trusted G first cell, compiler and public asset catalog.
+The test produces examples in `_build/native/foundation/`. Inspect
+the inputs before use. Both Bedrocks are privileged. Use compatible
+versions on a disposable store. The loader cannot undo bad writes.
+
+1. Boot `pairs.cpio` with `foundation=install` to install a known good
+   A on an empty disk. Installation never replaces an existing selection.
+2. Boot with `foundation=boot` to run the default and review the console.
+   Compare the default, candidate and any retained pair being replaced
+   with the [expected digests](store.md#independent-foundations).
+   An approval covers the installation, current choices and proposed pair.
+   Control of the boot line is the authority to approve.
+3. Boot with `foundation=<approval>` using the printed 64 hex digits.
+   The loader consumes this choice before transferring control. Reset
+   with the same line to boot the default, even if B hangs. The test's
+   first cell compiles the stored request locally, checks the executable
+   digest and waits for the program to commit its visit and exit.
+   Only a clean end of that trusted first cell with no live children
+   promotes B. Compare `running`, `confirmed` and the next `default`.
+4. Remove both installation inputs by booting `offline.cpio`. The
+   inactive pair is now the candidate. Use its new approval to return.
+
+For a [coordinated Pi 5 trial](pi5.md), use a kernel built with the
+installed store driver. From the Mac run `sh host/pi5/provision.sh recovery`
+once while Pi OS is running. This creates a separate 1 GiB
+`/garden-recovery.store` and refuses to replace it. Keep the regular boot
+untouched. Use the one-shot configuration with `set_reboot_arg1=71`,
+a serial console, `store=/sd/garden-recovery.store` and the same
+`foundation=` choices. A trial exit requests one more one-shot boot
+to verify the default. A default exit restarts Pi OS. For the failure
+case use `bad-bedrock.cpio` for review and trial. Verify on UART that
+the trial fails before the first cell and the next boot reports the
+old digest and next visit. Restore the boot files and remove only the
+disposable store after the exercise.
+
 #### Compiler preparation and bootstrap
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
@@ -2484,19 +2535,27 @@ After `gmake`, open Weather station’s icon as text in a disposable Garden.
   _build/apps/compositor.g.bin _build/apps/gpu.g.bin _build/tests/text_editor/window.g.bin
 ```
 
-Click the text and change `#f80` to `#08f`. Use **Save** or Command-S. **Check** rereads the
-same file, including after a rename. A newer revision replaces a clean
-field. With a draft, compare the new contents and choose **Discard draft**
+Click the text and change `#f80` to `#08f`. Use **Save** or Command-S.
+The editor follows the same file through a rename. **Check** retries a
+failed read. A newer revision replaces a clean field. With a draft,
+compare the new contents and choose **Discard draft**
 or **Keep draft**. Keeping the draft still requires Save and checks the
 revision you compared. A deleted file needs a fresh grant even when someone
 reuses the name. Closing a dirty window asks before discarding. Copy, cut
 and paste stay within this window.
 
 The [supplier](../src/tests/text_editor/window.g) creates the file and passes
-a session rooted there, its filesystem and file IDs, a display name, the
+two sessions rooted there, its filesystem and file IDs, a display name, the
 scene connection and a close channel to
 [`sys.text_editor.main`](../src/sys/text_editor.g). The filesystem grant
 also covers descendants. Only supply a file whose subtree may be shared.
+One session handles reads and conditional writes. A second, read-only
+session waits from the last observed revision, including when the editor
+rejects its contents. If a remote revision arrives before its bytes,
+use **Check** to retry those bytes. A later revision can still wake
+the editor. Only the UI task updates the field. Closing the
+editor releases both sessions.
+
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
 tabs and LF. It refuses aliases, concurrent content heads, binary data,
 CRLF and oversized files. A successful save means the synchronous close
@@ -2517,8 +2576,10 @@ no document-specific parser.
 
 To exercise [Home’s starter](../src/sys/home/launch/starter.g) and the
 editor together, run the [launch test](../src/tests/text_editor/launch.g).
-It supplies the scene handshake, queues an edit before the first frame
-acknowledgement, requests a window close and saves with Command-S.
+It supplies the scene handshake and writes an unsupported file followed
+by valid text. Without a manual refresh, the editor appends a character
+to the repaired contents. The supplier requests close with input queued
+and saves with Command-S.
 The supplier checks the bytes before and after closing.
 
 ```sh
@@ -2639,6 +2700,20 @@ single file named by `INPUT` (up to 1 MiB). The harness writes each
 position, object kind, source mask, requested mask and core decision
 (1 allows). Lean stops on a mismatch and reports the inputs. Other
 operations run in the harness without a Lean comparison.
+
+For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
+`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+the same Lean version. It runs `gmake conform`, builds the isolated
+executable at `_build/native/bedrock/clone` and runs it alone in a
+second VM. To repeat just the comparison and timings without a compiler
+or Garden instance, run
+
+```sh
+_build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
+```
+
+Look for `Space SNAPSHOT: 0 with bit 63: -6` and `clone comparison passed`.
+The two tick columns cover the same calls, with first runner alternating.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -2824,9 +2899,10 @@ a colliding File ID on another mount, scope, aliases, a concurrent edit,
 invalid records and an absent pin.
 
 The [training caller](../src/tests/fs_training.g) gives a separately built
-[trainer](../src/tests/fs_trainer.g) a read-only input subtree and a
-writable output subtree. The trainer averages four samples, stores its
-model and copies the samples to output. It also attempts mutations
+[trainer](../src/tests/fs_trainer.g) a snapshot of its input and a
+writable output subtree. The caller replaces a grandchild before the
+trainer opens it. The trainer still averages the original four samples,
+stores its model and copies the original samples to output. It attempts mutations
 through the input session. A second boot reopens the input read-only
 and checks both files and the absence of receipts for refused writes.
 
@@ -3233,7 +3309,30 @@ gmake _build/storeverify
 python3 -B tests/fs-peer.py
 ```
 
-The harness seeds a 256 MiB disk, forks it, and boots the two writable
+For a new plain project choose a random nonzero 16-byte selector once
+and keep it with its allocation ledger. In an explicit filesystem boot,
+use `fsids=project:HEX:first-last`, with 32 lowercase hex digits,
+or `fsids=project:HEX` for no births. Use the same selector on each replica.
+Init creates a separate archive on first use, including on a blank disk.
+A typo can select an empty archive. Omitting the prefix selects the
+original default filesystem. These standalone boots exclude installed
+roots, Source, the replicator and the vault. Use the signed invitation
+flow below for account sharing. The selector identifies a filesystem
+and confers no peer authority. The plain link relies on trusted operators
+and transport at both ends.
+
+The project test sends Weather to an empty recipient and to a peer with
+its first two edits. The owner also writes Clock to the default filesystem
+using the same File ID and request number. It checks the wire for Clock's
+name and epoch, tries a missing parent, reconnects and verifies the
+reopened receipts. A plain paired group can arrive before its blob.
+An explicit project grant also transfers the bytes of eligible single-file
+closes up to 96 bytes. Give that grant only to a recipient authorized for
+those contents. The test reopens the changed bytes and maps the original.
+It also covers empty, 32, 64, 96 and 97-byte values and a copied body.
+The default mount still exercises `Unavailable` for absent blobs.
+
+The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
@@ -3262,6 +3361,38 @@ Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
+
+### Local project branches
+
+Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
+standalone project. For the first boot choose a fresh random branch ID
+(32 lowercase hex digits, excluding the all-zero ID) and pass
+`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+`fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
+interval for a boot without births. Use one disjoint File ID ledger for
+the whole project across all branches and writable replicas. Keep the
+branch selector alongside any FileRef that must resolve on that branch.
+
+To read the original common state after either side advances, boot with
+`fsids=project:PROJECT:base:BRANCH` and the same branch owner. This
+read-only mount selects exactly the verified trunk prefix. The original
+FileRefs, alternatives and receipts from that prefix remain available.
+WAIT and edits return Denied. Both histories have the same audience.
+
+The fork retains the verified trunk through the last complete publication.
+Each mount rebuilds the shared prefix and its own suffix. Creation commits
+before clients enter. If a reply is lost or the service dies during a
+fork boot, explicitly reopen that ID to check the result. A repeated fork
+refuses an occupied ID. A branch is local to the project audience. Use
+a separate filesystem when access differs. Paired sync, branch deletion
+and pruning are unavailable for these histories.
+
+`tests/fs-peer.py` selects both histories through Init and checks independent
+receipts for the same Weather replacement. `tests/fs-local.py` boots the
+[branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
+on one disk. It exercises simultaneous tips, an alias, separate births,
+orphan suffix and damaged prefix checks, and cold reads of the branch
+and its shared base after both histories advance.
 
 ### Create a private filesystem
 

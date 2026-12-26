@@ -874,7 +874,19 @@ publishes the decoded revision. [Encoder and reader](../src/sys/fs/private_blob.
 
 In init's plain KV root 0 the ten ASCII bytes `fs.mount.1` name a 16-byte
 value, the ID of an init-owned PRIVATE archive space. Init commits the space
-and its ID synchronously on creation. The archive ID is the filesystem ID.
+and its ID synchronously on creation. The archive ID remains the filesystem
+ID for this default plain mount. Reading it requires no conversion.
+
+An explicitly selected plain project has its own version 1 key in the same
+root, the twelve ASCII bytes `fs.project.1` followed by the 16 selector bytes
+in input order. Its value and creation transaction are the same as above.
+The first 16 bytes of SHA-256 of the complete 28-byte key identify the
+logical filesystem. Each replica creates its own physical archive. The
+selector never serves as a space ID. Neither lookup falls back to the other.
+Earlier boots continue to use `fs.mount.1` and ignore project keys.
+At the 32-block cap Init compacts the index and refuses a new project
+if still full. Selecting an existing one requires no index write.
+
 Each boot receives 16 fresh random bytes from Bedrock. Init derives
 each mount's epoch from the first 16 bytes of SHA-256 over the boot nonce and
 the little-endian uint64 mount count starting at 1. Tokens pair this epoch
@@ -898,7 +910,11 @@ grouped birth receives `Conflict` and can read the selected file again.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-The mount reads generations containing any mix of v1 through v7. New local publications use v7. The following legacy layouts remain readable. V2 recorded births and content replacements through the permanent root grant.
+The mount reads generations containing any mix of v1 through v7.
+New plain publications use v7 except for
+[inline project closes](#inline-plain-project-close-grdnfil8).
+The following legacy layouts remain readable. V2 recorded births and
+content replacements through the permanent root grant.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
@@ -1138,6 +1154,102 @@ ledger. Copying or rolling back an allocator would reuse its authority.
 Within one boot a restarted service skips IDs already published in its
 granted range. Replacements retain the original ID even after range
 exhaustion. See [allocating and testing File IDs](running.md#local-file-service).
+
+### Inline plain project close (GRDNFIL8)
+
+Only an explicit plain project writes or accepts this record. It shares
+the generation keys, author and receipt identities and admission rules
+of v7. Projects replay interleaved records, including all older layouts.
+Other mounts continue to use their existing writers. An earlier reader
+that encounters the new tag refuses the archive.
+
+| Offset | Bytes | Contents |
+| --- | ---: | --- |
+| 0 | 8 | ASCII `GRDNFIL8` |
+| 8 | 64 | Request ID, filesystem ID, authored publication identity and grant as in v7 |
+| 72 | 8 | File ID |
+| 80 | 8 | Parent ID on a birth, zero on replacement |
+| 88 | 16 | Creation and modification times from the blob descriptor |
+| 104 | 2 | Number of maximal dependencies |
+| 106 | 1 | Name byte count |
+| 107 | 1 | Body byte count, at most 96 |
+
+At byte 108 come the maximal 24-byte publication identities in v7 context
+order, one component name on birth and the body. A replacement has no name.
+Reject missing, redundant, repeated or unordered parents. Expand the union
+of their complete observed sets and the parents themselves before applying
+the same checks as a v7 close. Additional local edits remain concurrent.
+This encodes exactly one plain body assignment. The service reconstructs
+the v1 descriptor using the length, times and SHA-256 of the body.
+Other operations, including path births with multiple components, use v7.
+
+```mermaid
+flowchart LR
+  W[Plain project close] --> C[Check grant and revision]
+  C -->|one small body| I[One inline group]
+  C -->|other| V[Existing v7 path]
+  I --> A[Resolve and install]
+  V --> A
+  I -->|whole MAP| M[Separate body Space]
+```
+
+The inline group publishes the body and receipt together. An ordinary
+close queues it. SYNC and plain peer receipt wait for record finish.
+Readers verify bytes against the reconstructed descriptor. Whole MAP
+materializes a standalone blob on demand to keep names, grants and
+dependencies outside the granted Space. The inline record is retained.
+
+### Local project branches (GRDNBRN1)
+
+A plain project mount can select one local branch for every session.
+The all-zero 16-byte ID selects the trunk. A fork requires a fresh
+nonzero ID chosen by the operator. Opening an absent ID fails. Repeating
+a fork returns `Occupied`. After a lost reply, open the same ID to check
+whether creation committed. Keep branch IDs unique across restored disks
+and replicas, as for File ID reservations above.
+
+The mount selects the branch so an existing FileRef still resolves in the
+project, including through an alias. A durable reference to a particular
+branch must retain its selector alongside the FileRef. A fresh filesystem
+ID per fork would require rebinding inherited references or translating
+their domains. Use separate projects for different audiences. Signed
+mounts and paired sync cannot select a local branch.
+
+The branch key for slot *i* is SHA-256 of `GRDNBRN1`, the 16 ID bytes
+and the little-endian int64 slot. Slot zero holds one immutable 80-byte
+descriptor. Slots starting at one hold ordinary file publications.
+
+| Offset | Bytes | Contents |
+| --- | --- | --- |
+| 0 | 8 | ASCII `GRDNBRN1` |
+| 8 | 16 | Logical project filesystem ID |
+| 24 | 16 | Branch ID |
+| 40 | 8 | Trunk generation count *n*, nonnegative little-endian int64 |
+| 48 | 32 | Digest of exactly those *n* trunk records |
+
+Start with 32 zero bytes. In increasing generation order, replace the
+digest by SHA-256 of the digest followed by SHA-256 of the complete
+publication record. This includes every receipt and concurrent tip.
+After checking the trunk projection, publish the descriptor with one
+synchronous finish. It shares existing records and blobs. Reopen verifies
+the entire prefix before replaying any branch publications. A missing or
+mismatched dependency fails the mount.
+
+```mermaid
+flowchart LR
+    P["Trunk generations 1–5"] --> T["Trunk generation 6 · snow"]
+    P --> D["Branch descriptor · count 5 and prefix digest"]
+    D --> B["Branch slot 1 · generation 6 · cloud"]
+```
+
+Both histories resolve generation *g* through the original key up to
+*n*. Above *n* the branch uses slot *g − n*. Each view reconstructs its
+own indexes and receipts. The prefix counts toward the same journal
+limit. Keep the prefix and all later records. This format provides no
+merge, pruning, branch deletion or branch-of-branch operation.
+A read-only base mount stops after the verified prefix at *n*. It
+exposes the receipts and alternatives at that point, even when a
+suffix exists on both sides. [Five-boot fixture](../tests/fixtures/fs-store/fs_local_branch.g)
 
 ### Private membership records
 
@@ -2186,7 +2298,7 @@ Root 1, a plain map:
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`) prefix | reserved for retired local app data. Leave existing bytes untouched and ignore them. |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
-| `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
+| `p` and a 32-byte program or namespace root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
 | `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
@@ -2207,7 +2319,7 @@ Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
 the previous attempt that it no longer needs. A successful local binding and
-program check permits the pin transaction to clear that root's pending
+program or namespace check permits the pin transaction to clear that root's pending
 entry. Both revisions read installed and published pins in the original `p`
 format. Source reads both run pin versions. Systems that restore `q`
 at startup cannot walk larger closures, so the separate `r` key keeps
@@ -2220,6 +2332,12 @@ Run can fetch those revisions again. An on-demand pin requires verified v2
 descriptors and complete v1 blobs. An installed pin also requires every
 v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory.
+
+A [namespace pin](source-pack.md#namespace-roots) uses the same `p`
+record with the hash of an existing kind-2 object. Its members carry
+bound source hashes. Readers that only walk function pins can still
+list and drop that hash, but report it as unavailable and refuse
+collection before sweeping while it is pinned.
 
 Collection traces the union of the pinned source graphs in one reader
 snapshot. It marks object locations in scratch memory, including a cached
@@ -2383,6 +2501,33 @@ is the session's own text.
 Root 0 retains every authored object, including objects from an aborted
 session (docs/source.md 4). An abort deletes the session entry and its conflicts. The pages a write copies are the
 key-value store's, which a compaction reclaims (docs/kv.md 4).
+
+## Independent foundations
+
+The [headless recovery loader](running.md#independent-foundation-recovery)
+reserves a private ownerless Space with the first 16 bytes of SHA-256
+of `garden foundation` including its NUL as id. No cell can open it.
+It has 321 sparse blocks. Block zero starts with `GRDNAB01`, then a
+little-endian 64-bit attempt count, a 64-bit confirmed bank index
+(0 or 1) and two 52-byte descriptors. A descriptor holds a 32-byte
+digest and five little-endian 32-bit byte lengths. Zero means absent.
+The rest of the block is zero. Bank 0 begins at block 1 and bank 1
+at 161. Each reserves 32 blocks per file for Bedrock, launcher, first
+cell, compiler and catalog in that order. Hash the bytes of
+`/proc/version` and each file separately with SHA-256, concatenate
+the six raw hashes in order and hash again for the pair digest.
+The installer must separately verify the shared kernel and loader.
+
+An approval is SHA-256 of the 16-byte store identity, 128-byte
+selection and candidate digest. Commit the incremented count before
+starting a trial. Reserve space for a complete replacement, leaving
+room for the root and selector to write. Replace the descriptor and
+all five files in one transaction, discarding unused tail blocks.
+Restore and verify the bytes and the Bedrock reader range before
+flushing that transaction. Hand off by executing the restored Bedrock
+inside that set. It verifies the digest again. Flush the first cell's committed work
+before committing the new default. The G4 slots below are independent
+of these banks. A reset discards the pending decision in RAM.
 
 ## The boot space
 

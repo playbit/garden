@@ -48,13 +48,15 @@ fn access scope int, node int -> std.fs.Status = {
   fs.Missing
 }
 
-fn child parent int, name str -> int = {
+fn child parent int, name str -> int = childat parent name history.len
+
+fn childat parent int, name str, generation int -> int = {
   var i = nodes[parent].child
   while i != 0 {
     let b = ref bindings[i]
     let order = resolver.names.compare b.name name
     if order > 0 then break
-    if order == 0 && b.retired == 0 then return b.node
+    if order == 0 && b.born <= generation && (b.retired == 0 || generation < b.retired) then return b.node
     i = b.sibling
   }
   -1
@@ -248,14 +250,16 @@ fn follow scope int, start int, gen int, trace ref Trace -> std.fs.Status, int =
 
 -- Resolve only prefixes here. The final named entry can be moved, deleted,
 -- copied or detached even when its immediate alias does not resolve.
-fn walk scope int, base int, path str, trace ref Trace -> std.fs.Status, int, int, int = {
+fn walk scope int, base int, path str, trace ref Trace -> std.fs.Status, int, int, int = walkat scope base path history.len trace
+
+fn walkat scope int, base int, path str, generation int, trace ref Trace -> std.fs.Status, int, int, int = {
   var parent = base
   var start = 0
   loop {
     let end = endof path start
-    let node = child parent path[start..end]
+    let node = childat parent path[start..end] generation
     if node < 0 || end == path.len then return std.fs.Ok, parent, node, start
-    let status, target = follow scope node history.len trace
+    let status, target = follow scope node generation trace
     if status != std.fs.Ok then return status, -1, -1, 0
     parent = target
     start = end + 1

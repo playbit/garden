@@ -5,6 +5,7 @@ const HEADER int = 144
 const WORDS int = (GENERATIONS + 63) / 64
 
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
+  if let body = c.inlinebody then return compact.install c saved ctx body sync
   var header = arr HEADER byte
   store header 0 (load u64 "GRDNFIL7" 0)
   store header 8 saved.request
@@ -141,14 +142,14 @@ fn authored c ref publication.Command, ctx slice resolver.Stamp, base ref buffer
   std.fs.same c.prior (projection.revision base[i] bodies)
 }
 
-fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
+fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   use std.fs
   var c = publication.Command { }
   var saved = Saved { }
   var ctx = buffer resolver.Stamp
-  let decoded = unpack k size c saved ctx
+  let decoded = if packet.len == 0 then unpack k size c saved ctx else compact.unpack packet c saved ctx
   let receiving = k.len == 0
-  if receiving then { assert recordfinish "" == 0 }
+  if receiving && packet.len == 0 then { assert recordfinish "" == 0 }
   if decoded != fs.Ok then return decoded
   if receiving then {
     if grant.pulling != 1 || saved.grant != grant.scope || c.stamp.epoch[0] != grant.author[0] || c.stamp.epoch[1] != grant.author[1] then return fs.Denied
@@ -162,4 +163,12 @@ fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
   publication.apply base e (ref c) (ref saved) receiving receiving
 }
 
-fn replay k std.fs.Digest, size int -> std.fs.Status = { admit k size { } }
+fn replay k std.fs.Digest, size int, magic str -> std.fs.Status = {
+  if blobs.same magic "GRDNFIL7" then return admit k size { } ""
+  if !compact.valid magic size then return std.fs.Damaged
+  var packet = buffer byte
+  for _ in 0..size { push packet 0 }
+  let read = archive.readexact k 0 packet size
+  if read != std.fs.Ok then return read
+  admit k size { } packet
+}

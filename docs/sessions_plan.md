@@ -82,6 +82,14 @@ flowchart LR
 
 ## Identity and state
 
+**Branch acceptance test.** The single-view rule below needs the
+[selected view](file_system_plan.md#branches-in-one-history) when
+branches arrive. Open the same inherited drawing on Main and a branch.
+Keep edits, waits and live owners independent. Two aliases within one
+view still reach one authorized owner. A pinned preview stays read-only.
+Repeat after rename, restart and branch deletion. An old link must
+never attach to a replacement with the same name.
+
 | Question | Proposed answer for Sketch |
 | --- | --- |
 | Which session? | The [FileRef](file_system.md#1-identities-sharing-and-authority) of the resolved session file. Use the filesystem and file ID together. Renaming or moving within the filesystem preserves it. |

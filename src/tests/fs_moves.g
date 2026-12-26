@@ -42,6 +42,7 @@ fn end s ref std.fs.Session, iter std.fs.Token = {
   fs_namespace.release s iter
 }
 
+-- Start the traversal only after the move, recursive delete and path reuse.
 fn drafts service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   use std.fs sys.fs.blobs
   let initial = fs_client.save s "Drafts" "first" 1
@@ -54,6 +55,8 @@ fn drafts service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   let replaced = fs_client.save s "Drafts" "folder" 4
   assert initial.file == replaced.file && !blobs.same initial.blob replaced.blob
   let archive = fs_client.save s "Archive" "archive" 5
+  let admitted, snapshot = fs.snapshot service initial.file
+  assert admitted == fs.Ok
   let children = listing s old.file
   listed s children "old-notes" notes
   let before = listing s root.file
@@ -121,6 +124,21 @@ fn drafts service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   check s "report" saved.info "report"
   let reborn = fs_client.save s "Drafts" "fresh" 9
   assert reborn.file != initial.file
+  var frozen = try snapshot
+  assert (fs.lookup frozen reborn.file).status == fs.Missing
+  check (ref frozen) "report" report "report"
+  let names = listing (ref frozen) (fs.any ())
+  let folder = fs_namespace.entry (ref frozen) names "old-notes"
+  let nested = listing (ref frozen) folder.file
+  listed (ref frozen) nested "log" log
+  end (ref frozen) nested
+  let found = fs.openat frozen folder.file "log" fs.READ log.revision
+  assert found.status == fs.Ok && found.info.file == log.file
+  fs_client.reads (ref frozen) found.file "log"
+  fs_namespace.release (ref frozen) found.file
+  fs_namespace.release (ref frozen) folder.file
+  listed (ref frozen) names "report" report
+  end (ref frozen) names
   fs_namespace.release s pinned.file
   fs_namespace.release s parent.file
   fs_namespace.release s old.file
