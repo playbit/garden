@@ -20,7 +20,7 @@ global input arr 255 byte
 global grab bool
 
 fn modal -> bool = phase != Closed
-fn owns i int -> bool = slot >= 0 && i == slot && files.sheets[i].original == file
+fn owns i int -> bool = slot >= 0 && i == slot && views.equal (files.owner i) (files.personal file)
 
 -- While the preparation task waits on its private reply, leave the file
 -- worker free for Open, Close and Save. Only the snapshot uses the worker.
@@ -160,7 +160,7 @@ fn finished action files.Action, status std.fs.Status = {
   if action == files.CheckUpdate || action == files.Update then return outcome action status
   if action == files.KeepTrial || action == files.DiscardTrial then {
     if status == fs.Ok || files.committed then {
-      let updated = if adopted then files.attached origin.id else -1
+      let updated = if adopted then files.attached (files.personal origin.id) else -1
       restore ()
       if action == files.KeepTrial && cleanup != fs.Ok then {
         if status == fs.Ok then frame.open (frame.SHEET - files.working)
@@ -438,7 +438,7 @@ fn outcome action files.Action, status std.fs.Status = {
     return
   }
   if action == files.Update then {
-    let i = files.attached origin.id
+    let i = files.attached (files.personal origin.id)
     if i >= 0 && files.sheets[i].scene != 0 then {
       frame.open (frame.SHEET - i)
       placing = true

@@ -27,7 +27,7 @@ type Node = rec
 
 global nodes buffer LIMIT Node
 
-fn dynamic id int -> bool = id < -files.BUILTINS && id > -files.TOGGLES
+fn dynamic id int -> bool = id < -files.BUILTINS && id >= -files.BUILTINS - LIMIT
 fn index id int -> int = -id - files.BUILTINS - 1
 fn key i int -> int = -files.BUILTINS - 1 - i
 fn node id int -> ref Node = ref nodes[index id]

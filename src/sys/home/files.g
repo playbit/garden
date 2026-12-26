@@ -1,9 +1,10 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20
 
 type Entry = rec
+  view int,
   name buffer 255 byte,
   id int,
   desktop bool,
@@ -13,7 +14,8 @@ type Entry = rec
   revision std.fs.Token,
   conflict bool,
   pair bool,
-  combined bool
+  combined bool,
+  folder bool
 
 const LIMIT int = 128
 
@@ -54,11 +56,12 @@ global rows buffer LIMIT Entry
 global name buffer 255 byte
 global committed bool
 
--- The volume has one identity. A sheet belongs to the resolved file
--- on that volume, independent of the row used to reach it.
+-- A sheet belongs to the resolved file in the view it was opened in,
+-- independent of the row used to reach it.
 const VIEWS int = std.scene.host.CLIENTS - 1
 
 type Sheet = rec
+  view int,
   original int,
   scene u32,
   entry arr 32 byte,
@@ -68,23 +71,30 @@ type Sheet = rec
 global sheets arr VIEWS Sheet
 global working int = -1
 
-fn attached id int -> int = {
-  if id > 0 then for i in 0..VIEWS { if sheets[i].original == id then return i }
+fn attached t views.Target -> int = {
+  if t.file > 0 then for i in 0..VIEWS { if views.equal (owner i) t then return i }
   -1
 }
+
+fn owner i int -> views.Target = views.Target { sheets[i].view, sheets[i].original }
+
+-- The browser row of an open sheet's own file.
+fn rowof i int -> int = if sheets[i].view == views.PERSONAL then sheets[i].original else views.place (owner i)
 
 fn vacant -> int = {
   for i in 0..VIEWS { if sheets[i].original == 0 then return i }
   -1
 }
 
-fn target row Entry -> int = if row.desktop then row.target else row.id
+fn target row Entry -> views.Target = views.Target { row.view, (if row.desktop then row.target else row.id) }
 
 fn current pane ref Browser -> int = {
+  if views.dynamic pane.place.id then return attached (target (views.node pane.place.id).entry)
   let i = findfile pane.place.id
   if i < 0 then -1 else attached (target rows[i])
 }
 
+fn personal id int -> views.Target = views.Target { views.PERSONAL, id }
 fn duplicable t int -> bool = t >= 0 && !rows[t].conflict && !std.ap.equal rows[t].program (arr 32 byte)
 
 fn unsaved pane ref Browser -> bool = {
@@ -92,25 +102,31 @@ fn unsaved pane ref Browser -> bool = {
   i >= 0 && sheets[i].unsaved
 }
 
-fn sheetname i int -> str = {
-  if trial.owns i then return trial.title
+fn sheetname i int -> buffer 255 byte = {
+  if sheets[i].view != views.PERSONAL then return views.caption (owner i)
+  var name = buffer 255 byte
   let j = findfile sheets[i].original
-  if j >= 0 then rows[j].name else "Drawing"
+  for b in if trial.owns i then trial.title else if j >= 0 then rows[j].name else "Drawing" {
+    if name.len < 255 then push name b
+  }
+  name
 }
 
 type Binding = rec code arr 32 byte, argument arr 32 byte, missing bool
 
 -- Set only for an explicit Open. Keep the original selection until Add
 -- finishes, even if the selected row is an alias.
-global offer opt std.session.Record
+type Offer = rec view int, record std.session.Record
 
+global offer opt Offer
 global queries opt rchan arr 32 byte
 global replies opt wchan Binding
 global requests opt wchan Action
 
 type Answer = rec
   status std.fs.Status,
-  interrupted int,
+  interrupted views.Target,
+  folder bool,
   thumbnails bool,
   loaded bool
 
@@ -212,7 +228,7 @@ fn trialrequest action Action = {
   offer = None
   status = std.fs.Ok
   pending = action
-  working = if action == Update then attached trial.origin.id else trial.slot
+  working = if action == Update then attached (personal trial.origin.id) else trial.slot
   busy = true
   committed = false
   std.ui.again ()
@@ -260,7 +276,12 @@ fn ask pane ref Browser, action Action = {
     if working < 0 || i < 0 then return
     choice = rows[i]
   }
-  pending = action
+  if action == OpenLink then {
+    status = links.open pane
+    pending = Open
+    if status != std.fs.Ok then return std.ui.again ()
+  }
+  pending = if action == OpenLink then Open else action
   committed = false
   busy = true
   status = std.fs.Ok
@@ -286,7 +307,7 @@ fn ask pane ref Browser, action Action = {
   if action == Create then creating = (programs.current ()).hash
   if action == Create || action == Duplicate then {
     if std.ap.equal creating (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex creating) "" then done (Some std.fs.Unavailable)
-  } else dispatch action
+  } else dispatch pending
 }
 
 -- An exit can arrive during an unrelated request. Keep it on the
@@ -301,14 +322,20 @@ fn answer result opt Answer = {
     replaceimage = true
     return std.ui.again ()
   }
-  if reply.interrupted == 0 then return done (Some reply.status)
-  if reply.interrupted == trial.file then trial.interrupted ()
-  let i = findfile reply.interrupted
+  if reply.folder then return views.listed (reply.status == std.fs.Ok)
+  if reply.interrupted.file == 0 then return done (Some reply.status)
+  if reply.interrupted.view != views.PERSONAL then {
+    let row = views.place reply.interrupted
+    if row != 0 then (views.node row).entry.interrupted = true
+    return std.ui.again ()
+  }
+  if reply.interrupted.file == trial.file then trial.interrupted ()
+  let i = findfile reply.interrupted.file
   if i >= 0 then {
     rows[i].interrupted = true
     checkeditors ()
     if !busy && pane.editing == Browse && status == std.fs.Ok then {
-      reveal pane reply.interrupted
+      reveal pane reply.interrupted.file
       frame.open frame.FILES
     }
   }
@@ -353,9 +380,10 @@ fn done result opt std.fs.Status = {
   }
   if status != fs.Ok && working >= 0 && sheets[working].unsaved then {
     pane.editing = Browse
-    reveal pane sheets[working].original
+    reveal pane (rowof working)
   }
   checkeditors ()
+  views.stale ()
   if pending != Close && (status == fs.Ok || committed || unsaved pane) then {
     pane.editing = Browse
     if frame.front () == pane.window then ui.letgo ()
@@ -371,9 +399,26 @@ fn done result opt std.fs.Status = {
       if depth DESKTOP pane.place.root < 0 then visit pane GARDEN pane.place.id
     }
     if pending == Open || pending == Create || pending == Rename || pending == Duplicate then {
-      let opened = findfile sheets[working].original
-      if opened >= 0 then rows[opened].interrupted = false
-      reveal pane choice.id
+      if choice.view == views.PERSONAL then {
+        let opened = findfile sheets[working].original
+        if opened >= 0 then rows[opened].interrupted = false
+        reveal pane choice.id
+      } else {
+        let row = views.visit views.Target { choice.view, choice.id }
+        if row != 0 then {
+          (views.node row).entry.interrupted = false
+          reveal pane row
+        }
+        if let t = views.text then {
+          views.text = None
+          if let root = views.root t.view then launch.edit pane.window t.view root fs.FileRef { views.filesystem t.view, t.file } (views.caption views.Target { t.view, choice.id })
+          return ui.again ()
+        }
+        if views.exact choice.view then {
+          replaceimage = views.seen.drawing
+          return ui.again ()
+        }
+      }
     }
     if pane.place.id > 0 && findfile pane.place.id < 0 then reveal pane DRAWINGS
   }
@@ -385,7 +430,7 @@ fn done result opt std.fs.Status = {
 fn checkeditors = {
   for i in 0..BROWSERS {
     let pane = ref windows[i]
-    if pane.editing == Browse || pane.editing == Create then continue
+    if pane.editing == Browse || pane.editing == Create || pane.editing == OpenLink then continue
     let valid = if pane.editing == Duplicate then duplicable (original pane.place.id) else current pane >= 0
     if !valid then {
       pane.editing = Browse
@@ -420,13 +465,13 @@ fn error pane ref Browser -> str = {
   match status {
     fs.Busy => "Home is busy. Try again."
     fs.Occupied => "That name is already taken."
-    fs.Invalid => if pane.editing == Browse then "This session could not be opened." else "Use one name without a slash."
+    fs.Invalid => if pane.editing == OpenLink then "This is not a link to a file in Garden." else if pane.editing == Browse then "This session could not be opened." else "Use one name without a slash."
     fs.DanglingAlias => "This alias has lost its drawing."
     fs.Full => "No room for another file or view."
     fs.Conflict => "The file changed. Open it again to continue."
     fs.Unavailable => "The saved program is unavailable."
     fs.Denied => "No permission to change this file."
-    fs.Missing => "The file could not be found."
+    fs.Missing => if pane.editing == OpenLink || choice.view != views.PERSONAL then "This link leads to nothing you can open. The branch may be closed, or you may not have access." else "The file could not be found."
     fs.Damaged => "This drawing could not be read."
     _ => "The filesystem is unavailable."
   }
@@ -525,7 +570,8 @@ fn feedback pane ref Browser = {
     if unsaved pane && button 11 "Retry Save" icons.Reload false then ask pane Retry
     return
   }
-  if !busy && !unsaved pane && status == fs.Unavailable then if let record = offer then {
+  if !busy && !unsaved pane && status == fs.Unavailable then if let held = offer then {
+    let record = held.record
     ui.box { w = ui.FILL, pad = 12, gap = 7, color = look.colors.window } {
       ui.cuttitle choice.name look.colors.text ui.Start
       ui.text (error pane) look.colors.text
@@ -598,6 +644,7 @@ fn editor pane ref Browser = {
     Create => "New drawing"
     Alias => "Desktop alias"
     Duplicate => "Private copy of the last save"
+    OpenLink => "Open a link to a file"
     _ => "Rename"
   }
   ui.box { row = true, w = ui.FILL, padx = 10, pady = 8, gap = 10, across = ui.Center, color = look.colors.window } {
@@ -617,13 +664,16 @@ fn editor pane ref Browser = {
     if frame.front () == pane.window then for i in 0..ui.keyn {
       if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true
     }
-    let submit = ui.hinted 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = 2 } look.colors.text "Name" look.colors.quiet
+    let submit = ui.latin.field 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = 2 } look.colors.text (if pane.editing == OpenLink then "Paste a link (Command-V)" else "Name") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+      if what == ui.edit.PASTE then clip.requestpaste gesture
+      what != ui.edit.PASTE && clip.publish text
+    }
     if button 9 "Cancel" ui.icons.Cross false || cancel then {
       pane.editing = Browse
       if requester == pane.window then status = std.fs.Ok
       ui.letgo ()
       ui.again ()
-    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
+    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
   }
 }
 
@@ -657,7 +707,7 @@ const DATE_TIME int = -24
 const APPEARANCE int = -25
 const ACCOUNT int = -26
 const BUILTINS int = -ACCOUNT
-const TOGGLES int = BUILTINS + sources.LIMIT + 1
+const TOGGLES int = BUILTINS + sources.LIMIT + views.NODES + 1
 
 type Place = rec root int, id int, target running.Target
 
@@ -726,7 +776,7 @@ fn home id int = {
   frame.open frame.FILES
 }
 
-const NODES int = LIMIT + BUILTINS + sources.LIMIT + 64
+const NODES int = LIMIT + BUILTINS + sources.LIMIT + views.NODES + 64
 
 global outline buffer NODES int
 
@@ -742,6 +792,7 @@ fn setting id int -> bool = id <= NETWORK && id >= ACCOUNT
 fn parent id int -> int = {
   if running.item id then return CELLS
   if sources.dynamic id then return (sources.node id).parent
+  if views.dynamic id then return (views.node id).parent
   if setting id then return SETTINGS
   if id == NEW_CHAT then return AGENT
   if id == AGENT || id == PROJECT || id == DRAFTS then return SOURCES
@@ -778,6 +829,7 @@ fn title id int -> str = {
   if id == NEW_CHAT then return "New Conversation..."
   if id == SOURCES then return "Sources"
   if sources.dynamic id then return (sources.node id).name
+  if views.dynamic id then return views.title id
   if id == PROJECT then return "Garden"
   if id == REFS then return "Refs"
   if id == DRAFTS then return "Private branches"
@@ -793,6 +845,7 @@ fn title id int -> str = {
 fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   use std.ui.icons
   if id > 0 then return if parent id == DESKTOP then icons.ArrowNorthEast else icons.File
+  if views.dynamic id then return views.symbol id (expanded pane id)
   if id == SESSIONS then return icons.Session
   if id == SYSTEMS then return icons.DiskDrive
   if id == PERSONAL then return icons.Volume
@@ -835,6 +888,7 @@ fn folder id int -> bool = {
     let kind = (sources.node id).kind
     return kind == sources.Code || kind == sources.Work || kind == sources.Namespace || kind == sources.Branch
   }
+  if views.dynamic id then return views.folder id
   if sources.here id then return id != NEW_CHAT
   id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == CELLS || id == PROGRAMS || id == SETTINGS
 }
@@ -936,6 +990,10 @@ fn activate pane ref Browser = {
     }
     choice = rows[i]
     ask pane Open
+  } else if views.dynamic id then {
+    if !ready () || !views.opens id then return
+    choice = (views.node id).entry
+    ask pane Open
   } else if running.item id then separate pane else if sources.dynamic id then {
     let n = sources.node id
     if n.kind == sources.Draft then revision.reopen n.tag else separate pane
@@ -953,9 +1011,11 @@ fn disclose pane ref Browser, id int = {
 fn makeoutline pane ref Browser -> int = {
   trim outline
   if sources.dynamic pane.place.root then return sources.tree pane pane.place.root 0
+  if views.dynamic pane.place.root then return views.tree pane pane.place.root 0
   var selected = 0
   for n in 1..BUILTINS + 1 {
     let id = -n
+    if id == DEVICES then selected = views.outline pane selected
     if depth id pane.place.root < 0 then continue
     var p = id
     while p != pane.place.root && expanded pane (parent p) { p = parent p }
@@ -1149,7 +1209,7 @@ fn empty pane ref Browser, desktop bool = {
 
 fn info id int -> str = {
   if opening then return "Last seen"
-  let i = attached id
+  let i = attached (personal id)
   let row = findfile id
   if row >= 0 && rows[row].conflict then return "Needs review"
   if row >= 0 && rows[row].combined && i < 0 then return "Changes combined"
@@ -1231,7 +1291,7 @@ fn session pane ref Browser, i int, w int = {
   let row = rows[i]
   let t = if row.desktop then findfile row.target else i
   let id = if row.desktop then row.target else row.id
-  let view = attached id
+  let view = attached (personal id)
   let program = if t >= 0 then rows[t].program else arr 32 byte
   let compact = pane.height < 540 && pane.window != frame.FILES
   ui.box { row = true, w = ui.FILL, h = (if compact then 46 else 40), padx = (if compact then 18 else 20), across = ui.Center } {
@@ -1334,7 +1394,12 @@ fn directory pane ref Browser, id int = {
 fn category pane ref Browser, id int, w int = {
   use std.ui
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
-    if id == SYSTEMS then link pane PERSONAL (devices.summary ()) "Local" else if id == PERSONAL then {
+    if id == SYSTEMS then {
+      link pane PERSONAL (devices.summary ()) "Local"
+      for i in 0..views.nodes.len {
+        if views.nodes[i].kind == views.Project then link pane (views.key i) "Project" ""
+      }
+    } else if id == PERSONAL then {
       link pane DRAWINGS "Sessions" (if opening then look.words "" else look.num "" (split ()))
       link pane DESKTOP "Aliases" (if opening then look.words "" else look.num "" (rows.len - split ()))
     } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
@@ -1361,13 +1426,13 @@ fn footer pane ref Browser, id int, i int, w int = {
     let t = original id
     if t >= 0 && rows[t].conflict then {
       ui.rect { w = ui.FILL }
-      if !rows[t].pair || attached rows[t].id >= 0 then {
+      if !rows[t].pair || attached (personal rows[t].id) >= 0 then {
         if button 50 "Refresh" icons.Reload true then ask pane Browse
       } else if reviewing rows[t] then {
         if button 51 "Keep Both" icons.Copy true then ask pane Keep
       } else if button 52 "Review Changes..." icons.Window true then ask pane Review
     } else if i >= 0 then {
-      if duplicable t && (!rows[i].desktop || attached rows[t].id >= 0 || w >= 346) then {
+      if duplicable t && (!rows[i].desktop || attached (personal rows[t].id) >= 0 || w >= 346) then {
         if button 5 "Duplicate..." icons.Copy false then edit pane Duplicate (copyname pane)
       }
       if attached (target rows[i]) >= 0 then {
@@ -1423,7 +1488,7 @@ fn detail pane ref Browser, w int = {
   }
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.colors.window, clip = true } {
-    if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == CELLS then running.list pane else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
+    if views.dynamic id then views.view pane w else if sources.here id then sources.view pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.view pane w else if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == CELLS then running.list pane else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
       if id == FIND then finder.view pane w else if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
         heading (if rows[i].desktop then "Alias" else "Drawing")
         ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.colors.quiet
@@ -1432,7 +1497,9 @@ fn detail pane ref Browser, w int = {
   }
   if requester == pane.window then if offer then return
   if id == CELLS || id == LOCAL || id == INSTANCES then return
-  if sources.here id && pane.editing == Browse then sources.footer pane w else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
+  if views.dynamic id then {
+    if pane.editing == Browse && ready () && !unsaved pane then views.footer pane
+  } else if sources.here id && pane.editing == Browse then sources.footer pane w else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 
 -- A comparison is pinned to the complete filesystem selection.
@@ -1539,7 +1606,7 @@ fn comparison pane ref Browser, row Entry, w int = {
   }
   ui.box { w = ui.FILL, pad = 20, gap = 10 } {
     ui.title (if ready then "Keep both versions?" else "Changes need review") look.colors.text
-    if !row.pair then ui.para "Home can only compare two saved versions. All versions are still in the file history." look.colors.quiet else if attached row.id >= 0 then ui.para "Close this drawing and refresh to compare the offline saves." look.colors.quiet else if ready then {
+    if !row.pair then ui.para "Home can only compare two saved versions. All versions are still in the file history." look.colors.quiet else if attached (personal row.id) >= 0 then ui.para "Close this drawing and refresh to compare the offline saves." look.colors.quiet else if ready then {
       ui.para "The original keeps its name and aliases. The other version becomes an independent file in Personal / Drawings." look.colors.text
       property "New drawing" (recovered row)
       if std.ap.equal entries[0] entries[1] then {
