@@ -310,9 +310,11 @@ fn fill b ref Body, result int, text str, log bool = {
   b.state = data.Filled
 }
 
+-- A history visit has no edit target, even at a named ref's tip.
 fn opencommit pane ref files.Browser, hash str = {
   for i in 0..sources.nodes.len {
-    if sources.nodes[i].kind == sources.Branch && data.same sources.nodes[i].tag hash then {
+    let n = ref sources.nodes[i]
+    if n.kind == sources.Branch && data.same n.tag hash && sources.latest n == 0 then {
       let root = sources.key i
       files.visit pane root root
       files.expand pane root

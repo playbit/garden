@@ -546,6 +546,7 @@ fn landable t int -> bool = !live || diffs[t] == Filled && (!hassession[t] || co
 -- told before the first was settled is "somewhere": one name is kept,
 -- and the first must not be lost for the second.
 fn touched where str = {
+  sources.changed where
   for t in 0..threads.len {
     if where.len == 0 || same where (refname t) || same where (sessionname t) then {
       home.branch.changed t

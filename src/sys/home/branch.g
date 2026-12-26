@@ -1,6 +1,6 @@
 -- A browser owns its edit and its review. Only one window may change
 -- a thread at a time. Other windows can still read it or work elsewhere.
-type Action = enum#u32 New#0 | Edit#1 | Commit#2 | Merge#3 | Discard#4
+type Action = enum#u32 New#0 | Edit#1 | Commit#2 | Merge#3 | Discard#4 | Promote#5
 
 type Step = enum#u32 Idle#0 | Naming#1 | Probe#2 | Fork#3 | Session#4 | Opening#5 | Read#6 | Editing#7 | Save#8 | DraftDiff#9 | Head#10 | Compare#11 | Review#12 | Recheck#13 | Clean#14 | Publish#15 | Integrate#16 | Verify#17 | VerifyDraft#18 | Failed#19 | Done#20 | CleanTree#21 | VerifyTree#22
 
@@ -12,6 +12,7 @@ type Page = rec
   name buffer 592 byte,
   draft real.Draft,
   head buffer 64 byte,
+  stable buffer 64 byte,
   field std.ui.Field,
   code arr 65536 byte,
   input arr 128 byte,
@@ -82,6 +83,12 @@ fn begin pane ref files.Browser, action Action, t int, name str = {
     std.ui.again ()
     return
   }
+  if action == Promote then {
+    if holds data.STABLE then return fail p "Finish reviewing stable in the other browser first."
+    trim p.stable
+    p.head = look.words name
+    return ask p Head
+  }
   if t <= data.STABLE || t >= data.threads.len || data.concluded t then return
   if holds t || data.landwait[t] then return fail p "Finish the other operation on this branch first."
   if action == Discard then {
@@ -115,7 +122,7 @@ fn sendone g ref std.gateway.Gateway, window int -> bool = {
   use std.gateway
   let p = page window
   let r = data.refname p.thread
-  let s = data.sessionname p.thread
+  let s = if p.action == Promote then r else data.sessionname p.thread
   let main = look.words "main"
   let check = gateway.SOURCE_IF_SESSION
   let definition = check | gateway.SOURCE_DEFINITION
@@ -128,9 +135,9 @@ fn sendone g ref std.gateway.Gateway, window int -> bool = {
     Save => real.Query { op = gateway.SourcePut, flags = definition, session = s, where = r, name = p.name }
     CleanTree | VerifyTree => real.Query { op = gateway.SourceHash, where = p.head }
     DraftDiff => real.Query { op = gateway.SourceDiff, flags = check, session = s, where = r }
-    Compare => real.Query { op = gateway.SourceDiff, where = main, other = p.head }
+    Compare => real.Query { op = gateway.SourceDiff, where = (if p.action == Promote then p.stable else main), other = p.head }
     Publish => real.Query { op = gateway.SourceCommit, flags = check, session = s, where = r }
-    Integrate => real.Query { op = gateway.SourceMerge, where = main, other = p.head }
+    Integrate => real.Query { op = gateway.SourceMerge, where = (if p.action == Promote then r else main), other = p.head }
     Idle | Naming | Editing | Review | Failed | Done => return false
   }
   let guard = if q.flags & check != 0 then sha256 (encode p.draft) else arr 32 byte
@@ -185,7 +192,7 @@ fn busy t int -> bool = data.activity[t].len > 0 || data.waiting t > 0 || data.l
 fn changed t int = {
   for i in 0..files.BROWSERS {
     let p = ref pages[i]
-    if p.action == Merge && p.thread == t then p.changed = true
+    if (p.action == Merge || p.action == Promote) && p.thread == t then p.changed = true
   }
 }
 
@@ -225,10 +232,47 @@ fn check p ref Page, result int, text str = {
   } else ask p Integrate
 }
 
+-- Compare two immutable commits. A moved main cannot redirect the
+-- promotion. Check the destination again before merging into stable.
+fn promotion p ref Page, result int, text str, err str = {
+  if p.changed && p.step != Integrate then return fail p "Stable changed. Review the comparison again."
+  if p.step == Head || p.step == Recheck then {
+    var stable = buffer 64 byte
+    if result == 0 && !real.cut && text.len == 65 && text[64] == 10 && look.ishex text[0..64] then {
+      stable = look.words text[0..64]
+    } else if result == 0 || !real.noref () then return fail p "Cannot read stable. Refresh the project and try again."
+    if p.step == Recheck then {
+      if !data.same stable p.stable then return fail p "Stable changed. Review the comparison again."
+      return ask p Integrate
+    }
+    p.stable = stable
+    if stable.len > 0 then return ask p Session
+    p.step = Review
+    return
+  }
+  if p.step == Session then {
+    if result == 0 then return fail p "A Source session is named stable. Finish that session before promoting."
+    if result != std.gateway.SOURCE_CHANGED then return fail p "Could not verify the stable ref. Try again."
+    if data.same p.stable p.head then return finish p "Stable already points to this commit."
+    return ask p Compare
+  }
+  if result != 0 then return fail p (if err.len > 0 then err else "Source could not complete the promotion.")
+  if p.step == Compare then {
+    if real.cut then return fail p "This comparison is too large. Review it in Source before promoting."
+    summary p text
+    p.step = Review
+  } else if p.step == Integrate then {
+    data.touched "stable"
+    sources.refresh (files.bywindow p.window)
+    finish p "Merged the reviewed commit into stable. Existing sessions keep their revisions."
+  }
+}
+
 fn answer window int, result int, text str, err str = {
   let p = page window
   let t = p.thread
   let step = p.step
+  if p.action == Promote then return promotion p result text err
   if step == Probe then {
     if t != data.threads.len then return fail p "Another branch was created. Start again."
     if result == 0 then return fail p "This branch number is already in use in Source."
@@ -331,6 +375,7 @@ fn label p ref Page -> str = {
     if p.action == Edit then return "Draft Saved"
     if p.action == Commit then return "Committed"
     if p.action == Merge then return "Merged"
+    if p.action == Promote then return "Stable"
     return "Discarded"
   }
   match p.action {
@@ -339,6 +384,7 @@ fn label p ref Page -> str = {
     Commit => "Commit Draft"
     Merge => "Merge into main"
     Discard => "Discard Branch"
+    Promote => "Review Promotion"
   }
 }
 
@@ -351,6 +397,7 @@ fn confirm p ref Page = {
     return ask p Save
   }
   if p.step != Review then return
+  if p.action == Promote then return ask p Recheck
   if p.action == Discard then {
     data.discard t
     finish p "Closed without merging. The conversation and source remain available to read."
@@ -391,7 +438,20 @@ fn view pane ref files.Browser, width int = {
     ui.cuttitle (label p) look.colors.text ui.Start
   }
   ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 14, scroll = true, color = look.colors.window } {
-    if p.action == New then {
+    if p.action == Promote then {
+      files.heading "Garden  /  main"
+      ui.para (look.sourcehash p.head) look.colors.text
+      if p.stable.len > 0 && (reviewing || p.step == Done) then {
+        ui.title "Stable at review" look.colors.text
+        ui.para (look.sourcehash p.stable) look.colors.quiet
+      }
+      if reviewing then {
+        files.rule ()
+        ui.title (if p.stable.len == 0 then "Create stable?" else "Changes from stable") look.colors.text
+        if p.summary.len > 0 then ui.para p.summary look.colors.text else if p.stable.len > 0 then ui.para "No definition changes." look.colors.quiet
+        ui.para "Promote merges this commit into stable. Running programs, drawings and the next boot stay unchanged." look.colors.quiet
+      }
+    } else if p.action == New then {
       files.heading "Start from main"
       ui.para "Work on a separate branch of Garden. You can edit its code yourself or ask Agent later." look.colors.quiet
     } else {
@@ -431,7 +491,7 @@ fn view pane ref files.Browser, width int = {
         ui.para "Run Draft opens a separate window. The snapshot and other windows keep their revisions." look.colors.quiet
       }
     }
-    if p.step == Done && p.action != Edit then {
+    if p.step == Done && p.action != Edit && p.action != Promote then {
       if p.head.len > 0 then {
         ui.title "Branch commit" look.colors.text
         ui.para (look.sourcehash p.head) look.colors.quiet
@@ -448,6 +508,10 @@ fn view pane ref files.Browser, width int = {
     if p.step == Failed then {
       if look.button 1 "Back" false then { let _ = leave pane }
     } else if p.step == Done then {
+      if p.action == Promote then {
+        if look.button 2 "Done" true then { let _ = leave pane }
+        return
+      }
       let changes = p.action == Edit || p.action == Commit
       let entry = if p.action == Edit then sources.runnable pane.place.id else 0
       let run = entry != 0 && !data.concluded t && sharing.phase == sharing.Closed && launch.owner == 0
@@ -464,7 +528,7 @@ fn view pane ref files.Browser, width int = {
       if look.button 1 "Cancel" false then {
         p.step = Idle
         ui.again ()
-      } else if look.button 2 (if editing then "Save Draft" else if naming then "Create Branch" else if p.action == Commit then "Commit" else if p.action == Merge then "Merge into main" else "Discard Branch") true then confirm p
+      } else if look.button 2 (if editing then "Save Draft" else if naming then "Create Branch" else if p.action == Commit then "Commit" else if p.action == Merge then "Merge into main" else if p.action == Promote then "Promote to stable" else "Discard Branch") true then confirm p
     }
   }
 }

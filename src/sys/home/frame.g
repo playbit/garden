@@ -123,7 +123,7 @@ fn label id int -> buffer 64 byte = {
     let c = data.cellindex id
     if c >= 0 then return data.cells[c].label
   }
-  look.words "Home"
+  look.words (if id == HOME && files.available () then "Project Tools" else "Home")
 }
 
 fn bring id int = {
@@ -179,10 +179,6 @@ fn sync = {
   if !started then {
     started = true
     bring (if files.available () then FILES else HOME)
-    if files.available () then {
-      bring HOME
-      rail.choose FILES
-    }
   }
   var i = count
   while i > 0 {
@@ -263,8 +259,8 @@ fn command k int, name str -> bool = {
 fn commands which int, id int = {
   let pane = files.bywindow (if isbrowser id then id else FILES)
   if which == 0 then {
-    if command 1 "Show Home" then open HOME
-    if files.available () then if command 2 "Drawings" then open FILES
+    if command 1 "Show Home" then open (if files.available () then FILES else HOME)
+    if files.available () then if command 2 "Drawings" then files.home files.DRAWINGS
     if isapp id then {
       let app = ref launch.windows[APP - id]
       if command 5 "Show Source" then revision.inspect app.hash 0 app.space
@@ -329,11 +325,11 @@ fn commands which int, id int = {
       if panelfits && command 2 (if panelopen then "Hide Conversation" else "Show Conversation") then panelopen = !panelopen
     }
   } else {
-    if command 1 "Home" then open HOME
     if files.available () then for i in 0..files.BROWSERS {
       let target = FILES - i
       if (i == 0 || index target >= 0) && command (20 + i) (label target) then open target
     }
+    if command 1 (label HOME) then open HOME
     for i in 0..revision.WINDOWS {
       let target = CODE - i
       if index target >= 0 && command (30 + i) (label target) then open target

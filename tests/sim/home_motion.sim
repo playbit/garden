@@ -15,7 +15,7 @@ boot _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
 # for the active one, and the date Skyview shows.
 find width "box at \S+ (\S+)x\S+ .* color 3c003b943b713b5f radius \d+ \[input\]"
 find garden "glyph-run at \S+,8 .* color (\w+) \"My Garden\""
-find home "glyph-run at \S+,8 .* color (\w+) \"Home\""
+find tools "glyph-run at \S+,8 .* color (\w+) \"Project Tools\""
 find clock "\"(\w+ \w+ \d+, \d+:\d+)\""
 
 # Ready: Home has said so and nothing is left to happen.
@@ -23,7 +23,6 @@ run idle
 expect event "home: on screen"
 expect width == 771
 expect garden == 3c002c442b9e2a2a
-expect home == 3c00366f36053565
 freeze 300ms
 
 # A double-click on the grip maximizes in 180 ms.
@@ -162,21 +161,32 @@ expect width == 856
 run leave+350ms
 expect width == 771
 
-# The windows' last pixel eases for 180 ms more, then all is at rest.
+# The window's last pixel eases for 180 ms more, then all is at rest.
 run leave+450ms
 expect garden == 3c002c442b9e2a2a
-expect home == 3c00366f36053565
 mark rest
 run +1s
 expect no event "present"
 
-# Option-Command-Right makes the window beside it the active one.
+# Open Project Tools from the + after My Garden.
+do input move 819 44
+do input down left
+do input up left
+run +500ms
+do input move 850 146
+do input down left
+do input up left
+run +1s
+expect garden == 3c00366f36053565
+expect tools == 3c002c442b9e2a2a
+
+# Option-Command-Left makes My Garden active again.
 do input key 125 down
 do input key 56 down
-do input key 106 down
-do input key 106 up
+do input key 105 down
+do input key 105 up
 do input key 56 up
 do input key 125 up
 run +1s
-expect garden == 3c00366f36053565
-expect home == 3c002c442b9e2a2a
+expect garden == 3c002c442b9e2a2a
+expect tools == 3c00366f36053565

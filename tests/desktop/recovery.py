@@ -85,7 +85,7 @@ def caption_menu(garden):
 def show_home(garden):
     # Installed Home opens the file browser first. Give the developer
     # window a full display so both the sidebar and composer fit.
-    select_window(garden, "Home")
+    select_window(garden, "Project Tools")
     garden("input", "key 125 down", "key 42 down", "key 33 down", "key 33 up", "key 42 up", "key 125 up")
     wait_fullscreen(garden)
 

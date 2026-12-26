@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46 | AskRefName#47
 
 type Ask = rec
   kind RequestKind,
@@ -205,6 +205,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
     AskDraftHash => if other.len == 0 then Query { op = gateway.SourceHash, where = where, name = key name } else Query { op = gateway.SourceHash, flags = gateway.SOURCE_IF_SESSION, session = data.workname where, where = where, name = key name, base = look.unhex other }
     AskHistory => Query { op = gateway.SourceLog, where = where }
     AskBefore | AskAfter => Query { op = gateway.SourceShow, flags = gateway.SOURCE_DEFINITION, where = where, name = key name }
+    AskRefName => Query { op = gateway.SourceSessions, session = where }
     AskRef | AskSnapshot => Query { op = gateway.SourceLog, flags = gateway.SOURCE_HEAD, where = where }
     AskTree => Query { op = gateway.SourceList, where = where, name = sources.path asks[i].cell }
     AskBody => Query { op = gateway.SourceShow, flags = gateway.SOURCE_DEFINITION, where = where, name = sources.path asks[i].cell }
@@ -417,7 +418,8 @@ fn finish result int = {
   if a.kind == AskEditor then editor.answer result text err
   if a.kind == AskEntry && running.item a.cell then running.received a outcome text else sharing.answer a outcome text err
   if cut then print "home: a source operation's output exceeded its buffer\n"
-  if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
+  let absent = result == std.gateway.SOURCE_CHANGED && (a.kind == AskRefName || a.kind == AskBranch && (branch.page a.cell).step == branch.Session)
+  if !absent && result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
     print "home: the source graph said: "
     printbytes err
   }
@@ -437,7 +439,13 @@ fn finish result int = {
       n.state = data.Unasked
     }
   }
-  if a.kind == AskRef then sources.resolved a.cell result text
+  if a.kind == AskRef || a.kind == AskRefName then {
+    let tip = ref sources.tips[a.cell]
+    if tip.dirty then {
+      tip.dirty = false
+      tip.state = data.Unasked
+    } else if a.kind == AskRef then sources.head a.cell result text else sources.checked a.cell result a.other
+  }
   if a.kind == AskTree then {
     sources.listed a.cell result sources.listing
     trim sources.listing

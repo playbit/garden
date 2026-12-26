@@ -457,11 +457,12 @@ a value that affects the output each time. On UART, match the two
 reports microseconds by phase and output bytes. A previously compiled
 program may already be present, in which case there is no compiler job.
 
-1. In Home, open **Source**, edit a definition on main, save and commit
-   the draft. For example, change the value of `sys.home.frame.BAR`.
+1. Open **Sources → Garden → Refs → main**, select `sys.home.frame` and
+   choose **Edit namespace...**. Change `BAR`, save and commit the draft.
    Tap **Keys** in the namespace editor to type without a keyboard.
    **Shift** affects the next character and **#+=** opens punctuation.
-2. Return to main and select **Use this system on…** then **This instance**.
+2. Open **Instances → This instance** and choose **Review System...**.
+   Check the commit and choose **Request Review**.
    The request identifies the commit even if main later moves.
 3. Touch both bottom corners together and lift, or press **F12**.
    Compare the commit on the Pi's review screen with the one in Home.
@@ -906,8 +907,9 @@ current boot.
 
 The first launch imports a copy of `src/`, starts `main` and `upstream`
 together, stages `sys.garden.main` and activates it. The shipped root selects
-Home with [Drawings](#drawings-in-home). My Garden opens first. Choose
-**+ → Home** and expand the window for the source browser and conversations.
+Home with [Drawings](#drawings-in-home). My Garden opens on its own.
+Choose **Sources** to browse code or conversations. **+ → Project Tools**
+opens the three-pane developer window.
 Setup waits for the desktop to confirm and the temporary VM to stop
 before publishing `disk.img`. Keep its private `build-cache.key` with it.
 The temporary installation reuses an existing key.
@@ -1398,8 +1400,9 @@ else
 fi
 ```
 
-Choose **+ → Home**, expand it, open Source and select `sys.garden.main`. Inspect `#gateway`
-under This instance to see its read-only Instance. Use `garden tree`
+Choose **Sources → Garden → Refs → main** and select `sys.garden.main`.
+Inspect `#gateway` under **Instances → This instance → Running Cells**
+to see its read-only Instance. Use `garden tree`
 or `garden shot -f "_build/$name.png"` after presentation. On a later
 launch use just `garden boot background=1 service=0 network=0` with
 the same profile and name. Keep the foundation and compiler grants
@@ -1419,8 +1422,8 @@ With the verified gateway, use `garden src build` and
 or a different build-cache key, the desktop keeps inspection, Source
 and halt without application management.
 
-After the installed desktop confirms, open **Source** on **main** in Home.
-Choose **Use this system on…**, check the commit and select **This instance**.
+After the installed desktop confirms, open **Instances → This instance**.
+Choose **Review System...**, check the commit and select **Request Review**.
 The gateway keeps the latest suggestion until Home disconnects. Main may
 advance without changing the request.
 
@@ -2575,8 +2578,8 @@ printed in the inspector is the one saved with the drawing.
 The square moves the window to a fullscreen space. Control-Escape
 returns it to the rail. Drag the caption to move or the side grip to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
-the file list. Choose **Drawings** in Home's sidebar to reopen it.
-Use **+** to switch between Home, browsers and open drawings,
+the browser. Choose **+ → My Garden** to reopen it.
+Use **+** to switch between Project Tools, browsers and open drawings,
 including windows offscreen.
 
 ### Editing a supplied text file

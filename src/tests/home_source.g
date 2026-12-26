@@ -209,6 +209,7 @@ fn crowded = {
 fn runtimebuilt = {
   use sys.home.editor sys.home sys.home.data
   let result = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+  editor.session = data.sessionname 2
   data.management = false
   editor.phase = editor.Building
   editor.answer 0 result ""
@@ -217,6 +218,9 @@ fn runtimebuilt = {
   editor.phase = editor.Building
   editor.answer 0 result ""
   assert editor.phase == editor.Choosing && data.same editor.digest result[0..64]
+  assert data.same editor.session (data.sessionname 2)
+  editor.close ()
+  assert editor.session.len == 0
 }
 
 -- The same linked word in two sibling blocks can name different definitions.

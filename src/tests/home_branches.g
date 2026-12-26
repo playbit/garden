@@ -1,6 +1,7 @@
 -- run: home_source: independent source visits keep their commits
 -- run: home_branches: stale draft, exact merge and concurrent changes
 -- run: home_source: branch drafts and late comparisons stay separate
+-- run: home_branches: stable promotion checks its destination and keeps the reviewed commit
 -- Each Agent branch is a stable object even when the title changes.
 -- A Source notification invalidates both sides of an in-flight comparison.
 fn main = {
@@ -53,18 +54,24 @@ fn main = {
   editing ()
   preview ()
   print "home_source: branch drafts and late comparisons stay separate\n"
+  promotion ()
 }
 
 -- A ref can move while one browser is waiting for a definition.
 -- A visit or a late gateway answer must never switch to the other tip.
 -- Run uses the selected snapshot even after main moved.
+-- Upstream shares main's new tip and stable holds the previous one.
+-- Neither history visit can borrow the edit target of a named ref.
 fn sourcebrowser = {
-  use sys.home.sources sys.home sys.home.real sys.home.files sys.home.data
+  use sys.home.sources sys.home sys.home.real sys.home.data sys.home.files sys.home.work std.gateway
   real.cut = false
   real.nasks = 0
   real.nsent = 0
   let head = "1020304050607080900010203040506070809000102030405060708090000000\n"
-  sources.resolved 0 0 head
+  sources.head 0 0 head
+  assert real.nasks == 1 && real.asks[0].kind == real.AskRefName
+  real.nsent = 1
+  real.finish gateway.SOURCE_CHANGED
   let root = sources.tips[0].id
   assert sources.dynamic root
   sources.listed root 0 "-- top\nnamespace tide_clock  -- Sample tides\n"
@@ -78,8 +85,10 @@ fn sourcebrowser = {
   files.visit b files.SOURCES files.REFS
   assert files.makeoutline a == 3
   assert files.outline.len == 5
-  sources.resolved 0 0 "2020304050607080900010203040506070809000102030405060708090000000\n"
+  assert sources.editable root == data.MAIN && sources.editable item == data.MAIN
+  sources.checked 0 gateway.SOURCE_CHANGED (home.look.words "2020304050607080900010203040506070809000102030405060708090000000")
   assert sources.tips[0].id != root
+  assert sources.editable root == -1 && sources.editable item == -1
   assert data.same (sources.node (sources.node item).root).tag head[0..64]
   assert a.place.id == item && b.place.id == files.REFS
   assert sources.runnable space == space && sources.runnable (item - 1) == space
@@ -105,9 +114,9 @@ fn sourcebrowser = {
   assert real.queue real.AskTree latest "" "" ""
   real.nsent = 1
   let tx, rx = channel std.scene.Msg 1
-  var g = std.gateway.Gateway { out = tx, inbox = rx }
+  var g = gateway.Gateway { out = tx, inbox = rx }
   var part = arr 1024 byte
-  store part 0 (u32 std.gateway.MsgSourceOut)
+  store part 0 (u32 gateway.MsgSourceOut)
   store part 4 (u32 1016)
   part[8] = 45
   part[9] = 45
@@ -130,6 +139,17 @@ fn sourcebrowser = {
   sources.preview (ref sources.previews[1]) caption
   assert real.nasks == 1 && data.same real.asks[0].where (sources.node latest).tag
   real.nasks = 0
+  sources.checked 2 gateway.SOURCE_CHANGED (sources.node latest).tag
+  sources.checked 1 0 (sources.node latest).tag
+  assert sources.tips[1].id == 0 && sources.tips[1].state == data.Refused
+  sources.checked 1 gateway.SOURCE_CHANGED (sources.node root).tag
+  work.opencommit b (sources.node latest).tag
+  let detached = b.place.root
+  assert sources.editable detached == -1 && sources.latest (sources.node detached) == 0
+  work.opencommit b head[0..64]
+  assert b.place.root != detached && b.place.root != root && sources.editable b.place.root == -1
+  work.opencommit b (sources.node latest).tag
+  assert b.place.root == detached && sources.editable latest == data.MAIN
   print "home_source: independent source visits keep their commits\n"
 }
 
@@ -315,4 +335,60 @@ fn preview = {
   (branch.page editor).step = branch.Editing
   sources.returnto space
   assert frame.opening == editor && (branch.page editor).step == branch.Editing
+}
+
+-- Promotion uses the commit that was displayed, even when main moves.
+-- Changing the destination requires another review.
+-- A session named stable can disappear after HEAD returned its base.
+fn promotion = {
+  use sys.home.branch sys.home sys.home.data sys.home.real std.gateway
+  let a = home.files.bywindow home.frame.FILES
+  let p = branch.page a.window
+  let old = "1020304050607080900010203040506070809000102030405060708090000000\n"
+  let head = "2020304050607080900010203040506070809000102030405060708090000000\n"
+  assert branch.leave a
+  real.nasks = 0
+  real.nsent = 0
+  home.sources.tips[1].state = data.Asked
+  home.sources.head 1 0 head
+  assert real.nasks == 1 && real.asks[0].kind == real.AskRefName
+  real.nsent = 1
+  data.touched "stable"
+  real.finish gateway.SOURCE_CHANGED
+  assert home.sources.tips[1].state == data.Unasked
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 head ""
+  data.touched "stable"
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  assert p.step == branch.Failed && branch.leave a
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 head ""
+  assert p.step == branch.Session
+  branch.answer a.window 0 "main ..." ""
+  assert p.step == branch.Failed && branch.leave a
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 old ""
+  assert p.step == branch.Session
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  assert p.step == branch.Compare
+  branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  assert p.step == branch.Review
+  branch.confirm p
+  branch.answer a.window 0 head ""
+  assert p.step == branch.Failed && branch.leave a
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 old ""
+  assert p.step == branch.Session
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  branch.answer a.window 0 "~ tide_clock.caption\n" ""
+  data.touched "main"
+  branch.confirm p
+  branch.answer a.window 0 old ""
+  let tx, rx = channel std.scene.Msg 1
+  var g = gateway.Gateway { out = tx, inbox = rx }
+  assert p.step == branch.Integrate && branch.sendone (ref g) a.window
+  let merge = try recv g.inbox
+  assert load u32 merge 8 == u32 gateway.SourceMerge
+  assert data.same merge[128..134] "stable" && data.same merge[792..856] head[0..64]
+  print "home_branches: stable promotion checks its destination and keeps the reviewed commit\n"
 }

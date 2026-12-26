@@ -217,11 +217,11 @@ sequenceDiagram
   participant S as Scenario
   participant H as Home
   participant D as Display
-  S->>H: press, at 1110 ms
-  Note over H: the motion starts at 1110 ms
-  H->>D: present 13, at 1200 ms: its age is 90 ms
-  D->>S: shown 13, at 1217 ms
-  S->>S: tree and shot of frame 13
+  S->>H: press, at 1093 ms
+  Note over H: the motion starts at 1093 ms
+  H->>D: present 12, at 1183 ms: its age is 90 ms
+  D->>S: shown 12, at 1200 ms
+  S->>S: tree and shot of frame 12
 ```
 
 [home_motion.sim](../tests/sim/home_motion.sim) does this for Home's grip, Skyview,
