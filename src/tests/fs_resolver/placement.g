@@ -97,10 +97,10 @@ fn cases = {
   let got = entry.name
   assert got.len <= 255 && got.len > 252 && resolver.equal got[got.len - suffix.len..got.len] suffix
   assert (got.len - suffix.len) % 3 == 0 && resolver.equal long[0..got.len - suffix.len] got[0..got.len - suffix.len]
-  let empty = edit 0 0x9abc ""
+  var empty = edit 0 0x9abc ""
   assert resolver.equal (names.conflict ".hidden" empty 1) ".hidden [conflict: 9abc]"
   assert resolver.equal (names.conflict "end." empty 2) "end. [conflict: 9abc 2]"
-  let label = edit 0 1 long
+  var label = edit 0 1 long
   let trimmed = names.conflict "a.x" label 1
   assert trimmed.len <= 255 && trimmed[0] == 32 && trimmed[trimmed.len - 1] == 93
   print "fs_resolver: cycles and conflict names passed\n"

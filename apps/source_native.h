@@ -1,21 +1,7 @@
-/* Used by the native compiler tests and editable Pi image. Build input is
- * a checked stream or frozen closure, the optional runtime and pinned
- * support objects. The child has no endpoint to init or the service. */
+/* A compiler child receives only the immutable request and a reply
+ * channel. The caller retains the graph readers and admits the result. */
 extern const uint8_t sdk[], sdk_end[], page[], page_end[], target[];
-
-/* Enter the bootstrap G driver with the fork payload as its ordinary boot
- * argument. This wrapper is absent from the LLVM Source link. */
-void __real_cell_main(const struct sys_boot_info*);
-void native_main(const struct sys_boot_info*);
-void __wrap_cell_main(const struct sys_boot_info* boot) {
-    if (boot->entry == 1) {
-        struct sys_boot_info child = *boot;
-        child.entry = 0;
-        native_main(&child);
-        return;
-    }
-    __real_cell_main(boot);
-}
+void                 native_main(const struct sys_boot_info*);
 
 struct native_request {
     uint8_t           target[34], kind, writer;
@@ -23,9 +9,7 @@ struct native_request {
     struct build_link link;
     uint8_t           digest[32];
 } __attribute__((packed));
-_Static_assert(sizeof(struct native_request) == 104, "tests.compiler.guest request");
-
-int export_program(struct checker*, char*, struct out*, struct out*, bool, bool, const char*);
+_Static_assert(sizeof(struct native_request) == 104, "sys.compiler.guest request");
 
 static void native_interface(struct checker* ck, struct native_request* r) {
     /* The checked program carries its own boot type, program key,
@@ -40,35 +24,51 @@ static void native_interface(struct checker* ck, struct native_request* r) {
     }
 }
 
-static int native_checked(
-    struct graph* g, struct out* sink, bool runtime, const char* name, struct native_request* r) {
-    struct checker* ck = g->ck;
-    SAY("native: checking\n");
-    int status = export_program(ck, g->passes, sink, NULL, false, !runtime, name);
-    if (status || runtime)
-        return status;
-    native_interface(ck, r);
+#ifdef NATIVE_CHECKED
+    #include "tests/compiler/checked.h"
+#else
+/* Snapshot names before build_files reuses the graph workspace. */
+static int native_roots(struct graph* g, const char* name, uint8_t roots[96]) {
+    static const char* const entries[] = {
+        "sys.runtime.memcmp", "sys.runtime.memcpy", "sys.runtime.memset"
+    };
+    for (uint32_t i = 0; i < (name ? 1u : 3u); i++) {
+        const char*    entry = name ? name : entries[i];
+        const uint8_t* id = graph_model_source(g, entry);
+        if (!id) {
+            out_printf(g->err, "source: missing definition %s\n", entry);
+            return 2;
+        }
+        memcpy(roots + i * 32, id, 32);
+    }
     return 0;
 }
 
-#ifdef NATIVE_FROZEN
-/* Source independently derives the admission data and direct requirements.
- * The candidate receives only the root and immutable, length-prefixed records. */
+/* Independently check admission and direct requirements. Freeze the
+ * three runtime exports together so shared definitions occur once. */
 static int native_frozen(
-    struct graph* g, const char* name, const uint8_t root[32], struct native_request* r) {
-    int status = prepare_program(g->ck, g->passes, name);
-    if (status)
-        return status;
+    struct graph* g, const char* name, const uint8_t roots[96], struct native_request* r) {
     struct checker* ck = g->ck;
-    uint32_t        d = ck->root;
-    if (!ck->executable && hash_code((void*)g->passes, ck, d, ck->program_hash[d]) != HASH_OK)
-        return 2;
-    native_interface(ck, r);
+    if (name) {
+        int status = prepare_program(ck, g->passes, name);
+        if (status)
+            return status;
+        uint32_t d = ck->root;
+        if (!ck->executable && hash_code((void*)g->passes, ck, d, ck->program_hash[d]) != HASH_OK)
+            return 2;
+        native_interface(ck, r);
+        SAY("native: checking frozen application\n");
+    } else {
+        uint32_t exports[3];
+        int      status = check_runtime(ck, g->passes, exports);
+        if (status)
+            return status;
+    }
     struct share_inventory inv;
-    if (share_source(g, root, &inv) != SHARE_OK)
+    uint32_t               count = name ? 1 : 3;
+    if (share_source(g, roots, count, &inv) != SHARE_OK)
         return 2;
-    SAY("native: checking frozen application\n");
-    emit_bytes(NULL, (const char*)root, 32);
+    emit_bytes(NULL, (const char*)roots, count * 32);
     for (uint32_t i = 0; i < inv.count; i++) {
         const struct share_entry* e = &inv.entries[i];
         const uint8_t*            data;
@@ -122,8 +122,8 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
             memcpy(&size, e->payload, 4);
             struct sys_mem_info info;
             void*               bytes = cell_mem_map((int64_t)e->caps[0], &info);
-            if (!size || size > SYS_PROGRAM_SIZE_MAX || !bytes || size > info.size
-                || info.rights & SYS_RIGHT_WRITE)
+            if (!size || size > SYS_PROGRAM_SIZE_MAX || size > BUILD_BINARY_MAX || !bytes
+                || size > info.size || info.rights & SYS_RIGHT_WRITE)
                 return "invalid native result";
             memcpy(build_buffer + 32, bytes, size);
             sha256(build_buffer + 32, size, build_buffer);
@@ -181,7 +181,7 @@ static const char* native_build(
         }
         return "native compiler spawn failed";
     }
-    /* Synchronization witness for collection and cache tests. */
+    /* Count actual compiler launches, excluding authenticated cache hits. */
     if (r->kind) {
         char line[144] = "native: build ";
         graph_hex(job.identity.program, line + 14);
