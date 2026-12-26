@@ -61,3 +61,11 @@ that differ only in the constant, 16 alternating pairs:
 |---:|---:|
 | 80 | 90.5 ns (89.4 to 91.5) |
 | 96 | 98.2 ns (97.0 to 99.3) |
+
+## With the Appearance page
+
+The Appearance change adds two channels to the same offscreen Home and one
+more while its page is open. Measured with six drawings, that is 74 and
+75, and 78 with a model. By reading the source, the vault and the account
+make it 82, a model turn 83, and replies in flight 84 to 87. That is past
+80, so on 2026-12-26 Rasmus chose 96. The fullest Home was not booted.
