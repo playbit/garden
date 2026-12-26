@@ -16,4 +16,5 @@ order turned each time, none left out.
 | Synchronous | 1,045 (1,025 to 1,084) | 1,032 (1,023 to 1,048) |
 | Batched, 1,000 a doorbell | 5 (5 to 5) | 5 (5 to 5) |
 
-The ranges overlap. The flag shows no cost here.
+The ranges overlap. The flag shows no cost here. [On a Pi 5](sim-clock-pi5.md) a
+synchronous call is 2 % slower.
