@@ -30,7 +30,7 @@ fn show id int, revision std.fs.Token, side int = {
       }
     }
   }
-  ui.box { w = side, h = side, color = look.WHITE, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE } {
+  ui.box { w = side, h = side, color = look.colors.window, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.colors.outline } {
     if visible then ui.image.region image (i % 8 * SIDE) (i / 8 * SIDE) SIDE SIDE (side - 2) (side - 2) else files.largeicon ui.icons.File
   }
 }

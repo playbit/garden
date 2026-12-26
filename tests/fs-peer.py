@@ -73,7 +73,7 @@ def start_peer(stack, path, disk, line):
 
 
 def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin", cut=None,
-         cut_side=1, deny=False, scope=100, allocations=("", ""), observer=None):
+         cut_side=1, deny=False, scope=100, allocations=("", ""), observer=None, wire=None, pull_ids=None):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets, ExitStack() as stack:
         disks = (sender, receiver)
         # For the inventory cut, deliver the sender's initial RESTART and READY.
@@ -84,7 +84,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
         queued = bytearray()
         def start(i, restarting=False):
             role = "pull" if i else "send"
-            grant = "1010-1099" if deny and i else ids
+            grant = pull_ids if i and pull_ids else ids
             owner = "/apps/fspeer.g.bin"
             allocation = allocations[i]
             if cut is not None and not inventory_cut and i == cut_side and not restarting:
@@ -145,6 +145,8 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             for sock in select.select(ready, [], [], .04)[0]:
                 data = sock.recv(65536)
                 if data:
+                    if wire is not None and sock is peers[0][1]:
+                        wire.extend(data)
                     other = peers[1] if sock is peers[0][1] else peers[0]
                     if inventory_cut and recovered is None and sock is peers[0][1]:
                         n = min(opening, len(data))
@@ -156,6 +158,54 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 else:
                     open_ports.remove(sock)
         raise AssertionError("\n".join(log[-4400:] for log in logs))
+
+
+def check_projects(tmp):
+    owner, seeded, empty = [tmp / f"project-{n}.img" for n in range(3)]
+    for disk in (owner, seeded, empty):
+        with disk.open("wb") as out:
+            out.truncate(256 << 20)
+
+    selector = bytes(range(1, 17))
+    project = "fsids=project:" + selector.hex()
+    filesystem = hashlib.sha256(b"fs.project.1" + selector).digest()[:16]
+    wire = bytearray()
+
+    def author(log):
+        epoch = re.search(r"fspeer: author (\d+) (\d+)", log)
+        assert epoch, log[-3200:]
+        return "".join(f"{int(v):016x}" for v in epoch.groups())
+
+    def transfer(disk, epoch, ids, **options):
+        pair(owner, disk, epoch, ids, scope=1, allocations=(project, project), wire=wire, **options)
+
+    seed = fs_local.boot(owner, project + ":100-199", program="fs_project")
+    assert "fspeer: filesystem " + filesystem.hex() in seed, seed[-3200:]
+    transfer(seeded, author(seed), "100-199")
+    # Same disk, File ID and request ID. The private mount owns an independent history.
+    private = author(fs_local.boot(owner, "fsids=100-199", program="fs_project_clock"))
+    edit = author(fs_local.boot(owner, project + ":200-299", program="fs_project"))
+    fs_local.boot(owner, "", program="fs_project_clock")
+
+    transfer(seeded, edit, "200-299")
+    # A fresh recipient must reject the dependent edit and still accept a full replay.
+    transfer(empty, edit, "200-299", deny=True)
+    transfer(empty, author(seed), "100-199")
+    transfer(empty, edit, "200-299")
+    transfer(empty, edit, "200-299")
+    for disk in (seeded, empty):
+        assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
+        subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
+
+    assert b"GRDNFIL8" in wire and b"Fahrenheit" in wire
+    for allocation in (":300-399", ""):
+        log = fs_local.boot(owner, project + allocation, program="fs_project_values")
+        assert "mixed project values verified" in log, log[-3000:]
+    subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
+    stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
+    escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
+    assert b"Weather station" in wire and b"Clock" not in wire and escaped not in wire
+    print("fspeer: empty and seeded projects matched, missing ancestor refused, Clock stayed private")
 
 
 def check_boot_options(tmp, disk, epochs, filesystem):
@@ -178,6 +228,9 @@ def check_boot_options(tmp, disk, epochs, filesystem):
     log = boot("peer=0 first=1", "/apps/fstransport.g.bin")
     assert "fspeer= needs a peer, a filesystem and disjoint writer intervals" in log, log[-4000:]
     assert "holds the peer Channel" not in log and "bedrock: cell 11: exit 1:" in log, log[-4000:]
+    for value in ("project:abc", "project:" + "0" * 32, "project:" + "f" * 32 + ":"):
+        log = boot(f"fs=0 peer=1 first=2 fsids={value}", "/apps/fspeer.g.bin /apps/fstransport.g.bin")
+        assert "fsids=:" in log and "holds the peer Channel" not in log, log[-4000:]
     # The cross-mount fixture used request (17, 1) in both filesystems.
     # Damage the seeded filesystem's record, including any older disk copies.
     record = b"GRDNFIL7" + struct.pack("<QQ", 17, 1) + filesystem
@@ -330,7 +383,7 @@ def fault_service(tmp):
            "else tests.fspeerfault.stop 1")
     insert(tree / "sys/fs/publication.g", "var nextheads = buffer resolver.Head",
            "  if writing then tests.fspeerfault.projecting = true")
-    insert(resolver, "names.assign visible groups",
+    insert(resolver, "names.assign out groups",
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
     insert(peer, "let result = publish g (ref stage.start) stage.bytes",
            "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
@@ -345,6 +398,7 @@ def fault_service(tmp):
 def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="fspeer-") as path:
         tmp = Path(path)
+        check_projects(tmp)
         disks, epochs, external, base_author, filesystem = partition(tmp)
         grants = ("1000-1099", "2000-2099")
         check_boot_options(tmp, disks[0], epochs, filesystem)
@@ -380,7 +434,7 @@ def main():
         assert len(bundle) == 15  # eight physical rows and seven bodies
         scratch = tmp / "interrupted.img"
         copy_disk(disks[1], scratch)
-        pair(disks[0], scratch, epochs[0], grants[0], deny=True)
+        pair(disks[0], scratch, epochs[0], grants[0], pull_ids="1010-1099", deny=True)
         assert inspect(scratch) == before
         print("fspeer: refused out-of-range group, original generation reopened")
         recovered = pair(disks[0], scratch, epochs[0], grants[0], cut="inventory")

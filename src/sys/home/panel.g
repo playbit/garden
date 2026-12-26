@@ -8,7 +8,7 @@
 fn view w int = {
   use std.ui
   data.wantthreads ()
-  ui.box { w = w, h = ui.FILL, color = look.CHROME } {
+  ui.box { w = w, h = ui.FILL, color = look.colors.chrome } {
     ui.key 2
     conversation (w - 32)
     ui.key 3
@@ -377,13 +377,13 @@ const SHOWN_BYTES int = 32768
 
 -- A note in the chrome's grey: each of its lines centred, and wrapped
 -- where it is longer than room.
-fn note s str, room int = noted s look.DIMCHROME room
+fn note s str, room int = noted s look.colors.quiet room
 
 -- A note that waits, shimmering (std.ui.shimmer): white, which the
 -- shimmer draws at four tenths of its alpha between bands, the note's
 -- own grey, and at all of it in a band. So a line that waits is never
 -- fainter than one that does not.
-fn lit s str, room int = std.ui.shimmer { noted s look.ONCHROME room }
+fn lit s str, room int = std.ui.shimmer { noted s look.colors.text room }
 
 fn noted s str, color u64, room int = {
   use std.ui
@@ -396,8 +396,8 @@ fn noted s str, color u64, room int = {
 -- now.
 fn card m int, wide int = {
   use std.ui
-  ui.box { w = wide, padx = 12, pady = 10, gap = 10, color = look.BUTTON, radius = look.BUBBLEROUND } {
-    ui.para (data.text m) look.ONCHROME
+  ui.box { w = wide, padx = 12, pady = 10, gap = 10, color = look.colors.button, radius = look.BUBBLEROUND } {
+    ui.para (data.text m) look.colors.text
     ui.box { row = true, gap = look.GAP } {
       if look.button 1 "Reload" true then {
         data.answer m true
@@ -414,7 +414,7 @@ fn card m int, wide int = {
 -- Over the composer, why the last message was not kept, when it was
 -- not: the store is full. The draft stays in the field.
 fn refused = if data.refusal.len > 0 then {
-  std.ui.box { w = std.ui.FILL, padx = 16, pady = 8 } { std.ui.para data.refusal look.ONCHROME }
+  std.ui.box { w = std.ui.FILL, padx = 16, pady = 8 } { std.ui.para data.refusal look.colors.text }
 }
 
 -- ---- The composer ----
@@ -440,16 +440,16 @@ fn composer = {
   if data.concluded current then {
     if frame.front () == frame.HOME && ui.focus != 0 && !sign_in.dialog && !sharing.modal () && editor.phase == editor.Closed then ui.letgo ()
     ui.box { w = ui.FILL, padx = 16, pady = 8 } {
-      ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
+      ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.colors.quiet
     }
     ui.rect { h = 12 }
     return
   }
   ui.box { w = ui.FILL, padx = 16 } {
-    ui.box { w = ui.FILL, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, radius = look.BUBBLEROUND } {
+    ui.box { w = ui.FILL, pad = 4, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = look.BUBBLEROUND } {
       let row = if selected == PageCell then cell.selectedrow () else -1
       if !nochip && (selected == PageNode || row >= 0) then chip row
-      let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY (ui.latin.medium ()) { what gesture text =>
+      let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.colors.text "Let's make something" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
         if what == ui.edit.PASTE then clip.draftpaste gesture
         what != ui.edit.PASTE && clip.publish text
       }
@@ -488,25 +488,25 @@ fn composer = {
 -- right end takes it off the composer.
 fn chip row int = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.BUTTON, radius = look.CHIPROUND } {
+  ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.colors.button, radius = look.CHIPROUND } {
     var name = buffer 64 byte
     if selected == PageNode then {
       let e = path[depth - 1]
-      ui.icon (look.kindicon data.entries[e].kind) false
+      look.icon (look.kindicon data.entries[e].kind) look.colors.text
       name = look.path (data.fullname e)
     } else {
-      ui.icon ui.icons.Circle false
+      look.icon ui.icons.Circle look.colors.text
       data.add (ref name) data.cells[row].label
       data.add (ref name) " on "
       data.add (ref name) data.machines[data.cells[row].machine].name
     }
-    ui.cut name look.ONCHROME ui.Start
+    ui.cut name look.colors.text ui.Start
     ui.press 1 { w = look.ICON, h = look.ICON } { p =>
       if p.clicked then {
         nochip = true
         ui.again ()
       }
-      ui.icon ui.icons.Cross false
+      look.icon ui.icons.Cross look.colors.text
     }
   }
 }

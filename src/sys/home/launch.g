@@ -60,7 +60,9 @@ fn scoped supplied std.fs.Root, target std.fs.FileRef, name buffer 255 byte, rep
   let closed = fs.close session file.file 0 { }
   if closed.status != fs.Ok then return send reply starter.Started { status = closed.status }
   if file.info.file != target.file || !std.ap.equal file.info.filesystem target.filesystem then return send reply starter.Started { status = fs.Conflict }
-  run { grant = session, target = target, name = name, reply = reply }
+  let waiting, observer = fs.readonly (ref root) target.file
+  if waiting != fs.Ok then return send reply starter.Started { status = waiting }
+  run { grant = session, watch = try observer, target = target, name = name, reply = reply }
 }
 
 -- The browser supplies a resolved identity and a label for display.

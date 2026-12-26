@@ -22,7 +22,7 @@ fn main boot rchan sys.fs.Mount = {
       for i in first..end {
         let key = fs.key i
         let size = recordread key 0 probe
-        assert size >= fs.group_wire.HEADER && fs.group_wire.replay key size == std.fs.Ok
+        assert size >= fs.group_wire.HEADER && fs.group_wire.replay key size probe == std.fs.Ok
       }
     }
   }

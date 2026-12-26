@@ -49,9 +49,9 @@ fn visible b ref Branch, right bool = {
   expect b.file 1 name (epochs.descriptor body)
   expect b.alias 1 link ""
   assert (get b.alias).active && resolver.samefile (get b.alias).fields.alias.target (file b.file)
-  assert heads[0].id == b.file && resolver.samevalue heads[0].body (get b.file).fields.body
+  assert heads[0].id == b.file && resolver.samevalue heads[0].body rows[resolver.rowof rows (file b.file)].fields.body
   assert std.fs.same (sys.fs.publication.token heads[0].body.stamp) b.keys[1].publication
-  assert heads[1].id == 9 && resolver.samevalue heads[1].body (get 9).fields.body
+  assert heads[1].id == 9 && resolver.samevalue heads[1].body rows[resolver.rowof rows (file 9)].fields.body
   let hits = epochs.refs body
   assert hits.len == 2 && resolver.index.contains hits (file b.file) && resolver.index.contains hits (file b.alias)
   assert (epochs.refs (if right then "left save" else "right save")).len == 0
@@ -83,7 +83,7 @@ fn order a ref Branch, b ref Branch, right bool, kept epochs.Input, invalid epoc
   assert epochs.sameset expected neither.revisions[0].open
   assert rows.len == 2 && heads.len == 1 && epochs.bindings.len == 1
   expect 9 1 "unrelated" (epochs.descriptor "kept")
-  assert heads[0].id == 9 && sys.fs.resolver.samevalue heads[0].body (get 9).fields.body
+  assert heads[0].id == 9 && sys.fs.resolver.samevalue heads[0].body rows[sys.fs.resolver.rowof rows (file 9)].fields.body
   assert (epochs.refs "kept").len == 1 && (epochs.refs "right save").len == 0 && (epochs.refs "left save").len == 0
   epochs.rejected r epochs.Close { sha256 "both branches", expected }
   var unbased = b.keys

@@ -143,8 +143,8 @@ fn restore limit int -> std.fs.Status = {
       continue
     }
     if epoch_archive.active () then return fs.Damaged
-    if blobs.same wire[0..8] "GRDNFIL7" then {
-      let result = group_wire.replay k n
+    if compact.valid wire[0..8] n then {
+      let result = group_wire.replay k n wire[0..8]
       if result != fs.Ok then return result
       continue
     }

@@ -333,12 +333,20 @@ six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
 
-**Transition.** The current workflow below uses a Source ref and
-session per thread. In a [versioned project](source_plan.md#branches-and-checkpoints)
-one editable branch can serve both roles. A thread keeps its conversation
-and selected branch. Show the exact revision under review. Merge only
-that revision and keep the thread open if later edits remain. Verify this
-race before removing the session-versus-ref checks.
+**Target for [versioned projects](source_plan.md#branches-and-checkpoints).**
+Anna can open Main, her forecast and Ben's sensor fix in separate windows,
+compare and run each without switching the others. **Follow branch**
+shows saved changes as they arrive. **Copy revision link** names exactly
+what she saw. Distinguish the last received revision while offline.
+Opening a link requires access. Running a preview leaves deployment alone.
+
+Show who can see saved drafts when forking. Offer a private copy for a
+different audience. A thread keeps its conversation and branch. Review
+pins both inputs. If Anna saves A4 during review of A3, merge only A3
+and leave the thread open. Show both concurrent updates to Main and
+offer Compare and Resolve. Resume unfinished reviews after restart.
+Verify these cases before removing the separate Source ref and session
+checks in the current workflow below.
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source
@@ -1206,14 +1214,14 @@ and an ink. Inside a press, the folder and its label can change
 colour together without waking Home.
 
 ```text
-ui.icon icons.Folder 16 look.BLACK
-ui.states 0 look.WHITE
-ui.text "Documents" look.BLACK
-ui.states 0 look.WHITE
+ui.icon icons.Folder 16 look.colors.text
+ui.states 0 look.colors.accenttext
+ui.text "Documents" look.colors.text
+ui.states 0 look.colors.accenttext
 
-ui.icon icons.Folder 32 look.BLACK
-ui.icon icons.ChevronLeft 16 look.MUTED
-ui.icon maps.Entrance 24 look.BLACK
+ui.icon icons.Folder 32 look.colors.text
+ui.icon icons.ChevronLeft 16 look.colors.faint
+ui.icon maps.Entrance 24 look.colors.text
 ```
 
 Try a small G value for both stock and app artwork. It identifies a

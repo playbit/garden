@@ -74,14 +74,83 @@ A standalone text save adding the nearer declaration can instead make
 the unchanged spelling call `x.mine.a`. Show that change in the semantic
 diff. An index cannot secretly give identical inputs different meanings.
 
+The [host model test](../lang/test/edit_test.c) exercises the
+[edit planner](../lang/edit.h) against immutable files. Run
+`gmake _build/graphtest.ok` on the Mac. The reader must supply a complete
+resolved unit and be able to read it again with proposed bytes overlaid.
+A partial read cannot prove that every caller was considered.
+
+```mermaid
+flowchart LR
+  P["Pin with e calling x.a"] -->|add x.mine.a| T["Try the new file in memory"]
+  T -->|"a now names x.mine.a"| E["Splice x.a at the call"]
+  P -->|"original full form of e"| V["Compare every old definition"]
+  E -->|read both files again| V
+  V -->|same bindings| G["Two replacements conditional on the pin"]
+```
+
+The planner copies byte ranges from the original files, including free
+comments and whitespace. It uses the graph's move rules to compute the
+expected full forms. An in-place rename keeps its position. A definition
+moved to a different file takes its attached comments and goes last.
+A namespace move includes nested G files and binary leaves. If a local
+hides a new qualifier, retry with `@`. Refuse an edit whose result cannot
+be verified. A semantic diff compares full forms by name, so it shows
+`@x.a` changing to `@x.mine.a` even when the caller's file did not change.
+
+Only the fixture currently supplies pins and simulates publication.
+The filesystem must map paths at that pin to the observed entries,
+check grants and publish the whole group conditionally. The planner
+keeps no session, ref or binding table between calls.
+
 ### Branches and checkpoints
 
-Customize forks the selected revision. Save an experiment in a private
-collection or deliberately share its branch. Retain a meaningful point
-in history with a name and description. Merge by ancestry, preserving
-[structural conflicts](source.md#5-history-sync-and-merge), including
-a name that binds differently after merge. Publish reviewed resolutions
-against the versions seen. Stop on missing ancestry. Keep unsaved editor
+Customize forks a selected revision. Use the
+[filesystem's branches](file_system_plan.md#branches-in-one-history)
+for drafts, named checkpoints and [review in Home](home.md#3-threads).
+An application supplies the meaning of a merge. The filesystem retains
+the inputs, publishes a reviewed result and replicates it.
+
+Anna and Ben both start at Weather 100. Both move `weather.read` to
+`weather.sensor.read`. Anna adds `trend`, Ben fixes `poll` and they
+change `scale` differently. Anna continues to A4 during review of A3.
+
+```mermaid
+flowchart LR
+  R["Weather 100"] --> A["Anna A3"]
+  R --> B["Ben B2"]
+  A --> L["Anna A4 stays on her branch"]
+  A -->|"Main advances to A3"| M["Resolve scale on a working branch"]
+  B -->|"Review B2"| M
+  M -->|"Main still at A3"| T["Main includes A3 and B2"]
+```
+
+1. Pin the exact source and target heads. An input already incorporated
+   needs no work. Fast-forward to a reviewed descendant. Otherwise use
+   a verified common ancestor. Stop for missing ancestry. Reuse
+   [Source's three-way rules](source.md#5-history-sync-and-merge).
+2. Keep the move once, take `trend` and `poll`, and ask about `scale`.
+   Recheck bindings even in unchanged callers. A clean merge can advance
+   directly. For conflicts, use an ordinary editable branch with the
+   pinned inputs and outstanding decisions. Leave both originals alone.
+   Reopen, edit, run, share or discard the proposal. Compiling it cannot
+   settle a decision. Keep conflict markers out of program text.
+3. Publish conditionally against the reviewed target. Record both inputs
+   as ancestors even when choosing one side's bytes. A repeat merge of
+   B2 does nothing. A4 remains for later review. If Main moved, retain
+   the prepared result, compare it with the new Main and review changes
+   again. Reuse decisions only where the reviewed inputs still match.
+
+**Refactoring trial.** Compare inference from deleted and added names,
+optional validated move evidence from the editor, and persistent
+definition IDs. Race a move with a fix, identical moves, different
+destinations with and without a caller, and two identical bodies.
+Today's name comparison can retain both destinations without a conflict.
+Expose ambiguity. Test plain text saves with no hints. Evidence may help
+propose a merge. It must never change a program's meaning or source
+hash.
+
+Resume a saved review on another machine. Keep unsaved editor
 state local. Test restart, discard and a late third edit.
 
 ### Acceptance and retirement
@@ -98,7 +167,9 @@ state local. Test restart, discard and a late third edit.
   change before moving the editable system over.
 - As each project moves, stop advancing a parallel Source ref, meeting
   per-replica refs and writing a Source working root or namespace tree
-  solely for draft recovery. Use branch history for log and merge bases.
+  solely for draft recovery. Retire dedicated Source merge sessions
+  once an ordinary branch can resume an interrupted review after restart.
+  Use branch history for log and merge bases.
   Retire Home's fixed project-ref list as ordinary entries take over.
   Keep structural merge, published symbols, existing pins, boot choices,
   the host mirror and [stored readers](store.md#the-source-graph) for
