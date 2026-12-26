@@ -3593,6 +3593,9 @@ static int64_t fs_archive(uint64_t id[2]) {
     return archive;
 }
 
+/* Keep the installed Mount layout. Negative results are errors, zero
+ * selects the default filesystem and this success selects a project. */
+#define FS_MOUNT_PROJECT 1
 struct fs_mount {
     struct sys_cap_slot archive;
     uint64_t            root, id[2], epoch[2];
@@ -3698,6 +3701,8 @@ static int64_t fs_boot(void) {
     };
     memcpy(m.epoch, digest, sizeof m.epoch);
     if (fs_key_len == sizeof fs_key) {
+        if (archive > 0)
+            m.error = FS_MOUNT_PROJECT;
         sha256(fs_key, fs_key_len, digest);
         memcpy(m.id, digest, sizeof m.id);
         cell_assert(m.id[0] || m.id[1]);

@@ -910,7 +910,11 @@ grouped birth receives `Conflict` and can read the selected file again.
 The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
-The mount reads generations containing any mix of v1 through v7. New local publications use v7. The following legacy layouts remain readable. V2 recorded births and content replacements through the permanent root grant.
+The mount reads generations containing any mix of v1 through v7.
+New plain publications use v7 except for
+[inline project closes](#inline-plain-project-close-grdnfil8).
+The following legacy layouts remain readable. V2 recorded births and
+content replacements through the permanent root grant.
 
 | Offset | Bytes | Contents |
 | --- | --- | --- |
@@ -1150,6 +1154,50 @@ ledger. Copying or rolling back an allocator would reuse its authority.
 Within one boot a restarted service skips IDs already published in its
 granted range. Replacements retain the original ID even after range
 exhaustion. See [allocating and testing File IDs](running.md#local-file-service).
+
+### Inline plain project close (GRDNFIL8)
+
+Only an explicit plain project writes or accepts this record. It shares
+the generation keys, author and receipt identities and admission rules
+of v7. Projects replay interleaved records, including all older layouts.
+Other mounts continue to use their existing writers. An earlier reader
+that encounters the new tag refuses the archive.
+
+| Offset | Bytes | Contents |
+| --- | ---: | --- |
+| 0 | 8 | ASCII `GRDNFIL8` |
+| 8 | 64 | Request ID, filesystem ID, authored publication identity and grant as in v7 |
+| 72 | 8 | File ID |
+| 80 | 8 | Parent ID on a birth, zero on replacement |
+| 88 | 16 | Creation and modification times from the blob descriptor |
+| 104 | 2 | Number of maximal dependencies |
+| 106 | 1 | Name byte count |
+| 107 | 1 | Body byte count, at most 96 |
+
+At byte 108 come the maximal 24-byte publication identities in v7 context
+order, one component name on birth and the body. A replacement has no name.
+Reject missing, redundant, repeated or unordered parents. Expand the union
+of their complete observed sets and the parents themselves before applying
+the same checks as a v7 close. Additional local edits remain concurrent.
+This encodes exactly one plain body assignment. The service reconstructs
+the v1 descriptor using the length, times and SHA-256 of the body.
+Other operations, including path births with multiple components, use v7.
+
+```mermaid
+flowchart LR
+  W[Plain project close] --> C[Check grant and revision]
+  C -->|one small body| I[One inline group]
+  C -->|other| V[Existing v7 path]
+  I --> A[Resolve and install]
+  V --> A
+  I -->|whole MAP| M[Separate body Space]
+```
+
+The inline group publishes the body and receipt together. An ordinary
+close queues it. SYNC and plain peer receipt wait for record finish.
+Readers verify bytes against the reconstructed descriptor. Whole MAP
+materializes a standalone blob on demand to keep names, grants and
+dependencies outside the granted Space. The inline record is retained.
 
 ### Private membership records
 

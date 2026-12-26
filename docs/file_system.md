@@ -38,7 +38,7 @@ flowchart LR
   I[Init] -->|default| C[Clock archive]
   I -->|project selector| W[Weather archive]
   W -->|births 100 and 101| P[Empty Weather replica]
-  W -->|edit 101 with both parents| P
+  W -->|edit 101 with last birth as parent| P
 ```
 
 A subtree grant inside a mixed archive still cannot export history that
@@ -534,7 +534,12 @@ and partial extents when switching, checkpoint under the writer's private manife
 A fixed directory tracks each spilled writer's manifest.
 The file's old revision stays visible throughout the edit.
 
-At close, a buffered writer copies its payload into a flat private record.
+On a plain project mount an eligible single-file close of up to 96 bytes
+stores the complete payload with the file revision and receipt in
+[one record](store.md#inline-plain-project-close-grdnfil8). Reads verify
+the bytes against the reconstructed descriptor.
+
+Other buffered closes copy the payload into a flat private record.
 A spilled writer uses its checkpointed extents. When its body exceeds one
 extent, the writer hashes 2 MiB per turn while other sessions can publish.
 It checks the request ID, grant and namespace again before taking the
@@ -564,7 +569,9 @@ interfaces, and reads flat records created by earlier versions.
 ```mermaid
 flowchart LR
     W[Offset write] --> B[Buffer up to 512 KiB]
-    B -->|close while buffered| A[Stage payload in flat child]
+    B -->|eligible project close| I[Publish verified bytes, revision and receipt together]
+    I --> P
+    B -->|other buffered close| A[Stage payload in flat child]
     B -->|spill| E[Checkpoint extents under private manifest]
     A --> H[Hash payload and check v1 descriptor]
     E -->|close| H
@@ -581,8 +588,12 @@ flowchart LR
 ### Mapping a whole body
 
 `std.fs.mapping` and `std.fs.mappayload` give a cell the whole body of a
-pinned revision as read-only bytes. Nothing is copied and no byte of the
-body is read to do it. The filesystem answers with a capability to the
+pinned revision as read-only bytes. A first whole mapping of a nonempty
+inline body can require a verified copy into a standalone blob and can
+fail with `Full`. This keeps the rest of the publication private. Use
+`maprange` to read a window without creating a blob. With a separate blob
+already stored, the mapping itself requires no body copy. The filesystem
+answers with a capability to the
 Space its record store keeps the blob in, holding READ and TRANSFER
 alone, and the record's size. The client's runtime maps that Space into
 its own windows (`recordmap`). A body kept as 16 MiB extents, as every
@@ -1467,8 +1478,8 @@ group before exposing its effects. Duplicate delivery is idempotent.
 Keep the previous consistent view while dependencies are in transit.
 An alias reference is metadata. Shared cross-filesystem imports admit
 only targets born in the same copy group.
-Fetching file payload bytes is independent of receiving a complete
-namespace edit.
+A paired plain project transfers inline bytes with the corresponding edit.
+Other bodies may require a separate fetch after namespace admission.
 
 A reference model can identify an edit by a persistent replica ID and
 monotonic sequence number and encode its context as a causal frontier.

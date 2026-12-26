@@ -19,6 +19,10 @@ const STAGE_BYTES int = 524288
 -- A CLOSE that brings a whole body in one Memory takes at most this.
 const MAP_MAX int = 536870848
 
+-- Mount.error carries a negative failure or one of two successful results.
+-- Zero is the original mount. Keep the installed boot interface unchanged.
+const MOUNT_PROJECT int = 1
+
 type Mount = rec
   archive opt cap Space,
   root rchan std.fs.Attach,
@@ -73,7 +77,8 @@ type Saved = rec
   stamp std.fs.Token,
   session int,
   closed std.fs.Token,
-  sync bool
+  sync bool,
+  bodyoffset int
 
 global files arr HANDLES Handle
 global stages arr HANDLES arr STAGE_BYTES byte
@@ -82,6 +87,7 @@ const GENERATIONS int = 1024
 
 global history buffer GENERATIONS Saved
 global filesystem arr 16 byte
+global project bool
 global epoch std.fs.Epoch
 global serial u64
 global nextid int
@@ -428,8 +434,9 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     let fresh = checkclose scope f info first
     if fresh != fs.Ok then return fs.Reply { status = fresh }
   }
+  let inlinebody = bodywrite && compact.eligible f (ref info) first
   if bodywrite then {
-    if epoch_archive.active () then {
+    if epoch_archive.active () || inlinebody then {
       if let p = preparation.pin then info.descriptor = p.descriptor else info.descriptor = fs.blobinfo f.size created now (sha256 stages[i][0..f.size])
       info.blob = sha256 info.descriptor
     } else {
@@ -446,18 +453,23 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     if kept == 0 then return fs.Reply { status = fs.Damaged }
     return fs.Reply { info = history[kept - 1].info }
   }
-  finishclose i info first owner scope id sync now preparation
+  finishclose i info first owner scope id sync now preparation inlinebody
 }
 
 -- Sealing can yield. Build the publication command in the serialized part
 -- so a suspended session never reserves a data stack for it.
-fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation -> std.fs.Reply = {
+fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation, inlinebody bool -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
   var info = selected
   info.revision = fs.Token { epoch, u64 (history.len + 1) }
   var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
   var command = publication.closecmd f.parent f.path first f.fields saved
+  if inlinebody then {
+    var body = buffer compact.LIMIT byte
+    for b in stages[i][0..f.size] { push body b }
+    command.inlinebody = Some body
+  }
   let result = if epoch_archive.active () then {
     let allowed = epoch_archive.authorize command saved
     if allowed != fs.Ok then return fs.Reply { status = allowed }
@@ -472,12 +484,16 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
 }
 
 -- A whole body is the client's to map: a capability to the record's own
--- Space, with the size that names its placement, and no byte read here.
+-- Space. Inline bodies first need an independent grantable record.
 fn mapbody info std.fs.FileInfo, key std.fs.Digest -> std.fs.Reply = {
   use std.fs
   let n = load int info.descriptor 8
   if n < 0 || n > blobs.CAPACITY - blobs.HEADER then return fs.Reply { status = fs.Damaged }
   if n == 0 then return fs.Reply { info = info }
+  if blobs.same key info.blob then {
+    let loaded = compact.materialize info.blob
+    if loaded != blobs.Ok then return fs.Reply { status = status loaded }
+  }
   let size, space = recordgrant key
   if let body = space then {
     if size != n + blobs.HEADER && size != -(n + blobs.HEADER) then return fs.Reply { status = fs.Damaged }
@@ -982,6 +998,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
 }
 
 fn initialize m ref Mount = {
+  project = m.error == MOUNT_PROJECT
   filesystem = m.filesystem
   nextid = m.first
   lastid = m.last
@@ -1204,13 +1221,16 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   use membership.journal std.fs
   initialize m
   if admission != fs.Ok then return admission
+  if m.error > MOUNT_PROJECT || project && creating then return fs.Denied
   let pin = journal.restore ()
   if pin == fs.Ok then {
+    if project then return fs.Denied
     filesystem = journal.current.fs
     publication.domains[0] = filesystem
   } else if pin != fs.Missing then return pin
   let reserved, claim = journal.founding ()
   if reserved == fs.Ok then {
+    if project then return fs.Denied
     if !blobs.same claim.physical m.filesystem then return fs.Damaged
     if pin == fs.Ok then {
       if !blobs.same (journal.foundingid claim) journal.current.fs || !blobs.same claim.account.id journal.current.origin then return fs.Damaged
