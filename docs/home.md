@@ -197,8 +197,9 @@ color](../src/sys/home/look.g) Home draws derives from these.
 
 To share a theme, press **Copy Colors** and send the text. The other
 person can read it, pastes it into the color field to try it, then saves
-it or duplicates it. Their copy is theirs. The page lists 16 themes. While it is open it follows the one
-it shows with a filesystem session of its own.
+it or duplicates it. Their copy is theirs. The page lists 16 themes. While
+it is open it follows the one it shows with a filesystem session of its
+own. **Refresh** lists the folder again after another program added one.
 
 ## 2) The window
 

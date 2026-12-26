@@ -1364,6 +1364,7 @@ fn footer pane ref Browser, id int, i int, w int = {
   }
 }
 
+-- Another program can add a theme, and a folder cannot be waited on.
 fn detail pane ref Browser, w int = {
   use std.ui
   let id = pane.place.id
@@ -1372,6 +1373,7 @@ fn detail pane ref Browser, w int = {
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
     look.icon (if id == FIND then ui.icons.Things else symbol pane id) look.colors.text
     if i >= 0 then filename i look.colors.text else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else if id == FIND then "Find a Program" else title id) look.colors.text ui.Start
+    if id == APPEARANCE && look.button 63 "Refresh" false then document.reread (ref appearance.sheets[appearance.THEME].link)
     if sources.dynamic id && (sources.node id).kind == sources.Chat then {
       if look.button 62 "Review Changes" false then reveal pane (work.roots[(sources.node id).thread] - 2)
     } else if sources.here id && pane.window == frame.FILES then {
