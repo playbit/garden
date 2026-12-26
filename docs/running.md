@@ -3403,18 +3403,20 @@ original default filesystem. These standalone boots exclude installed
 roots, Source, the replicator and the vault. Use the signed invitation
 flow below for account sharing. The selector identifies a filesystem
 and confers no peer authority. The plain link relies on trusted operators
-and transport at both ends.
+and transport at both ends. Nothing on it proves who wrote a record, so it is
+not a shared project with several enrolled writers. That needs the signed
+[membership](file_system.md#membership-and-epochs-step-7-design) flow.
 
 The project test sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
-name and epoch, tries a missing parent, reconnects and verifies the
-reopened receipts. A plain paired group can arrive before its blob.
-An explicit project grant also transfers the bytes of eligible single-file
-closes up to 96 bytes. Give that grant only to a recipient authorized for
-those contents. The test reopens the changed bytes and maps the original.
-It also covers empty, 32, 64, 96 and 97-byte values and a copied body.
-The default mount still exercises `Unavailable` for absent blobs.
+name and epoch, sees an edit withheld for its missing parent, reconnects and
+verifies the reopened receipts. A save arrives with the contents of its files.
+Give a send grant only to a recipient authorized for those contents. The test
+reopens the changed bytes and maps the original. It also covers empty, 32, 64,
+96 and 97-byte values and a copied body. In a later case two programs take
+turns on one file while the link stays open. One of their saves is 700,000
+bytes.
 
 The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
@@ -3423,23 +3425,38 @@ use 2 GiB. For each connection the harness boots both disks with the paired
 filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
 transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
 It connects their private Unix sockets and
-forwards bytes. Init supplies the local grant from
-`fspeer=send,scope,first-last,epoch` or `fspeer=pull,scope,first-last,epoch`.
-Here `scope` is the subtree File ID and `epoch` is the author's two
-unsigned mount words, each printed as 16 hexadecimal digits. Use fresh
-disjoint birth ranges on writable boots. The trusted host chooses both ports
-and grants. A pull installs only complete groups from the named epoch.
-Append a second grant with `+` to reverse direction on the same connection.
-Each side names the same two authors in the same order, with complementary roles.
+forwards bytes. The [link](kvts.md#paired-filesystem-link) stays open and
+carries each new edit until a guest stops.
+
+Init takes the local grants from `fspeer=`, joined with `+`:
+
+```text
+fspeer=send,1,1000-1099,self/6a0f…+pull,1,2000-2099,peer
+```
+
+Each grant is `send` or `pull`, the subtree's File ID, the range that its new
+files may use, and up to eight writers over all grants, separated by `/`. A
+writer is one mount. Every mount writes under a new name, which the owner
+prints as `fspeer: this mount writes as` 32 hexadecimal digits. `self` is this
+mount when sending. `peer` is whichever mount the other end announces when
+pulling. Name an earlier mount, or a third person whose edits this link
+relays, by those digits on both sides. The value holds 231 bytes. Use fresh
+disjoint birth ranges on writable boots. Only the receiving end checks the
+range: a send grant hands over every record of its writer in the scope, with
+the contents that the record names. The trusted host chooses both ports and
+grants. When both ends have nothing left to send, each transport prints
+`fspeer: in step` with the records that wait and those refused. A record that
+keeps waiting follows a save whose writer no grant names, usually an earlier
+mount.
 
 The test boots both disks again with the ordinary filesystem protocol.
 It compares every visible row, conditional token, body head and index entry,
-checks retained and missing bodies and opens the copied external alias with
+checks both writers' bodies and opens the copied external alias with
 the target filesystem offline. For power cuts it builds a temporary copy of
 the same owner with stop points, kills the VM at the selected point, inspects
 the rebooted disk, then reconnects it to the same surviving transport. One
 cut restarts the recipient during inventory comparison with an old ready
-and root still queued in the relay. The return-direction test also cuts the
+and greeting still queued in the relay. The return-direction test also cuts the
 original sender while it is receiving.
 Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment

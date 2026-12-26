@@ -1262,9 +1262,16 @@ sequenceDiagram
   refused or discarded edit does not, nor does a change to another file.
   On an encrypted mount a revision covers the epoch's evidence, so any
   admitted group ends the wait, as it would refuse a conditional save.
+- **A file can be waited for before it arrives.** A link or a project names
+  a file that a peer has yet to deliver. Wait with the zero revision, `any ()`.
+  `Ok` means that the file is there and can be read. If it already is, the
+  wait returns at once. A file that was deleted or lies outside the grant
+  looks the same as one on its way, so such a wait can last until the caller
+  cancels it.
 - **A wake carries no contents.** Several changes can share one. Wait next
   against the revision actually read, even if its contents were malformed.
-- **A merged revision can arrive before its bytes.** Rereading then fails
+- **A revision can be here before its bytes.** A paired link delivers both
+  together, but an account's metadata can come first. Rereading then fails
   with `Unavailable`, and the reply's `FileInfo` names the new revision.
   Keep showing the last contents. The arrival of bytes ends no wait: open
   the file again as after any `Unavailable`.
@@ -1480,8 +1487,9 @@ group before exposing its effects. Duplicate delivery is idempotent.
 Keep the previous consistent view while dependencies are in transit.
 An alias reference is metadata. Shared cross-filesystem imports admit
 only targets born in the same copy group.
-A paired plain project transfers inline bytes with the corresponding edit.
-Other bodies may require a separate fetch after namespace admission.
+A [paired link](kvts.md#paired-filesystem-link) transfers a record's contents
+before it admits the record. Elsewhere bodies may require a separate fetch
+after namespace admission.
 
 A reference model can identify an edit by a persistent replica ID and
 monotonic sequence number and encode its context as a causal frontier.
