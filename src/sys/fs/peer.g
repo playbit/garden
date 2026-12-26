@@ -44,6 +44,7 @@ const WITHHELD int = 2
 const REFUSED int = 3
 const BLOCKED int = 4
 const LACKING int = 5
+const GONE int = 7
 
 -- The latest mounts the other end has announced since this one started. A
 -- writer that restarts still has to deliver what it saved before.
@@ -115,10 +116,19 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
 -- those its last Finish asked for, and keeps no more than one of them open.
 global lacks std.fs.Digest
 
+-- Contents that the peer gave up with a closed branch. The record is still an
+-- ancestor of others, so it is taken without them, as it is there.
+global absent buffer std.fs.Digest
+
 global unstored bool
 global incoming blobs.Pin
 global received int
 global outgoing opt blobs.Pin
+
+fn given id std.fs.Digest -> bool = {
+  for gone in absent { if blobs.same gone id then return true }
+  false
+}
 
 -- The first file whose contents are not here. A save becomes visible only
 -- when all of it can be read.
@@ -127,7 +137,7 @@ fn lacking c ref publication.Command -> bool = {
   if sameepoch c.stamp.epoch epoch then return false
   if let _ = c.inlinebody then return false
   for row in copies.rows {
-    if !std.fs.hasblob row.info then continue
+    if !std.fs.hasblob row.info || given row.info.blob then continue
     let status = (blobs.descriptor row.info.blob row.info.blob).status
     if status == blobs.Ok then continue
     lacks = row.info.blob
@@ -137,15 +147,23 @@ fn lacking c ref publication.Command -> bool = {
   false
 }
 
-fn names slot int, id std.fs.Digest -> bool = {
+-- The descriptor by which this record names some contents.
+fn named slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
   for g in publication.groups {
     if !std.fs.same (publication.token g.edit.stamp) history[slot].stamp then continue
     for f in publication.facts[g.start..g.start + g.count] {
       let bytes = f.fields.body.bytes
-      if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then return true
+      if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then return decode std.fs.BlobInfo bytes
     }
   }
-  false
+  None
+}
+
+fn sweptaway d std.fs.BlobInfo, id std.fs.Digest -> bool = {
+  if !collection.active then return false
+  var kept = retention.held ()
+  retention.mark kept
+  !retention.needed d id kept
 }
 
 -- Verify all of a file before the first part goes out: a damaged one refuses
@@ -153,8 +171,10 @@ fn names slot int, id std.fs.Digest -> bool = {
 fn openbody grants ref arr GRANTS Grant, slot int, id std.fs.Digest, r ref Frame = {
   outgoing = None
   r.op = REFUSED
-  if slot < 0 || slot >= history.len || !allowed grants 0 slot || !names slot id then return
+  if slot < 0 || slot >= history.len || !allowed grants 0 slot then return
+  let d = if let found = named slot id then found else return
   let found = blobs.openlive id { true }
+  if found.status == blobs.Unavailable && sweptaway d id then r.op = GONE
   if found.status != blobs.Ok then return
   r.op = 0
   r.size = load int found.pin.descriptor 8
@@ -253,6 +273,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if q.index < 1 || q.index > GENERATIONS || q.size < compact.HEADER || q.size > MAX || stage.bytes.len < stage.start.size then return Frame { op = -1 }
       stage.start = q
       stage.bytes = buffer byte
+      absent = buffer fs.Digest
     }
     4 => {
       if stage.start.size == 0 || q.offset != stage.bytes.len || q.size < 1 || q.size > PART || q.size > stage.start.size - stage.bytes.len then return Frame { op = -1 }
@@ -281,6 +302,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       }
       stage.start = Frame { }
       trim stage.bytes
+      absent = buffer fs.Digest
     }
     7 => openbody grants q.index q.digest r
     8 => if let open = outgoing then {
@@ -289,9 +311,15 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
       r.size = if size - q.offset < PART then size - q.offset else PART
       if blobs.read pin q.offset r.data[0..r.size] != blobs.Ok then return Frame { op = -1 }
+      if q.offset + r.size == size then outgoing = None
     } else return Frame { op = -1 }
     9 => if stage.start.size == 0 || !expect (try decode fs.BlobInfo q.data[0..64]) then r.op = REFUSED
     10 => if q.size < 1 || q.size > PART || !add q.offset q.data[0..q.size] then return Frame { op = -1 }
+    12 => if stage.start.size == 0 || blobs.same lacks (arr 32 byte) then r.op = REFUSED else {
+      print "fspeer: group " stage.start.index " comes without contents that were given up\n"
+      push absent lacks
+      lacks = arr 32 byte
+    }
     11 => if !keep () then return Frame { op = -1 }
     6 => announce (try decode fs.Epoch q.data[0..16])
     _ => return Frame { op = -1 }

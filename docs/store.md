@@ -1258,6 +1258,37 @@ earlier reader refuses the tag. The journal key, the generation limit and
 the File ID interval are those of the plain project, shared by all
 branches.
 
+A record is never removed. The external body of a file is, once the store
+refuses room for a write and nothing holds the body. These hold it:
+
+- A revision that a live branch entry selects, with every save it follows.
+- What an open view has shown since it opened, with every save it follows.
+- A body that a session has pinned, that a copy is reading or that a
+  running cell was started from.
+- A save from before the project had branches. A
+  [local branch](#local-project-branches-grdnbrn1) of that time can share
+  it. None can be taken from a project that has branches.
+- What the record being written selects. The sweep runs inside the refused
+  write, without a suspension, so nothing can select a body between its
+  check and its removal.
+
+A save whose body is gone keeps its receipt and its place in the ancestry
+of others. A new entry or an exact view that would need such a body is
+refused with `Missing`. A later record from another device can still bring
+back a closed branch whose older files have lost theirs. Those files open
+with `Unavailable`. So a body that is absent and that no live entry
+contains was given up, and one that a live entry contains was not
+delivered or is damage.
+
+The record at SHA-256 of `GRDNROOM` and eight zero bytes is 2 MiB of room
+that closing a branch on a full disk gives back. A save rewrites up to
+three of the store's 2 MiB blocks and is refused before that many are
+free, so without it a full project could refuse the close that would empty
+it. The next mount or edit of the catalogue makes it again when there is
+room. Its bytes mean nothing. A refused save or copy removes its bodies. A
+crash between a body's record and the save's can leave that body without a
+save, which no sweep finds.
+
 ```mermaid
 flowchart LR
   subgraph J["One journal"]

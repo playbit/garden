@@ -1,0 +1,268 @@
+-- Closed branches give their room back. More is saved on them than the disk
+-- holds, while an entry, an open view and a closed branch that somebody
+-- still reads keep their own files. Then one branch fills the disk.
+const BODY int = 4 * std.fs.WINDOW
+const SMALL int = 65536
+
+-- Each page starts with its own number, so no two pages of the test match.
+fn write s ref std.fs.Session, name str, salt int, n u64 -> std.fs.Status = writes s name BODY salt n
+
+fn writes s ref std.fs.Session, name str, size int, salt int, n u64 -> std.fs.Status = {
+  use std.fs
+  let f = fs_client.opened s name fs.WRITE (fs.any ())
+  let mem = try memcreate fs.WINDOW
+  let data = try map mem
+  let part = if size < fs.WINDOW then size else fs.WINDOW
+  for w in 0..size / part {
+    for p in 0..part / 4096 { store data (p * 4096) (salt * BODY + w * fs.WINDOW + p * 4096) }
+    let status, _ = fs.writememory s f (w * fs.WINDOW) (clone mem) part
+    if status != fs.Ok then {
+      assert (fs.close s f fs.DISCARD (fs_client.noid ())).status == fs.Ok
+      return status
+    }
+  }
+  let r = fs.close s f fs.SYNC (fs_client.id n)
+  if r.status != fs.Ok then {
+    assert (fs.close s f fs.DISCARD (fs_client.noid ())).status == fs.Stale
+  }
+  r.status
+}
+
+-- Read and do not map. A mapped body stays until its reader ends.
+fn holds s ref std.fs.Session, f std.fs.Token, size int, salt int = {
+  for p in 0..size / 4096 {
+    var word = arr 8 byte
+    let status, n = std.fs.read s f (p * 4096) word
+    assert status == std.fs.Ok && n == 8 && load int word 0 == salt * BODY + p * 4096
+  }
+  var end = arr 8 byte
+  let status, n = std.fs.read s f size end
+  assert status == std.fs.Ok && n == 0
+}
+
+fn shows s ref std.fs.Session, name str, size int, salt int = {
+  let f = fs_client.opened s name std.fs.READ (std.fs.any ())
+  holds s f size salt
+  assert (std.fs.close s f 0 (fs_client.noid ())).status == std.fs.Ok
+}
+
+fn shut s ref std.fs.Session, name str, n u64 -> std.fs.Status = {
+  let r = std.fs.open s name std.fs.READ (std.fs.any ())
+  assert r.status == std.fs.Ok
+  let closed = std.fs.delete s r.file (fs_client.id n)
+  assert (std.fs.close s r.file 0 (fs_client.noid ())).status == std.fs.Ok
+  closed.status
+}
+
+-- One line of work after another, each closed when it is done.
+fn churn s ref std.fs.Session, start str, first int, count int = {
+  for i in first..first + count {
+    let n = 1000 + 4 * u64 i
+    let scratch = fs_project_branches.fork s "Scratch" start n
+    var v = fs_project_branches.view scratch.file
+    assert write v "map" (100 + i) (n + 1) == std.fs.Ok
+    drop v
+    assert shut s "Scratch" (n + 2) == std.fs.Ok
+  }
+}
+
+fn swept bytes str, n u64 = {
+  use std.fs
+  var s = fs_project_branches.catalogue ()
+  let status, none = fs.exact (ref fs_project_branches.root) (sha256 bytes)
+  assert status == fs.Missing
+  if let _ = none then panic "a swept revision opened"
+  let f = fs_client.opened s "Again" (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+  fs_client.put s f 0 bytes
+  assert (fs.close s f fs.SYNC (fs_client.id n)).status == fs.Missing
+}
+
+fn collected = {
+  use std.fs
+  var s = fs_project_branches.catalogue ()
+  var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
+  assert write trunk "map" 1 1 == fs.Ok
+  let start = fs_project_branches.selected trunk
+  var gone = fs_project_branches.view (fs_project_branches.fork s "Gone" start 2).file
+  assert write gone "map" 2 3 == fs.Ok
+  var pin = fs_project_branches.fork s "Pin" (fs_project_branches.selected gone) 4
+  assert write gone "map" 3 5 == fs.Ok
+  let last = fs_project_branches.selected gone
+  drop gone
+  var lastinfo = fs_project_branches.entry s "Gone"
+  var reader = fs_project_branches.pinned lastinfo
+  let reading = fs_client.opened reader "map" fs.READ (fs.any ())
+  var live = fs_project_branches.view (fs_project_branches.fork s "Live" start 6).file
+  assert write live "map" 4 7 == fs.Ok
+  let after = fs_project_branches.selected live
+  assert shut s "Gone" 8 == fs.Ok
+  assert shut s "Live" 9 == fs.Ok
+  var lent = fs_project_branches.view (fs_project_branches.fork s "Lent" start 14).file
+  assert writes lent "map" SMALL 5 15 == fs.Ok
+  let status, grant = fs.pin (ref fs_project_branches.root) (fs_project_branches.entry lent "map").blob
+  assert status == fs.Ok
+  var one = try grant
+  drop lent
+  assert shut s "Lent" 16 == fs.Ok
+
+  churn s start 0 36
+  let window = fs.maprange one { } 4096 4096
+  assert window.status == fs.Ok
+  drop one
+  shows trunk "map" BODY 1
+  var pinned = fs_project_branches.pinned pin
+  shows pinned "map" BODY 2
+  holds reader reading BODY 3
+  shows live "map" BODY 4
+  drop reader
+  drop live
+  churn s start 36 4
+  swept last 10
+  swept after 11
+  shows pinned "map" BODY 2
+
+  -- What a swept branch had can be saved again.
+  assert write trunk "map" 3 12 == fs.Ok
+  shows trunk "map" BODY 3
+  print "branches: 320 MiB of closed branches passed through\n"
+}
+
+fn full = {
+  use std.fs
+  var s = fs_project_branches.catalogue ()
+  var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
+  shows trunk "map" BODY 3
+  var pinned = fs_project_branches.view (fs_project_branches.entry s "Pin").file
+  shows pinned "map" BODY 2
+  drop pinned
+  var kept = 0
+  while kept < 40 {
+    let status = write trunk "map" (200 + kept) (100 + u64 kept)
+    if status != fs.Ok then {
+      assert status == fs.Full
+      break
+    }
+    kept = kept + 1
+  }
+  print "branches: " kept " saves filled the disk\n"
+  assert kept > 8 && kept < 32
+  shows trunk "map" BODY (199 + kept)
+  assert (fs.recover trunk (fs_client.id (100 + u64 kept))).status == fs.Missing
+
+  -- Smaller files take what is left. Each one that was saved is there.
+  var small = 0
+  while small < 200 {
+    let status = writes trunk "small" SMALL (300 + small) (200 + u64 small)
+    if status != fs.Ok then {
+      assert status == fs.Full
+      break
+    }
+    shows trunk "small" SMALL (300 + small)
+    small = small + 1
+  }
+  print "branches: then " small " small ones\n"
+  assert small < 200
+  var notes = 0
+  while notes < 200 {
+    let f = fs_client.opened trunk "note" fs.WRITE (fs.any ())
+    fs_client.put trunk f 0 "short"
+    let r = fs.close trunk f fs.SYNC (fs_client.id (400 + u64 notes))
+    if r.status != fs.Ok then {
+      assert r.status == fs.Full
+      break
+    }
+    notes = notes + 1
+  }
+  print "branches: and " notes " notes\n"
+  assert notes < 200
+
+  -- Closing a branch still works, and its room can be used.
+  assert shut s "Pin" 13 == fs.Ok
+  for i in 0..60 { assert writes trunk "small" SMALL (500 + i) (600 + u64 i) == fs.Ok }
+  assert write trunk "map" 6 15 == fs.Full
+  shows trunk "map" BODY (199 + kept)
+}
+
+fn finished = {
+  var s = fs_project_branches.catalogue ()
+  fs_project_branches.names s "Main "
+  var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
+  shows trunk "small" SMALL 559
+  let f = fs_client.opened trunk "map" std.fs.READ (std.fs.any ())
+  var word = arr 8 byte
+  let status, _ = std.fs.read trunk f 0 word
+  assert status == std.fs.Ok
+  holds trunk f BODY (load int word 0 / BODY)
+  assert (std.fs.recover trunk (fs_client.id 12)).status == std.fs.Ok
+  assert (std.fs.recover trunk (fs_client.id 15)).status == std.fs.Missing
+}
+
+fn sweep = {
+  var cursor = 0
+  while sys.fs.retention.reclaim cursor { }
+}
+
+-- A refused record write sweeps and tries again. What it selects stays, be
+-- it an entry naming an old revision or a save that a device delivers. This
+-- runs in the service's cell on a revision that nothing else holds.
+fn guards = {
+  var kept = sys.fs.retention.held ()
+  var old = sys.fs.views.Groups { }
+  var slot = -1
+  for i in 0..sys.fs.publication.groups.len {
+    var one = sys.fs.views.Groups { }
+    sys.fs.retention.keep one i
+    if !sys.fs.retention.has (ref kept) i && sys.fs.retention.intact one then {
+      old = one
+      slot = i
+    }
+  }
+  assert slot >= 0
+  var tips = buffer sys.fs.revision.TIPS std.fs.Token
+  push tips (sys.fs.publication.token sys.fs.publication.groups[slot].edit.stamp)
+  sys.fs.revision.recent = Some sys.fs.revision.Recent { tips = tips }
+  sys.fs.retention.writing = sys.fs.publication.groups.len + 1
+  sweep ()
+  sys.fs.revision.recent = None
+  sys.fs.retention.writing = 0
+  assert sys.fs.retention.intact old
+  sys.fs.retention.writing = slot + 1
+  sweep ()
+  sys.fs.retention.writing = 0
+  assert sys.fs.retention.intact old
+
+  -- A copy holds what it is copying until it is refused.
+  let g = ref sys.fs.publication.groups[slot]
+  trim sys.fs.copies.rows
+  for f in sys.fs.publication.facts[g.start..g.start + g.count] {
+    let d = f.fields.body.bytes
+    if d.len != 64 then continue
+    let info = std.fs.FileInfo { blob = sha256 d, descriptor = try decode std.fs.BlobInfo d }
+    push sys.fs.copies.rows sys.fs.copies.Row { parent = -1, info = info }
+  }
+  sweep ()
+  assert sys.fs.retention.intact old
+  sys.fs.retention.forget ()
+  assert !sys.fs.retention.intact old
+}
+
+fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
+  fs_project_branches.root = std.fs.Root { port }
+  match stage {
+    0 => collected ()
+    1 => full ()
+    _ => finished ()
+  }
+  try send finish true
+}
+
+fn main = {
+  let stage = fs_project_branches.next 2
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-collects") sys.fs.MOUNT_COLLECTION stage
+  let finish, ended = channel bool 1
+  let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
+  assert try recv ended
+  if stage == 0 then guards ()
+  fs_project_branches.done stage 2
+  drop worker
+}

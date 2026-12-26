@@ -135,6 +135,41 @@ fn named d str -> opt Tips = {
   None
 }
 
+-- Did `named` find no revision because the body's record did not read?
+fn unread d str -> bool = {
+  if d.len != 64 || load int d 8 > SIZE then return false
+  let i = compact.find (sha256 d)
+  var bytes = arr SIZE byte
+  i >= 0 && compact.read i 0 bytes[0..load int d 8] != blobs.Ok
+}
+
+-- The saves that two revisions share. Both are closed, so what they share
+-- is closed too, and its maximal saves name it.
+fn common a str, b str, tokens ref buffer std.fs.Token -> std.fs.Status = {
+  let count = publication.groups.len
+  var left = views.pending count
+  var right = views.pending count
+  let known = include a left
+  if known != std.fs.Ok then return known
+  let other = include b right
+  if other != std.fs.Ok then return other
+  for i in 0..count { if right[i] != resolver.Ready then left[i] = resolver.Pending }
+  for t in compact.parents (collection.contextof left) { push tokens t }
+  std.fs.Ok
+}
+
+fn include bytes str, ready ref views.Selection -> std.fs.Status = {
+  if let tips = parse bytes then {
+    for t in tips {
+      let slot = slotof t
+      if slot < 0 then return std.fs.Missing
+      mark slot ready
+    }
+    return std.fs.Ok
+  }
+  std.fs.Invalid
+}
+
 -- Admit what every current assignment of a branch selects. False means
 -- that the entry has no assignment left or is not a branch.
 fn markentry heads view resolver.Head, id int, ready ref views.Selection -> bool = {

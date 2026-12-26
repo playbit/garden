@@ -192,7 +192,11 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if writing then {
     if !own && peer.lacking c then return fs.Unavailable
+    retention.writing = groups + 1
+    retention.closing = c.link.branch == 0 && saved.op == fs.DELETE
     let r = group_wire.install c saved (buffer resolver.Stamp) sync
+    retention.writing = 0
+    retention.closing = false
     if r != fs.Ok then return r
   }
   let start = publication.groups[groups].start
@@ -213,7 +217,9 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     projection.installview view views.rows views.heads viewrows viewheads count gen
     views.rows = viewrows
     views.heads = viewheads
-    views.slots[view].shown = views.packed ready
+    let slot = ref views.slots[view]
+    slot.shown = views.packed ready
+    for j in 0..slot.seen.bits.len { slot.seen.bits[j] = slot.seen.bits[j] | slot.shown.bits[j] }
   }
   publication.rows = rows
   projection.currentheads = heads
@@ -257,6 +263,7 @@ fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status 
   let status = acceptlocal c saved
   let result = commit status c saved groups facts true true sync
   revision.recent = None
+  if result == std.fs.Ok && c.link.branch == 0 then retention.reserve ()
   result
 }
 

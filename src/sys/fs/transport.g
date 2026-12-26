@@ -339,6 +339,7 @@ const REFUSE byte = 7
 const LATER byte = 8
 const WANT byte = 9
 const BODY byte = 10
+const GONE byte = 11
 const PARTED int = 5 + peer.PART
 const WINDOW int = 512 * 1024
 
@@ -491,6 +492,10 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       l.owed = l.owed - 1
       states[value] = Lacking
     }
+    GONE => {
+      if l.size != 0 || (exchange owner { op = 12 }).op != 0 then return Lost
+      finish p owner l
+    }
     IDLE => l.theirs = true
     _ => return Lost
   }
@@ -538,15 +543,15 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
   l.window = l.window + part.size
   if l.sent == l.item.size then {
     l.item.size = 0
-    if l.item.contents then awaited l
+    if l.item.contents then awaited l l.item.slot
     l.next = l.next + (if l.item.contents then 0 else 1)
   }
   true
 }
 
 -- The answer to a record comes after the contents that it was waiting for.
-fn awaited l ref Live = {
-  states[l.item.slot] = Sent
+fn awaited l ref Live, slot int = {
+  states[slot] = Sent
   l.owed = l.owed + 1
 }
 
@@ -554,6 +559,12 @@ fn awaited l ref Live = {
 fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   let slot = l.alone
   let found = exchange owner { op = 7, index = slot, digest = l.wanted }
+  if found.op == peer.GONE then {
+    if !owing l then l.heard = monotime ()
+    answer p GONE slot
+    awaited l slot
+    return true
+  }
   if found.op != 0 then {
     states[slot] = Refused
     l.refused = l.refused + 1
@@ -567,7 +578,7 @@ fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   if !owing l then l.heard = monotime ()
   l.item = Item { slot = slot, size = found.size, contents = true }
   l.sent = 0
-  if found.size == 0 then awaited l
+  if found.size == 0 then awaited l slot
   true
 }
 

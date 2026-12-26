@@ -269,6 +269,24 @@ def authority(tmp, programs, alice, ben, carol):
     print("replicas: an unnamed writer is neither offered nor admitted, a missing ancestor is withheld")
 
 
+def swept(tmp, program):
+    """Someone new joins after a full disk gave up what its closed branches held."""
+    tmp.mkdir()
+    alice = Person(tmp, "alice", 1000)
+    alice.range = "100-199"
+    alice.alone(program, "branches:100-199")
+    ben = Person(tmp, "ben", 2000)
+    began = time.monotonic()
+    logs = link(alice, ben, None, None)
+    given = logs[1].count("comes without contents that were given up")
+    assert given > 0, logs[1][-3000:]
+    ends = together((snapshot, alice, [program], 0), (snapshot, ben, [program], 0))
+    assert ends[0] == ends[1], [count for _, count in ends]
+    assert "replica: Main can be read" in ends[0][0], ends[0][0]
+    print(f"replicas: a new disk got a project of {ends[0][1]} records without the contents of {given}, "
+          f"in {time.monotonic() - began:.0f} s")
+
+
 # The link's own order is causal. This copy offers the newest record first
 # and every accepted record once more. Its owner is busy the first time it
 # gets every fifth record of a writer, and cannot keep the first contents.
@@ -318,14 +336,16 @@ def main():
             return compile_program(tmp, tree, f"part-{n}", "tests.replica_weather.main")
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
-        *programs, transport, owner = together(*[(part, n) for n in range(11)],
+        *programs, full, transport, owner = together(*[(part, n) for n in range(11)],
+                                        (compile_program, tmp, ROOT / "src", "full", "tests.replica_swept.main"),
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
                                         (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"))
         print(f"replicas: built after {time.monotonic() - began:.0f} s")
-        plain, cut, shuffle = together(
+        plain, cut, shuffle, _ = together(
             (lambda: story(tmp / "story-plain", programs),),
             (lambda: story(tmp / "story-cuts", programs, cuts=True),),
-            (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),))
+            (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),),
+            (swept, tmp / "story-swept", full))
         for name, (rows, count) in (("in order", plain), ("cut at three steps", cut), ("reversed and repeated", shuffle)):
             print(f"replicas: {name}: three disks agree on {count} records and {len(rows)} rows")
         print(f"replicas: done after {time.monotonic() - began:.0f} s")

@@ -251,11 +251,14 @@ fn revived s ref std.fs.Session, trunk ref std.fs.Session = {
   var v = fs_project_branches.view file
   fs_client.save v "d/x" "1" 31
   let seen = last ()
-  fs_client.save v "d/y" "2" 32
+  let later = (fs_client.save v "d/y" "2" 32).revision
   let gone = std.fs.open s "Revived" std.fs.READ (std.fs.any ())
   assert (std.fs.delete s gone.file (fs_client.id 33)).status == std.fs.Ok
   assert deliver 40 (record { } 40 std.fs.MOVE file 1 0 (one seen) (buffer int) "Back" 0 0 (none ())) == std.fs.Ok
   assert (std.fs.open v "d/y" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  -- A file opened before that can still be read, so the view holds its save.
+  var kept = sys.fs.retention.held ()
+  assert sys.fs.retention.has (ref kept) (sys.fs.revision.slotof later)
   let d = std.fs.open v "d" std.fs.READ (std.fs.any ())
   assert (std.fs.delete v d.file (fs_client.id 34)).status == std.fs.Ok
 }

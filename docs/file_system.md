@@ -1408,18 +1408,31 @@ file are therefore the operations on a branch.
 | List or follow branches | `list`, `lookup`, `wait` |
 | Fork any revision | Create a file with that revision as its body |
 | Rename | `move`. The File ID is the branch's identity and stays |
-| Publish, fast-forward or combine | `replace` on condition of the entry's reviewed revision, with the new revision as the body |
+| Publish, fast-forward or combine | `publish` with the revision that was reviewed and the next one |
 | Close | `delete` |
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
-Take the digest from `info.descriptor[32..64]` of an entry. Both take the
+The digest is the SHA-256 of the bytes of one save, or of a body that an
+entry has had. Fork a joined revision first. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
-that such a session shows, ready to be an entry's body. A project without
-branches refuses both views with `Invalid`. So does a file that is no
-branch, or an all-zero digest. A file or revision that is not there
-returns `Missing`.
+that such a session shows, ready to be an entry's body, and
+`std.fs.selected(session, file)` those of a branch on a catalogue session.
+A project without branches refuses both views with `Invalid`. So does a
+file that is no branch, or an all-zero digest. A file or revision that is
+not there returns `Missing`.
+
+To review a merge, `common(session, a, b)` on a catalogue session returns
+the revision of every save that two revisions share. Fork the candidate
+with both revisions' saves in one body: `GRDNREV2`, then each 24-byte
+token. The entry keeps the maximal ones in order. Save a file there to
+resolve it. The save has both parents even if its bytes equal one side's.
+`publish(session, target, reviewed, next, request)` then makes the target
+select `next` only if the target still shows the revision whose digest is
+`reviewed`. It is a `replace` that tries again when something else about
+the entry changed, such as its name. After a lost reply, call `recover`
+with the request.
 
 ```mermaid
 sequenceDiagram
@@ -1431,8 +1444,8 @@ sequenceDiagram
     Note over F: one record: the file and Anna's entry
     F-->>A: receipt
     F-->>R: Ok, the entry differs
-    R->>F: exact(the entry's digest) and test it
-    R->>F: replace(Main's entry, reviewed revision) with Anna's revision
+    R->>F: selected(Anna's entry), fork it and test it
+    R->>F: publish(Main's entry, reviewed revision, Anna's revision)
     F-->>R: Ok, or Conflict if Main moved or would lose a save
 ```
 
@@ -1441,15 +1454,37 @@ sequenceDiagram
   saved on another branch.
 - **An entry only grows.** Replacing its body with a revision that lacks
   one of its saves returns `Conflict`. Any installed saves can be given;
-  the entry keeps the maximal ones, at most three. An ordinary body, a
-  kind or an alias on an entry returns `Invalid`.
+  the entry keeps the maximal ones, and more than three return `Full`. An
+  ordinary body, a kind or an alias on an entry returns `Invalid`, and a
+  save this journal lacks `Missing`.
+- **Devices that work apart can leave an entry several assignments.** The
+  branch then shows all their saves together. `head` on the open entry
+  returns each assignment. Its `descriptor[32..64]` is the digest of the
+  revision it selects, and equal ones select the same, as after the same
+  fast-forward on two devices. The entry's own `info` names only one, so
+  review what `selected` returns. The next save or publication there
+  replaces them all. With more than three saves to join, `selected` and
+  `publish` return `Full` until somebody saves on the branch.
 - **An entry retains everything its revision contains.** To pin a
-  revision, give it an entry. A copied digest retains nothing.
+  revision, give it an entry. A copied digest retains nothing. When the
+  disk is full the service removes file bodies that no entry's revision
+  contains and no open session shows. An entry or an exact view for a
+  revision that lost one returns `Missing`. Work that was published to
+  another branch stays, also after its own branch is closed.
+- **A full disk can close a branch.** The service sets 2 MiB aside for that
+  at the first mount or change of the catalogue that finds the room. A
+  project that gets its branches on a disk without it can refuse the close.
+  Everything else returns `Full` until enough is given back. A write that
+  finds the disk full removes what it needs before it returns, and the
+  project's other sessions wait meanwhile. The
+  1,024 saves and 9,216 file changes that a project's journal can hold are
+  a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
-  waits return `Missing`. A save or a rename on another device that had not
-  heard of the close keeps the branch, with the saves that device had.
+  waits return `Missing`. A save made on another device before it heard of
+  the close brings the branch back under its File ID, with that save. A
+  rename there does too, with the saves that device had.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. All open views share the one tree's 4,096 files and folders,
   catalogue included. Opening a view returns `Full` when its files do not
@@ -1458,7 +1493,9 @@ sequenceDiagram
   project with more than about 2,000 files cannot be open together.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
-[A complete example](../tests/fixtures/fs-store/fs_project_branches.g)
+[Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
+[A reviewed merge](../tests/fixtures/fs-store/fs_branch_merge.g) ·
+[Two devices apart](../tests/fixtures/fs-store/fs_branch_offline.g)
 
 ## 4. Aliases and backlinks
 
