@@ -14,6 +14,7 @@ from desktop.recovery import HOME, cell_records, show_home, wait
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 ENTRY = "sys.garden.main"
+DESKTOP = {HOME, HOME + ".files", HOME + ".clock"}
 
 
 def exercise(profile):
@@ -47,10 +48,10 @@ def exercise(profile):
         slots = garden("roots")
         assert f"current: root {root}, attempts 0 (running)" in slots, slots
         assert f"good: root {root}, attempts 0" in slots, slots
-        wait(lambda: HOME + ".files" in cell_records(name), "Personal volume")
+        wait(lambda: DESKTOP <= cell_records(name).keys(), "Home, Personal volume and Clock")
         cells = cell_records(name)
-        services = {"#system", HOME, HOME + ".files", "/garden/_build/apps/fs.g.bin",
-                    "source", "#gateway", "#gpu", "#clipboard", "vault"}
+        services = DESKTOP | {"#system", "/garden/_build/apps/fs.g.bin",
+                              "source", "#gateway", "#gpu", "#clipboard", "vault"}
         assert services <= cells.keys(), cells
         return slots
 
@@ -256,10 +257,10 @@ fn main boot rchan sys.llm.Grant = {{
                 before = cell_records(name)
                 garden("input", "key 88 down", "key 88 up")
                 wait(lambda: "replacement compositor presented" in log(), "Home replacement")
-                wait(lambda: HOME + ".files" in cell_records(name), "replacement Personal volume")
+                wait(lambda: DESKTOP <= cell_records(name).keys(), "replacement Home, Personal volume and Clock")
                 after = cell_records(name)
                 changed = {label for label in before if before[label] != after.get(label)}
-                assert changed == {HOME, HOME + ".files"}, (before, after)
+                assert changed == DESKTOP, (before, after)
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
                 recovered = garden("thread", "read", "4")
                 assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
