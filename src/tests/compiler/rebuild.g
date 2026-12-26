@@ -9,7 +9,7 @@ type Job = rec input cap Memory, length int, reply wchan Result
 fn compile data str, dst view byte -> int, str = {
   if data.len < 36 || data[34] != 11 then return guest.compile data dst
   var obj = sys.compiler.arm64.object.create false
-  linker.build data[36..data.len] (guest.descriptor data) 11 dst obj
+  linker.build data[36..data.len] (sys.compiler.guest.descriptor data) 11 dst obj
 }
 
 fn main job Job = {

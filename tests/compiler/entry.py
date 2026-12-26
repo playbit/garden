@@ -280,6 +280,13 @@ def qualify(model_dir, scanners):
         ("port_global", 'global port opt wchan int\n'
                         'fn main = { let tx, rx = channel int 1; port = Some tx; select { send port 42 ok => assert ok }; '
                         'assert try recv rx == 42; port = None; if let _ = recv rx then panic "open" }'),
+        ("port_record", 'type Ports = rec out opt wchan int, input opt rchan int\nglobal ports Ports\n'
+                        'fn main = { let tx, rx = channel int; let a, b = channel int; '
+                        'ports = Ports { Some tx, Some b }; ports = Ports {}; '
+                        'select { recv rx v => if let _ = v then panic "data"; default => panic "writer leaked" }; '
+                        'select { send a 1 ok => assert !ok; default => panic "reader leaked" } }'),
+        ("port_nested", 'type Port = rec tx wchan int\ntype Holder = rec port opt opt Port\n'
+                        'global current Holder\nfn main = { current = Holder {} }'),
         ("port_reset", 'type Pair = rec out opt wchan int\n'
                        'fn main = { let tx, rx = channel int 1; var p = Pair {}; p.out = Some tx; '
                        'select { send p.out 42 ok => assert ok }; assert try recv rx == 42; p.out = None; '

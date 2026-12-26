@@ -94,6 +94,7 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   files.answers = Some answers
   files.source = sourceof sketch.window.main
   files.opening = true
+  clock.link.busy = true
   if disk.next != 0 && std.ap.equal disk.id index.volume then {
     for r in index.items {
       push files.rows files.Entry { id = r.id, desktop = r.desktop, name = r.name }
@@ -139,14 +140,19 @@ fn resolve hash arr 32 byte -> opt files.Binding = {
 }
 
 fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot = {
-  var root = if let mounted = mount () then mounted else return
+  var root = if let mounted = mount () then mounted else {
+    clock.link.busy = false
+    return
+  }
   files.stage = files.Connecting
   let status, access = std.fs.session (ref root)
   let session = if let mounted = access then mounted else {
     print "home: drawing mount failed " (u32 status) "\n"
+    clock.link.busy = false
     return
   }
   files.stage = files.Reading
+  clock.link.child = spawn prog document.main "clock" (document.begin (ref clock.link) std.fs.Root { clone root.tx })
   serve actions notify out (ref root) session
 }
 

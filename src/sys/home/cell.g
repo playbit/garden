@@ -10,7 +10,7 @@ fn view id int = {
       visit places[placeat]
     } else choose PageInstances
   }
-  std.ui.box { w = std.ui.FILL, h = std.ui.FILL, scroll = true, color = look.WHITE } {
+  std.ui.box { w = std.ui.FILL, h = std.ui.FILL, scroll = true, color = look.colors.window } {
     if c >= 0 && data.cells[c].client && !data.cells[c].home then look.pane 0 {
       if look.button 815 "Show Window" false then frame.open id
     }
@@ -32,15 +32,19 @@ fn picture c int = {
     ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND } {
       var t = look.words "The picture of "
       data.add (ref t) cell.label
-      ui.text t (if paused then look.GREY else look.WHITE)
+      ui.text t (if paused then STANDINPAUSEDTEXT else STANDINTEXT)
     }
   }
 }
 
--- The sample's stand-in for a client's picture, and for a paused one's.
+-- The sample's stand-in for a client's picture and its words, and for a
+-- paused one's. They stand for another program's colors, so no palette
+-- changes them.
 const STANDIN u64 = 0x3C0031F02E912AFB
 
+const STANDINTEXT u64 = 0x3C003C003C003C00
 const STANDINPAUSED u64 = 0x3C00341134113411
+const STANDINPAUSEDTEXT u64 = 0x3C00305730573057
 
 -- A missing row in a partial list says nothing about whether it ended.
 -- An exact log result or a replacement at that index still settles it.
@@ -48,7 +52,7 @@ fn gone p ref Page, id int = {
   use std.ui
   if p.status != LIVE && p.loaded then {
     ui.box { w = ui.FILL, h = 40, padx = 16, along = ui.Center } {
-      if p.status == -2 then ui.title "Faulted" look.BLACK else if p.status == -1 then ui.title "Stopped" look.BLACK else ui.title (look.num "Exited with code " p.status) look.BLACK
+      if p.status == -2 then ui.title "Faulted" look.colors.text else if p.status == -1 then ui.title "Stopped" look.colors.text else ui.title (look.num "Exited with code " p.status) look.colors.text
     }
     return
   }
@@ -68,12 +72,12 @@ fn card c int = {
   toolbar c
   divider ()
   if data.noted == cell.id && data.cellnote.len > 0 then {
-    ui.box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.cellnote look.GREY }
+    ui.box { w = ui.FILL, padx = 16, pady = 8 } { ui.para data.cellnote look.colors.quiet }
     divider ()
   }
   ui.box { w = ui.FILL, padx = 16, pady = 12 } {
-    look.kv "CID" (look.num "" cell.id) KEYW look.GREY
-    look.kv "Source" cell.label KEYW look.GREY
+    look.kv "CID" (look.num "" cell.id) KEYW look.colors.quiet
+    look.kv "Source" cell.label KEYW look.colors.quiet
     memory c
     if editor.eligible c then {
       ui.rect { h = 12 }
@@ -97,7 +101,7 @@ fn memory c int = {
   data.add (ref t) (mib cell.limit)
   data.add (ref t) " MiB held"
   if cell.share != cell.id then data.add (ref t) (look.num " by CID " cell.share)
-  look.kv "Memory" t KEYW look.GREY
+  look.kv "Memory" t KEYW look.colors.quiet
   std.ui.rect { h = 4 }
   bar cell.held cell.limit
 }
@@ -120,8 +124,8 @@ fn bar held int, limit int = {
   var part = if limit > 0 then held * 1000 / limit else 0
   if part > 1000 then part = 1000
   if held > 0 && part == 0 then part = 1
-  ui.box { row = true, w = ui.FILL, h = BARH, color = look.RULE, radius = BARH / 2 } {
-    if part > 0 then ui.rect { w = ui.fill part, h = BARH, color = look.BLACK, radius = BARH / 2 }
+  ui.box { row = true, w = ui.FILL, h = BARH, color = look.colors.rule, radius = BARH / 2 } {
+    if part > 0 then ui.rect { w = ui.fill part, h = BARH, color = look.colors.text, radius = BARH / 2 }
     if part < 1000 then ui.rect { w = ui.fill (1000 - part), h = BARH }
   }
 }
@@ -152,9 +156,9 @@ fn toolbar c int = {
   ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
     ui.rect { w = 4 }
     ui.box { row = true, h = 26, padx = 8, across = ui.Center, color = (if paused && !busy then PAUSEDGROUND else 0) } {
-      ui.text (state cell.state busy) look.BLACK
+      ui.text (state cell.state busy) (if paused && !busy then PAUSEDTEXT else look.colors.text)
     }
-    ui.box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
+    ui.box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.colors.quiet ui.End }
     if paused && controls && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
     let preview = editor.preview cell.id cell.incarnation
     if preview >= 0 then {
@@ -172,8 +176,11 @@ fn toolbar c int = {
   }
 }
 
--- The ground of the state Paused.
+-- The ground of the state Paused and its words: a warning's yellow under
+-- any palette, so the words on it stay black.
 const PAUSEDGROUND u64 = 0x3C00306E38643B56
+
+const PAUSEDTEXT u64 = 0x3C00000000000000
 
 -- The state's words: what is asked while busy, else the table's.
 fn state s data.CellState, busy bool -> str = {
@@ -200,10 +207,10 @@ fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
   use std.ui
   let p = ui.press k { w = 32, h = 32, along = ui.Center, across = ui.Center, watch = true } { q =>
     if q.hovered then {
-      ui.paint look.PATH
+      ui.paint look.colors.path
       over = k
     }
-    ui.icon icon false
+    look.icon icon look.colors.text
   }
   p.clicked
 }
@@ -211,7 +218,7 @@ fn tool k int, icon std.ui.icons.Icon, over ref int -> bool = {
 -- Where a value starts on a line of the card.
 const KEYW int = 76
 
-fn divider = std.ui.rect { w = std.ui.FILL, h = 1, color = look.RULE }
+fn divider = std.ui.rect { w = std.ui.FILL, h = 1, color = look.colors.rule }
 
 -- The node of cell c's program selected, at the thread its label's where
 -- is when it is one: main, stable, a thread by its name, its ref or its
@@ -236,23 +243,23 @@ fn capabilities p ref Page, compact bool = {
     look.title "Capabilities" (-1)
     ui.rect { h = 4 }
     if p.state != data.Filled || p.ncaps == 0 then {
-      ui.text (if p.state == data.Filled then "None" else if p.state == data.Refused then "Unavailable" else "Reading capabilities…") look.GREY
+      ui.text (if p.state == data.Filled then "None" else if p.state == data.Refused then "Unavailable" else "Reading capabilities…") look.colors.quiet
     } else {
       if p.total > p.ncaps then {
         var count = look.num "Showing the first " p.ncaps
         data.add (ref count) (look.num " of " p.total)
-        ui.text count look.GREY
+        ui.text count look.colors.quiet
       }
-      if !compact then tablerow "Handle" "Kind" "Rights" look.GREY
+      if !compact then tablerow "Handle" "Kind" "Rights" look.colors.quiet
       for k in 0..p.ncaps {
         let cap = p.caps[k]
         if compact then ui.box { w = ui.FILL, pady = 4, gap = 2 } {
           ui.box { row = true, w = ui.FILL, gap = 8 } {
-            ui.text (look.num "" cap.handle) look.GREY
-            ui.cut cap.kind look.BLACK ui.Start
+            ui.text (look.num "" cap.handle) look.colors.quiet
+            ui.cut cap.kind look.colors.text ui.Start
           }
-          ui.para cap.rights look.GREY
-        } else tablerow (look.num "" cap.handle) cap.kind cap.rights look.BLACK
+          ui.para cap.rights look.colors.quiet
+        } else tablerow (look.num "" cap.handle) cap.kind cap.rights look.colors.text
       }
     }
   }
@@ -459,8 +466,8 @@ fn logview p ref Page = {
       look.title "Log" (-1)
       ui.rect { w = ui.FILL }
       if p.nrows > 0 then {
-        let clear = ui.press 10 { w = 24, h = 24, along = ui.Center, across = ui.Center, hover = look.PATH } {
-          ui.icon ui.icons.Trash false
+        let clear = ui.press 10 { w = 24, h = 24, along = ui.Center, across = ui.Center, hover = look.colors.path } {
+          look.icon ui.icons.Trash look.colors.text
         }
         if clear.clicked then {
           p.cleared = p.past
@@ -469,13 +476,15 @@ fn logview p ref Page = {
         }
       }
     }
-    if p.unavailable then ui.text "Log no longer available" look.GREY
-    if !p.unavailable && p.nrows == 0 then ui.text (if p.loaded then "No output" else "Loading…") look.GREY
-    if p.past > p.cleared + 32 then ui.text "Earlier output omitted" look.GREY
+    if p.unavailable then ui.text "Log no longer available" look.colors.quiet
+    if !p.unavailable && p.nrows == 0 then ui.text (if p.loaded then "No output" else "Loading…") look.colors.quiet
+    if p.past > p.cleared + 32 then ui.text "Earlier output omitted" look.colors.quiet
     for i in 0..p.nrows {
       ui.box { row = true, w = ui.FILL, gap = 8 } {
-        ui.text (stamp p.lines[i].stamp) look.GREY
-        ui.box { w = ui.FILL } { ui.para p.logbytes[p.lines[i].start..p.lines[i].end] look.BLACK }
+        ui.text (stamp p.lines[i].stamp) look.colors.quiet
+        ui.box { w = ui.FILL } {
+          ui.para p.logbytes[p.lines[i].start..p.lines[i].end] look.colors.text
+        }
       }
     }
   }

@@ -148,15 +148,15 @@ fn prepare window int, choice sharing.Action, hash arr 32 byte = {
 
 fn row item Item, selected bool, installed bool, key int -> bool = {
   use std.ui
-  let hit = ui.press key { w = ui.FILL, row = true, h = 54, padx = 10, gap = 10, across = ui.Center, radius = 5, hover = look.HOVER, color = (if selected then look.PAPER else look.WHITE) } {
-    ui.icon ui.icons.Window false
+  let hit = ui.press key { w = ui.FILL, row = true, h = 54, padx = 10, gap = 10, across = ui.Center, radius = 5, hover = look.colors.hover, color = (if selected then look.colors.chrome else look.colors.window) } {
+    look.icon ui.icons.Window look.colors.text
     ui.box { w = ui.FILL, gap = 3 } {
-      ui.cuttitle (title item.name) look.BLACK ui.Start
-      ui.cutat item.name look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+      ui.cuttitle (title item.name) look.colors.text ui.Start
+      ui.cutat item.name look.colors.quiet ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    if installed then ui.label (look.short (std.base58.encode item.hash)) look.GREY 11 false else ui.label "main" look.GREY 11 false
-    ui.label (if installed then "Installed" else "Window") look.GREY 11 false
-    ui.icon ui.icons.ChevronRight false
+    if installed then ui.label (look.short (std.base58.encode item.hash)) look.colors.quiet 11 false else ui.label "main" look.colors.quiet 11 false
+    ui.label (if installed then "Installed" else "Window") look.colors.quiet 11 false
+    look.icon ui.icons.ChevronRight look.colors.text
   }
   hit.clicked
 }
@@ -174,7 +174,7 @@ fn programslist pane ref files.Browser = {
     }
   }
   files.link pane files.FIND "Search programs or enter a source hash" ""
-  if programs.problem then std.ui.para "Some installed programs could not be listed." look.GREY
+  if programs.problem then std.ui.para "Some installed programs could not be listed." look.colors.quiet
 }
 
 fn view pane ref files.Browser, w int = {
@@ -188,7 +188,7 @@ fn view pane ref files.Browser, w int = {
       p.focus = false
     }
     let focused = p.field.id != 0 && ui.focus == p.field.id
-    let submit = ui.latin.field 201 (ref p.field) p.input { w = ui.FILL, pad = 7, color = look.WHITE, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.DARKGREY else look.OUTLINE), radius = 2 } look.BLACK "Search programs" look.GREY (ui.latin.medium ()) { what gesture text =>
+    let submit = ui.latin.field 201 (ref p.field) p.input { w = ui.FILL, pad = 7, color = look.colors.window, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline), radius = 2 } look.colors.text "Search programs" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE then clip.requestpaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
@@ -201,10 +201,10 @@ fn view pane ref files.Browser, w int = {
       if matches local[i].name query then push hits i
     }
     if p.shared then {
-      ui.box { w = ui.FILL, row = true, h = 54, gap = 10, padx = 10, across = ui.Center, radius = 5, color = look.PAPER } {
-        ui.icon ui.icons.Window false
-        ui.cuttitle (title p.item.name) look.BLACK ui.Start
-        ui.label "By hash" look.GREY 11 false
+      ui.box { w = ui.FILL, row = true, h = 54, gap = 10, padx = 10, across = ui.Center, radius = 5, color = look.colors.chrome } {
+        look.icon ui.icons.Window look.colors.text
+        ui.cuttitle (title p.item.name) look.colors.text ui.Start
+        ui.label "By hash" look.colors.quiet 11 false
         if look.button 208 "Show All" false then choose window { }
       }
     } else if hits.len > 0 then {
@@ -215,25 +215,25 @@ fn view pane ref files.Browser, w int = {
         let selected = if index < 0 then p.pinned && std.ap.equal item.hash p.item.hash else !p.pinned && data.same p.item.name item.name
         if row item selected (index < 0) (2100 + j) then choose window item
       }
-    } else if !loading && !problem then ui.text "No matching programs." look.GREY
-    if loading then ui.text "Checking local source..." look.GREY
-    if problem || programs.problem then ui.para "Some programs could not be listed. Try refreshing." look.GREY
+    } else if !loading && !problem then ui.text "No matching programs." look.colors.quiet
+    if loading then ui.text "Checking local source..." look.colors.quiet
+    if problem || programs.problem then ui.para "Some programs could not be listed. Try refreshing." look.colors.quiet
     files.rule ()
     let item = p.item
     if item.name.len > 0 then {
-      ui.title (title item.name) look.BLACK
+      ui.title (title item.name) look.colors.text
       ui.box { w = ui.FILL, gap = 2 } {
         files.property "Entry" item.name
         if !std.ap.equal item.hash (arr 32 byte) then {
-          if w >= 500 then files.property "Revision" (std.base58.encode item.hash) else ui.para (std.base58.encode item.hash) look.BLACK
+          if w >= 500 then files.property "Revision" (std.base58.encode item.hash) else ui.para (std.base58.encode item.hash) look.colors.text
           files.property "Availability" (if kept item.hash then "Kept offline" else if p.shared then "On demand" else "Local source")
-        } else if p.message.len == 0 then ui.text "Reading revision..." look.GREY
+        } else if p.message.len == 0 then ui.text "Reading revision..." look.colors.quiet
         files.property "Grants" "One window"
         files.property "Files" "None"
         files.property "Network" "None"
       }
     }
-    if p.message.len > 0 then ui.para p.message look.BLACK
+    if p.message.len > 0 then ui.para p.message look.colors.text
     if submit then {
       ui.letgo ()
       if !std.ap.equal item.hash (arr 32 byte) && !dialog () && !sharing.receiving () && launch.owner == 0 then begin window sharing.Window
@@ -250,7 +250,7 @@ fn footer pane ref files.Browser, w int = {
       var status = look.words "Preparing "
       data.add (ref status) launch.title
       data.add (ref status) "..."
-      ui.cut status look.GREY ui.End
+      ui.cut status look.colors.quiet ui.End
       if look.button 207 "Cancel" false then launch.cancel ()
     } else {
       if look.button 203 "Open by Hash..." false then {

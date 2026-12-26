@@ -383,7 +383,7 @@ def fault_service(tmp):
            "else tests.fspeerfault.stop 1")
     insert(tree / "sys/fs/publication.g", "var nextheads = buffer resolver.Head",
            "  if writing then tests.fspeerfault.projecting = true")
-    insert(resolver, "names.assign visible groups",
+    insert(resolver, "names.assign out groups",
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
     insert(peer, "let result = publish g (ref stage.start) stage.bytes",
            "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
