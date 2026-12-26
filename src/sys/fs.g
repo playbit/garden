@@ -338,6 +338,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     if code < 0 then return status (blobs.failure code)
     f.spilled = false
     let p = try preparation.pin
+    retention.sealed = p.id
     info.blob = p.id
     info.descriptor = p.descriptor
     return fs.Ok
@@ -368,6 +369,7 @@ fn sealstage i int, info ref std.fs.FileInfo, sync bool, now int, preparation bl
     blobs.discardstage sync
     return status sealed.status
   }
+  retention.sealed = sealed.pin.id
   info.blob = sealed.pin.id
   info.descriptor = sealed.pin.descriptor
   fs.Ok
@@ -491,6 +493,9 @@ fn revisionbody i int, info ref std.fs.FileInfo, first int -> std.fs.Status = {
   for j in 0..f.size / 24 { push tokens (try decode fs.Token stages[i][8 + 24 * j..32 + 24 * j]) }
   let status, tips = revision.reduce tokens
   if status != fs.Ok then return status
+  var next = retention.Kept { }
+  retention.hold tips next
+  if !retention.intact next then return fs.Missing
   let bytes = revision.encode tips
   std.blit stages[i][0..bytes.len] bytes
   f.size = bytes.len
@@ -520,6 +525,7 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
     }
     epoch_archive.install saved true
   } else publication.local command saved true sync
+  if result != fs.Ok && collection.active && f.fields & archive.BODY != 0 && !inlinebody then retention.forget ()
   if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }

@@ -117,6 +117,9 @@ fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
     if access != fs.ReadOnly then return fs.Denied, -1
     if let tips = revision.find name then next.tips = tips else return fs.Missing, -1
     for t in next.tips { revision.mark (revision.slotof t) ready }
+    var wanted = retention.Kept { }
+    retention.hold next.tips wanted
+    if !retention.intact wanted then return fs.Missing, -1
   }
   var slot = -1
   for i in 1..VIEWS {

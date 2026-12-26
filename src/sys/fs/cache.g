@@ -215,15 +215,17 @@ fn reclaim cursor ref int -> bool = {
   false
 }
 
+-- Cached copies go first. They can be fetched again.
 fn retry action (fn -> int) -> int = {
   var cursor = oldest
-  var enabled = inventoried
+  var closed = 0
+  var enabled = inventoried || collection.active
   loop {
     let prior = recordretry (if enabled then 1 else 0)
     let result = action ()
     let _ = recordretry prior
     if result != -9 then return result
-    enabled = reclaim cursor
+    enabled = inventoried && reclaim cursor || retention.reclaim closed
   }
 }
 

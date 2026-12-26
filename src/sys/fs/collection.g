@@ -192,7 +192,11 @@ fn settle target int, c ref publication.Command, saved ref Saved, groups int, ow
   let nodes, links = tree.spare ()
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if writing then {
+    retention.writing = groups + 1
+    retention.closing = c.link.branch == 0 && saved.op == fs.DELETE
     let r = group_wire.install c saved (buffer resolver.Stamp) sync
+    retention.writing = 0
+    retention.closing = false
     if r != fs.Ok then return r
   }
   let start = publication.groups[groups].start
@@ -246,7 +250,9 @@ fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status 
   let groups = publication.groups.len
   let facts = publication.facts.len
   let status, target = acceptlocal c saved
-  commit status target c saved groups facts true true sync
+  let result = commit status target c saved groups facts true true sync
+  if result == std.fs.Ok && c.link.branch == 0 then retention.reserve ()
+  result
 }
 
 fn plain f ref resolver.Fields -> bool = resolver.same f.kind.stamp { } && resolver.same f.alias.stamp { }
