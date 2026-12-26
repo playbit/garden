@@ -1,4 +1,4 @@
-# 2026-12-25, a native coroutine switch looks only at channels in use
+# 2026-12-25, a native coroutine switch looks no further than the channels a program has used
 
 Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB
 Mac pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
@@ -22,5 +22,6 @@ The first is 42% less. The second shows no difference at this spread.
 These programs hold a few channels. One that has held them all gains
 nothing.
 
-The table's size no longer counts either. In a trial with 96 records the
-round trip was 98.2 ns before the change and 53.0 ns after it.
+In a trial with 96 records `tests.ping_pong` took 98.2 ns (97.0 to 99.3)
+before the change and 53.0 ns (52.3 to 54.3) after it. Each is 16 runs,
+in alternation with 16 of the 80-record tree without the change.
