@@ -27,7 +27,7 @@ const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copy_wi
 -- bytes) and Finish move one record. Announce names the other end's mount.
 -- Open(slot, blob) and Load(offset) read contents that the record in that slot
 -- names. Expect(descriptor), Add(offset, bytes) and Keep store the contents
--- that Finish found lacking. One response per local request. CHANGED comes by itself, in the live pass.
+-- that Finish found lacking, and the same record can Finish again. One response per local request. CHANGED comes by itself, in the live pass.
 type Frame = rec
   op int,
   index int,
@@ -74,22 +74,6 @@ fn announce author std.fs.Epoch = {
     for i in 1..16 { announced[i - 1] = announced[i] }
     announced[15] = author
   }
-}
-
--- A restarted writer has a new name. Say so when saves of an earlier mount
--- would stay behind: what follows them would wait at the other end.
-fn unnamed grants ref arr GRANTS Grant = {
-  var count = 0
-  for i in 0..history.len {
-    if allowed grants 0 i || allowed grants 1 i then continue
-    for j in 0..GRANTS {
-      if grants[j].scope == history[i].grant && grants[j].pulling == 0 then {
-        count = count + 1
-        break
-      }
-    }
-  }
-  if count != 0 then print "fspeer: no grant names the writers of " count " earlier saves\n"
 }
 
 fn description slot int -> Frame = {
@@ -149,12 +133,16 @@ global outgoing opt blobs.Pin
 
 -- The first file whose contents are not here. A save becomes visible only
 -- when all of it can be read.
-fn lacking -> bool = {
+-- A damaged copy here cannot be replaced by a good one.
+fn lacking c ref publication.Command -> bool = {
+  if let _ = c.inlinebody then return false
   for row in copies.rows {
-    if std.fs.hasblob row.info && (blobs.descriptor row.info.blob row.info.blob).status == blobs.Unavailable then {
-      lacks = row.info.blob
-      return true
-    }
+    if !std.fs.hasblob row.info then continue
+    let status = (blobs.descriptor row.info.blob row.info.blob).status
+    if status == blobs.Ok then continue
+    lacks = row.info.blob
+    if status != blobs.Unavailable then unstored = true
+    return true
   }
   false
 }
@@ -174,7 +162,7 @@ fn openbody grants ref arr GRANTS Grant, slot int, id std.fs.Digest, r ref Frame
   outgoing = None
   r.op = REFUSED
   if slot < 0 || slot >= history.len || !allowed grants 0 slot || !names slot id then return
-  let found = blobs.pin id
+  let found = blobs.descriptor id id
   if found.status != blobs.Ok then return
   r.op = 0
   r.size = load int found.pin.descriptor 8
@@ -191,11 +179,32 @@ fn expect d std.fs.BlobInfo -> bool = {
   true
 }
 
+-- Give the space of an unfinished draft back at once.
+fn abandon = {
+  unstored = true
+  let _ = cache.adopt transfer.FETCH_SLOT 0
+}
+
 fn add offset int, bytes str -> bool = {
   if offset != received || bytes.len > load int incoming.descriptor 8 - received then return false
-  if !unstored then unstored = cache.edit transfer.FETCH_SLOT (blobs.HEADER + offset) bytes < 0
+  if !unstored && cache.edit transfer.FETCH_SLOT (blobs.HEADER + offset) bytes < 0 then abandon ()
   received = received + bytes.len
   true
+}
+
+-- Hashing yields, so a large file does not stop this end's own programs.
+fn seal size int, created int, modified int -> bool = {
+  if size == 0 then {
+    if blobs.begin 0 != blobs.Ok then return false
+    return (blobs.finishchecked created modified false incoming.id).status == blobs.Ok
+  }
+  let checked, retained = blobs.preparestored transfer.FETCH_SLOT size created modified false {
+    true
+  }
+  if checked.status != blobs.Ok || !blobs.same checked.pin.id incoming.id then return false
+  if retained then return cache.adopt transfer.FETCH_SLOT 0 >= 0
+  if blobs.adopt transfer.FETCH_SLOT size != blobs.Ok then return false
+  (blobs.install checked.pin false).status == blobs.Ok
 }
 
 -- The record's own commit waits for these bytes. If they cannot be kept, the
@@ -204,10 +213,7 @@ fn keep -> bool = {
   let d = incoming.descriptor
   let size = load int d 8
   if received != size then return false
-  if !unstored then {
-    let adopted = if size == 0 then blobs.begin 0 else blobs.adopt transfer.FETCH_SLOT size
-    unstored = adopted != blobs.Ok || (blobs.finishchecked (load int d 16) (load int d 24) false incoming.id).status != blobs.Ok
-  }
+  if !unstored && !seal size (load int d 16) (load int d 24) then abandon ()
   incoming = blobs.Pin { }
   received = 0
   true
@@ -237,7 +243,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
         if pass != PULL then cache.settle ()
         r = description i
         var form = arr 8 byte
-        assert recordread (key (i + 1)) 0 form > 0
+        if r.op < 0 || recordread (key (i + 1)) 0 form < 0 then return Frame { op = -1 }
         if !blobs.same form "GRDNFIL8" then r.data[0] = 1
       }
     }
@@ -250,7 +256,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if recordread k q.offset r.data[0..r.size] != size then return Frame { op = -1 }
     }
     3 => {
-      if q.index < 1 || q.index > GENERATIONS || q.size < compact.HEADER || q.size > MAX || stage.start.size != 0 then return Frame { op = -1 }
+      if q.index < 1 || q.index > GENERATIONS || q.size < compact.HEADER || q.size > MAX || stage.bytes.len < stage.start.size then return Frame { op = -1 }
       stage.start = q
       stage.bytes = buffer byte
     }
@@ -270,6 +276,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       } else if result == fs.Unavailable && !blobs.same lacks (arr 32 byte) && !unstored then {
         r.op = LACKING
         r.digest = lacks
+        return r
       } else if result == fs.Full || result == fs.Busy || result == fs.Unavailable then {
         print "fspeer: no room yet for group " stage.start.index "\n"
         r.op = BLOCKED
@@ -332,8 +339,9 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
     if asked.op == 0 then {
       if asked.index < PULL || asked.index > LIVE then break
       pass = asked.index
-      if pass == LIVE then unnamed known
       stage = Stage { }
+      abandon ()
+      unstored = false
     }
     let before = history.len
     let reply = request known pass asked (ref stage)

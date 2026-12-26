@@ -1663,6 +1663,8 @@ static void roles(void) {
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
     source_cell = role("source=");
+    if (source_cell != NONE && fs_pair[0].scope)
+        fail("fspeer= and source= would share one draft of the filesystem's");
     quic = role("quic=");
     quic_client = role("quic_client=");
     vault = role("vault=");

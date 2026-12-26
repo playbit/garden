@@ -239,8 +239,8 @@ A record is one `GRDNFIL7`, or on explicit plain projects one
 body. A send grant hands over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
-ID, each byte as two nibbles, high first. It sends them again after 1, 2, 4
-and then every 8 seconds. The peer answers with raw byte 254 (ready), its own
+ID, each byte as two nibbles, high first. It sends them again after 1 second,
+then 2, 4 and so on, and at once when the peer calls. The peer answers with raw byte 254 (ready), its own
 ID and the requester's. Each attempt has a new ID, the mount epoch combined
 with an attempt number. An end discards bytes until a ready echoes its ID, and
 then answers with a ready for the other. A restart interrupts any partial
@@ -282,14 +282,16 @@ wakes the transport for each. Nothing polls.
 `GRDNFIL8` carries its contents. For any other record the receiving owner
 looks for each file's contents and asks for the first it lacks. The sender's
 owner reads them only if that record names them and its grant allows the
-record. The sender then offers the record again, and holds back the records
-behind it until the answer. The receiver checks the contents against their
-Blob ID. They stay on its disk if a cut comes before the record.
+record. The receiver checks them against their Blob ID and tries the record
+again, or asks for its next contents. The sender holds back the records behind
+it until the answer. Contents whose record never lands stay on the
+receiver's disk, so an admitted writer can fill it. A receiver that already
+has contents does not ask, which tells a peer that knows a descriptor so.
 
 A sender has at most 512 KiB of parts without credit. This keeps one large
 record from filling the 1 MiB port behind it. It offers a waiting record again
-after the next one the peer accepts, a `LATER` one after 30 seconds, and all
-of them on every connection. A refused record stays with its writer. Its
+after the next one the peer accepts, a `LATER` one after 30 seconds, then
+60 and so on up to an hour, and all of them on every connection. A refused record stays with its writer. Its
 descendants wait, and everything else continues. An end that is owed an answer for five seconds opens a new connection, as does
 one that reads a broken frame. After connections that fail before both ends
 are in step it pauses up to 8 seconds. An idle link has no deadline.
@@ -321,6 +323,8 @@ sequenceDiagram
     A->>A: Durable at Alice
     A->>T: CHANGED
     A->>B: GROUP and PARTs
+    B->>A: WANT, if a file's contents are missing
+    A->>B: BODY and PARTs
     B->>B: Commit and wake the programs that wait for that file
     B->>A: ACCEPT
     Note over A,B: If either restarts, connect and compare again

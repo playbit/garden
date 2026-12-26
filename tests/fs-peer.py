@@ -424,6 +424,9 @@ def fault_service(tmp):
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
     insert(peer, "let result = publish grants (ref stage.start) stage.bytes slot",
            "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
+    # The contents are here, and the record that names them is not.
+    insert(peer, "  if received != size then return false",
+           "  if tests.fspeerfault.selected == 3004 then { assert seal size (load int d 16) (load int d 24); tests.fspeerfault.stop 4 }")
     source = tmp / "cut.c"
     with source.open("wb") as out:
         subprocess.run([BUILD / "lang", "build", tree, "sys.fs.peer.main"], stdout=out, check=True)
@@ -482,7 +485,7 @@ def main():
         assert recovered == before and inspect(scratch) == snapshots[0]
         print("fspeer: stale READY and ROOT crossed the receiver reboot and replay converged")
         instrumented = fault_service(tmp)
-        for point, boundary in enumerate(("partial receipt", "final record", "projection", "before ACK")):
+        for point, boundary in enumerate(("partial receipt", "final record", "projection", "before ACK", "contents before their record")):
             scratch = tmp / f"cut-{point}.img"
             copy_disk(disks[1], scratch)
             recovered = pair(disks[0], scratch, epochs[0], grants[0], service=instrumented, cut=point)

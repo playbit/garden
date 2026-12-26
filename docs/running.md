@@ -3420,11 +3420,13 @@ pulling. Name an earlier mount, or a third person whose edits this link
 relays, by those digits on both sides. The value holds 231 bytes. Use fresh
 disjoint birth ranges on writable boots. The trusted host chooses both ports
 and grants. When both ends have nothing left to send, each transport prints
-`fspeer: in step` with the records that wait for an ancestor and those refused.
+`fspeer: in step` with the records that wait and those refused. A record that
+keeps waiting follows a save whose writer no grant names, usually an earlier
+mount.
 
 The test boots both disks again with the ordinary filesystem protocol.
 It compares every visible row, conditional token, body head and index entry,
-checks retained and missing bodies and opens the copied external alias with
+checks both writers' bodies and opens the copied external alias with
 the target filesystem offline. For power cuts it builds a temporary copy of
 the same owner with stop points, kills the VM at the selected point, inspects
 the rebooted disk, then reconnects it to the same surviving transport. One

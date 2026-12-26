@@ -259,6 +259,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
   }
   if changes.len == 0 then {
     if writing then {
+      if peer.lacking c then return fs.Unavailable
       let r = group_wire.install c saved e.context sync
       if r != fs.Ok then return r
     }
@@ -276,6 +277,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
   if !resolver.snapshot 1 nextgroups nextfacts ready nextrows nextheads (ref work) then return fs.Damaged
   if !projection.room nextrows then return fs.Full
   if writing then {
+    if peer.lacking c then return fs.Unavailable
     let r = group_wire.install c saved e.context sync
     if r != fs.Ok then return r
   }

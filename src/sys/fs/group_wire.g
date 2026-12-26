@@ -159,7 +159,6 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     if c.parent != 0 then for row in copies.rows {
       if row.info.file < grant.first || row.info.file > grant.last then return fs.Denied
     }
-    if packet.len == 0 && peer.lacking () then return fs.Unavailable
   }
   var e = publication.event c.stamp ctx
   var base = publication.rows

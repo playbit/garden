@@ -76,8 +76,7 @@ fn signal p ref Port, kind byte = {
     emit p packet
     return
   }
-  let sent = std.mailbox.submit p.link.tx packet[0..33]
-  if sent < 0 && sent != -5 then refuse ()
+  emit p packet[0..33]
 }
 
 fn put p ref Port, data str = {
@@ -141,7 +140,8 @@ fn wirebyte p ref Port, end MonoTime -> opt byte = {
 }
 
 -- Each attempt has a fresh ID, so an answer to an earlier one cannot pass.
--- Ignore a stale stream until the other end echoes this ID.
+-- Ignore a stale stream until the other end echoes this ID. Requests wait in
+-- the port of an absent peer, so repeat them ever less often until it calls.
 global attempts u64
 
 fn connect p ref Port, epoch str = {
@@ -159,14 +159,20 @@ fn connect p ref Port, epoch str = {
     let end = monotime () + wait
     loop {
       if let c = wirebyte p end then {
-        if c == RESTART then signal p READY
+        if c == RESTART then {
+          signal p READY
+          if wait > 2sec then {
+            wait = 1sec
+            break
+          }
+        }
         if c == READY && blobs.same ids[32..64] epochid then {
           signal p READY
           return
         }
       } else break
     }
-    if wait < 8sec then wait = 2 * wait
+    wait = 2 * wait
   }
 }
 
@@ -214,9 +220,9 @@ type Item = rec
 
 -- What the other end has of each local archive slot. A record it holds for a
 -- missing ancestor is offered again after the next one it accepts, and one it
--- has no room for after RETRY. One it refuses stays with its author, and
--- stops nothing but its own descendants. Lacking waits for contents that
--- the peer asked for and that go ahead of the record's next offer.
+-- has no room for after RETRY, then twice that and so on. One it refuses stays with its author, and
+-- stops nothing but its own descendants. The peer keeps a Lacking one and
+-- waits for contents that the record names.
 type State = enum#u32 Unsent#0 | Sent#1 | Held#2 | Waiting#3 | Refused#4 | Blocked#5 | Lacking#6
 
 const RETRY Duration = 30sec
@@ -342,6 +348,7 @@ type Live = rec
   refused int,
   blocked int,
   retry MonoTime,
+  delay Duration,
   item Item,
   sent int,
   alone int,
@@ -363,6 +370,25 @@ fn answer p ref Port, kind byte, value int = {
   frame[0] = kind
   store frame 1 (u32 value)
   put p frame
+}
+
+-- Ask the owner to publish the record, now or once more after contents it
+-- lacked. Answer with what became of it, or ask for the next contents.
+fn finish p ref Port, owner ref Link, l ref Live = {
+  let done = exchange owner { op = 5 }
+  if done.op == peer.LACKING then {
+    var ask = arr 37 byte
+    ask[0] = WANT
+    store ask 1 (u32 l.origin)
+    std.blit ask[5..37] done.digest
+    put p ask
+    return
+  }
+  if done.op == 0 then {
+    if done.index < 0 || done.index >= GENERATIONS then refuse ()
+    states[done.index] = Held
+  }
+  answer p (if done.op == 0 then ACCEPT else if done.op == peer.WITHHELD then WAIT else if done.op == peer.BLOCKED then LATER else REFUSE) l.origin
 }
 
 fn again l ref Live, state State = {
@@ -404,7 +430,10 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       l.size = size
       l.taken = 0
       l.contents = true
-      if size == 0 then { let _ = local owner { op = 11 } }
+      if size == 0 then {
+        let _ = local owner { op = 11 }
+        finish p owner l
+      }
     }
     PART => {
       if value < 1 || value > peer.PART || value > l.size - l.taken then return Lost
@@ -420,24 +449,8 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       }
       if l.taken == l.size then {
         l.size = 0
-        if l.contents then {
-          let _ = local owner { op = 11 }
-          return Done
-        }
-        let done = exchange owner { op = 5 }
-        if done.op == peer.LACKING then {
-          var ask = arr 37 byte
-          ask[0] = WANT
-          store ask 1 (u32 l.origin)
-          std.blit ask[5..37] done.digest
-          put p ask
-          return Done
-        }
-        if done.op == 0 then {
-          if done.index < 0 || done.index >= GENERATIONS then refuse ()
-          states[done.index] = Held
-        }
-        answer p (if done.op == 0 then ACCEPT else if done.op == peer.WITHHELD then WAIT else if done.op == peer.BLOCKED then LATER else REFUSE) l.origin
+        if l.contents then { let _ = local owner { op = 11 } }
+        finish p owner l
       }
     }
     CREDIT => {
@@ -453,7 +466,10 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
         l.waiting = l.waiting + 1
       } else if head[0] == LATER then {
         states[value] = Blocked
-        if l.blocked == 0 then l.retry = monotime () + RETRY
+        if l.blocked == 0 then {
+          l.retry = monotime () + l.delay
+          if l.delay < 1hour then l.delay = 2 * l.delay
+        }
         l.blocked = l.blocked + 1
       } else if head[0] == REFUSE then {
         states[value] = Refused
@@ -521,13 +537,19 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
   l.window = l.window + part.size
   if l.sent == l.item.size then {
     l.item.size = 0
-    if l.item.contents then states[l.item.slot] = Unsent
+    if l.item.contents then awaited l
     l.next = l.next + (if l.item.contents then 0 else 1)
   }
   true
 }
 
--- Start the contents the peer asked for. The record follows once more.
+-- The answer to a record comes after the contents that it was waiting for.
+fn awaited l ref Live = {
+  states[l.item.slot] = Sent
+  l.owed = l.owed + 1
+}
+
+-- Start the contents the peer asked for.
 fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   let slot = l.alone
   l.next = slot
@@ -545,7 +567,7 @@ fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   if !owing l then l.heard = monotime ()
   l.item = Item { slot = slot, size = found.size, contents = true }
   l.sent = 0
-  if found.size == 0 then states[slot] = Unsent
+  if found.size == 0 then awaited l
   true
 }
 
@@ -559,7 +581,7 @@ fn deadline l ref Live -> opt MonoTime = {
 
 fn live p ref Port, owner ref Link -> End = {
   let _ = local owner { index = peer.LIVE }
-  var l = Live { alone = -1, heard = monotime () }
+  var l = Live { alone = -1, heard = monotime (), delay = RETRY }
   loop {
     while p.pos < p.pending.len {
       let taken = take p owner l
@@ -580,10 +602,10 @@ fn live p ref Port, owner ref Link -> End = {
       l.idle = true
       answer p IDLE 0
     }
-    if l.idle && l.theirs && !l.step then {
+    if l.idle && l.theirs && l.blocked == 0 && !l.step then {
       l.step = true
       joined = true
-      print "fspeer: in step, " (l.waiting + l.blocked) " waiting, " l.refused " refused\n"
+      print "fspeer: in step, " l.waiting " waiting, " l.refused " refused\n"
     }
     if news then continue
     var broken = false
