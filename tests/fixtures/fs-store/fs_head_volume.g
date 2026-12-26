@@ -22,7 +22,8 @@ fn main = {
     info.blob = sha256 info.descriptor
     var saved = fs.Saved { info = info, grant = 1, request = fs_client.id (u64 j) }
     var c = publication.closecmd 0 "x" 0 fs.archive.BODY saved
-    assert publication.apply base (publication.event stamp ctx) c saved false false == std.fs.Ok
+    var e = publication.event stamp ctx
+    assert publication.apply base e c saved false false == std.fs.Ok
   }
   let node = fs.tree.byid 2
   fs.projection.pin 0 node 4

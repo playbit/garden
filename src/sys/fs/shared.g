@@ -416,8 +416,7 @@ type Waiter = rec
   reply opt wchan std.fs.PageReply
 
 -- Each retained reply occupies a G channel record. Four pending misses
--- leave room in the 64-record runtime for all eight sessions, incoming
--- attachments and the provider's transfer and completion channels.
+-- are part of the budget at sys.fs.SESSIONS.
 global waiters arr 4 Waiter
 
 fn queuepage id std.fs.Digest, offset int, size int, answer wchan std.fs.PageReply, client ref Client = {

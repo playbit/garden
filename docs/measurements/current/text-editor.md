@@ -7,3 +7,7 @@ repairing it took 10.50 ms. These exclude launch, drawing and observation.
 
 [Home launch through first Present](../text-editor.md#opening-through-home)
 took 2.58 ms median with preloaded programs and no GPU or display.
+
+[With a read-only observer](../text-editor.md#after-protecting-queued-input),
+median launch was 2.81 ms and the interval from the supplier's repair reply
+to receipt of the refreshed Present was 553 µs. Each window uses two sessions.

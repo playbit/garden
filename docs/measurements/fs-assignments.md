@@ -27,7 +27,7 @@ publication and transport.
 Apple M4 Pro, Darwin 27.0.0, 16 KiB host pages, Garden Linux 7.3.3,
 4 KiB guest pages, four vCPUs, 2 GiB, EL0 without nesting. Three
 pairs on a shared machine. Each pair ran the original at 1e4f82914,
-then the changed resolver, one new VM per run, the cases in table
+then 6c60a3acd, one new VM per run, the cases in table
 order within each VM. Guest monotonic clock, milliseconds, median
 and range. The smallest case overlaps. The change includes borrowing
 the group and fact. These runs cannot separate the two savings.

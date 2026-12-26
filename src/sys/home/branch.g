@@ -302,7 +302,7 @@ fn answer window int, result int, text str, err str = {
 
 fn actions pane ref files.Browser, t int = {
   if holds t || data.landwait[t] then {
-    std.ui.label "In progress" look.GREY 11 false
+    std.ui.label "In progress" look.colors.quiet 11 false
     return
   }
   data.wantcompared t
@@ -370,7 +370,7 @@ fn form p ref Page, h int -> bool = {
     }
     let focused = p.field.id != 0 && p.field.id == ui.focus && frame.front () == p.window
     let value = if editing then p.code[0..p.code.len] else p.input[0..p.input.len]
-    let submit = ui.latin.field 3 (ref p.field) value { w = ui.FILL, h = (if editing then look.max 124 (h - 252) else 38), pad = 10, color = look.LIGHTGREY, radius = 4, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.DARKGREY else look.OUTLINE) } look.BLACK (if editing then "Definition" else if p.step == Naming then "Branch name" else "Describe the change") look.GREY (ui.latin.medium ()) { what gesture text =>
+    let submit = ui.latin.field 3 (ref p.field) value { w = ui.FILL, h = (if editing then look.max 124 (h - 252) else 38), pad = 10, color = look.colors.well, radius = 4, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline) } look.colors.text (if editing then "Definition" else if p.step == Naming then "Branch name" else "Describe the change") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE then clip.sourcepaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
@@ -387,58 +387,58 @@ fn view pane ref files.Browser, width int = {
   let editing = p.step == Editing
   let naming = p.step == Naming
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
-    ui.icon (if p.action == Edit then ui.icons.Fn else ui.icons.Branch) false
-    ui.cuttitle (label p) look.BLACK ui.Start
+    look.icon (if p.action == Edit then ui.icons.Fn else ui.icons.Branch) look.colors.text
+    ui.cuttitle (label p) look.colors.text ui.Start
   }
-  ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 14, scroll = true, color = look.WHITE } {
+  ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 14, scroll = true, color = look.colors.window } {
     if p.action == New then {
       files.heading "Start from main"
-      ui.para "Work on a separate branch of Garden. You can edit its code yourself or ask Agent later." look.GREY
+      ui.para "Work on a separate branch of Garden. You can edit its code yourself or ask Agent later." look.colors.quiet
     } else {
       ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
-        if editing then ui.cuttitle p.name look.BLACK ui.Start else ui.cuttitle data.threads[t].name look.BLACK ui.Start
-        if editing then ui.label "Unsaved draft" look.GREY 11 false else ui.label (data.refname t) look.GREY 11 false
+        if editing then ui.cuttitle p.name look.colors.text ui.Start else ui.cuttitle data.threads[t].name look.colors.text ui.Start
+        if editing then ui.label "Unsaved draft" look.colors.quiet 11 false else ui.label (data.refname t) look.colors.quiet 11 false
       }
-      if editing then ui.para "Save Draft changes this branch only." look.GREY
+      if editing then ui.para "Save Draft changes this branch only." look.colors.quiet
       if reviewing then {
         if p.action == Discard then {
           files.heading "Close without merging?"
-          ui.para "Agent will stop answering here. The conversation, commits and saved draft stay available. Main and existing drawings stay as they are." look.BLACK
-          if busy t then ui.para "Work is pending. An operation already running may still finish." look.GREY
+          ui.para "Agent will stop answering here. The conversation, commits and saved draft stay available. Main and existing drawings stay as they are." look.colors.text
+          if busy t then ui.para "Work is pending. An operation already running may still finish." look.colors.quiet
         } else {
           if p.action == Merge then {
-            ui.title "Commit to merge" look.BLACK
-            ui.para (look.sourcehash p.head) look.GREY
-            ui.para "Merge this revision into Garden’s main branch and close the conversation. Running programs and existing drawings keep their revisions." look.BLACK
-          } else ui.para "Commit all the draft changes below to this branch. Main stays as it is." look.BLACK
+            ui.title "Commit to merge" look.colors.text
+            ui.para (look.sourcehash p.head) look.colors.quiet
+            ui.para "Merge this revision into Garden’s main branch and close the conversation. Running programs and existing drawings keep their revisions." look.colors.text
+          } else ui.para "Commit all the draft changes below to this branch. Main stays as it is." look.colors.text
           files.rule ()
-          if p.summary.len > 0 then ui.para p.summary look.BLACK else ui.para "No differences from main." look.GREY
+          if p.summary.len > 0 then ui.para p.summary look.colors.text else ui.para "No differences from main." look.colors.quiet
         }
       }
     }
     if form p pane.height then confirm p
     if p.step == Done && p.action == Merge then files.heading "Merged into main"
-    if p.note.len > 0 then ui.para p.note look.BLACK else if !editing && !naming && !reviewing then ui.para (if p.step == Save then "Saving draft..." else if p.step == Publish then "Committing..." else if p.step == Integrate then "Merging..." else "Checking branch...") look.GREY
+    if p.note.len > 0 then ui.para p.note look.colors.text else if !editing && !naming && !reviewing then ui.para (if p.step == Save then "Saving draft..." else if p.step == Publish then "Committing..." else if p.step == Integrate then "Merging..." else "Checking branch...") look.colors.quiet
     if p.step == Done && p.action == Edit then {
       files.rule ()
-      ui.title p.name look.BLACK
+      ui.title p.name look.colors.text
       let more = revision.lines p.code[0..p.field.len] 0 12 (width - 36)
-      if more then ui.text "More in Review Changes" look.GREY
+      if more then ui.text "More in Review Changes" look.colors.quiet
       let entry = sources.runnable pane.place.id
       if entry != 0 then {
         files.rule ()
-        ui.title (sources.path entry) look.BLACK
-        ui.para "Run Draft opens a separate window. The snapshot and other windows keep their revisions." look.GREY
+        ui.title (sources.path entry) look.colors.text
+        ui.para "Run Draft opens a separate window. The snapshot and other windows keep their revisions." look.colors.quiet
       }
     }
     if p.step == Done && p.action != Edit then {
       if p.head.len > 0 then {
-        ui.title "Branch commit" look.BLACK
-        ui.para (look.sourcehash p.head) look.GREY
+        ui.title "Branch commit" look.colors.text
+        ui.para (look.sourcehash p.head) look.colors.quiet
         if look.button 7 "Browse Commit" false then work.opencommit pane p.head
       }
       files.rule ()
-      ui.title "Related work" look.BLACK
+      ui.title "Related work" look.colors.text
       let root = work.ensure t
       files.link pane (root - 4) "Branch history" ""
       files.link pane (root - 1) data.threads[t].name (look.num2 (data.count t) " messages")
