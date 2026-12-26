@@ -28,26 +28,47 @@ def wait(probe, what, timeout=30):
 HOME = "/garden/_build/apps/home.g.bin"
 
 
+def press(garden, find, what):
+    # The rail slides for 180 ms when its windows change. A press at a
+    # place read during a slide lands on whatever has moved there since.
+    # Moving the pointer draws a frame even at rest. Press once that later
+    # frame has the target where the frame before had it.
+    def look(pointer=""):
+        tree = garden("tree")
+        at = find(tree)
+        return (at, tree) if at and pointer in tree else None
+
+    at, tree = wait(look, what)
+    for _ in range(100):
+        x, y = map(round, at)
+        x += f"; pointer {x},{y} " in tree
+        garden("input", f"move {x} {y}")
+        before = at
+        at, tree = wait(lambda: look(f"; pointer {x},{y} "), what)
+        if at == before:
+            return garden("input", "down left", "up left")
+    raise RuntimeError(what + " did not come to rest")
+
+
 def select_window(garden, label):
     # The + button after each window is as wide as the caption is tall.
     pattern = r'box at [\d.]+,(\d+) \1x\d+ visible ([\d.]+),\1 \1x(\d+) color 0+ \[input\]'
 
-    def controls():
-        for width, x, height in re.findall(pattern, garden("tree")):
+    def plus(tree):
+        for width, x, height in re.findall(pattern, tree):
             if int(width) == int(height) + 8:
-                return int(width), float(x), int(height)
+                return float(x) + int(width) / 2, int(width) + int(height) / 2
 
-    width, x, height = wait(controls, "rail + button")
-    garden("input", f"move {round(x + width / 2)} {round(width + height / 2)}", "down left", "up left")
+    press(garden, plus, "rail + button")
 
     # Restrict hits to the menu surface. A caption can have the same name.
-    def entry():
-        tree = garden("tree").partition(" surface at ")[2]
-        matches = re.findall(r' visible ([\d.]+),([\d.]+) [^\n]*"' + re.escape(label) + '"', tree)
-        return matches[-1] if matches else None
+    def entry(tree):
+        matches = re.findall(r' visible ([\d.]+),([\d.]+) [^\n]*"' + re.escape(label) + '"', tree.partition(" surface at ")[2])
+        if matches:
+            x, y = map(float, matches[-1])
+            return x + 4, y + 4
 
-    x, y = (round(float(v)) for v in wait(entry, label))
-    garden("input", f"move {x + 4} {y + 4}", "down left", "up left")
+    press(garden, entry, label)
     wait(lambda: " surface at " not in garden("tree"), "window menu dismissal")
     time.sleep(.18)
 

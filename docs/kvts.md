@@ -232,11 +232,14 @@ The explicit filesystem test link carries one pull in each configured
 direction. Init gives the [G transport](../src/sys/fs/transport.g) the
 peer port and a session on the [filesystem owner](../src/sys/fs/peer.g).
 Both are duplex Mailboxes. Only the owner holds the private archive. The owner fixes
-the inventory at the start of each direction and offers v7 records from
+the inventory at the start of each direction and offers complete records from
 the granted subtree and author epoch. Both sides use
 a volatile KVT with key `SHA256("GRDNFSI1" || filesystem[16] || epoch[16] ||
 scope_le64)`. Each leaf key is the big-endian uint64 author sequence followed
-by SHA-256 of the complete namespace record. Its fixed tag is `GRDNFIL7`.
+by SHA-256 of the complete namespace record. The tag is `GRDNFIL7`
+or, on explicit plain projects, [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8).
+A project grant includes the latter's inline body. Only use it with
+recipients authorized for those bytes.
 Each leaf has clock 1 and an empty value.
 Distinct contents at one sequence produce separate keys so the owner can
 detect an identity conflict. The puller collects the missing keys in sequence
@@ -283,7 +286,7 @@ sequenceDiagram
     R->>T: Installed inventory
     T->>T: KVTS collect missing immutable keys
     T->>S: Fetch missing group
-    S->>T: Complete v7 record in pieces
+    S->>T: Complete v7 or inline v8 record in pieces
     T->>R: Stage record and verify identity
     R->>R: Check grant and causal base, resolve, commit, install indexes
     R->>T: Publication complete
@@ -335,6 +338,15 @@ sequenceDiagram
    cell fault.
 
 ## 8) Scope of synchronization
+
+For [branches in one history](file_system_plan.md#branches-in-one-history),
+replicate the authorized facts for the collection together. Repair missing
+parents and branch selections through ordinary inventory. Payloads can
+arrive on demand. Learning Anna's work leaves Ben's branch untouched.
+Two offline advances of Main must converge on the same alternatives even
+on a replica without Source. Resolving them is another publication. Test
+both delivery orders and duplicate replies without a branch-specific
+transport, compiler or online coordinator.
 
 Two empty trees yield SAME. The puller checks incoming leaves by point
 lookup and keeps local-only entries. Each direction uses its own session.

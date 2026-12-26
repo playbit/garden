@@ -1,0 +1,188 @@
+--- a/src/sys/home/llm.g
++++ b/src/sys/home/llm.g
+@@ -273,6 +273,7 @@
+   var about = buffer 128 byte
+   var namespace = buffer 128 byte
+   var context = copy WINDOW_API
++  var cue = buffer 128 byte
+   aboutof t slots[s].heard (ref about)
+   let show = if about.len > 0 then op s gateway.SourceShow session "" about "" "" me else -1
+   if show == 0 then {
+@@ -282,6 +283,7 @@
+     if about.len > 0 then namespace = about else data.add128 (ref namespace) (look.num "app.thread" t)
+     let listed = op s gateway.SourceList session "" namespace "" "" me
+     if listed == 0 then {
++      cue = helpers slots[s].out[0..slots[s].out.len] (data.text (lastperson t slots[s].heard))
+       context = bodies s session namespace (copy slots[s].out[0..slots[s].out.len]) me
+     } else if about.len > 0 && listed != gateway.SOURCE_CHANGED then {
+       say t data.Agent AGENT "Could not read the selected source: " about
+@@ -299,7 +301,7 @@
+   for attempt in 0..TRIES {
+     if attempt == 0 then activity t "Reading prompt" else activity t "Reading compiler diagnostics"
+     nudge me
+-    if !ask s t namespace context me then {
++    if !ask s t namespace context cue me then {
+       if on then say t data.Agent AGENT "The llm cell could not take the request." ""
+       return end s me
+     }
+@@ -385,8 +387,143 @@
+   while n < shown.len && shown[n] != 10 { n = look.min shown.len (real.lineend shown n + 1) }
+   for c in shown[0..n] { push context c }
+   push context 10
++}
++
++-- The words that end the person's in the prompt: up to two functions of
++-- a namespace's listing to use where they fit. The function the request
++-- mentions first is the one to write. Of the others, those that share its
++-- result type or a word with the request count. Empty when none does.
++fn helpers listed str, said str -> buffer 128 byte = {
++  var cue = buffer 128 byte
++  var words = said
++  if real.starts said "About " then {
++    let name = real.wordend said 6
++    words = said[look.min said.len (name + 1)..said.len]
++  }
++  var target = -1
++  var first = words.len
++  var i = 0
++  while i < listed.len {
++    let end = real.lineend listed i
++    let name = functionat listed[i..end]
++    if name > 0 then {
++      let pos = mention words listed[i + name..real.wordend listed (i + name)]
++      if pos < first then {
++        first = pos
++        target = i
++      }
++    }
++    i = end + 1
++  }
++  if target < 0 then return cue
++  let wanted = resultof listed[target..real.lineend listed target]
++  var a = -1
++  var b = -1
++  var ascore = 0
++  var bscore = 0
++  i = 0
++  while i < listed.len {
++    let end = real.lineend listed i
++    let line = listed[i..end]
++    let name = functionat line
++    if name > 0 && i != target && !data.same line[name..real.wordend line name] "main" then {
++      let score = shared line[name..line.len] words + if data.same (resultof line) wanted then 2 else 0
++      if score > ascore then {
++        b = a
++        bscore = ascore
++        a = i
++        ascore = score
++      } else if score > bscore then {
++        b = i
++        bscore = score
++      }
++    }
++    i = end + 1
++  }
++  if a < 0 then return cue
++  data.add128 (ref cue) " Use "
++  let one = if b >= 0 && b < a then b else a
++  data.add128 (ref cue) (nameof listed one)
++  if b >= 0 then {
++    data.add128 (ref cue) " and "
++    data.add128 (ref cue) (nameof listed (if one == a then b else a))
++    data.add128 (ref cue) " where they fit."
++  } else data.add128 (ref cue) " where it fits."
++  cue
++}
++
++-- Where the name starts in a listing's line of a function, else -1.
++fn functionat line str -> int = {
++  if line.len < 68 || line[64] != 32 || !look.ishex line[0..64] then return -1
++  var pos = 65
++  if real.starts line[pos..line.len] "scrub " then pos = pos + 6
++  if real.starts line[pos..line.len] "raw " then pos = pos + 4
++  if real.starts line[pos..line.len] "fn " then pos + 3 else -1
++}
++
++fn nameof listed str, i int -> str = {
++  let name = i + functionat listed[i..real.lineend listed i]
++  listed[name..real.wordend listed name]
++}
++
++-- The result type in a listing's line of a function.
++fn resultof line str -> str = {
++  let end = real.sentence line
++  var i = 0
++  while i + 4 <= end {
++    if data.same line[i..i + 4] " -> " then return line[i + 4..end]
++    i = i + 1
++  }
++  line[end..end]
++}
++
++-- Where words first has name as a whole word, or words' end.
++fn mention words str, name str -> int = {
++  var i = 0
++  while i + name.len <= words.len {
++    let end = i + name.len
++    if data.same words[i..end] name && (i == 0 || !inword words[i - 1]) && (end == words.len || !inword words[end]) then return i
++    i = i + 1
++  }
++  words.len
++}
++
++fn inword c byte -> bool = finder.lower c >= 97 && finder.lower c <= 122 || c >= 48 && c <= 57 || c == 95
++
++-- How many words of four letters or more in line are also in words.
++-- An underscore parts words, and a plural is its singular.
++fn shared line str, words str -> int = {
++  var n = 0
++  var i = 0
++  while i < line.len {
++    let start = i
++    while i < line.len && inword line[i] && line[i] != 95 { i = i + 1 }
++    if i - start >= 4 && hasword words line[start..i] then n = n + 1
++    i = i + 1
++  }
++  n
++}
++
++fn hasword words str, word str -> bool = {
++  var i = 0
++  while i < words.len {
++    let start = i
++    while i < words.len && inword words[i] && words[i] != 95 { i = i + 1 }
++    if alike words[start..i] word then return true
++    i = i + 1
++  }
++  false
++}
++
++fn alike a str, b str -> bool = {
++  let n = singular a
++  if n != singular b then return false
++  for i in 0..n { if finder.lower a[i] != finder.lower b[i] then return false }
++  true
+ }
+ 
++fn singular word str -> int = if word.len > 1 && finder.lower word[word.len - 1] == 115 then word.len - 1 else word.len
++
+ type Received = rec
+   code bool,
+   staged bool,
+@@ -640,7 +777,7 @@
+ -- texts may grow meanwhile. The ask is out from before its first send,
+ -- so that gone, should the cell end during the sends, answers it. False
+ -- when the llm cell is gone, or its Channel took not every record.
+-fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
++fn ask s int, t int, namespace str, context str, cue str, me ref Me -> bool = {
+   use std.llm
+   if !on || data.concluded t then return false
+   nextid = nextid + 1
+@@ -679,6 +816,7 @@
+           push whole 10
+           push whole 10
+           for c in data.text m { push whole c }
++          for c in cue { push whole c }
+           if !llm.text me.link id llm.User whole[0..whole.len] then return unasked s me
+         } else if !llm.text me.link id llm.User (copy data.text m) then return unasked s me
+       }

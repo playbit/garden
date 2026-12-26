@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 
+from compiler_checks import app_jobs, check_program
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 CASES = {"hello": "tests.hello.main", "home": "sys.home.main"}
@@ -35,11 +37,6 @@ def build_references(directory, helper, objects):
 
 
 def exercise(helper, objects):
-    # A normal Mac build gets /cc-service from the pinned guest archive.
-    # Changing the header alone would leave its old deadline in the image.
-    defines = subprocess.check_output(["xcrun", "clang", "-E", "-dM", "cell/build.h"],
-                                      cwd=ROOT, text=True)
-    seconds = re.search(r"^#define BUILD_SECONDS (\d+)$", defines, re.M)[1]
     name = "cc" + secrets.token_hex(4)
     socket = BUILD / (name + ".sock")
     results = Path(tempfile.mkdtemp(prefix="compiler-parity-", dir=BUILD))
@@ -64,14 +61,17 @@ def exercise(helper, objects):
                 raise RuntimeError(f"{op} {args}: {r.stderr} {r.stdout}")
             return r.stdout.strip()
 
+        def export(program):
+            return Path(cli("src", "build", program).splitlines()[-1]).read_bytes()
+
         line = ("console=hvc0 driver_async_probe=virtio-pci "
                 "gateway=0 source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
         for boot in ("cold", "reboot"):
             console = results / (boot + ".log")
-            with console.open("wb") as log:
+            with console.open("wb") as output:
                 vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", image, line, "2048",
                                        "4", "disk=" + str(disk), "agent=" + str(socket)],
-                                      env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+                                      env=env, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
                 try:
                     until = time.monotonic() + 30
                     while time.monotonic() < until and vm.poll() is None:
@@ -84,48 +84,39 @@ def exercise(helper, objects):
                         time.sleep(.1)
                     else:
                         raise RuntimeError(f"boot failed: {console}")
-                    def jobs():
-                        return console.read_text(errors="replace").count("cc-service: build ")
                     if boot == "cold":
                         cli("src", "import", tree)
-                        for case, program in CASES.items():
-                            before = jobs()
+                    for case, program in CASES.items():
+                        binary = results / (case + ".bin")
+                        if boot == "cold":
+                            offset = console.stat().st_size
                             started = time.monotonic()
-                            out = Path(cli("src", "build", program).splitlines()[-1])
+                            data = export(program)
                             elapsed = time.monotonic() - started
-                            data = out.read_bytes()
-                            binary = results / (case + ".bin")
                             binary.write_bytes(data)
-                            reference = references / binary.name
-                            if data != reference.read_bytes():
-                                raise RuntimeError(f"{binary} differs from {reference}")
-                            if jobs() != before + 1:
-                                raise RuntimeError(f"{program}: expected one guest build; see {console}")
-                            if f"limit={seconds}s" not in console.read_text():
-                                raise RuntimeError(f"expected {seconds}s worker limit, check deps/llvm/guest-package")
-                            print(program, "MATCH", len(data), hashlib.sha256(data).hexdigest(), f"{elapsed:.2f}s", flush=True)
-                        phases = re.findall(r"cc-service: (cc|link) pid=(\d+) status=0", console.read_text())
-                        if ([kind for kind, _ in phases] != ["cc", "link"] * len(CASES)
-                                or len({pid for _, pid in phases}) != len(phases)):
-                            raise RuntimeError(f"expected fresh compiler and linker processes, got {phases}")
-                        _, code = re.findall(r"[0-9a-f]{64}", cli("src", "hash", "main", CASES["hello"]))
-                        for label, expected in (("first-start", 0), ("warm-start", 0)):
-                            before = jobs()
-                            if "exited with 0" not in cli("start", "-w", "100", code, label):
-                                raise RuntimeError(label)
-                            count = jobs() - before
-                            if count != expected:
-                                raise RuntimeError(f"{label}: expected {expected} build(s), observed {count}")
-                            print(label, "new worker jobs", count, flush=True)
-                    else:
-                        out = Path(cli("src", "build", CASES["hello"]).splitlines()[-1])
-                        if out.read_bytes() != (results / "hello.bin").read_bytes() or jobs():
-                            raise RuntimeError("cached export after reboot")
-                        if "exited with 0" not in cli("start", "-w", "100", code, "persistent"):
-                            raise RuntimeError("cached start")
-                        if jobs():
-                            raise RuntimeError("rebuilt on reboot")
-                        print("persistent start after reboot: zero compiler jobs", flush=True)
+                            check_program(data, (references / binary.name).read_bytes())
+                            log = console.read_bytes()[offset:].decode(errors="replace")
+                            assert app_jobs(log) == 1 and "native: checking frozen application" in log, log
+                            assert re.search(r"native: build " + data[-132:-100].hex() + r" [0-9a-f]{64}", log), log
+                            print(program, "matching interface", len(data), hashlib.sha256(data).hexdigest(),
+                                  f"{elapsed:.2f}s", flush=True)
+                        offset = console.stat().st_size
+                        if export(program) != binary.read_bytes():
+                            raise RuntimeError(f"{boot}: {program} cached export differs")
+                        assert app_jobs(console.read_bytes()[offset:].decode(errors="replace")) == 0
+                    _, code = re.findall(r"[0-9a-f]{64}", cli("src", "hash", "main", CASES["hello"]))
+                    labels = ("first-start", "warm-start") if boot == "cold" else ("persistent",)
+                    for label in labels:
+                        if "exited with 0" not in cli("start", "-w", "100", code, label):
+                            raise RuntimeError(label)
+                    # Run the Mac helper's Hello on the same guest as the native one.
+                    if boot == "cold" and "exited with 0" not in cli("load", "-w", "100", references / "hello.bin"):
+                        raise RuntimeError("Mac reference failed")
+                    log = console.read_text(errors="replace")
+                    assert app_jobs(log) == (len(CASES) if boot == "cold" else 0), log
+                    for marker in ("hello from cell", "sync: 1000000 ops", "batched: 1000000 ops"):
+                        assert log.count(marker) == len(labels) + int(boot == "cold"), log
+                    print(boot, "cached exports and starts: zero compiler jobs", flush=True)
                     cli("halt")
                     if vm.wait(timeout=15):
                         raise RuntimeError(f"VM failed: {console}")

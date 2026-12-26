@@ -414,6 +414,18 @@ def main():
         print("Garden fs: disk exhaustion preserved revision", revision[1])
         print(f"Garden fs: old/new pins, SYNC power cut, restart, replay, session isolation and disjoint File IDs {files}")
 
+        fork = tmp / "local-branch.img"
+        with fork.open("wb") as out:
+            out.truncate(256 << 20)
+        for stage in range(5):
+            line = "console=hvc0 driver_async_probe=virtio-pci cellshare=2 -- /tests/fs_local_branch.g.bin"
+            log = subprocess.check_output([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                           line, "2048", "4", f"disk={fork}"], cwd=ROOT,
+                                          stderr=subprocess.STDOUT, text=True, timeout=90)
+            assert f"fs: local branch stage {stage} " in log and "bedrock: cell 0: exit 0:" in log, log[-4000:]
+        subprocess.run([BUILD / "storeverify", fork], check=True)
+        print("Garden fs: fork retained competing tips, independent writes, receipts and aliases")
+
 
 if __name__ == "__main__":
     main()

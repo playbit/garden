@@ -129,7 +129,7 @@ fn unpack h Header, bytes str, saves ref buffer epochs.Save, facts ref buffer re
       pos = end
     } else return false
   }
-  let edit = resolver.Edit { e.stamp, 1, e.author, label, ctx }
+  var edit = resolver.Edit { e.stamp, 1, e.author, label, ctx }
   if pos != bytes.len || !resolver.wellformed edit facts[start..facts.len] then return false
   push saves epochs.Save { h.epoch, epochs.Key { publication.token e.stamp, h.digest }, deps, edit, start, int e.facts }
   true

@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import time
 
+from compiler_checks import app_jobs
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -48,12 +50,13 @@ def exercise(tmp):
             time.sleep(.05)
         personal = time.monotonic()
         log = (build / "dev-installed.console").read_text(errors="replace")
-        jobs = log.count("cc-service: build ")
+        jobs = app_jobs(log)
         if fresh:
             # The failed import above never reaches staging. Activation
             # keeps the installer console while the real boot has its own.
-            staged = sum(p.read_text(errors="replace").count("cc-service: build ")
+            staged = sum(app_jobs(p.read_text(errors="replace"))
                          for p in build.glob("install.*.console"))
+            assert staged > 0
             print(f"first install with {staged} compiler jobs", flush=True)
         print(f"launch {ready - start:.3f}s, Personal {personal - start:.3f}s, {jobs} builds", flush=True)
         assert jobs == 0 and "/garden/_build/apps/home.g.bin.files," in log, log[-1500:]

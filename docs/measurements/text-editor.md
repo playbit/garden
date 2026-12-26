@@ -65,3 +65,43 @@ Five disposable boots on pbmini1 as above, staged tree
 1,192 ns synchronous and 6 ns batched. The starter was 80,692 bytes and
 the editor 367,916 bytes. This path uses a scoped session and one buffered
 close channel. Regular program launches receive their two scene endpoints.
+
+## Automatic refresh
+
+[Launch test](../running.md#editing-a-supplied-text-file) on the same
+pbmini1 host, staged tree `e4bcd1de68a3d0a3fa8ebd4405af1e16ec585ae2`
+with #778 at `99aebee1f` and #781. Load 22.18 / 25.71 / 21.13 before
+the build, gmake -j2. Hello 1,180 ns synchronous and 6 ns batched.
+Editor 375,884 bytes, starter 80,964 bytes.
+
+| Five fresh boots | Median µs | Range µs |
+|---|---:|---:|
+| Request to first Present | 3,251 | 2,240–3,453 |
+| Supplier receives repair reply to receiving refreshed Present | 413 | 380–539 |
+
+The supplier wrote CRLF text, received a frame, wrote a valid 21-byte
+settings document, then timed receipt of the next Present after SYNC
+returned. Publication and the wake may precede the reply. This measures
+the delay still visible to the supplier, excluding the GPU and display.
+Appending a question mark and saving checked that the field contained
+the repaired bytes. All seven remaining sessions could be acquired again
+after closing. A window now occupies two of the service's eight sessions.
+With one supplier session held, three such windows fit before other users.
+
+In an offscreen standalone run on Apple M5 Max (macOS 27.2, 16 KiB pages,
+same guest and virtualization), two `garden cells`
+samples two seconds apart after saving the icon showed unchanged exit
+counts for the supplying cell (52), filesystem (197) and editor (575).
+All three were waiting. This checks for idle polling over that interval.
+
+## After protecting queued input
+
+Same pbmini1 recipe, staged tree
+`46e515b51343c71fa1587d1af026fec89cd6b8aa`. The editor now reads queued
+scene input before applying new text and keeps observing when a revision
+arrives without a body. Hello 1,208 ns synchronous and 6 ns batched.
+Five fresh boots took 2,814, 2,970, 2,798, 3,129 and 2,744 µs through
+first Present (median 2,814 µs). From repair reply to refreshed Present
+the intervals were 422, 597, 505, 553 and 652 µs (median 553 µs).
+The shared host and overlapping wake and reply make these samples
+unsuitable for inferring the cost of the input check.

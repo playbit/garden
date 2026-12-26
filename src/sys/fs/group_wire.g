@@ -5,6 +5,7 @@ const HEADER int = 144
 const WORDS int = (GENERATIONS + 63) / 64
 
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
+  if let body = c.inlinebody then return compact.install c saved ctx body sync
   var header = arr HEADER byte
   store header 0 (load u64 "GRDNFIL7" 0)
   store header 8 saved.request
@@ -124,14 +125,31 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
   fs.Ok
 }
 
-fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
+-- The rows a branched record's author saw, from exactly its context. False
+-- if they do not give the revision the author replaced.
+fn authored c ref publication.Command, ctx slice resolver.Stamp, base ref buffer resolver.Row -> bool = {
+  var admitted = buffer resolver.Admission
+  for i in 0..publication.groups.len {
+    push admitted (if resolver.includes ctx publication.groups[i].edit.stamp then resolver.Ready else resolver.Pending)
+  }
+  var heads = buffer resolver.Head
+  var work = resolver.Work { }
+  if !resolver.snapshot 1 publication.groups publication.facts admitted base heads (ref work) then return false
+  if std.fs.same c.prior (std.fs.any ()) then return true
+  let i = resolver.rowof base (publication.file c.file)
+  if i < 0 then return false
+  let bodies = projection.alternatives heads c.file
+  std.fs.same c.prior (projection.revision base[i] bodies)
+}
+
+fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   use std.fs
   var c = publication.Command { }
   var saved = Saved { }
   var ctx = buffer resolver.Stamp
-  let decoded = unpack k size c saved ctx
+  let decoded = if packet.len == 0 then unpack k size c saved ctx else compact.unpack packet c saved ctx
   let receiving = k.len == 0
-  if receiving then { assert recordfinish "" == 0 }
+  if receiving && packet.len == 0 then { assert recordfinish "" == 0 }
   if decoded != fs.Ok then return decoded
   if receiving then {
     if grant.pulling != 1 || saved.grant != grant.scope || c.stamp.epoch[0] != grant.author[0] || c.stamp.epoch[1] != grant.author[1] then return fs.Denied
@@ -139,24 +157,18 @@ fn admit k str, size int, grant peer.Grant -> std.fs.Status = {
       if row.info.file < grant.first || row.info.file > grant.last then return fs.Denied
     }
   }
-  let e = publication.event c.stamp ctx
+  var e = publication.event c.stamp ctx
   var base = publication.rows
-  if ctx.len != publication.groups.len then {
-    var admitted = buffer resolver.Admission
-    for g in publication.groups {
-      push admitted (if resolver.includes ctx g.edit.stamp then resolver.Ready else resolver.Pending)
-    }
-    var heads = buffer resolver.Head
-    var work = resolver.Work { }
-    if !resolver.snapshot 1 publication.groups publication.facts admitted base heads (ref work) then return fs.Damaged
-    if !fs.same c.prior (fs.any ()) then {
-      let i = resolver.rowof base (publication.file c.file)
-      if i < 0 then return fs.Damaged
-      let bodies = projection.alternatives heads c.file
-      if !fs.same c.prior (projection.revision base[i] bodies) then return fs.Damaged
-    }
-  }
+  if ctx.len != publication.groups.len && !authored (ref c) ctx base then return fs.Damaged
   publication.apply base e (ref c) (ref saved) receiving receiving
 }
 
-fn replay k std.fs.Digest, size int -> std.fs.Status = { admit k size { } }
+fn replay k std.fs.Digest, size int, magic str -> std.fs.Status = {
+  if blobs.same magic "GRDNFIL7" then return admit k size { } ""
+  if !compact.valid magic size then return std.fs.Damaged
+  var packet = buffer byte
+  for _ in 0..size { push packet 0 }
+  let read = archive.readexact k 0 packet size
+  if read != std.fs.Ok then return read
+  admit k size { } packet
+}

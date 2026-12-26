@@ -28,6 +28,8 @@ fn save s ref std.fs.Session, expected str = {
   print "text editor: save through SYNC " expected.len " bytes " us " us\n"
 }
 
+-- A peer published metadata without the blob. Watch that
+-- revision, while Save must still compare against the old one.
 fn main supplied Start = {
   use sys.text_editor.document sys.text_editor std.fs
   var start = supplied
@@ -75,6 +77,17 @@ fn main supplied Start = {
       Draft => {
         check INITIAL false
         edit DRAFT
+        let tx, requests = channel fs.Request 1
+        let answer, rx = channel fs.Reply 1
+        var unavailable = fs.Session { Some tx, Some rx, false }
+        let missing = fs.Token { serial = 900 }
+        let base = document.revision
+        try send answer fs.Reply { status = fs.Unavailable, info = fs.FileInfo { filesystem = start.target.filesystem, file = start.target.file, revision = missing } }
+        assert document.refresh (ref unavailable) == fs.Unavailable
+        let request = try recv requests
+        assert request.op == fs.LOOKUP
+        assert fs.same (try document.seen) missing && fs.same document.revision base
+        check DRAFT true
       }
       Conflict => {
         assert document.save s == fs.Conflict
@@ -101,6 +114,7 @@ fn main supplied Start = {
       }
       Renamed => {
         assert document.refresh s == fs.Ok
+        if document.changed then document.accept ()
         check INITIAL false
         edit DRAFT
         save s DRAFT

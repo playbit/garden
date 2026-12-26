@@ -1,0 +1,14 @@
+garden-sim 1
+# Three cells wait for one instant and then for one each. The clock is the
+# run's, so the times are exact, and the seed decides who runs first and
+# what is random.
+world garden
+seed 1
+boot _build/tests/sim_clock.g.bin
+
+expect event "wall 1767225600"
+run start+5ms
+expect event "after 5000 us"
+run idle
+expect event "say 0 ok"
+expect live == 0

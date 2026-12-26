@@ -1,6 +1,6 @@
 # Source pack v2
 
-Milestone 13 shares the closure of one program. Each direction of an ordered
+Milestone 13 shares the closure of one program or namespace. Each direction of an ordered
 duplex conversation supports one outgoing request at a time. A local retry
 chooses a fresh nonzero 64-bit ID. The provider serves only published pins.
 For interoperability, [the two Pong exchanges](../lang/test/source-pack-v2.hex)
@@ -57,6 +57,20 @@ the payloads. Source packs carry neither payload bytes
 nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 [Blob descriptor](store.md#private-records-and-local-blobs) · [Sharing and retention](file_system.md#sharing-and-retention)
 
+## Namespace roots
+
+A function hash selects just its reachable source. A namespace hash
+selects one [kind-2 object](store.md#the-source-graph), its ordered
+definitions and everything they reach. Both use the same GET and
+inventory checks. Older receivers refuse a namespace object.
+
+The namespace must have at least one bound definition and no child
+namespaces or binary entries. The receiver verifies that the definitions
+belong to the same namespace and match its ordered names and hashes. It
+restores free comments and order, verifies bindings, checks the resulting
+tree and retains all its Blob IDs. Publication and Add accept either root.
+For an on-demand run the root must be a [function](source.md#sharing-source-by-hash).
+
 ## Backpressure on the direct byte link
 
 One WANT can produce a whole pack. Both ends may be publishing while
@@ -103,8 +117,8 @@ including objects the recipient already has. WANT fits in one frame at
 2,048 bytes. A peer with the old 1,024-object or 4 MiB limit rejects a
 larger offer. The frame shapes and the Pong vectors are unchanged.
 An object's maximum is 1,048,535 bytes,
-including its kind. Only canonical definition text, source groups and
-selectors participate. An invalid exchange fails the attempt. Reconcile
+including its kind. Only a namespace root, canonical definition text,
+source groups and selectors participate. An invalid exchange fails the attempt. Reconcile
 again with a fresh GET after connection loss. The only persistent transfer
 state is the verified local cache, pending inventory and pins described in
 [the store format](store.md#the-source-graph).

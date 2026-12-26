@@ -90,7 +90,10 @@ struct gpu_hello {
     uint32_t closed;  /* 0, or the GPU_GONE_* reason for which the service ended */
                       /* the ring's use: it takes and puts no further frame      */
     uint32_t dawn;    /* GPU_DAWN: the Dawn behind the ring */
-    uint32_t pad[12];
+    uint32_t idle;    /* 1 while the service sleeps with no work under way: every frame */
+                      /* it took is answered, and the answers are in the queue. Set     */
+                      /* before it sleeps, cleared before it takes a frame              */
+    uint32_t pad[11];
 };
 
 struct gpu_ring { /* at the start of piece 0 */

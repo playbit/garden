@@ -318,6 +318,19 @@ $(B)/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h l
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
+# The storage world of the simulator (docs/sim.md): the same core and
+# Bedrock's own device loops over a drive with pending and durable writes.
+$(B)/simstore: tests/sim/storage.c bedrock/store_device.c lib/ostore.c lib/sha256.c tests/sim/linux.h $(wildcard bedrock/*.h) cell/sys.h lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto -include tests/sim/linux.h $(filter %.c,$^) -o $@
+
+$(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/storage*.sim)
+	@echo "test $<"
+	@python3 tests/sim.py storage
+	@touch $@
+
 $(B)/ostoretest.ok: $(B)/ostoretest
 	@echo "test $<"
 	@$<
@@ -415,7 +428,7 @@ SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( 
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-home pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -595,8 +608,9 @@ $(SOURCE_LANG:lang/%.c=$(B)/obj/cell-lang/%.o): $(B)/obj/cell-lang/%.o: lang/%.c
 $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 	$(call compile,$(CELL_FLAGS) $(SOURCE_INCLUDE))
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
-$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS)
-$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
+include lang/native/native.mk
+$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
+$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
 
 # The stamp contains the checked requirements. Publish only after a
 # successful link. Repair a missing sibling without relinking unchanged C.
@@ -863,7 +877,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@touch $@
 
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
-    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
+    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/bedrock
 
@@ -888,7 +902,7 @@ $(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/app
 
 ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): Bedrock, the launcher and
-# the cells. The separate compiler image adds the guest SDK.
+# the cells. The development image adds the compiler grant service.
 build: $(B)/garden.cpio $(B)/resource-programs
 .PHONY: repack-web
 repack-web:
@@ -922,60 +936,27 @@ pi5-hello: $(B)/bedrock $(B)/cell-launcher $(B)/tests/hello.bin _build/linux/gen
 pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel.g.bin _build/linux/gen_init_cpio
 	@sh linux/build.sh pi5 display
 
-# The development GPU host is outside the cells. Cache the large runtime
-# separately so subsequent image builds work with the Pi offline.
-$(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
+# Cross-build V3D from the same sysroot as Dawn. No board access required.
+$(B)/mesa/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
 
-$(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
-	@gzip -c $< > $@.tmp && mv $@.tmp $@
-
-# The editable Pi uses the G compiler in Source. Rebuild both Source
-# and the startup manifest when returning to the regular Mac image.
+# The installed Pi uses the Mac seed's profile key. Only disposable
+# boots need the ephemeral service.
 PI5_INSTALLED := $(filter installed,$(PI5_STORE))
-.PHONY: force-compiler-mode
-$(B)/compiler-mode: force-compiler-mode
-	@mkdir -p $(@D)
-	@echo "$(PI5_INSTALLED)" > $@.tmp
-	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
-
-$(B)/obj/apps/source.o $(B)/cc-files: $(B)/compiler-mode
-ifneq ($(PI5_INSTALLED),)
-include tests/compiler/hello.mk
-include tests/compiler/linker.mk
-include tests/compiler/source.mk
-$(B)/obj/apps/source.o: private CELL_FLAGS += -DNATIVE_GUEST -DNATIVE_FROZEN
-$(B)/elf_app/apps/source.elf: guest-input guest-reader-code
-$(B)/elf_app/apps/source.elf: private APP_MORE += -Wl,--wrap=cell_main $(addprefix $(GUEST)/,frozen.o export.o late.o sdk.o)
-endif
-
-# The disposable Pi desktop still uses the ephemeral Linux worker.
-$(B)/pi-gpu/garden-cc-service: \
-    linux/compiler/service.c linux/compiler/confine.c lib/sha256.c cell/build.h cell/build_cache.h Makefile
-	@mkdir -p $(@D)
-	@cp $(GUEST_LLVM_PKG)/garden-llvm $(@D)/
-	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
-	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror \
-	  -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
-	  $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
-	  -Wl,--gc-sections $(filter %.c,$^) -o $@
-
 $(B)/pi-gpu/cc-files: $(B)/pi-gpu/garden-cc-service $(B)/cc-files
-	@cp $(B)/guest-start.o $(B)/guest.ld $(@D)/
-	@python3 linux/compiler/image.py $@ $(@D) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
+	@python3 linux/compiler/grant.py $@ $< $(GUEST)
 
 $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
 
-.PHONY: pi5-home pi5-kms
-pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
+.PHONY: pi5-kms
+pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
     $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
     $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
-	@sh linux/build.sh pi5 $(@:pi5-%=%)
+	@sh linux/build.sh pi5 kms
 
-pi5-home: $(B)/pi-gpu/runtime.gz
 export PI5_STORE
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
 ifeq ($(PI5_STORE),installed)
@@ -1014,7 +995,7 @@ $(B)/kms/panel: host/pi5/kms/panel.c host/pi5/review.h
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
 	  -I$(B)/kms/sysroot/usr/include/libdrm -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -ldrm -o $@
 
-$(B)/kms/runtime.zst: $(B)/pi-gpu/libs.cpio
+$(B)/kms/runtime.zst: $(B)/mesa/libs.cpio
 	@zstd -q -T4 -15 -c $< > $@.tmp && mv $@.tmp $@
 
 # An installed disk for arm64 virt. Only preparation uses the Mac runner.
@@ -1305,11 +1286,6 @@ ifneq ($(MACOS),)
 include deps/llvm/build.mk
 include host/macos/package.mk
 include linux/compiler/worker.mk
-$(B)/pi-gpu/garden-cc-service: $(GUEST_LLVM_PKG)/package.ok
-ifneq ($(PI5_INSTALLED),)
-$(B)/cc-files: guest-input $(GUEST_LLVM_PKG)/package.ok
-	@python3 tests/compiler/source.py pi5 $(GUEST_LLVM_PKG)/garden-cc-service
-endif
 endif
 
 # ---- clangd --------------------------------------------------------------

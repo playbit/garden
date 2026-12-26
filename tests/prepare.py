@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import time
 
+from compiler_checks import app_jobs
+
 BUILD = Path("_build")
 LAUNCHER = BUILD / "tests/prepare.g.bin"
 
@@ -57,8 +59,7 @@ def seed(tmp, disk, env):
             link.unlink()
 
 
-def launch(tmp, disk, env, choices, collect, launcher, native_source):
-    build = native_source or BUILD
+def launch(tmp, disk, env, choices, collect, launcher, build, native):
     path = tmp / "agent"
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
             f"gateway=0 source=1 first=2 -- /garden/{launcher} "
@@ -97,14 +98,13 @@ def launch(tmp, disk, env, choices, collect, launcher, native_source):
     # Cancelled and retried first, second, abandoned and warm first, revised.
     stages = console.split("prepare 0 in ")
     assert len(stages) == 5, console
-    expected, other = "cc-service: build ", "native: build "
-    if native_source:
-        expected, other = other, expected
-    assert other not in console
-    return [stage.count(expected) for stage in stages]
+    if native:
+        return [app_jobs(stage) for stage in stages]
+    assert "native: " not in console
+    return [stage.count("cc-service: build ") for stage in stages]
 
 
-def exercise(launcher=LAUNCHER, *, native_source=None):
+def exercise(launcher=LAUNCHER, *, source_build=BUILD, native=True):
     with tempfile.TemporaryDirectory(dir="/tmp") as name:
         tmp = Path(name).resolve()
         disk = tmp / "disk.img"
@@ -115,7 +115,7 @@ def exercise(launcher=LAUNCHER, *, native_source=None):
         cold = [2, 2, 0, 2, 0]
 
         def check(profile, collect, expected):
-            jobs = launch(tmp, disk, profile, choices, collect, launcher, native_source)
+            jobs = launch(tmp, disk, profile, choices, collect, launcher, source_build, native)
             assert jobs == expected, jobs
 
         check(env, False, cold)

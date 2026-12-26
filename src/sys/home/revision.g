@@ -373,10 +373,10 @@ fn dialog = {
       return
     }
   }
-  ui.press 683 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
-    ui.box { w = ui.min 476 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
-      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
-        ui.title (if naming == 0 then "Source" else if standalone (page naming) then "Customize Program" else "Customize Sketch") look.BLACK
+  ui.press 683 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.SHADE } {
+    ui.box { w = ui.min 476 ui.winw, radius = 5, clip = true, color = look.colors.chrome, shadow = 24, shadowy = 12, shadowcolor = look.SHADOW, border = 0.5, bordercolor = look.colors.outline } {
+      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.colors.titlebar } {
+        ui.title (if naming == 0 then "Source" else if standalone (page naming) then "Customize Program" else "Customize Sketch") look.colors.text
       }
       ui.box { w = ui.FILL, pad = 20, gap = 14 } {
         var submit = false
@@ -384,23 +384,23 @@ fn dialog = {
           let p = page naming
           files.heading "Start a private branch"
           ui.box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
-            ui.box { w = 64 } { ui.text "Base" look.GREY }
-            ui.label (std.base58.encode p.pin) look.BLACK 11 false
+            ui.box { w = 64 } { ui.text "Base" look.colors.quiet }
+            ui.label (std.base58.encode p.pin) look.colors.text 11 false
           }
           ui.box { row = true, w = ui.FILL, gap = 12, across = ui.Center } {
-            ui.box { w = 64 } { ui.text "Branch" look.GREY }
+            ui.box { w = 64 } { ui.text "Branch" look.colors.quiet }
             if grab then {
               ui.grab ()
               grab = false
             }
-            submit = ui.latin.field 1 (ref namefield) input { w = ui.FILL, pad = 6, color = look.WHITE, radius = 3 } look.BLACK "Branch name" look.GREY (ui.latin.medium ()) { what gesture text =>
+            submit = ui.latin.field 1 (ref namefield) input { w = ui.FILL, pad = 6, color = look.colors.window, radius = 3 } look.colors.text "Branch name" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
               if what == ui.edit.PASTE then clip.sourcepaste gesture
               what != ui.edit.PASTE && clip.publish text
             }
           }
-          ui.para (if standalone p then "Try your edits in a separate window. The original program stays unchanged." else "You can edit this draft without changing the original program or any existing drawings.") look.BLACK
+          ui.para (if standalone p then "Try your edits in a separate window. The original program stays unchanged." else "You can edit this draft without changing the original program or any existing drawings.") look.colors.text
         }
-        if warning.len > 0 then ui.para warning look.BLACK
+        if warning.len > 0 then ui.para warning look.colors.text
         ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
           if look.button 3 (if naming == 0 then "OK" else "Cancel") false then {
             naming = 0
@@ -421,9 +421,9 @@ fn dialog = {
 fn row key int, name str, icon std.ui.icons.Icon, depth int, marked bool, active bool -> bool = {
   use std.ui
   let ink = look.ink (marked && active)
-  let item = ui.press key { w = ui.FILL, row = true, h = 26, padx = 8, gap = 6, across = ui.Center, radius = 4, color = (if marked then if active then look.DARKGREY else look.SELCHROME else 0), hover = (if marked then if active then look.DARKGREY else look.SELCHROME else look.HOVER) } {
+  let item = ui.press key { w = ui.FILL, row = true, h = 26, padx = 8, gap = 6, across = ui.Center, radius = 4, color = (if marked then if active then look.colors.accent else look.colors.selected else 0), hover = (if marked then if active then look.colors.accent else look.colors.selected else look.colors.hover) } {
     if depth > 0 then ui.rect { w = depth * 12 }
-    ui.icon icon (marked && active)
+    look.icon icon (look.ink (marked && active))
     files.caption name ink
   }
   item.clicked
@@ -488,12 +488,12 @@ fn sidebar p ref Page, width int, h int = {
 -- Page by fragments of at most 256 bytes, keeping real line numbers.
 -- Use the renderer's decoder. It consumes a raw byte on its own
 -- and keeps an adjacent valid character whole.
-fn lines code str, first int, limit int, width int -> bool = snippet code first limit width look.LIGHTGREY
+fn lines code str, first int, limit int, width int -> bool = snippet code first limit width look.colors.well
 
 fn snippet code str, first int, limit int, width int, color u64 -> bool = {
   use std.ui
   var start = 0
-  ui.box { w = ui.FILL, pad = 14, gap = 3, color = color, radius = 4, border = 0.5, bordercolor = look.RULE } {
+  ui.box { w = ui.FILL, pad = 14, gap = 3, color = color, radius = 4, border = 0.5, bordercolor = look.colors.rule } {
     var line = 0
     var part = 0
     var comment = false
@@ -509,10 +509,10 @@ fn snippet code str, first int, limit int, width int, color u64 -> bool = {
       if part >= first then {
         ui.box { w = ui.FILL, row = true, gap = 12 } {
           ui.box { w = 25 } {
-            if continued then ui.label "..." look.MUTED 11 false else ui.label (look.num "" (line + 1)) look.MUTED 11 false
+            if continued then ui.label "..." look.colors.faint 11 false else ui.label (look.num "" (line + 1)) look.colors.faint 11 false
           }
           let text = code[start..end]
-          let _ = ui.latin.line text (if comment then look.GREY else look.BLACK) (look.max 30 (width - 68)) (std.text.variation.coord 430)
+          let _ = ui.latin.line text (if comment then look.colors.quiet else look.colors.text) (look.max 30 (width - 68)) (std.text.variation.coord 430)
         }
       }
       part = part + 1
@@ -553,11 +553,11 @@ fn running p ref Page = {
     let app = ref launch.windows[i]
     if app.scene == 0 || !data.same app.branch p.branch then continue
     files.rule ()
-    ui.title "Running trial" look.BLACK
-    ui.para (std.base58.encode app.hash) look.GREY
+    ui.title "Running trial" look.colors.text
+    ui.para (std.base58.encode app.hash) look.colors.quiet
     ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       if look.button (2200 + i * 2) "Show Window" false then frame.open (frame.APP - i)
-      if finder.kept app.hash then ui.text "Kept offline" look.GREY else if !programs.requested && sharing.phase == sharing.Closed then {
+      if finder.kept app.hash then ui.text "Kept offline" look.colors.quiet else if !programs.requested && sharing.phase == sharing.Closed then {
         if look.button (2201 + i * 2) "Keep Offline" false then sharing.pin app.hash
       }
     }
@@ -570,12 +570,12 @@ fn view p ref Page, w int, h int = {
   let side = if w >= 720 then 247 else 176
   ui.box { w = ui.FILL, h = ui.FILL, row = true } {
     sidebar p side h
-    ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+    ui.rect { w = 1, h = ui.FILL, color = look.colors.chromerule }
     ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
       ui.box { w = ui.FILL, row = true, h = 40, padx = 16, gap = 8, across = ui.Center } {
-        ui.icon (if saved then ui.icons.Lock else ui.icons.Branch) false
-        ui.cuttitle (if p.space != 0 then "Draft revision" else if saved then "Saved program" else "Private branch") look.BLACK ui.Start
-        if p.step != Idle then ui.text (if p.step == Saving then "Saving..." else if p.step == Testing then "Checking draft..." else "Loading...") look.GREY else if saved && p.field.len > 0 then {
+        look.icon (if saved then ui.icons.Lock else ui.icons.Branch) look.colors.text
+        ui.cuttitle (if p.space != 0 then "Draft revision" else if saved then "Saved program" else "Private branch") look.colors.text ui.Start
+        if p.step != Idle then ui.text (if p.step == Saving then "Saving..." else if p.step == Testing then "Checking draft..." else "Loading...") look.colors.quiet else if saved && p.field.len > 0 then {
           if (p.space == 0 || w - side >= 358) && look.button 5 "Customize..." (p.space == 0) then customize p
           if p.space != 0 && look.button 19 "Show Branch" true then sources.returnto p.space
         } else if p.editing then {
@@ -587,7 +587,7 @@ fn view p ref Page, w int, h int = {
           if look.button 7 "Save Draft" true && p.step == Idle then ask p Saving
         } else if !saved && p.field.len > 0 then {
           if launch.owner == p.id then {
-            ui.text "Preparing..." look.GREY
+            ui.text "Preparing..." look.colors.quiet
             if look.button 16 "Cancel" false then launch.cancel ()
           } else if standalone p && sharing.receiving () && finder.owner == p.id then sharing.progress () else {
             if !(trial.preparing () && data.same trial.branch p.branch) && look.button 8 "Edit Definition" false then {
@@ -601,9 +601,9 @@ fn view p ref Page, w int, h int = {
           }
         }
       }
-      ui.box { w = ui.FILL, h = ui.FILL, clip = true, color = look.WHITE } {
-        if p.note.len > 0 then ui.box { w = ui.FILL, pad = 12, gap = 6, color = look.LIGHTGREY } {
-          ui.para p.note look.BLACK
+      ui.box { w = ui.FILL, h = ui.FILL, clip = true, color = look.colors.window } {
+        if p.note.len > 0 then ui.box { w = ui.FILL, pad = 12, gap = 6, color = look.colors.well } {
+          ui.para p.note look.colors.text
           if !p.editing && p.step == Idle && !data.same p.note "Draft saved." then ui.box { row = true, gap = 6 } {
             if look.button 11 "Reload" false then ask p (if saved then Entry else Reading)
             if saved && p.field.len == 0 && !sharing.receiving () && look.button 14 "Keep Offline" false then sharing.pin p.pin
@@ -612,24 +612,24 @@ fn view p ref Page, w int, h int = {
         ui.key (if p.editing then 99 else 100 + int p.field.version + p.first)
         ui.box { w = ui.FILL, h = ui.FILL, scroll = true, pad = 20, gap = 14 } {
           ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
-            ui.cuttitle (if p.selected.len > 0 then p.selected else "Source") look.BLACK ui.Start
-            ui.label (if saved then "Read only" else if p.editing then "Editing" else "Local draft") look.GREY 11 false
+            ui.cuttitle (if p.selected.len > 0 then p.selected else "Source") look.colors.text ui.Start
+            ui.label (if saved then "Read only" else if p.editing then "Editing" else "Local draft") look.colors.quiet 11 false
           }
-          if saved then ui.para (std.base58.encode p.pin) look.GREY else if !p.editing then {
+          if saved then ui.para (std.base58.encode p.pin) look.colors.quiet else if !p.editing then {
             if standalone p then ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
-              ui.cut (finder.title p.entry) look.GREY ui.Start
-              ui.label "From" look.GREY 11 false
-              ui.label (look.short (std.base58.encode p.pin)) look.GREY 11 false
+              ui.cut (finder.title p.entry) look.colors.quiet ui.Start
+              ui.label "From" look.colors.quiet 11 false
+              ui.label (look.short (std.base58.encode p.pin)) look.colors.quiet 11 false
               if look.button 17 "Show Base" false then show p.pin 0
-            } else ui.para (std.base58.encode p.draft.root) look.GREY
+            } else ui.para (std.base58.encode p.draft.root) look.colors.quiet
           }
           if p.file > 0 && files.findfile p.file >= 0 && p.overview then {
             files.rule ()
-            ui.title "Opened from" look.BLACK
-            let origin = ui.press 12 { row = true, w = ui.FILL, h = 32, gap = 8, across = ui.Center, hover = look.HOVER, radius = 4 } {
-              ui.icon ui.icons.File false
-              files.filename (files.findfile p.file) look.BLACK
-              ui.icon ui.icons.ChevronRight false
+            ui.title "Opened from" look.colors.text
+            let origin = ui.press 12 { row = true, w = ui.FILL, h = 32, gap = 8, across = ui.Center, hover = look.colors.hover, radius = 4 } {
+              look.icon ui.icons.File look.colors.text
+              files.filename (files.findfile p.file) look.colors.text
+              look.icon ui.icons.ChevronRight look.colors.text
             }
             if origin.clicked then files.home p.file
           }
@@ -638,14 +638,14 @@ fn view p ref Page, w int, h int = {
               ui.grab ()
               p.focus = false
             }
-            let save = ui.latin.field 10 (ref p.field) p.code { w = ui.FILL, h = look.max 100 (h - 206), pad = 12, color = look.LIGHTGREY, radius = 4 } look.BLACK "Definition" look.GREY (ui.latin.medium ()) { what gesture text =>
+            let save = ui.latin.field 10 (ref p.field) p.code { w = ui.FILL, h = look.max 100 (h - 206), pad = 12, color = look.colors.well, radius = 4 } look.colors.text "Definition" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
               if what == ui.edit.PASTE then clip.sourcepaste gesture
               what != ui.edit.PASTE && clip.publish text
             }
             if save then ask p Saving
           } else if p.field.len > 0 && !p.editing then {
             files.rule ()
-            ui.title "Source" look.BLACK
+            ui.title "Source" look.colors.text
             definition p (w - side - 40)
             if !saved && standalone p then running p
             if p.overview && std.ap.equal p.pin files.source then {
@@ -654,14 +654,14 @@ fn view p ref Page, w int, h int = {
             if p.overview && p.space != 0 then {
               files.rule ()
               let t = (sources.node (sources.node p.space).root).thread
-              ui.title data.threads[t].name look.BLACK
-              ui.para "This is the revision the window opened. Later edits stay on the branch." look.GREY
+              ui.title data.threads[t].name look.colors.text
+              ui.para "This is the revision the window opened. Later edits stay on the branch." look.colors.quiet
             } else if p.overview then {
               files.rule ()
-              ui.title "Project history" look.BLACK
-              ui.para "This saved program includes its code and dependencies. Customize starts a private branch here. Editing the original requires its project and write access." look.GREY
+              ui.title "Project history" look.colors.text
+              ui.para "This saved program includes its code and dependencies. Customize starts a private branch here. Editing the original requires its project and write access." look.colors.quiet
             }
-          } else if p.step == Idle && p.note.len == 0 then ui.para "Choose a definition under Code." look.GREY
+          } else if p.step == Idle && p.note.len == 0 then ui.para "Choose a definition under Code." look.colors.quiet
         }
       }
     }

@@ -21,6 +21,7 @@ struct input_id {
     uint16_t bustype, vendor, product, version;
 };
 #define EVIOCGID  EVIOC_READ(0x02, sizeof(struct input_id))
+#define BUS_I2C   0x18
 #define BUS_HOST  0x19
 #define KEY_POWER 116 /* <linux/input-event-codes.h> */
 

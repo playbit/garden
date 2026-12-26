@@ -14,7 +14,7 @@ fn main boot rchan sys.fs.Mount = {
     for request in a.rx {
       var q = request
       var gate = fs.membership.journal.Gate { }
-      let reply = fs.handle 1 a.scope scope q "" gate
+      let reply = fs.handle 1 a.scope scope fs.history.len q "" gate
       if q.op == std.fs.CLOSE && q.request.number == 2 then {
         assert reply.status == std.fs.Ok
         print "fs: durable replacement before reply\n"

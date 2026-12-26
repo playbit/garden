@@ -317,7 +317,7 @@ fn overview pane ref files.Browser = {
       programs.copies false
       if finder.pins.len > 0 then {
         files.rule ()
-        ui.title "Saved revisions" look.BLACK
+        ui.title "Saved revisions" look.colors.text
         for i in 0..finder.pins.len {
           let pin = finder.pins[i]
           if finder.row pin false true (2000 + i) then revision.show pin.hash 0
@@ -332,7 +332,7 @@ fn overview pane ref files.Browser = {
         files.link pane files.REFS "Browse committed code" ""
         files.rule ()
       }
-      ui.title "Project refs" look.BLACK
+      ui.title "Project refs" look.colors.text
       var loading = false
       for tip in tips {
         if tip.state == data.Asked || tip.state == data.Unasked then loading = true
@@ -340,7 +340,7 @@ fn overview pane ref files.Browser = {
         let hash = std.base58.encode (look.unhex (node tip.id).tag)
         files.link pane tip.id hash (if tip.state == data.Refused then "Last seen" else "Read only")
       }
-      if loading then ui.text "Checking refs..." look.GREY else if tips[0].state == data.Refused then ui.para "Could not read main. Choose Refresh to check again." look.GREY
+      if loading then ui.text "Checking refs..." look.colors.quiet else if tips[0].state == data.Refused then ui.para "Could not read main. Choose Refresh to check again." look.colors.quiet
     }
   }
 }
@@ -355,16 +355,16 @@ fn view pane ref files.Browser, w int = {
     let i = programs.origin n.tag
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
       files.heading "Private branch"
-      ui.title n.name look.BLACK
+      ui.title n.name look.colors.text
       if i >= 0 then {
         let item = ref programs.origins[i]
-        ui.para item.entry look.BLACK
+        ui.para item.entry look.colors.text
         files.rule ()
-        ui.title "Original revision" look.BLACK
-        ui.para (std.base58.encode item.pin) look.GREY
+        ui.title "Original revision" look.colors.text
+        ui.para (std.base58.encode item.pin) look.colors.quiet
         if look.button 81 "Show Base" false then revision.show item.pin 0
       }
-      ui.para "Opening the branch returns to its own window and keeps any pending edits." look.GREY
+      ui.para "Opening the branch returns to its own window and keeps any pending edits." look.colors.quiet
     }
     return
   }
@@ -372,39 +372,39 @@ fn view pane ref files.Browser, w int = {
   if root.kind == Code && root.tag.len == 0 then {
     read id
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
-      ui.para (if root.state == data.Refused then "No committed code available. Refresh after the branch is ready." else "Resolving branch...") look.GREY
+      ui.para (if root.state == data.Refused then "No committed code available. Refresh after the branch is ready." else "Resolving branch...") look.colors.quiet
     }
     return
   }
   let hash = std.base58.encode (look.unhex root.tag)
   let name = path id
   ui.box { row = true, w = ui.FILL, padx = 16, h = 42, gap = 8, across = ui.Center } {
-    ui.icon ui.icons.Branch false
-    ui.cuttitle root.name look.BLACK ui.Start
-    ui.label (look.short hash) look.GREY 11 false
+    look.icon ui.icons.Branch look.colors.text
+    ui.cuttitle root.name look.colors.text ui.Start
+    ui.label (look.short hash) look.colors.quiet 11 false
     var current = 0
     for tip in tips {
       if tip.id != 0 && data.same (node tip.id).name root.name then current = tip.id
     }
     if root.kind == Code then {
-      ui.label "Snapshot" look.GREY 11 false
+      ui.label "Snapshot" look.colors.quiet 11 false
       if look.button 80 "History" false then files.reveal pane (work.roots[root.thread] - 4)
     } else if current != 0 && current != n.root then {
       if look.button 80 "Show Latest" false then files.reveal pane current
-    } else ui.label "Read only" look.GREY 11 false
+    } else ui.label "Read only" look.colors.quiet 11 false
   }
   files.rule ()
   let program = finder.page pane.window
   let space = runnable id
   if space != 0 && root.kind == Code then running space w
   if program.message.len > 0 && space != 0 then ui.box { w = ui.FILL, pad = 12 } {
-    ui.para program.message look.BLACK
+    ui.para program.message look.colors.text
   }
   if n.kind == Binary then {
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
-      ui.title "Binary" look.BLACK
-      ui.para name look.BLACK
-      ui.para "This entry contains compiled code. G definitions are unavailable." look.GREY
+      ui.title "Binary" look.colors.text
+      ui.para name look.colors.text
+      ui.para "This entry contains compiled code. G definitions are unavailable." look.colors.quiet
     }
   } else if n.kind == Definition then {
     let p = ref previews[frame.FILES - pane.window]
@@ -413,8 +413,8 @@ fn view pane ref files.Browser, w int = {
       p.state = data.Refused
     } else preview p id
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
-      ui.para name look.BLACK
-      if p.state == data.Refused then ui.para "Could not read this definition. Choose Refresh to retry." look.GREY else if p.state != data.Filled then ui.text "Reading definition..." look.GREY else {
+      ui.para name look.colors.text
+      if p.state == data.Refused then ui.para "Could not read this definition. Choose Refresh to retry." look.colors.quiet else if p.state != data.Filled then ui.text "Reading definition..." look.colors.quiet else {
         let more = revision.lines p.code p.first 24 (w - 32)
         ui.box { row = true, gap = 6 } {
           if p.first > 0 && look.button 73 "Previous" false then {
@@ -427,8 +427,8 @@ fn view pane ref files.Browser, w int = {
           }
         }
         files.rule ()
-        ui.title "Commit" look.BLACK
-        ui.para hash look.GREY
+        ui.title "Commit" look.colors.text
+        ui.para hash look.colors.quiet
       }
     }
   } else {
@@ -438,7 +438,7 @@ fn view pane ref files.Browser, w int = {
       let item = node child
       files.link pane child (if item.kind == Namespace then "Namespace" else item.tag) ""
     } else ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
-      if nodes.len == LIMIT then ui.para "Home reached its source browser limit." look.GREY else if n.state == data.Refused then ui.para "Could not list this namespace. Choose Refresh to retry." look.GREY else if n.state == data.Filled then ui.text "Empty namespace" look.GREY else ui.text "Reading source..." look.GREY
+      if nodes.len == LIMIT then ui.para "Home reached its source browser limit." look.colors.quiet else if n.state == data.Refused then ui.para "Could not list this namespace. Choose Refresh to retry." look.colors.quiet else if n.state == data.Filled then ui.text "Empty namespace" look.colors.quiet else ui.text "Reading source..." look.colors.quiet
     }
   }
 }
@@ -453,9 +453,9 @@ fn running space int, w int = {
     let app = ref launch.windows[frame.APP - id]
     if app.space != space || app.scene == 0 then continue
     ui.box { w = ui.FILL, row = true, h = 40, padx = 16, gap = 8, across = ui.Center } {
-      ui.icon ui.icons.Window false
-      ui.cuttitle "Running draft" look.BLACK ui.Start
-      if w >= 380 then ui.label (look.short (std.base58.encode app.hash)) look.GREY 11 false
+      look.icon ui.icons.Window look.colors.text
+      ui.cuttitle "Running draft" look.colors.text ui.Start
+      if w >= 380 then ui.label (look.short (std.base58.encode app.hash)) look.colors.quiet 11 false
       if w >= 300 && look.button 82 "Show Window" false then frame.open id
       if look.button 83 "Show Source" false then revision.inspect app.hash 0 app.space
     }
@@ -522,7 +522,7 @@ fn footer pane ref files.Browser, w int = {
       } else if w >= 337 && look.button 52 "Open in New Window" false then files.separate pane
       ui.rect { w = ui.FILL }
       if sharing.receiving () then sharing.progress () else if launch.owner != 0 then {
-        ui.cut (if launch.pending != 0 then "Preparing draft..." else "Preparing...") look.GREY ui.End
+        ui.cut (if launch.pending != 0 then "Preparing draft..." else "Preparing...") look.colors.quiet ui.End
         if look.button 57 "Cancel" false then launch.cancel ()
       } else {
         if draft && definition && look.button 55 "Edit Draft..." (!snapshot) then branch.begin pane branch.Edit root.thread (path id)

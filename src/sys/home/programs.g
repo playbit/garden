@@ -94,30 +94,30 @@ fn copies sketch bool = {
     let window = j >= 0 && !data.same origins[j].entry "sketch.window.main"
     if sketch && window then continue
     shown = shown + 1
-    let p = ui.press (920 + i) { row = true, h = 36, w = ui.FILL, padx = 8, gap = 8, across = ui.Center, hover = look.HOVER, radius = 4 } {
-      ui.icon ui.icons.Branch false
-      ui.cut (pretty branches[i]) look.BLACK ui.Start
-      ui.label (if window then finder.title origins[j].entry else look.words "Private draft") look.GREY 11 false
-      ui.icon ui.icons.ChevronRight false
+    let p = ui.press (920 + i) { row = true, h = 36, w = ui.FILL, padx = 8, gap = 8, across = ui.Center, hover = look.colors.hover, radius = 4 } {
+      look.icon ui.icons.Branch look.colors.text
+      ui.cut (pretty branches[i]) look.colors.text ui.Start
+      ui.label (if window then finder.title origins[j].entry else look.words "Private draft") look.colors.quiet 11 false
+      look.icon ui.icons.ChevronRight look.colors.text
     }
     if p.clicked then revision.reopen branches[i]
   }
-  if requested then ui.text "Checking private branches..." look.GREY
-  if problem then ui.para "Some revisions could not be listed." look.GREY
-  if !requested && !problem && shown == 0 then ui.para "Choose Customize in a saved program to start a private branch." look.GREY
+  if requested then ui.text "Checking private branches..." look.colors.quiet
+  if problem then ui.para "Some revisions could not be listed." look.colors.quiet
+  if !requested && !problem && shown == 0 then ui.para "Choose Customize in a saved program to start a private branch." look.colors.quiet
   if sketch && look.button 916 "Refresh" false then refresh ()
 }
 
 fn installedrow key int, hash arr 32 byte, label str, detail str = {
   use std.ui
-  let p = ui.press key { row = true, h = 55, w = ui.FILL, padx = 8, gap = 10, across = ui.Center, radius = 5, hover = look.HOVER } {
-    ui.icon ui.icons.Binary false
+  let p = ui.press key { row = true, h = 55, w = ui.FILL, padx = 8, gap = 10, across = ui.Center, radius = 5, hover = look.colors.hover } {
+    look.icon ui.icons.Binary look.colors.text
     ui.box { w = ui.FILL, gap = 4 } {
-      ui.cuttitle label look.BLACK ui.Start
-      ui.cutat (std.base58.encode hash) look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+      ui.cuttitle label look.colors.text ui.Start
+      ui.cutat (std.base58.encode hash) look.colors.quiet ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    ui.label detail look.GREY 11 false
-    ui.icon ui.icons.ChevronRight false
+    ui.label detail look.colors.quiet 11 false
+    look.icon ui.icons.ChevronRight look.colors.text
   }
   if p.clicked then revision.show hash 0
 }
@@ -185,27 +185,27 @@ fn dialog = {
       return
     }
   }
-  ui.press 699 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
-    ui.box { w = ui.min 526 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
-      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
-        ui.title (if revert then "Revert Default" else "Make Default for New Drawings") look.BLACK
+  ui.press 699 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.SHADE } {
+    ui.box { w = ui.min 526 ui.winw, radius = 5, clip = true, color = look.colors.chrome, shadow = 24, shadowy = 12, shadowcolor = look.SHADOW, border = 0.5, bordercolor = look.colors.outline } {
+      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.colors.titlebar } {
+        ui.title (if revert then "Revert Default" else "Make Default for New Drawings") look.colors.text
       }
       ui.box { w = ui.FILL, pad = 24, gap = 24 } {
         ui.box { w = ui.FILL, row = true, gap = 12, across = ui.Center } {
-          ui.icon (if revert then ui.icons.Window else ui.icons.PencilLine) false
+          look.icon (if revert then ui.icons.Window else ui.icons.PencilLine) look.colors.text
           if revert then files.heading "Use Original for new drawings?" else {
             var question = buffer 128 byte
             data.add128 (ref question) "Use "
             data.add128 (ref question) (title target)
             data.add128 (ref question) " in My Garden?"
-            if question.len <= 44 then files.heading question else ui.para question look.BLACK
+            if question.len <= 44 then files.heading question else ui.para question look.colors.text
           }
         }
-        ui.para (std.base58.encode target.hash) look.BLACK
-        ui.para (if revert then "New drawings will follow the Sketch version that comes with Garden, including future updates. Existing drawings and open views keep their versions." else "Only new Sketch drawings will use this exact program. Existing drawings and open views keep their versions.") look.BLACK
-        if failed then ui.para "This version is unavailable. Your default is unchanged. Check its source and try again." look.BLACK
+        ui.para (std.base58.encode target.hash) look.colors.text
+        ui.para (if revert then "New drawings will follow the Sketch version that comes with Garden, including future updates. Existing drawings and open views keep their versions." else "Only new Sketch drawings will use this exact program. Existing drawings and open views keep their versions.") look.colors.text
+        if failed then ui.para "This version is unavailable. Your default is unchanged. Check its source and try again." look.colors.text
         ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End, across = ui.Center } {
-          if checking then ui.text "Checking version..." look.GREY
+          if checking then ui.text "Checking version..." look.colors.quiet
           if look.button 1 "Cancel" false then {
             confirming = false
             ui.again ()
@@ -237,14 +237,14 @@ fn version pane ref files.Browser, key int, item Version = {
   let initial = ap.equal item.hash files.source
   var local = initial && kept
   for hash in installed { if ap.equal hash item.hash then local = true }
-  let p = ui.press key { row = true, h = 58, w = ui.FILL, padx = 10, gap = 10, across = ui.Center, radius = 5, color = (if chosen then look.PAPER else look.WHITE), hover = (if frozen then 0 else look.HOVER) } {
-    ui.icon (if initial then ui.icons.PencilLine else ui.icons.Branch) false
+  let p = ui.press key { row = true, h = 58, w = ui.FILL, padx = 10, gap = 10, across = ui.Center, radius = 5, color = (if chosen then look.colors.chrome else look.colors.window), hover = (if frozen then 0 else look.colors.hover) } {
+    look.icon (if initial then ui.icons.PencilLine else ui.icons.Branch) look.colors.text
     ui.box { w = ui.FILL, gap = 5 } {
-      ui.cuttitle (title item) look.BLACK ui.Start
-      ui.cutat (std.base58.encode item.hash) look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+      ui.cuttitle (title item) look.colors.text ui.Start
+      ui.cutat (std.base58.encode item.hash) look.colors.quiet ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    if local then ui.label "Installed" look.GREY 11 false else if chosen && !frozen && !requested && !sharing.receiving () && files.ready () && look.button (key + 40) "Keep Offline" false then sharing.pin item.hash
-    if active then ui.icon ui.icons.Checkmark false
+    if local then ui.label "Installed" look.colors.quiet 11 false else if chosen && !frozen && !requested && !sharing.receiving () && files.ready () && look.button (key + 40) "Keep Offline" false then sharing.pin item.hash
+    if active then look.icon ui.icons.Checkmark look.colors.text
     if !frozen && (!active || initial && custom ()) && files.ready () && !checking && look.button (key + 10) (if initial then "Revert Default..." else "Set Default...") false then {
       pane.version = item.hash
       review item
@@ -268,7 +268,7 @@ fn saved hash arr 32 byte = {
   if std.ap.equal hash files.source then data.add (ref label) "Original" else if std.ap.equal hash preferred.hash then data.add (ref label) (title preferred) else if std.ap.equal hash tested.hash then data.add (ref label) (title tested) else data.add (ref label) "Sketch"
   data.add (ref label) "   ·   "
   data.add (ref label) (look.short (std.base58.encode hash))
-  files.caption label look.GREY
+  files.caption label look.colors.quiet
 }
 
 fn versions pane ref files.Browser, reviewing bool = {
@@ -276,9 +276,9 @@ fn versions pane ref files.Browser, reviewing bool = {
   ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
     use std.ap
     ui.box { row = true, w = ui.FILL, h = 28, across = ui.Center, gap = 8 } {
-      ui.title "New drawings" look.BLACK
-      ui.cutat (title (current ())) look.GREY ui.End (ui.latin.medium ()) (11 * 64)
-      ui.label "·   Your default" look.GREY 11 false
+      ui.title "New drawings" look.colors.text
+      ui.cutat (title (current ())) look.colors.quiet ui.End (ui.latin.medium ()) (11 * 64)
+      ui.label "·   Your default" look.colors.quiet 11 false
     }
     version pane 901 (original ())
     if custom () && !ap.equal preferred.hash files.source && !ap.equal preferred.hash tested.hash then version pane 902 preferred
@@ -288,7 +288,7 @@ fn versions pane ref files.Browser, reviewing bool = {
         let hash = installed[i]
         if !ap.equal hash preferred.hash && !ap.equal hash tested.hash then installedrow (1000 + i) hash "Sketch" "Installed"
       }
-      if !candidate () && !custom () then ui.para "Try a private Sketch revision to make it available here." look.GREY
+      if !candidate () && !custom () then ui.para "Try a private Sketch revision to make it available here." look.colors.quiet
     }
   }
 }
@@ -301,31 +301,31 @@ fn sketch pane ref files.Browser = {
   ui.box { w = ui.FILL, padx = 16, pady = 16, gap = 8 } {
     let n = files.split ()
     ui.box { w = ui.FILL, row = true, across = ui.Center } {
-      ui.title "Existing drawings" look.BLACK
+      ui.title "Existing drawings" look.colors.text
       ui.rect { w = ui.FILL }
       if files.ready () && n > 0 && pane.editing == files.Browse then {
         if look.button 954 "Review Existing Drawings..." false then updates.begin pane (selected pane) 0
       }
     }
-    if files.opening then ui.text (devices.summary ()) look.GREY else if n == 0 then ui.text "No drawings yet" look.GREY else {
+    if files.opening then ui.text (devices.summary ()) look.colors.quiet else if n == 0 then ui.text "No drawings yet" look.colors.quiet else {
       ui.list 904 { w = ui.FILL, h = ui.min 328 (n * 82) } n 82 { i =>
         let row = ref files.rows[i]
         let j = files.attached row.id
-        let p = ui.press (700 + i) { row = true, h = 78, w = ui.FILL, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = look.HOVER } {
+        let p = ui.press (700 + i) { row = true, h = 78, w = ui.FILL, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = look.colors.hover } {
           pictures.show row.id row.revision 64
           ui.box { w = ui.FILL, gap = 6 } {
-            files.filename i look.BLACK
-            if row.conflict || ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.GREY else saved row.program
+            files.filename i look.colors.text
+            if row.conflict || ap.equal row.program (arr 32 byte) then files.caption (devices.label i) look.colors.quiet else saved row.program
             var note = look.words (files.info row.id)
             if j >= 0 then {
               data.add (ref note) "   ·   "
               data.add (ref note) (look.short (std.base58.encode files.sheets[j].entry))
             }
-            files.caption note look.GREY
+            files.caption note look.colors.quiet
           }
           if j < 0 && !row.conflict && known row.program && !ap.equal row.program files.source && files.ready () && pane.editing == files.Browse then {
             if look.button (1300 + i) "Revert..." false then updates.begin pane (original ()) row.id
-          } else ui.icon ui.icons.ChevronRight false
+          } else look.icon ui.icons.ChevronRight look.colors.text
         }
         if p.clicked then files.reveal pane row.id
       }
@@ -337,18 +337,18 @@ fn sketch pane ref files.Browser = {
     var caption = look.words "Share "
     if item.branch.len == 0 && !ap.equal item.hash files.source then data.add (ref caption) "this version" else data.add (ref caption) (title item)
     ui.box { w = ui.FILL, row = true, across = ui.Center, gap = 8 } {
-      ui.cuttitle caption look.BLACK ui.Start
-      ui.label "Program only" look.GREY 11 false
+      ui.cuttitle caption look.colors.text ui.Start
+      ui.label "Program only" look.colors.quiet 11 false
     }
     ui.box { w = ui.FILL, row = true, gap = 8, across = ui.Center } {
-      ui.cutat (std.base58.encode item.hash) look.BLACK ui.Start (ui.latin.medium ()) (11 * 64)
+      ui.cutat (std.base58.encode item.hash) look.colors.text ui.Start (ui.latin.medium ()) (11 * 64)
       if !sharing.receiving () && look.button 955 "Share Program..." false then sharing.offer item
     }
-    ui.para "Recipients get the code and its dependencies. No drawing, guest list, private grant or Agent conversation is included." look.GREY
+    ui.para "Recipients get the code and its dependencies. No drawing, guest list, private grant or Agent conversation is included." look.colors.quiet
   }
   files.rule ()
   ui.box { w = ui.FILL, pad = 16, gap = 10 } {
-    ui.title "My private branches" look.BLACK
+    ui.title "My private branches" look.colors.text
     copies true
   }
 }

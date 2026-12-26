@@ -48,16 +48,23 @@ size_t graph_walk_bytes(void) {
 }
 _Static_assert(SHARE_OBJECTS <= UINT16_MAX, "one-based inventory index");
 
-static int visit(struct graph* g, struct share_inventory* inv, const uint8_t hash[32]) {
-    struct walk* w = g->walk;
+static uint32_t slot_of(struct walk* w, const uint8_t hash[32]) {
     /* At most half full. Only verified hashes enter this table. */
     uint32_t slot = get32(hash) % (2 * SHARE_OBJECTS);
     while (w->slots[slot]) {
         uint32_t i = w->slots[slot] - 1;
-        if (!memcmp(inv->entries[i].hash, hash, 32))
-            return (int)i;
+        if (!memcmp(w->entries[i].hash, hash, 32))
+            break;
         slot = (slot + 1) % (2 * SHARE_OBJECTS);
     }
+    return slot;
+}
+
+static int visit(struct graph* g, struct share_inventory* inv, const uint8_t hash[32]) {
+    struct walk* w = g->walk;
+    uint32_t     slot = slot_of(w, hash);
+    if (w->slots[slot])
+        return w->slots[slot] - 1;
     if (inv->count == SHARE_OBJECTS) {
         out_printf(
             g->err,
@@ -107,6 +114,74 @@ static int reference(struct graph* g, struct share_inventory* inv, const uint8_t
     const uint8_t* b = g->walk->objects[i];
     return *b == KIND_MEMBER
         || (*b == KIND_GROUP && inv->entries[i].size >= 5 && get32(b + 1) == 1);
+}
+
+/* The namespace comes first, followed by its members in file order.
+ * Only a definition carries a full name, so require at least one. */
+static int namespace_roots(struct graph* g, struct share_inventory* inv, struct ns_object* ns) {
+    if (!graph_ns_parse(g, g->walk->objects[0] + 1, inv->entries[0].size - 1, ns, "shared"))
+        return 0;
+    if (ns->children) {
+        out_put(g->err, "source: cannot share a namespace with children\n");
+        return 0;
+    }
+    struct ns_item item;
+    uint32_t       off = ns->entries_off;
+    for (uint32_t i = 0; i < ns->entries; i++, off += item.size) {
+        graph_item_at(ns->b, ns->len, off, 0, &item);
+        if (item.tag == TAG_DEF && !reference(g, inv, item.hash))
+            return 0;
+    }
+    if (inv->count == 1)
+        out_put(g->err, "source: no definitions in shared namespace\n");
+    return inv->count > 1;
+}
+
+/* The closure walk adds definitions in dependency and recursive group
+ * order. Check that the direct hashes select exactly one namespace, then
+ * restore its order, heading and free comments before parsing the model. */
+static int namespace_order(struct graph* g, const struct ns_object* ns, uint32_t count) {
+    struct graph_model* m = g->m;
+    struct walk*        w = g->walk;
+    uint32_t*           order = (void*)g->passes;
+    memset(order, 0, count * sizeof *order);
+    uint32_t target = 0;
+    for (uint32_t n = 1; n < m->ns_count; n++) {
+        for (uint32_t e = m->ns[n].first; e; e = m->e[e].next) {
+            uint32_t slot = w->slots[slot_of(w, m->e[e].source)];
+            if (slot < 2 || slot - 2 >= count)
+                continue;
+            if ((target && target != n) || order[slot - 2])
+                return 0;
+            target = n;
+            order[slot - 2] = e;
+        }
+    }
+    if (!target || m->ns[target].count != count)
+        return 0;
+    struct graph_ns* file = &m->ns[target];
+    file->comment = graph_pool_add(g, m, ns->b + NS_HEAD, ns->comment_len);
+    if (file->comment == UINT32_MAX)
+        return 0;
+    file->comment_len = ns->comment_len;
+    file->first = file->last = file->count = 0;
+    struct ns_item item;
+    uint32_t       off = ns->entries_off, d = 0;
+    for (uint32_t i = 0; i < ns->entries; i++, off += item.size) {
+        graph_item_at(ns->b, ns->len, off, 0, &item);
+        uint32_t e;
+        if (item.tag == TAG_FREE) {
+            e = graph_model_entry_new(g, m, GE_FREE, "", 0, item.text, item.text_len);
+            if (!e)
+                return 0;
+        } else {
+            if (d == count || !(e = order[d++]) || m->e[e].name_len != item.name_len
+                || memcmp(m->text + m->e[e].name, item.name, item.name_len))
+                return 0;
+        }
+        graph_model_append(m, target, e);
+    }
+    return 1;
 }
 
 /* An in-group edge has no physical selector. Recreate each member's
@@ -197,15 +272,18 @@ static int protect(struct graph* g, const uint8_t hash[32]) {
     return 1;
 }
 
+enum read_mode { DEFINITION, SNAPSHOT, COLLECT };
+
 /* Collection and source-only reads follow stored edges
  * without rebuilding a compiler model. Drain each root before advancing
  * the reader, sharing marks but never its transfer or member budgets. */
 static int read_closure(
     struct graph*           g,
-    const uint8_t           root[32],
+    const uint8_t           roots[],
+    uint32_t                count,
     struct share_inventory* inv,
     char                    name[DEF_STR_MAX],
-    bool                    collecting) {
+    enum read_mode          mode) {
     struct walk* w = g->walk;
     w->missing = 0;
     memset(w->slots, 0, sizeof w->slots);
@@ -213,19 +291,39 @@ static int read_closure(
     inv->count = inv->bytes = inv->max_group = 0;
     if (name)
         graph_model_clear(g->m);
-    if (!reference(g, inv, root))
-        return 0;
+    struct ns_object ns;
+    uint32_t         direct = 0;
+    if (mode == SNAPSHOT || mode == COLLECT) {
+        if (visit(g, inv, roots) < 0)
+            return 0;
+        if (*w->objects[0] == KIND_NS) {
+            if (!namespace_roots(g, inv, &ns))
+                return 0;
+            direct = inv->count - 1;
+            if (name)
+                name[0] = 0;
+        }
+    }
+    if (!direct) {
+        for (uint32_t i = 0; i < count; i++)
+            if (!reference(g, inv, roots + 32 * i))
+                return 0;
+    }
     uint32_t root_group = 0, index = 0;
     for (uint32_t i = 0; i < inv->count; i++) {
         const uint8_t* b = w->objects[i];
         uint32_t       len = inv->entries[i].size;
-        if (collecting) {
+        if (mode == COLLECT) {
             if (marked(g, b, 1))
                 continue;
             if (!protect(g, inv->entries[i].hash))
                 return 0;
         }
         switch (*b) {
+            case KIND_NS:
+                if (i || !direct)
+                    return 0;
+                break;
             case KIND_DEF:
                 if (b[len - 1] != '\n' || memchr(b + 1, 0, len - 1))
                     return 0;
@@ -250,27 +348,46 @@ static int read_closure(
             default: return 0;
         }
     }
-    return 1;
+    return !direct || !name || namespace_order(g, &ns, direct);
 }
 
 enum share_result share_source(
-    struct graph* g, const uint8_t root[32], struct share_inventory* inv) {
-    if (!read_closure(g, root, inv, NULL, false))
+    struct graph* g, const uint8_t* roots, uint32_t count, struct share_inventory* inv) {
+    if (!count || count > SHARE_OBJECTS)
+        return SHARE_ERROR;
+    if (!read_closure(g, roots, count, inv, NULL, DEFINITION))
         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     return SHARE_OK;
 }
 
-enum share_result share_walk(
-    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
-    if (!read_closure(g, root, inv, name, false))
+static void skip_summary(void* arg, const char* bytes, uint32_t len) {
+    (void)arg;
+    (void)bytes;
+    (void)len;
+}
+
+static enum share_result checked(
+    struct graph*           g,
+    const uint8_t           root[32],
+    struct share_inventory* inv,
+    char                    name[DEF_STR_MAX],
+    enum read_mode          mode) {
+    if (!read_closure(g, root, 1, inv, name, mode))
         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
     /* Only the current program check can supply a member hash. */
     memset(g->ck->program_hash, 0, g->ck->def_count * sizeof g->ck->program_hash[0]);
-    uint32_t d = names_full(g->ck, name);
-    if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
-        return SHARE_ERROR;
+    if (*name) {
+        uint32_t d = names_full(g->ck, name);
+        if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
+            return SHARE_ERROR;
+    } else {
+        struct out summary = { skip_summary, NULL };
+        if (run_tree(g->ck, g->passes, &summary))
+            return SHARE_ERROR;
+        g->ck->root = 0;
+    }
     /* The walk loaded only this closure: every blob constant in it belongs
      * to it. By how each is written, since the check above judged only the
      * root program's definitions and a program named through prog has
@@ -302,6 +419,16 @@ enum share_result share_walk(
         memcpy(a->id, id, 32);
     }
     return SHARE_OK;
+}
+
+enum share_result share_snapshot(
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
+    return checked(g, root, inv, name, SNAPSHOT);
+}
+
+enum share_result share_walk(
+    struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
+    return checked(g, root, inv, name, DEFINITION);
 }
 
 /* Every mutation targets the plain map in root 1. The owner serializes
@@ -401,7 +528,7 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
             return graph_end(g, 2);
         if (flags == SHARE_ON_DEMAND) {
             char name[DEF_STR_MAX];
-            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name, false))
+            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, 1, inv, name, DEFINITION))
                 count++;
             else {
                 if ((count < SHARE_PINS_MAX && !g->walk->missing) || dropped == 2 * SHARE_PINS_MAX)
@@ -423,13 +550,19 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
     return finish(g, ok) ? 0 : 2;
 }
 
-/* A pin names a singleton group or selects a member of a recursive
- * group. Its display name needs neither the text nor the dependencies. */
+/* Home lists programs. Return an empty name for a namespace, NULL
+ * for an unavailable program. Naming a program needs only its group. */
 static const char* installed_name(struct graph* g, const uint8_t root[32]) {
     const uint8_t* b;
     int            len = share_lookup(g, root, &b);
     if (len <= 0)
         return NULL;
+    if (*b == KIND_NS) {
+        struct ns_object ns;
+        return graph_ns_parse(g, b + 1, (uint32_t)len - 1, &ns, "installed") && !ns.children
+                 ? ""
+                 : NULL;
+    }
     uint32_t index = 0;
     int      selector = *b == KIND_MEMBER;
     if (selector) {
@@ -459,7 +592,8 @@ int share_list_installed(struct graph* g) {
             char hash[65];
             graph_hex(c.key + 1, hash);
             const char* name = installed_name(g, c.key + 1);
-            out_printf(g->out, "%s %s\n", hash, name ? name : "<unavailable>");
+            if (!name || *name)
+                out_printf(g->out, "%s %s\n", hash, name ? name : "<unavailable>");
         }
         r = kv_next(g->s, &c);
     }
@@ -543,7 +677,9 @@ static enum share_result pin(
         }
     }
     if (f >= 0)
-        result = share_walk(g, root, inv, name);
+        result = flag == SHARE_ON_DEMAND
+                   ? share_walk(g, root, inv, name)
+                   : share_snapshot(g, root, inv, name);
     if (result == SHARE_OK && !received && flag == SHARE_ON_DEMAND && !f
         && share_pending_root(g, root))
         result = SHARE_MISSING; /* Finish the peer's inventory comparison at END. */
@@ -670,6 +806,12 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
     if (size < 2 || size > KVT_VALUE_MAX)
         return 0;
     switch (bytes[0]) {
+        case KIND_NS: {
+            struct ns_object ns;
+            if (!graph_ns_parse(g, bytes + 1, size - 1, &ns, "received") || ns.children)
+                return 0;
+            break;
+        }
         case KIND_DEF:
             if (bytes[size - 1] != '\n' || memchr(bytes + 1, 0, size - 1))
                 return 0;
@@ -704,7 +846,7 @@ static int collect(struct graph* g, struct share_inventory* inv, uint32_t* remov
     if (!share_roots(g, &roots))
         return 0;
     for (uint32_t i = 0; i < roots.count; i++)
-        if (!read_closure(g, roots.id[i], inv, NULL, true))
+        if (!read_closure(g, roots.id[i], 1, inv, NULL, COLLECT))
             return 0;
 
     /* A pending inventory may lack dependencies. Mark it last so it

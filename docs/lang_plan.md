@@ -9,15 +9,16 @@ The [syntax comparisons](historical/lang_research.md) record the original token 
 
 Settled here unless marked as open.
 
-- **The compiler is shared.** The Mac tool uses the host's libc.
+- **The host and Source share the C front end.** The Mac tool uses the host's libc.
   The Makefile builds `_build/lang` with `-Wall -Wextra -Werror`, no
   third-party code, one arena per compile released at exit, and trapping UBSan.
   The internal native unit tests also run with ASan. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion. The source cell links the G compiler front end and
-  graph library with the freestanding shim in `lang/cell/`. The Mac
-  tool emits C. The repository build and the SDK use `lang mains src`
+  graph library with the freestanding shim in `lang/cell/` for admission.
+  For development builds it runs the [native G compiler](native_compiler_plan.md)
+  in a separate cell. The repository build and the SDK use `lang mains src`
   to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
-- **It emits one C11 file per program** against `cell/`, compiled with the
+- **The host tool emits one C11 file per program** against `cell/`, compiled with the
   cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
   today. The C compiler is trusted. The emitted C has no undefined
   behavior by construction: `__builtin_*_overflow` for checked arithmetic,
@@ -38,6 +39,9 @@ Settled here unless marked as open.
   output requires a separate Garden boot. [Build and run guide](running.md#tests-by-subsystem)
 
 ## 2) The compiler
+
+This is the host bootstrap path. [Building in Garden](source-build.md)
+describes compilation from frozen source records inside a running instance.
 
 ```mermaid
 flowchart LR
@@ -145,6 +149,70 @@ to building my own filesystem, database, network protocol or editor.
   [raw forms](lang.md#raw-code) at `E031`. Leave the choice of how to
   express machine operations open. Measure changes to the runtime
   with Hello and the affected workload.
+
+#### Reading checked constants as data
+
+**A9 proposal.** I edit the clock offset in G. The clock control shows
+the result and can take me to the expression that produced it. I can
+send a palette to a friend who can inspect and try it without running
+anything I wrote. Try this with [Home](home.md#trying-g-constants-in-home)
+before choosing a library interface or changing a stored format.
+
+```text
+const OFFSET_MINUTES int = -8 * 60
+```
+
+```mermaid
+flowchart LR
+  F["Clock.g at revision 12"] -->|"Pinned bytes"| G["G frontend"]
+  G -->|"OFFSET_MINUTES, int, −480 and source range"| H["Home checks name, type and range"]
+  H -->|"Valid offset"| S["Skyview"]
+  G -->|"Diagnostic and location"| E["Editor"]
+  H -->|"Unusable offset"| E
+  E -->|"Control rechecks and saves against 12"| N["Clock.g at revision 13"]
+```
+
+Try an ordinary G library over one immutable, self-contained file.
+Reuse the compiler's lexer, parser, name resolution, type checker and
+[constant folding](lang.md#definitions). No new syntax, intrinsic,
+program entry, code generation or execution. The caller supplies the
+bytes. Reading needs neither a Source graph nor a running compiler service.
+
+1. **Check the whole file.** Start with only `int` and `u32` constants.
+   Allow references within the file, including forward references.
+   Reject every other declaration and dependency, including functions,
+   globals, programs and external blobs. A duplicate, cycle, unresolved
+   name, overflow or bad unused expression fails the entire read.
+   Bound input and work. Return located diagnostics, never partial values.
+2. **Expose what was checked.** Let the caller enumerate definitions or
+   look one up by name. Keep the resolved type, folded value, declaration
+   and initializer byte ranges and whether the initializer is a literal.
+   Keep the exact input alive while [using its ranges](source_plan.md#editing-a-constant-in-one-file).
+   Neither a printed type name nor the size of a value establishes its type.
+3. **Interpret in the application.** The consumer decides which names
+   are required, optional or allowed as helpers. Reject typos and wrong
+   types. Validate ranges, defaults and combinations before switching
+   the complete value. A valid `u32` can still be an invalid RGB color.
+   Pass the result as an [ordinary argument](system.md#what-a-program-needs).
+
+Run three trials independently with the same Clock and Appearance inputs.
+Keep today's readers during the trials. The potential saving is in
+per-format parsing, diagnostics, rewriting and merge code. Keep domain
+validation in each application. Count any readers still required by the
+[stored data contract](store.md) when deciding whether this simplifies Garden.
+
+| Trial | Decision |
+|---|---|
+| [Frontend](native_compiler_plan.md#n83-check-types-specialize-and-derive-requirements) | Compare the whole-file checker, a smaller shared library and a supplied checking cell. Require diagnostic and value parity on supported inputs. Measure linked bytes, peak memory, cold start and warm edits. |
+| [Home](home.md#trying-g-constants-in-home) | Compare the existing text controls and equivalent G documents through editing, merge, repair and restart. Count the parsers, writers and tests that could actually disappear. |
+| Typed values | Compare assembling a record from scalars, reading a checked flat record and receiving the record directly, including live replacement over a Channel. Measure what a fixed display must carry. |
+
+Keep the record trial separate. Use only handle-free scalar fields.
+Require the consumer's expected field names and types before constructing
+the value. Exercise missing, reordered and same-size wrong fields.
+`encode` and `decode` alone cannot establish that agreement. Leave
+record emission, reflection and general serialization out of the trial.
+Prefer the smallest option that serves the callers and preserves editing.
 
 #### Development milestones
 

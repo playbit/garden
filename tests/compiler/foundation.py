@@ -89,9 +89,10 @@ def prepare():
         trace(image)
 
 
-def boot(disk, mode):
+def boot(disk, mode, programs=None):
     seed = mode in ("install", "recover", "sequence")
-    programs = "first=1 -- /seed /owner" if seed else "first=0 -- /owner"
+    if programs is None:
+        programs = "first=1 -- /seed /owner" if seed else "first=0 -- /owner"
     result = subprocess.run(["_build/vzrun", KERNEL, DIR / (mode + ".cpio"),
                              "console=hvc0 driver_async_probe=virtio-pci " + programs,
                              "2048", "4", "disk=" + str(disk)],

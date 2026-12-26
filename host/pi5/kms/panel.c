@@ -85,7 +85,7 @@ static int launch(void) {
         // Overwrite CARD. Only the renderer inherits the ring and its socket.
         if (dup2(dma[0], 5) < 0 || dup2(dma[1], 6) < 0 || dup2(sock[1], 7) < 0)
             fail("panel: renderer descriptors");
-        execl("/gpu/service", "/gpu/service", "kms", NULL);
+        execl("/gpu/service", "/gpu/service", NULL);
         fail("panel: renderer");
     }
     if (close(3) || close(4) || close(sock[1]) || close(dma[0]) || close(dma[1]))
@@ -149,7 +149,7 @@ static void draw_review(const struct review_page* page) {
                 0)
             || drmModeMapDumbBuffer(CARD, handles[0], &offset))
             fail("panel: review buffer");
-        mapping[index] = mmap(NULL, size, PROT_WRITE, MAP_SHARED, CARD, offset);
+        mapping[index] = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, CARD, offset);
         if (mapping[index] == MAP_FAILED)
             fail("panel: review mapping");
     }
@@ -157,6 +157,13 @@ static void draw_review(const struct review_page* page) {
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++)
             pixels[y * (pitch / 4) + x] = 0xff221c16;
+    for (int y = REVIEW_TOP; y < REVIEW_BOTTOM; y++) {
+        for (int dx = 0; dx < REVIEW_WIDTH; dx++) {
+            pixels[(REVIEW_CLOSE + dx) * (pitch / 4) + WIDTH - 1 - y] = 0xff4e4236;
+            if (page->active == REVIEW_PREPARE || page->active == REVIEW_SELECT)
+                pixels[(page->active + dx) * (pitch / 4) + WIDTH - 1 - y] = 0xff504b22;
+        }
+    }
     for (int row = 0; row < 15; row++) {
         for (int col = 0; col < 72; col++) {
             unsigned c = page->lines[row][col];
@@ -164,14 +171,16 @@ static void draw_review(const struct review_page* page) {
                 continue;
             for (int j = 0; j < 32; ++j) {
                 for (int i = 0; i < 16; ++i) {
-                    int      x = 64 + col * 16 + i, y = 48 + row * 42 + j;
+                    int      x = 64 + col * 16 + i,
+                             y = (row == 14 ? (REVIEW_TOP + REVIEW_BOTTOM - 32) / 2 : 48 + row * 42) + j;
                     unsigned a = glyphs[j][(c - 32) * 16 + i];
                     unsigned color = row == 0 || row == 13 ? 0xffb4ffc0 : 0xfffafafa;
                     if (!a)
                         continue;
+                    unsigned background = pixels[x * (pitch / 4) + WIDTH - 1 - y];
                     unsigned pixel = 0xff000000;
                     for (int shift = 0; shift < 24; shift += 8) {
-                        unsigned fg = (color >> shift) & 255, bg = (0x221c16 >> shift) & 255;
+                        unsigned fg = (color >> shift) & 255, bg = (background >> shift) & 255;
                         pixel |= ((fg * a + bg * (255 - a)) / 255) << shift;
                     }
                     pixels[x * (pitch / 4) + WIDTH - 1 - y] = pixel;

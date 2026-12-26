@@ -1,6 +1,6 @@
 -- What sleeping waits cost a writer, and how long a wake takes. Blocks of
--- saves alternate, in turned order, between no waiting session and all seven others asleep on
--- a file that is not saved. Each save then compares seven revisions more.
+-- saves alternate, in turned order, between no waiting session and every other one asleep on
+-- a file that is not saved. Each save then compares as many revisions more.
 -- It ends with every wait asleep. Bedrock then stops the instance as
 -- deadlocked, which it does only when no cell has a message or timer due.
 --   python3 -B tests/fs-wait.py --measure
@@ -77,7 +77,7 @@ fn main tx wchan std.fs.Attach = {
       }
     }
     report "close with no waiter" alone[0..alone.len]
-    report "close beside 7 sleeping waits" beside[0..beside.len]
+    report "close beside every other session asleep" beside[0..beside.len]
   }
   report "writer's reply to a woken reader" wakes[0..wakes.len]
   var sleepers = arr fs_wait.OTHERS opt task fs.Status

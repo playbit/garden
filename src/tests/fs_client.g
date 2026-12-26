@@ -5,8 +5,8 @@ fn connected root ref std.fs.Root -> std.fs.Session = {
 }
 
 fn admissions root ref std.fs.Root = {
-  var peers = arr 7 opt std.fs.Session
-  for i in 0..7 { peers[i] = Some (connected root) }
+  var peers = arr fs_wait.OTHERS opt std.fs.Session
+  for i in 0..peers.len { peers[i] = Some (connected root) }
   let status, extra = std.fs.session root
   assert status == std.fs.Full
   if let _ = extra then panic "excess session"

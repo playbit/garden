@@ -65,9 +65,10 @@ struct init_home_control {
 _Static_assert(
     sizeof(struct init_home_control) == sizeof(struct sys_boot_message), "Home boot record");
 
-#define INIT_START_PREVIEW   32 /* init-only: disposable heap and default store */
-#define INIT_START_VAULT     16 /* init-only: a private port for the program data label */
-#define INIT_START_CLIPBOARD 8  /* init-only: give the cell a session clipboard port at boot */
+#define INIT_START_LINKED    128 /* gateway linked the default runtime in this turn */
+#define INIT_START_PREVIEW   32  /* init-only: disposable heap and default store */
+#define INIT_START_VAULT     16  /* init-only: a private port for the program data label */
+#define INIT_START_CLIPBOARD 8   /* init-only: give the cell a session clipboard port at boot */
 
 #define INIT_START 1    /* CELL_SPAWN of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */

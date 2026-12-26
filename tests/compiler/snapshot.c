@@ -152,7 +152,7 @@ static int source(struct graph* g, const uint8_t root[32], int standalone) {
         return 1;
     for (uint32_t i = 0; i < count; i++) {
         struct share_inventory inv;
-        if (share_source(g, roots[i], &inv) != SHARE_OK)
+        if (share_source(g, roots[i], 1, &inv) != SHARE_OK)
             return graph_end(g, 1);
         for (uint32_t j = 0; j < inv.count; j++) {
             const struct share_entry* e = &inv.entries[j];

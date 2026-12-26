@@ -42,6 +42,7 @@ type Target = rec cell u32, reserved u32, incarnation u64
 const INIT_START u32 = 1
 
 const INIT_START_PREVIEW u32 = 32
+const INIT_START_LINKED u32 = 128
 const INIT_STOP u32 = 2
 const INIT_HALT u32 = 3
 const INIT_PUSH u32 = 4
