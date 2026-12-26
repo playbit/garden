@@ -253,7 +253,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
   let size = key.len + 1 + schema.bytes.len
-  if size > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  if !ssa.fits pool size then return "literal pool capacity"
   g.name = u32 pool.n
   g.length = u16 key.len
   g.schema_len = u16 schema.bytes.len
@@ -346,7 +346,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       } else if decl.b != 0 then {
         global_slot.name = u32 pool.n
         let word = source.fault_name tree decl
-        if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+        if !ssa.fits pool (word.len + 1) then return "literal pool capacity"
         ssa.extend pool word.len
         std.blit pool.bytes[pool.n..pool.n + word.len] word
         pool.bytes[pool.n + word.len] = 0
@@ -809,27 +809,27 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
 
 -- The entry receives a checked first message before binding its
 -- parameter. Describe its byte layout and the attached owners together.
-fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, record u32 -> str = {
-  let row = t.layouts[int record]
+fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, payload u32 -> str = {
+  let row = t.layouts[int payload]
   if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
   if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
   if row.shape == placement.HELD then {
-    imports.message_type = ssa.source.remember catalog t record
+    imports.message_type = ssa.source.remember catalog t payload
     if imports.message_type < layout.FIRST then return "missing entry descriptor"
   }
   if row.flags & placement.HANDLE != 0 then {
     var slots = arr input.MESSAGE_FIELDS int
     var checked = false
-    let roles = ssa.source.attachments imports tree t record slots true checked
+    let roles = ssa.source.attachments imports tree t payload slots true checked
     if roles == 0 then return "unsupported entry attachments"
     imports.slots = slots
     imports.direction = roles
-    imports.owner = record
+    imports.owner = payload
   }
   var schema = shape.Writer { message = true }
-  shape.write schema t tree record false
+  shape.write schema t tree payload false
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
-  if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  if !ssa.fits pool schema.bytes.len then return "literal pool capacity"
   imports.message_size = int row.size
   imports.schema = pool.n
   imports.schema_len = schema.bytes.len
@@ -851,7 +851,7 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
   var schema = shape.Writer { message = owned }
   shape.write schema t tree plan.payload false
   if schema.failed || schema.invalid || t.error.len != 0 || schema.bytes.len == 0 then return "invalid child schema"
-  if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "child schema capacity"
+  if !ssa.fits pool schema.bytes.len then return "child schema capacity"
   if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
   plan.schema = pool.n
   plan.length = schema.bytes.len
@@ -869,7 +869,7 @@ fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Sou
   for i in 2..paths.len - 1 { if paths[i].child then entries = i + 1 }
   var pos = 8 + entries * 8
   let bytes = layout.round (pos + names.len * 65) 4
-  if bytes > 4096 || pool.n > linker.PROGRAM_MAX - bytes then return false
+  if bytes > 4096 || !ssa.fits pool bytes then return false
   ssa.extend pool bytes
   let table = pool.bytes[pool.n..pool.n + bytes]
   for i in 0..bytes { table[i] = 0 }
@@ -908,14 +908,14 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if decl.flags != 0 || identity.len != 64 then return "unsupported application entry"
   let direction = instance.peer_direction t functions[0].signature
   let message = decl.a != 0 && direction == 0
-  var record = u32 0
+  var payload = u32 0
   if message then {
     let signature = t.items[int t.items[int functions[0].signature].plain]
     let param = t.items[int signature.a]
     let arg = instance.outer t param.a
     if param.b != 0 then return "unsupported application entry"
-    if arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
-      record = arg.plain
+    if input.scalar (source.scalar arg.kind) || arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
+      payload = arg.plain
     } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
   if functions.len > input.FUNCTIONS then return "function capacity"
@@ -1009,7 +1009,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
   }
   push ordered 1
-  let count, issue_stacks = stack_ranges q.globals (message && (record == 0 || t.layouts[int record].shape == placement.HELD)) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
+  let count, issue_stacks = stack_ranges q.globals (message && (payload == 0 || t.layouts[int payload].shape == placement.HELD)) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
   if issue_stacks.len != 0 then return issue_stacks
   for path in paths {
     if path.task then tasks = true
@@ -1132,8 +1132,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.rootread = object.symbol obj "app_root_read"
     imports.commit = object.symbol obj (if imports.documents then "app_owner_commit" else "app_commit")
   }
-  if record != 0 then {
-    let error = entry_layout pool imports tree t catalog record
+  if payload != 0 then {
+    let error = entry_layout pool imports tree t catalog payload
     if error.len != 0 then return error
   }
   var plans = buffer source.TaskPlan
@@ -1174,7 +1174,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       if height != 0 || plan.child != 0 then {
         let def = tree.definitions[int functions[order[i]].member]
         let name = source.fault_name tree tree.nodes[int def.node]
-        if pool.n >= linker.PROGRAM_MAX - name.len then return "literal pool capacity"
+        if !ssa.fits pool (name.len + 1) then return "literal pool capacity"
         ssa.extend pool (name.len + 1)
         std.blit pool.bytes[pool.n..pool.n + name.len] name
         pool.bytes[pool.n + name.len] = 0
@@ -1195,7 +1195,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskpart = object.symbol obj "app_task_part"
     imports.awaitparts = object.symbol obj "app_await_parts"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
-    if pool.n > linker.PROGRAM_MAX - 8 then return "literal pool capacity"
+    if !ssa.fits pool 8 then return "literal pool capacity"
     ssa.extend pool 8
     imports.task_bytes = pool.n
     pool.n = pool.n + 8
