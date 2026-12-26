@@ -1516,7 +1516,7 @@ static uint32_t fs_key_len = 10;
 static uint8_t fs_branch[16];
 static bool    fs_branched;
 static bool    fs_collection;
-static enum { FS_REOPEN, FS_FORK, FS_BASE } fs_branch_mode;
+static enum { FS_REOPEN, FS_BASE } fs_branch_mode;
 
 static const char* fs_selector(const char* p, uint8_t id[16]) {
     if (length(p, 32) != 32)
@@ -1541,9 +1541,7 @@ static void fs_selection(const char* p) {
         memcpy(fs_key, "fs.project.1", 12);
         fs_key_len = sizeof fs_key;
         p = fs_selector(p + 8, fs_key + 12);
-        if (length(p, 5) == 5 && !memcmp(p, "fork:", 5))
-            fs_branch_mode = FS_FORK;
-        else if (length(p, 5) == 5 && !memcmp(p, "base:", 5))
+        if (length(p, 5) == 5 && !memcmp(p, "base:", 5))
             fs_branch_mode = FS_BASE;
         else
             fs_branch_mode = FS_REOPEN;

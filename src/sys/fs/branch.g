@@ -1,4 +1,5 @@
--- Local branches share an immutable prefix of the plain project journal.
+-- Reads the local branches that Garden made before a project had branches
+-- in one history. Each shares an immutable prefix of the project's journal.
 -- Slot zero is the descriptor. Slot one is the first divergent publication.
 type Descriptor = rec
   magic u64,
@@ -17,8 +18,7 @@ global id arr 16 byte
 global mode int
 
 const REOPEN int = 0
-const FORK int = 1
-const BASE int = 2
+const BASE int = 1
 
 fn requested -> bool = mode != REOPEN || !blobs.same id (arr 16 byte)
 
@@ -62,39 +62,20 @@ fn prefix count int -> std.fs.Status, std.fs.Digest = {
 }
 
 -- Check the descriptor and all its dependencies before replaying any suffix.
--- A create can proceed only on a never-used name. A retry after an uncertain
--- commit opens the chosen ID explicitly and never reselects a later trunk.
 fn prepare m ref Mount -> std.fs.Status = {
   use std.fs
   if m.error != MOUNT_PROJECT || membership.journal.current.pinned || journalbase != 0 then return fs.Denied
   if mode < REOPEN || mode > BASE || blobs.same id (arr 16 byte) || blobs.same filesystem (arr 16 byte) then return fs.Invalid
   var bytes = arr 80 byte
   let n = recordread (key id 0) 0 bytes
-  if n == -66 then {
-    if mode != FORK then return fs.Missing
-    let orphan = recordread (key id 1) 0 bytes[0..0]
-    if orphan == -66 then return fs.Ok
-    return if orphan < 0 then status (blobs.failure orphan) else fs.Damaged
-  }
+  if n == -66 then return fs.Missing
   if n < 0 then return status (blobs.failure n)
   if n != bytes.len then return fs.Damaged
   let d = try decode Descriptor bytes
   if d.magic != load u64 "GRDNBRN1" 0 || !blobs.same d.filesystem filesystem || !blobs.same d.id id || d.base < 0 || d.base > GENERATIONS then return fs.Damaged
-  if mode == FORK then return fs.Occupied
   let checked, digest = prefix d.base
   if checked != fs.Ok then return checked
   if !blobs.same d.digest digest then return fs.Damaged
   selected = d
   fs.Ok
-}
-
--- Called only after ordinary trunk replay and the projection check. One
--- synchronous publication installs the entire branch before any admission.
-fn create id arr 16 byte -> std.fs.Status = {
-  let checked, digest = prefix history.len
-  if checked != std.fs.Ok then return checked
-  let d = Descriptor { load u64 "GRDNBRN1" 0, filesystem, id, history.len, digest }
-  let saved = membership.journal.write (key id 0) (encode d) true
-  if saved == std.fs.Ok then selected = d
-  saved
 }

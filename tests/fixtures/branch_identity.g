@@ -157,15 +157,16 @@ fn transfer out wchan Item, key std.fs.Digest = {
   try send out item
 }
 
-fn replica supplied sys.fs.Mount, records rchan Item, id arr 16 byte, mode int, ready wchan sys.fs.branch.Descriptor = {
+fn replica supplied sys.fs.Mount, records rchan Item, id arr 16 byte, mode int, forks bool, ready wchan sys.fs.branch.Descriptor = {
   use sys.fs sys.fs.branch
   for item in records {
     assert fs.membership.journal.write item.key item.data true == std.fs.Ok
   }
   var m = supplied
-  branch.id = id
+  if !forks then branch.id = id
   branch.mode = mode
   assert fs.restore m std.fs.Ok == std.fs.Ok
+  if forks then tests.fs_prefix_fork.create m id
   try send ready branch.selected
   fs.sessions m std.fs.Ok
 }
@@ -178,8 +179,8 @@ fn replicate i int, d Directory, descriptor sys.fs.branch.Descriptor -> sys.fs.b
   let first = 100 + d.stage * 10
   var m = fs.Mount { root = rx, filesystem = project, error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 first
-  let mode = if i == PIN then branch.BASE else if d.stage == 0 || d.stage == 2 then branch.FORK else branch.REOPEN
-  let worker = if i == PIN then try spawn cell replica "fixed" m input original mode ready else try spawn cell replica "draft" m input d.branch mode ready
+  let forks = d.stage == 0 || d.stage == 2
+  let worker = if i == PIN then try spawn cell replica "fixed" m input original branch.BASE false ready else try spawn cell replica "draft" m input d.branch branch.REOPEN forks ready
   var port = out
   if d.stage == 0 then {
     for j in 0..fs.history.len {
@@ -407,7 +408,7 @@ fn collision s ref std.fs.Session = {
   var m = sys.fs.Mount { root = rx, first = 2, last = 2, error = sys.fs.MOUNT_PROJECT }
   m.filesystem[0] = 9
   m.epoch[0] = 2
-  let worker = try spawn cell replica "other" m input (arr 16 byte) sys.fs.branch.REOPEN ready
+  let worker = try spawn cell replica "other" m input (arr 16 byte) sys.fs.branch.REOPEN false ready
   let _ = try recv answer
   var r = fs.Root { tx }
   var other = fs_client.connected (ref r)

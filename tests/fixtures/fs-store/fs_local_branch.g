@@ -56,16 +56,12 @@ fn exists key std.fs.Digest -> bool = {
 -- A different descriptor at a fresh key cannot authorize replay on a
 -- changed or missing prefix. A failed check leaves the trunk selected.
 fn damaged m ref sys.fs.Mount, id arr 16 byte = {
-  use sys.fs.branch sys.fs.membership.journal std.fs
+  use sys.fs.branch std.fs
   var bad = id
   bad[0] = bad[0] ^ 1
   branch.id = bad
-  branch.mode = branch.FORK
-  assert journal.write (branch.key bad 1) "orphan" true == fs.Ok
-  assert branch.prepare m == fs.Damaged
-  branch.mode = branch.REOPEN
   let d = branch.Descriptor { load u64 "GRDNBRN1" 0, m.filesystem, bad, 5, arr 32 byte }
-  assert journal.write (branch.key bad 0) (encode d) true == fs.Ok
+  assert sys.fs.membership.journal.write (branch.key bad 0) (encode d) true == fs.Ok
   assert branch.prepare m == fs.Damaged
   branch.id = arr 16 byte
   assert branch.selected.magic == 0
@@ -82,16 +78,13 @@ fn main = {
   let first = 2 + stage * 10
   var m = fs.Mount { root = rx, filesystem = try decode arr 16 byte "weather-base-001", error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 (stage + 1)
-  if stage == 1 || stage >= 3 then branch.id = id
-  if stage == 1 then branch.mode = branch.FORK
+  if stage >= 3 then branch.id = id
   if stage == 4 then branch.mode = branch.BASE
   let start = cpuTicks ()
   assert fs.restore m std.fs.Ok == std.fs.Ok
   let mounted = micros start
   if stage == 0 then {
-    branch.mode = branch.FORK
     assert branch.prepare m == std.fs.Invalid
-    branch.mode = branch.REOPEN
     branch.id = id
     m.error = 0
     assert branch.prepare m == std.fs.Denied
@@ -102,7 +95,8 @@ fn main = {
     branch.mode = branch.REOPEN
     branch.id = arr 16 byte
   } else if stage == 1 then {
-    assert branch.selected.base == 5 && branch.prepare m == std.fs.Occupied
+    fs_prefix_fork.create m id
+    assert branch.selected.base == 5
     assert !exists (branch.key id 1)
   } else if stage == 2 then damaged m id
   let worker = spawn coro service m

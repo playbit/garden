@@ -3451,14 +3451,14 @@ fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
-standalone project. For the first boot choose a fresh random branch ID
-(32 lowercase hex digits, excluding the all-zero ID) and pass
-`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+To open a branch that an older Garden forked, use `/apps/fsbranch.g.bin`
+as the filesystem owner and pass
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
 interval for a boot without births. Use one disjoint File ID ledger for
 the whole project across all branches and writable replicas. Keep the
 branch selector alongside any FileRef that must resolve on that branch.
+There is no way to make a new one. Give the project
+[branches](#projects-with-branches) instead.
 
 To read the original common state after either side advances, boot with
 `fsids=project:PROJECT:base:BRANCH` and the same branch owner. This
@@ -3466,20 +3466,16 @@ read-only mount selects exactly the verified trunk prefix. The original
 FileRefs, alternatives and receipts from that prefix remain available.
 WAIT and edits return Denied. Both histories have the same audience.
 
-The fork retains the verified trunk through the last complete publication.
-Each mount rebuilds the shared prefix and its own suffix. Creation commits
-before clients enter. If a reply is lost or the service dies during a
-fork boot, explicitly reopen that ID to check the result. A repeated fork
-refuses an occupied ID. A branch is local to the project audience. Use
-a separate filesystem when access differs. Paired sync, branch deletion
-and pruning are unavailable for these histories.
+Each mount rebuilds the shared prefix and the branch's own suffix. Paired
+sync, branch deletion and pruning are unavailable for these histories.
 
 `tests/fs-peer.py` selects both histories through Init and checks independent
 receipts for the same Weather replacement. `tests/fs-local.py` boots the
 [branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
-on one disk. It exercises simultaneous tips, an alias, separate births,
-orphan suffix and damaged prefix checks, and cold reads of the branch
-and its shared base after both histories advance.
+on one disk. It exercises simultaneous tips, an alias, separate births, a
+damaged prefix check, and cold reads of the branch and its shared base
+after both histories advance. Both make the fork with
+[fs_prefix_fork](../tests/fixtures/fs-store/fs_prefix_fork.g).
 
 For the [branch identity comparison](measurements/branch-identity.md),
 run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
