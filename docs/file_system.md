@@ -1457,7 +1457,15 @@ sequenceDiagram
   review what `selected` returns. The next save or publication there
   replaces them all.
 - **An entry retains everything its revision contains.** To pin a
-  revision, give it an entry. A copied digest retains nothing.
+  revision, give it an entry. A copied digest retains nothing. When the
+  disk is full the service removes file bodies that no entry's revision
+  contains and no open session shows. An entry or an exact view for a
+  revision that lost one returns `Missing`. Work that was published to
+  another branch stays, also after its own branch is closed.
+- **A full disk can always close a branch.** The service keeps room for
+  that. Everything else returns `Full` until enough is given back. The
+  1,024 saves and 9,216 file changes that a project's journal can hold are
+  a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and

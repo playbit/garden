@@ -3434,7 +3434,7 @@ returns `Full`, and the plain selector still opens the project. Later
 boots can use the project's plain selector too. One File ID interval
 serves all branches. Paired sync of such a project is not qualified yet.
 
-`tests/fs-local.py` boots four fixtures, each over several cold starts of
+`tests/fs-local.py` boots five fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
 one writer alternates between two branches and a pin reopens. In
 [fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
@@ -3443,6 +3443,9 @@ merges two branches across a rename and a lost reply. In
 devices work apart and take each other's records in opposite orders.
 [fs_branch_records](../tests/fixtures/fs-store/fs_branch_records.g) offers
 the service malformed, hostile and concurrent records.
+[fs_branch_collect](../tests/fixtures/fs-store/fs_branch_collect.g) saves
+more on closed branches than its disk holds, then fills the disk and
+closes one more.
 `tests/fs-peer.py` mounts an existing project through Init. For one
 fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
