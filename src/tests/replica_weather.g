@@ -11,7 +11,9 @@ const PART int = 0
 -- Fork starts a branch from Main. Stale tries to put this branch's
 -- revision in Main's place. Gone waits until a branch here is closed. Note is
 -- an ordinary file beside the branches, too large to travel in its record.
-type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5 | Note#6
+-- Same saves it again without a change. That is a receipt, which only the
+-- archives show.
+type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5 | Note#6 | Same#7
 
 type Step = rec
   op Op,
@@ -71,8 +73,9 @@ fn step n int -> opt Step = {
     52 | 62 => Some (act Gone BEN)
     60 => Some (save MAIN 2 "Left" "Merged")
     70 => Some (save MAIN 1 "Rankine" "Late")
-    80 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
-    81 => Some (act Gone BEN)
+    80 | 110 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    81 | 111 => Some (act Gone BEN)
+    112 => Some (act Same README)
     100 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
     101 => Some (see MAIN 2 "Late" "Celsius Fahrenheit Late Left Merged Rankine Right ")
     102 => Some (see ANNA 1 "Reaumur" "Celsius Delisle Kelvin Reaumur ")
@@ -190,7 +193,7 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
   let target = fs.FileRef { home, step.branch }
   var seen = fs.any ()
   loop {
-    if step.op == Fork || step.op == Note then break
+    if step.op == Fork || step.op == Note || step.op == Same then break
     let there = step.op == Gone && fs.same seen (fs.any ())
     let woke = if there then fs.Ok else fs.wait s target seen
     let entry = fs.lookup s step.branch
@@ -216,7 +219,10 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
     print "replica: saved " step.value " on " (name step.branch) "\n"
     return
   }
-  if step.op == Note then note s home n else catalogue root s n (ref step) seen
+  if step.op == Note then note s home n else if step.op == Same then {
+    fs_aliases.metadata s "README" fs.EDIT_INFO (fs_aliases.kind "") (request n 0).number
+    print "replica: changed nothing\n"
+  } else catalogue root s n (ref step) seen
 }
 
 fn note s ref std.fs.Session, home arr 16 byte, n int = {
