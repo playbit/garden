@@ -40,6 +40,30 @@ fn moved v int = {
   assert views.child whole 0 == inner && views.child inner 0 == outer
 }
 
+-- A listing with more new files than the table has room for leaves the
+-- last complete one as it was.
+fn crowded v int = {
+  use sys.home.views sys.home
+  let whole = views.top v
+  views.reading = whole
+  trim views.staged
+  push views.staged home.files.Entry { view = v, id = 300 }
+  push views.staged home.files.Entry { view = v, id = 301 }
+  views.listed true
+  let first = views.child whole 0
+  assert first != 0 && (views.node whole).state == home.data.Filled
+  while views.nodes.len < views.NODES - 1 {
+    push views.nodes views.Node { view = v, kind = views.File, listing = views.Gone }
+  }
+  views.reading = whole
+  trim views.staged
+  for id in 298..302 { push views.staged home.files.Entry { view = v, id = id } }
+  views.listed true
+  assert (views.node whole).state == home.data.Refused
+  assert views.child whole 0 == first && (views.node first).entry.id == 300
+  assert (views.node (views.child whole (views.index first + 1))).entry.id == 301
+}
+
 -- Cut anywhere, it is no link or names a project Home does not have.
 fn main = {
   use sys.home.views sys.home sys.home.links sys.home.files std.fs std.ap
@@ -106,5 +130,6 @@ fn main = {
   around "garden:1/revision/11111111111111111111111111111111/100" end
   around whole "/"
   around whole "1"
+  crowded main
   print "home_links: ok\n"
 }

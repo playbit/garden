@@ -189,6 +189,8 @@ fn refresh id int = {
 -- row for Back but is no longer listed.
 -- Two moves can make an old listing the parent of its own parent.
 -- This folder's place is unknown then, until the version is read.
+-- A listing too long for the table changes nothing, so the last complete
+-- one stays.
 fn listed ok bool = {
   let id = reading
   let n = node id
@@ -197,16 +199,18 @@ fn listed ok bool = {
   n.state = if ok then data.Filled else data.Refused
   std.ui.again ()
   if !ok then return
+  var fresh = 0
+  for item in staged { if place Target { view, item.id } == 0 then fresh = fresh + 1 }
+  if nodes.len + fresh > NODES then {
+    n.state = data.Refused
+    return
+  }
   for i in 0..nodes.len {
     if nodes[i].parent == id && nodes[i].listing == Listed then nodes[i].listing = Gone
   }
   for item in staged {
     var where = place Target { view, item.id }
     if where == 0 then {
-      if nodes.len == NODES then {
-        n.state = data.Refused
-        return
-      }
       where = key nodes.len
       push nodes Node { view = view, kind = (if item.folder then Folder else File) }
     }
@@ -459,6 +463,9 @@ fn view pane ref files.Browser, w int = {
     var row = child id 0
     if row == 0 then ui.box { pad = 8 } {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
+    }
+    if row != 0 && n.state == data.Refused then ui.box { pad = 8 } {
+      ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
     while row != 0 {
       let r = node row
