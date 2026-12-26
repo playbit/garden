@@ -4,7 +4,7 @@ fn digest d opt std.fs.Digest = { if let key = d then blobs.hex key else print "
 
 -- Redeliver an installed group through the receiving owner's admission path.
 -- Bind the modified bytes to their own correct digest for the identity conflict.
--- A fresh identity with a missing causal witness also leaves no record.
+-- A fresh identity whose parent has not arrived also leaves no record.
 fn replay = {
   use sys.fs sys.fs.peer
   let slot = fs.receipt 100 (fs_client.id 11)

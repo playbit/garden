@@ -108,18 +108,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
   }
   if history.len >= GENERATIONS then return fs.Full
   slot = history.len
-  if blobs.same bytes[0..8] "GRDNFIL8" then return group_wire.admit "" bytes.len g bytes
-  let stage = cache.stage bytes.len
-  if stage < 0 then return status (blobs.failure stage)
-  let wrote = cache.write 0 bytes
-  if wrote < 0 then {
-    assert recordfinish "" == 0
-    return status (blobs.failure wrote)
-  }
-  let before = publication.domains
-  let result = group_wire.admit "" bytes.len g ""
-  if result != fs.Ok then publication.domains = before
-  result
+  group_wire.receive g bytes
 }
 
 -- Contents travel only for a record that names them. The receiver takes only
@@ -246,8 +235,10 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
         if pass != PULL then cache.settle ()
         r = description i
         var form = arr 8 byte
-        if r.op < 0 || recordread (key (i + 1)) 0 form < 0 then return Frame { op = -1 }
-        if !blobs.same form "GRDNFIL8" then r.data[0] = 1
+        var last = arr 4 byte
+        if r.op < 0 || recordread (key (i + 1)) 0 form != r.size || recordread (key (i + 1)) (r.size - 4) last != r.size then return Frame { op = -1 }
+        let inline = blobs.same form "GRDNFIL8" || blobs.same form "GRDNFIL9" && load u32 last 0 == 8
+        if !inline then r.data[0] = 1
       }
     }
     2 => {

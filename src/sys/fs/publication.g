@@ -9,7 +9,13 @@ type Command = rec
   flags int,
   name str,
   removed slice int,
-  inlinebody opt buffer compact.LIMIT byte
+  inlinebody opt buffer compact.LIMIT byte,
+  view int,
+  deps slice std.fs.Token,
+  link collection.Link
+
+-- A save on a branch adds two groups, its own and its branch's advance.
+const GROUPS int = 2 * GENERATIONS
 
 global groups buffer resolver.Group
 global facts buffer resolver.Fact
@@ -72,9 +78,16 @@ fn event stamp std.fs.Token, ctx slice resolver.Stamp -> resolver.Edit = {
 
 fn covered base view resolver.Row, scope int, id int -> bool = resolver.index.below base (file id) (file scope)
 
-fn subtree root int -> buffer int = {
+fn subtree node int -> buffer int = {
+  let root = file tree.nodes[node].id
+  let view = tree.nodes[node].view
   var ids = buffer int
-  for f in resolver.edit.deletion rows (file root) { push ids f.id }
+  if view == 0 then {
+    for f in resolver.edit.deletion rows root { push ids f.id }
+  } else {
+    views.show view
+    for f in resolver.edit.deletion views.rows root { push ids f.id }
+  }
   ids
 }
 
@@ -115,6 +128,13 @@ fn change base view resolver.Row, row ref resolver.Row, c ref Command, saved ref
   true
 }
 
+-- An ID names one file for the filesystem's whole history, whichever
+-- branch or writer created it and whether or not a view shows it.
+fn born id int -> bool = {
+  for f in facts { if f.op == resolver.Birth && f.id == id then return true }
+  false
+}
+
 fn births base view resolver.Row, c ref Command, saved ref Saved, stamp resolver.Stamp, out ref buffer resolver.Fact -> bool = {
   let count = copies.rows.len
   let first = copies.rows[0].info.file
@@ -123,7 +143,7 @@ fn births base view resolver.Row, c ref Command, saved ref Saved, stamp resolver
   for j in 0..count {
     let item = ref copies.rows[j]
     let id = item.info.file
-    if id != first + j || tree.byid id >= 0 then return false
+    if id != first + j || tree.byid id >= 0 || born id then return false
     if if j == 0 then item.parent != -1 else item.parent < 0 || item.parent >= j then return false
     let parent = if j == 0 then c.parent else copies.rows[item.parent].info.file
     let flags = if std.fs.hasblob item.info then int archive.BODY else 0
@@ -201,12 +221,12 @@ fn effects base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref
   !fs.same c.prior (fs.any ())
 }
 
-fn closecmd parent int, path str, first int, flags u64, saved ref Saved -> Command = {
+fn closecmd view int, parent int, path str, first int, flags u64, saved ref Saved -> Command = {
   trim copies.rows
   let id = saved.info.file
-  var c = Command { stamp = saved.info.revision, file = id, flags = int flags }
+  var c = Command { stamp = saved.info.revision, file = id, flags = int flags, view = view }
   if first == 0 then {
-    let prev = tree.infoat (tree.byid id) history.len
+    let prev = tree.infoat (tree.byidin view id) history.len
     if flags & archive.BODY == 0 && tree.sametarget prev.alias saved.info.alias && blobs.same prev.kind saved.info.kind then c.prior = prev.revision
     push copies.rows copies.Row { parent = -1, info = saved.info }
   } else {
@@ -226,18 +246,18 @@ fn closecmd parent int, path str, first int, flags u64, saved ref Saved -> Comma
 
 fn bindingcmd stamp std.fs.Token, node int, parent int, name str, occupied int, mode int -> Command = {
   trim copies.rows
-  var c = Command { stamp = stamp, file = tree.nodes[node].id, flags = mode, name = name }
-  if parent < 0 then c.removed = subtree c.file else {
+  var c = Command { stamp = stamp, file = tree.nodes[node].id, flags = mode, name = name, view = tree.nodes[node].view }
+  if parent < 0 then c.removed = subtree node else {
     c.parent = tree.nodes[parent].id
-    if occupied >= 0 && occupied != node then c.removed = subtree tree.nodes[occupied].id
+    if occupied >= 0 && occupied != node then c.removed = subtree occupied
   }
   if parent < 0 || occupied == node then c.prior = (tree.infoat node history.len).revision
   c
 }
 
 fn copycmd stamp std.fs.Token, parent int, occupied int, mode int -> Command = {
-  var c = Command { stamp = stamp, file = copies.rows[0].info.file, parent = tree.nodes[parent].id, flags = mode }
-  if occupied >= 0 then c.removed = subtree tree.nodes[occupied].id
+  var c = Command { stamp = stamp, file = copies.rows[0].info.file, parent = tree.nodes[parent].id, flags = mode, view = tree.nodes[parent].view }
+  if occupied >= 0 then c.removed = subtree occupied
   c
 }
 
@@ -300,6 +320,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
 
 fn local c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
   if epoch_archive.active () then return std.fs.Denied
+  if collection.active then return if writing then collection.local c saved sync else std.fs.Damaged
   let ctx = context ()
   var base = rows
   var e = event c.stamp ctx

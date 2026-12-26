@@ -9,7 +9,7 @@ fn main = {
   info.descriptor = std.fs.blobinfo 0 1 1 (sha256 "")
   info.blob = sha256 info.descriptor
   var birth = fs.Saved { info = info, grant = 1, request = fs_client.id 1 }
-  var command = publication.closecmd 0 "x" 2 fs.archive.BODY birth
+  var command = publication.closecmd 0 0 "x" 2 fs.archive.BODY birth
   assert publication.local command birth false false == std.fs.Ok
   var base = publication.rows
   let ctx = publication.context ()
@@ -21,7 +21,7 @@ fn main = {
     store info.descriptor 24 j
     info.blob = sha256 info.descriptor
     var saved = fs.Saved { info = info, grant = 1, request = fs_client.id (u64 j) }
-    var c = publication.closecmd 0 "x" 0 fs.archive.BODY saved
+    var c = publication.closecmd 0 0 "x" 0 fs.archive.BODY saved
     var e = publication.event stamp ctx
     assert publication.apply base e c saved false false == std.fs.Ok
   }

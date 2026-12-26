@@ -172,10 +172,12 @@ fn receive owner int, scope int, q ref std.fs.Request, gate ref membership.journ
   result
 }
 
+-- Branches give the versions of one file the same File ID, so there a copy
+-- from another session can replace the file it names.
 fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.journal.Gate, i int -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
-  let previous = receipt tree.nodes[scope].id q.request
+  let previous = receiptat scope q.request
   if previous != 0 then {
     if history[previous - 1].op != fs.COPY then return fs.Reply { status = fs.Conflict }
     return fs.Reply { info = history[previous - 1].info }
@@ -217,6 +219,7 @@ fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.jour
         let loaded = unpack packet[0..end] f.reservation.mode
         if loaded != fs.Ok then return fs.Reply { status = loaded }
         if epoch_archive.active () then return copy_import.publish gate scope i name packet[0..end]
+        if !collection.active && copies.onto occupied then return fs.Reply { status = fs.Occupied }
         for j in 0..copies.rows.len {
           let row = ref copies.rows[j]
           if row.offset == 0 then continue

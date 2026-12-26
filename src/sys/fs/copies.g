@@ -42,7 +42,8 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
 }
 
 fn room first int, count int, last int -> bool = {
-  count > 0 && count <= tree.NODES - tree.nodes.len && count <= tree.BINDINGS - tree.bindings.len && history.len < GENERATIONS && first >= 2 && first <= last && count - 1 <= last - first
+  let nodes, bindings = tree.spare ()
+  count > 0 && count <= nodes && count <= bindings && history.len < GENERATIONS && first >= 2 && first <= last && count - 1 <= last - first
 }
 
 fn destcheck scope int, parent int, occupied int, mode int -> std.fs.Status = {
@@ -78,10 +79,12 @@ fn renumber first int, stamp std.fs.Token = {
   }
 }
 
+-- A copy cannot replace its own source.
+fn onto occupied int -> bool = blobs.same rows[0].info.filesystem filesystem && occupied >= 0 && rows[0].info.file == tree.nodes[occupied].id
+
 -- Imported IDs are independent. The destination allocates every birth.
 fn publish scope int, parent int, occupied int, name str, mode int, request std.fs.RequestId -> std.fs.Reply = {
   use std.fs
-  if blobs.same rows[0].info.filesystem filesystem && occupied >= 0 && rows[0].info.file == tree.nodes[occupied].id then return fs.Reply { status = fs.Occupied }
   if !room nextid rows.len lastid then return fs.Reply { status = fs.Full }
   renumber nextid fs.Token { epoch, u64 (history.len + 1) }
   trim rows[0].name
@@ -97,7 +100,7 @@ fn start owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = 
   use std.fs
   if !modevalid q.mode || q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
   if !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.CrossFilesystem }
-  let prev = receipt tree.nodes[scope].id q.request
+  let prev = receiptat scope q.request
   if prev != 0 then {
     if history[prev - 1].op != fs.COPY then return fs.Reply { status = fs.Conflict }
     return fs.Reply { info = history[prev - 1].info }
@@ -131,5 +134,6 @@ fn start owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = 
   if source != fs.Ok then return fs.Reply { status = source }
   let status = gather scope f.node f.generation q.mode
   if status != fs.Ok then return fs.Reply { status = status }
+  if onto occupied then return fs.Reply { status = fs.Occupied }
   publish scope parent occupied name q.mode q.request
 }

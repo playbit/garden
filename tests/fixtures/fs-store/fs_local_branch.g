@@ -23,7 +23,7 @@ fn seed s ref std.fs.Session = {
   info.revision.epoch[0] = 9
   info.revision.serial = 4
   var saved = fs.Saved { info = info, grant = 1, request = fs_client.id 5 }
-  var c = fs.publication.closecmd 0 "" 0 fs.archive.BODY saved
+  var c = fs.publication.closecmd 0 0 "" 0 fs.archive.BODY saved
   var e = fs.publication.event info.revision ctx[0..3]
   assert fs.publication.apply base e c saved true true == std.fs.Ok
   assert fs.history.len == 5

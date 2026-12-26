@@ -3438,6 +3438,26 @@ fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
 
+### Projects with branches
+
+Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
+mount a project's catalogue. The first such boot gives a new or existing
+project the branch `Main`, which selects everything it has. It needs a
+free File ID, room for two more files and one more save, and at most
+three concurrent saves without a common successor. Otherwise the mount
+returns `Full`, and the plain selector still opens the project. Later
+boots can use the project's plain selector too. One File ID interval
+serves all branches. Paired sync of such a project is not qualified yet.
+
+`tests/fs-local.py` boots the [branch fixture](../tests/fixtures/fs-store/fs_project_branches.g)
+six times on one disk. One writer alternates between two branches, a pin
+and both views reopen cold, and a review publishes a tested revision.
+[Another fixture](../tests/fixtures/fs-store/fs_branch_records.g) offers
+the service malformed, hostile and concurrent records.
+`tests/fs-peer.py` mounts an existing project through Init. For the
+fixture alone, build and boot `/tests/fs_project_branches.g.bin` with a fresh
+`disk=`.
+
 ### Local project branches
 
 Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
