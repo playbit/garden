@@ -29,7 +29,7 @@ static void begin_read(void) {
 static void end_read(void) {
     cell_assert(objects == 0);
     initial = 0;
-    char line[32] = "scratch ";
+    char     line[32] = "scratch ";
     uint64_t scale = 1, n = 8;
     while (scale <= peak / 10)
         scale *= 10;
@@ -50,7 +50,8 @@ int64_t __wrap_cell_stack_fault(uint64_t address) {
 }
 
 int64_t __real_hcall(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
-int64_t __wrap_hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+int64_t __wrap_hcall(
+    uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     int64_t result = __real_hcall(op, a, b, c, d, e, f);
     if (initial && op == SYS_OP_MEM_CREATE && result > 0) {
         unsigned i = 0;

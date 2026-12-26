@@ -12,7 +12,7 @@ fn freeze bytes str -> cap Memory = {
   clone m
 }
 
-fn answer job Request, read (fn str, ref buffer byte -> int, int), consume (fn str, str, ref buffer byte) = {
+fn answer job Request, read (fn str, ref buffer byte -> int, int), consume (fn str, str -> cap Memory, int) = {
   let data = map slice byte job.input
   assert job.size >= 0 && job.size <= data.len
   let source = data[0..job.size]
@@ -22,9 +22,8 @@ fn answer job Request, read (fn str, ref buffer byte -> int, int), consume (fn s
   let status, ticks = read source out
   let end = cpuTicks ()
   if status == 0 then {
-    var report = buffer byte
-    consume source out[0..out.len] report
-    try send job.reply Result { status, report.len, freeze report[0..report.len], ticks, begin, end }
+    let result, size = consume source out[0..out.len]
+    try send job.reply Result { status, size, result, ticks, begin, end }
   } else try send job.reply Result { status, out.len, freeze out[0..out.len], ticks, begin, end }
 }
 
@@ -32,9 +31,9 @@ fn main initial Boot = {
   var boot = initial
   try send boot.ready (cpuHz ())
   if let tx = boot.service then {
-    for job in boot.jobs { answer job { src result => perform src result (Some (clone tx)) } { src data dst => enumerate src data dst } }
+    for job in boot.jobs { answer job { src result => perform src result (Some (clone tx)) } { src data => enumerate src data } }
   } else {
-    for job in boot.jobs { answer job { src result => perform src result None } { src data dst => enumerate src data dst } }
+    for job in boot.jobs { answer job { src result => perform src result None } { src data => enumerate src data } }
   }
 }
 
@@ -54,7 +53,8 @@ fn decimal out ref buffer byte, n int = {
   for i in pos..20 { push out digits[i] }
 }
 
-fn enumerate source str, data str, out ref buffer byte = {
+fn enumerate source str, data str -> cap Memory, int = {
+  var out = buffer byte
   use sys.compiler.scalar
   let width = (encode scalar.Row { value = scalar.Signed { 0 } }).len
   assert data.len % width == 0 && data.len / width <= 64
@@ -86,4 +86,5 @@ fn enumerate source str, data str, out ref buffer byte = {
     let form = if row.literal then " literal\n" else " computed\n"
     for c in form { push out c }
   }
+  return freeze out[0..out.len], out.len
 }

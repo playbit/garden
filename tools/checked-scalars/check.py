@@ -99,6 +99,11 @@ def check(read, compiler):
     ):
         reject(clock + bad)
 
+    reject(b"const MonoTime int = 1")
+    reject(clock + b"const MonoTime u32 = 1")
+    reject(b"const MonoTime int = MISSING")
+    reject(b"const step int = 3\nconst C int = 2.5step")
+    reject(b"const step int = 3\nconst C u32 = 2.5step")
     reject(b"const A int = 1; const A int = 1 / 0")
     reject(b"const A int = " + b"(" * 80 + b"1" + b")" * 80)
     reject(b"const A int = B + C\nconst D u32 = 1 / 0")

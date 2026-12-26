@@ -133,7 +133,11 @@ fn check s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out
     push order (u32 i)
   }
   tree.program = order[0..order.len]
-  constants t tree s
+  -- Whole checks the builtin clock type even in a standalone file.
+  let start_types = t.items.len
+  let _ = instance.clock_type t tree b s
+  if t.error.len == 0 then constants t tree s
+  types.normalize t tree start_types
   if diagnostics.len != 0 then {
     let _ = types.collect_type t
     unit.emit out diagnostics names cycles[0..cycles.len] s tree t
