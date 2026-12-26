@@ -6,6 +6,7 @@
 #include "linux/dhcp.h"
 #include "bedrock/linux.h"
 #include "bedrock/mem.h"
+#include "bedrock/sim_link.h"
 #include "bedrock/bedrock.h"
 
 /* Linux arm64 UAPI: asm-generic/unistd.h, linux/in.h, asm-generic/socket.h,
@@ -70,10 +71,11 @@ int udp_pending(void) {
     return endpoint != UINT32_MAX && !paused && bound;
 }
 int udp_peer(uint32_t obj) {
-    return peer != UINT32_MAX && obj == peer;
+    return (peer != UINT32_MAX && obj == peer) || sim_link_end(obj);
 }
 
 void udp_closed(uint32_t ep) {
+    sim_link_closed(ep);
     if (ep != endpoint) {
         return;
     }
@@ -160,7 +162,10 @@ static void lease_edge(void) {
     route_answer(q);
 }
 
-int64_t udp_send(const uint8_t* bytes, uint64_t size) {
+int64_t udp_send(uint32_t object, const uint8_t* bytes, uint64_t size) {
+    if (sim_link_end(object)) {
+        return sim_link_send(object, bytes, size);
+    }
     const uint64_t header = offsetof(struct sys_udp_datagram, data);
     if (!bedrock_locked() || endpoint == UINT32_MAX) {
         bedrock_die("bug: UDP send outside a live Channel");

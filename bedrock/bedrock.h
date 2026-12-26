@@ -16,8 +16,11 @@
 _Noreturn void bedrock_exit(int64_t code);
 /* A problem in Bedrock itself or in the host: the message, then bedrock_exit(2). */
 _Noreturn void bedrock_die(const char* msg);
-/* The host's CLOCK_MONOTONIC in nanoseconds. */
+/* The host's CLOCK_MONOTONIC in nanoseconds. With sim= the virtual clock
+ * (bedrock/sim.h), so that a wait for a device of the host's own reads
+ * bedrock_host_ns. */
 uint64_t bedrock_now_ns(void);
+uint64_t bedrock_host_ns(void);
 /* The wall clock, nanoseconds since 1970-01-01 UTC: the kernel's
  * CLOCK_REALTIME, which the kernel's RTC driver sets on hardware and
  * bedrock/time.c from the host in a VM (docs/time.md). */

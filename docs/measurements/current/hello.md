@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 25, a virtual clock behind `sim=`](../sim-clock.md). Eight
+alternating pairs of a boot without the word. Synchronous 1,045 → 1,032 ns
+and batched 5 → 5 ns, medians.
+
 M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
 One headless VM pair measured 1,020 → 1,015 ns synchronous and
 5 → 5 ns batched.
@@ -15,6 +19,10 @@ One headless VM pair measured 1,098 → 1,019 ns synchronous and
 
 M5 Max, [Dec 22 local GPU ring control](../pi5-gpu-hello.md). One
 Mac VM pair measured 1,106 → 1,134 ns synchronous and 5 → 5 ns batched.
+
+Raspberry Pi 5, [Dec 25, a virtual clock behind `sim=`](../sim-clock-pi5.md).
+Eight alternating pairs in one boot without the word. Synchronous
+3,000 → 3,065 ns and batched 21 → 21 ns, medians.
 
 Raspberry Pi 5, one native boot with a RAM store. One synchronous round
 trip took 2,979 ns on average and a batched operation took 21 ns.

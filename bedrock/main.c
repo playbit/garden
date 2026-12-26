@@ -44,6 +44,8 @@
 #include "bedrock/mem.h"
 #include "bedrock/print.h"
 #include "bedrock/room.h"
+#include "bedrock/sim.h"
+#include "bedrock/sim_link.h"
 #include "bedrock/linux.h"
 #include "bedrock/space.h"
 #include "bedrock/store.h"
@@ -73,6 +75,9 @@ _Noreturn void bedrock_tryboot(void) {
 }
 
 _Noreturn void bedrock_exit(int64_t code) {
+    if (bedrock_sim) {
+        sim_flush();
+    }
     if (code
         != BEDROCK_EXIT_BEDROCK_ERROR) { /* not after a bug in Bedrock: its table may be the bug */
         (void)store_flush();             /* no cell is told: the run is over */
@@ -134,13 +139,17 @@ _Noreturn void bedrock_die(const char* msg) {
     bedrock_exit(BEDROCK_EXIT_BEDROCK_ERROR);
 }
 
-uint64_t bedrock_now_ns(void) {
+uint64_t bedrock_host_ns(void) {
     struct linux_timespec ts;
     int64_t               r = linux_clock_gettime(LINUX_CLOCK_MONOTONIC, &ts);
     if (r < 0) {
         bedrock_die("clock_gettime failed");
     }
     return (uint64_t)ts.sec * 1000000000u + (uint64_t)ts.nsec;
+}
+
+uint64_t bedrock_now_ns(void) {
+    return bedrock_sim ? sim_now() : bedrock_host_ns();
 }
 
 /* The value of key=<value> in init's environment, which is the kernel
@@ -177,6 +186,9 @@ static uint64_t parse_u64(const char* s, const char* what) {
 }
 
 uint64_t bedrock_wall_ns(void) {
+    if (bedrock_sim) {
+        return sim_wall();
+    }
     struct linux_timespec ts;
     if (linux_clock_gettime(LINUX_CLOCK_REALTIME, &ts) < 0) {
         bedrock_die("clock_gettime failed");
@@ -464,12 +476,16 @@ static void resources_init(void) {
     watch(tick_fd);
 }
 
-/* The display's descriptor is readable: a present is on screen, and the
- * Display's holder gets its frame event (docs/m4.md 2). */
-static void on_display(void) {
+/* The display's descriptor is readable, or the virtual vblank came: a
+ * present is on screen, and the Display's holder gets its frame event
+ * (docs/m4.md 2). */
+void bedrock_vblank(void) {
     bedrock_lock();
     uint64_t when;
     uint64_t frame = display_shown(&when);
+    if (bedrock_sim && frame != 0) {
+        sim_shown(frame);
+    }
     if (frame != 0 && bedrock_display_holder != NULL) {
         cell_frame(bedrock_display_holder, frame, when);
     }
@@ -2387,6 +2403,9 @@ void bedrock_queue_left(uint32_t endpoint) {
 }
 
 void bedrock_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
+    if (bedrock_sim) {
+        sim_exited(c);
+    }
     cells_count_check(); /* a cell's end: once a cell, not on the path of a message */
     if (c->state != CELL_DONE || c->exit_owed || c->exit_code != code
         || (fault != 0) != (code == SYS_EXIT_FAULTED))
@@ -2427,6 +2446,10 @@ void bedrock_thread_policy(struct cell* c) {
 
 /* One tick, SYS_FLUSH_NS from now. */
 static void timer_arm(void) {
+    if (bedrock_sim) {
+        sim_timer_set(SIM_TICK, bedrock_now_ns() + SYS_FLUSH_NS);
+        return;
+    }
     struct linux_itimerspec its = {
         .interval = { .sec = 0, .nsec = 0 },
         .value = { .sec = 0, .nsec = SYS_FLUSH_NS },
@@ -2489,6 +2512,10 @@ static void on_tick(void) {
     if (linux_read(tick_fd, &expiries, sizeof expiries) != sizeof expiries) {
         bedrock_die("the tick could not be read");
     }
+    bedrock_tick();
+}
+
+void bedrock_tick(void) {
     bedrock_lock();
     if (flush_due) {
         flush_request();
@@ -2580,12 +2607,15 @@ static void walk_open(void) {
  * display and the input. One flush at a time; a request that comes during
  * one is the next one's. After each flush's end, the walk. */
 static _Noreturn void flush_thread(void) {
+    if (bedrock_sim) {
+        sim_begin();
+    }
     bedrock_lock();
     for (;;) { /* Bound: each turn is one sleep or one flush */
         if (!flush_wanted) {
             uint32_t seen = flush_wake;
             bedrock_unlock();
-            (void)linux_futex_wait(&flush_wake, seen); /* 0, -EAGAIN or -EINTR: look again */
+            host_wait(&flush_wake, seen); /* woken, moved already or interrupted: look again */
             bedrock_lock();
             continue;
         }
@@ -2634,6 +2664,9 @@ static uint8_t flush_stack[FLUSH_STACK_SIZE] __attribute__((aligned(16)));
 static void flush_thread_start(void) {
     uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
                    | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
+    if (bedrock_sim) {
+        sim_thread(BEDROCK_THREAD_FLUSH);
+    }
     if (linux_clone_thread(
             flags, flush_stack + FLUSH_STACK_SIZE, BEDROCK_THREAD_FLUSH, flush_thread_entry, NULL)
         < 0)
@@ -2727,7 +2760,7 @@ void bedrock_cell_stopped(void) {
     if (cells_runnable != cells_parked) {
         return; /* a cell can run: one runnable that is not asleep for a pause */
     }
-    if (cells_runnable == 0 && cells_waiting == 0) {
+    if (cells_runnable == 0 && cells_waiting == 0 && !bedrock_sim) {
         cells_count_check();
         int64_t code = first_exit_code();
         reports();
@@ -2746,6 +2779,9 @@ void bedrock_cell_stopped(void) {
             flush_request();
         }
         return;
+    }
+    if (bedrock_sim) {
+        return; /* the main thread finds what is due next, or says idle (bedrock/sim.c) */
     }
     if (display_busy()) {
         return; /* the main thread delivers the frame event when it is on screen */
@@ -2884,6 +2920,38 @@ static void boot_memory(
     bedrock_die("the machine's memory does not hold the cells of the boot");
 }
 
+/* Cells 0 and 1 of a line start with these endpoints. */
+static void boot_pair_give(uint32_t e0, uint32_t e1) {
+    const uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
+    int64_t        h0 = cell_cap_give(bedrock_cell(0), e0, rights);
+    int64_t        h1 = cell_cap_give(bedrock_cell(1), e1, rights);
+    if (h0 < 0 || h1 < 0) {
+        bedrock_die("no room for the boot channel capabilities");
+    }
+    cell_set_boot_cap(bedrock_cell(0), h0);
+    cell_set_boot_cap(bedrock_cell(1), h1);
+}
+
+/* simlink=1: in place of the boot Channel between them, cells 0 and 1 each
+ * get a UDP Channel, and the simulated link joins the two. */
+static void boot_link(void) {
+    uint32_t cells[2];
+    uint32_t device;
+    for (uint32_t i = 0; i < 2; i++) {
+        if (!object_create_channel(
+                SYS_CHANNEL_DEPTH,
+                CHANNEL_TO_SECOND,
+                OBJECT_OWNER_BEDROCK,
+                NULL,
+                &device,
+                &cells[i]))
+            bedrock_die("no room for a boot Channel");
+        bedrock_holds(device);
+        sim_link_open(i, cells[i], device);
+    }
+    boot_pair_give(cells[0], cells[1]);
+}
+
 /* The bare form: a cell per binary, and the boot Channel (docs/m1.md 2.1,
  * section 3) between cells 0 and 1, each holding its endpoint with SEND
  * and RECV. A binary whose store has one writer that a cell before it on
@@ -2892,7 +2960,11 @@ static void boot_memory(
  * snapshot= or discard= that names it is a word that means nothing on
  * the line, which ends the boot. */
 static void boot_bare(
-    const char** argv, uint64_t fork_cell, uint64_t snapshot_cell, uint64_t discard_cell) {
+    const char** argv,
+    uint64_t     fork_cell,
+    uint64_t     snapshot_cell,
+    uint64_t     discard_cell,
+    bool         simlink) {
     for (uint32_t i = 0; i < bedrock_cell_count; i++) {
         struct cell* c = slot_make(i);
         uint64_t     size;
@@ -2929,6 +3001,13 @@ static void boot_bare(
     if (bedrock_cell_count < 2 || bedrock_cell(0)->state == CELL_FREE
         || bedrock_cell(1)->state == CELL_FREE)
     {
+        if (simlink) {
+            bedrock_die("simlink=1: it joins the line's first two cells");
+        }
+        return;
+    }
+    if (simlink) {
+        boot_link();
         return;
     }
     uint32_t e0;
@@ -2936,15 +3015,7 @@ static void boot_bare(
     if (!object_create_channel(
             SYS_CHANNEL_DEPTH, CHANNEL_BOTH, OBJECT_OWNER_BEDROCK, NULL, &e0, &e1))
         bedrock_die("no room for a boot Channel");
-    int64_t h0 = cell_cap_give(
-        bedrock_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-    int64_t h1 = cell_cap_give(
-        bedrock_cell(1), e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
-    if (h0 < 0 || h1 < 0) {
-        bedrock_die("no room for the boot channel capabilities");
-    }
-    cell_set_boot_cap(bedrock_cell(0), h0);
-    cell_set_boot_cap(bedrock_cell(1), h1);
+    boot_pair_give(e0, e1);
     print_str(
         BEDROCK_STDERR,
         "bedrock: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
@@ -3118,6 +3189,12 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     if (discard_word != NULL && discard_cell >= argc - 1) {
         bedrock_die("discard=: no such cell");
     }
+    /* simlink=1: a simulated link between the first two (bedrock/sim_link.c). */
+    const char* link_word = env_value(envp, "simlink=");
+    bool        simlink = link_word != NULL;
+    if (simlink && (!bedrock_sim || parse_u64(link_word, "simlink=") != 1)) {
+        bedrock_die("simlink=1: only with sim=");
+    }
     uint64_t first = first_cell(envp, argc);
     if (first != UINT64_MAX && (fork_word != NULL || snapshot_word != NULL || discard_word != NULL))
     {
@@ -3127,8 +3204,11 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     bedrock_cell_count = (uint32_t)(argc - 1);
     boot_programs_load(bedrock_cell_count, first != UINT64_MAX);
     if (first == UINT64_MAX) {
-        boot_bare(argv, fork_cell, snapshot_cell, discard_cell);
+        boot_bare(argv, fork_cell, snapshot_cell, discard_cell, simlink);
     } else {
+        if (simlink) {
+            bedrock_die("simlink=1: only on a line without init");
+        }
         boot_first(envp, argv, (uint32_t)first);
     }
 }
@@ -3192,6 +3272,8 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_build_check();
     boot_words_check(argc > 1);
+    const char* gpu = env_value(envp, "gpu=");
+    sim_open(envp, argc > 1, gpu == NULL ? -1 : (int64_t)parse_u64(gpu, "gpu="));
     boot_foundation_check(argc, argv);
     if (argc == 1) {
         boot_self(auxv_get(envp, LINUX_AT_HWCAP)); /* the life's first line */
@@ -3231,6 +3313,9 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
      * whose disk is another device (unkernel's kwblk, /dev/wda). */
     const char* disk = env_value(envp, "store=");
     store_open(disk != NULL ? disk : "/dev/vda", auxv_get(envp, LINUX_AT_HWCAP));
+    if (bedrock_sim) {
+        sim_store_check();
+    }
     boot_foundation();
     if (argc == 1) {
         boot_root_choose(); /* a root of the boot space, or the power off */
@@ -3252,6 +3337,32 @@ static void boot(const char** envp, uint64_t argc, const char** argv) {
     if (bedrock_cell_count > cells_limit) {
         bedrock_die("bug: a boot that made more slots than the limit of cells");
     }
+}
+
+int64_t bedrock_events(int64_t timeout) {
+    struct linux_epoll_event events[4];
+    int64_t                  n = linux_epoll_pwait(epoll_fd, events, 4, timeout);
+    if (n == -LINUX_EINTR) {
+        return 0;
+    }
+    if (n < 0) {
+        bedrock_die("epoll_pwait failed");
+    }
+    for (int64_t i = 0; i < n; i++) {
+        if (events[i].data == (uint64_t)tick_fd) {
+            on_tick();
+        } else if (events[i].data == (uint64_t)display_fd()) {
+            bedrock_vblank();
+        } else if (
+            !input_readable((int64_t)events[i].data, events[i].events)
+            && !port_readable((int64_t)events[i].data, events[i].events)
+            && !clipboard_ready(events[i].data, events[i].events) && !udp_readable(events[i].data)
+            && !time_readable((int64_t)events[i].data) && !sim_readable((int64_t)events[i].data))
+        {
+            bedrock_die("bug: an event from a descriptor Bedrock did not register");
+        }
+    }
+    return n;
 }
 
 _Noreturn void bedrock_main(uint64_t* initial_sp);
@@ -3288,6 +3399,9 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     space_init();
     resources_init();
     devices_open(envp);
+    if (bedrock_sim) {
+        sim_port_open();
+    }
     walk_open();
     boot(envp, argc, argv);
     bedrock_start_ns = bedrock_now_ns();
@@ -3304,30 +3418,12 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     refuse_from_here(envp);
     bedrock_unlock(); /* held since the setup began: the cells run from here */
 
+    if (bedrock_sim) {
+        sim_main();
+    }
     /* The one unbounded loop: a wait for the next readable descriptor,
      * until a cell's thread ends the run. */
     for (;;) {
-        struct linux_epoll_event events[4];
-        int64_t                  n = linux_epoll_pwait(epoll_fd, events, 4, -1);
-        if (n == -LINUX_EINTR) {
-            continue;
-        }
-        if (n < 0) {
-            bedrock_die("epoll_pwait failed");
-        }
-        for (int64_t i = 0; i < n; i++) {
-            if (events[i].data == (uint64_t)tick_fd) {
-                on_tick();
-            } else if (events[i].data == (uint64_t)display_fd()) {
-                on_display();
-            } else if (
-                !input_readable((int64_t)events[i].data, events[i].events)
-                && !port_readable((int64_t)events[i].data, events[i].events)
-                && !clipboard_ready(events[i].data, events[i].events)
-                && !udp_readable(events[i].data) && !time_readable((int64_t)events[i].data))
-            {
-                bedrock_die("bug: an event from a descriptor Bedrock did not register");
-            }
-        }
+        (void)bedrock_events(-1);
     }
 }
