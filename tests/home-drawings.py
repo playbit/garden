@@ -820,7 +820,7 @@ def run(out, tree, origin):
     assert moved not in (pin, newer) and changed != code
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert app_jobs(log) == 2  # Opener and view. The counter boot built the volume.
+    assert app_jobs(log) == 2  # Opener and view. The counter boot built the volume and clock.
     garden("halt")
     boot()
     wait('"My Garden"')
