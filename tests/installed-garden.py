@@ -39,6 +39,11 @@ def exercise(profile):
     def log():
         return console.read_text(errors="replace")
 
+    def desktop_cells():
+        cells = cell_records(name)
+        if DESKTOP <= cells.keys():
+            return cells
+
     def installed(root, first):
         ready = "init: G root ready" + (", current copied to good" if first else "")
         wait(lambda: ready in log(), "Home's first frame")
@@ -48,8 +53,7 @@ def exercise(profile):
         slots = garden("roots")
         assert f"current: root {root}, attempts 0 (running)" in slots, slots
         assert f"good: root {root}, attempts 0" in slots, slots
-        wait(lambda: DESKTOP <= cell_records(name).keys(), "Home, Personal volume and Clock")
-        cells = cell_records(name)
+        cells = wait(desktop_cells, "Home, Personal volume and Clock")
         services = DESKTOP | {"#system", "/garden/_build/apps/fs.g.bin",
                               "source", "#gateway", "#gpu", "#clipboard", "vault"}
         assert services <= cells.keys(), cells
@@ -254,11 +258,10 @@ fn main boot rchan sys.llm.Grant = {{
                 say(46)
                 wait(lambda: "llm_probe: holding ask" in log(), "pending conversation")
                 assert "Person: c" in garden("thread", "read", "4")
-                before = cell_records(name)
+                before = wait(desktop_cells, "desktop before replacement")
                 garden("input", "key 88 down", "key 88 up")
                 wait(lambda: "replacement compositor presented" in log(), "Home replacement")
-                wait(lambda: DESKTOP <= cell_records(name).keys(), "replacement Home, Personal volume and Clock")
-                after = cell_records(name)
+                after = wait(desktop_cells, "replacement Home, Personal volume and Clock")
                 changed = {label for label in before if before[label] != after.get(label)}
                 assert changed == DESKTOP, (before, after)
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
