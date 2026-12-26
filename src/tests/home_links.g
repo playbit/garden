@@ -50,8 +50,9 @@ fn crowded v int = {
   push views.staged home.files.Entry { view = v, id = 300 }
   push views.staged home.files.Entry { view = v, id = 301 }
   views.listed true
-  let first = views.child whole 0
-  assert first != 0 && (views.node whole).state == home.data.Filled
+  let first = views.place views.Target { v, 300 }
+  let second = views.place views.Target { v, 301 }
+  assert first != 0 && second != 0 && (views.node whole).state == home.data.Filled
   while views.nodes.len < views.NODES - 1 {
     push views.nodes views.Node { view = v, kind = views.File, listing = views.Gone }
   }
@@ -60,8 +61,8 @@ fn crowded v int = {
   for id in 298..302 { push views.staged home.files.Entry { view = v, id = id } }
   views.listed true
   assert (views.node whole).state == home.data.Refused
-  assert views.child whole 0 == first && (views.node first).entry.id == 300
-  assert (views.node (views.child whole (views.index first + 1))).entry.id == 301
+  assert (views.node first).listing == views.Listed && (views.node second).listing == views.Listed
+  assert views.place views.Target { v, 298 } == 0
 }
 
 -- Cut anywhere, it is no link or names a project Home does not have.
