@@ -340,6 +340,17 @@ candidate settles nothing. A candidate with errors, or text that is not
 G, stays editable. [sys.review](../src/sys/review.g) compares files that
 Source does not read by their whole bytes.
 
+[The saved review](../src/sys/review/record.g) is an ordinary file outside
+the program. It names the inputs, the target, the candidate and the
+decisions. After a restart, open the same inputs and ask again.
+[The candidate](../src/sys/review/project.g) is a fork of the target. Each
+save replaces only the revision that was read, and writing an interrupted
+plan again finishes it.
+
+When the target moves from A3 to A4, compare A3, A4 and the candidate.
+Keep the earlier comparison. The candidate can be published once every
+comparison's questions are settled for what it holds now.
+
 The three readings stay in one Memory object after the first review. It
 is promised whole, about 561 MiB, and backed only where a review writes.
 
