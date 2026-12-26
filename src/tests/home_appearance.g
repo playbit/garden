@@ -336,7 +336,7 @@ fn themes s ref std.fs.Session, one ref Desk, two ref Desk = {
   home_clock.put s taken.file "window = #EEEEFF\n"
   let raced = tell two Use 0 0 ""
   assert raced.failure == fs.Conflict && raced.changed && raced.subject == sys.home.appearance.Desktop
-  let _ = tell two Paint 3 0x000000 ""
+  assert (tell two Paint 3 0x000000 "").failure == fs.Conflict
   let _ = tell two Paint 3 0xDADFE2 ""
   assert (tell two Save 0 0 "").failure == fs.Ok
   says s taken.file "window = #202428\ntext = #F0F0F0\naccent = #FFD400\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #26323C\nhighlight = #00FF00\n"

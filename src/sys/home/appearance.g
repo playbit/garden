@@ -232,15 +232,16 @@ fn legible p look.Palette -> bool = look.contrast (look.opaque p.text) (look.opa
 
 -- A color put back is no longer a change. In a whole palette it still is,
 -- since a document can leave out a color that is the built-in one today.
+-- News of a conflict stays: it can come in the middle of this press.
 fn change i int, rgb u32 = {
   if subject == Builtin then return
   let s = sheet ()
   if s.link.busy || !document.available (ref s.link) then return
-  if s.changed == 0 then s.link.base = s.link.now.edition else document.rebase (ref s.link)
-  s.link.failure = std.fs.Ok
+  if s.changed == 0 then s.link.base = s.link.now.edition
   setcolor (ref s.draft) i rgb
   let bit = u32 1 << u32 i
   s.changed = if color s.palette i == rgb && s.changed != EVERY then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
+  if s.changed == 0 || s.link.failure != std.fs.Conflict then s.link.failure = std.fs.Ok
   std.ui.again ()
 }
 
