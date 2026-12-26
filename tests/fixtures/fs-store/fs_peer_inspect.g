@@ -4,7 +4,8 @@ fn digest d opt std.fs.Digest = { if let key = d then blobs.hex key else print "
 
 -- Redeliver an installed group through the receiving owner's admission path.
 -- Bind the modified bytes to their own correct digest for the identity conflict.
--- A fresh identity with a missing causal witness also leaves no record.
+-- A fresh identity whose parent has yet to arrive also leaves no record. The
+-- same bytes in this disk's own journal are damage.
 fn replay = {
   use sys.fs sys.fs.peer
   let slot = fs.receipt 100 (fs_client.id 11)
@@ -24,7 +25,10 @@ fn replay = {
   store bytes 56 (u64 header.index)
   store bytes (fs.group_wire.HEADER + 16) (u64 999)
   header.digest = sha256 bytes
-  assert peer.publish grant (ref header) bytes == std.fs.Damaged
+  assert peer.publish grant (ref header) bytes == std.fs.Missing
+  assert fs.cache.stage bytes.len == 0 && fs.cache.write 0 bytes == 0 && fs.cache.finish header.digest >= 0
+  assert fs.group_wire.replay header.digest bytes.len bytes[0..8] == std.fs.Damaged
+  assert recorddrop header.digest >= 0
   assert fs.history.len == count && fs.projection.check ()
   print "fspeer: duplicate, conflicting identity and missing dependency checked\n"
 }
