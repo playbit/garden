@@ -47,6 +47,7 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
             recv wakes _ => break
           }
         }
+        drop napping
       }
       Ends => {
         clock.link.child = None
