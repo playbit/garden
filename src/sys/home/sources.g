@@ -8,7 +8,7 @@ const PARTS int = 296
 -- Source can resolve a named ref but has no operation to enumerate refs.
 const REFS int = 3
 
-type Tip = rec id int, state data.LoadState
+type Tip = rec id int, state data.LoadState, dirty bool
 
 global tips arr REFS Tip
 
@@ -302,9 +302,13 @@ fn received id int, result int, text str = {
 
 -- Source notifications retire an editable tip, never a browser visit.
 -- The next listing can expose a new tip beside the pinned selection.
+-- Drain the outstanding reply before asking again. HEAD and the
+-- session check must describe the same use of this name.
 fn changed where str = {
   for i in 0..REFS {
-    if where.len == 0 || data.same where (tipname i) then tips[i].state = data.Unasked
+    if where.len > 0 && !data.same where (tipname i) then continue
+    let tip = ref tips[i]
+    if tip.state == data.Asked then tip.dirty = true else tip.state = data.Unasked
   }
 }
 

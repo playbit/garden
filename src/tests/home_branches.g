@@ -327,15 +327,28 @@ fn preview = {
 
 -- Promotion uses the commit that was displayed, even when main moves.
 -- Changing the destination requires another review.
+-- A session named stable can disappear after HEAD returned its base.
 fn promotion = {
-  use sys.home.branch sys.home sys.home.data std.gateway
+  use sys.home.branch sys.home sys.home.data sys.home.real std.gateway
   let a = home.files.bywindow home.frame.FILES
   let p = branch.page a.window
   let old = "1020304050607080900010203040506070809000102030405060708090000000\n"
   let head = "2020304050607080900010203040506070809000102030405060708090000000\n"
   assert branch.leave a
-  home.real.nasks = 0
-  home.real.nsent = 0
+  real.nasks = 0
+  real.nsent = 0
+  home.sources.tips[1].state = data.Asked
+  home.sources.head 1 0 head
+  assert real.nasks == 1 && real.asks[0].kind == real.AskRefName
+  real.nsent = 1
+  data.touched "stable"
+  real.finish gateway.SOURCE_CHANGED
+  assert home.sources.tips[1].state == data.Unasked
+  branch.begin a branch.Promote data.STABLE head[0..64]
+  branch.answer a.window 0 head ""
+  data.touched "stable"
+  branch.answer a.window gateway.SOURCE_CHANGED "" ""
+  assert p.step == branch.Failed && branch.leave a
   branch.begin a branch.Promote data.STABLE head[0..64]
   branch.answer a.window 0 head ""
   assert p.step == branch.Session

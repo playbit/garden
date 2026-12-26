@@ -439,8 +439,13 @@ fn finish result int = {
       n.state = data.Unasked
     }
   }
-  if a.kind == AskRef then sources.head a.cell result text
-  if a.kind == AskRefName then sources.checked a.cell result a.other
+  if a.kind == AskRef || a.kind == AskRefName then {
+    let tip = ref sources.tips[a.cell]
+    if tip.dirty then {
+      tip.dirty = false
+      tip.state = data.Unasked
+    } else if a.kind == AskRef then sources.head a.cell result text else sources.checked a.cell result a.other
+  }
   if a.kind == AskTree then {
     sources.listed a.cell result sources.listing
     trim sources.listing

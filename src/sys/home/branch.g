@@ -192,7 +192,7 @@ fn busy t int -> bool = data.activity[t].len > 0 || data.waiting t > 0 || data.l
 fn changed t int = {
   for i in 0..files.BROWSERS {
     let p = ref pages[i]
-    if p.action == Merge && p.thread == t then p.changed = true
+    if (p.action == Merge || p.action == Promote) && p.thread == t then p.changed = true
   }
 }
 
@@ -235,6 +235,7 @@ fn check p ref Page, result int, text str = {
 -- Compare two immutable commits. A moved main cannot redirect the
 -- promotion. Check the destination again before merging into stable.
 fn promotion p ref Page, result int, text str, err str = {
+  if p.changed && p.step != Integrate then return fail p "Stable changed. Review the comparison again."
   if p.step == Head || p.step == Recheck then {
     var stable = buffer 64 byte
     if result == 0 && !real.cut && text.len == 65 && text[64] == 10 && look.ishex text[0..64] then {
