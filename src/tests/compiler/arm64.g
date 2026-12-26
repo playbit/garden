@@ -96,7 +96,7 @@ fn run target sys.compiler.input.Target = {
 
 -- A single available register cannot represent both live values.
 fn constraints = {
-  use sys.compiler.ssa sys.compiler.reg
+  use sys.compiler.reg sys.compiler.ssa
   var f = ssa.Func { entry = 1, nb = 1, nv = 3 }
   f.blocks[1] = ssa.Block { first = 1, end = 4, term = ssa.RETURN, ctrl = 3 }
   push f.values ssa.Value { }
@@ -111,6 +111,14 @@ fn constraints = {
   plan.tied[3] = 1
   assert reg.allocate f plan
   assert plan.loc[1] == 1 && plan.loc[2] == 0 && plan.loc[3] == 1
+  var live = arr reg.WORDS u64
+  reg.add live 63
+  reg.add live 64
+  reg.add live ssa.VALUES
+  assert reg.member live 1 64 == 63
+  assert reg.member live 64 65 == 64
+  assert reg.member live 65 70 == 70
+  assert reg.member live 65 reg.SLOTS == ssa.VALUES
   var inputs = arr 2 reg.Set
   var graph = arr 4 reg.Set
   var flow = reg.Flow { inputs = inputs, graph = graph }

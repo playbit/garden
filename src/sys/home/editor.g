@@ -14,6 +14,9 @@ global field std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI }
 global code arr LIMIT byte
 global saved int
 global wantkeys bool
+global keyboard bool
+global shift bool
+global symbols bool
 global build bool
 global message buffer 512 byte
 global noted int
@@ -110,6 +113,9 @@ fn open c int, name str, t int = {
 
 fn close = {
   phase = Closed
+  keyboard = false
+  symbols = false
+  shift = false
   std.ui.letgo ()
   std.ui.again ()
 }
@@ -224,6 +230,74 @@ fn answer result int, text str, err str = {
   }
 }
 
+-- Replace the release we just consumed with a key ahead of any later
+-- tap. The field reads it before a new caret position or page change.
+fn typekey logical u32, mods u32, s str = {
+  use std.ui
+  var key = ui.Key { logical = logical, modifiers = mods, time = u64 (monotime ()), textsize = u32 s.len }
+  for i in 0..s.len { key.text[i] = s[i] }
+  assert ui.inputn < ui.INPUTS
+  var n = ui.inputn
+  while n > 0 {
+    ui.inputs[n] = ui.inputs[n - 1]
+    n = n - 1
+  }
+  ui.inputs[0] = ui.Input { kind = ui.KeyInput, key = key }
+  ui.inputn = ui.inputn + 1
+  wantkeys = true
+  shift = false
+  ui.again ()
+}
+
+fn keybutton id int, s str, active bool -> bool = {
+  use std.ui
+  let p = ui.press id { w = ui.FILL, h = 36, along = ui.Center, across = ui.Center, color = (if active then look.colors.accent else look.colors.button), pressed = look.colors.titlebar, radius = 6 } {
+    ui.label s (look.ink active) 14 false
+  }
+  p.clicked
+}
+
+fn keyrow base int, chars str = {
+  std.ui.box { row = true, w = std.ui.FILL, gap = 4 } {
+    for i in 0..chars.len {
+      if keybutton (base + i) chars[i..i + 1] false then typekey (u32 chars[i]) 0 chars[i..i + 1]
+    }
+  }
+}
+
+fn keys = {
+  use std.ui
+  ui.box { w = ui.FILL, gap = 4 } {
+    keyrow 820 (if shift then "!@#$%^&*()" else "1234567890")
+    if symbols then {
+      keyrow 830 "[]{}<>+=-_"
+      keyrow 840 ":;.,/\\|?~"
+      keyrow 850 "'\"`!@#$%^&"
+    } else {
+      keyrow 830 (if shift then "QWERTYUIOP" else "qwertyuiop")
+      keyrow 840 (if shift then "ASDFGHJKL" else "asdfghjkl")
+      keyrow 850 (if shift then "ZXCVBNM,." else "zxcvbnm._")
+    }
+    ui.box { row = true, w = ui.FILL, gap = 4 } {
+      if keybutton 860 "Shift" shift then {
+        shift = !shift
+        ui.again ()
+      }
+      if keybutton 861 (if symbols then "ABC" else "#+=") symbols then {
+        symbols = !symbols
+        shift = false
+        ui.again ()
+      }
+      if keybutton 862 "Left" false then typekey ui.KEY_LEFT 0 ""
+      if keybutton 863 "Right" false then typekey ui.KEY_RIGHT 0 ""
+      if keybutton 864 "Space" false then typekey 32 0 " "
+      if keybutton 865 "Return" false then typekey ui.KEY_ENTER 0 ""
+      if keybutton 866 "Backspace" false then typekey ui.KEY_BACKSPACE 0 ""
+      if keybutton 867 "Undo" false then typekey ui.edit.KEY_Z ui.edit.META ""
+    }
+  }
+}
+
 fn edit = {
   use std.ui
   if pages > 1 then ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
@@ -241,10 +315,12 @@ fn edit = {
     ui.grab ()
     wantkeys = false
   }
-  let _ = ui.latin.field 813 (ref field) code { w = ui.FILL, h = look.max 80 (look.min 440 (ui.winh - 265)), pad = 12, color = look.colors.path, radius = look.ROUND } look.colors.text "Enter G source" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+  let room = ui.winh - 265 - (if keyboard then 208 else 0)
+  let _ = ui.latin.field 813 (ref field) code { w = ui.FILL, h = look.max 80 (look.min 440 room), pad = 12, color = look.colors.path, radius = look.ROUND } look.colors.text "Enter G source" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
     if what == ui.edit.PASTE then clip.requestpaste gesture
     what != ui.edit.PASTE && clip.publish text
   }
+  if keyboard then keys ()
   if noted != ui.edit.edits then trim message
 }
 
@@ -417,6 +493,17 @@ fn view = {
       ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
         ui.box { w = ui.FILL } {
           ui.cut (if namespace.len == 0 then "prelude" else namespace[0..namespace.len]) look.colors.text ui.Start
+        }
+        if phase == Editing && look.button 814 (if keyboard then "Hide keys" else "Keys") keyboard then {
+          keyboard = !keyboard
+          if keyboard then {
+            ui.edit.bind (ref field) code (ui.latin.medium ())
+            ui.edit.headready code
+            ui.rowto (ui.edit.headrow ())
+            ui.edit.unbind (ref field)
+          }
+          wantkeys = true
+          ui.again ()
         }
         if viewing then ui.text (std.base58.encode draft.root) look.colors.prose else if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) look.colors.prose else ui.text session look.colors.prose
       }

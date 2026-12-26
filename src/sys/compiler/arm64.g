@@ -157,36 +157,36 @@ fn transfer p ref Buffer, l ref Layout, dst int, src int = {
 -- The critical edge from a conditional branch gets its own sequence
 -- of moves. Emit destinations that are no longer sources first. If all
 -- remaining moves form cycles, save one old value in x16.
-type Copies = rec count int, dst arr reg.SLOTS int, src arr reg.SLOTS int
+type Move = rec dst int, src int
+
+type Copies = rec count int, list buffer Move
 
 fn assign c ref Copies, dst int, src int = {
   if dst == src then return
-  c.src[c.count] = src
-  c.dst[c.count] = dst
+  push c.list Move { dst, src }
   c.count = c.count + 1
 }
 
 fn moves p ref Buffer, l ref Layout, c ref Copies = {
   while c.count > 0 {
     var needed = arr reg.LOCATIONS bool
-    for i in 0..c.count { needed[c.src[i]] = true }
+    for i in 0..c.count { needed[c.list[i].src] = true }
     var progress = false
     var i = 0
     while i < c.count {
-      if needed[c.dst[i]] then {
+      if needed[c.list[i].dst] then {
         i = i + 1
         continue
       }
-      transfer p l c.dst[i] c.src[i]
+      transfer p l c.list[i].dst c.list[i].src
       progress = true
       c.count = c.count - 1
-      c.src[i] = c.src[c.count]
-      c.dst[i] = c.dst[c.count]
+      c.list[i] = c.list[c.count]
     }
     if !progress then {
       let tail = c.count - 1
-      transfer p l 16 c.src[tail]
-      c.src[tail] = 16
+      transfer p l 16 c.list[tail].src
+      c.list[tail].src = 16
     }
   }
 }
