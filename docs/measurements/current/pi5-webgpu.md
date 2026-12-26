@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With the Openterface KeyMod connected, starting USB polling early
+for that device alone reduced the traced wait after configuration
+from 223 to 0.4 ms. Linux to first flip took 2.740 vs 2.490 s
+on the normal pair. The setting was experimental.
+[Dec 26, KeyMod discovery](../pi5-keymod-startup.md)
+
 Separating box, image and outline shaders cut traced pipeline
 creation from 584 to 479 ms. The service waited longer for the
 next request. On two normal boots per version, Linux to first
