@@ -318,7 +318,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
 
 fn local c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
   if epoch_archive.active () then return std.fs.Denied
-  if collection.active then return collection.local c saved sync
+  if collection.active then return if writing then collection.local c saved sync else std.fs.Damaged
   let ctx = context ()
   var base = rows
   var e = event c.stamp ctx

@@ -158,16 +158,24 @@ fn snapshot root ref Root, file int -> Status, opt Session = {
 type Revision = buffer 80 byte
 
 -- What Attach.blob holds to show one branch's files, by its entry's File ID.
+-- The one keeps a failed lookup's zero ID from naming the whole catalogue.
 fn branchview file int -> Digest = {
   var name = arr 32 byte
   store name 0 file
+  store name 8 1
   name
 }
 
 fn branch root ref Root, file int -> Status, opt Session = connect root Ordinary (branchview file) 1
 
 -- One immutable revision, by the digest in descriptor[32..64] of an entry.
-fn exact root ref Root, digest Digest -> Status, opt Session = connect root ReadOnly digest 1
+fn exact root ref Root, digest Digest -> Status, opt Session = {
+  var any = byte 0
+  for b in digest { any = any | b }
+  if any == 0 then return Invalid, None
+  let status, s = connect root ReadOnly digest 1
+  return status, s
+}
 
 -- The bytes of the revision that a branch or exact session shows now.
 fn revision s ref Session -> Status, Revision = {

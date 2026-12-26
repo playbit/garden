@@ -62,12 +62,24 @@ fn selection view int, count int -> Selection = {
   ready
 }
 
--- A closed branch keeps showing the selection its open sessions last saw.
+-- Does the catalogue have this branch now? Concurrent edits can leave its
+-- file in place without a revision, or with an ordinary body beside one.
+fn standing branch int -> bool = {
+  if tree.live (tree.byid branch) != std.fs.Ok then return false
+  var ready = pending publication.groups.len
+  revision.markentry projection.currentheads branch ready
+}
+
+-- How much of the journal a view shows. A closed branch keeps the selection
+-- its open sessions last saw.
+fn extent view int -> int = {
+  let v = ref slots[view]
+  if v.branch == 0 || standing v.branch then publication.groups.len else v.count
+}
+
 fn show view int = {
   if cached == view then return
-  let v = ref slots[view]
-  let open = v.branch == 0 || tree.live (tree.byid v.branch) == std.fs.Ok
-  let count = if open then publication.groups.len else v.count
+  let count = extent view
   let ready = selection view count
   assert project count ready rows heads
   cached = view
@@ -86,8 +98,8 @@ fn rootrow -> buffer resolver.Row = {
   base
 }
 
--- Zero names the mounted filesystem, a File ID and 24 zero bytes a branch,
--- and any other digest an exact revision, which nothing can change.
+-- Zero names the mounted filesystem, a File ID, one and 16 zero bytes a
+-- branch, and any other digest an exact revision, which nothing can change.
 fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   use std.fs
   if blobs.same name (arr 32 byte) then {
@@ -97,7 +109,7 @@ fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   if !collection.active then return fs.Invalid, -1
   var next = View { digest = name, count = publication.groups.len, sessions = 1 }
   var ready = pending next.count
-  if blobs.same name[8..32] (arr 24 byte) then {
+  if load int name 8 == 1 && blobs.same name[16..32] (arr 16 byte) then {
     next.branch = load int name 0
     if tree.live (tree.byid next.branch) != fs.Ok then return fs.Missing, -1
     if !revision.markentry projection.currentheads next.branch ready then return fs.Invalid, -1

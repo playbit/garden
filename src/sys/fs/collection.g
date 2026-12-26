@@ -62,33 +62,37 @@ fn within a view resolver.Admission, b view resolver.Admission -> bool = {
 }
 
 -- Check the branch bodies among a catalogue edit's effects. An entry's
--- revision can only grow: what replaces it contains every save it had.
+-- revision can only grow: what replaces it contains every save it had. An
+-- edit of the kind or the alias alone keeps the body it found, and a branch
+-- takes neither.
 -- Return the entry whose selection changed, if any.
 fn entries heads view resolver.Head, changes view resolver.Fact, c ref publication.Command, stamp resolver.Stamp -> std.fs.Status, int = {
   use std.fs
   var target = 0
   for f in changes {
     if f.op != resolver.Birth && f.op != resolver.Change then continue
-    let assigned = resolver.same f.fields.body.stamp stamp
+    var old = views.pending publication.groups.len
+    let was = f.op == resolver.Change && revision.markentry heads f.id old
+    if !resolver.same f.fields.body.stamp stamp then {
+      if was && (f.fields.kind.bytes.len != 0 || f.fields.alias.target.id != 0) then return fs.Invalid, 0
+      continue
+    }
     var next = views.pending publication.groups.len
     var isbranch = false
-    if assigned then {
-      if let body = c.inlinebody then if revision.marked body then {
-        if let tips = revision.parse body then {
-          let status, reduced = revision.reduce tips
-          if status != fs.Ok then return status, 0
-          if !blobs.same (revision.encode reduced) body then return fs.Invalid, 0
-          revision.recent = revision.Recent { try decode fs.BlobInfo f.fields.body.bytes, tips }
-        } else return fs.Invalid, 0
-      }
-      if let tips = revision.named f.fields.body.bytes then {
-        isbranch = true
-        for t in tips { revision.mark (revision.slotof t) next }
-      }
+    if let body = c.inlinebody then if revision.marked body then {
+      if let tips = revision.parse body then {
+        let status, reduced = revision.reduce tips
+        if status != fs.Ok then return status, 0
+        if !blobs.same (revision.encode reduced) body then return fs.Invalid, 0
+        revision.recent = revision.Recent { try decode fs.BlobInfo f.fields.body.bytes, tips }
+      } else return fs.Invalid, 0
+    }
+    if let tips = revision.named f.fields.body.bytes then {
+      isbranch = true
+      for t in tips { revision.mark (revision.slotof t) next }
     }
     if f.op == resolver.Birth then continue
-    var old = views.pending publication.groups.len
-    if revision.markentry heads f.id old then {
+    if was then {
       if !isbranch then return fs.Invalid, 0
       if !within old next then return fs.Conflict, 0
     }
@@ -177,10 +181,10 @@ fn settle target int, c ref publication.Command, saved ref Saved, groups int, ow
   let changes = publication.groups[groups].count
   if !views.project count (views.mounted count) rows heads then return fs.Damaged
   var births, bindings = projection.need 0 rows
-  let shown = view != 0 && resolver.rowof rows (publication.file target) >= 0
+  var ready = views.pending count
+  let shown = view != 0 && resolver.rowof rows (publication.file target) >= 0 && revision.markentry heads target ready
   if shown then {
-    var ready = views.pending count
-    if !revision.markentry heads target ready || !views.project count ready viewrows viewheads then return fs.Damaged
+    if !views.project count ready viewrows viewheads then return fs.Damaged
     let nodes, links = projection.need view viewrows
     births = births + nodes
     bindings = bindings + links
@@ -245,6 +249,11 @@ fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status 
   commit status target c saved groups facts true true sync
 }
 
+fn plain f ref resolver.Fields -> bool = resolver.same f.kind.stamp { } && resolver.same f.alias.stamp { }
+
+-- An entry can carry a kind from a concurrent edit that no save on the
+-- branch follows. Its causes then show the entry without it, as a peer
+-- will see it.
 fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status, int = {
   let count = publication.groups.len
   if c.view == 0 then {
@@ -254,12 +263,20 @@ fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status, int 
   }
   let branch = views.slots[c.view].branch
   if branch == 0 then return std.fs.Denied, 0
-  if tree.live (tree.byid branch) != std.fs.Ok then return std.fs.Missing, 0
+  if !views.standing branch then return std.fs.Missing, 0
   views.show c.view
   let entryctx = assignments projection.currentheads branch
   c.link = Link { branch, walltime (), compact.parents entryctx }
   let ctx = contextof (views.selection c.view count)
-  let status, target = accept views.rows views.heads publication.rows ctx entryctx c saved
+  let i = resolver.rowof publication.rows (publication.file branch)
+  if i >= 0 && plain publication.rows[i].fields then {
+    let status, target = accept views.rows views.heads publication.rows ctx entryctx c saved
+    return status, target
+  }
+  var entry = buffer resolver.Row
+  var heads = buffer resolver.Head
+  if !views.project count (admitted entryctx) entry heads then return std.fs.Damaged, 0
+  let status, target = accept views.rows views.heads entry ctx entryctx c saved
   return status, target
 }
 
@@ -295,16 +312,17 @@ fn acceptremote ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref p
 
 -- The first catalogue event turns a plain project into a collection. Its
 -- entry must select every save the project has, or some would be on no
--- branch. Their receipts move to that branch with them.
-fn begin body str -> std.fs.Status = {
+-- branch. Their receipts move to that branch with them. Only the owner's
+-- mount does this to a project with saves: a peer's record can make
+-- branches of an empty one.
+fn begin body str, receiving bool -> std.fs.Status = {
   use std.fs
   if active then return fs.Ok
-  if publication.groups.len != 0 then {
-    if views.slots[0].sessions != 0 then return fs.Busy
-    let status, tips = everything ()
-    if status != fs.Ok then return status
-    if !blobs.same (revision.encode tips) body then return fs.Denied
-  }
+  if receiving && history.len != 0 then return fs.Denied
+  if views.slots[0].sessions != 0 then return fs.Busy
+  let status, tips = everything ()
+  if status != fs.Ok then return status
+  if !blobs.same (revision.encode tips) body then return fs.Denied
   active = true
   views.remount ()
   fs.Ok
@@ -324,18 +342,19 @@ fn everything -> std.fs.Status, revision.Tips = {
   return status, tips
 }
 
--- Give a new or a plain project its first branch, durably.
+-- Give a new or a plain project its first branch, durably. The branch's
+-- files must fit in the tree beside the catalogue's root and its entry.
 fn found name str -> std.fs.Status = {
   use std.fs
   if active then return fs.Ok
-  if history.len == GENERATIONS || nextid < 2 || nextid > lastid then return fs.Full
+  if history.len == GENERATIONS || nextid < 2 || nextid > lastid || publication.rows.len + 2 > tree.NODES then return fs.Full
   let status, tips = everything ()
   if status != fs.Ok then return status
   let bytes = revision.encode tips
   var body = buffer compact.LIMIT byte
   for b in bytes { push body b }
   let now = walltime ()
-  let started = begin bytes
+  let started = begin bytes false
   if started != fs.Ok then return started
   let d = revision.describe tips now now
   let id = nextid
