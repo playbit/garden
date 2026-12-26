@@ -612,7 +612,8 @@ fn main = {{
     # A failed attempt must leave the destination available.
     boot(label)
     wait('"My Garden"')
-    assert app_jobs(CONSOLE.read_text(errors="replace")) == 1  # Volume.
+    wait_console(f"/garden/{label}.clock,")
+    assert app_jobs(CONSOLE.read_text(errors="replace")) == 2  # Volume and clock.
     inspect("Other")
     name("Duplicate", "Counter copy")
     wait("The saved program is unavailable")
