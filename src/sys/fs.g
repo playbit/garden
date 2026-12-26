@@ -4,7 +4,7 @@
 -- Two of the cell's fixed tables bound the sessions, and running out of
 -- either ends the service. Each session takes one of 64 data stacks, beside
 -- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
--- adds up. Each also holds three of 80 channel records: its pair and one
+-- adds up. Each also holds three of 96 channel records: its pair and one
 -- question to the custodian or the worker. The rest is at most 48, since a
 -- message's handles take records when it arrives, and one turn can bring
 -- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an

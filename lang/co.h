@@ -27,11 +27,11 @@
  * across its slots (lang.md 4).
  *
  * Two programs need the most channels. The file service's worst case is 78
- * (sys.fs.SESSIONS). Home needs 7 for each of its 6 windows and its own,
- * 28 in an offscreen boot and about 40 by reading the source when it also
- * has the vault, the account, the clipboard and the model. */
+ * (sys.fs.SESSIONS). Home needs 7 for each of its 6 drawings and its own,
+ * 30 in an offscreen boot. By reading the source it has up to 42 when it
+ * also has the vault, the account and the model and waits for a reply. */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      96u    /* channels live at once, about 82 in Home */
+#define CO_CHANNELS_MAX      96u    /* channels live at once, up to about 84 in Home */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
