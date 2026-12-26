@@ -1406,7 +1406,8 @@ file are therefore the operations on a branch.
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
-The digest is the SHA-256 of the revision's bytes. Both take the
+The digest is the SHA-256 of the bytes of one save, or of a body that an
+entry has had. Fork a joined revision first. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body, and
@@ -1455,7 +1456,8 @@ sequenceDiagram
   revision it selects, and equal ones select the same, as after the same
   fast-forward on two devices. The entry's own `info` names only one, so
   review what `selected` returns. The next save or publication there
-  replaces them all.
+  replaces them all. With more than three saves to join, `selected` and
+  `publish` return `Full` until somebody saves on the branch.
 - **An entry retains everything its revision contains.** To pin a
   revision, give it an entry. A copied digest retains nothing. When the
   disk is full the service removes file bodies that no entry's revision
