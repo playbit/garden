@@ -75,22 +75,23 @@ flowchart TB
 
 ### Editing settings
 
-**M12–13 target.** Keep the [Settings page](../src/sys/home/settings.g)
-in My Garden. Today the Skyview offset lasts for this Home session.
+**M12–13.** The [Settings page](../src/sys/home/settings.g) in My Garden
+edits the clock's document today. The rest of this section is the target.
 Network shows examples, Storage reports on the volume and Account opens
 sign-in. Keep these distinctions visible. The sidebar toggle belongs
 to one window.
 
-1. **Clock.** Save the display offset in minutes in a small
-   [document](spaces.md#settings-as-documents). Keep the current range
-   from UTC−12 to UTC+14. Only the presentation changes. Skyview still
+1. **Clock.** The Skyview offset is saved in a small
+   [document](spaces.md#settings-as-documents), described
+   [below](#the-clock-document). Only the presentation changes. Skyview
    schedules the next visible minute independently of file changes.
-   A successful save survives restart. On failure keep the draft and
-   show that it has not been saved.
-   Start from the built-in UTC default when no preference is supplied.
+   A successful save survives restart. On failure the page keeps the
+   draft and says that it has not been saved.
+   The built-in default is UTC when no document has been chosen.
 2. **Another editor.** Edit the same file outside the Settings page.
    [Observe the revision](file_system.md#waiting-for-a-change)
-   and reopen it. Each reader validates the whole document before
+   and reopen it. For now Home reads the file when it
+   starts, on **Read Again** and after a conflicting save. Each reader validates the whole document before
    switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
@@ -112,6 +113,45 @@ restart of Home and a cold boot. Keep a second Home on a different
 file throughout. The document owns the saved preference. Retire
 session-only preference storage and special navigation IDs for pages
 that become ordinary files. Keep unsaved previews local.
+
+#### The Clock document
+
+A Clock document is a text file of at most 2,048 bytes with one setting:
+
+```text
+# Los Angeles in winter
+offset_minutes = -480
+```
+
+`offset_minutes` is a whole number from −720 (UTC−12) to 840 (UTC+14),
+with an optional sign. Spaces and tabs around the name and the number
+are ignored. So are blank lines and lines starting with `#`. Lines end
+with LF. A document that says anything else, repeats the setting or
+omits it is refused whole. Saved documents keep this meaning.
+
+A small [program](../src/sys/home/document.g) in a cell of its own
+remembers the document by its file identity in the desktop's persistent
+state and does the reading and saving. [Home](../src/sys/home/clock.g)
+alone knows what the text means. The first change creates
+`Settings/Clock` in Personal, or the next free name up to `Clock 9`.
+After that the file can be renamed or moved. A second desktop runs its
+own and chooses its own document.
+
+- **Saving** replaces the revision last read, and only the number in it.
+  Notes and spacing stay as they were.
+- **A conflicting save** changes nothing. Home reads the newer document,
+  shows its offset and keeps the draft to save or discard. A draft is
+  never saved by itself over a text it was not made from. If only the
+  name changed, it is saved without asking.
+- **A malformed document** leaves the last valid offset showing, or UTC
+  at startup. **Replace With** writes a new document over it. Reading
+  never writes.
+- **A removed document** leaves the last offset showing, or UTC after a
+  restart, until the person creates a new one. **Create New With** also
+  leaves a document that cannot be opened and starts another.
+- **An interrupted save** leaves the old document or the new one. The
+  request is kept before a new file is created. After a restart its
+  [receipt](file_system.md#publication) finds the file.
 
 ## 2) The window
 
@@ -1166,14 +1206,14 @@ and an ink. Inside a press, the folder and its label can change
 colour together without waking Home.
 
 ```text
-ui.icon icons.Folder 16 look.BLACK
-ui.states 0 look.WHITE
-ui.text "Documents" look.BLACK
-ui.states 0 look.WHITE
+ui.icon icons.Folder 16 look.colors.text
+ui.states 0 look.colors.accenttext
+ui.text "Documents" look.colors.text
+ui.states 0 look.colors.accenttext
 
-ui.icon icons.Folder 32 look.BLACK
-ui.icon icons.ChevronLeft 16 look.MUTED
-ui.icon maps.Entrance 24 look.BLACK
+ui.icon icons.Folder 32 look.colors.text
+ui.icon icons.ChevronLeft 16 look.colors.faint
+ui.icon maps.Entrance 24 look.colors.text
 ```
 
 Try a small G value for both stock and app artwork. It identifies a

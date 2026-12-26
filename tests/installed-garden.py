@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import uuid
 
+from compiler_checks import app_jobs
 from desktop.recovery import HOME, cell_records, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -243,7 +244,7 @@ fn main boot rchan sys.llm.Grant = {{
                 garden("boot", *options)
                 installed(custom, False)
                 assert "desktop: local model unavailable" in log()
-                assert "cc-service: build " not in log()
+                assert app_jobs(log()) == 0
                 assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
                 build = choose(with_model)
             else:
@@ -263,7 +264,7 @@ fn main boot rchan sys.llm.Grant = {{
                 recovered = garden("thread", "read", "4")
                 assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
                 assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: client") == 2
-                assert "cc-service: build " not in log()
+                assert app_jobs(log()) == 0
             assert head("upstream") == base and head("main") == personal
             assert src("hash", "editor") == draft
             assert src("hash", reviewed, ENTRY).split()[0] == custom
@@ -273,7 +274,7 @@ fn main boot rchan sys.llm.Grant = {{
             garden("halt")
         garden("boot", *options)
         installed(with_model, False)
-        assert "cc-service: build " not in log()
+        assert app_jobs(log()) == 0
         assert garden("thread", "read", "4").count(answer) == 1
         garden("halt")
         print("reopened", with_model, "at", declared, "with newer main and draft", flush=True)

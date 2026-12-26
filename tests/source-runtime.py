@@ -63,8 +63,15 @@ def instance(profile, build):
             link.unlink(missing_ok=True)
 
 
-def exercise(profile, build=BUILD, *, native=False):
-    event = b"native: checking" if native else b"cc-service: build "
+def exercise(profile, build=BUILD, *, native=True, checked=False):
+    def jobs():
+        log = console.read_bytes()
+        if native:
+            assert b"cc-service: build " not in log
+            return log.count(b"native: build ") + log.count(b"native: runtime")
+        assert b"native: " not in log
+        return log.count(b"cc-service: build ")
+
     def observe(visit, byte, witness=True):
         at = console.stat().st_size
         def seen():
@@ -90,7 +97,9 @@ def exercise(profile, build=BUILD, *, native=False):
         code = re.findall(HASH, garden("src", "hash", "main", app))[1]
         original = garden("src", "runtime")
         assert re.fullmatch(HASH, original), original
+        assert jobs() == 1
         first = garden("start", app, "edit", "runtime=" + original)
+        assert jobs() == 2
         rollback = re.search("linked (" + HASH + ")", first)[1]
         # Only edit can satisfy the first output check.
         first_edit = observe(1, 103, witness=False)["edit"]
@@ -108,9 +117,9 @@ def exercise(profile, build=BUILD, *, native=False):
         with socket.socket(socket.AF_UNIX) as sock, ThreadPoolExecutor(1) as pool:
             sock.settimeout(150)
             sock.connect(str(build / (name + ".sock")))
-            jobs = console.read_bytes().count(event)
+            before_link = jobs()
             start = pool.submit(garden, "start", app, "edit", selected, "at=trial")
-            while console.read_bytes().count(event) == jobs and not start.done():
+            while jobs() == before_link and not start.done():
                 time.sleep(.0005)
             if start.done():
                 raise AssertionError(("missed the cold link", start.result()))
@@ -119,6 +128,7 @@ def exercise(profile, build=BUILD, *, native=False):
             assert kind == DONE and struct.unpack_from("<II", reply) == (15, 0), (kind, reply)
             assert struct.unpack_from("<q", reply, 8)[0] >= 0, reply
             out = start.result()
+            assert jobs() == before_link + 1
         binary = re.search("linked (" + HASH + ")", out)[1]
         assert binary != rollback
         after = observe(2, 71)
@@ -130,7 +140,7 @@ def exercise(profile, build=BUILD, *, native=False):
         garden("src", "put", "trial", "sys.runtime", stdin=(
             "fn memset dst view byte, value byte = { memset dst value }\n"))
         assert "Recursion" in garden("src", "runtime", "trial", ok=False)
-        # The installed compiler lowers zero initialization to memset.
+        # The LLVM control lowers zero initialization to memset.
         # The native runtime subset refuses the aggregate itself.
         garden("src", "put", "trial", "sys.runtime", stdin="""fn memset dst view byte, value byte = {
   var pattern = arr 8 byte
@@ -138,7 +148,9 @@ def exercise(profile, build=BUILD, *, native=False):
   for i in 0..dst.len { dst[i] = pattern[i % 8] }
 }
 """)
-        why = "unsupported native input" if native else "runtime cannot call"
+        why = "unsupported runtime expression" if native else "runtime cannot call"
+        if checked:
+            why = "unsupported native input"
         assert why in garden("src", "runtime", "trial", ok=False)
         garden("src", "put", "trial", "sys.runtime", stdin="fn memcpy = { }\n")
         assert "signature" in garden("src", "runtime", "trial", ok=False)
@@ -150,9 +162,9 @@ def exercise(profile, build=BUILD, *, native=False):
         garden("start", rollback, "edit")
         garden("unpin", "rollback")
         observe(3, 103)
-        jobs = console.read_bytes().count(event)
+        before_hit = jobs()
         assert binary in garden("start", app, "edit", selected)
-        assert console.read_bytes().count(event) == jobs
+        assert jobs() == before_hit
         assert observe(4, 71)["witness"] == before["witness"]
         garden("collect")
         listing = garden("binaries")
@@ -162,6 +174,7 @@ def exercise(profile, build=BUILD, *, native=False):
                "_build/apps/gateway.g.bin")
         garden("start", binary, "edit")
         observe(5, 71, witness=False)
+        assert jobs() == 0
 
 
 if __name__ == "__main__":

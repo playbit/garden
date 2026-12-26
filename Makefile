@@ -590,8 +590,9 @@ $(SOURCE_LANG:lang/%.c=$(B)/obj/cell-lang/%.o): $(B)/obj/cell-lang/%.o: lang/%.c
 $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 	$(call compile,$(CELL_FLAGS) $(SOURCE_INCLUDE))
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
-$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS)
-$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
+include lang/native/native.mk
+$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
+$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
 
 # The stamp contains the checked requirements. Publish only after a
 # successful link. Repair a missing sibling without relinking unchanged C.
@@ -883,7 +884,7 @@ $(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/app
 
 ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): Bedrock, the launcher and
-# the cells. The separate compiler image adds the guest SDK.
+# the cells. The development image adds the compiler grant service.
 build: $(B)/garden.cpio $(B)/resource-programs
 .PHONY: repack-web
 repack-web:
@@ -925,39 +926,11 @@ $(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 $(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
 	@gzip -c $< > $@.tmp && mv $@.tmp $@
 
-# The editable Pi uses the G compiler in Source. Rebuild both Source
-# and the startup manifest when returning to the regular Mac image.
+# The installed Pi uses the Mac seed's profile key. Only disposable
+# boots need the ephemeral service.
 PI5_INSTALLED := $(filter installed,$(PI5_STORE))
-.PHONY: force-compiler-mode
-$(B)/compiler-mode: force-compiler-mode
-	@mkdir -p $(@D)
-	@echo "$(PI5_INSTALLED)" > $@.tmp
-	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
-
-$(B)/obj/apps/source.o $(B)/cc-files: $(B)/compiler-mode
-ifneq ($(PI5_INSTALLED),)
-include tests/compiler/hello.mk
-include tests/compiler/linker.mk
-include tests/compiler/source.mk
-$(B)/obj/apps/source.o: private CELL_FLAGS += -DNATIVE_GUEST -DNATIVE_FROZEN
-$(B)/elf_app/apps/source.elf: guest-input guest-reader-code
-$(B)/elf_app/apps/source.elf: private APP_MORE += -Wl,--wrap=cell_main $(addprefix $(GUEST)/,frozen.o export.o late.o sdk.o)
-endif
-
-# The disposable Pi desktop still uses the ephemeral Linux worker.
-$(B)/pi-gpu/garden-cc-service: \
-    linux/compiler/service.c linux/compiler/confine.c lib/sha256.c cell/build.h cell/build_cache.h Makefile
-	@mkdir -p $(@D)
-	@cp $(GUEST_LLVM_PKG)/garden-llvm $(@D)/
-	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
-	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror \
-	  -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
-	  $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
-	  -Wl,--gc-sections $(filter %.c,$^) -o $@
-
 $(B)/pi-gpu/cc-files: $(B)/pi-gpu/garden-cc-service $(B)/cc-files
-	@cp $(B)/guest-start.o $(B)/guest.ld $(@D)/
-	@python3 linux/compiler/image.py $@ $(@D) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
+	@python3 linux/compiler/grant.py $@ $< $(GUEST)
 
 $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
 	@mkdir -p $(@D)
@@ -1300,11 +1273,6 @@ ifneq ($(MACOS),)
 include deps/llvm/build.mk
 include host/macos/package.mk
 include linux/compiler/worker.mk
-$(B)/pi-gpu/garden-cc-service: $(GUEST_LLVM_PKG)/package.ok
-ifneq ($(PI5_INSTALLED),)
-$(B)/cc-files: guest-input $(GUEST_LLVM_PKG)/package.ok
-	@python3 tests/compiler/source.py pi5 $(GUEST_LLVM_PKG)/garden-cc-service
-endif
 endif
 
 # ---- clangd --------------------------------------------------------------

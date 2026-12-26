@@ -26,10 +26,10 @@
  * slots. Only a local-only variable-size queue shares a byte allowance
  * across its slots (lang.md 4).
  *
- * Two programs need the most channels. The replicator needs 68: 64 owners,
- * boot, peer, changes and replies. Home needs 7 for each of its 6 windows
- * and its own, 28 in an offscreen boot and about 40 by reading the source
- * when it also has the vault, the account, the clipboard and the model. */
+ * Two programs need the most channels. The file service's worst case is 78
+ * (sys.fs.SESSIONS). Home needs 7 for each of its 6 windows and its own,
+ * 28 in an offscreen boot and about 40 by reading the source when it also
+ * has the vault, the account, the clipboard and the model. */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
 #define CO_CHANNELS_MAX      96u    /* channels live at once, about 82 in Home */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */

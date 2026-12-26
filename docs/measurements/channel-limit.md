@@ -41,3 +41,7 @@ own. By reading the source, one with every optional grant has about 40,
 which makes 82 with six drawings. That boot was not measured. Six is the
 most windows a desktop can have, since the compositor has room for seven
 scenes.
+
+Main has since raised the table to [80 records](fs-sessions.md) for the
+file service. The step from there to 96 is 1,920 bytes a cell. The round
+trips above bracket it and were not measured again.

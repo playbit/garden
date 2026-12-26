@@ -98,6 +98,10 @@ async function compileHello(conn, report, files) {
 		throw new Error("Hello binary has the wrong ISA");
 	report(`Built ${program} in ${elapsed.toFixed(1)} ms (${binary.length} bytes)`, false);
 
+	const cached = await source(SOURCE_BUILD, { where: "main", name: program });
+	if (cached.length !== binary.length || !cached.every((byte, i) => byte === binary[i]))
+		throw new Error("Cached Hello differs from the first build");
+
 	const start = new Uint8Array(272);
 	start.set(Uint8Array.from(code.match(/../g), byte => parseInt(byte, 16)));
 	start[32] = 64; // AGENT_START_WATCH
@@ -118,10 +122,8 @@ async function compileHello(conn, report, files) {
 	await exchange(AGENT_HALT);
 }
 
-// With --native, first run python3 tests/compiler/source.py browser.
-const native = process.argv[2] === "--native";
-const [chromium, base = "http://127.0.0.1:8099/"] = process.argv.slice(native ? 3 : 2);
-assert.ok(chromium, "usage: node tests/web-compiler.mjs [--native] <Chromium binary> [local web host URL]");
+const [chromium, base = "http://127.0.0.1:8099/"] = process.argv.slice(2);
+assert.ok(chromium, "usage: node tests/web-compiler.mjs <Chromium binary> [local web host URL]");
 const files = Buffer.concat(["prelude.g", "std.g", "std/scene.g", "std/start.g", "tests/hello.g"].map(name => {
 	const path = Buffer.from(name);
 	const text = readFileSync(`src/${name}`);
@@ -134,11 +136,7 @@ const files = Buffer.concat(["prelude.g", "std.g", "std/scene.g", "std/start.g",
 }));
 
 const port = "vsock.listen(PORT_VSOCK + 1, (conn) => conn.readable.pipeTo(new WritableStream()).catch(() => {}));";
-let page = readFileSync("host/web/index.html", "utf8");
-if (native) {
-	page = page.replace("garden-compiler.cpio", "native/guest/browser.cpio")
-		.replace("resource-programs-compiler", "native/guest/resource-programs");
-}
+const page = readFileSync("host/web/index.html", "utf8");
 assert.ok(page.includes(port), "agent listener changed");
 const test = `
 	const files = Uint8Array.from(atob(${JSON.stringify(files.toString("base64"))}), c => c.charCodeAt(0));
@@ -160,15 +158,9 @@ try {
 	assert.equal(run.status, 0);
 	assert.doesNotMatch(run.stdout, /Compiler test failed:/);
 	assert.match(run.stdout, /^done: halt 0$/m);
-	if (native) {
-		assert.match(run.stdout, /native: checking frozen application/);
-		assert.equal((run.stdout.match(/native: build /g) || []).length, 1, "expected one native compiler job");
-		assert.doesNotMatch(run.stdout, /cc-service: build /);
-	} else {
-		assert.equal((run.stdout.match(/cc-service: build \d+/g) || []).length, 1, "expected one cold compiler job");
-		assert.match(run.stdout, /cc-service: cc pid=\d+ status=0/);
-		assert.match(run.stdout, /cc-service: link pid=\d+ status=0/);
-	}
+	assert.match(run.stdout, /native: checking frozen application/);
+	assert.equal((run.stdout.match(/native: build /g) || []).length, 1, "expected one native compiler job");
+	assert.doesNotMatch(run.stdout, /cc-service: build |native: runtime/);
 	assert.match(run.stdout, /hello from cell/);
 	assert.match(run.stdout, /hello-from-source exited with 0/);
 } finally {
