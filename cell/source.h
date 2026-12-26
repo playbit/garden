@@ -79,7 +79,7 @@ enum source_ap_op {
 #define SOURCE_PIN_TREE \
     27 /* where: installed or on-demand hash; OUT logical name, FILE per namespace */
 #define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
-#define SOURCE_INSTALLED 29 /* each pin's source hash and stored name or <unavailable> */
+#define SOURCE_INSTALLED 29 /* installed programs only, hash and name or <unavailable> */
 #define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
 #define SOURCE_BLOB_PUT                                                       \
     31 /* text: a source_blob_part and its bytes; the blob's base58 id on OUT \
@@ -103,9 +103,9 @@ enum source_ap_op {
 #define SOURCE_AFTER \
     0x1 /* PUT, PLACE: other names the entry after which; else at the end, or the top */
 /* IMPORT: base holds the exported commit. SHOW/LIST/OPEN: base is a pinned
- * function source hash. Read its closure without a ref, or seed a fresh
- * session on an unborn ref. SHOW with empty name prefixes the entry's
- * definition with its qualified name and a newline. */
+ * function or namespace hash. Read its closure without a ref, or seed a
+ * fresh session on an unborn ref. SHOW with empty name is for a function
+ * pin only and prefixes the entry's definition with its qualified name. */
 #define SOURCE_BASE    0x2
 #define SOURCE_SESSION 0x4  /* MERGE: session names the merge session to make if it is not clean */
 #define SOURCE_CHUNK   0x8  /* IMPORT: text is a source_import_chunk and its bytes */
