@@ -1,4 +1,4 @@
--- Four starts on one disposable store. The competing assignments both
+-- Five starts on one disposable store. The competing assignments both
 -- observe the same birth and alias, with different writer epochs.
 fn seed s ref std.fs.Session = {
   use sys.fs sys.fs.resolver

@@ -3290,9 +3290,10 @@ and pruning are unavailable for these histories.
 
 `tests/fs-peer.py` selects both histories through Init and checks independent
 receipts for the same Weather replacement. `tests/fs-local.py` boots the
-[branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) four times
+[branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
 on one disk. It exercises simultaneous tips, an alias, separate births,
-orphan suffix and damaged prefix checks, and a cold reopen of both views.
+orphan suffix and damaged prefix checks, and cold reads of the branch
+and its shared base after both histories advance.
 
 ### Create a private filesystem
 

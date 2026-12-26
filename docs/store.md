@@ -1243,7 +1243,9 @@ Both histories resolve generation *g* through the original key up to
 own indexes and receipts. The prefix counts toward the same journal
 limit. Keep the prefix and all later records. This format provides no
 merge, pruning, branch deletion or branch-of-branch operation.
-[Four-boot fixture](../tests/fixtures/fs-store/fs_local_branch.g)
+A read-only base mount stops after the verified prefix at *n*. It
+exposes the receipts and alternatives at that point, even when a
+suffix exists on both sides. [Five-boot fixture](../tests/fixtures/fs-store/fs_local_branch.g)
 
 ### Private membership records
 
