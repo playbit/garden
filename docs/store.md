@@ -1240,11 +1240,13 @@ refused. The receipt of a save is keyed by its branch as well as its grant.
 Admission of a save projects the catalogue through the entry's parents.
 What the entry selects there must equal the save's own context exactly.
 A new body for a branch that would drop a save the entry has returns
-`Conflict`, one that would put another body over a revision, give the
-entry a kind or an alias, or make a branch of a file with either
-`Invalid`, and one that needs more than three members `Full`. An edit
-that only removes a kind or an alias is accepted. Concurrent records can
-still leave an ordinary body beside a revision. The entry is no branch
+`Conflict`, one that would put another body over a revision or make a
+branch of a file with a kind or an alias `Invalid`, and one that needs
+more than three members `Full`. Any edit that gives an entry a
+kind or an alias is `Invalid` too. A concurrent edit can still leave one on a
+branch. It must go in an edit of its own before the entry takes a new
+body. Concurrent records can also leave an ordinary body beside a
+revision. The entry is no branch
 until an edit that follows both replaces them. A rename by somebody who
 had seen fewer saves carries just those, so once a close has taken the
 rest, the entry stands with fewer saves than it had. Only a body written
