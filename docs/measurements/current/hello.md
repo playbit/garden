@@ -4,6 +4,10 @@ M5 Max, [Dec 25, a virtual clock behind `sim=`](../sim-clock.md). Eight
 alternating pairs of a boot without the word. Synchronous 1,045 → 1,032 ns
 and batched 5 → 5 ns, medians.
 
+M4 Pro, [Dec 25, native pulls control](../native-pulls.md).
+Four alternating headless pairs measured 1,079 → 1,073 ns synchronous and
+5 → 5 ns batched.
+
 M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
 One headless VM pair measured 1,020 → 1,015 ns synchronous and
 5 → 5 ns batched.
