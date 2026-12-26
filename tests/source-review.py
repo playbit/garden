@@ -22,7 +22,9 @@ def exercise(tmp):
     try:
         until = time.monotonic() + 60
         while "review: passed" not in (text := log.read_text(errors="replace")):
-            assert vm.poll() is None and "fault:" not in text and time.monotonic() < until
+            assert vm.poll() is None, f"the instance ended with {vm.poll()}"
+            assert "fault:" not in text, "a cell faulted"
+            assert time.monotonic() < until, "no answer in a minute"
             time.sleep(.1)
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, check=True, timeout=30)
         assert vm.wait(timeout=15) == 0
