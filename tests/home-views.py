@@ -65,11 +65,12 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    shutil.copyfile(ROOT / "tests/fixtures/home_views.g", tree / "tests/home_views.g")
+    for name in ("home_views", "home_review"):
+        shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{name}.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
     def compile(name):
-        code = subprocess.check_output([BUILD / "lang", "build", tree, "tests.home_views." + name])
+        code = subprocess.check_output([BUILD / "lang", "build", tree, "tests." + name])
         kept = BUILD / "home-views-bin" / (hashlib.sha256(toolchain + code).hexdigest() + ".bin")
         if not kept.exists():
             out = tmp / name
@@ -160,14 +161,14 @@ def write(text):
     wait(f'"{text}"')
 
 
-def start(source, name):
+def start(source, name, project="Cove"):
     """Start a branch from a version's own page."""
     outline(source)
-    wait(f'"Cove   /   {source}"[\\s\\S]*"New Branch..."')
+    wait(f'"{project}   /   {source}"[\\s\\S]*"New Branch..."')
     click("New Branch...")
     wait('"New branch from what is saved here"')
     keys(name + "\n")
-    wait(f'"Cove   /   {name}"[\\s\\S]*"Everyone who has this project can see what is saved here."')
+    wait(f'"{project}   /   {name}"[\\s\\S]*"Everyone who has this project can see what is saved here."')
 
 
 def first(shot):
@@ -345,8 +346,17 @@ def third(link, shot):
     print("A replacement with the same name inherited neither the link nor the conversation", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def scenario(shot):
+    blank, drawn, link = first(shot)
+    yield
+    second(blank, drawn, shot)
+    yield
+    third(link, shot)
+
+
+def run(doc, name, scenario):
+    """Start Home on one disk, again after every yield of the scenario."""
+    parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
     args = parser.parse_args()
     if args.out:
@@ -369,27 +379,22 @@ def main():
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, ("main", "project", "person"))
+                built = pool.map(compile, (name + ".main", "home_views.project", name + ".person"))
                 prepare(Path(tmp))
                 launcher, project, person = built
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", project.removeprefix("_build/"), person.removeprefix("_build/"),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
-                        "programs/sketch/window.g.bin"]
+                        "programs/sketch/window.g.bin", "programs/sys/home/review/worker.g.bin"]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)
             wait('"My Garden"')
-            blank, drawn, link = first(shot)
-            garden("halt")
-            home.boot(launcher, *preload)
-            wait('"My Garden"')
-            second(blank, drawn, shot)
-            garden("halt")
-            home.boot(launcher, *preload)
-            wait('"My Garden"')
-            third(link, shot)
+            for _ in scenario(shot):
+                garden("halt")
+                home.boot(launcher, *preload)
+                wait('"My Garden"')
             assert ": fault:" not in home.CONSOLE.read_text(errors="replace")
         except BaseException:
-            shutil.copyfile(home.CONSOLE, BUILD / "home-views.console")
+            shutil.copyfile(home.CONSOLE, BUILD / (name.replace("_", "-") + ".console"))
             shot("failed")
             raise
         finally:
@@ -398,4 +403,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(__doc__, "home_views", scenario)

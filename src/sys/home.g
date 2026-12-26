@@ -227,6 +227,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       h.clipboard = Some port
     } else clip.unavailable ()
     trial.advance ()
+    review.advance ()
     sharing.advance ()
     devices.advance ()
     llm.pump ()
@@ -252,6 +253,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
         recv projects.events event => projects.take event
+        recv review.events event => review.take event
         recv clock.link.answers done => clock.answered done
         recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
         recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done

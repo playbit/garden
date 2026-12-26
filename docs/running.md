@@ -2605,6 +2605,17 @@ two minutes, is offscreen and leaves the Mac's clipboard alone.
 `./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
 cut short and every second spelling of a number. Expect `home_links: ok`.
 
+### Reviewing a branch in Home
+
+After `gmake`, run `python3 tests/home-review.py --out /tmp/review` for
+[a review](home.md#several-versions-of-one-project) of Anna's branch into
+Main, with screenshots. [The fixture](../tests/fixtures/home_review.g) is
+a project where both changed `weather.SCALE` and `notes.txt`. Anna saves
+again once the review exists, which must not change it. One question is
+answered before a restart. After it the note is edited in the result,
+Main changes, the review compares again and Main gets the result. Anna's
+newer save must still be outstanding.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.

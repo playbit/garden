@@ -2047,8 +2047,8 @@ is stored like any [thread](#3-threads) but has no ref and no session in
 the source graph, so nothing is derived from its number. It stays
 readable when access to the branch ends. A new branch that takes the
 name starts an empty one. Agents can read it, and write to it while Home
-may open the branch. They
-cannot edit a project's files yet, so none is told that a message waits.
+may open the branch. They cannot edit a project's files yet, so none is
+told that a message waits.
 
 ```mermaid
 flowchart LR
@@ -2056,9 +2056,55 @@ flowchart LR
   N["Draft, branch 19"] -.->|"no thread yet"| E["Empty conversation"]
 ```
 
+Anna's page says whether Main has everything that was saved there.
+**Review...** compares exactly what it shows now with Main and opens a
+row under Anna, the review. The review is stored in the project
+([sys.review](source.md)), so it is there after a restart and on every
+computer that has the project. Home keeps only what is on screen.
+
+- **Questions** are what both sides changed. Each shows Main's text,
+  Anna's and the result's. **Keep the Result** answers with exactly the
+  text shown. An edit since then asks again.
+- **Changes that need no answer** are already in the result.
+- **The result** is a branch. Its files open, run and save like those of
+  any other version. A save there is judged again by itself.
+- **Compare Again** takes in what somebody saved in Main meanwhile. The
+  earlier answers stay.
+- **Finish Review** makes Main show the result that was judged. It needs
+  every question answered and a Main that has not moved. Programs that
+  run, and the installed system, stay as they are.
+
+```mermaid
+sequenceDiagram
+  participant B as Ben, in Home
+  participant W as Review's cell
+  participant S as Source
+  participant P as Project
+  B->>W: Review Anna as of A3
+  W->>P: keep A3, Main and their common start by revision
+  W->>S: compare the three, through Home
+  S-->>W: plan and questions
+  W->>P: write the result, a branch
+  W-->>B: 2 questions
+  Note over P: Anna saves A4. The review still names A3
+  B->>W: Keep the Result, twice
+  B->>W: Finish Review
+  W->>P: Main shows the result, if Main is still what was compared
+  B->>B: Anna's page: Main does not have the latest saves from here
+```
+
+A cell of its own runs the one review that Home works on. It has the
+project's root and no way to Source. Home passes its questions on, one
+request at a time, and draws a report of at most 48 rows, questions
+first. Two things stop a review: an alias among the project's files, and a
+file with two unmerged saves in one version. The page names the file.
+Until a side can be taken with one button, open the result's file to use
+Anna's text for a question that Main's text answers now.
+
 An installed desktop does not hand Home a project yet. The
-[scenario](running.md#two-versions-of-a-project-in-home) supplies the
-root of a real one. Opening a file and reading a folder still take Home's
+scenarios for [versions](running.md#two-versions-of-a-project-in-home) and
+for [a review](running.md#reviewing-a-branch-in-home) supply the root of
+a real one. Opening a file and reading a folder still take Home's
 one file worker, so a project that is slow to open also holds up
 Personal.
 

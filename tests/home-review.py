@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Review Anna's work into Main in the real Home, by pointer and keyboard.
+
+The project Weather has Main and Anna. Both changed one number and one note.
+Ben reviews what Anna has now, resolves one disagreement, quits, reopens the
+review, takes in what Main became and finishes. Anna saves again meanwhile,
+which the review leaves alone.
+
+    python3 tests/home-review.py --out _build/home-review
+"""
+from importlib import import_module
+import re
+import time
+
+views = import_module("home-views")
+home, garden, wait, click, keys, outline = views.home, views.garden, views.wait, views.click, views.keys, views.outline
+select_window = views.select_window
+
+RESULT = r"Review of Anna, \w{6}"
+
+
+def review():
+    """Open the review from Anna's page. The outline cuts its name short."""
+    outline("Anna")
+    name = wait(f'"Weather   /   Anna"[\\s\\S]*"({RESULT})"').group(1)
+    click(name)
+    wait(f'"Weather   /   {name}"')
+
+
+def edit(name, text):
+    """Open one file of the result in the text editor and type at its end."""
+    click(name)
+    wait('"Status"')
+    click("Open")
+    wait(f'"{name}   ·   {RESULT}"')
+    time.sleep(.3)
+    keys(text)
+    views.command(31)
+    wait('"Saved"')
+
+
+def scenario(shot):
+    outline("File Systems", "Weather")
+    wait('"Anna"')
+    outline("Anna")
+    wait('"Main does not have the latest saves from here."')
+    shot("anna")
+    click("Review...")
+    wait(f'"Weather   /   {RESULT}"[\\s\\S]*"2 questions are open."', timeout=60)
+    shot("questions")
+    home.wait_console("review: Anna saved again")
+    wait('"Anna has newer saves[^"]*"')
+    tree = garden("tree")
+    assert '"weather.SCALE"' in tree and '"notes.txt"' in tree
+    assert re.search('"weather.POLL"[\\s\\S]*"Changed in Main"', tree)
+    assert re.search('"weather.trend"[\\s\\S]*"Changed in Anna"', tree)
+    shot("newer")
+    print("The review holds what Anna had when it began", flush=True)
+
+    # Main's number stays. The note gets words that neither of them wrote.
+    click("Keep the Result")
+    wait('"One question is open."', timeout=40)
+    shot("answered")
+    name = wait(f'"({RESULT})"').group(1)
+    yield
+
+    outline("File Systems", "Weather")
+    review()
+    wait('"One question is open."', timeout=60)
+    print("One answer and one question were there after a restart", flush=True)
+    edit("notes.txt", "and Anna")
+    shot("edited")
+    select_window(garden, "My Garden")
+    review()
+    # The page opens the next question by itself.
+    wait('"Questions"[\\s\\S]*"and Anna"[\\s\\S]*"Keep the Result"', timeout=40)
+    shot("again")
+    click("Keep the Result")
+    wait('"Every question is answered[^"]*"', timeout=40)
+    wait('"Finish Review"')
+    shot("ready")
+    print("An edited result was judged again", flush=True)
+
+    # Cleo's branch is the sign for somebody else to save in Main.
+    views.start("Main", "Cleo", "Weather")
+    home.wait_console("review: Main changed")
+    review()
+    wait('"Main changed since this was compared[^"]*"')
+    assert '"Finish Review"' not in garden("tree")
+    shot("stale")
+    click("Compare Again")
+    wait('"Every question is answered[^"]*"', timeout=60)
+    shot("compared")
+    click("Finish Review")
+    wait('"Main has this result[^"]*"', timeout=40)
+    shot("finished")
+    outline("Anna")
+    wait('"Main does not have the latest saves from here."')
+    wait('"Review..."')
+    shot("outstanding")
+    outline("Main")
+    wait('"Weather   /   Main"[\\s\\S]*"weather.g"')
+    click("weather.g")
+    wait('"Status"')
+    click("Open")
+    tree = wait('"const SCALE int = 3"[\\s\\S]*"const POLL int = 15"[\\s\\S]*"fn trend -> int = 1"')
+    shot("main")
+    print("Main has the result with what it became meanwhile. Anna's newer save is still outstanding", flush=True)
+
+
+if __name__ == "__main__":
+    views.run(__doc__, "home_review", scenario)

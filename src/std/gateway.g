@@ -297,7 +297,8 @@ const TEXT_MAX int = 2616
 -- in additional messages up to this total (src/sys/gateway/home.g).
 const LONG_TEXT_MAX int = 65536
 
--- An edited namespace may fill the Source transfer (SOURCE_TEXT_MAX).
+-- An edited namespace or a part of a review may fill the Source transfer
+-- (SOURCE_TEXT_MAX).
 const NAMESPACE_MAX int = 1047200
 
 -- The source graph's operations, a request's kind, and its flags
@@ -343,7 +344,7 @@ fn address a ref AskSource, session str, where str, name str, other str -> bool 
 -- With SOURCE_IF_SESSION, base is the draft digest from cell/source.h and where its ref.
 fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, name str, other str, text str, columns u32, base arr 32 byte -> bool = {
   var a = AskSource { kind = MsgSource, op = kind, flags = flags, text = u32 text.len, columns = columns, base = base }
-  if text.len > (if kind == SourceReplaceAll then NAMESPACE_MAX else LONG_TEXT_MAX) || !address (ref a) session where name other then return false
+  if text.len > (if kind == SourceReplaceAll || kind == SourceReview then NAMESPACE_MAX else LONG_TEXT_MAX) || !address (ref a) session where name other then return false
   let first = if text.len < TEXT_MAX then text.len else TEXT_MAX
   blit a.bytes[0..first] text[0..first]
   a.size = u32 (1376 + text.len)

@@ -7,13 +7,19 @@
 type Selector = rec filesystem arr 16 byte, branch int, revision arr 32 byte
 
 -- revision is the one a branch showed when Home last looked. apart says that
--- people saved there while they could not see each other's work.
+-- people saved there while they could not see each other's work. merged
+-- says that the project's first branch has every save from here. The result
+-- of a review is a branch too: review names it and source is the view of
+-- the branch whose work it takes in (sys.home.review).
 type View = rec
   selector Selector,
   name buffer 64 byte,
   revision arr 32 byte,
   apart bool,
-  closed bool
+  closed bool,
+  merged bool,
+  source int,
+  review buffer 64 byte
 
 -- A closed branch that has a conversation keeps its view, and Home keeps
 -- 64 conversations.
@@ -46,8 +52,10 @@ fn find s Selector -> int = {
 -- Supplying the same selection again restores its number, and with it
 -- the owners that are still open. A new branch has a new ID, so it can
 -- take the name of a retired one without taking its number.
-fn admit s Selector, project str, name str, root std.fs.Root -> int = {
-  let v = show s project name
+fn admit s Selector, project str, name str, root std.fs.Root -> int = supply s project name root PERSONAL
+
+fn supply s Selector, project str, name str, root std.fs.Root, source int -> int = {
+  let v = show s project name source
   if v < 0 then return -1
   let p = node (home v)
   trim p.entry.name
@@ -68,7 +76,7 @@ fn recall = {
     if th.state != data.Project then continue
     let s = Selector { filesystem = th.filesystem, branch = th.branch }
     var v = find s
-    if v < 0 then v = show s th.project th.origin
+    if v < 0 then v = show s th.project th.origin PERSONAL
     if v < 0 then continue
     let project = look.words (title (home v))
     if data.same th.origin all[v].name && data.same th.project project then continue
@@ -79,15 +87,15 @@ fn recall = {
   if renamed then data.save ()
 }
 
-fn show s Selector, project str, name str -> int = {
+fn show s Selector, project str, name str, source int -> int = {
   if all.len == 0 then push all View { }
   var v = find s
   if v < 0 then {
     if all.len == LIMIT || nodes.len + 3 > NODES then return -1
     v = all.len
-    push all View { selector = s }
-    var parent = 0
-    for i in 0..nodes.len {
+    push all View { selector = s, source = source }
+    var parent = if source != PERSONAL then top source else 0
+    if parent == 0 then for i in 0..nodes.len {
       if nodes[i].kind == Project && std.ap.equal (filesystem nodes[i].view) s.filesystem then parent = key i
     }
     if parent == 0 then {
@@ -97,7 +105,7 @@ fn show s Selector, project str, name str -> int = {
     }
     push nodes Node { parent = parent, kind = State, view = v, listing = Listed }
     nodes[nodes.len - 1].entry.id = 1
-    if !exact v then {
+    if !exact v && source == PERSONAL then {
       push nodes Node { parent = key (nodes.len - 1), kind = Talk, view = v, state = data.Filled, listing = Listed }
       for b in "Conversation" { push nodes[nodes.len - 1].entry.name b }
     }
@@ -213,6 +221,10 @@ fn title id int -> str = {
 }
 
 fn folder id int -> bool = !leaf id
+
+-- Whether a row is something a branch holds, not what Home puts beside it.
+fn inside id int -> bool = (node id).kind == File || (node id).kind == Folder
+
 fn leaf id int -> bool = (node id).kind == File || (node id).kind == Talk
 
 -- ---- The conversation of a branch ----
@@ -287,7 +299,7 @@ fn listed ok bool = {
   std.ui.again ()
   if !ok then return
   for i in 0..nodes.len {
-    if nodes[i].parent == id && nodes[i].kind != Talk && nodes[i].listing == Listed then nodes[i].listing = Gone
+    if nodes[i].parent == id && inside (key i) && nodes[i].listing == Listed then nodes[i].listing = Gone
   }
   for item in staged {
     var where = place Target { view, item.id }
@@ -496,8 +508,9 @@ fn location id int -> buffer 255 byte = {
 }
 
 fn home v int -> int = {
-  for n in nodes { if n.kind == State && n.view == v then return n.parent }
-  0
+  var id = top v
+  while id != 0 && (node id).kind != Project { id = (node id).parent }
+  id
 }
 
 -- A title holds 64 bytes. When the two do not fit, half goes to each.
@@ -517,6 +530,7 @@ fn state v int -> str = {
   if all[v].closed then return "This branch is closed. Its conversation can still be read."
   if !granted v then return "You no longer have access to this version."
   if exact v then return "This revision never changes."
+  if all[v].source != PERSONAL then return "Everyone who has this project can open and edit this result."
   if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
   "Everyone who has this project can see what is saved here."
 }
@@ -546,13 +560,15 @@ fn view pane ref files.Browser, w int = {
   if n.kind == File then return file pane id w
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12 } {
     ui.para (state n.view) look.colors.quiet
+    if n.kind == State then review.standing n.view
   }
   if n.state == data.Unasked then want id
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
+    if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
     var row = child id 0
     var found = 0
     while row != 0 {
-      if (node row).kind != Talk then found = found + 1
+      if n.kind == Project || inside row then found = found + 1
       files.link pane row (note row) ""
       row = child id (index row + 1)
     }
@@ -572,7 +588,7 @@ fn note id int -> buffer 64 byte = {
     if count > 1 then return look.num2 count " messages"
     return look.words (if count == 0 then "No messages yet" else "1 message")
   }
-  look.words (if !granted n.view then "No access" else if exact n.view then "Fixed revision" else "Branch")
+  look.words (if !granted n.view then "No access" else if exact n.view then "Fixed revision" else if all[n.view].source == PERSONAL then "Branch" else if all[n.view].merged then "Finished" else "Review")
 }
 
 fn looked id int -> bool = {
@@ -634,11 +650,12 @@ fn footer pane ref files.Browser = {
     if !leaf id && n.kind != Project && n.state != data.Asked && (exact n.view || projects.find (filesystem n.view) < 0) then {
       if files.button 50 "Refresh" icons.Reload false then refresh id
     }
-    if n.kind == State && granted n.view && !projects.busy n.view then {
+    if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
         if !projects.first n.view && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
+        if review.wanted n.view && files.button 57 "Review..." icons.Checkmark true then review.start pane n.view
       }
     }
     if n.kind == Project then {

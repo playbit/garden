@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46 | AskRefName#47
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46 | AskRefName#47 | AskReview#48
 
 type Ask = rec
   kind RequestKind,
@@ -144,7 +144,7 @@ fn refreshcells = {
   }
 }
 
-fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || kind == AskBranch
+fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || kind == AskBranch || kind == AskReview
 
 -- The requests that wait, sent while fewer than OUT are out.
 -- A namespace can span more messages than the inbox holds. Drain
@@ -152,6 +152,7 @@ fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || 
 fn pump g ref std.gateway.Gateway = {
   refreshcells ()
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
+  if review.owed && ask AskReview 0 "" then review.owed = false
   while nsent < nasks && nsent < OUT {
     if nsent > 0 && (exclusive asks[nsent].kind || exclusive asks[0].kind) then return
     if asks[nsent].kind == AskBody || asks[nsent].kind == AskTree then asks[nsent].sent = monotime ()
@@ -198,6 +199,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
   if kind == AskEditor then return editor.sendone g
+  if kind == AskReview then return review.sendone g
   if kind == AskOp then return llm.sendop g asks[i].cell
   let other = asks[i].other
   let q = match kind {
@@ -294,6 +296,7 @@ fn take g ref std.gateway.Gateway, m str = {
     return
   }
   let p = gateway.payload m
+  if asks[0].kind == AskReview && (kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgSourceErr) then return review.receive kind p
   if kind == u32 gateway.MsgDone then {
     var result = -1
     if sized p 16 then { if let d = decode gateway.Done p then result = d.result }
@@ -452,6 +455,7 @@ fn finish result int = {
   }
   if a.kind == AskBody then sources.received a.cell result text
   if a.kind == AskCode then revision.answer a.cell result text err
+  if a.kind == AskReview then review.answered result
   nfresh = 0
   stillrunning = false
   nfreshcaps = 0

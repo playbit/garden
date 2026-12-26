@@ -286,8 +286,8 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
     }
     let n = int (load u32 msg 4) + 8
     if n == msg.len then return record homeout msg
-    let namespace = msg.len >= 12 && load u32 msg 0 == u32 gateway.MsgSource && load u32 msg 8 == u32 gateway.SourceReplaceAll
-    let limit = if namespace then LONG_MAX else 8 + 1376 + gateway.LONG_TEXT_MAX
+    let long = msg.len >= 12 && load u32 msg 0 == u32 gateway.MsgSource && (load u32 msg 8 == u32 gateway.SourceReplaceAll || load u32 msg 8 == u32 gateway.SourceReview)
+    let limit = if long then LONG_MAX else 8 + 1376 + gateway.LONG_TEXT_MAX
     if n < msg.len || n > limit then {
       bad homeout (load u32 msg 0) (load u32 msg 4) gateway.ErrorSize
       return None
