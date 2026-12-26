@@ -1401,7 +1401,7 @@ file are therefore the operations on a branch.
 | List or follow branches | `list`, `lookup`, `wait` |
 | Fork any revision | Create a file with that revision as its body |
 | Rename | `move`. The File ID is the branch's identity and stays |
-| Publish, fast-forward or combine | `replace` on condition of the entry's reviewed revision, with the new revision as the body |
+| Publish, fast-forward or combine | `publish` with the revision that was reviewed and the next one |
 | Close | `delete` |
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
@@ -1411,6 +1411,16 @@ place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body. A project without
 branches refuses both views with `Invalid`.
+
+To review a merge, `common(session, a, b)` on a catalogue session returns
+the revision of every save that two revisions share. Fork the candidate
+with both revisions' saves in one body: `GRDNREV2`, then each 24-byte
+token. The entry keeps the maximal ones in order. Save a file there to
+resolve it. The save has both parents even if its bytes equal one side's.
+`publish(session, target, reviewed, next, request)` then makes the target
+select `next` only if the target still selects `reviewed`. It is a
+`replace` that tries again when something else about the entry changed,
+such as its name. After a lost reply, call `recover` with the request.
 
 ```mermaid
 sequenceDiagram
@@ -1423,7 +1433,7 @@ sequenceDiagram
     F-->>A: receipt
     F-->>R: Ok, the entry differs
     R->>F: exact(the entry's digest) and test it
-    R->>F: replace(Main's entry, reviewed revision) with Anna's revision
+    R->>F: publish(Main's entry, reviewed revision, Anna's revision)
     F-->>R: Ok, or Conflict if Main moved or would lose a save
 ```
 
@@ -1432,19 +1442,29 @@ sequenceDiagram
   saved on another branch.
 - **An entry only grows.** Replacing its body with a revision that lacks
   one of its saves returns `Conflict`. Any installed saves can be given;
-  the entry keeps the maximal ones, at most three.
+  the entry keeps the maximal ones, and more than three return `Full`. An
+  ordinary body in a branch's place returns `Invalid`, and a save this
+  journal lacks `Missing`.
+- **Devices that work apart can leave an entry several assignments.** The
+  branch then shows all their saves together. `head` on the open entry
+  returns each assignment. Those with equal `descriptor[32..64]` select the
+  same revision, as after the same fast-forward on two devices. The next
+  save or publication there replaces them all.
 - **An entry retains everything its revision contains.** To pin a
   revision, give it an entry. A copied digest retains nothing.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
-  waits return `Missing`.
+  waits return `Missing`. A save made on another device before it heard of
+  the close brings the branch back under its File ID, with that save.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. Every view keeps its files in the one tree, so opening a view
   returns `Full` when the tree has no room for it.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
-[A complete example](../tests/fixtures/fs-store/fs_project_branches.g)
+[Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
+[A reviewed merge](../tests/fixtures/fs-store/fs_branch_merge.g) ·
+[Two devices apart](../tests/fixtures/fs-store/fs_branch_offline.g)
 
 ## 4. Aliases and backlinks
 

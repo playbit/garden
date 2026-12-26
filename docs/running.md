@@ -3442,12 +3442,15 @@ free File ID. Later boots can use the project's plain selector too. One
 File ID interval serves all branches. Paired sync of such a project is
 not qualified yet.
 
-`tests/fs-local.py` boots the [branch fixture](../tests/fixtures/fs-store/fs_project_branches.g)
-six times on one disk. One writer alternates between two branches, a pin
-and both views reopen cold, and a review publishes a tested revision.
-`tests/fs-peer.py` mounts an existing project through Init. For the
-fixture alone, build and boot `/tests/fs_project_branches.g.bin` with a fresh
-`disk=`.
+`tests/fs-local.py` boots three fixtures, each over several cold starts of
+its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
+one writer alternates between two branches and a pin reopens. In
+[fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
+merges two branches across a rename and a lost reply. In
+[fs_branch_offline](../tests/fixtures/fs-store/fs_branch_offline.g) two
+devices work apart and take each other's records in opposite orders.
+`tests/fs-peer.py` mounts an existing project through Init. For one
+fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 

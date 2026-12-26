@@ -244,21 +244,44 @@ fn service supplied sys.fs.Mount, mounted std.fs.Status -> int = {
   0
 }
 
-fn main = {
+-- Mount the stage's own epoch and File IDs over this disk's journal, for
+-- clients in the same cell. The service lives as long as the task.
+fn mount name arr 16 byte, kind int, stage int -> task int = {
   use sys.fs
-  var stage = 0
-  while stage < 4 && exists (mark stage) { stage = stage + 1 }
   let tx, rx = channel std.fs.Attach 1
   let first = 2 + stage * 100
-  var m = fs.Mount { root = rx, filesystem = try decode arr 16 byte "weather-branches", error = (if stage == 0 then fs.MOUNT_PROJECT else fs.MOUNT_COLLECTION), first = first, last = first + 99 }
+  var m = fs.Mount { root = rx, filesystem = name, error = kind, first = first, last = first + 99 }
   m.epoch[0] = u64 (stage + 1)
   let mounted = fs.restore m std.fs.Ok
   if mounted != std.fs.Ok then print "branches: mount " (int (u32 mounted)) "\n"
   assert mounted == std.fs.Ok
-  let worker = spawn coro service m mounted
   root = std.fs.Root { tx }
-  if stage == 0 then plain () else if stage == 1 then collection () else if stage == 2 then reopened () else if stage == 3 then together () else finished ()
-  if stage < 4 then { assert fs.membership.journal.write (mark stage) "complete" true == std.fs.Ok }
+  spawn coro service m mounted
+}
+
+-- The first stage this disk has not completed, or the last.
+fn next last int -> int = {
+  for stage in 0..last { if !exists (mark stage) then return stage }
+  last
+}
+
+fn done stage int, last int = {
+  use sys.fs
+  if stage < last then { assert fs.membership.journal.write (mark stage) "complete" true == std.fs.Ok }
   print "fs: branches stage " stage " groups " fs.publication.groups.len " records " fs.history.len "\n"
+}
+
+fn main = {
+  let stage = next 4
+  let kind = if stage == 0 then sys.fs.MOUNT_PROJECT else sys.fs.MOUNT_COLLECTION
+  let worker = mount (try decode arr 16 byte "weather-branches") kind stage
+  match stage {
+    0 => plain ()
+    1 => collection ()
+    2 => reopened ()
+    3 => together ()
+    _ => finished ()
+  }
+  done stage 4
   drop worker
 }
