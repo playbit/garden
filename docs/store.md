@@ -1239,14 +1239,15 @@ refused. The receipt of a save is keyed by its branch as well as its grant.
 
 Admission of a save projects the catalogue through the entry's parents.
 What the entry selects there must equal the save's own context exactly.
-An entry's revision only grows. A catalogue edit that would drop a save
+No edit takes a save away that its author saw on the entry. A catalogue edit that would drop a save
 the entry has returns `Conflict`, one that would put another body over a
 revision or give the entry a kind or an alias `Invalid`, and one that
 needs more than three members `Full`. An edit that only removes a kind or
 an alias is accepted. Concurrent records can still leave an ordinary body
 beside a revision. The entry is no branch until an edit that follows both
-replaces them. A rename or a close by somebody who had seen fewer saves
-can bring a closed entry back with just those. Only a body written in the
+replaces them. A rename by somebody who had seen fewer saves carries just
+those, so once a close has taken the rest, the entry stands with fewer
+saves than it had. Only a body written in the
 catalogue is read as a revision. A file on a branch can hold the same
 bytes.
 

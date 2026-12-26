@@ -176,7 +176,7 @@ fn drop view int = {
 }
 
 -- Mount view zero again after the journal has become a collection, or has
--- failed to. No session is open on it.
+-- failed to. Sessions that are open on it see that as one more change.
 fn remount = {
   drop 0
   publication.rows = rootrow ()

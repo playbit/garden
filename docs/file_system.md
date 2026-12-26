@@ -1470,7 +1470,8 @@ sequenceDiagram
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
   waits return `Missing`. A save made on another device before it heard of
-  the close brings the branch back under its File ID, with that save.
+  the close brings the branch back under its File ID, with that save. A
+  rename there does too, with the saves that device had.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. All open views share the one tree's 4,096 files and folders,
   catalogue included. Opening a view returns `Full` when its files do not
