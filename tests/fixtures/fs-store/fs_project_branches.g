@@ -29,7 +29,9 @@ fn view file int -> std.fs.Session = {
 fn pinned info ref std.fs.FileInfo -> std.fs.Session = {
   let status, s = std.fs.exact (ref root) (try decode std.fs.Digest info.descriptor[32..64])
   assert status == std.fs.Ok
-  try s
+  var exact = try s
+  assert sys.fs.blobs.same (sha256 (selected exact)) info.descriptor[32..64]
+  exact
 }
 
 fn selected s ref std.fs.Session -> std.fs.Revision = {
@@ -100,6 +102,9 @@ fn collection = {
   var trunk = view main.file
   let old = selected trunk
   assert old.len == 32 && sys.fs.blobs.same (sha256 old) main.descriptor[32..64]
+  let nowhere, nothing = fs.branch (ref root) 0
+  assert nowhere == fs.Missing
+  if let _ = nothing then panic "file zero is no branch"
   let first = fs.recover trunk (fs_client.id 1)
   assert first.status == fs.Ok && first.info.file == 2
   let anna = fork s "Anna" old 20
@@ -109,6 +114,7 @@ fn collection = {
   var hers = view anna.file
   var pin = pinned main
   assert (fs.open pin "forecast" fs.WRITE (fs.any ())).status == fs.Denied
+  assert sys.fs.blobs.same (selected pin) old
   let a1 = fs_client.save hers "forecast" "rain" 10
   assert a1.file == 2
   fs_client.body trunk "forecast" "seed"
@@ -129,6 +135,12 @@ fn collection = {
   let now = entry s "Anna"
   assert now.file == anna.file && sys.fs.blobs.same now.descriptor[32..64] (sha256 same)
   fs_client.body s "Anna" same
+  -- An entry has no kind or alias of its own.
+  let label = fs.open s "Anna" fs.EDIT_INFO (fs.any ())
+  var kind = buffer 255 byte
+  for b in "person" { push kind b }
+  assert (fs.setinfo s label.file fs.Kind { kind }).status == fs.Ok
+  assert (fs.close s label.file fs.SYNC (fs_client.id 13)).status == fs.Invalid
 }
 
 fn reopened = {
@@ -153,6 +165,15 @@ fn reopened = {
   let two = fs.recover trunk (fs_client.id 10)
   assert one.status == fs.Ok && two.status == fs.Ok && one.info.file == two.info.file && !fs.same one.info.revision two.info.revision
   assert (fs.recover trunk (fs_client.id 12)).status == fs.Missing
+  -- Both files are File 2, yet Main's version can replace the other.
+  let spare = fork s "Spare" (selected pin) 14
+  var other = view spare.file
+  let mine = fs.open trunk "forecast" fs.READ (fs.any ())
+  let shelf = fs.lookup other 1
+  assert (fs.copybetween trunk mine other shelf "forecast" 0 (fs_client.id 15)).status == fs.Ok
+  fs_client.body other "forecast" "sun"
+  let gone = fs.open s "Spare" fs.READ (fs.any ())
+  assert (fs.delete s gone.file (fs_client.id 16)).status == fs.Ok
   let file = fs_client.save hers "forecast" "storm" 13
   let node = fs.open trunk "forecast" fs.READ (fs.any ())
   assert node.info.file == file.file && fs.same node.info.revision two.info.revision
@@ -252,6 +273,7 @@ fn mount name arr 16 byte, kind int, stage int -> task int = {
   let first = 2 + stage * 100
   var m = fs.Mount { root = rx, filesystem = name, error = kind, first = first, last = first + 99 }
   m.epoch[0] = u64 (stage + 1)
+  m.copydomain = sha256 "branches"
   let mounted = fs.restore m std.fs.Ok
   if mounted != std.fs.Ok then print "branches: mount " (int (u32 mounted)) "\n"
   assert mounted == std.fs.Ok

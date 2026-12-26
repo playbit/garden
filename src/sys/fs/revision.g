@@ -97,24 +97,26 @@ fn mark slot int, ready ref views.Selection = {
   }
 }
 
--- The last revision a commit decoded, for the record it has yet to write.
+-- The revision that the running commit decoded, whose record is yet to be
+-- written. Whatever its result, nothing may find it here afterwards.
 type Recent = rec descriptor std.fs.BlobInfo, tips Tips
 
-global recent Recent
+global recent opt Recent
 
 fn describe tips Tips, created int, modified int -> std.fs.BlobInfo = {
   let bytes = encode tips
   let d = std.fs.blobinfo bytes.len created modified (sha256 bytes)
-  recent = Recent { d, tips }
+  recent = Some Recent { d, tips }
   d
 }
 
 -- The revision that a catalogue body names, or None for an ordinary file.
--- A body is either inline in the record that wrote it, or follows from the
--- save that advanced the branch.
+-- A body is either inline in the catalogue record that wrote it, or follows
+-- from the save that advanced the branch. Files on a branch can hold any
+-- bytes, so none of theirs is a revision.
 fn named d str -> opt Tips = {
   if d.len != 64 || load int d 8 > SIZE then return None
-  if blobs.same d recent.descriptor then return Some recent.tips
+  if let r = recent then if blobs.same d r.descriptor then return Some r.tips
   for j in 0..history.len {
     let i = history.len - 1 - j
     let h = ref history[i]
@@ -123,7 +125,7 @@ fn named d str -> opt Tips = {
       push tips h.stamp
       return Some tips
     }
-    if h.bodyoffset > 0 && blobs.same h.info.descriptor d then {
+    if h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor d then {
       var bytes = arr SIZE byte
       let n = load int d 8
       if compact.read i 0 bytes[0..n] != blobs.Ok then return None
@@ -187,7 +189,7 @@ fn find digest std.fs.Digest -> opt Tips = {
     if blobs.same (sha256 bytes) digest then return parse bytes
   }
   for h in history {
-    if h.bodyoffset > 0 && blobs.same h.info.descriptor[32..64] digest then return named h.info.descriptor
+    if h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor[32..64] digest then return named h.info.descriptor
   }
   None
 }

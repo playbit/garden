@@ -79,10 +79,12 @@ fn renumber first int, stamp std.fs.Token = {
   }
 }
 
+-- A copy cannot replace its own source.
+fn onto occupied int -> bool = blobs.same rows[0].info.filesystem filesystem && occupied >= 0 && rows[0].info.file == tree.nodes[occupied].id
+
 -- Imported IDs are independent. The destination allocates every birth.
 fn publish scope int, parent int, occupied int, name str, mode int, request std.fs.RequestId -> std.fs.Reply = {
   use std.fs
-  if blobs.same rows[0].info.filesystem filesystem && occupied >= 0 && rows[0].info.file == tree.nodes[occupied].id then return fs.Reply { status = fs.Occupied }
   if !room nextid rows.len lastid then return fs.Reply { status = fs.Full }
   renumber nextid fs.Token { epoch, u64 (history.len + 1) }
   trim rows[0].name
@@ -132,5 +134,6 @@ fn start owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = 
   if source != fs.Ok then return fs.Reply { status = source }
   let status = gather scope f.node f.generation q.mode
   if status != fs.Ok then return fs.Reply { status = status }
+  if onto occupied then return fs.Reply { status = fs.Occupied }
   publish scope parent occupied name q.mode q.request
 }
