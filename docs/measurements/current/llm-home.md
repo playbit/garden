@@ -9,4 +9,9 @@ In the separate native q4 harness, reading Qwen's n-gram rows on demand
 reduced GPU weight buffers from 30.69 to 19.96 GiB. Both variants gave
 identical answers and solved 17 of 20 tasks.
 
+On an M5 Max, Home's model passed 14 of 16 held-out requests that existing functions
+could serve or tempt it with. An instruction to reuse them passed 12, and naming
+candidates automatically 11.
+
+- [Dec 25, reuse of existing functions](../home-reuse.md)
 - [Dec 22, Glimmer 1.5 and Qwen4-G on Home tasks](../llm-glimmer.md)
