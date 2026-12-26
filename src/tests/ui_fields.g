@@ -337,7 +337,7 @@ fn selected p u32 -> std.scene.Node = {
   use std.ui std.scene
   for id in 1..ui.sent.len {
     let m = ui.sent[id].n
-    if ui.sent[id].live && ui.sent[id].shown && m.kind == scene.Box && m.parent == p && m.color == ui.latin.SELECTED then return m
+    if ui.sent[id].live && ui.sent[id].shown && m.kind == scene.Box && m.parent == p && m.color == ui.latin.selected then return m
   }
   scene.Node { kind = scene.Group }
 }

@@ -6,6 +6,7 @@
     #include "bedrock/test/stdout.h"
 #else
     #include "bedrock/linux.h"
+    #include "bedrock/sim.h"
 #endif
 
 /* Both descriptors initially reach /dev/console. The boot report has its
@@ -35,6 +36,11 @@ static void record_lock(volatile uint32_t* word) {
 }
 
 int64_t write_record(int64_t fd, const void* buf, uint64_t n) {
+#ifndef BEDROCK_STDOUT_TEST
+    if (bedrock_sim && fd == BEDROCK_STDOUT) {
+        sim_said(buf, n);
+    }
+#endif
     volatile uint32_t* word =
         fd == BEDROCK_STDERR && bedrock_boot_report ? &report_word : &console_word;
     record_lock(word);

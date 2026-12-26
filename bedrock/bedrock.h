@@ -16,8 +16,11 @@
 _Noreturn void bedrock_exit(int64_t code);
 /* A problem in Bedrock itself or in the host: the message, then bedrock_exit(2). */
 _Noreturn void bedrock_die(const char* msg);
-/* The host's CLOCK_MONOTONIC in nanoseconds. */
+/* The host's CLOCK_MONOTONIC in nanoseconds. With sim= the virtual clock
+ * (bedrock/sim.h), so that a wait for a device of the host's own reads
+ * bedrock_host_ns. */
 uint64_t bedrock_now_ns(void);
+uint64_t bedrock_host_ns(void);
 /* The wall clock, nanoseconds since 1970-01-01 UTC: the kernel's
  * CLOCK_REALTIME, which the kernel's RTC driver sets on hardware and
  * bedrock/time.c from the host in a VM (docs/time.md). */
@@ -160,7 +163,7 @@ void bedrock_queue_left(uint32_t endpoint);
  * restart: Bedrock executes itself and boots the boot space (bedrock/boot.h). Under
  * the lock. */
 _Noreturn void bedrock_halt(int again);
-_Noreturn void bedrock_tryboot(void);
+_Noreturn void bedrock_restart_panel(void);
 /* Init made an error Bedrock ends the run for (bedrock/cell.c, cell_dead): in a boot
  * from the boot space its end is a root's, which restarts from current
  * and powers off otherwise; in a test run nothing, and the caller ends the

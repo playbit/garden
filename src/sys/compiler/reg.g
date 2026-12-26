@@ -10,9 +10,28 @@ type Set = arr WORDS u64
 fn add s view u64, v int = { if v != 0 then s[v / 64] = s[v / 64] | u64 1 << u64 (v % 64) }
 fn has s view u64, v int -> bool = s[v / 64] & u64 1 << u64 (v % 64) != 0
 
+-- Return limit when no live ID remains. Skip empty words before
+-- inspecting individual bits, including the prefix already visited.
+fn member s view u64, start int, limit int -> int = {
+  var i = start
+  while i < limit {
+    var bits = s[i / 64] >> u64 (i % 64)
+    if bits != 0 then {
+      while bits & 1 == 0 {
+        bits = bits >> 1
+        i = i + 1
+      }
+      if i < limit then return i
+      break
+    }
+    i = (i / 64 + 1) * 64
+  }
+  limit
+}
+
 fn edge live view u64, f ref ssa.Func, inputs view Set, pred int, target int = {
   if target == 0 then return
-  for i in 0..WORDS { live[i] = live[i] | inputs[target][i] }
+  for i in 0..f.nv / 64 + 1 { live[i] = live[i] | inputs[target][i] }
   let block = f.blocks[target]
   for n in block.first..block.end {
     let v = f.values[n]
@@ -55,15 +74,15 @@ fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
       if v.op == ssa.PHI then {
         for j in block.first..i { if f.values[j].ty != ssa.MEM then add live j }
       }
-      for j in 1..f.nv + 1 {
-        if has live j then {
-          add flow.graph[i] j
-          add flow.graph[j] i
-        }
+      var j = member live 1 (f.nv + 1)
+      while j <= f.nv {
+        add flow.graph[i] j
+        add flow.graph[j] i
+        j = member live (j + 1) (f.nv + 1)
       }
     }
     if v.op == ssa.CALL then {
-      if build then { for k in 0..WORDS { flow.across[k] = flow.across[k] | live[k] } }
+      if build then { for k in 0..f.nv / 64 + 1 { flow.across[k] = flow.across[k] | live[k] } }
       for k in 0..v.b { add live f.args[v.a + k] }
     } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
       add live v.a
@@ -72,7 +91,7 @@ fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
     }
   }
   var changed = false
-  for j in 0..WORDS {
+  for j in 0..f.nv / 64 + 1 {
     if flow.inputs[id][j] != live[j] then changed = true
     flow.inputs[id][j] = live[j]
   }
@@ -135,14 +154,15 @@ fn evict f ref ssa.Func, p ref Plan, flow ref Flow, i int, allowed u64 -> bool =
 -- each register and slot. At an exit include all edge reads before
 -- parallel copies, including the loop latch's back edge.
 fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
+  var held = arr LOCATIONS int
   for id in 1..f.nb + 1 {
-    var held = arr LOCATIONS int
+    for r in 0..FIRST_SLOT + p.slots { held[r] = 0 }
     let block = f.blocks[id]
-    for j in 1..f.nv + 1 {
-      if has flow.inputs[id] j then {
-        if held[p.loc[j]] != 0 then return false
-        held[p.loc[j]] = j
-      }
+    var j = member flow.inputs[id] 1 (f.nv + 1)
+    while j <= f.nv {
+      if held[p.loc[j]] != 0 then return false
+      held[p.loc[j]] = j
+      j = member flow.inputs[id] (j + 1) (f.nv + 1)
     }
     for i in block.first..block.end {
       let v = f.values[i]
@@ -167,7 +187,11 @@ fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
     edge live f flow.inputs id block.no
     add live block.ctrl
     add live f.lengths[id]
-    for j in 1..f.nv + 1 { if has live j && held[p.loc[j]] != j then return false }
+    j = member live 1 (f.nv + 1)
+    while j <= f.nv {
+      if held[p.loc[j]] != j then return false
+      j = member live (j + 1) (f.nv + 1)
+    }
   }
   true
 }
@@ -189,8 +213,10 @@ fn allocate f ref ssa.Func, p ref Plan -> bool = {
     }
     if has flow.across i then allowed = allowed & (0xffffffffffffffff ^ p.clobber)
     var free = allowed
-    for j in 1..i {
-      if has flow.graph[i] j && p.loc[j] < FIRST_SLOT then free = free & (0xffffffffffffffff ^ bit p.loc[j])
+    var j = member flow.graph[i] 1 i
+    while j < i {
+      if p.loc[j] < FIRST_SLOT then free = free & (0xffffffffffffffff ^ bit p.loc[j])
+      j = member flow.graph[i] (j + 1) i
     }
     if free == 0 then {
       if !p.spill || !evict f p flow i allowed then return false

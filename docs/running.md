@@ -249,14 +249,17 @@ for one minute from its first drawing loop, then exits and powers off.
 Use the console to check for `panel: first frame presented`, button events
 and the final frame count.
 
-For the **Home desktop** on the same panel use `gmake pi5-home`. The
-first build needs SSH to the trusted Pi OS installation at `rpi5.local`
-(override with `PI5_HOST`). It copies the Pi's ARM64 Mesa, EGL and loader
-libraries into `_build/pi-gpu`. After a Pi OS graphics upgrade use
-`gmake -W host/pi5/runtime.sh pi5-home` or the same command with
-`pi5-kms`. Keep these development images local.
+For the **Home desktop** on the same panel use `gmake pi5-kms`.
+This builds [Mesa 26.2.8](../host/pi5/runtime.sh) on
+the Mac for surfaceless EGL, GLES and V3D. No Pi connection is needed
+to build. Install Homebrew Bison, pkgconf, Ninja and LLVM. The script
+uses Python 3 to create a private build environment under `_build/mesa`.
+It verifies the source archive against its pinned SHA-256 before
+unpacking. The graphics runtime uses the Debian sysroot below for
+libdrm and the C and C++ runtimes. No GLVND, desktop GL, software
+rasterizer, shader cache, Vulkan or LLVM is packaged with Mesa.
 
-Both targets cross-compile [native Dawn 7895](../host/pi5/kms/dawn.sh)
+The build cross-compiles [native Dawn 7895](../host/pi5/kms/dawn.sh)
 and its wire server. Install CMake, Ninja and Go, and put a Debian
 trixie arm64 sysroot at `_build/kms/sysroot` with libc6-dev, linux-libc-dev,
 libstdc++-14-dev, libdrm-dev, libegl-dev, libgles-dev and dependencies.
@@ -278,15 +281,12 @@ run without an operator port. In that case it receives no input writer.
 Source runs the native G compiler. The service supplies the startup grant.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
-Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
-`bedrock: display: first frame written to fb0`. Home stays up. On exit
-Bedrock requests a restart into the normal system.
+Look for `gpu: backend 8 adapter V3D` and `home: on screen`. Home stays
+up. On exit Bedrock requests a restart into the normal system.
 
-### Experimental direct presentation
+### Direct presentation
 
-`gmake pi5-kms` builds a separate Home trial with the same four boot
-filenames. Keep a copy of the previous files before building. Use the
-same one-shot installation below. The KMS target also needs
+Use the one-shot installation below. The KMS target also needs
 Zstandard (`brew install zstd`) to compress the root, seed store
 and graphics libraries.
 
@@ -296,10 +296,15 @@ to SDR and rotates it on V3D. The first KMS frame sets the CRTC.
 Subsequent frames wait for page flip completion before reusing the
 previous buffer. Look for `panel: KMS frame 2` on the console.
 
-The Pi desktop images show the Garden mark when Bedrock first activates
+The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+
+For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
+warnings and errors on serial along with the Garden logs. Set
+`loglevel=7` in the trial's `garden.txt` for kernel probe details.
+The netconsole build keeps those details enabled.
 
 The desktop expects the Touch Display 2 on DSI1. After display setup
 it checks the GT911 at `11-005d` and asks Linux to probe once more
@@ -454,30 +459,40 @@ program may already be present, in which case there is no compiler job.
 
 1. In Home, open **Source**, edit a definition on main, save and commit
    the draft. For example, change the value of `sys.home.frame.BAR`.
+   Tap **Keys** in the namespace editor to type without a keyboard.
+   **Shift** affects the next character and **#+=** opens punctuation.
 2. Return to main and select **Use this system on…** then **This instance**.
    The request identifies the commit even if main later moves.
-3. On a USB keyboard, press **F12**. Compare the commit on the Pi's
-   review screen with the one in Home. **F11** prepares that source on the
-   Pi and replaces the trial slot. The running desktop stays selected.
-   During a build, use **F12** to return to Home and **F12** again to
-   inspect the result.
-4. Review the resulting build. **F10** selects it for the next start.
-   **F12** closes the review without changing a saved choice.
-5. Hold **F12** and press **F9** to flush the store and restart the
-   development desktop. Save open work first.
+3. Touch both bottom corners together and lift, or press **F12**.
+   Compare the commit on the Pi's review screen with the one in Home.
+   **Prepare** (**F11**) builds that source on the Pi and replaces the
+   trial slot. The running desktop stays selected. During a build, use
+   **Close** (**F12**) to return to Home. Reopen review to see the result.
+4. Review the resulting build. **Select** (**F10**) chooses it for the
+   next start. Each button requires a new tap after its page appears.
+   **Close** leaves the boot choice unchanged.
+5. On the review screen, hold both top corners for one second and lift.
+   Or hold **F12** and press **F9**. This flushes the store and restarts the
+   development desktop. Save open work first. Linux stays up. Bedrock
+   stops the cells and the local services, executes itself and waits
+   for the old processes to exit before opening the selected desktop.
+   The normal boot checks and fallback to the last good root still apply.
+   The power button and paired reboot command still return to Pi OS.
 
 ```mermaid
 flowchart LR
     H[Home] -->|commit| G[Gateway]
     K[USB keyboard] -->|F12| O[Local review]
+    T[Built-in touchscreen] -->|both bottom corners| O
     O -->|inspect| G
     G -->|commit and slots| O
-    O -->|F11 source| I[Init via gateway]
+    O -->|Prepare source| I[Init via gateway]
     I -->|build| C[Source and sys.compiler]
     C -->|trial build| I
-    O -->|F10 build| I
+    O -->|Select build| I
     I -->|current| S[SD store]
-    K -->|F12 + F9| B[Restart via tryboot]
+    K -->|F12 + F9| B[Restart Bedrock]
+    O -->|hold both top corners| B
     B -->|read selection| S
 ```
 
@@ -1845,6 +1860,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
+| Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after a build boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
+| Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
 | Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
@@ -2407,9 +2425,14 @@ edits, breaks, repairs and removes them from another session, and each
 desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
+Run the same two boots with `home_appearance` in place of `home_clock`.
+Each desktop keeps its own [colors](home.md#the-appearance-document) while
+both edit one theme. Expect `home_appearance: ok` from each.
+
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
-to change the offset in Home's Settings and in the text editor, reboot
-and find it kept, with a screenshot of each step. It uses a disposable store.
+to change the offset and the colors in Home's Settings and in the text
+editor, reboot and find them kept, with a screenshot of each step. It uses
+a disposable store.
 
 ### Drawings in Home
 

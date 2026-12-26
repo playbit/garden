@@ -5,6 +5,7 @@
 #include "bedrock/host.h"
 #include "bedrock/linux.h"
 #include "bedrock/print.h"
+#include "bedrock/sim.h"
 
 /* Only PID 1 opens the Pi OS filesystem, before starting any services.
  * Detach it immediately. The private descriptor keeps ext4 alive until
@@ -244,6 +245,10 @@ void ostore_host_sync(void* dev) {
 }
 
 void store_random_id(uint64_t id[2]) {
+    if (bedrock_sim) {
+        sim_random(id, 2 * sizeof id[0]);
+        return;
+    }
     uint8_t* p = (uint8_t*)id;
     uint64_t got = 0;
     for (uint32_t i = 0; i < 16 && got < 16; i++) { /* Bound: 16 turns, a byte each at least */

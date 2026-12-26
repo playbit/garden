@@ -88,6 +88,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
 -- Keep the UI in one coroutine across all entry points. Inlining it in
 -- the boot coroutine adds over 100 KiB to the desktop executable.
 fn run h std.gateway.Home, w std.ui.Window, copies opt rchan bool = {
+  appearance.reset ()
   let app = spawn coro desktop h w copies
   assert await app
 }
@@ -246,6 +247,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
         recv clock.link.answers done => clock.answered done
+        recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
+        recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
@@ -320,6 +323,7 @@ global hadmodal bool
 fn screen = {
   use std.ui
   settings.tick = None
+  appearance.shown = false
   let modal = dialog ()
   let buffered = ui.keyn
   let grabbed = ui.grabbing
@@ -369,6 +373,7 @@ fn arrive = {
 }
 
 fn carry w ref std.ui.Window = {
+  appearance.tend ()
   if launch.closing >= 0 then {
     launch.requestclose launch.closing
     launch.closing = -1

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Change the clock in Home's Settings and in the text editor, then reboot."""
+"""Change the clock and the colors in Home's Settings and in the text editor, then reboot."""
 import argparse
 from importlib import import_module
 import os
@@ -10,15 +10,23 @@ import tempfile
 import time
 
 home = import_module("home-drawings")
-from desktop.recovery import select_window
+from desktop.recovery import caption_menu, select_window
 garden, wait, click = home.garden, home.wait, home.click
 
 
-def date_and_time():
-    home.wait('"Your first drawing"')
+def boot():
+    home.boot()
+    wait('"Your first drawing"')
+
+
+def settings(page):
     select_window(garden, "My Garden")
     click("Settings...")
-    click("Date & Time")
+    click(page)
+
+
+def date_and_time():
+    settings("Date & Time")
     wait('"Display offset"')
 
 
@@ -26,15 +34,146 @@ def command(code, letter):
     garden("input", "key 125 down", f"key {code} down {ord(letter)}", f"key {code} up {ord(letter)}", "key 125 up")
 
 
-def rewrite(text):
-    """Replace the text editor's whole document and save it."""
+def write(text):
+    """Replace everything in the field that has the keys."""
     command(30, "a")
     for c in text:
         down = "key 28 down" if c == "\n" else f"key 30 down {ord(c)} {c.encode().hex()}"
         garden("input", down, "key 28 up" if c == "\n" else f"key 30 up {ord(c)}")
+
+
+def rewrite(text):
+    """Replace the text editor's whole document and save it."""
+    write(text)
     wait('"Unsaved changes"')
     command(31, "s")
     wait('"Saved"')
+
+
+def crowd(shot):
+    """Fill Home with six drawings, then ask it for a seventh window."""
+    for name in "abcdef":
+        select_window(garden, "My Garden")
+        time.sleep(.5)
+        click("Drawings", first=True)
+        time.sleep(.4)
+        home.name("New Drawing", f"Crowd {name}")
+        wait(rf'"Crowd {name}"[\s\S]*"Radius 3"', 60)
+        # The new window is still sliding in.
+        time.sleep(1.5)
+    select_window(garden, "My Garden")
+    time.sleep(.5)
+    click("Date & Time", first=True)
+    wait('"Display offset"')
+    click("Edit as Text")
+    wait('"Close a window to make room, then try again."')
+    shot("crowded")
+    click("Appearance")
+    wait('"This desktop uses these colors."')
+    assert "make room" not in garden("tree")
+    click("This desktop", first=True)
+    click("Edit as Text")
+    wait('"Close a window to make room, then try again."')
+    shot("crowded-appearance")
+    print("Home said why a seventh window did not open")
+
+
+EVENING = (("Windows", "#FFFFFF", "#1E1E1E"), ("Text", "#000000", "#F0F0F0"), ("Accent", "#3C3C3C", "#2F6FD0"),
+           ("Desktop", "#DADFE2", "#101418"), ("Window titles", "#3E4549", "#C8CDD2"), ("Skyview", "#8A9CA9", "#26323C"))
+
+
+def appearance(shot):
+    click("Appearance")
+    wait('"This desktop uses these colors."')
+    shot("builtin")
+    click("Duplicate...")
+    wait('"Name the copy"')
+    write("Evening")
+    click("Create")
+    wait('"Edit as Text"')
+    for name, old, new in EVENING:
+        click(name)
+        click(old)
+        write(new + "\n")
+        wait(f'"{new}"')
+    wait('"Save or discard these changes to open another theme."')
+    shot("trying")
+    click("Save")
+    wait('"Edit as Text"')
+    click("Use on This Desktop")
+    wait('"This desktop uses these colors."')
+    shot("evening")
+    click("Edit as Text")
+    wait('"window = #1E1E1E"')
+    rewrite("# Evening\nwindow = #1E1E1E\ntext = #F0F0F0\naccent = #FFD400\n")
+    wait('"#FFD400"')
+    shot("theme-edited")
+    # Leaving the page ends the theme's program. Coming back starts another.
+    click("Storage")
+    click("Appearance")
+    wait('"#FFD400"')
+    click("Copy Colors")
+    click("This desktop")
+    wait('"#2F6FD0"')
+    # The last of the two is the color field, not its row.
+    click("#26323C")
+    command(47, "v")
+    wait('"These changes have not been saved."')
+    wait('"#FFD400"')
+    shot("pasted")
+    click("Discard")
+    wait('"#2F6FD0"')
+    # Text that is no document is refused with its reason.
+    click("Duplicate...")
+    wait('"Name the copy"')
+    command(30, "a")
+    command(46, "c")
+    click("Cancel")
+    click("#26323C")
+    command(47, "v")
+    wait('"Not pasted. Line 1 does not name one of the seven colors."')
+    shot("refused-paste")
+    # One color may come with spaces around it.
+    click("Duplicate...")
+    wait('"Name the copy"')
+    write("  #8A1234  ")
+    # Typing slides a partly hidden window into view.
+    time.sleep(.5)
+    command(30, "a")
+    command(46, "c")
+    click("Cancel")
+    click("#26323C")
+    command(30, "a")
+    command(47, "v")
+    wait('"#8A1234"')
+    assert "Not pasted" not in garden("tree")
+    garden("input", "key 28 down", "key 28 up")
+    wait('"These changes have not been saved."')
+    garden("halt")
+    boot()
+    settings("Appearance")
+    wait('"This desktop uses these colors."')
+    wait('"#2F6FD0"')
+    shot("evening-rebooted")
+    click("Built-in")
+    click("Use on This Desktop")
+    wait('"This desktop uses these colors."')
+    click("Refresh")
+    wait('"Evening"')
+    # Two windows show the page. The front one keeps its own selection.
+    click("This desktop")
+    caption_menu(garden)
+    click("Open in New Window")
+    time.sleep(1.5)
+    click("#FFFFFF")
+    write("#123456\n")
+    wait('"Windows"[\\s\\S]*"#123456"')
+    shot("two-windows")
+    click("Discard")
+    wait('"This desktop uses these colors."')
+    caption_menu(garden)
+    click("Close Window")
+    print("Home tried a theme, used it and kept it across a reboot")
 
 
 def run(out, tree):
@@ -49,7 +188,7 @@ def run(out, tree):
     shutil.copytree(home.ROOT / "src", tree, ignore=shutil.ignore_patterns("c", "tests", ".base"))
     garden("src", "import", tree)
     garden("halt")
-    home.boot()
+    boot()
     date_and_time()
     wait('"UTC\\+00:00"')
     wait('creates a Clock document')
@@ -74,7 +213,7 @@ def run(out, tree):
     log = home.CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
     garden("halt")
-    home.boot()
+    boot()
     date_and_time()
     wait('"UTC-08:00"')
     wait('"Saved in your Clock document."')
@@ -82,6 +221,9 @@ def run(out, tree):
     click("UTC")
     wait('"UTC\\+00:00"')
     print("Home followed the text editor's saves and kept the offset across a reboot")
+    appearance(shot)
+    crowd(shot)
+    assert ": fault:" not in home.CONSOLE.read_text(errors="replace")
 
 
 if __name__ == "__main__":

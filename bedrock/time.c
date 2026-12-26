@@ -14,6 +14,7 @@
 #include "bedrock/mem.h"
 #include "bedrock/port.h"
 #include "bedrock/print.h"
+#include "bedrock/sim.h"
 #include "bedrock/bedrock.h"
 
 #define TIME_PORT    4                        /* /dev/vport<n>p4, "garden-time" in vzrun */
@@ -243,7 +244,7 @@ static void records_read(void) {
 /* Sleeps a millisecond; 0 once deadline, on the monotonic clock, has passed. */
 static int wait_until(uint64_t deadline_ns) {
     struct linux_timespec ms = { .sec = 0, .nsec = 1000000 };
-    if (bedrock_now_ns() >= deadline_ns) {
+    if (bedrock_host_ns() >= deadline_ns) {
         return 0;
     }
     int64_t r = linux_ppoll(NULL, 0, &ms);
@@ -260,7 +261,7 @@ void time_open(void) {
     /* The port's node is made when the host announces the port, after the
      * console driver's probe, so possibly after init started. */
     char     path[PORT_NODE_SIZE];
-    uint64_t deadline = bedrock_now_ns() + TIME_WAIT_NS;
+    uint64_t deadline = bedrock_host_ns() + TIME_WAIT_NS;
     while (
         (port_fd = port_node_open(TIME_PORT, LINUX_O_RDWR, path)) < 0) { /* Bound: the deadline */
         if (!wait_until(deadline)) {
@@ -272,6 +273,9 @@ void time_open(void) {
             bedrock_die("time=host: the host has not connected the time port");
         }
     }
+    if (bedrock_sim) {
+        return; /* vzrun ends a VM that never asks. The answer is not read. */
+    }
     while (!answered) { /* Bound: the deadline */
         struct linux_pollfd   p = { .fd = (int32_t)port_fd, .events = LINUX_POLLIN, .revents = 0 };
         struct linux_timespec ms = { .sec = 0, .nsec = 1000000 };
@@ -280,7 +284,7 @@ void time_open(void) {
             bedrock_die("time: ppoll failed");
         }
         records_read();
-        if (!answered && bedrock_now_ns() >= deadline) {
+        if (!answered && bedrock_host_ns() >= deadline) {
             bedrock_die("time=host: no answer from the host within a second");
         }
     }

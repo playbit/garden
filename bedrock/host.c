@@ -4,6 +4,7 @@
 #include "bedrock/host.h"
 #include "bedrock/linux.h"
 #include "bedrock/print.h"
+#include "bedrock/sim.h"
 #include "bedrock/bedrock.h"
 
 /* A slot's chunk is published before its thread starts and outlives it.
@@ -35,6 +36,10 @@ uint8_t* host_map_zero(uint64_t size) {
 }
 
 void host_wait(volatile uint32_t* word, uint32_t value) {
+    if (bedrock_sim) {
+        sim_wait(word, value);
+        return;
+    }
     int64_t r = linux_futex_wait(word, value);
     if (r != 0 && r != -LINUX_EAGAIN && r != -LINUX_EINTR)
         bedrock_die("futex wait failed");
@@ -103,6 +108,10 @@ uint32_t host_file_load(const char* path, uint64_t* size, uint64_t max, bool opt
 
 /* The kernel generator was initialized when Bedrock made the store IDs. */
 int64_t host_random(void* buf, uint64_t n) {
+    if (bedrock_sim) {
+        sim_random(buf, n);
+        return (int64_t)n;
+    }
     return linux_getrandom(buf, n);
 }
 
@@ -118,9 +127,17 @@ int64_t host_random(void* buf, uint64_t n) {
  * and sleeps while the slot is free (docs/m6.md 5). */
 static void thread_entry(void* arg) {
     struct cell* c = arg;
+    if (bedrock_sim) {
+        sim_begin();
+    }
     bedrock_lock();
     for (;;) {
-        if (!cell_step(c)) {
+        bool asleep = cell_step(c);
+        if (bedrock_sim) {
+            sim_step(c, asleep); /* the turn is the sleep's place (bedrock/sim.c) */
+            continue;
+        }
+        if (!asleep) {
             continue;
         }
         uint32_t seen = c->wake;
@@ -143,11 +160,18 @@ int64_t host_thread_start(struct cell* c) {
     if (vm_refuse()) {
         return -LINUX_ENOMEM;
     }
-    return linux_clone_thread(
+    int64_t r = linux_clone_thread(
         flags, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, thread_entry, c);
+    if (bedrock_sim && r >= 0) {
+        sim_thread(1 + c->index); /* it waits for the turn, which this thread has */
+    }
+    return r;
 }
 
 void host_wake(volatile uint32_t* word) {
+    if (bedrock_sim) {
+        return; /* who sleeps on it is ready now that it moved (bedrock/sim.c) */
+    }
     if (linux_futex_wake(word, INT32_MAX) < 0) {
         bedrock_die("futex wake failed");
     }
