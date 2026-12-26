@@ -4,3 +4,8 @@
 alternating pairs. Batched C took 2,602 and 2,507.5 ns.
 
 - [Dec 16, conditional receives](../immediate-receive.md)
+
+Built by the native compiler, 16.0 µs and 16.3 µs before a change to its
+channel scan, 12 alternating pairs with overlapping ranges.
+
+- [Dec 25, native pulls](../native-pulls.md)

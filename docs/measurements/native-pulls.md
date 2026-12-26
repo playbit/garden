@@ -1,0 +1,26 @@
+# 2026-12-25, a native coroutine switch looks only at channels in use
+
+Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB
+Mac pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
+EL0 without nesting, one VM at a time. Other work kept the Mac at a load
+of 13 to 20.
+
+At each switch the native runtime looks for pulls that no task waits for
+any more. It went through all 80 channel records, and now stops at the
+highest one a program has used. A new channel takes the lowest free one.
+
+Both programs were built by the native compiler, from a tree with the
+change to `lang/native/coro.c` and one without. They ran on one image,
+in alternating order. No samples were discarded.
+
+| | Pairs | Before, median (range) | After, median (range) |
+|---|---:|---:|---:|
+| `tests.ping_pong`, one cell | 16 | 92.5 ns (91.9 to 93.8) | 53.8 ns (53.1 to 55.3) |
+| `tests.ping`, two cells | 12 | 16.3 µs (13.9 to 17.9) | 16.0 µs (13.2 to 19.6) |
+
+The first is 42% less. The second shows no difference at this spread.
+These programs hold a few channels. One that has held them all gains
+nothing.
+
+The table's size no longer counts either. In a trial with 96 records the
+round trip was 98.2 ns before the change and 53.0 ns after it.
