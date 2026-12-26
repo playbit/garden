@@ -341,7 +341,7 @@ G, stays editable. [sys.review](../src/sys/review.g) compares files that
 Source does not read by their whole bytes.
 
 The three readings stay in one Memory object after the first review. It
-is promised whole, near 530 MiB, and backed only where a review writes.
+is promised whole, about 561 MiB, and backed only where a review writes.
 
 ### Sharing source by hash
 
