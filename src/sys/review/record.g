@@ -117,7 +117,7 @@ fn parse bytes str -> bool = {
     std.blit d.holds bytes[pos + 32..pos + 64]
     let choice = load int bytes (pos + 64)
     if choice < 0 || choice > 2 then return false
-    d.choice = if choice == 0 then Target else if choice == 1 then Source else Edited
+    d.choice = if choice == 0 then Target else if choice == 1 then Source else Accepted
     push decisions d
     pos = pos + 72
   }

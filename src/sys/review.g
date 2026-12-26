@@ -32,9 +32,10 @@ type Item = rec
   key Hash,
   holds Hash
 
--- What the person accepted, for this question, seeing this answer. Target
--- and Source are kept to say so again. Neither one is evidence.
-type Choice = enum#byte Target#0 | Source#1 | Edited#2
+-- What the person answered. Target and Source ask for that side, which a
+-- candidate has once it holds the side's text. Accepted takes exactly
+-- what the candidate held when it was asked, whatever its text.
+type Choice = enum#byte Target#0 | Source#1 | Accepted#2
 
 type Decision = rec key Hash, holds Hash, choice Choice
 
@@ -99,8 +100,14 @@ fn forget = {
   trim texts
 }
 
--- Let go of one set's bytes, so a long review keeps only what it compares.
+-- Take one set away, as before planning again.
 fn release side int = {
+  forget ()
+  drop side
+}
+
+-- Let go of one set's bytes, so a long review keeps only what it compares.
+fn drop side int = {
   if !sets[side].present then return
   sets[side] = Span { }
   var moving = buffer byte
@@ -113,7 +120,6 @@ fn release side int = {
 }
 
 fn give side int, set str = {
-  forget ()
   release side
   sets[side] = piece (ref revisions) set
 }
@@ -408,7 +414,7 @@ fn compared digest Hash, status int = {
   others (outcome == Files) planning
   if outcome != Compared then unread planning
   if planning then {
-    release CANDIDATE
+    drop CANDIDATE
     outcome = Planned
   }
 }
@@ -431,10 +437,24 @@ fn unread planning bool = {
 fn asks kind Kind -> bool = kind == Conflict || kind == Competing || kind == Rebound || kind == Whole || kind == Unread
 
 -- Only the same question with the same answer in place is settled. An
--- edit, a new revision or another meaning opens it again.
+-- edit, a new revision or another meaning opens it again. Asking for a side
+-- settles nothing until the candidate has it, and never where both sides
+-- have the same text with two meanings.
 fn settled item Item -> bool = {
-  for d in decisions { if same d.key item.key && same d.holds item.holds then return true }
+  for d in decisions {
+    if !same d.key item.key then continue
+    if d.choice == Accepted then return same d.holds item.holds
+    if item.kind != Conflict && item.kind != Whole then return false
+    let side = if d.choice == Target then TARGET else SOURCE
+    return alike item side CANDIDATE && !alike item TARGET SOURCE
+  }
   false
+}
+
+fn alike item Item, a int, b int -> bool = {
+  let x = item.pieces[a]
+  let y = item.pieces[b]
+  x.present == y.present && (!x.present || same texts[x.start..x.end] texts[y.start..y.end])
 }
 
 fn open -> int = {
@@ -448,7 +468,9 @@ fn open -> int = {
 fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Files) && open () == 0
 
 -- What a person gave to the source in the last comparison, for planning
--- again. Read it before the inputs change.
+-- again. Read it before the inputs change. A plan by definition takes no
+-- whole G file and one by file takes no definition. Such a question is
+-- open again in the plan.
 --
 -- To take a side in a candidate already edited, plan twice, with the
 -- picks before and after. Then compare those plans as base and source
@@ -469,8 +491,7 @@ fn given out ref buffer byte, kind Kind = {
   }
 }
 
--- Accept what the candidate holds for one item. It replaces an earlier
--- answer to the same question.
+-- Answer one item. It replaces an earlier answer to the same question.
 fn decide item Item, choice Choice = {
   let d = Decision { item.key, item.holds, choice }
   for i in 0..decisions.len {

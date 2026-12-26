@@ -125,8 +125,14 @@ fn check state ref sys.gateway.State = {
   let edited = item review.Conflict "weather.SCALE"
   assert review.same edited.key scale.key && !review.same edited.holds scale.holds
   has edited review.CANDIDATE "const SCALE int = 4"
-  review.decide edited review.Edited
+  review.decide edited review.Source
+  assert !review.ready ()
+  review.decide edited review.Target
+  assert !review.ready ()
+  review.decide edited review.Accepted
   assert review.ready ()
+  review.release review.CANDIDATE
+  assert !review.ready ()
   revisions ()
   weather review.CANDIDATE (text "const SCALE int = 5\n\nconst POLL int = 30\n\n" SHOWN "\nfn trend -> int = 1\n")
   assert ask state (none ()) == 0 && review.open () == 1 && !review.ready ()
@@ -145,6 +151,7 @@ fn check state ref sys.gateway.State = {
 }
 
 -- Take Ben's scale in a candidate that a person has edited elsewhere.
+-- Asked for Ben's side, and the candidate now has it.
 fn retake state ref sys.gateway.State = {
   use sys.review
   var plans = arr 2 review.Span
@@ -165,7 +172,12 @@ fn retake state ref sys.gateway.State = {
   weather review.TARGET (text "-- Mine\n\nconst SCALE int = 2\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
   review.give review.SOURCE kept[plans[1].start..plans[1].end]
   assert ask state (none ()) == 0 && review.open () == 0
+  var mine = buffer byte
+  review.put (ref mine) review.planned
   file "weather.g" (text "-- Mine\n\nconst SCALE int = 3\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
+  revisions ()
+  review.give review.CANDIDATE mine
+  assert ask state (none ()) == 0 && review.ready ()
   trim review.decisions
   print "review: took one side and kept the person's edits\n"
 }
@@ -176,10 +188,41 @@ fn late = {
   revisions ()
   let digest = sha256 (review.request (none ()))
   weather review.TARGET "const SCALE int = 5\n"
-  review.begin ()
-  review.compared digest 0
-  assert review.outcome == review.Unasked && !review.ready ()
+  for n in 0..2 {
+    if n == 1 then review.request (none ())
+    review.begin ()
+    review.compared digest 0
+    assert review.outcome == review.Unasked && !review.ready ()
+  }
   print "review: dropped a late answer\n"
+}
+
+-- Both changed a file Source does not read. Ben's comes into the plan.
+fn whole state ref sys.gateway.State = {
+  use sys.review
+  var picks = review.Picks { }
+  trim review.decisions
+  for n in 0..2 {
+    review.reset ()
+    for side in 0..3 {
+      var set = buffer byte
+      review.add (ref set) "app.g" "fn main = exit 1\n"
+      review.add (ref set) "bindings" "G1\n"
+      review.add (ref set) "city.txt" (if side == 0 then "Oslo" else if side == 1 then "Bergen" else "Lund")
+      review.add (ref set) "note.txt" (if side == 0 then "old" else if side == 1 then "Anna" else "Ben")
+      review.give side set
+    }
+    assert ask state picks == 0
+    file "city.txt" "Bergen"
+    file "note.txt" (if n == 0 then "Anna" else "Ben")
+    review.decide (item review.Whole "city.txt") review.Target
+    review.decide (item review.Whole "note.txt") review.Source
+    assert review.open () == 1 - n && !review.ready ()
+    picks = review.picks ()
+    assert picks.names == 0 && picks.keys.len == 32
+  }
+  trim review.decisions
+  print "review: took one whole file from Ben\n"
 }
 
 -- Nothing is ready until this very candidate was compared.
@@ -193,7 +236,7 @@ fn unasked state ref sys.gateway.State = {
     assert !review.ready ()
     if n == 0 then {
       assert ask state (none ()) == 0
-      review.decide (item review.Conflict "weather.SCALE") review.Edited
+      review.decide (item review.Conflict "weather.SCALE") review.Accepted
       assert review.ready ()
       weather review.CANDIDATE "fn ("
       assert !review.ready ()
@@ -415,6 +458,7 @@ fn main boots rchan sys.gateway.Boot = {
       check (ref state)
       retake (ref state)
       late ()
+      whole (ref state)
       destinations (ref state)
       every (ref state)
       large (ref state)

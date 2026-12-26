@@ -24,7 +24,9 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
     try:
         deadline = time.monotonic() + 60
         while until not in (text := log.read_text(errors="replace")):
-            assert vm.poll() is None and "fault:" not in text and time.monotonic() < deadline
+            assert vm.poll() is None, f"the instance ended with {vm.poll()}"
+            assert "fault:" not in text, "a cell faulted"
+            assert time.monotonic() < deadline, "no answer in a minute"
             time.sleep(.1)
         if not power_cut:
             subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, check=True, timeout=30,

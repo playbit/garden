@@ -164,7 +164,7 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
               source_review.has item review.SOURCE "const SCALE int = 6"
               print "review: compared again after the target moved\n"
             }
-            review.decide item review.Edited
+            review.decide item (if review.alike item review.TARGET review.CANDIDATE then review.Target else review.Accepted)
           }
         }
         opened = opened + review.open ()
