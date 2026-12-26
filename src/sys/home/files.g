@@ -1535,7 +1535,7 @@ global replaceimage bool
 -- One image serves every preview, so a new one ends the earlier preview.
 fn newimage = {
   replaceimage = true
-  views.seen = views.Seen { }
+  if views.seen.drawing then views.seen = views.Seen { }
 }
 
 global images opt wchan std.ui.Asset
@@ -1589,7 +1589,7 @@ fn publish = {
   pictures.sending = false
   if tiles then {
     pairimage = image.Image { }
-    views.seen = views.Seen { }
+    if views.seen.drawing then views.seen = views.Seen { }
     pictures.tiles = pictures.staged
     pictures.image = next
   } else {

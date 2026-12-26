@@ -194,7 +194,7 @@ fn serve actions rchan files.Action, notify wchan files.Answer, out wchan std.sc
         let result = perform (ref live) root (ref s) (clone out) action
         let i = files.working
         if result != std.fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename || action == files.KeepTrial || action == files.DiscardTrial || action == files.Update) then {
-          let shown = reattach (ref live[i]) i (clone out)
+          let shown = reattach (ref live[i]) i false (clone out)
           if shown != std.fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
         }
         try send notify files.Answer { status = result }
@@ -318,7 +318,8 @@ fn output out wchan std.scene.host.Up -> opt wchan std.scene.Msg = {
 }
 
 -- A program's window. Its view can end while the program answers.
-fn present active ref Active, i int, view int, given wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
+-- Closing asks for its window back when a save fails. That is no open.
+fn present active ref Active, i int, view int, opening bool, given wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
   use std.fs std.scene.host
   if !room () then return fs.Full
   let down, inbox = channel std.scene.Msg 16
@@ -335,7 +336,7 @@ fn present active ref Active, i int, view int, given wchan std.open_file.View, c
     until deadline => return fs.Busy
   }
   if response.status != fs.Ok then return response.status
-  if !views.granted view then return fs.Missing
+  if opening && !views.granted view then return fs.Missing
   if !room () then return fs.Full
   if let child = response.child then {
     let deliver, feed = channel std.scene.Msg 16
@@ -354,11 +355,11 @@ fn present active ref Active, i int, view int, given wchan std.open_file.View, c
   fs.Full
 }
 
-fn reattach active ref Active, i int, control wchan std.scene.host.Boot -> std.fs.Status = {
+fn reattach active ref Active, i int, opening bool, control wchan std.scene.host.Boot -> std.fs.Status = {
   if active.window then return std.fs.Ok
   if let held = active.views then {
     active.views = Some (clone held)
-    return present active i files.sheets[i].view held control
+    return present active i files.sheets[i].view opening held control
   }
   std.fs.Offline
 }
@@ -430,7 +431,7 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
       if !fs.same active.revision selected.revision then return fs.Conflict
       if !views.granted view then return fs.Missing
     }
-    return reattach active i (clone control)
+    return reattach active i true (clone control)
   }
   if !room () then return fs.Full
   let testing = requested == files.StartTrial
@@ -483,7 +484,7 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
       until (monotime () + 15sec) => return fs.Busy
     }
     if status != fs.Ok then return status
-    let shown = present active i view (clone given) (clone control)
+    let shown = present active i view true (clone given) (clone control)
     if shown != fs.Ok then return shown
     active.views = Some given
     active.saves = Some saves
