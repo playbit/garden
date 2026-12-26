@@ -94,6 +94,11 @@ fn refuses text str, problem sys.home.appearance.Problem, line int = {
   assert p.problem == problem && p.line == line
 }
 
+fn takes text str -> bool = {
+  let problem, _ = sys.home.appearance.take text
+  problem == sys.home.appearance.Fine
+}
+
 -- What someone sent is tried, and what is no document changes nothing.
 fn formats = {
   use sys.home.appearance sys.home sys.home.look sys.home.document std.ap
@@ -122,13 +127,13 @@ fn formats = {
   for c in "window = #000000\n#" { push full c }
   while full.len < document.LIMIT { push full 45 }
   assert (appearance.compose full q 1).len == document.LIMIT && (appearance.compose full q 32).len == 0
-  assert appearance.take whole && appearance.sheets[0].changed == 0
+  assert takes whole && appearance.sheets[0].changed == 0
   let ask, asks = channel document.Ask 1
   drop asks
   appearance.sheets[0].link.asks = Some ask
-  assert !appearance.take "#8A9CA9" && !appearance.take "8A9CA9" && !appearance.take "window = #1E1E1E\nsky = blue\n"
-  assert appearance.sheets[0].changed == 0 && appearance.take whole && appearance.same (appearance.viewed ()) q
-  assert appearance.take "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
+  assert !takes "#8A9CA9" && !takes "8A9CA9" && !takes "# only a note\n" && !takes "window = #1E1E1E\nsky = blue\n"
+  assert appearance.sheets[0].changed == 0 && takes whole && appearance.same (appearance.viewed ()) q
+  assert takes "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
   assert appearance.same (appearance.parse (appearance.whole ())).palette (appearance.viewed ())
   appearance.discard ()
   readable 0xFFFFFF 0x000000
@@ -136,6 +141,33 @@ fn formats = {
   readable 0x000000 0x4789BC
   readable 0xFFFFFF 0x7A7A7A
   appearance.wear (look.builtin ())
+  late ()
+}
+
+-- News of the theme shown before can come after another one was asked for.
+-- When that one is malformed, neither the page nor Replace may take the
+-- old one's colors for its own.
+fn late = {
+  use sys.home.appearance sys.home sys.home.document std.fs
+  let t = ref appearance.sheets[appearance.THEME]
+  let ask, asks = channel document.Ask 2
+  t.link.asks = Some ask
+  t.link.now.file.file = 5
+  t.palette.window = 0x00BB00
+  appearance.open 6 "Broken"
+  var before = document.State { edition = 1, news = true, file = fs.FileRef { file = 5 } }
+  for c in "window = #00BB00\n" { push before.text c }
+  appearance.answered appearance.THEME (Some before)
+  assert appearance.same (appearance.viewed ()) (home.look.builtin ())
+  var after = document.State { edition = 2, file = fs.FileRef { file = 6 } }
+  for c in "window = blue\n" { push after.text c }
+  appearance.answered appearance.THEME (Some after)
+  assert t.problem == appearance.Number && !t.link.busy
+  assert appearance.same (appearance.viewed ()) (home.look.builtin ())
+  drop asks
+  t.link = document.Link { }
+  t.problem = appearance.Fine
+  appearance.subject = appearance.Desktop
 }
 
 -- Selected words can be read in any colors a desktop may use.
@@ -334,6 +366,11 @@ fn drafts s ref std.fs.Session, one ref Desk, two ref Desk = {
   let settled = tell one Pick 0 0 ""
   assert !settled.changed && settled.failure == fs.Ok
   print "home_appearance: using a theme or copying a draft lost none of the desktop's\n"
+  assert (tell one Copy 0 0 "..").failure != fs.Ok
+  let noted = tell one Copy 0 0 "Noted"
+  assert noted.failure == fs.Ok
+  home_clock.holds s noted.file "window = #EEEEFF\n# later\ntext = #000000\naccent = #3C3C3C\ndesktop = #DADFE2\ntitle = #3E4549\nsky = #8A9CA9\nhighlight = #00C8FF\n"
+  print "home_appearance: a copy that failed once kept its notes\n"
 }
 
 -- Without a document that can be read a new desktop has the built-in

@@ -5,13 +5,13 @@
 -- What one window is entering: the color being changed with its digits as
 -- text, and the name a copy is about to get, whose field takes the keys
 -- once. Spelled is the color the digits were last set to, over a bit that
--- says there is one.
+-- says there is one. Wrong says why an entry or a paste changed nothing.
 type Form = rec
   selected int,
   field std.ui.Field,
   digits arr 8 byte,
   spelled u32,
-  wrong bool,
+  wrong buffer 128 byte,
   naming bool,
   grabs bool,
   namefield std.ui.Field,
@@ -48,7 +48,7 @@ fn view pane ref files.Browser, w int = {
 
 -- One that was removed, never made or left out of the list.
 fn choices f ref Form = {
-  use std.ui.icons
+  use std.ui.icons std.ui std.fs
   let t = ref sheets[THEME]
   let now = ref t.link.now
   if choice 1 "This desktop" icons.Display (subject == Desktop) then pick f Desktop
@@ -64,7 +64,8 @@ fn choices f ref Form = {
     }
   }
   if !listed && (subject == Theme || t.changed != 0) && choice 30 (theme_name ()) icons.File (subject == Theme) then pick f Theme
-  if now.more then std.ui.para "More are in the Appearances folder." look.colors.quiet
+  if now.more then ui.para "More are in the Appearances folder." look.colors.quiet
+  if !t.link.busy && now.shelf.len == 0 && now.status != fs.Ok && now.status != fs.Missing then ui.para (if now.status == fs.Full then "Too many files are open to list the themes. Close a file." else "The themes could not be listed.") look.colors.text
 }
 
 fn choice k int, s str, icon std.ui.icons.Icon, chosen bool -> bool = {
@@ -163,14 +164,16 @@ fn state pane ref files.Browser, f ref Form, p look.Palette = {
   }
   if link.now.status != fs.Ok then {
     ui.para (if link.now.status == fs.Missing then "The document was removed. The colors shown can go in a new one." else "The document could not be opened.") look.colors.text
-    return ui.box { row = true, gap = 6 } {
+    ui.box { row = true, gap = 6 } {
       if link.now.status != fs.Missing && look.button 60 "Try Again" true then document.reread link
-      if theme then copy_button f else if !link.now.unsettled && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
+      if theme then copy_button f else if !link.now.unsettled && legible p && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
+    if !theme && !legible p then about p
+    return
   }
   if s.problem != Fine then {
-    ui.para (refused s) look.colors.text
+    ui.para (refused s.problem s.line) look.colors.text
     ui.para "Repair the document, or replace all of it with the colors shown here." look.colors.quiet
     return ui.box { row = true, gap = 6 } {
       if s.problem != Both && look.button 63 "Edit as Text" true then document.edit link pane.window (title ())
@@ -206,14 +209,14 @@ fn use_button p look.Palette, primary bool = {
   if look.button 66 "Use on This Desktop" primary then use_shown ()
 }
 
--- One theme is open at a time, and its unsaved colors are never dropped.
 fn copy_button f ref Form = {
-  let t = ref sheets[THEME]
-  if t.link.busy || !document.available (ref t.link) || t.changed != 0 && subject != Theme then return
+  if !copies () then return
   if look.button 67 "Duplicate..." false then {
     var s = title ()
     data.add (ref s) " copy"
-    let _ = std.ui.set (ref f.namefield) f.nametext s[0..look.min s.len f.nametext.len]
+    var end = look.min s.len f.nametext.len
+    while end > 0 && end < s.len && s[end] & 192 == 128 { end = end - 1 }
+    let _ = std.ui.set (ref f.namefield) f.nametext s[0..end]
     f.naming = true
     f.grabs = true
     std.ui.again ()
@@ -233,18 +236,18 @@ fn unsaved failure std.fs.Status -> str = match failure {
   _ => "The colors have not been saved."
 }
 
-fn refused s ref Sheet -> buffer 128 byte = {
+fn refused problem Problem, line int -> buffer 128 byte = {
   var out = buffer 128 byte
-  if s.problem == Text || s.problem == Both || s.problem == Faint then {
-    data.add128 (ref out) (match s.problem {
+  if problem == Text || problem == Both || problem == Faint then {
+    data.add128 (ref out) (match problem {
       Text => "The document is not a short text file."
       Both => "The document has two versions from different computers."
       _ => "The document's text or window titles are too hard to read, so the colors stayed."
     })
     return out
   }
-  data.add128 (ref out) (look.num "Line " s.line)
-  data.add128 (ref out) (match s.problem {
+  data.add128 (ref out) (look.num "Line " line)
+  data.add128 (ref out) (match problem {
     Unknown => " does not name one of the seven colors."
     Repeated => " repeats a color."
     _ => " needs a color like #8A9CA9."
@@ -264,7 +267,7 @@ fn named f ref Form = {
   var fits = s.len > 0
   for c in s { if c == 47 then fits = false }
   ui.box { row = true, gap = 6 } {
-    if fits && (look.button 71 "Create" true || done) then {
+    if fits && copies () && (look.button 71 "Create" true || done) then {
       trim name
       for c in s { push name c }
       f.naming = false
@@ -275,7 +278,7 @@ fn named f ref Form = {
       ui.again ()
     }
   }
-  if !fits then ui.para "Use one name without a slash." look.colors.quiet
+  if !fits then ui.para "Use one name without a slash." look.colors.quiet else if !copies () then ui.para (if sheets[THEME].changed != 0 then "Save or discard the open theme's changes first." else "Reading the themes...") look.colors.quiet
 }
 
 fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
@@ -286,12 +289,29 @@ fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
   }
 }
 
+-- A single color goes in the field. Anything longer is a whole document.
+fn pasted f ref Form, text str = {
+  if text.len <= f.digits.len then {
+    let _ = std.ui.paste (ref f.field) f.digits text
+    return
+  }
+  std.ui.again ()
+  trim f.wrong
+  let link = ref (sheet ()).link
+  if link.busy || !document.available link then return data.add128 (ref f.wrong) "The colors were not pasted, since the document was busy. Paste again."
+  let problem, line = take text
+  if problem != Fine then {
+    data.add128 (ref f.wrong) "Not pasted. "
+    data.add128 (ref f.wrong) (refused problem line)
+  }
+}
+
 -- The clipboard's text, when one of these fields asked for it.
 fn paste text str -> bool = {
   for i in 0..files.BROWSERS {
     let f = ref forms[i]
     if clip.asked (ref f.field) then {
-      if !take text then { let _ = std.ui.paste (ref f.field) f.digits text }
+      pasted f text
       return true
     }
     if clip.asked (ref f.namefield) then {
@@ -346,18 +366,18 @@ fn picker f ref Form, now u32 = {
   }
   if f.spelled != now | 0x1000000 then {
     f.spelled = now | 0x1000000
-    f.wrong = false
+    trim f.wrong
     let _ = ui.set (ref f.field) f.digits (hex now)
   }
   let done = entry 90 (ref f.field) f.digits 100 "#8A9CA9"
   if clip.wantpaste && clip.asked (ref f.field) then clip.limit = document.LIMIT
   if done then {
     let value = number f.digits[0..f.field.len]
-    f.wrong = value < 0
-    if value >= 0 then change f.selected (u32 value)
+    trim f.wrong
+    if value >= 0 then change f.selected (u32 value) else data.add128 (ref f.wrong) "Use six digits, as in #8A9CA9."
     ui.again ()
   }
-  if f.wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text else if clip.available then ui.para "Paste copied colors to try them." look.colors.quiet
+  if f.wrong.len > 0 then ui.para f.wrong look.colors.text else if clip.available then ui.para "Paste copied colors to try them." look.colors.quiet
 }
 
 -- A hue of twelve at three fifths of full saturation.

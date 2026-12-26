@@ -67,8 +67,34 @@ fn main = {
   icons p
   p.accent = 0x202020
   icons p
+  p = look.Palette { window = 0x1E1E1E, text = 0xF0F0F0, accent = 0x2F6FD0, desktop = 0x101418, title = 0xC8CDD2, highlight = 0x00C8FF }
+  skies p
+  p.window = 0xFFFFFF
+  p.text = 0x8A8A8A
+  skies p
+  p.text = 0x000000
+  skies p
   look.colors = look.derive (look.builtin ())
   print "home_look: ok\n"
+}
+
+-- Skyview's clock can be read on any sky, and so can its other words as
+-- far as the window's and the text's colors go.
+fn skies given sys.home.look.Palette = {
+  var p = given
+  for r in 0..6 {
+    for g in 0..6 {
+      for b in 0..6 {
+        use sys.home.look
+        p.sky = u32 (r * 51) << 16 | u32 (g * 51) << 8 | u32 (b * 51)
+        let c = look.derive p
+        let solid = look.opaque (look.mix p.window p.text 0xDFF3FF)
+        let under = if c.clock == solid then solid else look.over solid 0.3687 c.sky
+        assert look.contrast c.text under >= 2.9
+        assert look.contrast c.skytext c.sky >= 2 || look.contrast c.skytext c.sky >= look.contrast c.text c.sky && look.contrast c.skytext c.sky >= look.contrast c.window c.sky
+      }
+    }
+  }
 }
 
 -- An icon beside text or on an accent stands out from what it is on.

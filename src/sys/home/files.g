@@ -711,6 +711,7 @@ fn separate pane ref Browser = {
   let root = if folder id then id else parent id
   let window = frame.FILES - i
   windows[i] = Browser { window = window }
+  appearance.page.forms[i] = appearance.page.Form { }
   let other = ref windows[i]
   showplace other Place { root, id, pane.place.target }
   expand other root

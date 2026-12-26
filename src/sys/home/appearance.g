@@ -322,11 +322,17 @@ fn use_shown = {
   if s.link.busy then subject = from_page
 }
 
+-- One theme is open at a time, and its unsaved colors are never dropped.
+fn copies -> bool = {
+  let t = ref sheets[THEME]
+  !t.link.busy && document.available (ref t.link) && (t.changed == 0 || subject == Theme)
+}
+
 -- Make a new theme of the colors shown, notes and all. The desktop's own
 -- unsaved changes go with it.
 fn duplicate = {
   let t = ref sheets[THEME]
-  if t.link.busy || t.changed != 0 && subject != Theme then return
+  if !copies () then return
   let text = whole ()
   moved = subject == Desktop
   t.draft = viewed ()
@@ -344,14 +350,15 @@ fn whole -> buffer document.LIMIT byte = {
   if noted.len > 0 then noted else compose "" (viewed ()) EVERY
 }
 
--- Try the colors of a document someone sent. False when the text is none.
-fn take text str -> bool = {
+-- Try the colors of a document someone sent, unless it names none or
+-- there is something wrong with it.
+fn take text str -> Problem, int = {
   let p = parse text
   var named = 0
   for at_byte in p.places { named = named + at_byte }
-  if p.problem != Fine || named == 0 then return false
+  if p.problem != Fine || named == 0 then return (if named == 0 && p.problem == Fine then Unknown else p.problem), look.max 1 p.line
   for i in 0..COLORS { change i (color p.palette i) }
-  true
+  Fine, 0
 }
 
 -- A theme with unsaved colors stays open and is shown instead. Another
@@ -390,9 +397,11 @@ fn answered i int, message opt document.State = {
 
 -- A desktop keeps the colors it has when its document cannot be used, and
 -- when a new one could not be made. A theme that was never made has none,
--- so its draft is told from the built-in colors.
+-- so its draft is told from the built-in colors. While a read is asked
+-- for, what comes before its answer can be about the file shown before.
 fn adopt i int = {
   let s = ref sheets[i]
+  if s.link.busy && !s.link.saving then return
   let now = ref s.link.now
   s.problem = Fine
   if now.status != std.fs.Ok then return

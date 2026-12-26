@@ -76,7 +76,8 @@ const SHADE u64 = 0x2E66000000000000
 -- A weight given to tone is the color it makes in the built-in palette.
 -- Words on the sky are the lighter of window and text, unless that one is
 -- lost on it. They are white on the built-in sky, where black would have
--- more contrast.
+-- more contrast. The clock lets the sky through where its words can still
+-- be read.
 fn derive p Palette -> Colors = {
   var c = Colors { }
   c.window = opaque p.window
@@ -109,14 +110,25 @@ fn derive p Palette -> Colors = {
   c.sky = opaque p.sky
   let lightwindow = light c.window
   let lighter = if luminance c.window > luminance c.text then c.window else c.text
-  c.skytext = if contrast lighter c.sky >= 2 then lighter else if lighter == c.window then c.text else c.window
+  let darker = if lighter == c.window then c.text else c.window
+  c.skytext = if contrast lighter c.sky >= 2 || contrast lighter c.sky > contrast darker c.sky then lighter else darker
   c.skyfill = clear c.skytext 0.2
   c.skyrow = clear c.skytext 0.15625
   c.skypressed = clear (against c.sky) 0.3
-  c.clock = clear (tone p 0xDFF3FF) 0.3687
+  let glass = tone p 0xDFF3FF
+  c.clock = if contrast c.text (over glass 0.3687 c.sky) >= 3 then clear glass 0.3687 else glass
   c.highlight = opaque p.highlight
   c.removed = if lightwindow then tint c.window 0x3AA03AA03C00 else opaque (mix p.window 0xFF4040 0xC0C0C0)
   c.added = if lightwindow then tint c.window 0x3AD03BA039F0 else opaque (mix p.window 0x40FF60 0xC0C0C0)
+  c
+}
+
+-- An opaque color with some of another over it.
+fn over a u64, alpha f32, b u64 -> u64 = {
+  var c = u64 0x3C00 << 48
+  for i in 0..3 {
+    c = c | std.ui.half (alpha * f32 (channel a i) + (1 - alpha) * f32 (channel b i)) << u64 (16 * i)
+  }
   c
 }
 

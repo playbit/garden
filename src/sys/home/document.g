@@ -170,6 +170,7 @@ const REST Duration = 2sec
 
 -- Between requests this waits for another hand to change the file.
 -- Dropping the wait gives its session back for the next operation.
+-- Without a free session the file was not looked at, so there is no news.
 fn main start Start = {
   use std.fs
   var root = fs.Root { clone start.root.tx }
@@ -192,7 +193,6 @@ fn main start Start = {
     now.news = if asked then false else true
     if let q = asked then perform (ref root) q start.folder else read (ref root) start.folder
     resting = now.status != fs.Ok && now.status != fs.Missing
-    -- Without a free session the file was not looked at, so there is no news.
     if now.news && now.status == fs.Full then {
       now.status = known
       continue
@@ -234,12 +234,14 @@ fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
 -- outcome before saving again, or it makes two files. A rename changes
 -- the revision too. When the text is still the one the draft was made
 -- from there is nothing to ask the person, so save over it once more.
+-- When the document cannot be made, a later save starts from its text.
 fn perform root ref std.fs.Root, q Ask, folder str = {
   use std.fs
   if q.what == Create || q.what == Open then {
     choice = Choice { file = q.file }
     if q.what == Open then commit choice
     trim now.text
+    for c in q.text { push now.text c }
     now.edition = now.edition + 1
     now.readable = fs.Ok
     now.status = fs.Ok
