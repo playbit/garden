@@ -398,7 +398,7 @@ def take_turns(disks):
             logs = [console.read_text(errors="replace") for _, _, console in peers]
             if any(re.search(r"assert failed|bedrock: cell \d+: fault:|panic:|fspeer: refused|link restarted", log) for log in logs):
                 break
-            ready = select.select(ports, [], [], .5)[0]
+            ready = select.select(ports, [], [], 2)[0]
             if not ready and all("bedrock: cell 2: exit 0:" in log for log in logs):
                 return  # and the last saves have crossed
             for sock in ready:

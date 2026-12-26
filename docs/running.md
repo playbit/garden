@@ -3451,8 +3451,10 @@ prints as `fspeer: this mount writes as` 32 hexadecimal digits. `self` is this
 mount when sending. `peer` is whichever mount the other end announces when
 pulling. Name an earlier mount, or a third person whose edits this link
 relays, by those digits on both sides. The value holds 231 bytes. Use fresh
-disjoint birth ranges on writable boots. The trusted host chooses both ports
-and grants. When both ends have nothing left to send, each transport prints
+disjoint birth ranges on writable boots. Only the receiving end checks the
+range: a send grant hands over every record of its writer in the scope, with
+the contents that the record names. The trusted host chooses both ports and
+grants. When both ends have nothing left to send, each transport prints
 `fspeer: in step` with the records that wait and those refused. A record that
 keeps waiting follows a save whose writer no grant names, usually an earlier
 mount.
