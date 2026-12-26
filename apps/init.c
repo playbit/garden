@@ -1515,6 +1515,7 @@ static uint32_t fs_key_len = 10;
 
 static uint8_t fs_branch[16];
 static bool    fs_branched;
+static bool    fs_collection;
 static enum { FS_REOPEN, FS_FORK, FS_BASE } fs_branch_mode;
 
 static const char* fs_selector(const char* p, uint8_t id[16]) {
@@ -1546,6 +1547,11 @@ static void fs_selection(const char* p) {
             fs_branch_mode = FS_BASE;
         else
             fs_branch_mode = FS_REOPEN;
+        /* The service gives a project without branches its first one. */
+        if (length(p, 8) == 8 && !memcmp(p, "branches", 8) && (!p[8] || (p[8] == ':' && p[9]))) {
+            fs_collection = true;
+            p += p[8] ? 9 : 8;
+        }
         fs_branched =
             fs_branch_mode != FS_REOPEN || (length(p, 7) == 7 && !memcmp(p, "branch:", 7));
         if (fs_branched)
@@ -3616,8 +3622,10 @@ static int64_t fs_archive(uint64_t id[2]) {
 }
 
 /* Keep the installed Mount layout. Negative results are errors, zero
- * selects the default filesystem and this success selects a project. */
-#define FS_MOUNT_PROJECT 1
+ * selects the default filesystem, one a project and two a project whose
+ * root is the catalogue of its branches (src/sys/fs.g, Mount). */
+#define FS_MOUNT_PROJECT    1
+#define FS_MOUNT_COLLECTION 2
 struct fs_mount {
     struct sys_cap_slot archive;
     uint64_t            root, id[2], epoch[2];
@@ -3733,7 +3741,7 @@ static int64_t fs_boot(void) {
     memcpy(m.epoch, digest, sizeof m.epoch);
     if (fs_key_len == sizeof fs_key) {
         if (archive > 0)
-            m.error = FS_MOUNT_PROJECT;
+            m.error = fs_collection ? FS_MOUNT_COLLECTION : FS_MOUNT_PROJECT;
         sha256(fs_key, fs_key_len, digest);
         memcpy(m.id, digest, sizeof m.id);
         cell_assert(m.id[0] || m.id[1]);

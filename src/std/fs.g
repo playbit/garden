@@ -40,6 +40,7 @@ const SHARE_EXPORT_RANGE int = 43
 const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
 const SNAPSHOT int = 46
+const REVISION int = 47
 const PATH_MAX int = 4096
 const PART int = 2048
 const CHUNK int = 256
@@ -146,6 +147,80 @@ fn snapshot root ref Root, file int -> Status, opt Session = {
   let pinned = call (ref s) { op = SNAPSHOT }
   if pinned.status != Ok then return pinned.status, None
   Ok, Some s
+}
+
+-- A root whose project has branches names them in one ordinary directory,
+-- its catalogue. A session on it lists, renames and deletes branches as
+-- files. A new branch is a file whose body is a revision, and a review
+-- publishes by replacing the target's body with the revision it checked,
+-- on condition of the entry it compared. The service refuses a body that
+-- leaves out any save the branch already has.
+type Revision = buffer 80 byte
+
+-- What Attach.blob holds to show one branch's files, by its entry's File ID.
+fn branchview file int -> Digest = {
+  var name = arr 32 byte
+  store name 0 file
+  name
+}
+
+fn branch root ref Root, file int -> Status, opt Session = connect root Ordinary (branchview file) 1
+
+-- One immutable revision, by the digest in descriptor[32..64] of an entry.
+fn exact root ref Root, digest Digest -> Status, opt Session = connect root ReadOnly digest 1
+
+-- The bytes of the revision that a branch or exact session shows now.
+fn revision s ref Session -> Status, Revision = {
+  let status, bytes = revisionof (call s { op = REVISION })
+  return status, bytes
+}
+
+-- The revision holding every save that two revisions share, for a session
+-- on the whole catalogue. Full means that its bytes would name more than
+-- three saves.
+fn common s ref Session, a str, b str -> Status, Revision = {
+  var q = Request { op = REVISION, offset = a.len, count = a.len + b.len }
+  if q.count > CHUNK then return Invalid, buffer 80 byte
+  blit q.data[0..a.len] a
+  blit q.data[a.len..q.count] b
+  let status, bytes = revisionof (call s q)
+  return status, bytes
+}
+
+-- Make a branch select next if it still selects the reviewed revision,
+-- named by descriptor[32..64] of its entry. A rename or another change that
+-- leaves the selection alone does not stop it. After a lost reply recover
+-- the request: a second publish finds another selection and refuses.
+fn publish s ref Session, target FileRef, reviewed Digest, next str, request RequestId -> Result = {
+  var last = any ()
+  loop {
+    let entry = lookup s target.file
+    if entry.status != Ok then return entry
+    let _ = close s entry.file 0 { }
+    for i in 0..32 {
+      if entry.info.descriptor[32 + i] != reviewed[i] then return Result { status = Conflict }
+    }
+    if same entry.info.revision last then return Result { status = Conflict }
+    last = entry.info.revision
+    let w = replace s target last
+    if w.status == Conflict then continue
+    if w.status != Ok then return w
+    let wrote, _ = write s w.file 0 next
+    if wrote != Ok then {
+      let _ = close s w.file DISCARD ({ })
+      return Result { status = wrote }
+    }
+    let done = close s w.file SYNC request
+    if done.status != Conflict then return done
+  }
+  Result { status = Offline }
+}
+
+fn revisionof r Reply -> Status, Revision = {
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, bytes
 }
 
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0

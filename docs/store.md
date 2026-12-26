@@ -1199,6 +1199,69 @@ Readers verify bytes against the reconstructed descriptor. Whole MAP
 materializes a standalone blob on demand to keep names, grants and
 dependencies outside the granted Space. The inline record is retained.
 
+### Projects with branches (GRDNFIL9)
+
+A plain project can hold any number of named branches in its one journal.
+Its mounted root is then the **catalogue**, an ordinary filesystem with one
+file per branch, outside every tree the branches select. The body of a
+branch's file is a **revision**, a causally closed set of saves named by
+its maximal members:
+
+| Offset | Bytes | Contents |
+| --- | ---: | --- |
+| 0 | 8 | ASCII `GRDNREV2` |
+| 8 | 24*n* | *n* ≤ 3 publication identities, epoch then serial, strictly ascending as unsigned integers |
+
+Zero identities name the empty project. No member may follow another. The
+branch's stable ID is its file's File ID, so a rename keeps it. An exact
+revision is addressed by the SHA-256 of these bytes, which is also the
+last half of the entry's descriptor.
+
+Every record of such a project is a `GRDNFIL9`: a v7 or v8 payload with
+that tag, then a trailer. Its dependencies are the maximal parents only,
+in v8's order, for either payload.
+
+| From the trailer's start | Bytes | Contents |
+| --- | ---: | --- |
+| 0 | 24*n* | Maximal parents of the entry assignment this save replaces, in v8's order |
+| 24*n* | 8 | File ID of the branch the save advances, zero for an edit of the catalogue |
+| 24*n* + 8 | 8 | Modification time of the entry's new body, zero for the catalogue |
+| 24*n* + 16 | 4 | *n*, zero exactly for the catalogue |
+| 24*n* + 20 | 4 | Payload layout, 7 or 8 |
+
+A save on a branch installs two events or neither: the change to the
+tree, and an assignment of the revision holding just that save to the
+branch's entry. The second is derived and not stored. Its creation time
+is the entry's. A catalogue event has bit 62 of its serial set in memory,
+and an identity with that bit set is refused in a revision. The receipt
+of a save is keyed by its branch as well as its grant.
+
+Admission of a save projects the catalogue through the entry's parents.
+What the entry selects there must equal the save's own context exactly.
+An entry's revision only grows. A catalogue edit that would drop a save
+the entry has returns `Conflict`, one that would put another body over a
+revision `Invalid`, and one that needs more than three members `Full`.
+
+The first catalogue record of a project must select every save it has.
+Their receipts move to that branch. No v7 or v8 record is accepted after
+it. An earlier reader refuses the tag. The journal key, the generation
+limit and the File ID interval are those of the plain project, shared by
+all branches.
+
+```mermaid
+flowchart LR
+  subgraph J["One journal"]
+    F["1 · forecast 'seed'"] --> R["10 · forecast 'rain'"]
+    F --> S["10 · forecast 'sun'"]
+  end
+  subgraph C["Catalogue"]
+    M["Main · File ID 4"]
+    A["Anna · File ID 5"]
+  end
+  A -->|GRDNREV2| R
+  M -->|GRDNREV2| S
+```
+
 ### Local project branches (GRDNBRN1)
 
 A plain project mount can select one local branch for every session.

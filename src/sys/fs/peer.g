@@ -54,18 +54,7 @@ fn publish g Grant, start ref Frame, bytes str -> std.fs.Status = {
     }
   }
   if history.len >= GENERATIONS then return fs.Full
-  if blobs.same bytes[0..8] "GRDNFIL8" then return group_wire.admit "" bytes.len g bytes
-  let stage = cache.stage bytes.len
-  if stage < 0 then return status (blobs.failure stage)
-  let wrote = cache.write 0 bytes
-  if wrote < 0 then {
-    assert recordfinish "" == 0
-    return status (blobs.failure wrote)
-  }
-  let before = publication.domains
-  let result = group_wire.admit "" bytes.len g ""
-  if result != fs.Ok then publication.domains = before
-  result
+  group_wire.receive g bytes
 }
 
 type Stage = rec start Frame, bytes buffer byte

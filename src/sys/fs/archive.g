@@ -24,7 +24,8 @@ fn validbody info ref std.fs.FileInfo -> bool = {
 }
 
 fn newids first int, last int, count int -> bool = {
-  if first < 2 || first > last || count == 0 || count - 1 != last - first || count > tree.NODES - tree.nodes.len then return false
+  let spare, _ = tree.spare ()
+  if first < 2 || first > last || count == 0 || count - 1 != last - first || count > spare then return false
   for entry in tree.nodes { if entry.id >= first && entry.id <= last then return false }
   true
 }
@@ -32,7 +33,7 @@ fn newids first int, last int, count int -> bool = {
 fn targetaccess scope int, target opt std.fs.FileRef -> std.fs.Status = {
   if let to = target then {
     if !blobs.same filesystem to.filesystem then return std.fs.Denied
-    return tree.access scope (tree.byid to.file)
+    return if scope < 0 then std.fs.Missing else tree.access scope (tree.byidin tree.nodes[scope].view to.file)
   }
   std.fs.Ok
 }
@@ -83,7 +84,7 @@ fn replaymeta wire str, saved ref Saved -> std.fs.Status = {
     if targetaccess scope saved.info.alias != fs.Ok then return fs.Damaged
   } else if !tree.sametarget prev.alias saved.info.alias then return fs.Damaged
   if flags & KIND == 0 && !blobs.same prev.kind kind then return fs.Damaged
-  var command = publication.closecmd parent path first flags saved
+  var command = publication.closecmd 0 parent path first flags saved
   publication.local command saved false false
 }
 
@@ -207,7 +208,7 @@ fn restore limit int -> std.fs.Status = {
     } else {
       if !newids first info.file count || existing >= 0 then return fs.Damaged
     }
-    var command = publication.closecmd parent path first BODY saved
+    var command = publication.closecmd 0 parent path first BODY saved
     if publication.local command saved false false != fs.Ok then return fs.Damaged
   }
   fs.Ok
