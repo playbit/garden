@@ -18,12 +18,13 @@ report for `sys.fs.main`, of the 64 in a cell:
 `sys.fs.peer.main` needs one more in each column.
 
 **A cell has 80 channel records, up from 68.** By count of the source, ten
-sessions hold at most 76. `tests.fs_records` brings most of that at once:
+sessions hold at most 78. `tests.fs_records` brings most of that at once:
 every session waits for a held transfer, then a fault arrives for each
 installed inbox and an attachment on both roots. An instrumented build
-reached 72. With 68 records the service ended in 4 of 6 boots, and with 80
-in none of 6. By the same count main's eight sessions could need 70. The
-same load reached 66 there and it lived.
+reached 74, and a variant with a transfer's reply timed into the burst 77.
+With 68 records the service ended in 17 of 20 boots, and with 80 in none
+of 20. By the same count main's eight sessions could need 72. A lighter
+form of the load reached 66 there and it lived.
 
 **The larger table costs 1,440 bytes and no time that shows.** The bytes are
 static data of each G program with coroutines. Round trips over 39

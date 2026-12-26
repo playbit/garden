@@ -37,8 +37,8 @@ fn origin requests rchan arr byte, replies wchan arr byte, id std.fs.Digest, des
   }
 }
 
-fn session root ref std.fs.Root -> std.fs.Session = {
-  let status, opened = std.fs.connect root std.fs.Ordinary (arr 32 byte) 0
+fn session root ref std.fs.Root, scope int -> std.fs.Session = {
+  let status, opened = std.fs.connect root std.fs.Ordinary (arr 32 byte) scope
   assert status == std.fs.Ok
   try opened
 }
@@ -67,6 +67,7 @@ fn refused s ref std.fs.Session = {
 }
 
 -- The service must know the descriptor before a fault can fetch.
+-- The Channel a wait slept on stays until the next change.
 fn main = {
   use std.fs
   var descriptor = arr 64 byte
@@ -93,11 +94,24 @@ fn main = {
   var root = fs.Root { roottx }
   var source = fs.Root { sourcetx }
   {
-    var s = session (ref source)
+    var s = session (ref source) 0
     var q = fs.Request { op = fs.SHARE_RANGE }
     store q.data 0 id
     let r = fs.call s q
     assert r.status == fs.Ok
+  }
+  {
+    var s = session (ref root) 1
+    let made = fs.openat s (fs.any ()) "note" (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+    assert made.status == fs.Ok
+    let closed = fs.close s made.file 0 fs.RequestId { 1, 1 }
+    assert closed.status == fs.Ok
+    let q = fs.Request { op = fs.WAIT, filesystem = closed.info.filesystem, offset = closed.info.file, expected = closed.info.revision }
+    if let port = s.tx then {
+      assert send port q
+      s.tx = Some port
+    }
+    select { until (monotime () + 100ms) => { } }
   }
   var inboxes = arr INBOXES opt wchan fs.Page
   for i in 0..INBOXES {
@@ -112,7 +126,7 @@ fn main = {
   }
   var asking = arr SESSIONS opt fs.Session
   for i in 0..SESSIONS {
-    var s = session (ref source)
+    var s = session (ref source) 0
     var q = fs.Request { op = fs.SHARE_RANGE }
     store q.data 0 (sha256 "another")
     if let port = s.tx then {
@@ -123,8 +137,9 @@ fn main = {
   }
   select { until (monotime () + 200ms) => { } }
   let _, pages = channel fs.Page 1
+  let _, more = channel fs.Page 1
   var pager = attach (ref source) fs.Payload id true 0 (Some pages)
-  var extra = attach (ref root) fs.Ordinary (arr 32 byte) true 1 None
+  var extra = attach (ref root) fs.Ordinary (arr 32 byte) true 1 (Some more)
   for i in 0..INBOXES { fault inboxes i (clone answer) }
   refused pager
   refused extra
