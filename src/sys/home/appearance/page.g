@@ -2,54 +2,57 @@
 -- Only the preview is drawn in colors that are being tried. The actions
 -- are keyed by the texts others wrote, as the clock's are.
 
--- The color being changed, and its digits as text.
-global selected int
+-- What one window is entering: the color being changed with its digits as
+-- text, and the name a copy is about to get, whose field takes the keys
+-- once. Spelled is the color the digits were last set to, over a bit that
+-- says there is one.
+type Form = rec
+  selected int,
+  field std.ui.Field,
+  digits arr 8 byte,
+  spelled u32,
+  wrong bool,
+  naming bool,
+  grabs bool,
+  namefield std.ui.Field,
+  nametext arr 40 byte
 
-global field std.ui.Field
-global digits arr 8 byte
-global spelled u32 = 0xFFFFFFFF
-global wrong bool
-
--- The name a copy is about to get. Its field takes the keys once.
-global naming bool
-
-global grabs bool
-global namefield std.ui.Field
-global nametext arr 40 byte
+global forms arr files.BROWSERS Form
 
 fn view pane ref files.Browser, w int = {
   use std.ui
   shown = true
+  let f = ref forms[frame.FILES - pane.window]
   let t = ref sheets[THEME]
   if subject == Theme && t.link.now.file.file == 0 && t.changed == 0 && !t.link.busy && document.available (ref t.link) then subject = Desktop
   let wide = w >= 480
   ui.box { row = wide, w = ui.FILL, gap = 16 } {
-    ui.box { w = (if wide then 180 else ui.FILL), gap = 2 } { choices () }
+    ui.box { w = (if wide then 180 else ui.FILL), gap = 2 } { choices f }
     preview (viewed ())
   }
-  if naming then return named ()
+  if f.naming then return named f
   let p = viewed ()
   ui.key (200 + (sheet ()).link.others)
   ui.box { w = ui.FILL, gap = 10 } {
-    state pane p
+    state pane f p
     launch.refusal pane.window
   }
   files.rule ()
   ui.box { row = wide, w = ui.FILL, gap = 16 } {
-    ui.box { w = (if wide then 226 else ui.FILL), gap = 2 } { colors p }
-    if subject != Builtin then ui.box { gap = 10 } { picker (color p selected) }
+    ui.box { w = (if wide then 226 else ui.FILL), gap = 2 } { colors f p }
+    if subject != Builtin then ui.box { gap = 10 } { picker f (color p f.selected) }
   }
 }
 
 -- ---- The choice ----
 
 -- One that was removed, never made or left out of the list.
-fn choices = {
+fn choices f ref Form = {
   use std.ui.icons
   let t = ref sheets[THEME]
   let now = ref t.link.now
-  if choice 1 "This desktop" icons.Display (subject == Desktop) then pick Desktop
-  if choice 2 "Built-in" icons.Garden (subject == Builtin) then pick Builtin
+  if choice 1 "This desktop" icons.Display (subject == Desktop) then pick f Desktop
+  if choice 2 "Built-in" icons.Garden (subject == Builtin) then pick f Builtin
   var listed = false
   for i in 0..now.shelf.len {
     let file = now.shelf[i].file
@@ -57,10 +60,10 @@ fn choices = {
     if here then listed = true
     if choice (10 + i) now.shelf[i].name icons.File (subject == Theme && here) then {
       open file now.shelf[i].name
-      naming = false
+      f.naming = false
     }
   }
-  if !listed && (subject == Theme || t.changed != 0) && choice 30 (theme_name ()) icons.File (subject == Theme) then pick Theme
+  if !listed && (subject == Theme || t.changed != 0) && choice 30 (theme_name ()) icons.File (subject == Theme) then pick f Theme
   if now.more then std.ui.para "More are in the Appearances folder." look.colors.quiet
 }
 
@@ -73,9 +76,9 @@ fn choice k int, s str, icon std.ui.icons.Icon, chosen bool -> bool = {
   p.clicked
 }
 
-fn pick subject Subject = {
+fn pick f ref Form, subject Subject = {
   appearance.subject = subject
-  naming = false
+  f.naming = false
   std.ui.again ()
 }
 
@@ -139,12 +142,12 @@ fn preview p look.Palette = {
 
 -- ---- What can be done with it ----
 
-fn state pane ref files.Browser, p look.Palette = {
+fn state pane ref files.Browser, f ref Form, p look.Palette = {
   use std.ui std.fs
   if subject == Builtin then {
     ui.box { row = true, gap = 6 } {
       use_button p true
-      copy_button ()
+      copy_button f
       send_button ()
     }
     return about p
@@ -162,7 +165,7 @@ fn state pane ref files.Browser, p look.Palette = {
     ui.para (if link.now.status == fs.Missing then "The document was removed. The colors shown can go in a new one." else "The document could not be opened.") look.colors.text
     return ui.box { row = true, gap = 6 } {
       if link.now.status != fs.Missing && look.button 60 "Try Again" true then document.reread link
-      if theme then copy_button () else if !link.now.unsettled && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
+      if theme then copy_button f else if !link.now.unsettled && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
   }
@@ -182,7 +185,7 @@ fn state pane ref files.Browser, p look.Palette = {
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
     if theme then use_button p (s.changed == 0)
-    copy_button ()
+    copy_button f
     if s.changed == 0 && link.now.file.file != 0 && look.button 63 "Edit as Text" false then document.edit link pane.window (title ())
     if s.changed == 0 then send_button ()
   }
@@ -204,15 +207,15 @@ fn use_button p look.Palette, primary bool = {
 }
 
 -- One theme is open at a time, and its unsaved colors are never dropped.
-fn copy_button = {
+fn copy_button f ref Form = {
   let t = ref sheets[THEME]
   if t.link.busy || !document.available (ref t.link) || t.changed != 0 && subject != Theme then return
   if look.button 67 "Duplicate..." false then {
     var s = title ()
     data.add (ref s) " copy"
-    let _ = std.ui.set (ref namefield) nametext s[0..look.min s.len nametext.len]
-    naming = true
-    grabs = true
+    let _ = std.ui.set (ref f.namefield) f.nametext s[0..look.min s.len f.nametext.len]
+    f.naming = true
+    f.grabs = true
     std.ui.again ()
   }
 }
@@ -251,24 +254,24 @@ fn refused s ref Sheet -> buffer 128 byte = {
 
 -- ---- Naming a copy ----
 
-fn named = {
+fn named f ref Form = {
   use std.ui
   ui.para "Name the copy" look.colors.text
-  if grabs then ui.grab ()
-  grabs = false
-  let done = entry 70 (ref namefield) nametext 260 "Name"
-  let s = nametext[0..namefield.len]
+  if f.grabs then ui.grab ()
+  f.grabs = false
+  let done = entry 70 (ref f.namefield) f.nametext 260 "Name"
+  let s = f.nametext[0..f.namefield.len]
   var fits = s.len > 0
   for c in s { if c == 47 then fits = false }
   ui.box { row = true, gap = 6 } {
     if fits && (look.button 71 "Create" true || done) then {
       trim name
       for c in s { push name c }
-      naming = false
+      f.naming = false
       duplicate ()
     }
     if look.button 72 "Cancel" false then {
-      naming = false
+      f.naming = false
       ui.again ()
     }
   }
@@ -285,13 +288,16 @@ fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
 
 -- The clipboard's text, when one of these fields asked for it.
 fn paste text str -> bool = {
-  if clip.asked (ref field) then {
-    if !take text then { let _ = std.ui.paste (ref field) digits text }
-    return true
-  }
-  if clip.asked (ref namefield) then {
-    let _ = std.ui.paste (ref namefield) nametext text
-    return true
+  for i in 0..files.BROWSERS {
+    let f = ref forms[i]
+    if clip.asked (ref f.field) then {
+      if !take text then { let _ = std.ui.paste (ref f.field) f.digits text }
+      return true
+    }
+    if clip.asked (ref f.namefield) then {
+      let _ = std.ui.paste (ref f.namefield) f.nametext text
+      return true
+    }
   }
   false
 }
@@ -308,18 +314,18 @@ fn label i int -> str = match i {
   _ => "Highlight"
 }
 
-fn colors p look.Palette = {
+fn colors f ref Form, p look.Palette = {
   for i in 0..COLORS {
     use std.ui
     let rgb = color p i
-    let chosen = i == selected && subject != Builtin
+    let chosen = i == f.selected && subject != Builtin
     let hit = ui.press (40 + i) { row = true, w = ui.FILL, h = 26, padx = 8, gap = 8, across = ui.Center, radius = 4, color = (if chosen then look.colors.selected else 0), hover = (if chosen then look.colors.selected else look.colors.hover) } {
       ui.rect { w = 16, h = 16, radius = 3, color = look.opaque rgb, border = 1, bordercolor = look.colors.outline }
       ui.cut (label i) look.colors.text ui.Start
       ui.label (hex rgb) look.colors.quiet 11 false
     }
     if hit.clicked then {
-      selected = i
+      f.selected = i
       ui.again ()
     }
   }
@@ -327,31 +333,31 @@ fn colors p look.Palette = {
 
 -- Twelve hues from light to dark over a row of greys.
 -- A whole document can be pasted here.
-fn picker now u32 = {
+fn picker f ref Form, now u32 = {
   use std.ui
   for level in 0..7 {
     ui.box { row = true, gap = 2 } {
       for hue in 0..12 {
         let rgb = if level == 6 then u32 0x10101 * u32 (hue * 255 / 11) else shade hue level
         let hit = ui.press (100 + 12 * level + hue) { w = 18, h = 18, radius = 3, color = look.opaque rgb, border = (if rgb == now then 2 else 0), bordercolor = look.colors.text } { }
-        if hit.clicked then change selected rgb
+        if hit.clicked then change f.selected rgb
       }
     }
   }
-  if spelled != now then {
-    spelled = now
-    wrong = false
-    let _ = ui.set (ref field) digits (hex now)
+  if f.spelled != now | 0x1000000 then {
+    f.spelled = now | 0x1000000
+    f.wrong = false
+    let _ = ui.set (ref f.field) f.digits (hex now)
   }
-  let done = entry 90 (ref field) digits 100 "#8A9CA9"
-  if clip.wantpaste && clip.asked (ref field) then clip.limit = document.LIMIT
+  let done = entry 90 (ref f.field) f.digits 100 "#8A9CA9"
+  if clip.wantpaste && clip.asked (ref f.field) then clip.limit = document.LIMIT
   if done then {
-    let value = number digits[0..field.len]
-    wrong = value < 0
-    if value >= 0 then change selected (u32 value)
+    let value = number f.digits[0..f.field.len]
+    f.wrong = value < 0
+    if value >= 0 then change f.selected (u32 value)
     ui.again ()
   }
-  if wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text else if clip.available then ui.para "Paste copied colors to try them." look.colors.quiet
+  if f.wrong then ui.para "Use six digits, as in #8A9CA9." look.colors.text else if clip.available then ui.para "Paste copied colors to try them." look.colors.quiet
 }
 
 -- A hue of twelve at three fifths of full saturation.

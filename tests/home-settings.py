@@ -10,7 +10,7 @@ import tempfile
 import time
 
 home = import_module("home-drawings")
-from desktop.recovery import select_window
+from desktop.recovery import caption_menu, select_window
 garden, wait, click = home.garden, home.wait, home.click
 
 
@@ -132,6 +132,21 @@ def appearance(shot):
     click("Built-in")
     click("Use on This Desktop")
     wait('"This desktop uses these colors."')
+    click("Refresh")
+    wait('"Evening"')
+    # Two windows show the page. The front one keeps its own selection.
+    click("This desktop")
+    caption_menu(garden)
+    click("Open in New Window")
+    time.sleep(1.5)
+    click("#FFFFFF")
+    write("#123456\n")
+    wait('"Windows"[\\s\\S]*"#123456"')
+    shot("two-windows")
+    click("Discard")
+    wait('"This desktop uses these colors."')
+    caption_menu(garden)
+    click("Close Window")
     print("Home tried a theme, used it and kept it across a reboot")
 
 
