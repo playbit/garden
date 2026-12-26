@@ -219,9 +219,6 @@ def customize(pin, out):
     click("Discard")
     wait('"Try Privately..."')
     assert '"Trial controls"' not in garden("tree")
-    # Let the other tiles slide into the discarded trial's slot before
-    # targeting their + buttons.
-    time.sleep(.2)
     select_window(garden, "Pen width")
     caption_menu(garden)
     click("Close Window")
