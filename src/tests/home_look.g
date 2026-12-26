@@ -60,7 +60,30 @@ fn main = {
   p.desktop = 0xDADFE2
   p.title = 0x3E4549
   reads p
+  p.window = 0xFFFFFF
+  p.text = 0x808080
+  icons p
+  p.window = 0x000000
+  icons p
+  p.accent = 0x202020
+  icons p
+  look.colors = look.derive (look.builtin ())
   print "home_look: ok\n"
+}
+
+-- An icon beside text or on an accent stands out from what it is on.
+fn icons p sys.home.look.Palette = {
+  use sys.home.look
+  look.colors = look.derive p
+  let c = look.colors
+  assert look.contrast c.text c.window >= 3
+  assert look.contrast (drawn c.text) c.window >= 3
+  assert look.contrast (drawn c.accenttext) c.accent >= 3
+}
+
+fn drawn ink u64 -> u64 = {
+  use sys.home.look
+  look.opaque (if look.white ink (look.ground ink) then 0xFFFFFF else 0)
 }
 
 fn is name str, got u64, want u64 = if got != want then {

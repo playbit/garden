@@ -172,12 +172,19 @@ fn contrast a u64, b u64 -> float = {
   if x > y then x / y else y / x
 }
 
--- Whether an icon beside words in ink is the kit's white one or its black
--- one. At 0.18 a color has the same contrast with both.
-fn light ink u64 -> bool = luminance ink > 0.18
+-- At 0.18 a color has the same contrast with white as with black.
+fn light color u64 -> bool = luminance color > 0.18
 
-fn icon i std.ui.icons.Icon, ink u64 = sizedicon i ink std.ui.icons.SIZE
-fn sizedicon i std.ui.icons.Icon, ink u64, size int = std.ui.sizedicon i (light ink) size
+-- The kit draws an icon in white or black. Beside words in ink it is white
+-- when they are lighter than the ground they are on. Words at a contrast
+-- of 3 then have icons of at least that, a middle grey's too.
+fn icon i std.ui.icons.Icon, ink u64 = sizedicon i ink (ground ink) std.ui.icons.SIZE
+
+fn sizedicon i std.ui.icons.Icon, ink u64, under u64, size int = std.ui.sizedicon i (white ink under) size
+fn white ink u64, under u64 -> bool = luminance ink > luminance under
+
+-- Words are in the window's color only on an accent nearer the text's.
+fn ground ink u64 -> u64 = if ink == colors.window then colors.text else colors.window
 
 -- ---- Measures ----
 

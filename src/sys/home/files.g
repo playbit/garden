@@ -1101,7 +1101,7 @@ fn sidebar pane ref Browser, width int = {
 
 fn rule = std.ui.rect { w = std.ui.FILL, h = 1, color = look.colors.rule }
 fn heading text str = std.ui.label text look.colors.text 16 true
-fn largeicon icon std.ui.icons.Icon = look.sizedicon icon look.colors.text 32
+fn largeicon icon std.ui.icons.Icon = look.sizedicon icon look.colors.text look.colors.window 32
 fn newdrawing pane ref Browser = if button 2 "New Drawing..." std.ui.icons.Plus true then edit pane Create ""
 
 fn link pane ref Browser, id int, note str, value str = {
