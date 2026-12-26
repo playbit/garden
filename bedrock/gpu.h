@@ -1,8 +1,8 @@
 /* bedrock/gpu.h: Bedrock's part of the GPU ring (docs/m7.md 3; cell/gpu.h): it makes
  * the ring, a Memory object, checks that the host keeps it where it is,
  * tells vzrun where that is on the ring port, and before it executes
- * itself has vzrun let go of it. Bedrock reads and writes nothing in the ring:
- * the cell that holds it and vzrun do. */
+ * itself has vzrun let go of it. Bedrock writes nothing in the ring, and reads
+ * it only in gpu_ring_idle: the cell that holds it and vzrun do. */
 #ifndef BEDROCK_GPU_H
 #define BEDROCK_GPU_H
 
@@ -24,6 +24,10 @@ int64_t     gpu_local_port(void);
 uint32_t gpu_ring_create(uint64_t host_page);
 /* Writes GPU_RING_SETUP on the ring port. After gpu_ring_create, once. */
 void gpu_ring_announce(void);
+/* Whether the host has answered every frame of the cell's and the cell has
+ * taken every answer: a simulated run's clock waits for it (bedrock/sim.c).
+ * Reads the ring's indices and the service's idle word and nothing else. */
+bool gpu_ring_idle(void);
 /* Whether this life of Bedrock made the ring. vzrun maps its memory and may
  * write there until it has let go of it, so the next life, whose pool is
  * on the same memory, comes only after gpu_ring_release. */

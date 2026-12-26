@@ -2371,8 +2371,8 @@ static int closed_link(void* arg, const uint8_t* frame, uint32_t size) {
     return 0;
 }
 
-static void pong_transfer(uint64_t id, uint8_t root[32], int cut) {
-    need(share_fetch(&recipient, id, root), "request Pong by hash");
+static void transfer(uint64_t id, uint8_t root[32], int cut) {
+    need(share_fetch(&recipient, id, root), "request source by hash");
     deliver(&to_author, to_author.size);
     deliver(&to_recipient, to_recipient.size);
     deliver(&to_author, to_author.size);
@@ -2395,7 +2395,7 @@ static void pong_transfer(uint64_t id, uint8_t root[32], int cut) {
     }
     dprintf(
         err_fd,
-        "graphtest: Pong attempt %llu: %u objects, %u encoded object bytes\n",
+        "graphtest: source pack %llu: %u objects, %u encoded object bytes\n",
         (unsigned long long)id,
         recipient.objects,
         recipient.bytes);
@@ -2486,13 +2486,13 @@ static void pong_case(void) {
             share_pin(&ga, main[v], SHARE_PUBLISHED, &closure) == SHARE_OK,
             "publish verified root");
         if (!v) {
-            pong_transfer(1, main[v], 1);
+            transfer(1, main[v], 1);
             need(recipient.objects == 4, "four complete objects before cut");
             uint32_t removed;
             need(
                 share_collect(&gb, &closure, &removed) && !removed,
                 "pending inventory survives collection");
-            pong_transfer(2, main[v], 0);
+            transfer(2, main[v], 0);
             need(recipient.objects == 6, "resume sends only the six missing payloads");
             need(
                 share_drop(&recipient, main[v]) && share_collect(&gb, &closure, &removed)
@@ -2501,7 +2501,7 @@ static void pong_case(void) {
             transcript = fopen(PACK, "w");
             need(transcript != NULL, "open wire fixture");
         }
-        pong_transfer(3 + v, main[v], 0);
+        transfer(3 + v, main[v], 0);
         need(recipient.objects == (v ? 3u : 10u), "cold and edited counts");
     }
     need(
@@ -2716,6 +2716,79 @@ static void pong_case(void) {
         expect(share_list_installed(&gb), 2, "refuse invalid installed-pin flags");
     }
     dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
+}
+
+/* Transfer a file whose first declaration is the second member of a
+ * recursive group. A traversal order alone cannot recover this file. */
+static void namespace_case(void) {
+    uint8_t key[32] = { 52 }, ns[32], play[32], extra[32], secret[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    garden_new(&kv_b, buf_b, &gb, key, 2);
+    author = (struct share_peer){
+        .g = &ga, .send = pong_send, .reserve = pong_reserve, .arg = &to_recipient
+    };
+    recipient = (struct share_peer){
+        .g = &gb, .send = pong_send, .reserve = pong_reserve, .arg = &to_author
+    };
+    to_author = (struct pong_link){ .to = &author };
+    to_recipient = (struct pong_link){ .to = &recipient };
+    const char file[] =
+        "-- Weather\n\ntype Q = rec n opt link P, v int\n\n-- Screen\n\n"
+        "fn main = exit FOO\n\n-- Kept\nconst FOO int = 123\n"
+        "type P = rec n opt link Q, v int\nfn unused -> int = 9\n";
+    const char sibling[] = "fn secret -> int = 10\n";
+    expect(graph_open(&ga, "main", "weather"), 0, "open Weather");
+    expect(graph_replace_all(&ga, "weather", "display", file, sizeof file - 1), 0, "display");
+    expect(graph_put(&ga, "weather", "mine", sibling, sizeof sibling - 1, NULL), 0, "sibling");
+    source_hash("weather", "display.main", play);
+    source_hash("weather", "display.unused", extra);
+    source_hash("weather", "mine.secret", secret);
+    source_hash("weather", "display", ns);
+    need(share_pin(&ga, play, SHARE_PUBLISHED, &closure) == SHARE_OK, "publish function");
+    transfer(13, play, 0);
+    const uint8_t* bytes;
+    need(
+        recipient.objects == 4 && graph_begin(&gb) && !share_lookup(&gb, extra, &bytes)
+            && !share_lookup(&gb, secret, &bytes),
+        "only main, FOO and their texts");
+    graph_end(&gb, 0);
+    need(share_pin(&ga, ns, SHARE_PUBLISHED, &closure) == SHARE_OK, "publish namespace");
+    transfer(14, ns, 0);
+    need(recipient.objects == 8, "namespace, two selectors, group, two type texts and unused pair");
+    uint32_t removed;
+    char     name[DEF_STR_MAX];
+    need(
+        share_drop(&recipient, play) && share_collect(&gb, &closure, &removed) && !removed
+            && graph_begin(&gb) && share_snapshot(&gb, ns, &closure, name) == SHARE_OK && !*name
+            && !gb.ck->root && closure.count == 12 && share_lookup(&gb, extra, &bytes) > 0
+            && !share_lookup(&gb, secret, &bytes),
+        "namespace keeps main and unused, excludes sibling");
+    const struct file* f = &gb.u.files[0];
+    need(gb.u.file_count == 1 && f->src_len < SERIAL, "one source file");
+    memcpy(serial_b, gb.u.src + f->src_off, f->src_len);
+    serial_b[f->src_len] = 0;
+    const char* first = strstr(serial_b, "-- Weather\n\ntype Q");
+    const char* screen = strstr(serial_b, "-- Screen\n\nfn main");
+    const char* foo = strstr(serial_b, "-- Kept\nconst FOO");
+    const char* last = strstr(serial_b, "type P");
+    need(
+        first && screen && foo && last && first < screen && screen < foo && foo < last,
+        "file order, free and attached comments");
+    need(
+        share_walk(&gb, ns, &closure, name) == SHARE_ERROR
+            && share_walk(&gb, play, &closure, name) == SHARE_OK,
+        "only the member can be prepared");
+    graph_end(&gb, 0);
+    struct into buf = { serial_a, 0 };
+    struct out  sink = { into_write, &buf };
+    gb.out = &sink;
+    expect(share_list_installed(&gb), 0, "list programs with only a namespace pinned");
+    gb.out = &log_out;
+    need(!buf.len, "Home offers no launch action for a namespace");
+    need(
+        share_pin(&gb, ns, SHARE_ON_DEMAND, &closure) == SHARE_ERROR && share_drop(&recipient, ns)
+            && share_collect(&gb, &closure, &removed) && removed == 12,
+        "namespace never becomes a run pin");
 }
 
 /* An untrusted inventory can choose the same hash prefix for every entry.
@@ -3012,6 +3085,9 @@ static void recursive_source_case(void) {
         "store mismatched namespace");
     need(graph_begin(&ga) && graph_tree_read(&ga, after, 0) == 2, "refuse mismatched bindings");
     graph_end(&ga, 0);
+    need(
+        share_pin(&ga, after, SHARE_PUBLISHED, &closure) == SHARE_ERROR,
+        "cannot publish mismatched selectors");
     struct session stale = { .name = "stale", .ref = "main" };
     memcpy(stale.root, after, 32);
     need(graph_session_put(&ga, &stale), "name the mismatched snapshot");
@@ -3245,6 +3321,8 @@ static void blob_case(void) {
     ga.transfer_assets = NULL;
 }
 
+void edit_test(struct graph* g, struct out* err);
+
 int main(void) {
     err_fd = dup(2);
     paths_set();
@@ -3256,6 +3334,8 @@ int main(void) {
     work_a = malloc(graph_work_bytes());
     work_b = malloc(graph_work_bytes());
     need(buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL, "memory");
+    store_new(&kv_a, buf_a, &ga, 1);
+    edit_test(&ga, &log_err);
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run(seed);
         phase_two();
@@ -3265,6 +3345,7 @@ int main(void) {
     deleted_case();
     meet_case();
     pong_case();
+    namespace_case();
     inventory_case();
     installed_case();
     recursive_source_case();

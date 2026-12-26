@@ -182,11 +182,21 @@ def check_projects(tmp):
     seed = fs_local.boot(owner, project + ":100-199", program="fs_project")
     assert "fspeer: filesystem " + filesystem.hex() in seed, seed[-3200:]
     transfer(seeded, author(seed), "100-199")
+    # Both sides of the fork replace the same file with the same request.
+    # Each must retain its own assignment and the shared original.
+    branch = "11223344556677889900aabbccddeeff"
+    program = "/apps/fsbranch.g.bin"
+    forked = author(fs_local.boot(owner, project + ":fork:" + branch, program="fs_project", service=program))
     # Same disk, File ID and request ID. The private mount owns an independent history.
     private = author(fs_local.boot(owner, "fsids=100-199", program="fs_project_clock"))
     edit = author(fs_local.boot(owner, project + ":200-299", program="fs_project"))
     fs_local.boot(owner, "", program="fs_project_clock")
 
+    assert edit != forked
+    log = fs_local.boot(owner, project + ":branch:" + branch, program="fs_project_read", service=program)
+    assert author(log) == forked
+    base = fs_local.boot(owner, project + ":base:" + branch, program="fs_project_base", service=program)
+    assert author(base) == author(seed)
     transfer(seeded, edit, "200-299")
     # A fresh recipient must reject the dependent edit and still accept a full replay.
     transfer(empty, edit, "200-299", deny=True)
@@ -197,6 +207,11 @@ def check_projects(tmp):
         assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
+    assert b"GRDNFIL8" in wire and b"Fahrenheit" in wire
+    for allocation in (":300-399", ""):
+        log = fs_local.boot(owner, project + allocation, program="fs_project_values")
+        assert "mixed project values verified" in log, log[-3000:]
+    subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
     escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
     assert b"Weather station" in wire and b"Clock" not in wire and escaped not in wire

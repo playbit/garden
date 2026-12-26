@@ -1860,6 +1860,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
+| Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after a build boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
+| Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
 | Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
@@ -2416,14 +2419,15 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $wo
 _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
 ```
 
-Two named desktops keep separate [Clock documents](home.md#the-clock-document)
-in one filesystem while the test edits, breaks, repairs and removes them
-from another session. The second boot reads both choices back after a
+Two named desktops keep separate [Clock
+documents](home.md#the-clock-document) in one filesystem while the test
+edits, breaks, repairs and removes them from another session, and each
+desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
-to change the offset in Home's Settings, reboot and find it kept, with a
-screenshot of each step. It uses a disposable store.
+to change the offset in Home's Settings and in the text editor, reboot
+and find it kept, with a screenshot of each step. It uses a disposable store.
 
 ### Drawings in Home
 
@@ -2914,9 +2918,10 @@ a colliding File ID on another mount, scope, aliases, a concurrent edit,
 invalid records and an absent pin.
 
 The [training caller](../src/tests/fs_training.g) gives a separately built
-[trainer](../src/tests/fs_trainer.g) a read-only input subtree and a
-writable output subtree. The trainer averages four samples, stores its
-model and copies the samples to output. It also attempts mutations
+[trainer](../src/tests/fs_trainer.g) a snapshot of its input and a
+writable output subtree. The caller replaces a grandchild before the
+trainer opens it. The trainer still averages the original four samples,
+stores its model and copies the original samples to output. It attempts mutations
 through the input session. A second boot reopens the input read-only
 and checks both files and the absence of receipts for refused writes.
 
@@ -3340,7 +3345,11 @@ its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
 name and epoch, tries a missing parent, reconnects and verifies the
 reopened receipts. A plain paired group can arrive before its blob.
-The test checks this case as `Unavailable`.
+An explicit project grant also transfers the bytes of eligible single-file
+closes up to 96 bytes. Give that grant only to a recipient authorized for
+those contents. The test reopens the changed bytes and maps the original.
+It also covers empty, 32, 64, 96 and 97-byte values and a copied body.
+The default mount still exercises `Unavailable` for absent blobs.
 
 The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
@@ -3371,6 +3380,38 @@ Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
+
+### Local project branches
+
+Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
+standalone project. For the first boot choose a fresh random branch ID
+(32 lowercase hex digits, excluding the all-zero ID) and pass
+`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+`fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
+interval for a boot without births. Use one disjoint File ID ledger for
+the whole project across all branches and writable replicas. Keep the
+branch selector alongside any FileRef that must resolve on that branch.
+
+To read the original common state after either side advances, boot with
+`fsids=project:PROJECT:base:BRANCH` and the same branch owner. This
+read-only mount selects exactly the verified trunk prefix. The original
+FileRefs, alternatives and receipts from that prefix remain available.
+WAIT and edits return Denied. Both histories have the same audience.
+
+The fork retains the verified trunk through the last complete publication.
+Each mount rebuilds the shared prefix and its own suffix. Creation commits
+before clients enter. If a reply is lost or the service dies during a
+fork boot, explicitly reopen that ID to check the result. A repeated fork
+refuses an occupied ID. A branch is local to the project audience. Use
+a separate filesystem when access differs. Paired sync, branch deletion
+and pruning are unavailable for these histories.
+
+`tests/fs-peer.py` selects both histories through Init and checks independent
+receipts for the same Weather replacement. `tests/fs-local.py` boots the
+[branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
+on one disk. It exercises simultaneous tips, an alias, separate births,
+orphan suffix and damaged prefix checks, and cold reads of the branch
+and its shared base after both histories advance.
 
 ### Create a private filesystem
 

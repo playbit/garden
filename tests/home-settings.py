@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Change the clock in Home's Settings, reboot and find the same offset."""
+"""Change the clock in Home's Settings and in the text editor, then reboot."""
 import argparse
 from importlib import import_module
 import os
@@ -20,6 +20,21 @@ def date_and_time():
     click("Settings...")
     click("Date & Time")
     wait('"Display offset"')
+
+
+def command(code, letter):
+    garden("input", "key 125 down", f"key {code} down {ord(letter)}", f"key {code} up {ord(letter)}", "key 125 up")
+
+
+def rewrite(text):
+    """Replace the text editor's whole document and save it."""
+    command(30, "a")
+    for c in text:
+        down = "key 28 down" if c == "\n" else f"key 30 down {ord(c)} {c.encode().hex()}"
+        garden("input", down, "key 28 up" if c == "\n" else f"key 30 up {ord(c)}")
+    wait('"Unsaved changes"')
+    command(31, "s")
+    wait('"Saved"')
 
 
 def run(out, tree):
@@ -44,6 +59,18 @@ def run(out, tree):
     wait('"UTC-08:00"')
     wait('"Saved in your Clock document."')
     shot("saved")
+    # Another program edits the same file. Date & Time follows its saves.
+    click("Edit as Text")
+    wait('"offset_minutes = -480"')
+    rewrite("# mine\noffset_minutes = 120\n")
+    wait('"UTC\\+02:00"')
+    shot("edited")
+    rewrite("offset_minutes = noon\n")
+    wait('"Line 1 needs a whole number of minutes."')
+    wait('"UTC\\+02:00"')
+    shot("malformed")
+    rewrite("offset_minutes = -480\n")
+    wait('"UTC-08:00"')
     log = home.CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
     garden("halt")
@@ -54,7 +81,7 @@ def run(out, tree):
     shot("rebooted")
     click("UTC")
     wait('"UTC\\+00:00"')
-    print("Home kept the Clock document's offset across a reboot")
+    print("Home followed the text editor's saves and kept the offset across a reboot")
 
 
 if __name__ == "__main__":

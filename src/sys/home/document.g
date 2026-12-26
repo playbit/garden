@@ -18,7 +18,8 @@ type Ask = rec
 
 -- What the program last found. The edition counts the texts it has read
 -- or saved. A file that cannot be used as text is readable when repaired:
--- Invalid is no short text and Conflict two versions of it.
+-- Invalid is no short text and Conflict two versions of it. News answers
+-- no request. Another hand changed the file.
 type State = rec
   text buffer LIMIT byte,
   edition int,
@@ -26,15 +27,18 @@ type State = rec
   status std.fs.Status,
   readable std.fs.Status,
   failure std.fs.Status,
-  unsettled bool
+  unsettled bool,
+  news bool
 
 -- ---- The page's end ----
 
 -- The base is the edition a draft was made from, so a draft can never be
--- saved over a text the page has not shown.
+-- saved over a text the page has not shown. Others counts the texts that
+-- came from elsewhere.
 type Link = rec
   now State,
   base int,
+  others int,
   failure std.fs.Status,
   busy bool,
   saving bool,
@@ -79,10 +83,17 @@ fn submit l ref Link, q Ask = {
 
 -- Whether the message answers a save, whose result is then l.failure.
 fn answered l ref Link, message opt State -> bool = {
+  std.ui.again ()
+  if let state = message then {
+    if state.edition != l.now.edition && (state.news || !l.saving || state.failure != std.fs.Ok) then l.others = l.others + 1
+    if state.news then {
+      l.now = state
+      return false
+    }
+  }
   let saving = l.saving
   l.busy = false
   l.saving = false
-  std.ui.again ()
   if let state = message then {
     l.now = state
     if saving then {
@@ -112,20 +123,83 @@ global now State
 -- The revision a save must replace.
 global revision std.fs.Token
 
+-- The revision to wait against, usable or not. Waiting against an older
+-- one returns at once, so a file that cannot be found has none. Neither
+-- has one that became an alias, whose target this cannot wait for.
+global seen opt std.fs.Token
+
+-- When a wait or a read fails, the file is read again after this long.
+-- There can be nothing to wait for: the bytes of a revision from another
+-- device can arrive after it, and that is no change. A file that is gone
+-- is only looked for on request.
+const REST Duration = 2sec
+
+-- Between requests this waits for another hand to change the file.
+-- Dropping the wait gives its session back for the next operation.
+-- Without a free session the file was not looked at, so there is no news
+-- and the last reading stands, with the revision to wait against.
 fn main start Start = {
-  var root = std.fs.Root { clone start.root.tx }
-  for q in start.asks {
-    perform (ref root) q
+  use std.fs
+  var root = fs.Root { clone start.root.tx }
+  var resting = false
+  loop {
+    let woke, wakes = channel fs.Status 1
+    let task = if resting then Some (spawn coro rest (clone woke)) else if let known = seen then Some (spawn coro watch fs.Root { clone root.tx } choice.file known (clone woke)) else None
+    var why = fs.Ok
+    let asked = select {
+      recv start.asks next => if let q = next then Some q else return
+      recv wakes reason => {
+        why = try reason
+        None
+      }
+    }
+    drop task
+    resting = why != fs.Ok && why != fs.Missing
+    if resting then continue
+    let known = now.status
+    let against = seen
+    now.news = if asked then false else true
+    if let q = asked then perform (ref root) q else read (ref root)
+    resting = now.status != fs.Ok && now.status != fs.Missing
+    if now.news && now.status == fs.Full then {
+      now.status = known
+      seen = against
+      continue
+    }
     now.file = choice.file
     now.unsettled = unsettled ()
     if !send start.answers now then return
   }
 }
 
+fn rest woke wchan std.fs.Status = {
+  std.time.sleep REST
+  let _ = send woke std.fs.Ok
+}
+
+fn watch given std.fs.Root, target std.fs.FileRef, known std.fs.Token, woke wchan std.fs.Status = {
+  var root = given
+  let status, access = connect (ref root) std.fs.ReadOnly target.file
+  let _ = send woke (if let session = access then {
+    var s = session
+    std.fs.wait (ref s) target known
+  } else status)
+}
+
+-- The session this program just dropped can be the last one the service
+-- has. It is free again on the service's next turn, so ask a few times.
+fn connect root ref std.fs.Root, access std.fs.Access, file int -> std.fs.Status, opt std.fs.Session = {
+  for _ in 0..8 {
+    let status, session = std.fs.connect root access (arr 32 byte) file
+    if status != std.fs.Full then return status, session
+  }
+  return std.fs.Full, None
+}
+
 fn unsettled -> bool = choice.file.file == 0 && choice.request.client != 0
 
 -- Each request opens a session and gives it back. The open drawings can
--- hold all but one of the service's eight. Settle a creation of unknown
+-- hold most of the service's ten. Settle a creation of unknown
 -- outcome before saving again, or it makes two files. A rename changes
 -- the revision too. When the text is still the one the draft was made
 -- from there is nothing to ask the person, so save over it once more.
@@ -150,7 +224,8 @@ fn perform root ref std.fs.Root, q Ask = {
 
 fn read root ref std.fs.Root = {
   use std.fs
-  let connected, access = fs.session root
+  seen = None
+  let connected, access = connect root fs.Ordinary 1
   now.status = connected
   if let session = access then {
     var s = session
@@ -169,6 +244,7 @@ fn read root ref std.fs.Root = {
     var fresh = buffer LIMIT byte
     let loaded = body (ref s) file (ref fresh)
     let _ = fs.close (ref s) file.file 0 { }
+    if loaded != fs.CrossFilesystem then seen = Some file.info.revision
     if loaded == fs.Ok || loaded == fs.Invalid || loaded == fs.Conflict then accept loaded fresh file.info.revision else now.status = loaded
   }
 }
@@ -215,7 +291,7 @@ fn write root ref std.fs.Root, name str, fresh str -> std.fs.Status = {
   if id.client == 0 then return fs.Unavailable
   var result = fs.Result { }
   for attempt in 0..2 {
-    let connected, access = fs.session root
+    let connected, access = connect root fs.Ordinary 1
     if let session = access then {
       var s = session
       result = if attempt == 0 then publish (ref s) name fresh id else fs.recover (ref s) id
@@ -229,6 +305,7 @@ fn write root ref std.fs.Root, name str, fresh str -> std.fs.Status = {
     choose result.info
     commit choice
   }
+  seen = Some result.info.revision
   accept fs.Ok fresh result.info.revision
   fs.Ok
 }

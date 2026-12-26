@@ -5,7 +5,7 @@
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
-type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Ends#7
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Hears#7 | Breaks#8 | Vanishes#9 | Ends#10 | Rests#11
 
 type Shown = rec
   offset int,
@@ -17,16 +17,38 @@ type Shown = rec
 
 fn hear = select { recv sys.home.clock.link.answers state => sys.home.clock.answered state }
 
+-- Longer than a document's cell rests before it looks again.
+fn nap woke wchan bool = {
+  std.time.sleep 3sec
+  let _ = send woke true
+}
+
 -- Run the page's state and the production document cell, without a
--- window. An early press comes before the first read has answered.
+-- window. An early press comes before the first read has answered. It
+-- hears of other editors only where a step waits for that, so every
+-- other press is made from the text it last showed.
 fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
-  use sys.home.clock sys.home sys.home.document
-  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) std.fs.Root { root })
+  use sys.home.clock sys.home sys.home.document std.fs
+  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) fs.Root { root })
   if early != 0 then clock.change early
   while clock.link.busy { hear () }
   for step in steps {
     match step.what {
       Look => document.reread (ref clock.link)
+      Hears => while clock.offset != step.value || clock.problem != clock.Fine { hear () }
+      Breaks => while clock.problem == clock.Fine { hear () }
+      Vanishes => while clock.link.now.status != fs.Missing { hear () }
+      Rests => {
+        let woke, wakes = channel bool 1
+        let napping = spawn coro nap woke
+        loop {
+          select {
+            recv clock.link.answers state => clock.answered state
+            recv wakes _ => break
+          }
+        }
+        drop napping
+      }
       Ends => {
         clock.link.child = None
         while document.available (ref clock.link) { hear () }
@@ -126,6 +148,62 @@ fn rename s ref std.fs.Session, id int, name str = {
   fs_namespace.release s folder.file
 }
 
+-- Beside the test's own session and a waiting one for each desktop, take
+-- all the rest. A save has only the session its wait gives back.
+-- When that one is taken too, the file is followed once it is free.
+const LEFT int = sys.fs.SESSIONS - 2
+
+fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
+  use std.fs
+  var held = buffer LEFT fs.Session
+  for _ in 1..LEFT {
+    let status, session = fs.session root
+    assert status == fs.Ok
+    push held (try session)
+  }
+  for i in 0..100 {
+    let step = tell desk Change (if i % 2 == 0 then 15 else -15)
+    assert step.failure == fs.Ok && step.status == fs.Ok && !step.draft
+  }
+  print "home_clock: 100 saves beside a desktop's worth of open drawings\n"
+  let got, took = channel fs.Session 1
+  let grab = spawn coro take fs.Root { clone root.tx } got
+  for i in 0..1000 {
+    if held.len == LEFT then break
+    let _ = tell desk Change (if i % 2 == 0 then 15 else -15)
+    let _ = tell desk Discard 0
+    select {
+      recv took session => push held (try session)
+      default => { }
+    }
+  }
+  drop grab
+  assert held.len == LEFT
+  let kept = tell desk Rests 0
+  assert kept.status == fs.Ok && kept.problem == sys.home.clock.Fine
+  let pressed = tell desk Change 15
+  assert pressed.failure == fs.Full && pressed.status == fs.Ok && pressed.draft
+  let _ = tell desk Discard 0
+  print "home_clock: the last reading stood while every session was taken\n"
+  put s kept.file "offset_minutes = 90\n"
+  trim held
+  assert (tell desk Hears 90).status == fs.Ok
+  assert (tell desk Change 255).offset == 345
+  print "home_clock: the file was followed again once a session was free\n"
+}
+
+fn take given std.fs.Root, got wchan std.fs.Session = {
+  var root = given
+  loop {
+    let status, session = std.fs.session (ref root)
+    if status == std.fs.Ok then {
+      try send got (try session)
+      return
+    }
+    yield ()
+  }
+}
+
 fn main tx wchan std.fs.Attach = {
   use std.fs sys.home.clock sys.home.document
   formats ()
@@ -149,10 +227,13 @@ fn main tx wchan std.fs.Attach = {
     assert other.offset == 60 && other.file != made.file
     assert (tell (ref one) Look 0).offset == -480
     print "home_clock: two desktops keep separate documents\n"
+    put (ref s) made.file "# mine\noffset_minutes = 45\n"
+    assert (tell (ref one) Hears 45).status == fs.Ok
+    print "home_clock: another editor's save showed without being asked for\n"
     put (ref s) made.file "# mine\noffset_minutes = 120\n"
     let stale = tell (ref one) Change 15
     assert stale.failure == fs.Conflict && stale.draft && stale.offset == 120
-    assert (tell (ref one) Save 0).offset == -465
+    assert (tell (ref one) Save 0).offset == 60
     put (ref s) made.file "# mine\noffset_minutes = 90\n"
     let twice = tell (ref one) Twice (-60)
     assert twice.failure == fs.Conflict && twice.draft && twice.offset == 90
@@ -166,14 +247,14 @@ fn main tx wchan std.fs.Attach = {
     assert (tell (ref one) Change (-15)).offset == -465
     print "home_clock: stale save refused, kept as a draft, rename followed\n"
     put (ref s) made.file "offset_minutes = noon\n"
-    let bad = tell (ref one) Look 0
+    let bad = tell (ref one) Breaks 0
     assert bad.problem == clock.Number && bad.offset == -465 && bad.status == fs.Ok
     holds (ref s) made.file "offset_minutes = noon\n"
     put (ref s) made.file "offset_minutes = 330\n"
-    let repaired = tell (ref one) Look 0
+    let repaired = tell (ref one) Hears 330
     assert repaired.problem == clock.Fine && repaired.offset == 330
     put (ref s) made.file "?"
-    assert (tell (ref one) Look 0).problem == clock.Unknown
+    assert (tell (ref one) Breaks 0).problem == clock.Unknown
     assert (tell (ref one) Replace 0).problem == clock.Fine
     holds (ref s) made.file "offset_minutes = 330\n"
     let kept = "# mine\noffset_minutes = noon\n"
@@ -186,6 +267,16 @@ fn main tx wchan std.fs.Attach = {
     assert (tell (ref one) Replace 0).offset == 330
     print "home_clock: malformed text kept the last offset until repaired or replaced\n"
     let shared = fs_client.save (ref s) "Settings/Shared" "offset_minutes = 30\n" 900
+    fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO (fs_aliases.target shared) 902
+    let away = tell (ref one) Change 15
+    assert away.status == fs.CrossFilesystem && away.offset == 330
+    let _ = tell (ref one) Discard 0
+    fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO fs.Alias { None } 903
+    put (ref s) made.file "offset_minutes = 315\n"
+    assert (tell (ref one) Hears 315).status == fs.Ok
+    put (ref s) made.file "offset_minutes = 330\n"
+    assert (tell (ref one) Hears 330).status == fs.Ok
+    print "home_clock: a document that could not be read was followed again once it could\n"
     fs_aliases.metadata (ref s) "Settings/Los Angeles" fs.EDIT_INFO (fs_aliases.target shared) 901
     let aliased = tell (ref one) Change 15
     assert aliased.status == fs.CrossFilesystem && aliased.failure == aliased.status && aliased.draft && aliased.offset == 330
@@ -196,6 +287,7 @@ fn main tx wchan std.fs.Attach = {
     let file = fs.lookup (ref s) instead.file
     assert (fs.delete (ref s) file.file (std.session.request ())).status == fs.Ok
     fs_namespace.release (ref s) file.file
+    assert (tell (ref one) Vanishes 0).offset == 330
     let gone = tell (ref one) Change 15
     assert gone.status == fs.Missing && gone.failure == fs.Missing && gone.offset == 330
     let _ = tell (ref one) Discard 0
@@ -204,6 +296,7 @@ fn main tx wchan std.fs.Attach = {
     let latest = tell (ref one) Change 15
     assert latest.offset == 345
     print "home_clock: a removed document kept its offset and was created again\n"
+    crowded (ref root) (ref s) (ref one)
   }
   let before = tell (ref one) Look 0
   let ended = tell (ref one) Ends 0

@@ -27,9 +27,9 @@ the closure after the filesystem retains every exported blob.
 ## Waiting for a file to change
 
 A reader can [wait for a revision to change](file_system.md#waiting-for-a-change).
-[Home's clock](home.md#editing-settings) and an editor showing an open
-document are its intended first users. Keep parsing and the last usable
-value with them.
+[Home's clock](home.md#the-clock-document) and the
+[text editor](running.md#editing-a-supplied-text-file) do. Keep parsing
+and the last usable value with them.
 
 ## Versioned directories
 
@@ -123,6 +123,8 @@ existing scoped writer checks. Measure many inactive collections with
 only a few open before choosing how many owners to keep resident.
 
 ### Small changes to ordinary files
+
+[Measured costs of whole files, packed spans and byte ranges](measurements/file-edits.md)
 
 Compare whole replacement, definition spans and general byte-range
 replacement on identical inputs. Try a group of nonoverlapping ranges

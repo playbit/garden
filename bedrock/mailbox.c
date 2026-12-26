@@ -1790,7 +1790,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         return n == 0 ? clipboard_send(c, s, peer, payload) : SYS_E_INVALID;
     }
     if (udp_peer(peer)) {
-        return n == 0 ? udp_send(payload, s->c) : SYS_E_INVALID;
+        return n == 0 ? udp_send(peer, payload, s->c) : SYS_E_INVALID;
     }
     uint32_t port = port_of_endpoint(peer);
     if (port != PORT_COUNT) {

@@ -246,7 +246,7 @@ $(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test 
 # The source graph's model test (lang/test/graph_test.c, docs/source_plan.md
 # L3c): the graph without lang's command line, under ASan and UBSan like
 # the store's tests below, on two stores in memory.
-GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c $(LANG_LIB)
+GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c lang/test/edit_test.c $(LANG_LIB)
 $(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
@@ -312,6 +312,19 @@ $(B)/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h l
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+
+# The storage world of the simulator (docs/sim.md): the same core and
+# Bedrock's own device loops over a drive with pending and durable writes.
+$(B)/simstore: tests/sim/storage.c bedrock/store_device.c lib/ostore.c lib/sha256.c tests/sim/linux.h $(wildcard bedrock/*.h) cell/sys.h lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto -include tests/sim/linux.h $(filter %.c,$^) -o $@
+
+$(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/storage*.sim)
+	@echo "test $<"
+	@python3 tests/sim.py storage
+	@touch $@
 
 $(B)/ostoretest.ok: $(B)/ostoretest
 	@echo "test $<"
@@ -859,7 +872,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@touch $@
 
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
-    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
+    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/bedrock
 

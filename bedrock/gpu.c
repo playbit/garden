@@ -74,10 +74,11 @@ _Static_assert(GPU_PIECE == SYS_BLOCK_SIZE, "a piece of the ring is a block of t
  * power-off. */
 #define RELEASE_WAIT_NS 2000000000u
 
-static uint64_t address[GPU_PIECES]; /* guest-physical, of each piece */
-static int      created;
-static int64_t  ring_port = -1;
-static uint32_t export_id; /* the ring's export, on a host with /dev/kwshm; else 0 */
+static uint64_t               address[GPU_PIECES]; /* guest-physical, of each piece */
+static int                    created;
+static const struct gpu_ring* ring_start; /* the queues' indices, for gpu_ring_idle */
+static int64_t                ring_port = -1;
+static uint32_t               export_id; /* the ring's export, on a host with /dev/kwshm; else 0 */
 
 /* unkernel's UAPI linux/kwshm.h: /dev/kwshm hands the pages of a range of
  * a shmem file to the JavaScript host, which reads and writes them in
@@ -109,10 +110,10 @@ static void pause_ms(int64_t fd) {
  * the console driver's probe, as the time port's is. */
 static void ring_port_open(void) {
     char     path[PORT_NODE_SIZE];
-    uint64_t deadline = bedrock_now_ns() + RING_PORT_WAIT_NS;
+    uint64_t deadline = bedrock_host_ns() + RING_PORT_WAIT_NS;
     while (
         (ring_port = port_node_open(RING_PORT, LINUX_O_RDWR, path)) < 0) { /* Bound: the deadline */
-        if (bedrock_now_ns() >= deadline) {
+        if (bedrock_host_ns() >= deadline) {
             bedrock_die("gpu: no ring port: vzrun attaches it with gpu=1");
         }
         pause_ms(-1);
@@ -134,7 +135,7 @@ static bool control_write(const struct gpu_control* c, uint64_t deadline) {
             done += (uint64_t)w;
             continue;
         }
-        if (w != -LINUX_EAGAIN || bedrock_now_ns() >= deadline) {
+        if (w != -LINUX_EAGAIN || bedrock_host_ns() >= deadline) {
             return false;
         }
         pause_ms(-1);
@@ -345,6 +346,7 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         bedrock_die("bug: an object of blocks that does not start on one");
     }
     memset(ring, 0, GPU_RING_SIZE); /* the touch that makes the pages present */
+    ring_start = (const struct gpu_ring*)ring;
     if (gpu_local) {
         service_ring = local_export(ring);
         created = 1;
@@ -402,12 +404,25 @@ void gpu_ring_announce(void) {
     for (uint32_t i = 0; export_id == 0 && i < GPU_PIECES; i++) {
         c.address[i] = address[i];
     }
-    if (!control_write(&c, bedrock_now_ns() + RING_PORT_WAIT_NS)) {
+    if (!control_write(&c, bedrock_host_ns() + RING_PORT_WAIT_NS)) {
         bedrock_die("gpu: the ring port did not take the setup record");
     }
 }
 
 _Static_assert(GPU_PIECES == 3, "the line gpu_ring_create prints names three pieces");
+
+static bool drained(const struct gpu_queue* q) {
+    return __atomic_load_n(&q->tail, __ATOMIC_SEQ_CST)
+        == __atomic_load_n(&q->head, __ATOMIC_SEQ_CST);
+}
+
+/* In this order. A frame leaves to_host after idle was cleared, and idle is
+ * set after its answers are in to_cell. */
+bool gpu_ring_idle(void) {
+    return ring_start != NULL && drained(&ring_start->to_host)
+        && __atomic_load_n(&ring_start->hello.idle, __ATOMIC_SEQ_CST) == 1
+        && drained(&ring_start->to_cell);
+}
 
 int gpu_ring_made(void) {
     return created;
@@ -423,7 +438,7 @@ bool gpu_ring_release(void) {
     memset(&c, 0, sizeof c);
     c.magic = GPU_MAGIC;
     c.kind = GPU_RING_RELEASE;
-    uint64_t start = bedrock_now_ns();
+    uint64_t start = bedrock_host_ns();
     uint64_t deadline = start + RELEASE_WAIT_NS;
     if (!control_write(&c, deadline)) {
         print_str(BEDROCK_STDERR, "bedrock: gpu: the ring port did not take the release\n");
@@ -442,7 +457,7 @@ bool gpu_ring_release(void) {
             print_str(BEDROCK_STDERR, "bedrock: gpu: the ring port could not be read\n");
             return false;
         }
-        if (bedrock_now_ns() >= deadline) {
+        if (bedrock_host_ns() >= deadline) {
             print_str(
                 BEDROCK_STDERR, "bedrock: gpu: vzrun did not let go of the ring within 2 s\n");
             return false;
@@ -457,7 +472,7 @@ bool gpu_ring_release(void) {
         return false;
     }
     print_str(BEDROCK_STDERR, "bedrock: gpu: vzrun let go of the ring in ");
-    print_u64(BEDROCK_STDERR, (bedrock_now_ns() - start) / 1000);
+    print_u64(BEDROCK_STDERR, (bedrock_host_ns() - start) / 1000);
     print_str(BEDROCK_STDERR, " us\n");
     return true;
 }

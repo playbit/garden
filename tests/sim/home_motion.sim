@@ -1,0 +1,182 @@
+garden-sim 1
+# Home at the start, the middle and the end of its motions, driven by input.
+# aim 90ms waits until a vblank is exactly 90 ms ahead, so that a frame is
+# drawn at the middle of a motion of 180 ms that starts with what is done
+# next. Home's spring has done 0.8325 of its way at half its time.
+world garden
+seed 1
+limit 20000
+unrecorded "compositor: "
+boot home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5
+boot _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin _build/apps/source.bin
+boot _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
+
+# The left window's width on the screen, the colours of both titles, black
+# for the active one, and the date Skyview shows.
+find width "box at \S+ (\S+)x\S+ .* color 3c003b943b713b5f radius \d+ \[input\]"
+find garden "glyph-run at \S+,8 .* color (\w+) \"My Garden\""
+find home "glyph-run at \S+,8 .* color (\w+) \"Home\""
+find clock "\"(\w+ \w+ \d+, \d+:\d+)\""
+
+# Ready: Home has said so and nothing is left to happen.
+run idle
+expect event "home: on screen"
+expect width == 771
+expect garden == 3c002c442b9e2a2a
+expect home == 3c00366f36053565
+freeze 300ms
+
+# A double-click on the grip maximizes in 180 ms.
+do input move 819 400
+do input down left
+do input up left
+run +50ms
+aim 90ms
+mark maximize
+do input down left
+do input up left
+until " shown "
+expect width == 771
+run maximize+90ms
+until " shown "
+expect width == 1141
+freeze 300ms
+tree maximize
+shot maximize
+run maximize+250ms
+expect width == 1216
+expect garden == 3c002c442b9e2a2a
+
+# Option-Space opens Skyview in 180 ms.
+run +1s
+aim 90ms
+mark skyview
+do input key 56 down
+do input key 57 down
+do input key 57 up
+do input key 56 up
+until " shown "
+expect width == 1216
+run skyview+90ms
+until " shown "
+expect width ~ 668.0 0.2
+tree skyview
+shot skyview
+run skyview+250ms
+expect width ~ 557.8 0.1
+expect clock == "Thu Jan 1, 00:00"
+
+# Escape dismisses it.
+run +1s
+aim 90ms
+mark dismiss
+do input key 1 down
+do input key 1 up
+until " shown "
+expect width ~ 557.8 0.1
+run dismiss+90ms
+until " shown "
+expect width ~ 1105.7 0.2
+run dismiss+250ms
+expect width == 1216
+
+# Reversed in flight. Home reads the key with the next frame, which goes on
+# from the width on the screen, and the way back starts there.
+run +1s
+aim 90ms
+mark open
+do input key 56 down
+do input key 57 down
+do input key 57 up
+do input key 56 up
+run open+90ms
+until " shown "
+expect width ~ 668.0 0.2
+aim 90ms
+mark reverse
+do input key 1 down
+do input key 1 up
+until " shown "
+expect width ~ 624.8 0.1
+until " shown "
+expect width ~ 596.5 0.1
+until " shown "
+expect width > 596.5
+run reverse+90ms
+until " shown "
+expect width ~ 1090.7 0.2
+run reverse+250ms
+expect width == 1216
+
+# The grip again restores the width.
+run +1s
+do input move 1264 400
+do input down left
+do input up left
+run +50ms
+aim 90ms
+mark restore
+do input down left
+do input up left
+run restore+90ms
+until " shown "
+expect width == 846
+run restore+250ms
+expect width == 771
+
+# Shift-Command-F takes the active window to the full screen in 250 ms.
+run +1s
+aim 125ms
+mark fullscreen
+do input key 125 down
+do input key 42 down
+do input key 33 down
+do input key 33 up
+do input key 42 up
+do input key 125 up
+until " shown "
+expect width == 771
+run fullscreen+125ms
+until " shown "
+expect width == 1195
+tree fullscreen
+shot fullscreen
+run fullscreen+350ms
+expect width == 1280
+
+# And back.
+run +1s
+aim 125ms
+mark leave
+do input key 125 down
+do input key 42 down
+do input key 33 down
+do input key 33 up
+do input key 42 up
+do input key 125 up
+until " shown "
+expect width == 1280
+run leave+125ms
+until " shown "
+expect width == 856
+run leave+350ms
+expect width == 771
+
+# The windows' last pixel eases for 180 ms more, then all is at rest.
+run leave+450ms
+expect garden == 3c002c442b9e2a2a
+expect home == 3c00366f36053565
+mark rest
+run +1s
+expect no event "present"
+
+# Option-Command-Right makes the window beside it the active one.
+do input key 125 down
+do input key 56 down
+do input key 106 down
+do input key 106 up
+do input key 56 up
+do input key 125 up
+run +1s
+expect garden == 3c00366f36053565
+expect home == 3c002c442b9e2a2a

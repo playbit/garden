@@ -944,6 +944,7 @@ static int model_ns_load(struct graph* g, uint32_t n, uint8_t (*queue)[32]) {
     {
         return 0;
     }
+    memcpy(m->ns[n].digest, queue[n], 32);
     m->ns[n].comment = graph_pool_add(g, m, b + NS_HEAD, o.comment_len);
     m->ns[n].comment_len = o.comment_len;
     if (m->ns[n].comment == UINT32_MAX) {
@@ -2888,10 +2889,10 @@ int graph_hash(struct graph* g, const char* where, const char* name) {
     int status = read_begin(g, where, 0);
     if (status == 0) {
         uint32_t leaf = ns_at(g->m, name);
-        if (leaf && g->m->ns[leaf].is_binary) {
+        if (leaf) {
             char hash[65];
             graph_hex(g->m->ns[leaf].digest, hash);
-            out_printf(g->out, "%s %s %s\n", hash, hash, name);
+            out_printf(g->out, "%s %s %s\n", hash, g->m->ns[leaf].is_binary ? hash : "-", name);
             return graph_end(g, 0);
         }
         const uint8_t* stored = graph_model_source(g, name);
