@@ -327,6 +327,12 @@ def third(link, shot):
     wait('"No messages yet[^"]*"')
     talk("Harbour")
     wait('"make the sky grey"[\\s\\S]*"This branch is closed[^"]*"')
+    for words in (("say", "2", "still here"), ("name", "2", "Another name")):
+        try:
+            garden("thread", *words)
+        except subprocess.CalledProcessError:
+            continue
+        raise AssertionError(("an agent wrote after access ended", words))
     shot("kept")
     # The branch closes during the last request of an open.
     show("Draft", "Cove")

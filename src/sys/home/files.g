@@ -1474,6 +1474,7 @@ fn footer pane ref Browser, id int, i int, w int = {
 }
 
 -- Another program can add a theme, and a folder cannot be waited on.
+-- A conversation needs nothing from Personal.
 fn detail pane ref Browser, w int = {
   use std.ui
   let id = pane.place.id
@@ -1517,7 +1518,7 @@ fn detail pane ref Browser, w int = {
   if requester == pane.window then if offer then return
   if id == CELLS || id == LOCAL || id == INSTANCES then return
   if views.dynamic id then {
-    if pane.editing == Browse && ready () && !unsaved pane then views.footer pane
+    if pane.editing == Browse && (views.talk id || ready () && !unsaved pane) then views.footer pane
   } else if sources.here id && pane.editing == Browse then sources.footer pane w else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 
