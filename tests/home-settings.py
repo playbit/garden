@@ -50,6 +50,13 @@ def rewrite(text):
     wait('"Saved"')
 
 
+def name_copy():
+    click("Duplicate...")
+    wait('"Name the copy"')
+    # The press can slide the window into view, and its buttons with it.
+    time.sleep(.5)
+
+
 def crowd(shot):
     """Fill Home with six drawings, then ask it for a seventh window."""
     for name in "abcdef":
@@ -86,8 +93,7 @@ def appearance(shot):
     click("Appearance")
     wait('"This desktop uses these colors."')
     shot("builtin")
-    click("Duplicate...")
-    wait('"Name the copy"')
+    name_copy()
     write("Evening")
     click("Create")
     wait('"Edit as Text"')
@@ -124,8 +130,7 @@ def appearance(shot):
     click("Discard")
     wait('"#2F6FD0"')
     # Text that is no document is refused with its reason.
-    click("Duplicate...")
-    wait('"Name the copy"')
+    name_copy()
     command(30, "a")
     command(46, "c")
     click("Cancel")
@@ -134,8 +139,7 @@ def appearance(shot):
     wait('"Not pasted. Line 1 does not name one of the seven colors."')
     shot("refused-paste")
     # One color may come with spaces around it.
-    click("Duplicate...")
-    wait('"Name the copy"')
+    name_copy()
     write("  #8A1234  ")
     command(30, "a")
     command(46, "c")
@@ -143,9 +147,9 @@ def appearance(shot):
     click("#26323C")
     command(30, "a")
     command(47, "v")
+    wait('"#8A1234"')
     garden("input", "key 28 down", "key 28 up")
     wait('"These changes have not been saved."')
-    wait('"#8A1234"')
     assert "Not pasted" not in garden("tree")
     garden("halt")
     boot()
