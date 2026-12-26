@@ -87,7 +87,6 @@ static struct device     devices[INPUT_DEVICES_MAX];
 static uint32_t          count;
 static uint8_t           opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
 static int64_t           scan_fd = -1; /* timer owned by discover after input_thread_start */
-static bool              scanning;     /* under the lock, for the deadlock check */
 static int               keyboard;     /* found */
 static int               pointer;
 static uint32_t          width; /* the display's, for the scaling */
@@ -419,6 +418,18 @@ static bool scan(void) {
     return (count && devices[0].port) || count == INPUT_DEVICES_MAX;
 }
 
+static void discovery_report(void) {
+    if (keyboard && pointer)
+        return;
+    print_str(BEDROCK_STDERR, "bedrock: input: ");
+    if (!keyboard && !pointer)
+        print_str(BEDROCK_STDERR, count ? "no keyboard or pointer" : "no devices");
+    else
+        print_str(BEDROCK_STDERR, keyboard ? "no pointer" : "no keyboard");
+    print_str(
+        BEDROCK_STDERR, count == INPUT_DEVICES_MAX ? " (device table full)\n" : " after 3 s\n");
+}
+
 /* Linux usbhid_open can sleep 50 ms per interface. Neither a cell
  * nor the main thread delivering GPU wakeups should wait for it. */
 static void discover(void* arg) {
@@ -427,32 +438,19 @@ static void discover(void* arg) {
         uint64_t expiries;
         if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries)
             bedrock_die("input: the scan's tick could not be read");
-        /* A waiter cannot declare deadlock while the first device is
-         * opening. Once a slot exists, input_pending already holds. */
-        bool empty = count == 0;
-        if (empty) {
-            bedrock_lock();
-            scanning = true;
-            bedrock_unlock();
-        }
-        bool done = scan();
-        if (empty) {
-            bedrock_lock();
-            scanning = false;
-            if (!count)
-                bedrock_cell_stopped();
-            bedrock_unlock();
-        }
-        if (done)
+        if (scan())
             break;
     }
     if (linux_close(scan_fd) < 0)
         bedrock_die("input: cannot close the discovery timer");
-    if (!keyboard || !pointer) {
-        print_str(BEDROCK_STDERR, "bedrock: input: ");
-        print_str(BEDROCK_STDERR, !count ? "no devices" : keyboard ? "no pointer" : "no keyboard");
-        print_str(BEDROCK_STDERR, " after 3 s\n");
-    }
+    discovery_report();
+    /* An armed retry can still supply the first input source, even
+     * between ticks. Recheck waiters once that possibility is gone. */
+    bedrock_lock();
+    scan_fd = -1;
+    if (!count)
+        bedrock_cell_stopped();
+    bedrock_unlock();
 }
 
 void input_thread_start(void) {
@@ -473,8 +471,10 @@ void input_open(const struct display_mode* mode) {
     pointer_y = (int32_t)(height / 2);
     /* Setup is single-threaded. Discover the panel and power button
      * before launching cells, and avoid a thread for a ready Mac port. */
-    if (scan())
+    if (scan()) {
+        discovery_report();
         return;
+    }
     scan_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
     if (scan_fd < 0) {
         bedrock_die("input: timerfd_create failed");
@@ -1201,7 +1201,7 @@ int input_script_readable(int64_t fd); /* bedrock/input_script.c */
 int input_script_pending(void);
 
 int input_pending(void) {
-    return scanning || count != 0 || input_script_pending();
+    return scan_fd >= 0 || count != 0 || input_script_pending();
 }
 
 int input_readable(int64_t fd, uint32_t signals) {

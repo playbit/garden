@@ -36,8 +36,8 @@ void input_report(void);
 /* c is no longer the Input's holder: what it lost counts for the report.
  * Under the lock, from a cell's thread. */
 void input_holder_gone(const struct cell* c);
-/* Under the lock, for the deadlock check. A device is open, a scan
- * is in progress or a script has events left. */
+/* Under the lock, for the deadlock check. A device is open, discovery
+ * can still supply one or a script has events left. */
 int input_pending(void);
 
 /* Under the Bedrock lock, a move sets the pointer, every other
