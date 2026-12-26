@@ -112,7 +112,10 @@ fn physicalkey slot int -> std.fs.Digest = {
   sha256 b
 }
 
-fn key generation int -> std.fs.Digest = physicalkey (journalbase + generation)
+fn key generation int -> std.fs.Digest = {
+  if branch.selected.magic != 0 && generation > branch.selected.base then return branch.key branch.selected.id (generation - branch.selected.base)
+  physicalkey (journalbase + generation)
+}
 
 fn receipt grant int, id std.fs.RequestId -> int = {
   for i in 0..history.len {
@@ -1237,9 +1240,14 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
     } else if !creating then return fs.Denied
     journalbase = 1
   } else if reserved != fs.Missing then return reserved
+  if branch.requested () then {
+    let prepared = branch.prepare m
+    if prepared != fs.Ok then return prepared
+  }
   let mounted = archive.restore GENERATIONS
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
+  if branch.fork == 1 then return branch.create branch.id
   journal.replay ()
 }
 

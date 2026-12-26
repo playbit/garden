@@ -1513,25 +1513,36 @@ static int64_t fs_number(const char** cursor) {
 static uint8_t  fs_key[28] = "fs.mount.1";
 static uint32_t fs_key_len = 10;
 
-/* The operator selects a project before the archive or peer port opens.
- * Its selector never names a physical space. */
+static uint8_t fs_branch[16];
+static bool    fs_fork, fs_branched;
+
+static const char* fs_selector(const char* p, uint8_t id[16]) {
+    if (length(p, 32) != 32)
+        fail("fsids=: short project or branch selector");
+    uint32_t any = 0;
+    for (uint32_t i = 0; i < 16; i++) {
+        int hi = hex_digit(*p++), lo = hex_digit(*p++);
+        if (hi < 0 || lo < 0)
+            fail("fsids=: expected a hexadecimal selector");
+        id[i] = (uint8_t)(hi * 16 + lo);
+        any |= id[i];
+    }
+    if (!any || (*p && (*p != ':' || !p[1])))
+        fail("fsids=: invalid selector");
+    return *p ? p + 1 : p;
+}
+
+/* Only the project selects the PRIVATE space. A branch selects a
+ * history inside it, with the same audience and File ID ledger. */
 static void fs_selection(const char* p) {
     if (length(p, 8) == 8 && !memcmp(p, "project:", 8)) {
-        p += 8;
-        if (length(p, 32) != 32)
-            fail("fsids=: short project selector");
         memcpy(fs_key, "fs.project.1", 12);
         fs_key_len = sizeof fs_key;
-        uint32_t any = 0;
-        for (uint32_t i = 0; i < 16; i++) {
-            int hi = hex_digit(*p++), lo = hex_digit(*p++);
-            if (hi < 0 || lo < 0)
-                fail("fsids=: expected a hexadecimal project selector");
-            fs_key[12 + i] = (uint8_t)(hi * 16 + lo);
-            any |= fs_key[12 + i];
-        }
-        if (!any || (*p && (*p++ != ':' || !*p)))
-            fail("fsids=: invalid project selector");
+        p = fs_selector(p + 8, fs_key + 12);
+        fs_fork = length(p, 5) == 5 && !memcmp(p, "fork:", 5);
+        fs_branched = fs_fork || (length(p, 7) == 7 && !memcmp(p, "branch:", 7));
+        if (fs_branched)
+            p = fs_selector(p + (fs_fork ? 5 : 7), fs_branch);
     }
     if (!*p)
         return;
@@ -1680,6 +1691,8 @@ static void roles(void) {
             || (ap_client && memcmp(fs_consent, "deliver.", 8)) || fs_pair[0].scope
             || blob_read_port))
         fail("filesystem invitation needs its own port and vault");
+    if (fs_pair[0].scope && fs_branched)
+        fail("fsids=: branches are local");
     if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
         fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
@@ -3553,6 +3566,8 @@ static int64_t fs_archive(uint64_t id[2]) {
         return cell_space_open(owner, id);
     if (n != KV_E_NOTFOUND)
         return n < 0 ? n : KV_E_FORMAT;
+    if (fs_branched)
+        return KV_E_NOTFOUND;
     /* A new selector adds a persistent row. A standalone boot can
      * compact the index without the compiler grant required by collect. */
     if (fs_key_len == sizeof fs_key && cache_full(cache, 0)) {
@@ -3629,6 +3644,15 @@ static int64_t send_fs_mount(
                 drop(tx);
         }
         return sent;
+    }
+    if (fs_branched) {
+        struct {
+            struct fs_mount mount;
+            uint8_t         branch[16];
+            int64_t         fork;
+        } boot = { .mount = *m, .fork = fs_fork };
+        memcpy(boot.branch, fs_branch, sizeof fs_branch);
+        return cell_msg_send(admin, &boot, sizeof boot, caps, n, 0);
     }
     if (!fs_pair[0].scope)
         return cell_msg_send(admin, m, sizeof *m, caps, n, 0);
