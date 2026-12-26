@@ -14,6 +14,8 @@ clipboard, over three boots of one store:
      open that outlives its grant shows nothing.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from importlib import import_module
 import os
 from pathlib import Path
@@ -24,7 +26,7 @@ import tempfile
 import time
 
 from desktop.recovery import select_window
-from edr import png
+from edr import png_rows
 
 home = import_module("home-drawings")
 ROOT, BUILD = home.ROOT, home.BUILD
@@ -33,7 +35,7 @@ garden, wait, click, canvas, canvases, stroke = home.garden, home.wait, home.cli
 CODES = {c: (n, False) for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44), ("1234567890", 2))
          for n, c in enumerate(row, first)}
 CODES.update({c.upper(): (n, True) for c, (n, _) in list(CODES.items()) if c.isalpha()})
-CODES.update({":": (39, True), "/": (53, False), "\n": (28, False)})
+CODES.update({":": (39, True), "/": (53, False), "\n": (28, False), " ": (57, False)})
 
 
 def keys(text):
@@ -51,7 +53,11 @@ def command(code):
 
 
 def build(tmp):
-    """Only this launcher knows the fixture. Home itself is unchanged."""
+    """Only this launcher knows the fixture. Home itself is unchanged.
+
+    The compiler takes most of a minute. Reuse a binary of the same C and
+    the same backend record.
+    """
     tree = tmp / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     fixture = (ROOT / "tests/fixtures/branch_identity.g").read_text()
@@ -59,16 +65,21 @@ def build(tmp):
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
     shutil.copyfile(ROOT / "tests/fixtures/home_views.g", tree / "tests/home_views.g")
-    paths = []
-    for name in ("main", "project"):
-        out = tmp / name
-        out.mkdir()
-        source = out / "app.c"
-        with source.open("wb") as generated:
-            subprocess.run([BUILD / "lang", "build", tree, "tests.home_views." + name], stdout=generated, check=True)
-        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out], cwd=ROOT, check=True)
-        paths.append(str((out / "app.bin").relative_to(ROOT)))
-    return paths
+    toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
+
+    def compile(name):
+        code = subprocess.check_output([BUILD / "lang", "build", tree, "tests.home_views." + name])
+        kept = BUILD / "home-views-bin" / (hashlib.sha256(toolchain + code).hexdigest() + ".bin")
+        if not kept.exists():
+            out = tmp / name
+            out.mkdir()
+            (out / "app.c").write_bytes(code)
+            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", out / "app.c", out], cwd=ROOT, check=True)
+            kept.parent.mkdir(exist_ok=True)
+            (out / "app.bin").replace(kept)
+        return str(kept.relative_to(ROOT))
+
+    return compile
 
 
 def prepare(tmp):
@@ -110,8 +121,8 @@ def ink():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "canvas.png"
         garden("shot", "-f", path)
-        pixel = png(path)
-        return bytes(c for j in range(y, y + 512) for i in range(x, x + 512) for c in pixel(i, j))
+        rows, pitch = png_rows(path)
+        return b"".join(rows[j * pitch + 1 + 3 * x:][:3 * 512] for j in range(y, y + 512))
 
 
 def paste(text=None):
@@ -131,6 +142,20 @@ def paste(text=None):
 
 def note(version, text):
     select_window(garden, f"Note   ·   {version}")
+    wait(f'"{text}"')
+
+
+def talk(version):
+    """Open the conversation of a version from its page."""
+    outline(version)
+    wait(f'"Cove   /   {version}"[\\s\\S]*"(No messages yet|1 message|\\d+ messages)"')
+    click("Conversation")
+    wait('"Message"|"You no longer have access to this version."')
+
+
+def write(text):
+    click("Write about this branch...")
+    keys(text)
     wait(f'"{text}"')
 
 
@@ -212,12 +237,25 @@ def first(shot):
     wait('"This (link leads to nothing|is not a link)[^"]*"')
     click("Cancel")
     print("A branch link reached its open editor, a cut or unknown link nothing", flush=True)
+
+    # What is written on one version never shows on another.
+    talk("Main")
+    write("not sent")
+    talk("Draft")
+    assert '"not sent"' not in garden("tree")
+    write("make the sky grey")
+    keys("\n")
+    wait('"You"[\\s\\S]*"make the sky grey"[\\s\\S]*"Write about this branch..."')
+    shot("conversation")
+    talk("Main")
+    wait('"not sent"')
+    assert '"make the sky grey"' not in garden("tree")
     return blank, drawn, link
 
 
-def second(blank, drawn):
+def second(blank, drawn, shot):
     outline("File Systems", "Cove")
-    for version, expected, text in (("Main", blank, "seedm"), ("Draft", drawn, "seedd")):
+    for version, expected, text in (("Main", blank, "seedm"), ("Harbour", drawn, "seedd")):
         show(version, "First")
         click("Open")
         wait(f'"Cove   ·   {version}"')
@@ -225,15 +263,23 @@ def second(blank, drawn):
         show(version, "Note")
         click("Open")
         wait(f'"{text}"')
-    # Close the last one, Draft's, and let a cold owner read it again.
-    select_window(garden, "Cove   ·   Draft")
+    # Close the last one, the branch's, and let a cold owner read it again.
+    select_window(garden, "Cove   ·   Harbour")
     before = canvases()
     home.close_drawing()
-    show("Draft", "Second")
+    show("Harbour", "Second")
     click("Open")
-    wait('"Cove   ·   Draft"')
+    wait('"Cove   ·   Harbour"')
     assert ink() == drawn and len(canvases()) == len(before)
     print("After a restart each version has its own drawing and note", flush=True)
+
+    # The branch has another name now, and the conversation gets one too.
+    garden("thread", "name", "2", "Evening light")
+    garden("thread", "say", "2", "the sky is grey now")
+    talk("Harbour")
+    wait('"make the sky grey"[\\s\\S]*"the sky is grey now"')
+    shot("renamed")
+    print("The conversation stayed with its branch when both were renamed", flush=True)
 
 
 def third(link, shot):
@@ -246,6 +292,11 @@ def third(link, shot):
     home.wait_console("views: withdrawn")
     wait('"This link leads to nothing you can open[^"]*"|"No access"')
     time.sleep(2)
+    talk("Draft")
+    wait('"No messages yet[^"]*"')
+    talk("Harbour")
+    wait('"make the sky grey"[\\s\\S]*"You no longer have access to this version."')
+    shot("kept")
     assert not re.search(r'box at \S+ 512x512 [^\n]* image', garden("tree"))
     shot("ended")
     print("A replacement with the same name did not inherit the link or an ended grant", flush=True)
@@ -266,26 +317,29 @@ def main():
     home.NAME = "v" + os.urandom(2).hex()
     home.CONSOLE = BUILD / (home.NAME + ".console")
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="views-") as tmp, tempfile.TemporaryDirectory() as profile:
-        launcher, project = build(Path(tmp))
+        compile = build(Path(tmp))
         os.environ["GARDEN_PROFILE"] = profile
         disk = Path(profile) / "disk.img"
         with disk.open("xb") as f:
             f.truncate(1 << 30)
         store = BUILD / (home.NAME + ".store.img")
         store.symlink_to(disk)
-        programs = ["programs/sys/home/drawings/volume.g.bin", project.removeprefix("_build/"),
-                    "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
-                    "programs/sketch/window.g.bin"]
-        preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
         try:
-            prepare(Path(tmp))
+            with ThreadPoolExecutor() as pool:
+                built = pool.map(compile, ("main", "project"))
+                prepare(Path(tmp))
+                launcher, project = built
+            programs = ["programs/sys/home/drawings/volume.g.bin", project.removeprefix("_build/"),
+                        "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
+                        "programs/sketch/window.g.bin"]
+            preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)
             wait('"My Garden"')
             blank, drawn, link = first(shot)
             garden("halt")
             home.boot(launcher, *preload)
             wait('"My Garden"')
-            second(blank, drawn)
+            second(blank, drawn, shot)
             garden("halt")
             home.boot(launcher, *preload)
             wait('"My Garden"')

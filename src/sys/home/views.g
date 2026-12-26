@@ -38,10 +38,38 @@ fn find s Selector -> int = {
 -- the owners that are still open. A new branch has a new ID, so it can
 -- take the name of a retired one without taking its number.
 fn admit s Selector, project str, name str, root std.fs.Root -> int = {
+  let v = show s project name
+  if v < 0 then return -1
+  roots[v] = Some root
+  if data.live then recall ()
+  v
+}
+
+-- A conversation outlives access to its branch. Show the branch it
+-- belongs to, which opens nothing until it is supplied. Keep the name
+-- a branch has now for the day its access ends.
+fn recall = {
+  var renamed = false
+  for t in 0..data.threads.len {
+    let th = ref data.threads[t]
+    if th.state != data.Project then continue
+    let s = Selector { filesystem = th.filesystem, branch = th.branch }
+    let v = find s
+    if v < 0 then {
+      let _ = show s th.project th.origin
+    } else if !data.same th.origin all[v].name then {
+      th.origin = all[v].name
+      renamed = true
+    }
+  }
+  if renamed then data.save ()
+}
+
+fn show s Selector, project str, name str -> int = {
   if all.len == 0 then push all View { }
   var v = find s
   if v < 0 then {
-    if all.len == LIMIT || nodes.len + 2 > NODES then return -1
+    if all.len == LIMIT || nodes.len + 3 > NODES then return -1
     v = all.len
     push all View { selector = s }
     var parent = 0
@@ -55,10 +83,13 @@ fn admit s Selector, project str, name str, root std.fs.Root -> int = {
     }
     push nodes Node { parent = parent, kind = State, view = v, listing = Listed }
     nodes[nodes.len - 1].entry.id = 1
+    if !exact v then {
+      push nodes Node { parent = key (nodes.len - 1), kind = Talk, view = v, state = data.Filled, listing = Listed }
+      for b in "Conversation" { push nodes[nodes.len - 1].entry.name b }
+    }
   }
   trim all[v].name
   data.add (ref all[v].name) name
-  roots[v] = Some root
   std.ui.again ()
   v
 }
@@ -85,7 +116,7 @@ fn root v int -> opt std.fs.Root = {
 
 -- ---- The browser's rows ----
 
-type Kind = enum#u32 Project#0 | State#1 | Folder#2 | File#3
+type Kind = enum#u32 Project#0 | State#1 | Folder#2 | File#3 | Talk#4
 
 -- A link can lead to a file before its folder was read. A file that left
 -- its folder keeps its row for Back. Only listed rows are shown.
@@ -113,7 +144,7 @@ fn node id int -> ref Node = ref nodes[index id]
 fn place t Target -> int = {
   for i in 0..nodes.len {
     let n = ref nodes[i]
-    if n.kind != Project && n.view == t.view && n.entry.id == t.file then return key i
+    if n.kind != Project && n.kind != Talk && n.view == t.view && n.entry.id == t.file then return key i
   }
   0
 }
@@ -136,7 +167,19 @@ fn title id int -> str = {
   n.entry.name
 }
 
-fn folder id int -> bool = (node id).kind != File
+fn folder id int -> bool = !leaf id
+fn leaf id int -> bool = (node id).kind == File || (node id).kind == Talk
+
+-- ---- The conversation of a branch ----
+
+fn talk id int -> bool = dynamic id && (node id).kind == Talk
+fn thread v int -> int = data.talk all[v].selector.filesystem all[v].selector.branch
+
+fn say v int, text str -> bool = {
+  if !granted v then return false
+  let s = all[v].selector
+  data.discuss s.filesystem s.branch (title (home v)) all[v].name text
+}
 
 fn symbol id int, open bool -> std.ui.icons.Icon = {
   use std.ui.icons
@@ -146,6 +189,7 @@ fn symbol id int, open bool -> std.ui.icons.Icon = {
     State => if exact n.view then icons.BookOpen else icons.Branch
     Folder => if open then icons.FolderOpen else icons.Folder
     File => if n.entry.desktop then icons.ArrowNorthEast else icons.File
+    Talk => icons.Talk
   }
 }
 
@@ -171,7 +215,7 @@ fn want id int = {
 
 fn refresh id int = {
   let n = node id
-  if n.kind != File && n.state != data.Asked then n.state = data.Unasked
+  if !leaf id && n.state != data.Asked then n.state = data.Unasked
   std.ui.again ()
 }
 
@@ -187,7 +231,7 @@ fn listed ok bool = {
   std.ui.again ()
   if !ok then return
   for i in 0..nodes.len {
-    if nodes[i].parent == id && nodes[i].listing == Listed then nodes[i].listing = Gone
+    if nodes[i].parent == id && nodes[i].kind != Talk && nodes[i].listing == Listed then nodes[i].listing = Gone
   }
   for item in staged {
     var where = place Target { view, item.id }
@@ -413,6 +457,7 @@ fn view pane ref files.Browser, w int = {
     files.caption (location id) look.colors.quiet
   }
   files.rule ()
+  if n.kind == Talk then return work.conversation pane w (thread n.view)
   if n.kind == File then return file pane id w
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12 } {
     ui.para (state n.view) look.colors.quiet
@@ -424,11 +469,23 @@ fn view pane ref files.Browser, w int = {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
     while row != 0 {
-      let r = node row
-      files.link pane row (if r.kind == State then if !granted r.view then "No access" else if exact r.view then "Fixed revision" else "Branch" else if r.kind == Folder then "" else if r.entry.desktop then "Alias" else info row) ""
+      files.link pane row (note row) ""
       row = child id (index row + 1)
     }
   }
+}
+
+fn note id int -> buffer 64 byte = {
+  let n = node id
+  if n.kind == Folder then return buffer 64 byte
+  if n.kind == File then return look.words (if n.entry.desktop then "Alias" else info id)
+  if n.kind == Talk then {
+    let t = thread n.view
+    let count = if t < 0 then 0 else data.count t
+    if count > 1 then return look.num2 count " messages"
+    return look.words (if count == 0 then "No messages yet" else "1 message")
+  }
+  look.words (if !granted n.view then "No access" else if exact n.view then "Fixed revision" else "Branch")
 }
 
 fn looked id int -> bool = {
@@ -480,8 +537,9 @@ fn footer pane ref files.Browser = {
   use std.ui
   let id = pane.place.id
   let n = node id
+  if n.kind == Talk then return work.reply pane
   ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.colors.chrome } {
-    if n.kind != File && n.kind != Project && n.state != data.Asked then {
+    if !leaf id && n.kind != Project && n.state != data.Asked then {
       if files.button 50 "Refresh" ui.icons.Reload false then refresh id
     }
     if n.kind == Project then {
@@ -502,6 +560,6 @@ fn footer pane ref files.Browser = {
 -- After an open or a save, read a folder again when it is next shown.
 fn stale = {
   for i in 0..nodes.len {
-    if nodes[i].kind != Project && nodes[i].kind != File && nodes[i].state == data.Filled then nodes[i].state = data.Unasked
+    if nodes[i].kind != Project && !leaf (key i) && nodes[i].state == data.Filled then nodes[i].state = data.Unasked
   }
 }
