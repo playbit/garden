@@ -69,7 +69,8 @@ fn project r ref Replica -> Projection = {
   var open = buffer 12 fs.epochs.Key
   for k in selected.admitted { push result.admitted k }
   for k in selected.open { push open k }
-  for row in rows {
+  for i in 0..rows.len {
+    let row = ref rows[i]
     let bodies = fs.projection.alternatives heads row.file.id
     push result.revisions Revision { selected.head, open, fs.projection.revision row bodies }
   }

@@ -123,6 +123,14 @@ fn main = {
   }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2400
+  editor.keyboard = true
+  editor.symbols = true
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0
   print "home_panel: a mixed-font draft and history fit with the diagnostic\n"
   editor.close ()
   var wide = buffer byte
@@ -283,6 +291,7 @@ fn main = {
   pixels ()
   defaults ()
   nestedtrial ()
+  keybeforepage ()
 }
 
 -- A trial's running revision can itself be customized. Even an
@@ -478,7 +487,7 @@ fn shimmers -> int = {
     if e.kind != ui.TextElement then continue
     if !e.lit then {
       if said ui.latin.lines[e.off].run.source "Waiting for agent..." || said ui.latin.lines[e.off].run.source "No agent connected" then {
-        assert e.color == look.DIMCHROME
+        assert e.color == look.colors.quiet
         notes = notes + 1
       }
       continue
@@ -491,7 +500,7 @@ fn shimmers -> int = {
   for i in 0..ui.nout {
     let o = ui.outs[i].n
     if o.paint != std.scene.EffectPaint then continue
-    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.ONCHROME
+    assert o.kind == std.scene.GlyphRun && o.effect == std.scene.EFFECT_SHIMMER && o.color == look.colors.text
     runs = runs + 1
   }
   assert runs == 0 == (n == 0)
@@ -551,7 +560,7 @@ fn settingsvisit = {
   let pane = files.bywindow home.frame.FILES
   files.visit pane files.SETTINGS files.SETTINGS
   let _ = files.makeoutline pane
-  assert files.outline.len == 5 && files.outline[1] == files.NETWORK && files.outline[4] == files.ACCOUNT
+  assert files.outline.len == 6 && files.outline[1] == files.NETWORK && files.outline[5] == files.ACCOUNT
   ui.describe { files.browser pane 771 800 }
   var storage = u64 0
   for i in 0..ui.count {
@@ -565,7 +574,7 @@ fn settingsvisit = {
   var details = false
   for i in 0..ui.count {
     let e = ref ui.els[i]
-    if e.key == storage then highlighted = e.b.color == home.look.DARKGREY
+    if e.key == storage then highlighted = e.b.color == home.look.colors.accent
     if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Volume" then details = true
   }
   assert highlighted && details
@@ -702,9 +711,9 @@ fn pixels = {
   let chord = std.scene.MOD_ALT | std.scene.MOD_META
   assert rail.shortcut ui.KEY_UP chord == rail.ChangeSpace
   assert rail.shortcut ui.KEY_DOWN chord == rail.ChangeSpace
-  assert said (home.settings.clock 29966296 false) "Tue Dec 22, 22:16"
-  assert said (home.settings.clock 28486080 false) "Thu Feb 29, 00:00"
-  assert said (home.settings.clock (-1) false) "Wed Dec 31, 23:59"
+  assert said (home.settings.words 29966296 false) "Tue Dec 22, 22:16"
+  assert said (home.settings.words 28486080 false) "Thu Feb 29, 00:00"
+  assert said (home.settings.words (-1) false) "Wed Dec 31, 23:59"
   rail.climb ()
   assert rail.shortcut ui.KEY_UP chord == rail.Unbound
   assert rail.shortcut ui.KEY_DOWN chord == rail.Unbound
@@ -826,4 +835,35 @@ fn share pane ref sys.home.files.Browser = {
   }
   files.busy = false
   print "home_panel: Share holds the selected hash and Try rejects stale or incompatible entries\n"
+}
+
+-- Two clicks queued before the next description. The character belongs
+-- to the part that was showing when its key was tapped.
+fn keybeforepage = {
+  use sys.home.editor std.ui
+  editor.viewing = false
+  editor.keyboard = true
+  editor.length = 2
+  editor.document[0] = 97
+  editor.document[1] = 98
+  editor.pages = 2
+  editor.offsets[1] = 1
+  editor.offsets[2] = 2
+  editor.show 0
+  ui.describe { editor.edit () }
+  for k in 0..2 {
+    let label = if k == 0 then "z" else "Next"
+    var owner = u64 0
+    for i in 0..ui.count {
+      let e = ref ui.els[i]
+      if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source label && ui.els[e.parent].press then owner = ui.els[e.parent].key
+    }
+    assert owner != 0
+    ui.enqueue { kind = ui.PressInput, owner = owner } 2
+    ui.enqueue { kind = ui.ReleaseInput, owner = owner } 1
+  }
+  for _ in 0..3 { ui.describe { editor.edit () } }
+  assert editor.page == 1 && editor.flush ()
+  assert said editor.document[0..editor.length] "zab"
+  editor.close ()
 }

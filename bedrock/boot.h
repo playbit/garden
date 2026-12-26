@@ -32,6 +32,10 @@ uint32_t boot_space_index(void);
  * from Bedrock's WORDS message, the replicator, which inspects visible Spaces,
  * opens it with READ alone, and no other cell has it. */
 int boot_space_is(const uint64_t id[2]);
+/* A separate private selector is reserved by boot_space_is too. */
+void boot_foundation_check(uint64_t argc, const char** argv);
+void boot_foundation(void);
+void boot_confirm_foundation(void);
 /* Then: a word that means nothing on the line Bedrock got ends Bedrock with a
  * message, never a silent no-op: with no binary first=, a role word, fork=,
  * snapshot=, refuse= and discard=; with binaries system= and slot=. */

@@ -13,6 +13,8 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import check_program
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 FIXTURE = ROOT / "tests/fixtures/source-resource"
@@ -355,12 +357,13 @@ def main():
             (checkout / "gradient.c").write_bytes(generated)
             subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
                             checkout / "gradient.c", checkout], cwd=ROOT, check=True)
-            reference = (checkout / "app.bin").read_bytes()
-            assert ref_render.read_bytes() == reference
+            control = (checkout / "app.bin").read_bytes()
+            reference = ref_render.read_bytes()
+            check_program(reference, control)
             guest_render = Path(garden("src", "build", "gradient.main", first))
-            assert guest_render.read_bytes() == reference, "checkout and guest images differ"
-            print(f"checkout and guest gradient SHA-256 {hashlib.sha256(reference).hexdigest()}", flush=True)
-            for data in [generated, reference]:
+            assert guest_render.read_bytes() == reference, "guest exports differ"
+            print(f"native gradient SHA-256 {hashlib.sha256(reference).hexdigest()}", flush=True)
+            for data in [generated, control, reference]:
                 assert first_bytes not in data and b"@builtin(vertex_index)" not in data
             success("load", at_ref("other.main", first))
             app = at_ref("probe.main", first)
@@ -509,7 +512,7 @@ def main():
             refused("load", temp / "tail.bin")
             garden("halt")
 
-            render(ref_render, "checkout and guest build")
+            render(ref_render, "Native build")
             render(revised_render, "Revised shader")
             print("Blob put and read, checked slots, tampered manifests, a missing blob put late, "
                   "filesystem restart, 60 mapped blobs, 8 spawned readers of 16 blobs, a late reader of all 16, a 600 MiB blob, cold boot, stored root, no filesystem, no source and bare run passed.", flush=True)

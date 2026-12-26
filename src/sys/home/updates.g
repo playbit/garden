@@ -105,9 +105,9 @@ fn row pane ref files.Browser, i int, w int = {
   let why = reason plan item
   let enabled = plan.phase == Choosing && files.ready () && why.len == 0
   let note = if plan.phase == Finished && item.checked then outcome item else if plan.phase == Applying && item.checked then if item.attempted then outcome item else "Pending" else if why.len > 0 then why else "Closed"
-  let p = ui.press (1100 + i) { w = ui.FILL, h = 83, row = true, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = (if enabled then look.HOVER else 0) } {
-    if plan.single == 0 && plan.phase == Choosing then ui.box { w = 16, h = 16, radius = 3, border = 0.75, bordercolor = (if enabled then look.MUTED else look.OUTLINE), color = (if item.checked && enabled then look.BLACK else look.WHITE), along = ui.Center, across = ui.Center } {
-      if item.checked && enabled then ui.icon ui.icons.Checkmark true
+  let p = ui.press (1100 + i) { w = ui.FILL, h = 83, row = true, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = (if enabled then look.colors.hover else 0) } {
+    if plan.single == 0 && plan.phase == Choosing then ui.box { w = 16, h = 16, radius = 3, border = 0.75, bordercolor = (if enabled then look.colors.faint else look.colors.outline), color = (if item.checked && enabled then look.colors.strong else look.colors.window), along = ui.Center, across = ui.Center } {
+      if item.checked && enabled then look.icon ui.icons.Checkmark look.colors.accenttext
     }
     if w >= 380 then {
       let idx = files.findfile item.record.target.file
@@ -116,12 +116,12 @@ fn row pane ref files.Browser, i int, w int = {
     }
     ui.box { w = ui.FILL, gap = 6 } {
       let idx = files.findfile item.record.target.file
-      if idx >= 0 && data.same item.name files.rows[idx].name then files.filename idx look.BLACK else files.caption (look.num "Drawing " item.record.target.file) look.BLACK
+      if idx >= 0 && data.same item.name files.rows[idx].name then files.filename idx look.colors.text else files.caption (look.num "Drawing " item.record.target.file) look.colors.text
       let hash = if item.result == std.fs.Ok && item.attempted then plan.target.hash else item.record.entry
-      if std.ap.equal hash (arr 32 byte) then files.caption "Unknown revision" look.GREY else programs.saved hash
-      if w < 440 then files.caption note look.GREY
+      if std.ap.equal hash (arr 32 byte) then files.caption "Unknown revision" look.colors.quiet else programs.saved hash
+      if w < 440 then files.caption note look.colors.quiet
     }
-    if w >= 440 then ui.label note look.GREY 11 false
+    if w >= 440 then ui.label note look.colors.quiet 11 false
   }
   files.rule ()
   if enabled && p.clicked then {
@@ -147,28 +147,28 @@ fn view pane ref files.Browser, w int = {
   }
   ui.box { w = ui.FILL, pad = 18, gap = 10 } {
     if context then ui.box { row = true, w = ui.FILL, gap = 10, across = ui.Center } {
-      ui.title "Which drawings should change?" look.BLACK
-      ui.cutat (programs.title plan.target) look.GREY ui.End (ui.latin.medium ()) (11 * 64)
-      ui.label (look.short (std.base58.encode plan.target.hash)) look.GREY 11 false
+      ui.title "Which drawings should change?" look.colors.text
+      ui.cutat (programs.title plan.target) look.colors.quiet ui.End (ui.latin.medium ()) (11 * 64)
+      ui.label (look.short (std.base58.encode plan.target.hash)) look.colors.quiet 11 false
     } else {
-      ui.title (if plan.phase == Finished then "Review results" else if plan.single != 0 then "Revert this drawing to Original?" else "Which drawings should change?") look.BLACK
+      ui.title (if plan.phase == Finished then "Review results" else if plan.single != 0 then "Revert this drawing to Original?" else "Which drawings should change?") look.colors.text
       ui.box { row = true, w = ui.FILL, gap = 10, across = ui.Center } {
-        ui.icon (if reverting then ui.icons.PencilLine else ui.icons.Branch) false
-        ui.cuttitle (programs.title plan.target) look.BLACK ui.Start
-        ui.label "Target revision" look.GREY 11 false
+        look.icon (if reverting then ui.icons.PencilLine else ui.icons.Branch) look.colors.text
+        ui.cuttitle (programs.title plan.target) look.colors.text ui.Start
+        ui.label "Target revision" look.colors.quiet 11 false
       }
-      ui.cutat (std.base58.encode plan.target.hash) look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+      ui.cutat (std.base58.encode plan.target.hash) look.colors.quiet ui.Start (ui.latin.medium ()) (11 * 64)
     }
-    if plan.phase == Reading then ui.text "Checking saved drawings..." look.GREY else if plan.phase == Finished then {
-      if plan.problem != std.fs.Ok then ui.para (if plan.attempted > 0 then "Refresh Personal to check the saved versions." else if plan.problem == std.fs.Unavailable then "Could not prepare this version. No drawings changed." else "Could not check Personal. No drawings changed.") look.BLACK
+    if plan.phase == Reading then ui.text "Checking saved drawings..." look.colors.quiet else if plan.phase == Finished then {
+      if plan.problem != std.fs.Ok then ui.para (if plan.attempted > 0 then "Refresh Personal to check the saved versions." else if plan.problem == std.fs.Unavailable then "Could not prepare this version. No drawings changed." else "Could not check Personal. No drawings changed.") look.colors.text
       if plan.attempted > 0 || plan.stopped then {
         var summary = look.num "Updated " plan.updated
         data.add (ref summary) (look.num " of " (count plan))
         data.add (ref summary) (if plan.stopped then " selected. Stopped." else " selected.")
-        ui.text summary look.BLACK
+        ui.text summary look.colors.text
       }
-    } else if plan.items.len == 0 then ui.para "No drawings to review." look.GREY else if plan.single != 0 then {
-      ui.para "Keep the latest artwork. Only this drawing’s program will change." look.GREY
+    } else if plan.items.len == 0 then ui.para "No drawings to review." look.colors.quiet else if plan.single != 0 then {
+      ui.para "Keep the latest artwork. Only this drawing’s program will change." look.colors.quiet
     }
   }
   files.rule ()
@@ -176,7 +176,7 @@ fn view pane ref files.Browser, w int = {
     ui.box { w = ui.FILL, h = 84 } { row pane i w }
   }
   if plan.phase == Choosing && plan.single == 0 && plan.items.len > 0 then ui.box { w = ui.FILL, padx = 18, pady = 12 } {
-    ui.para "Only selected drawings change. Artwork and your default stay the same. Aliases count once. Close open drawings to include them." look.GREY
+    ui.para "Only selected drawings change. Artwork and your default stay the same. Aliases count once. Close open drawings to include them." look.colors.quiet
   }
 }
 
@@ -184,14 +184,14 @@ fn footer pane ref files.Browser = {
   use std.ui
   let plan = get pane
   let n = count plan
-  ui.box { w = ui.FILL, row = true, h = 48, across = ui.Center, padx = 12, gap = 8, color = look.PAPER } {
+  ui.box { w = ui.FILL, row = true, h = 48, across = ui.Center, padx = 12, gap = 8, color = look.colors.chrome } {
     if plan.phase == Applying || plan.phase == Preparing then {
       var text = look.words "Preparing Sketch..."
       if plan.phase == Applying then {
         text = look.num "Checking drawing " (ui.min n (plan.attempted + 1))
         data.add (ref text) (look.num " of " n)
       }
-      ui.cut (if plan.stopped then "Stopping..." else text) look.GREY ui.Start
+      ui.cut (if plan.stopped then "Stopping..." else text) look.colors.quiet ui.Start
       if !plan.stopped && look.button 957 (if plan.phase == Applying then "Stop" else "Cancel") false then {
         plan.stopped = true
         if files.preparing then {
@@ -216,8 +216,8 @@ fn footer pane ref files.Browser = {
               plan.phase = Preparing
               files.ask pane files.UpdateDrawings
             }
-          } else ui.box { h = look.ROW, padx = 8, along = ui.Center, radius = 6, color = look.BUTTON } {
-            ui.label label look.GREY 11 false
+          } else ui.box { h = look.ROW, padx = 8, along = ui.Center, radius = 6, color = look.colors.button } {
+            ui.label label look.colors.quiet 11 false
           }
         }
       }

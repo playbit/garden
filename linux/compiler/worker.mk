@@ -1,5 +1,5 @@
 # Build the archive for publication with gmake linux-worker-package.
-# The optional web image builds its worker for the browser's cell flags.
+# LLVM remains available for explicit control images.
 # TOOLCHAIN is a CMake toolchain file for static AArch64 Linux C and C++.
 GUEST_CC_DIR := linux/compiler
 WORKER_BUILD := $(B)/linux-worker
@@ -86,8 +86,28 @@ $(B)/guest.ld: linux/compiler/guest.ld.S cell/cell.ld cell/sys.h linux/compiler/
 	@$(CC) $(CELL_TARGET) -I. -E -P $< -o $@.tmp
 	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $(RUNTIME).bin --link >> $@.tmp
 	@mv $@.tmp $@
-ifeq ($(PI5_INSTALLED),)
-$(B)/cc-files: $(B)/guest-start.o $(B)/guest.ld $(GUEST_CC_INPUTS) linux/compiler/image.py $(SDK_OBJS) $(SDK_REF)/cell/cell.ld $(wildcard lang/*.c) Makefile linux/compiler/worker.mk
+$(B)/llvm-files: $(B)/guest-start.o $(B)/guest.ld $(GUEST_CC_INPUTS) linux/compiler/image.py $(SDK_OBJS) $(SDK_REF)/cell/cell.ld $(wildcard lang/*.c) Makefile linux/compiler/worker.mk
 	@python3 linux/compiler/image.py $@ $(GUEST_CC_PACKAGE) $(SDK_REF) $(CELL_OBJS) -- $(LLVM_PKG)/bin/llvm $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
--include $(B)/cc-files.d
+-include $(B)/llvm-files.d
+
+# Keep the existing authenticated startup exchange. Only the LLVM
+# control image supplies a C compiler or accepts compilation jobs.
+ifeq ($(TARGET),web)
+GRANT_SERVICE := $(GUEST)/cc-service
+$(B)/cc-files: $(GRANT_SERVICE)
+else
+GRANT_SERVICE := $(GUEST_LLVM_PKG)/garden-cc-service
+$(B)/cc-files: $(GUEST_LLVM_PKG)/package.ok deps/llvm/guest-package
 endif
+$(B)/cc-files: $(GUEST)/sdk.o linux/compiler/grant.py linux/compiler/musl-COPYRIGHT linux/compiler/worker.mk Makefile
+	@python3 linux/compiler/grant.py $@ $(GRANT_SERVICE) $(GUEST)
+
+# Disposable images have no profile device for a persistent key.
+$(GUEST)/cc-service $(B)/pi-gpu/garden-cc-service: \
+    linux/compiler/service.c linux/compiler/confine.c lib/sha256.c cell/build.h cell/build_cache.h Makefile
+	@mkdir -p $(@D)
+	@$(CC) --target=aarch64-linux-musl --sysroot=$(MUSL_CROSS_ROOT)/sysroot -march=$(CELL_MARCH) \
+	  -static -Os -I. -isystem $(shell $(CC) -print-resource-dir)/include -Wall -Wextra -Werror \
+	  -DGARDEN_EPHEMERAL_CC -ffunction-sections -fdata-sections -B$(MUSL_CROSS_ROOT)/../phony \
+	  $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
+	  -Wl,--gc-sections $(filter %.c,$^) -o $@

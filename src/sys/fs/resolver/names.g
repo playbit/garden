@@ -43,7 +43,7 @@ fn shorter s str, n int -> int = {
   i
 }
 
-fn conflict name str, edit Edit, ordinal int -> buffer 255 byte = {
+fn conflict name str, edit ref Edit, ordinal int -> buffer 255 byte = {
   var label = buffer byte
   for c in edit.label { push label (if c < 32 || c == 47 || c == 127 then 95 else c) }
   if label.len == 0 then { for c in digits edit.author 16 { push label c } }
@@ -87,7 +87,7 @@ fn assign rows view Row, groups view Group = {
     }
   }
   var used = buffer bool
-  for _ in rows { push used false }
+  for _ in 0..rows.len { push used false }
   for i in 1..rows.len {
     used[i] = true
     for j in 1..i {
@@ -96,7 +96,7 @@ fn assign rows view Row, groups view Group = {
   }
   for i in 1..rows.len {
     if used[i] then continue
-    let e = groups[groupof groups rows[i].origin].edit
+    let e = ref groups[groupof groups rows[i].origin].edit
     for serial in 1..rows.len + 1 {
       let candidate = conflict rows[i].name e serial
       var free = true

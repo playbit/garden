@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import uuid
 
+from compiler_checks import app_jobs, no_compiler
 from desktop.recovery import cell_records, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,11 +141,11 @@ def exercise(profile):
                 finally:
                     proc.kill()
             text = trace.read_text(errors="replace")
-            assert "return before readiness" in text and "cc-service:" not in text, text
+            assert "return before readiness" in text and no_compiler(text), text
             return text
         result = subprocess.run(cmd, env=offline, cwd=ROOT, capture_output=True, text=True, timeout=90)
         text = result.stdout + result.stderr
-        assert "cc-service:" not in text
+        assert no_compiler(text)
         return text
 
     try:
@@ -201,12 +202,14 @@ def exercise(profile):
         garden("stage", b, ok=False)
         assert headers() == [original] * 3
         assert "changed since review" in garden("stage", c, approval, ok=False)
+        before_stage = app_jobs(log())
         assert b in garden("stage", b, approval)
         staged = garden("roots", c)
         assert f"trial: root {b}" in staged and staged.count("root " + a) == 2
-        jobs = log().count("cc-service: build ")
+        jobs = app_jobs(log())
+        assert jobs > before_stage
         assert "changed since review" in garden("stage", c, other, ok=False)
-        assert jobs == log().count("cc-service: build ")
+        assert jobs == app_jobs(log())
         missing = "ff" * 32
         assert "incomplete local source" in garden("stage", missing, condition(missing), ok=False)
         garden("activate", b, ok=False)
@@ -257,12 +260,12 @@ def exercise(profile):
         assert cell_records(name) == before
         assert "Requested local review" in garden("tree")
         assert headers() == [prepared, original, prepared]
-        assert jobs == log().count("cc-service: build ")
+        assert jobs == app_jobs(log())
         print("committed", build, "A still running, saved draft after choice")
         garden("halt")
         garden("boot", *opts, "buildport=0")
         wait(lambda: "current copied to good" in log(), "B confirmation")
-        assert f"{b} in slot current, attempt 1" in log() and "cc-service:" not in log(), log()
+        assert f"{b} in slot current, attempt 1" in log() and no_compiler(log()), log()
         assert "Home visit 2" in log() and "revision 2 Iris Studio" in log()
         assert "irises and poppies" in log()
         garden("halt")
@@ -318,7 +321,7 @@ def exercise(profile):
         garden("boot", *opts, "buildport=0", "system=" + c)
         wait(lambda: "init: G root ready" in log(), "offline trial")
         assert "revision 3 Iris Studio" in log() and "current copied to good" not in log()
-        assert "cc-service:" not in log()
+        assert no_compiler(log())
         garden("roots", ok=False)
         garden("halt")
         garden("boot", *opts)
@@ -372,7 +375,7 @@ def exercise(profile):
         power_cut()
         garden("boot", *opts, "buildport=0")
         wait(lambda: "current copied to good" in log(), "C confirmation")
-        assert f"{c} in slot current, attempt 1" in log() and "cc-service:" not in log()
+        assert f"{c} in slot current, attempt 1" in log() and no_compiler(log())
         garden("halt")
         print("explicit trial, interrupted request, lost reply and power cut passed")
 
@@ -452,7 +455,7 @@ def exercise(profile):
         saved.replace(image)
         garden("boot", *opts, "buildport=0", "system=previous")
         wait(lambda: "current copied to good" in log(), "A confirmation")
-        assert "previous build installed" in log() and "cc-service:" not in log()
+        assert "previous build installed" in log() and no_compiler(log())
         assert "revision 1 Iris Studio" in log() and "reopened garden.txt 2 irises and poppies" in log()
         assert "71" in garden("src", "show", "scratch", "iris.idea")
         assert "Iris Studio" in garden("src", "show", "main", "studio.machines")
@@ -465,7 +468,7 @@ def exercise(profile):
 
         garden("boot", *opts, "buildport=0", "system=previous")
         wait(lambda: "current copied to good" in log(), "B reconfirmation")
-        assert "revision 2 Iris Studio" in log() and "cc-service:" not in log()
+        assert "revision 2 Iris Studio" in log() and no_compiler(log())
         garden("halt")
         manage()
         assert headers() == [current, good, trial]

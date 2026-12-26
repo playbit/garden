@@ -1,5 +1,4 @@
-// The test driver passes these constants alongside the same checked bodies
-// for each target. No dependency on the test input in the installed SDK.
+/* Target constants shared by the installed compiler and its tests. */
 #include "cell/sys.h"
 
 const struct __attribute__((packed)) {

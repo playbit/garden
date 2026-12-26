@@ -16,7 +16,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("put", "<session> <namespace> [after <name>]"), ("replace-all", "<session> <namespace>"),
     ("delete", "<session> <name>"), ("move", "<session> <name> <name>"), ("place", "<session> <name> [after <name>]"),
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
-    ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name> [--refs]"), ("check", "<where>"),
+    ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>] | --pin <hash> <namespace>"), ("find", "<where> <name> [--refs]"), ("check", "<where>"),
     ("hash", "<where> [<name>]"), ("log", "<where>"), ("diff", "<where> <where>"),
     ("build", "<program> [<where>]"), ("runtime", "[<where>]"), ("import", "[<session>] <directory>"), ("export", "[<where>] <directory>"),
     ("publish", "<source-hash> [--export-public]"), ("add", "<source-hash>"), ("status", "<source-hash>"),
@@ -121,6 +121,8 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "conflicts" where w.count == 1: return .request(SourceRequest(kind: SOURCE_CONFLICTS, session: w[0]))
     case "show" where w.count == 2 || w.count == 3:
         return .request(SourceRequest(kind: SOURCE_SHOW, at: w[0], name: w[1], columns: w.count == 3 ? try sourceColumns(w[2]) : 0))
+    case "list" where w.count == 3 && w[0] == "--pin":
+        return .request(SourceRequest(kind: SOURCE_LIST, flags: SOURCE_BASE, base: try parseHash(w[1]), name: w[2]))
     case "list" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_LIST, at: w[0], name: w.count == 2 ? w[1] : ""))
     case "find" where w.count == 2 || (w.count == 3 && w[2] == "--refs"):
         return .request(SourceRequest(kind: SOURCE_FIND, flags: w.count == 3 ? SOURCE_REFS : 0, at: w[0], name: w[1]))

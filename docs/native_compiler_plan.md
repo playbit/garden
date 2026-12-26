@@ -8,8 +8,8 @@ running on the old code. Finish when a compiler written in G can rebuild
 itself and the installed system locally, survive a failed update and
 dispense with the Linux compiler service.
 
-Today [Source emits C](source-build.md) and a guest worker runs Clang
-and LLD. Keep that path as the control through qualification. Use the
+[Source](source-build.md) selects the G compiler for development
+builds. Keep the previous C and LLVM path as a signed test control. Use the
 same frozen inputs for both compilers. Compare what the programs do.
 Require identical bytes across repeated builds by the **same** compiler.
 
@@ -26,8 +26,7 @@ Require identical bytes across repeated builds by the **same** compiler.
 **Test image progress.** The [standalone backend
 test](../tests/compiler/bootstrap.py) reproduced the complete compiler
 executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
-The installed compiler still uses C and LLVM. In a test image the
-[G source reader and checker](../tests/compiler/snapshot.py) compare
+The [G source reader and checker](../tests/compiler/snapshot.py) compare
 frozen snapshots for all Garden programs. The [source entry
 suite](../tests/compiler/entry.py) builds and runs a subset directly
 from those packs. It compares complete Mac and web images with a
@@ -61,34 +60,27 @@ Any unsupported operation fails the suite.
 The [flat linker](../src/sys/compiler/linker.g) consumes G sections and
 pinned cell objects. Host LLD supplies the byte comparison.
 
-The [disposable Source test](../tests/compiler/source.py) rebuilds a private
-image with a distinct toolchain identity. Source checks the input and
-starts a G compiler child for each miss. The child receives a read-only
-request and a reply channel. The Linux worker still performs its startup
-handshake. The image omits the LLVM tools. The frozen-source variant
-builds Home and the compiler from stored records. Source still computes
-admission data independently in C and supplies checked runtime input.
-The [installed compiler qualification](measurements/native-installed.md)
-compares both compilers on the same stored graph. The
-[runtime loop measurements](measurements/native-loops.md) repeat
-the execution comparison after changing the AArch64 loop layout.
-The runner can restore the installed Source and compiler after a failed
-trial, rebuild an edit and reopen its saved state. A staged parent and child also
-boot from the store with no compiler in the image. The test uses the
-installed admission checks with a separate manifest for the test binaries.
-The [editable Pi development image](running.md#edit-and-restart-the-pi-desktop-locally)
-uses the frozen-source compiler for application builds. Production
-Source continues to send jobs to the existing worker.
-Switching requires separate review of the trusted integration and
-the measured costs.
+The [installed driver](../src/sys/compiler/guest.g) reads frozen
+applications and runtimes, including on the [editable Pi](running.md#edit-and-restart-the-pi-desktop-locally).
+Source retains an independent C admission
+check and starts a compiler child on each miss. The Linux service
+still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
+checks recovery against a separately signed LLVM control, including
+an incompatible compiler, rollback and saved work. It also boots a
+prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md),
+[runtime loop results](measurements/native-loops.md) and
+[measurements at the switch](measurements/native-default.md).
 
 The [offline recovery test](running.md#offline-compiler-recovery) rebuilds
 the G compiler, runtime code, bootstrap and an edited program from stored
 inputs. It exercises both a Bedrock failure before the first cell and a
 compiler failure. The Mac boots separate kernels. The Pi 5 restarts
-Bedrock under one kernel with a RAM store. N8.8 still needs the
+Bedrock under one kernel with a RAM store. A separate
+[independent recovery test](running.md#independent-foundation-recovery)
+keeps both Bedrocks and their root inputs on disk across resets under
+a fixed rescue kernel. N8.8 still needs the
 [Bedrock port](bedrock_plan.md#track-c-the-core-in-g), the installed
-system and independent recovery across a device reset under D6. See the
+system and physical D6 qualification including kernel recovery. See the
 [run recipes](running.md#native-g-compiler),
 [runtime measurements](measurements/native-runtime.md) and
 [N6 and N7 results](measurements/native-qualification.md) for coverage,
@@ -494,7 +486,9 @@ flowchart LR
   Check the bytes against B separately. A matching interface alone cannot
   identify which build the person selected.
 
-The [native spawn helper](../tests/compiler/coro.c) issues one
+For a development start by code identity, init [prepares declared
+children](source-build.md#where-a8g-and-g2-meet) before launch.
+The [native spawn helper](../lang/native/coro.c) issues one
 `SYS_OP_CELL_SPAWN` and follows the ordinary startup wait on success.
 A bare miss (`SYS_E_NO_PROGRAM`) retires the outgoing attachments and
 returns an empty result. The helper never asks for resolution, runs a

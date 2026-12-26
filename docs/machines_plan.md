@@ -511,6 +511,12 @@ optional, with no compiler partition.
 
 ### Upgrading a foundation
 
+**Today.** [Headless development recovery](running.md#independent-foundation-recovery)
+uses a fixed kernel and rescue loader. Each [bank](store.md#independent-foundations)
+retains its own Bedrock and root build inputs. It covers reset after a
+Bedrock or compiler failure. Kernel replacement, a watchdog, installed
+desktop roots and their collection still need the design below.
+
 **Design.** I update the display driver on RPi5-a. If the new kernel
 fails before init, the next reset starts the working map offline.
 If I discover a problem after confirmation, I can return to the earlier

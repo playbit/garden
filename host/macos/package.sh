@@ -3,7 +3,8 @@
 # _build/release/Garden.app: a copy of the bundle make built, with what a
 # repository otherwise gives vzrun in its Contents/Resources: the kernel,
 # the loader, and the first disk with its version (host/macos/standalone.swift
-# says what each is). The loader carries the guest compiler and SDK. Signed ad hoc, so it runs on this Mac as it is;
+# says what each is). Source carries the G compiler and link inputs.
+# Signed ad hoc, so it runs on this Mac as it is;
 # host/macos/notarize.sh signs it for other Macs. Run by hand, after a make.
 # The last run's app is removed first, and this one is made in
 # _build/release/part and moved into place last, when every step and
@@ -71,17 +72,25 @@ rm -f _build/package.store.img
 cp -R src "$part/src"
 rm -f "$part/src/.base"
 trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
-$garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
-$garden src -n package-check import "$part/src" >/dev/null
-# Compare the compiler in the shipping guest with the independent release ELF builds.
-for pair in "sys.gateway.main apps/gateway.g" "sys.replicator.main apps/replicator.g" "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
-  set -- $pair
-  built=$($garden src -n package-check build "$1") || _err "guest build failed for $1"
-  cmp "$built" "$ref/$2.bin" || _err "guest and reference disagree for $1"
+# Compare the interface with the release ELF and the full binary with a
+# second native build on a fresh disk, independent of the first cache.
+for pass in first repeat; do
+  $garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
+  $garden src -n package-check import "$part/src" >/dev/null
+  for pair in "sys.gateway.main apps/gateway.g" "sys.replicator.main apps/replicator.g" "sys.home.main apps/home.g" "tests.counter.main tests/counter.g"; do
+    set -- $pair
+    built=$($garden src -n package-check build "$1") || _err "guest build failed for $1"
+    if [ "$pass" = first ]; then
+      python3 -IB tests/compiler_checks.py "$built" "$ref/$2.bin" || _err "guest and reference disagree for $1"
+      cp "$built" "$part/$1.bin"
+    else
+      cmp "$built" "$part/$1.bin" || _err "guest builds differ for $1"
+    fi
+  done
+  $garden halt -n package-check >/dev/null
+  rm -f "$part/src/.base"
 done
-$garden halt -n package-check >/dev/null
 # Only the destination profile can authenticate its compiled-program cache.
-rm -f "$part/src/.base"
 trap '$garden halt -n package >/dev/null 2>&1 || true; rm -rf "$part" _build/package.store.img' EXIT
 $garden boot -n package offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
 $garden src -n package import "$part/src" >/dev/null

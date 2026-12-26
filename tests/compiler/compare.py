@@ -1,4 +1,4 @@
-"""N8.7. Compare installed and frozen-source jobs on identical offline stores."""
+"""N8.7. Compare installed G and LLVM jobs on identical offline stores."""
 import json
 from pathlib import Path
 import re
@@ -11,7 +11,7 @@ import source
 OUT = source.BUILD / "native/qualification"
 
 
-def compare(profile, build, runtime, tool):
+def compare(profile, builds, runtime, tool):
     tree = profile / "src"
     shutil.copytree(source.ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     disk = profile / "disk.img"
@@ -23,7 +23,7 @@ def compare(profile, build, runtime, tool):
         garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
 
-    with runtime["instance"](profile, build) as (_, _, garden):
+    with runtime["instance"](profile, builds["installed"]) as (_, _, garden):
         boot(garden)
         print(garden("src", "import", tree), flush=True)
         for case in cases:
@@ -36,16 +36,16 @@ def compare(profile, build, runtime, tool):
     # Warm up and save a separate authenticated cache for each
     # compiler. Alternate compilers and rotate the order of programs.
     for sample in range(11):
-        order = ("frozen", "installed") if sample % 2 else ("installed", "frozen")
+        order = ("installed", "llvm") if sample % 2 else ("llvm", "installed")
         for version in order:
-            native = version == "frozen"
+            native = version == "installed"
             cached = profile / version
             # The instance helper creates a new disk exclusively. Keep the
             # private profile and its key across both authenticated boots.
             disk.unlink(missing_ok=True)
             directory = OUT / version
             directory.mkdir(parents=True, exist_ok=True)
-            with runtime["instance"](profile, build if native else source.BUILD) as (_, console, garden):
+            with runtime["instance"](profile, builds[version]) as (_, console, garden):
                 def run(case, mode):
                     start = console.stat().st_size
                     then = time.perf_counter_ns()
@@ -64,12 +64,13 @@ def compare(profile, build, runtime, tool):
                     assert b"native: runtime" not in log
                     if not sample and mode == "build":
                         (directory / (case + ".bin")).write_bytes(data)
-                    rss = re.findall(rb"reaped KiB (\d+)", log)
-                    assert len(rss) == int(native and mode == "build")
                     row = dict(case=case, version=version, sample=sample, mode=mode,
-                               ns=ns, size=len(data), digest=digest)
-                    if rss:
-                        row["rss"] = int(rss[0])
+                               ns=ns, size=len(data), digest=digest,
+                               **source.memory(log, native and mode == "build"))
+                    if native and mode == "build":
+                        phases = re.findall(rb"native us parse (\d+) check (\d+) code (\d+) link (\d+) bytes (\d+)", log)
+                        assert len(phases) == 1 and int(phases[0][-1]) == len(data), log[-1000:]
+                        row["us"] = dict(zip(("parse", "check", "code", "link"), map(int, phases[0][:-1])))
                     print(json.dumps(row), flush=True)
 
                 for mode in ("build", "hit"):
@@ -93,22 +94,25 @@ def compare(profile, build, runtime, tool):
                         assert log.count(b"cc-service: build ") == int(not native)
                         assert b"native: build " not in log
                         print(json.dumps(dict(case="runtime", version=version, sample=sample,
-                                              mode=mode, ns=ns, digest=digest)), flush=True)
+                                              mode=mode, ns=ns, digest=digest,
+                                              **source.memory(log, native))), flush=True)
                     garden("halt")
                     if mode == "build" and not sample:
                         shutil.copyfile(disk, cached)
 
 
 if __name__ == "__main__":
-    with source.fixture(measured=True, target="guest-frozen") as (runtime, build):
+    with source.fixture(measured=True, target="guest-frozen") as (runtime, build), source.private_build() as llvm:
+        builds = {"installed": build, "llvm": llvm}
         tool = source.image(build, source.MAC, "frozen", measured=True)
-        for path, sdk in ((source.BUILD, "cc-files.digest"), (build, "identity")):
-            reader = (path / "apps/source.bin").read_bytes()
-            identity = source.toolchain(reader, (path / sdk).read_bytes())
-            assert (identity == tool) == (path == build)
-            print("toolchain", identity.hex(), "image", (path / "initramfs.cpio").stat().st_size,
-                  "Source", len(reader))
-        # The installed runner cannot authenticate a profile inside
-        # the checkout it shares with the guest.
+        control = source.image(llvm, source.MAC, "llvm", measured=True)
+        assert tool != control
+        for version, identity in (("installed", tool), ("llvm", control)):
+            path = builds[version]
+            size = (path / "apps/source.bin").stat().st_size
+            files = (path / "image.list").read_text().splitlines()
+            payload = size + sum(Path(row.split()[2]).stat().st_size for row in files if row.startswith("file /cc"))
+            print(version, "toolchain", identity.hex(), "image", (path / "initramfs.cpio").stat().st_size,
+                  "Source", size, "payload", payload)
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-            compare(Path(tmp).resolve(), build, runtime, tool)
+            compare(Path(tmp).resolve(), builds, runtime, tool)

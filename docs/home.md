@@ -75,28 +75,29 @@ flowchart TB
 
 ### Editing settings
 
-**M12–13 target.** Keep the [Settings page](../src/sys/home/settings.g)
-in My Garden. Today the Skyview offset lasts for this Home session.
+**M12–13.** The [Settings page](../src/sys/home/settings.g) in My Garden
+edits the clock's document and Home's colors.
 Network shows examples, Storage reports on the volume and Account opens
 sign-in. Keep these distinctions visible. The sidebar toggle belongs
 to one window.
 
-1. **Clock.** Save the display offset in minutes in a small
-   [document](spaces.md#settings-as-documents). Keep the current range
-   from UTC−12 to UTC+14. Only the presentation changes. Skyview still
+1. **Clock.** The Skyview offset is saved in a small
+   [document](spaces.md#settings-as-documents), described
+   [below](#the-clock-document). Only the presentation changes. Skyview
    schedules the next visible minute independently of file changes.
-   A successful save survives restart. On failure keep the draft and
-   show that it has not been saved.
-   Start from the built-in UTC default when no preference is supplied.
+   A successful save survives restart. On failure the page keeps the
+   draft and says that it has not been saved.
+   The built-in default is UTC when no document has been chosen.
 2. **Another editor.** Edit the same file outside the Settings page.
    [Observe the revision](file_system.md#waiting-for-a-change)
    and reopen it. Each reader validates the whole document before
    switching. On malformed data keep the last usable value, or the
    built-in default at startup. Show the error and allow repair. Never
    rewrite unrecognized bytes on read. Reset is an explicit edit.
-3. **Appearance.** Preview a copy in one window. Apply a complete
-   palette to Home in one save. Let another desktop keep its own choice.
-   Avoid coupling application colors to the scene protocol.
+3. **Appearance.** Try colors in a preview, then apply a complete
+   palette to Home in one save. Another desktop keeps its own choice. The
+   [document](#the-appearance-document) is Home's alone. Applications
+   choose their own colors and the scene protocol has none.
 
 ```mermaid
 flowchart LR
@@ -112,6 +113,93 @@ restart of Home and a cold boot. Keep a second Home on a different
 file throughout. The document owns the saved preference. Retire
 session-only preference storage and special navigation IDs for pages
 that become ordinary files. Keep unsaved previews local.
+
+#### The Clock document
+
+A Clock document is a text file of at most 2,048 bytes with one setting:
+
+```text
+# Los Angeles in winter
+offset_minutes = -480
+```
+
+`offset_minutes` is a whole number from −720 (UTC−12) to 840 (UTC+14),
+with an optional sign. Spaces and tabs around the name and the number
+are ignored. So are blank lines and lines starting with `#`. Lines end
+with LF. A document that says anything else, repeats the setting or
+omits it is refused whole. Saved documents keep this meaning.
+
+A small [program](../src/sys/home/document.g) in a cell of its own
+remembers the document by its file identity in the desktop's persistent
+state and does the reading and saving. [Home](../src/sys/home/clock.g)
+alone knows what the text means. The first change creates
+`Settings/Clock` in Personal, or the next free name up to `Clock 9`.
+After that the file can be renamed or moved. A second desktop runs its
+own and chooses its own document.
+
+- **Another editor's save** shows as soon as it lands. Home waits on the
+  revision it read with a read-only session, and gives that session back
+  before it saves. After a failed read, or when no session is free, Home
+  looks again every two seconds. **Edit as Text** opens the document in
+  the [text editor](../src/sys/text_editor.g). Its two sessions start at
+  this file, so the rest of Personal is out of reach.
+- **Saving** replaces the revision last read, and only the number in it.
+  Notes and spacing stay as they were.
+- **A conflicting save** changes nothing. Home reads the newer document,
+  shows its offset and keeps the draft to save or discard. A draft is
+  never saved by itself over a text it was not made from. If only the
+  name changed, it is saved without asking.
+- **A malformed document** leaves the last valid offset showing, or UTC
+  at startup. **Replace With** writes a new document over it. Reading
+  never writes.
+- **A removed document** leaves the last offset showing, or UTC after a
+  restart, until the person creates a new one. **Create New With** also
+  leaves a document that cannot be opened and starts another.
+- **An interrupted save** leaves the old document or the new one. The
+  request is kept before a new file is created. After a restart its
+  [receipt](file_system.md#publication) finds the file.
+
+#### The Appearance document
+
+An Appearance document gives any of Home's seven colors, each in Display
+P3. One it leaves out is the built-in color:
+
+```text
+# Evening
+window = #1E1E1E
+text = #F0F0F0
+accent = #2F6FD0
+desktop = #101418
+title = #C8CDD2
+sky = #26323C
+highlight = #00C8FF
+```
+
+Everything else follows the rules above: notes, blank lines, the size, a
+stale save, a malformed document and an interrupted one. [Every other
+color](../src/sys/home/look.g) Home draws derives from these.
+
+- **This desktop** is the desktop's own document, `Settings/Appearance`
+  until it is moved. Home draws itself with the last one it could use.
+- **A theme** is any such document in the folder `Appearances`. No desktop
+  follows a theme. **Use on This Desktop** copies its colors into the
+  desktop's own document, so later edits to the theme stay out of it.
+- **Duplicate** names a copy of the colors on screen, tried ones included,
+  and opens it.
+- **Trying a color** changes only the preview. **Save** writes just the
+  colors that were changed. When someone else changed other colors first,
+  saving again keeps both. A theme with unsaved colors stays open until
+  they are saved or discarded.
+- **Colors that cannot be read** are never applied: text needs a contrast
+  of 3 with windows, and window titles 2 with the desktop. Otherwise the
+  page to change them back would be lost. A theme can still hold them.
+
+To share a theme, press **Copy Colors** and send the text. The other
+person can read it, pastes it into the color field to try it, then saves
+it or duplicates it. Their copy is theirs. The page lists 16 themes. While
+it is open it follows the theme opened last with a filesystem session of
+its own. **Refresh** lists the folder again after another program added
+one.
 
 ## 2) The window
 
@@ -293,12 +381,20 @@ six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
 
-**Transition.** The current workflow below uses a Source ref and
-session per thread. In a [versioned project](source_plan.md#branches-and-checkpoints)
-one editable branch can serve both roles. A thread keeps its conversation
-and selected branch. Show the exact revision under review. Merge only
-that revision and keep the thread open if later edits remain. Verify this
-race before removing the session-versus-ref checks.
+**Target for [versioned projects](source_plan.md#branches-and-checkpoints).**
+Anna can open Main, her forecast and Ben's sensor fix in separate windows,
+compare and run each without switching the others. **Follow branch**
+shows saved changes as they arrive. **Copy revision link** names exactly
+what she saw. Distinguish the last received revision while offline.
+Opening a link requires access. Running a preview leaves deployment alone.
+
+Show who can see saved drafts when forking. Offer a private copy for a
+different audience. A thread keeps its conversation and branch. Review
+pins both inputs. If Anna saves A4 during review of A3, merge only A3
+and leave the thread open. Show both concurrent updates to Main and
+offer Compare and Resolve. Resume unfinished reviews after restart.
+Verify these cases before removing the separate Source ref and session
+checks in the current workflow below.
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source
@@ -337,8 +433,9 @@ text, and removes nothing: a message past them is refused with a line
 over the composer, the draft kept. A thread's ref exists once an agent
 committed to it, and until then its source is `main`'s. An agent works
 in the thread's session, `thread-<n>-work`, opened on its ref, and
-commits to the ref when the work stands; the session stays open after a
-commit. The two names are of one alphabet and never equal (docs/source.md
+commits to the ref when the work stands. An outside agent's session stays
+open after a commit. The G model's is dropped after a turn that leaves
+nothing uncommitted in it, and its next turn opens it again. The two names are of one alphabet and never equal (docs/source.md
 6), and the `THREAD` record says both, and where the thread came from,
 `main` or `stable`, which the agent service branches the ref from. While the session is open Home
 reads the thread's source there, so that a definition shows the moment
@@ -392,7 +489,11 @@ where they go. With no selection, thread N writes to `app.threadN`.
 Home checks each completed G block and returns compiler diagnostics to the
 model for repair. Its chat reply names the committed namespace or explains
 where generation stopped. If the session already had uncommitted edits,
-Home leaves the updated definitions in that draft. It answers as "G model"
+Home leaves the updated definitions in that draft. A session with nothing
+uncommitted is dropped when the turn ends, also when its thread was
+discarded or landed meanwhile, unless one of Home's editors has it open.
+The graph holds 16 sessions, so drafts nobody commits and the sessions of
+editors and outside agents still count against that. It answers as "G model"
 (`sys.home.llm`, [the plan](llm_plan.md)). A turn takes the person's
 messages there are when it starts. One written meanwhile starts the next
 turn, and a turn that failed is not tried again until the person writes.
@@ -1166,14 +1267,14 @@ and an ink. Inside a press, the folder and its label can change
 colour together without waking Home.
 
 ```text
-ui.icon icons.Folder 16 look.BLACK
-ui.states 0 look.WHITE
-ui.text "Documents" look.BLACK
-ui.states 0 look.WHITE
+ui.icon icons.Folder 16 look.colors.text
+ui.states 0 look.colors.accenttext
+ui.text "Documents" look.colors.text
+ui.states 0 look.colors.accenttext
 
-ui.icon icons.Folder 32 look.BLACK
-ui.icon icons.ChevronLeft 16 look.MUTED
-ui.icon maps.Entrance 24 look.BLACK
+ui.icon icons.Folder 32 look.colors.text
+ui.icon icons.ChevronLeft 16 look.colors.faint
+ui.icon maps.Entrance 24 look.colors.text
 ```
 
 Try a small G value for both stock and app artwork. It identifies a
@@ -1730,8 +1831,9 @@ Choose it after saving an edit started in **Code**. From **Changes**,
 return to Code and select the program’s namespace or one of its
 definitions to run the saved draft. The namespace in the snapshot
 must have a window entry. Home checks the saved session before resolving
-that entry, then uses its exact program hash for preparation. This uses
-the existing session and leaves both branch and main commits alone.
+that entry, then uses its exact program hash for preparation. With no
+session open it resolves the entry at the branch's head. This opens no
+session and leaves both branch and main commits alone.
 Cancel stops the launch. Running the same revision again raises its
 window. A different revision gets another window.
 

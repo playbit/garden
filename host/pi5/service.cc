@@ -521,7 +521,7 @@ int garden_gpu_open(
         drop(id);
         return GPU_GONE_WIRE;
     }
-    if (sid && stride && !owner) {
+    if (sid && !owner) {
         if (!s.server->InjectSurface(
                 reinterpret_cast<WGPUSurface>(&panel), { sid, sgen }, { iid, igen }))
         {
@@ -547,10 +547,7 @@ int garden_gpu_wire(uint32_t id, const void* data, uint32_t size) {
 int garden_gpu_vsync(uint32_t id) {
     if (!opened(id))
         return GPU_GONE_NO_STREAM;
-    if (stride)
-        return 0;
-    drop(id);
-    return GPU_GONE_NO_SERVICE;
+    return 0;
 }
 
 uint32_t garden_gpu_presents(uint32_t id) {
@@ -734,13 +731,11 @@ extern "C" int panel_wait(pollfd* fds, int wantsTick, int more) {
     return (fds[0].revents != 0) + (fds[1].revents != 0);
 }
 
-int main(int argc, char** argv) {
-    if (argc == 2 && !strcmp(argv[1], "kms")) {
-        if (recv(flipSocket, &stride, sizeof stride, MSG_TRUNC) != sizeof stride
-            || stride < height * 4 || stride > 4096 || stride % 4)
-            fail("invalid scanout stride");
-        start_inspector();
-    }
+int main() {
+    if (recv(flipSocket, &stride, sizeof stride, MSG_TRUNC) != sizeof stride
+        || stride < height * 4 || stride > 4096 || stride % 4)
+        fail("invalid scanout stride");
+    start_inspector();
     auto* base = static_cast<uint8_t*>(
         mmap(nullptr, GPU_RING_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, 4, 0));
     if (base == MAP_FAILED || close(4))

@@ -17,6 +17,7 @@
 #include "bedrock/linux.h"
 #include "bedrock/print.h"
 #include "bedrock/mem.h"
+#include "bedrock/sim.h"
 #include "bedrock/bedrock.h"
 #include "bedrock/vm.h"
 
@@ -555,7 +556,7 @@ void vm_run(struct vm* vm, struct vm_exit* exit, uint64_t until) {
     }
     struct linux_timespec  left;
     struct linux_timespec* timeout = NULL;
-    if (until != 0) {
+    if (until != 0 && !bedrock_sim) { /* a virtual clock stands while a task runs */
         uint64_t now = bedrock_now_ns();
         if (now >= until) {
             exit->kind = VM_EXIT_INTR;

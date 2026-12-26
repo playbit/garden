@@ -169,7 +169,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     return true
   }
   var q = if propose then Request { kind = INIT_ROOTS } else request kind b[0..size]
-  if q.kind == 0 || propose && empty b || start && (q.flags & INIT_START_PREVIEW != 0 || out.homeGeneration != 0 && q.flags & WATCH != 0) then {
+  if q.kind == 0 || propose && empty b || start && (q.flags & (INIT_START_PREVIEW | INIT_START_LINKED) != 0 || out.homeGeneration != 0 && q.flags & WATCH != 0) then {
     done out kind INVALID
     return true
   }

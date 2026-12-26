@@ -1,0 +1,37 @@
+garden-sim 1
+# What the link's latency, jitter and reordering do to the same two ends as
+# in network_congestion.sim. Nothing is lost here.
+world garden
+seed 2
+limit 20000
+boot simlink=1 _build/tests/sim_link/sender.g.bin _build/tests/sim_link/receiver.g.bin
+
+# The first packets leave before any order, on a link of 12.5 MB/s and 10 ms:
+# the first, of 1062 bytes, is 84,960 ns on the wire.
+expect event "1000000000 link 0>1 send #1 1062"
+do link 1 latency 100ms
+run start+11ms
+expect event "1010084960 link 0>1 hear #1 1062"
+
+# The other way now takes 100 ms, so no acknowledgement is back before that.
+expect link1.sent > 0
+run start+100ms
+expect link1.heard == 0
+run start+120ms
+expect link1.heard > 0
+expect link0.overtaken == 0
+expect link1.overtaken == 0
+
+# Jitter puts packets of one way out of order, and reordering those of the other.
+do link 0 jitter 5ms
+do link 1 latency 10ms
+do link 1 reorder 200
+until "all acknowledged"
+expect link0.overtaken > 0
+expect link1.overtaken > 0
+expect event "received the end after 1048576 bytes"
+expect link0.lost == 0
+
+# The end that stays gives the connection up after 30 s without a packet.
+run idle
+expect live == 0

@@ -11,6 +11,8 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs, check_program
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 LANG = BUILD / "lang"
@@ -194,7 +196,7 @@ def guest(tmp):
         return a, b
 
     def jobs():
-        return console.read_text(errors="replace").count("cc-service: build ")
+        return app_jobs(console.read_text(errors="replace"))
 
     def build(fn, cold):
         samples = []
@@ -240,7 +242,8 @@ def guest(tmp):
         build("control", True)
         build("typed", True)
         original = build("creator", True)
-        assert directory_binary() == original and bytes.fromhex(old[0]) in original
+        check_program(original, directory_binary())
+        assert bytes.fromhex(old[0]) in original
         start(code, "first", old[0])
         probe.write_text(probe.read_text().replace("exit 0", "exit 1"))
         garden("src", "import", tree)
@@ -251,7 +254,8 @@ def guest(tmp):
         assert current[0] != old[0] and current[1] == old[1]
         assert ids("ordinary")[1] == ordinary[1] and ids("main")[1] != code
         revised = build("creator", True)
-        assert directory_binary() == revised and bytes.fromhex(current[0]) in revised
+        check_program(revised, directory_binary())
+        assert bytes.fromhex(current[0]) in revised
         start(code, "earlier", old[0])
         start(ids("main")[1], "later", current[0])
         # Only the installed closure contains this third revision.

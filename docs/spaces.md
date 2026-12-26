@@ -49,6 +49,14 @@ two owners and their callers need it. Keep typed operations for merge,
 deployment and Cell control. Browsing or copying a description cannot
 run its target. No kernel mount table or reserved paths are required.
 
+For [independently shared directories](file_system_plan.md#sharing-one-directory),
+let Home follow a reference to another filesystem using a separate
+grant for that target. Pass the editor just the selected session.
+Removing the reference leaves membership alone. Test losing access
+without changing the reference. Today's [local resolver](../src/sys/fs/tree.g)
+refuses foreign targets. Start with explicit navigation between supplied
+roots. Keep ordinary folders within a collection in the same history.
+
 ### Settings as documents
 
 **A setting is an input to a program. A settings editor edits that
@@ -146,7 +154,7 @@ introduction without giving him a handle into A.
 | --- | --- | --- |
 | `Contacts/Alice` | My label and Alice's verified personal Space identity | Check that the peer can act for that Space before offering a document. Alice can keep her entire filesystem private. |
 | `Machines/Studio` | The enrolled device identity and my preferred name | Find a current boot, authenticate it against the enrollment and ask for live cells within my grant. Show offline if it cannot be reached. |
-| `Programs/Sketch` | An exact function source hash, or later a selection that follows a Source ref | Resolve once to a hash. Fetch, verify and build that revision. A later update cannot change the hash already selected for a start. |
+| `Programs/Sketch` | An exact function source hash, or later a function on a selected project branch | Resolve once to a hash. Fetch, verify and build that revision. A later update cannot change the hash already selected for a start. |
 | `Services/Build` | The provider identity, service name within that provider and expected protocol | Find a live provider, verify it and request a Channel for a permitted operation. |
 | `Spaces/Playbit` | An alias to the Playbit filesystem's root, when I have access | Follow it under my own grant. I can call it Work without renaming anything for my colleagues. |
 

@@ -29,7 +29,9 @@ type Frame = rec
 
 -- The language permits 64 nested forms. Within one expression at most
 -- ten increasing binary precedences can wait for a right operand.
-type Input = rec source str, tokens slice lex.Token
+-- The token buffer lives as long as the parser and the resolved tree.
+-- Borrow its prefix so expansion can append without copying either table.
+type Input = rec source str, tokens view lex.Token
 
 type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10 | Obsolete#11
 
@@ -48,7 +50,8 @@ type Parser = rec
   stmt int,
   start int,
   fault Fault,
-  detail buffer 128 byte,
+  detail arr 128 byte,
+  detail_len int,
   comments u32,
   last u32,
   first u32,
@@ -70,7 +73,8 @@ fn text p ref Parser, input ref Input -> str = spelling input p.pos
 fn report p ref Parser, fault Fault, reason str = {
   if p.fault != OK then return
   p.fault = fault
-  for c in reason { push p.detail c }
+  for i in 0..reason.len { p.detail[i] = reason[i] }
+  p.detail_len = reason.len
 }
 
 fn fail p ref Parser, reason str = report p Unexpected reason
@@ -87,7 +91,7 @@ fn decimal out ref buffer byte, n int = {
 
 fn diagnostic p ref Parser, input ref Input, path str -> buffer byte = {
   var out = buffer byte
-  let reason = p.detail[0..p.detail.len]
+  let reason = p.detail[0..p.detail_len]
   let k = kind p input
   let token = text p input
   let bad = p.fault == Unexpected && k == lex.Error
@@ -1442,7 +1446,7 @@ fn recover p ref Parser, input ref Input = {
   p.comments = 0
   p.last = 0
   p.nodes[0] = Node { }
-  trim p.detail
+  p.detail_len = 0
   p.fault = OK
   while kind p input != lex.End {
     let k = kind p input

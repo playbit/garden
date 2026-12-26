@@ -95,33 +95,33 @@ fn reply pane ref files.Browser = {
   let active = frame.front () == pane.window
   let p = page pane
   let focused = active && d.field.id != 0 && ui.focus == d.field.id
-  ui.box { w = ui.FILL, padx = 14, pady = 10, gap = 7, color = look.PAPER } {
-    if data.concluded t then ui.para (if data.threads[t].state == data.Landed then "Merged into main. This conversation is closed." else "Discarded branch. This conversation is closed.") look.GREY else {
+  ui.box { w = ui.FILL, padx = 14, pady = 10, gap = 7, color = look.colors.chrome } {
+    if data.concluded t then ui.para (if data.threads[t].state == data.Landed then "Merged into main. This conversation is closed." else "Discarded branch. This conversation is closed.") look.colors.quiet else {
       ui.box { row = true, w = ui.FILL, across = ui.Center } {
-        ui.cuttitle (if t == data.MAIN then "Ask Agent" else "Reply to Agent") look.BLACK ui.Start
-        if d.field.len > 0 then ui.label "Draft" look.GREY 11 false
+        ui.cuttitle (if t == data.MAIN then "Ask Agent" else "Reply to Agent") look.colors.text ui.Start
+        if d.field.len > 0 then ui.label "Draft" look.colors.quiet 11 false
       }
       var sendnow = false
-      ui.box { w = ui.FILL, pad = 3, color = look.WHITE, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.DARKGREY else look.OUTLINE), radius = 4 } {
+      ui.box { w = ui.FILL, pad = 3, color = look.colors.window, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline), radius = 4 } {
         if active then {
           if p.focus && !dialog () then {
             ui.grab ()
             p.focus = false
           }
           d.field.flags = ui.FIELD_MULTI | ui.FIELD_ENTER
-          sendnow = ui.latin.field 1 (ref d.field) d.text { w = ui.FILL, minh = 48, maxh = 88, padx = 7, pady = 7 } look.BLACK "Describe a change..." look.GREY (ui.latin.medium ()) { what gesture text =>
+          sendnow = ui.latin.field 1 (ref d.field) d.text { w = ui.FILL, minh = 48, maxh = 88, padx = 7, pady = 7 } look.colors.text "Describe a change..." look.colors.quiet (ui.latin.medium ()) { what gesture text =>
             if what == ui.edit.PASTE then clip.sourcepaste gesture
             what != ui.edit.PASTE && clip.publish text
           }
         } else ui.box { w = ui.FILL, h = 48, pad = 7, clip = true } {
-          ui.para d.text[0..d.field.len] look.BLACK
+          ui.para d.text[0..d.field.len] look.colors.text
         }
       }
       ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
-        if d.note.len > 0 then ui.cuttitle d.note look.BLACK ui.Start else if data.agent.len == 0 then ui.cuttitle "No agent connected" look.GREY ui.Start else ui.cuttitle data.agent look.GREY ui.Start
+        if d.note.len > 0 then ui.cuttitle d.note look.colors.text ui.Start else if data.agent.len == 0 then ui.cuttitle "No agent connected" look.colors.quiet ui.Start else ui.cuttitle data.agent look.colors.quiet ui.Start
         if d.field.len > 0 then {
           if (look.button 2 "Send" true || sendnow) && active then submit pane
-        } else ui.label "Send" look.GREY 12 true
+        } else ui.label "Send" look.colors.quiet 12 true
       }
     }
   }
@@ -176,8 +176,8 @@ fn conversation pane ref files.Browser, w int, t int = {
   if t == data.MAIN then {
     ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 12, scroll = true } {
       files.heading "New conversation"
-      ui.para "Your first message starts an Agent branch from main. Review its changes here before merging. Private trials stay separate." look.BLACK
-      if data.agent.len == 0 then ui.para "Home will keep your message here until an agent connects." look.GREY
+      ui.para "Your first message starts an Agent branch from main. Review its changes here before merging. Private trials stay separate." look.colors.text
+      if data.agent.len == 0 then ui.para "Home will keep your message here until an agent connects." look.colors.quiet
     }
     return
   }
@@ -204,12 +204,12 @@ fn conversation pane ref files.Browser, w int, t int = {
       if msg.thread != t || m == opening then continue
       ui.key m
       ui.box { w = ui.FILL, gap = 5 } {
-        if msg.who == data.Note then message pane slot m look.GREY else if msg.who == data.Card then panel.card m (w - 32) else {
+        if msg.who == data.Note then message pane slot m look.colors.quiet else if msg.who == data.Card then panel.card m (w - 32) else {
           ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 7 } {
-            ui.icon (if msg.who == data.Person then ui.icons.Person else ui.icons.Bot) false
-            ui.cuttitle (if msg.who == data.Person then "You" else msg.author) look.BLACK ui.Start
+            look.icon (if msg.who == data.Person then ui.icons.Person else ui.icons.Bot) look.colors.text
+            ui.cuttitle (if msg.who == data.Person then "You" else msg.author) look.colors.text ui.Start
           }
-          message pane slot m look.BLACK
+          message pane slot m look.colors.text
         }
       }
       slot = slot + 1
@@ -227,7 +227,7 @@ fn conversation pane ref files.Browser, w int, t int = {
         ui.again ()
       }
     } else {
-      if data.activity[t].len > 0 then ui.para data.activity[t] look.GREY else if !data.concluded t && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.GREY
+      if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if !data.concluded t && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
       if data.diffs[t] == data.Filled && data.changecount t > 0 then {
         let total = data.changecount t
         files.link pane (roots[t] - 2) "Review against main" (look.num "" total)
@@ -334,7 +334,7 @@ fn history pane ref files.Browser, where str = {
   if p.before.state == data.Unasked && real.offer real.AskHistory p.ticket "" where "" then p.before.state = data.Asked
   ui.box { w = ui.FILL, h = ui.FILL, pad = 14, gap = 6, scroll = true } {
     if p.before.state != data.Filled then {
-      ui.para (if p.before.state == data.Refused then "Could not read history. Refresh to try again." else "Reading commits...") look.GREY
+      ui.para (if p.before.state == data.Refused then "Could not read history. Refresh to try again." else "Reading commits...") look.colors.quiet
       return
     }
     files.heading "Branch history"
@@ -354,14 +354,14 @@ fn history pane ref files.Browser, where str = {
       let hash = line[0..64]
       let date = line[65..location]
       let message = line[location + 1..line.len]
-      let hit = ui.press (1000 + row) { row = true, w = ui.FILL, h = 53, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.HOVER } {
-        ui.icon ui.icons.Branch false
+      let hit = ui.press (1000 + row) { row = true, w = ui.FILL, h = 53, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.colors.hover } {
+        look.icon ui.icons.Branch look.colors.text
         ui.box { w = ui.FILL, gap = 4 } {
-          ui.cuttitle (if message.len > 0 then message else "Commit") look.BLACK ui.Start
-          ui.label (if date.len == 20 then date[0..10] else date) look.GREY 11 false
+          ui.cuttitle (if message.len > 0 then message else "Commit") look.colors.text ui.Start
+          ui.label (if date.len == 20 then date[0..10] else date) look.colors.quiet 11 false
         }
-        ui.label (look.short (look.sourcehash hash)) look.GREY 11 false
-        ui.icon ui.icons.ChevronRight false
+        ui.label (look.short (look.sourcehash hash)) look.colors.quiet 11 false
+        look.icon ui.icons.ChevronRight look.colors.text
       }
       if hit.clicked then {
         opencommit pane hash
@@ -371,12 +371,12 @@ fn history pane ref files.Browser, where str = {
     let t = thread pane.place.id
     if t > data.STABLE then {
       files.rule ()
-      ui.title "Related work" look.BLACK
+      ui.title "Related work" look.colors.text
       files.link pane (roots[t] - 1) data.threads[t].name (look.num2 (data.count t) " messages")
     }
-    if row == 0 then ui.para "No commits yet." look.GREY
-    if p.partial then ui.para "For earlier records, open the oldest commit shown and select History." look.GREY
-    if sources.nodes.len == sources.LIMIT then ui.para "Home reached its source browser limit." look.GREY
+    if row == 0 then ui.para "No commits yet." look.colors.quiet
+    if p.partial then ui.para "For earlier records, open the oldest commit shown and select History." look.colors.quiet
+    if sources.nodes.len == sources.LIMIT then ui.para "Home reached its source browser limit." look.colors.quiet
     ui.box { row = true, gap = 8 } {
       if p.first > 0 && look.button 14 "Newer" false then {
         p.first = p.first - 14
@@ -406,12 +406,12 @@ fn compare pane ref files.Browser, w int, t int, c int, preview bool = {
   let limit = if preview then 4 else 12
   ui.box { w = ui.FILL, h = (if preview then 0 else ui.FILL), pad = (if preview then 0 else 14), gap = 8, scroll = !preview } {
     ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
-      ui.cuttitle item.name look.BLACK ui.Start
+      ui.cuttitle item.name look.colors.text ui.Start
       if !preview && !item.gone && !data.concluded t && look.button 19 "Edit Draft..." false then branch.begin pane branch.Edit t item.name
     }
     if p.before.state == data.Refused || p.after.state == data.Refused then {
-      ui.para "Could not read the complete definition. Refresh to try again." look.GREY
-    } else if p.before.state != data.Filled || p.after.state != data.Filled then ui.text "Reading changes..." look.GREY else {
+      ui.para "Could not read the complete definition. Refresh to try again." look.colors.quiet
+    } else if p.before.state != data.Filled || p.after.state != data.Filled then ui.text "Reading changes..." look.colors.quiet else {
       let a = p.before.text[0..p.before.text.len]
       let b = p.after.text[0..p.after.text.len]
       var common = 0
@@ -428,15 +428,15 @@ fn compare pane ref files.Browser, w int, t int, c int, preview bool = {
       }
       var more = false
       if a.len > common + tail then {
-        ui.title "−   main" look.BLACK
-        more = revision.snippet a[common..a.len - tail] p.first limit (w - 28) 0x3c003aa03aa03c00
+        ui.title "−   main" look.colors.text
+        more = revision.snippet a[common..a.len - tail] p.first limit (w - 28) look.colors.removed
       }
       if b.len > common + tail then {
-        ui.title "+   Branch" look.BLACK
-        if revision.snippet b[common..b.len - tail] p.first limit (w - 28) 0x3c003ad03ba039f0 then more = true
+        ui.title "+   Branch" look.colors.text
+        if revision.snippet b[common..b.len - tail] p.first limit (w - 28) look.colors.added then more = true
       }
-      if data.same a b then ui.para "The definition text matches main." look.GREY
-      if preview && more then ui.label "Open Changes for the full comparison." look.GREY 11 false
+      if data.same a b then ui.para "The definition text matches main." look.colors.quiet
+      if preview && more then ui.label "Open Changes for the full comparison." look.colors.quiet 11 false
       if !preview then ui.box { row = true, gap = 8 } {
         if p.first > 0 && look.button 17 "Previous" false then {
           p.first = p.first - 12
@@ -456,7 +456,7 @@ fn changes pane ref files.Browser, w int, t int = {
   let p = page pane
   if data.diffs[t] != data.Filled then {
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
-      ui.para (if data.diffs[t] == data.Refused then "Could not compare with main. Refresh to try again." else "Comparing with main...") look.GREY
+      ui.para (if data.diffs[t] == data.Refused then "Could not compare with main. Refresh to try again." else "Comparing with main...") look.colors.quiet
     }
     return
   }
@@ -468,20 +468,22 @@ fn changes pane ref files.Browser, w int, t int = {
   }
   trim p.name
   if rows.len == 0 then {
-    ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } { ui.para "No changes from main." look.GREY }
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
+      ui.para "No changes from main." look.colors.quiet
+    }
     return
   }
   ui.list 25 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 8, pady = 6 } rows.len (2 * files.rowheight pane.height) { i =>
     let c = rows[i]
     let item = data.changes[c]
     let space = data.changekind c == data.Namespace
-    let hit = ui.press (1000 + i) { row = true, w = ui.FILL, h = 52, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.HOVER } {
-      ui.icon (if space then ui.icons.Folder else ui.icons.Binary) false
+    let hit = ui.press (1000 + i) { row = true, w = ui.FILL, h = 52, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.colors.hover } {
+      look.icon (if space then ui.icons.Folder else ui.icons.Binary) look.colors.text
       ui.box { w = ui.FILL, gap = 3 } {
-        ui.cuttitle item.name look.BLACK ui.Start
-        ui.label (if space then "Namespace changed" else if item.new then "Added" else if item.gone then "Removed" else "Modified") look.GREY 11 false
+        ui.cuttitle item.name look.colors.text ui.Start
+        ui.label (if space then "Namespace changed" else if item.new then "Added" else if item.gone then "Removed" else "Modified") look.colors.quiet 11 false
       }
-      if !space then ui.icon ui.icons.ChevronRight false
+      if !space then look.icon ui.icons.ChevronRight look.colors.text
     }
     if hit.clicked && !space then {
       reset p
@@ -498,12 +500,12 @@ fn view pane ref files.Browser, w int = {
     if data.threads.len <= 2 then {
       ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
         files.heading "Work with Agent"
-        ui.para "Start a conversation to work on a branch of Garden. Each branch keeps its conversation, changes and commit history together." look.BLACK
+        ui.para "Start a conversation to work on a branch of Garden. Each branch keeps its conversation, changes and commit history together." look.colors.text
       }
     } else ui.list 27 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 8, pady = 6 } (data.threads.len - 2) (2 * files.rowheight pane.height) { i =>
       let t = data.threads.len - 1 - i
       let root = ensure t
-      if root == 0 then ui.text "Branch limit reached" look.GREY else files.link pane root (data.refname t) (status t)
+      if root == 0 then ui.text "Branch limit reached" look.colors.quiet else files.link pane root (data.refname t) (status t)
     }
     return
   }
@@ -513,19 +515,19 @@ fn view pane ref files.Browser, w int = {
   let t = n.thread
   let root = ensure t
   if n.kind != sources.History then data.wantchanges t
-  ui.box { row = true, w = ui.FILL, padx = 16, h = 52, color = look.LIGHTGREY, gap = 8, across = ui.Center } {
-    ui.icon ui.icons.Branch false
+  ui.box { row = true, w = ui.FILL, padx = 16, h = 52, color = look.colors.well, gap = 8, across = ui.Center } {
+    look.icon ui.icons.Branch look.colors.text
     ui.box { w = ui.FILL, gap = 2 } {
-      ui.cuttitle data.threads[t].name look.BLACK ui.Start
-      ui.label (data.refname t) look.GREY 11 false
+      ui.cuttitle data.threads[t].name look.colors.text ui.Start
+      ui.label (data.refname t) look.colors.quiet 11 false
     }
-    ui.label (status t) look.GREY 11 false
+    ui.label (status t) look.colors.quiet 11 false
   }
   files.rule ()
   if n.kind == sources.Work then {
     ui.box { w = ui.FILL, h = ui.FILL, pad = 14, gap = 9, scroll = true } {
-      ui.title (data.refname t) look.BLACK
-      if data.threads[t].summary.len > 0 then ui.para data.threads[t].summary look.GREY
+      ui.title (data.refname t) look.colors.text
+      if data.threads[t].summary.len > 0 then ui.para data.threads[t].summary look.colors.quiet
       files.link pane (root - 1) "Conversation" ""
       files.link pane (root - 2) "Compare with main" ""
       files.link pane (root - 3) "Committed snapshot" ""
@@ -546,7 +548,7 @@ fn footer pane ref files.Browser = {
       ui.rect { w = ui.FILL }
       if look.button 36 "New Conversation..." true then files.reveal pane files.NEW_CHAT
     } else if t == data.MAIN then {
-      ui.label "Select a commit to browse its code." look.GREY 11 false
+      ui.label "Select a commit to browse its code." look.colors.quiet 11 false
     } else {
       if p.name.len > 0 then {
         if look.button 31 "All Changes" false then {

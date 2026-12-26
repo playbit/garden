@@ -150,7 +150,7 @@ fn assigning stamp std.fs.Token -> std.fs.Digest = {
   arr 32 byte
 }
 
-fn revision row resolver.Row, heads slice projection.Body -> std.fs.Token = {
+fn revision row ref resolver.Row, heads slice projection.Body -> std.fs.Token = {
   let info = publication.info row
   var digest = mix policy (projection.signature row heads)
   digest = mix digest (assigning (publication.token row.origin))
@@ -327,7 +327,7 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
     }
   }
   if local.grant != 0 && saved.op != fs.DELETE then {
-    let row = stagedrows[resolver.rowof stagedrows (publication.file local.file)]
+    let row = ref stagedrows[resolver.rowof stagedrows (publication.file local.file)]
     saved.info = publication.info row
     saved.info.revision = revision row (projection.alternatives stagedheads row.file.id)
   }
@@ -436,7 +436,7 @@ fn authorize c ref publication.Command, saved ref Saved -> std.fs.Status = {
 fn proposal c ref publication.Command, saved ref Saved, digest std.fs.Digest, bytes ref buffer byte -> std.fs.Status = {
   use std.fs
   let ctx = publication.context ()
-  let edit = publication.event c.stamp ctx
+  var edit = publication.event c.stamp ctx
   var deps = buffer epochs.Key
   for stamp in ctx {
     push deps epochs.Key { publication.token stamp, assigning (publication.token stamp) }

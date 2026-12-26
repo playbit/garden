@@ -346,13 +346,13 @@ fn entry id int, f ref std.ui.Field, t view byte, hint str = {
   let len = f.len
   let caret = f.caret
   let anchor = f.anchor
-  ui.box { w = ui.FILL, h = 28, pad = 1, color = look.LIGHTGREY, radius = look.ROUND } {
-    let entered = ui.latin.field id f t { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.WHITE, radius = look.ROUND - 1 } look.BLACK hint look.GREY (ui.latin.medium ()) { what gesture text =>
+  ui.box { w = ui.FILL, h = 28, pad = 1, color = look.colors.well, radius = look.ROUND } {
+    let entered = ui.latin.field id f t { w = ui.FILL, h = 26, padx = 7, pady = 5, color = look.colors.window, radius = look.ROUND - 1 } look.colors.text hint look.colors.quiet (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE && available && !pending then clip.requestpaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
     if ui.keyed () then {
-      ui.paint look.BLACK
+      ui.paint look.colors.text
       if f.len != len || f.caret != caret || f.anchor != anchor then error = Clear
     }
     if entered && !needsupdate then submit ()
@@ -380,29 +380,29 @@ fn view = {
   }
   if !editing () && ui.focus != 0 then ui.letgo ()
   ui.press 741 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
-    ui.box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.WHITE, radius = look.CARDROUND } {
-      if name.len > 0 then ui.para name look.BLACK else if editing () then {
-        ui.text "Sign in to your Playbit account" look.BLACK
+    ui.box { w = look.min 312 ui.winw, pad = 32, gap = 8, color = look.colors.window, radius = look.CARDROUND } {
+      if name.len > 0 then ui.para name look.colors.text else if editing () then {
+        ui.text "Sign in to your Playbit account" look.colors.text
         ui.rect { h = 18 }
         entry 1 (ref email) emailtext "Email"
         entry 2 (ref key) keytext "Account key"
       }
-      if needsupdate then ui.para UPDATENOTICE look.BLACK
+      if needsupdate then ui.para UPDATENOTICE look.colors.text
       match error {
         Clear => { }
-        Missing => ui.para "Enter your email and account key." look.BLACK
-        Refused => ui.para "Email or account key was refused." look.BLACK
-        Incompatible => ui.para UPDATENOTICE look.BLACK
-        Offline => ui.para "Sign-in service is unreachable." look.BLACK
-        Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.BLACK
-        Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.BLACK
-        ResetPending => ui.para "Your vault was reset. Cleanup is pending." look.BLACK
-        StorageFull => ui.para "Vault storage is unavailable. Try again when space is available." look.BLACK
-        Unkept => ui.para "This Garden has no key to keep a vault with." look.BLACK
+        Missing => ui.para "Enter your email and account key." look.colors.text
+        Refused => ui.para "Email or account key was refused." look.colors.text
+        Incompatible => ui.para UPDATENOTICE look.colors.text
+        Offline => ui.para "Sign-in service is unreachable." look.colors.text
+        Unconfirmed => ui.para "Reopen Garden to check your sign-in." look.colors.text
+        Locked => ui.para "This Garden cannot open its vault. Reset the vault to sign in. A reset forgets every secret the vault keeps." look.colors.text
+        ResetPending => ui.para "Your vault was reset. Cleanup is pending." look.colors.text
+        StorageFull => ui.para "Vault storage is unavailable. Try again when space is available." look.colors.text
+        Unkept => ui.para "This Garden has no key to keep a vault with." look.colors.text
       }
       ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
         if !committing && !depositing && !resetting && look.button 3 "Cancel" true then cancel ()
-        if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in..." else "Signing out...") look.BLACK else if error == Locked then {
+        if pending then ui.text (if name.len == 0 || retrydeposit () then "Signing in..." else "Signing out...") look.colors.text else if error == Locked then {
           if look.button 4 "Reset vault" true then reset ()
         } else if error != Unconfirmed && error != Incompatible && look.button 4 (if retrydeposit () then "Retry sign-in" else if name.len == 0 then "Sign in" else "Sign out") true then submit ()
       }

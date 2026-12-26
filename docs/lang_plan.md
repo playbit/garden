@@ -9,15 +9,16 @@ The [syntax comparisons](historical/lang_research.md) record the original token 
 
 Settled here unless marked as open.
 
-- **The compiler is shared.** The Mac tool uses the host's libc.
+- **The host and Source share the C front end.** The Mac tool uses the host's libc.
   The Makefile builds `_build/lang` with `-Wall -Wextra -Werror`, no
   third-party code, one arena per compile released at exit, and trapping UBSan.
   The internal native unit tests also run with ASan. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion. The source cell links the G compiler front end and
-  graph library with the freestanding shim in `lang/cell/`. The Mac
-  tool emits C. The repository build and the SDK use `lang mains src`
+  graph library with the freestanding shim in `lang/cell/` for admission.
+  For development builds it runs the [native G compiler](native_compiler_plan.md)
+  in a separate cell. The repository build and the SDK use `lang mains src`
   to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
-- **It emits one C11 file per program** against `cell/`, compiled with the
+- **The host tool emits one C11 file per program** against `cell/`, compiled with the
   cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
   today. The C compiler is trusted. The emitted C has no undefined
   behavior by construction: `__builtin_*_overflow` for checked arithmetic,
@@ -38,6 +39,9 @@ Settled here unless marked as open.
   output requires a separate Garden boot. [Build and run guide](running.md#tests-by-subsystem)
 
 ## 2) The compiler
+
+This is the host bootstrap path. [Building in Garden](source-build.md)
+describes compilation from frozen source records inside a running instance.
 
 ```mermaid
 flowchart LR

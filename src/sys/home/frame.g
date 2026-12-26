@@ -250,8 +250,8 @@ fn contents id int, w int, h int = {
 
 fn command k int, name str -> bool = {
   use std.ui
-  let p = ui.press k { w = ui.FILL, h = BAR, padx = 10, along = ui.Center, hover = look.BUTTON, radius = 4 } {
-    ui.cut name look.BLACK ui.Start
+  let p = ui.press k { w = ui.FILL, h = BAR, padx = 10, along = ui.Center, hover = look.colors.button, radius = 4 } {
+    ui.cut name look.colors.text ui.Start
   }
   if p.clicked then {
     rail.showmenu = false

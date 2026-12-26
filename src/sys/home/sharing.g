@@ -92,7 +92,7 @@ fn enter choice Action = {
 -- The Source browser and Programs share a single pending transfer.
 -- Let the person cancel it explicitly before starting another.
 fn progress = {
-  std.ui.label (if action == Draft && phase == Preparing then "Checking draft..." else if finding () then if phase == Fetching then "Fetching program..." else "Checking program..." else if phase == Fetching then "Fetching Sketch..." else "Checking Sketch...") look.GREY 11 false
+  std.ui.label (if action == Draft && phase == Preparing then "Checking draft..." else if finding () then if phase == Fetching then "Fetching program..." else "Checking program..." else if phase == Fetching then "Fetching Sketch..." else "Checking Sketch...") look.colors.quiet 11 false
   if look.button 99997 "Cancel" false then cancel ()
 }
 
@@ -252,7 +252,8 @@ fn advance = {
 }
 
 -- The namespace belongs to an immutable Code visit. Only resolve its
--- main against the saved working tree. No new session or commit is made.
+-- main against the saved working tree, the branch's head when no session
+-- is open. No new session or commit is made.
 fn rundraft window int, space int, guard str = {
   if phase != Closed || launch.owner != 0 then return
   let t = (sources.node (sources.node space).root).thread
@@ -271,10 +272,17 @@ fn rundraft window int, space int, guard str = {
   std.ui.again ()
 }
 
+-- What Source said to rundraft: the session's state, then the entry's
+-- hash. With no session open the branch's head is what was saved last.
 fn draftreply a real.Ask, result int, text str, err str = {
   let t = (sources.node (sources.node draftspace).root).thread
   if data.concluded t then return fail "This branch is closed."
-  if result == std.gateway.SOURCE_CHANGED then return fail (if a.kind == real.AskDraft then "Save a draft first, or choose Run Snapshot." else "The saved draft changed. Review it before running again.")
+  if result == std.gateway.SOURCE_CHANGED then {
+    if a.kind == real.AskDraftHash then return fail "The saved draft changed. Review it before running again."
+    if !real.queue real.AskDraftHash generation a.name a.where "" then fail "Home is busy. Try again."
+    return
+  }
+  if a.kind == real.AskDraftHash && a.other.len == 0 && result != 0 && real.noref () then return fail "Save a draft first, or choose Run Snapshot."
   if result != 0 || real.cut then return fail (if err.len > 0 then err else "Could not read the draft entry.")
   if a.kind == real.AskDraft then {
     var saved = real.Draft { }
@@ -399,15 +407,15 @@ fn answer a real.Ask, result int, text str, err str = {
 fn installed = {
   use std.ui
   if pins.len == 0 then return
-  ui.text "Play installed programs" look.GREY
+  ui.text "Play installed programs" look.colors.quiet
   ui.box { w = ui.FILL, h = look.min 132 (ui.winh / 4), scroll = true } {
     var i = 0
     while i < pins.len {
       let end = real.lineend pins i
       if end > i + 65 && pins[i + 64] == 32 && look.ishex pins[i..i + 64] then {
         let row = ui.press (800 + i) { w = ui.FILL, pady = 4, gap = 2 } {
-          ui.cut pins[i + 65..end] look.BLACK ui.Start
-          ui.para (look.sourcehash pins[i..i + 64]) look.GREY
+          ui.cut pins[i + 65..end] look.colors.text ui.Start
+          ui.para (look.sourcehash pins[i..i + 64]) look.colors.quiet
         }
         if row.clicked then {
           trim root
@@ -435,10 +443,10 @@ fn view = {
       return
     }
   }
-  ui.press 752 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
-    ui.box { w = look.min 526 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
-      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
-        ui.title (if finding () then "Open by Hash" else if action == Share then "Share Program" else if action == Try then "Try Sketch by Hash" else if action == Run then "Run by hash" else if action == Pin then "Keep Offline" else if action == Keep then "Get and Keep" else "Add by hash") look.BLACK
+  ui.press 752 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.SHADE } {
+    ui.box { w = look.min 526 ui.winw, radius = 5, clip = true, color = look.colors.chrome, shadow = 24, shadowy = 12, shadowcolor = look.SHADOW, border = 0.5, bordercolor = look.colors.outline } {
+      ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.colors.titlebar } {
+        ui.title (if finding () then "Open by Hash" else if action == Share then "Share Program" else if action == Try then "Try Sketch by Hash" else if action == Run then "Run by hash" else if action == Pin then "Keep Offline" else if action == Keep then "Get and Keep" else "Add by hash") look.colors.text
       }
       ui.box { w = ui.FILL, pad = 24, gap = 16 } {
         if phase == Entry then {
@@ -446,25 +454,25 @@ fn view = {
             ui.grab ()
             wantkeys = false
           }
-          let submit = ui.latin.field 1 (ref field) hashtext { w = ui.FILL, pad = 8, color = look.WHITE, radius = look.ROUND } look.BLACK "Paste a source hash (Command-V)" look.GREY (ui.latin.medium ()) { what gesture text =>
+          let submit = ui.latin.field 1 (ref field) hashtext { w = ui.FILL, pad = 8, color = look.colors.window, radius = look.ROUND } look.colors.text "Paste a source hash (Command-V)" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
             if what == ui.edit.PASTE then clip.requestpaste gesture
             what != ui.edit.PASTE && clip.publish text
           }
           if submit then validate ()
         } else {
-          if action == Keep then ui.cut files.choice.name look.BLACK ui.Start else if action == Try && phase == Confirm then files.heading "Try a shared version of Sketch?" else if action == Share && name.len > 0 then ui.cuttitle name look.BLACK ui.Start else if name.len > 0 then ui.para name look.BLACK
-          if root.len == 64 then ui.para (look.sourcehash root) look.GREY
+          if action == Keep then ui.cut files.choice.name look.colors.text ui.Start else if action == Try && phase == Confirm then files.heading "Try a shared version of Sketch?" else if action == Share && name.len > 0 then ui.cuttitle name look.colors.text ui.Start else if name.len > 0 then ui.para name look.colors.text
+          if root.len == 64 then ui.para (look.sourcehash root) look.colors.quiet
         }
-        if phase == Checking then ui.text "Checking local source..." look.BLACK
-        if phase == Entry || phase == Confirm then ui.para (if action == Share then "Anyone with this hash can get the code and its dependencies while you are online. This shares no drawings or invitations." else if action == Try then "Try this version in a blank, temporary drawing. Your saved drawings and default will stay the same." else if action == Inspect then "Fetch this revision to inspect it. You can choose whether to open it afterward." else if action == Run then "Run this revision and fetch data as needed." else "Add installs this revision for offline use, then opens it.") look.BLACK
-        if phase == Publishing then ui.text "Publishing..." look.BLACK
-        if phase == Uncopied then ui.para "Published. Could not copy the hash to the clipboard." look.BLACK
-        if phase == Copying then ui.text "Published. Copying the hash..." look.BLACK
-        if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.BLACK
-        if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.BLACK
-        if phase == Building then ui.text "Building and opening the program..." look.BLACK
-        if message.len > 0 then ui.para message look.BLACK
-        if action == Keep && (phase == Preparing || phase == Fetching) then ui.para "Cancel stops opening the file. The download may still finish." look.GREY
+        if phase == Checking then ui.text "Checking local source..." look.colors.text
+        if phase == Entry || phase == Confirm then ui.para (if action == Share then "Anyone with this hash can get the code and its dependencies while you are online. This shares no drawings or invitations." else if action == Try then "Try this version in a blank, temporary drawing. Your saved drawings and default will stay the same." else if action == Inspect then "Fetch this revision to inspect it. You can choose whether to open it afterward." else if action == Run then "Run this revision and fetch data as needed." else "Add installs this revision for offline use, then opens it.") look.colors.text
+        if phase == Publishing then ui.text "Publishing..." look.colors.text
+        if phase == Uncopied then ui.para "Published. Could not copy the hash to the clipboard." look.colors.text
+        if phase == Copying then ui.text "Published. Copying the hash..." look.colors.text
+        if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.colors.text
+        if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.colors.text
+        if phase == Building then ui.text "Building and opening the program..." look.colors.text
+        if message.len > 0 then ui.para message look.colors.text
+        if action == Keep && (phase == Preparing || phase == Fetching) then ui.para "Cancel stops opening the file. The download may still finish." look.colors.quiet
         ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
           if action == Keep || phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
             if look.button 753 "Cancel" false then cancel ()

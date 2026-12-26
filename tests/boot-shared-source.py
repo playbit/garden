@@ -15,6 +15,8 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import app_jobs
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
@@ -119,10 +121,10 @@ def exercise(tmp, package):
         return r.stdout
 
     def builds():
-        m = re.findall(r"bedrock: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
-        assert m, console.read_text()[-3000:]
-        print("Preparation build port (in, out)", m[-1], flush=True)
-        return tuple(map(int, m[-1]))
+        log = console.read_text(errors="replace")
+        # Even on a miss only the startup handshake crosses the build port.
+        assert "bedrock: port: build: 120 bytes in, 1 out" in log, log[-3000:]
+        return app_jobs(log)
 
     def activate(h):
         assert "committed" in garden(b, "activate", h)
@@ -152,7 +154,7 @@ def exercise(tmp, package):
         garden(b, "halt")
         log = boot(first, "network=0")
         assert "no slot holds" in log and "source missing" not in log and "G4 child: first edition" in log
-        assert "init: G root ready" in log and builds()[1] > 1
+        assert "init: G root ready" in log and builds() == 2
         manage(b)
         assert "current copied to good" in activate(first)
         manage(b)
@@ -215,7 +217,7 @@ def exercise(tmp, package):
             task.result()
         assert f"system={remote}: no slot holds" in log and f"trial: root {remote}, attempts 0" in log
         assert re.search(r"verified transfer: installed [1-9]\d* objects [1-9]\d* bytes", log)
-        assert "G4 child: orchard 731" in log and "init: G root ready" in log and builds()[1] > 1
+        assert "G4 child: orchard 731" in log and "init: G root ready" in log and builds() == 2
         if package:
             selected = tmp / "selected"
             (tmp / "packaged").mkdir()
@@ -259,7 +261,7 @@ def exercise(tmp, package):
         garden(b, "halt")
         log = boot(remote, "network=0")
         assert "no slot holds" in log and "source missing" not in log and "G4 child: orchard 731" in log
-        assert builds() == (120, 1)
+        assert builds() == 0
 
         manage(a)
         (tree / "platform.g").write_text(f'const BEDROCK str = "{"ee" * 32}"\n')

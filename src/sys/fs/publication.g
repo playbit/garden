@@ -35,7 +35,7 @@ fn body info ref std.fs.FileInfo -> resolver.Value = {
   resolver.Value { bytes = info.descriptor }
 }
 
-fn info row resolver.Row -> std.fs.FileInfo = {
+fn info row ref resolver.Row -> std.fs.FileInfo = {
   var selected = std.fs.FileInfo { filesystem = filesystem, file = row.file.id }
   if row.fields.body.bytes.len != 0 then {
     selected.descriptor = try decode std.fs.BlobInfo row.fields.body.bytes
@@ -81,8 +81,8 @@ fn subtree root int -> buffer int = {
 -- Build assignments from the selected field versions, restamping a body
 -- write even when it selected the same descriptor. Metadata no-ops only
 -- create a recoverable receipt.
-fn fields base resolver.Fields, item ref std.fs.FileInfo, stamp resolver.Stamp, flags int -> resolver.Fields = {
-  var next = base
+fn fields base ref resolver.Fields, item ref std.fs.FileInfo, stamp resolver.Stamp, flags int -> resolver.Fields = {
+  var next = copy base
   if u64 flags & archive.BODY != 0 then {
     next.body = body item
     next.body.stamp = stamp
@@ -95,10 +95,10 @@ fn fields base resolver.Fields, item ref std.fs.FileInfo, stamp resolver.Stamp, 
 
 -- A content or metadata close addresses a physical ID. Inherited values
 -- must agree with the author's view, including a restored ancestor's body.
-fn change base view resolver.Row, row resolver.Row, c ref Command, saved ref Saved, stamp resolver.Stamp, out ref buffer resolver.Fact -> bool = {
+fn change base view resolver.Row, row ref resolver.Row, c ref Command, saved ref Saved, stamp resolver.Stamp, out ref buffer resolver.Fact -> bool = {
   if copies.rows.len != 1 || !covered base saved.grant c.file then return false
   let item = ref copies.rows[0].info
-  let prev = row.fields
+  let prev = ref row.fields
   let writing = u64 c.flags & archive.BODY != 0
   let b = body item
   if writing && b.bytes.len == 0 || !writing && !blobs.same prev.body.bytes b.bytes then return false
@@ -109,7 +109,7 @@ fn change base view resolver.Row, row resolver.Row, c ref Command, saved ref Sav
   } else {
     if !resolver.samefile prev.alias.target to || row.active && c.flags != 0 then return false
   }
-  let next = fields prev item stamp c.flags
+  var next = fields prev item stamp c.flags
   if !resolver.samefields prev next then push out resolver.Fact { op = resolver.Change, id = c.file, fields = next }
   saved.info = copy item
   true
@@ -127,12 +127,13 @@ fn births base view resolver.Row, c ref Command, saved ref Saved, stamp resolver
     if if j == 0 then item.parent != -1 else item.parent < 0 || item.parent >= j then return false
     let parent = if j == 0 then c.parent else copies.rows[item.parent].info.file
     let flags = if std.fs.hasblob item.info then int archive.BODY else 0
-    let state = fields { } (ref item.info) stamp flags
+    var none = resolver.Fields { }
+    var state = fields none (ref item.info) stamp flags
     if saved.op == 0 then {
       length = length + item.name.len
       if length > std.fs.PATH_MAX || item.parent != j - 1 then return false
       if j + 1 < count then {
-        if !resolver.samefields state { } then return false
+        if !resolver.blank state then return false
       } else {
         let to = state.alias.target
         if u64 c.flags == archive.ALIAS then {
@@ -147,7 +148,7 @@ fn births base view resolver.Row, c ref Command, saved ref Saved, stamp resolver
   true
 }
 
-fn effects base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved, out ref buffer resolver.Fact -> bool = {
+fn effects base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref Saved, out ref buffer resolver.Fact -> bool = {
   use std.fs resolver.index resolver.edit
   let scope = saved.grant
   let id = c.file
@@ -245,7 +246,7 @@ fn copycmd stamp std.fs.Token, parent int, occupied int, mode int -> Command = {
 -- of exactly its encoded context as the author's base.
 -- Validate the saved selection against the author's own outcome.
 -- Its receipt may legitimately differ from the merged visible row.
-fn apply base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
+fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
   use std.fs
   if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
   for past in history { if fs.same past.stamp c.stamp then return fs.Damaged }
@@ -266,9 +267,9 @@ fn apply base view resolver.Row, e resolver.Edit, c ref Command, saved ref Saved
   }
   var nextgroups = groups
   var nextfacts = facts
-  if !resolver.receive nextgroups nextfacts e changes || !resolver.validbase base changes e then return fs.Damaged
+  if !resolver.receive nextgroups nextfacts (copy e) changes || !resolver.validbase base changes e then return fs.Damaged
   var ready = buffer resolver.Admission
-  for _ in nextgroups { push ready resolver.Ready }
+  for _ in 0..nextgroups.len { push ready resolver.Ready }
   var nextrows = buffer resolver.Row
   var nextheads = buffer resolver.Head
   var work = resolver.Work { }
@@ -299,5 +300,6 @@ fn local c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Statu
   if epoch_archive.active () then return std.fs.Denied
   let ctx = context ()
   var base = rows
-  apply base (event c.stamp ctx) c saved writing sync
+  var e = event c.stamp ctx
+  apply base e c saved writing sync
 }

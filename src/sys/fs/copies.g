@@ -105,7 +105,7 @@ fn start owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = 
   if epoch_archive.active () && (!membership.journal.current.pinned || q.op != fs.COPY_PREPARE) then return fs.Reply { status = fs.Denied }
   if fs.same q.destination (fs.any ()) then return fs.Reply { status = fs.Invalid }
   var trace = tree.emptytrace ()
-  let access, base = parentnode owner scope q.destination trace
+  let access, base = parentnode owner scope history.len q.destination trace
   if access != fs.Ok then return fs.Reply { status = access }
   let followed, parent, occupied, start = tree.walk scope base path trace
   if followed != fs.Ok then return fs.Reply { status = followed }
