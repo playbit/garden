@@ -46,8 +46,8 @@ enum share_result share_source(
  * The caller must verify the bindings before using any definition. */
 enum share_result share_bind(
     struct graph* g, const uint8_t* roots, uint32_t count, struct share_inventory* inv);
-/* Verify a program or a flat namespace. A namespace has no entry point:
- * name is empty and the checker's root is zero. */
+/* Verify a function, constant or flat namespace. Only a function sets the
+ * checker's program root. Only a namespace has an empty name. */
 enum share_result share_snapshot(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
 /* As above, requiring a program. */

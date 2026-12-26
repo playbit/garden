@@ -1409,7 +1409,7 @@ static const struct live_pin* checked_pin(
     memcpy(pin->root, root, 32);
     pin->assets = *assets;
     if (!graph.ck->root)
-        return pin; /* A namespace holds assets but has no launch contract. */
+        return pin; /* Constants and namespaces can hold assets without a launch contract. */
 
     /* Only the resolved parameter token identifies the declaration. The
      * code hash can be the same for two different named types. */

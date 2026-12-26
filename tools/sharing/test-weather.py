@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M12–13. Transfer display.main and display to separate cold stores, then run both offline."""
+"""M12–13. Check private inputs, then transfer a function, namespace and constant offline."""
 from contextlib import contextmanager
 from hashlib import sha256
 import importlib
@@ -18,6 +18,10 @@ sys.path.insert(0, str(pong.REPO / "tools"))
 from blobid import base58, blob_id
 
 ICON = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="3"/></svg>\n'
+PALETTE = """const ACCENT u32 = 0x2F6FD0
+const HIGHLIGHT u32 = ACCENT
+const PRIVATE u32 = 0x112233
+"""
 DISPLAY = """-- Weather station
 
 -- The station number
@@ -62,16 +66,39 @@ def frames(source, target):
                 yield data[3], data[12:]
 
 
-def receive(author, recipient, root, inventory, main, library):
-    # Both recipients start with no shared objects. This fixture fits one OFFER.
+def transfer(author, recipient, report, expected, private_roots):
+    # Each recipient starts with no shared objects. This fixture fits one OFFER.
+    root = report.split()[0]
+    inventory = {h: int(n) for h, n in re.findall(r"^object (\w+) (\d+)$", report, re.M)}
+    assets = [base58(blob_id(ICON))] if "display.ICON" in expected else []
+    assert re.findall(r"^blob (\S+)$", report, re.M) == assets, report
     with socket.socket(socket.AF_UNIX) as a, socket.socket(socket.AF_UNIX) as b:
         for peer, name in ((a, author), (b, recipient)):
             peer.settimeout(20)
             peer.connect(str(build / (name + ".peer.sock")))
         requests, replies = frames(b, a), frames(a, b)
-        assert src(recipient, "add", root) == "fetching"
-        assert next(requests) == (1, bytes.fromhex(root))
-        assert next(replies) == (7, blob_id(ICON))
+
+        def request(digest):
+            assert src(recipient, "add", digest) == "fetching"
+            assert next(requests) == (1, bytes.fromhex(digest))
+
+        def withheld(digest):
+            request(digest)
+            assert next(replies) == (6, b"")  # REFUSED
+            pong.status(recipient, digest, "failed", 0, 0)
+
+        withheld(root)
+        if assets:
+            refused = garden("src", author, "publish", root, check=False)
+            assert refused.returncode and "--export-public" in refused.stderr
+            src(author, "publish", root, "--export-public")
+        else:
+            src(author, "publish", root)
+        for digest in private_roots:
+            withheld(digest)
+        request(root)
+        if assets:
+            assert next(replies) == (7, blob_id(ICON))
         kind, offer = next(replies)
         assert kind == 2 and struct.unpack_from("<II", offer) == (len(inventory), 0)
         offered = [(h.hex(), n) for h, n in struct.iter_unpack("<32sI", offer[8:])]
@@ -101,25 +128,37 @@ def receive(author, recipient, root, inventory, main, library):
             name, rest = record[5:].split(b"\0", 1)
             names[name.decode()] = h
             text.add(rest[:32].hex())
-    expected = {"display.main", "display.FOO", "display.ICON", "lib.read"}
     extra = set()
-    if root != main:
+    if "display.unused" in expected:
         assert objects[root][0] == 2
-        expected.add("display.unused")
         extra.add(root)
-    assert set(names) == expected and names["lib.read"] == library and names["display.main"] == main
+    assert set(names) == expected and len(objects) == 2 * len(expected) + len(extra), names
     assert text == {h for h, record in objects.items() if record[0] == 1}
     assert set(objects) == text | set(names.values()) | extra
     line = pong.status(recipient, root, "installed", len(objects), sum(inventory.values()))
-    print(root, line, sorted(names), base58(blob_id(ICON)), flush=True)
+    print(root, line, sorted(names), assets, flush=True)
+    return names
 
 
-def share(directory, author, recipients):
+def check_palette(pinned, valid):
+    # The ordinary compiler reads one immutable fixture revision. No Source
+    # session, bindings, program entry or output binary is involved.
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "palette.g").write_bytes(pinned)
+        check = subprocess.run([build / "lang", "check", tmp], capture_output=True, text=True)
+        if valid:
+            assert not check.returncode and "3 definitions, 0 programs" in check.stdout, check
+        else:
+            assert check.returncode and "palette.PRIVATE" in check.stderr, check
+
+
+def share(directory, author, recipients, reader, private_roots):
     (directory / "display").mkdir()
     icon = directory / "display/icon.svg"
     icon.write_bytes(ICON)
     (directory / "display.g").write_text(DISPLAY)
-    (directory / "private.g").write_text("fn secret -> int = 17\n")
+    palette = directory / "palette.g"
+    palette.write_text(PALETTE)
     # The isolated test origin already retains this icon. Neither the
     # stock catalog nor the offline filesystem binary carries its bytes.
     origin = directory / "origin"
@@ -132,28 +171,66 @@ def share(directory, author, recipients):
         src(author, "put", "library", "lib", text="fn read n int -> int = n + 1\n")
         library = src(author, "hash", "library", "lib.read").split()[0]
         (directory / "bindings").write_text(f"G1\nlib.read {library}\n")
+        files = ["display.g", "display/icon.svg"]
+        original = src(author, "derive", "display.main", directory, *files)
+        pinned = palette.read_bytes()
+        palette.write_text(PALETTE.replace("0x112233", "MISSING"))
+        check_palette(palette.read_bytes(), False)
+        check_palette(pinned, True)
+        for root in private_roots:
+            assert src(author, "status", root).startswith("absent ")
+        assert src(author, "derive", "display.main", directory,
+                   "--revision", original.split()[2], *files) == original
+        palette.write_bytes(pinned)
+        expected = {"display.main", "display.FOO", "display.ICON", "lib.read"}
         for recipient, entry in zip(recipients, ("display.main", "display")):
-            report = src(author, "derive", entry, directory, "display.g", "display/icon.svg", "private.g")
+            # Even deliberately selecting an extra file can only change
+            # the revision digest when neither root reaches it.
+            report = src(author, "derive", entry, directory, *files, "palette.g")
+            selected = src(author, "derive", entry, directory, *files)
+            assert report.split()[2] != selected.split()[2]
+            assert report.replace(report.split()[2], selected.split()[2]) == selected
             root = report.split()[0]
-            assert re.findall(r"^blob (\S+)$", report, re.M) == [base58(blob_id(ICON))], report
-            inventory = {h: int(n) for h, n in re.findall(r"^object (\w+) (\d+)$", report, re.M)}
-            assert len(inventory) == (8 if entry == "display.main" else 11), report
+            if entry == "display":
+                expected.add("display.unused")
             roots.append(root)
-            refused = garden("src", author, "publish", root, check=False)
-            assert refused.returncode and "--export-public" in refused.stderr
-            src(author, "publish", root, "--export-public")
             with instance(recipient, fs):
                 src(recipient, "open", "main", "mine")
                 src(recipient, "put", "mine", "display", text="fn main = exit 7\n")
                 src(recipient, "commit", "mine", "Local Weather")
-                receive(author, recipient, root, inventory, roots[0], library)
+                names = transfer(author, recipient, report, expected, private_roots)
+                assert names["display.main"] == roots[0] and names["lib.read"] == library
             log = (build / (recipient + ".console")).read_text()
             reads = re.findall(r"installed origin (\w+) (\d+)", log)
             # The range probe reads the descriptor, then the v1 fetch
             # reads that same descriptor followed by the whole body.
             descriptor = (blob_id(ICON).hex(), "64")
             assert reads == [descriptor, descriptor, (sha256(ICON).hexdigest(), str(len(ICON)))], reads
-    return roots
+        # A real reference requires the extra input. The program gains
+        # HIGHLIGHT and ACCENT with their two texts, never PRIVATE.
+        (directory / "display.g").write_text(
+            DISPLAY.replace("int ICON[51]", "int ICON[51] + int (palette.HIGHLIGHT & 0xFF)"))
+        missing = garden("src", author, "derive", "display.main", directory, *files, check=False)
+        assert missing.returncode and "palette" in missing.stderr, missing
+        dependent = src(author, "derive", "display.main", directory, *files, "palette.g")
+        assert dependent.count("object ") == 12 and dependent.split()[0] != roots[0]
+        # Select the definition alone, without Weather's library binding.
+        (directory / "bindings").write_text("G1\n")
+        report = src(author, "derive", "palette.HIGHLIGHT", directory, "palette.g")
+        highlight = report.split()[0]
+        accent = src(author, "derive", "palette.ACCENT", directory, "palette.g").split()[0]
+        assert all(line in dependent for line in report.splitlines() if line.startswith("object "))
+        palette.write_text(PALETTE.replace("0x112233", "7"))
+        assert src(author, "derive", "palette.HIGHLIGHT", directory, "palette.g").split()[0] == highlight
+        palette.write_text(PALETTE.replace("0x2F6FD0", "8"))
+        assert src(author, "derive", "palette.HIGHLIGHT", directory, "palette.g").split()[0] != highlight
+        with instance(reader, fs):
+            src(reader, "open", "main", "local")
+            src(reader, "put", "local", "palette", text="const ACCENT u32 = 9\n")
+            src(reader, "commit", "local", "Local accent")
+            exact = {"palette.ACCENT": accent, "palette.HIGHLIGHT": highlight}
+            assert transfer(author, reader, report, set(exact), private_roots) == exact
+    return (*roots, highlight)
 
 
 def cold(directory, name, fresh):
@@ -161,16 +238,15 @@ def cold(directory, name, fresh):
     # file save creates the next input without touching Source.
     directory.mkdir()
     (directory / "display").mkdir()
-    paths = ["display.g", "private.g", "display/icon.svg"]
-    display, private, icon = [directory / path for path in paths]
+    paths = ["display.g", "display/icon.svg"]
+    display, icon = [directory / path for path in paths]
     binding = directory / "bindings"
     icon.write_bytes(ICON)
-    private.write_text("fn secret -> int = 7\n")
     original = DISPLAY + "\ntype Q = rec n opt link P, v int\ntype P = rec n opt link Q, v int\n"
     display.write_text(original)
 
     def derive(target, failure=None, revision=None):
-        before = {p: p.read_bytes() for p in [display, icon, binding, private]}
+        before = {p: p.read_bytes() for p in [display, icon, binding]}
         pin = ["--revision", revision] if revision else []
         answer = garden("src", name, "derive", target, directory, *pin, *paths, check=False)
         assert all(p.read_bytes() == data for p, data in before.items())
@@ -277,18 +353,24 @@ def cold(directory, name, fresh):
             assert members(n) == ids
             run(h, 124 + ICON[51])
             print(name, "reconstructed exact source, recursive members, artwork and diagnostics", flush=True)
+            if name == fresh:
+                # Obtain the hashes to probe on a separate store so the
+                # author never needs to pin the file or the private entry.
+                src(name, "put", "lib", "palette", text=PALETTE)
+                return [src(name, "hash", "lib", entry).split()[0]
+                        for entry in ("palette", "palette.PRIVATE")]
 
 
 def main():
     tag = uuid.uuid4().hex[:7]
     author, first, second = ["w" + letter + tag for letter in "abc"]
-    cold_name, fresh = "wd" + tag, "we" + tag
+    cold_name, fresh, reader = "wd" + tag, "we" + tag, "wf" + tag
     try:
         with tempfile.TemporaryDirectory(dir=build) as tmp:
-            cold(Path(tmp) / "Weather station", cold_name, fresh)
-            main_hash, namespace = share(Path(tmp), author, (first, second))
-        # The author, project, origin and peer link are all gone. Neither
-        # receiver has built the program yet.
+            private_roots = cold(Path(tmp) / "Weather station", cold_name, fresh)
+            main_hash, namespace, highlight = share(Path(tmp), author, (first, second), reader, private_roots)
+        # The author, project, origin and peer link are all gone. Each
+        # receiver can now build for the first time.
         for recipient, root in ((first, main_hash), (second, namespace)):
             with instance(recipient):
                 assert src(recipient, "collect") == "0 cached objects collected"
@@ -306,8 +388,19 @@ def main():
                     output = garden("run", recipient, "-w", "15", program).stdout
                     assert re.search(rf"exited with {code}\b", output), output
                     print(recipient, output.strip(), flush=True)
+        with instance(reader), tempfile.TemporaryDirectory(dir=build) as tmp:
+            listing = src(reader, "list", "--pin", highlight, "palette")
+            assert "HIGHLIGHT u32 = ACCENT" in listing and "PRIVATE" not in listing, listing
+            assert "ACCENT u32 = 9" in src(reader, "show", "main", "palette.ACCENT")
+            directory = Path(tmp)
+            (directory / "bindings").write_text(f"G1\npalette.HIGHLIGHT {highlight}\n")
+            (directory / "display.g").write_text("fn main = exit (int (palette.HIGHLIGHT & 0xFF))\n")
+            program = src(reader, "derive", "display.main", directory, "display.g").split()[0]
+            output = garden("run", reader, "-w", "15", program).stdout
+            assert re.search(r"exited with 208\b", output), output
+            print(reader, output.strip(), flush=True)
     finally:
-        for name in (author, first, second, cold_name, fresh):
+        for name in (author, first, second, cold_name, fresh, reader):
             (build / (name + ".store.img")).unlink(missing_ok=True)
 
 
