@@ -1388,8 +1388,8 @@
     19 /* build Channel; path to init contains Source, init, Bedrock byte hashes, gateway, \
           vault and clipboard code hashes, then the G first cell byte hash */
 /* Optional grants for init's filesystem mount, in path. */
-#define SYS_BOOT_FS_MOUNT                                                   \
-    20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
+#define SYS_BOOT_FS_MOUNT                                                  \
+    20 /* path: fresh 16-byte boot nonce, then the operator's fsids= value \
         */
 #define SYS_BOOT_SOURCE_ASSETS                                                             \
     22 /* init to source: its filesystem session for public blobs, and the private channel \

@@ -67,7 +67,8 @@ type Link = rec
   shared int,
   bss int,
   blocks int,
-  size int
+  size int,
+  oversized bool
 
 fn equal a str, b str -> bool = {
   if a.len != b.len then return false
@@ -488,7 +489,11 @@ fn layout l ref Link, capacity int, meta Metadata -> int = {
     if kind == ASSETS && meta.assets.len != 0 then pos = rounded pos 4 + meta.assets.len
     if kind == PROGRAM then {
       if meta.program.len != 0 then pos = rounded pos 2 + meta.program.len
-      if pos > capacity || pos > PROGRAM_MAX then return 0
+      if pos > PROGRAM_MAX then {
+        l.oversized = true
+        return 0
+      }
+      if pos > capacity then return 0
       size = pos
     }
   }

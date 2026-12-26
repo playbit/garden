@@ -7,8 +7,7 @@ The starter already chooses a root's data.
 
 **Next, [model the state behind a clone](#a6-model-the-operation-stream).**
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
-[Moving Bedrock to G](#track-c-the-core-in-g) starts with agreement on
-the same inputs.
+[Moving Bedrock to G](#track-c-the-core-in-g) starts with the [isolated clone check](#a-freestanding-rights-check).
 
 ## Track A. The core under test
 
@@ -122,6 +121,56 @@ after handoff and after a failed trial.
 The trial closed without merging. The [historical investigation](historical/sv-capability-trial.md)
 records the subset, proof limits and reproduction steps. The [paired
 timings](measurements/sv-c0-cap-pair.md) include ring traffic only for C.
+
+### A freestanding rights check
+
+The [G decision](../bedrock/test/clone.g) covers the same part of
+`CAP_CLONE` as [Lean](../bedrock/spec/Clone.lean). Run the
+[comparison](running.md#bedrock-conformance-and-proofs) on the Mac.
+Only the test executable links this object. The live core still uses C.
+[Paired timings and frame sizes](measurements/bedrock-clone.md)
+
+```mermaid
+flowchart TD
+  A["clone.g + test root"] -->|Checked operations| B["Native G compiler in a disposable cell"]
+  B -->|One ARM64 ELF function| T["Standalone Linux test"]
+  R["Ring test"] -->|Clone decisions| L["Lean"]
+  R -->|Same trace| T
+  T -->|"Space, READ + DUPLICATE, SNAPSHOT"| C["C clone_rights"]
+  T -->|"Same three scalars"| G["G g_clone_rights"]
+  G -->|0| D["Compare result and unchanged state"]
+  C -->|0| D
+  D -->|Diagnostic| H["Shell print_str and print_i64"]
+```
+
+The compiler runs at build time. The [test driver](../src/tests/compiler.g)
+lowers the ordinary function reached by a disposable root. It never emits
+that root or binds the app support routines. The [test shell](../bedrock/test/clone.c)
+runs alone under Linux with Bedrock's entry and console code. It passes
+kind in `w0`, zero-extended held rights in `x1`, the full request in `x2`
+and takes a signed result in `x0`. Only the shell prints. No pointer
+crosses this call.
+
+The C caller widens the 32-bit mask. [SSA conversion](../src/sys/compiler/ssa.g)
+currently emits an overflow check even for unsigned widening. The test
+driver rejects any trap block, reference needing relocation or frame over
+64 bytes. That limit is for this leaf alone. It says nothing about the
+remaining space on a live service thread's 64 KiB stack.
+
+For example, a Space with READ and DUPLICATE can grant SNAPSHOT. Adding
+bit 63 to that request gives `SYS_E_RIGHTS` (−6). Both results leave
+the source and submission alone. A zero request is already `SYS_E_INVALID`
+at dispatch. The leaf would deny it if called directly. Lookup, reservation,
+accounting and installation stay outside the decision.
+
+The next step, lookup, needs a bounded read of a slot after checking its
+index. Either the locked shell supplies the selected fields by value or
+the compiler must support a checked borrow of Bedrock storage with known
+layout and lifetime. A failing index must return an error before any
+load. An ordinary cell trap cannot recover here. Calling back into the
+shell also needs explicit imports and bounds for the whole call chain.
+This experiment proves neither synchronization across lock releases
+nor safety of a live replacement.
 
 ### C1. Lean from G
 

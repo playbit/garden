@@ -1,6 +1,17 @@
 # G two-cell request/reply (`tests.ping`), round trip
 
-2,766.5 ns with immediate conditional pulls and 2,897 ns before, eight
+M4 Pro, eight alternating pairs. 2,976 ns with 68 channels a cell and
+2,976.5 ns with 96.
+
+- [Dec 25, channel limit](../channel-limit.md)
+
+M5 Max, 2,766.5 ns with immediate conditional pulls and 2,897 ns before, eight
 alternating pairs. Batched C took 2,602 and 2,507.5 ns.
 
 - [Dec 16, conditional receives](../immediate-receive.md)
+
+M4 Pro under other load, built by the native compiler: 16.0 µs, and 16.3 µs
+before a change to its channel scan, 12 alternating pairs with overlapping
+ranges. Not comparable with the M5 Max figures above.
+
+- [Dec 25, native pulls](../native-pulls.md)

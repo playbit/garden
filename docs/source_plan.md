@@ -25,6 +25,10 @@ Source interprets a pinned revision as G, edits it and derives immutable
 [public source identities](source.md#sharing-source-by-hash). The compiler
 builds the selected program. No project node type or second editable tree.
 
+[Build Weather station](running.md#build-weather-station) exercises the
+read and publication path with immutable selected bytes. Attaching a
+filesystem revision grant, editing by name and merging remain separate.
+
 ### From ordinary files to a program
 
 1. **Open.** Supply a directory grant. Names are relative to that root.
@@ -46,6 +50,19 @@ builds the selected program. No project node type or second editable tree.
    Materialize immutable objects as programs need them. A missing
    dependency is unavailable. Keep installed and published objects
    independently of the project and derived indexes.
+
+### Editing a constant in one file
+
+Try the same operations on a [private palette](home.md#trying-g-constants-in-home).
+A control replaces only the checked literal in the exact input, preserving
+comments and unrelated bytes. Ask before replacing a computed expression.
+Recheck the candidate and save against the revision read. On a race keep
+the draft and recompute ranges from fresh input. Ordinary text edits can
+still save broken source. Neither checking nor editing publishes source.
+
+Merge independent definitions, ask about competing changes to one and
+recheck dependent expressions. Save the whole file together. Even a clean
+merge needs the application's validation before use.
 
 ### Preserving a reference across a structural edit
 
@@ -69,6 +86,35 @@ caller edit or interrupted publication, expose no partial refactoring.
 A standalone text save adding the nearer declaration can instead make
 the unchanged spelling call `x.mine.a`. Show that change in the semantic
 diff. An index cannot secretly give identical inputs different meanings.
+
+The [host model test](../lang/test/edit_test.c) exercises the
+[edit planner](../lang/edit.h) against immutable files. Run
+`gmake _build/graphtest.ok` on the Mac. The reader must supply a complete
+resolved unit and be able to read it again with proposed bytes overlaid.
+A partial read cannot prove that every caller was considered.
+
+```mermaid
+flowchart LR
+  P["Pin with e calling x.a"] -->|add x.mine.a| T["Try the new file in memory"]
+  T -->|"a now names x.mine.a"| E["Splice x.a at the call"]
+  P -->|"original full form of e"| V["Compare every old definition"]
+  E -->|read both files again| V
+  V -->|same bindings| G["Two replacements conditional on the pin"]
+```
+
+The planner copies byte ranges from the original files, including free
+comments and whitespace. It uses the graph's move rules to compute the
+expected full forms. An in-place rename keeps its position. A definition
+moved to a different file takes its attached comments and goes last.
+A namespace move includes nested G files and binary leaves. If a local
+hides a new qualifier, retry with `@`. Refuse an edit whose result cannot
+be verified. A semantic diff compares full forms by name, so it shows
+`@x.a` changing to `@x.mine.a` even when the caller's file did not change.
+
+Only the fixture currently supplies pins and simulates publication.
+The filesystem must map paths at that pin to the observed entries,
+check grants and publish the whole group conditionally. The planner
+keeps no session, ref or binding table between calls.
 
 ### Branches and checkpoints
 
@@ -119,6 +165,40 @@ hash.
 
 Resume a saved review on another machine. Keep unsaved editor
 state local. Test restart, discard and a late third edit.
+
+The [three-way planner](../lang/edit_merge.h) takes the common ancestor
+and two complete pinned readings. The filesystem supplies ancestry and
+retains the pins. A missing ancestor stops the merge. Match definitions
+by full name and free comments by bytes and occurrence. Compare both the
+original spelling and the full form. The spelling keeps formatting edits
+visible and the full form catches changes in lookup. Merge the namespace
+comment and spaces between entries separately. Use the graph's
+[order merge](../lang/order.c) with the lower revision first.
+
+```mermaid
+flowchart LR
+    B["Base a = 1, b = 2"] --> L["Left a = 10"]
+    B --> R["Right a = 11, b = 20"]
+    L --> C["Conflict on a"]
+    R --> C
+    C -->|choose left a| M["a = 10, b = 20"]
+    B --> T["Late a = 12"]
+    T --> N["Reopen a with both alternatives"]
+    M --> N
+```
+
+A conflict selects its alternatives by name in the three revisions.
+Review one conflict at a time and rerun with the choices accumulated so
+far. A choice applies only to those revisions. Clean changes survive
+recomputation. Before returning a group, reread the proposed files and
+check every selected full form, including callers in untouched files.
+Resolve a rebound by disambiguating the caller and reviewing again.
+Changed binary leaves require a file-level decision first.
+
+A successful resolution observes both heads even when it keeps all our
+bytes. A third edit arriving during review invalidates publication on a
+stale pin. An offline edit delivered later remains a new alternative.
+Neither can be dismissed by replaying a previous choice.
 
 ### Acceptance and retirement
 

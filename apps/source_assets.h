@@ -363,9 +363,9 @@ static int fs_put(const uint8_t* bytes, uint64_t n, uint8_t id[32]) {
     return fs_seal(tag, n, id) == FS_OK;
 }
 
-/* A remote install needs a filesystem receipt even when the image can
- * supply the payload offline. Check the Blob ID returned by the seal. */
-static int retain_catalog_asset(const uint8_t id[32], const uint8_t* bytes, uint64_t length) {
+/* Retain bytes from a directory or the image catalog. Check the Blob ID
+ * returned by the seal before relying on a filesystem receipt. */
+static int retain_asset_bytes(const uint8_t id[32], const uint8_t* bytes, uint64_t length) {
     struct fs_result r;
     int              status = asset_request(FSHARE_MAP, id, 0, &r);
     if (status != FS_MISSING)
@@ -380,13 +380,14 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
             return SHARE_ERROR;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
-        if (graph.ck->defs[graph.ck->root].bedrock && cell_asset_find(&catalog, id, &length, 1))
+        if ((graph.ck->root && graph.ck->defs[graph.ck->root].bedrock)
+            && cell_asset_find(&catalog, id, &length, 1))
             continue; /* the image already admits this installed range by its descriptor */
         const uint8_t* bytes = cell_asset(&catalog, id, &length);
         if (bytes && !retain)
             continue;
         if (bytes && !ap_link) {
-            if (!retain_catalog_asset(id, bytes, length))
+            if (!retain_asset_bytes(id, bytes, length))
                 return SHARE_ERROR;
         } else {
             struct fs_result r;
@@ -444,7 +445,7 @@ static int fetch_asset(const uint8_t id[32], enum share_pin purpose) {
     uint64_t       length;
     const uint8_t* bytes = cell_asset(&catalog, id, &length);
     if (bytes && !ap_link)
-        return retain_catalog_asset(id, bytes, length);
+        return retain_asset_bytes(id, bytes, length);
 
     struct fs_result r;
     int              status = asset_request(FSHARE_RANGE, id, 0, &r);
@@ -465,7 +466,8 @@ static int transfer_assets(const struct share_assets* assets, enum share_pin pur
         uint64_t       installed_length;
         if (purpose == SHARE_ON_DEMAND && cell_asset(&catalog, id, &installed_length))
             continue; /* init binds the image's bytes even on a source-only boot */
-        if ((purpose == SHARE_ON_DEMAND || graph.ck->defs[graph.ck->root].bedrock)
+        if ((purpose == SHARE_ON_DEMAND
+             || (graph.ck->root && graph.ck->defs[graph.ck->root].bedrock))
             && cell_asset_find(&catalog, id, &installed_length, 1))
             continue;
         ok = build_now() < install_deadline

@@ -1399,14 +1399,17 @@ static const struct live_pin* checked_pin(
         return pin;
     if (!assets) {
         char name[DEF_STR_MAX];
-        if (share_walk(&graph, root, &closure, name) != SHARE_OK)
+        if (share_snapshot(&graph, root, &closure, name) != SHARE_OK)
             return NULL;
         assets = &closure.assets;
     }
     cell_assert(pin_count < SHARE_PINS_MAX);
     pin = &pins[pin_count++];
+    memset(pin, 0, sizeof *pin);
     memcpy(pin->root, root, 32);
     pin->assets = *assets;
+    if (!graph.ck->root)
+        return pin; /* A namespace holds assets but has no launch contract. */
 
     /* Only the resolved parameter token identifies the declaration. The
      * code hash can be the same for two different named types. */
@@ -1654,6 +1657,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_MOVE] = F_SESSION | F_NAME | F_OTHER,
     [SOURCE_PLACE] = F_SESSION | F_NAME | F_OTHERF,
     [SOURCE_IMPORT] = F_SESSION | F_TEXT,
+    [SOURCE_DERIVE] = F_NAME | F_TEXT,
     [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT,
     [SOURCE_MERGE] = F_WHERE | F_OTHER,
     [SOURCE_CONFLICTS] = F_SESSION,
@@ -1704,6 +1708,7 @@ static int request_fields(const struct source_request* q) {
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
         : q->kind == SOURCE_FIND                             ? SOURCE_REFS
         : q->kind == SOURCE_LOG                              ? SOURCE_HEAD
+        : q->kind == SOURCE_DERIVE                           ? SOURCE_CHUNK
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
         : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
@@ -1765,7 +1770,7 @@ static int request_fields(const struct source_request* q) {
     }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
         || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_IMPORT || q->kind == SOURCE_CHECK
-        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH)
+        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH || q->kind == SOURCE_ABORT)
     {
         flags |= SOURCE_IF_SESSION;
     }
@@ -1779,7 +1784,8 @@ static int request_fields(const struct source_request* q) {
                    || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION | SOURCE_TREE)) != 0)
+        && (q->kind == SOURCE_DERIVE
+            || (q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION | SOURCE_TREE)) != 0)
                == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
@@ -1863,31 +1869,38 @@ struct files {
     uint32_t       len;
 };
 
+/* Both the mirror and a selected directory use source_file frames. */
+static int next_file(
+    struct files* f, struct source_file* h, char path[SOURCE_PATH_MAX + 1], const char** bytes) {
+    if (f->len < sizeof *h)
+        return 0;
+    memcpy(h, f->at, sizeof *h);
+    f->at += sizeof *h;
+    f->len -= sizeof *h;
+    if (!h->path_len || h->path_len > SOURCE_PATH_MAX || h->path_len > f->len
+        || h->len > f->len - h->path_len || memchr(f->at, 0, h->path_len))
+        return 0;
+    memcpy(path, f->at, h->path_len);
+    path[h->path_len] = 0;
+    *bytes = (const char*)f->at + h->path_len;
+    uint32_t n = (h->path_len + h->len + 7u) & ~7u;
+    if (n > f->len)
+        n = f->len; /* IMPORT permits missing final padding. */
+    f->at += n;
+    f->len -= n;
+    return 1;
+}
+
 static int files_load(struct unit* u, void* arg) {
-    const struct files* f = arg;
-    uint32_t            off = 0;
+    struct files f = *(const struct files*)arg;
     tree_begin(u);
-    while (off < f->len) { /* Bound: every file moves off past its bytes */
+    while (f.len) {
         struct source_file h;
-        if (f->len - off < sizeof h) {
-            out_put(u->err, "lang: the import's files end inside a header\n");
-            return 0;
-        }
-        memcpy(&h, f->at + off, sizeof h);
-        off += sizeof h;
-        if (h.path_len == 0 || h.path_len > SOURCE_PATH_MAX || h.path_len > f->len - off
-            || h.len > f->len - off - h.path_len)
-        {
+        char               path[SOURCE_PATH_MAX + 1];
+        const char*        bytes;
+        if (!next_file(&f, &h, path, &bytes)) {
             out_put(u->err, "lang: the import's files are not a struct source_file each\n");
             return 0;
-        }
-        char path[SOURCE_PATH_MAX + 1];
-        memcpy(path, f->at + off, h.path_len);
-        path[h.path_len] = 0;
-        const char* bytes = (const char*)f->at + off + h.path_len;
-        off += (h.path_len + h.len + 7u) & ~7u;
-        if (off > f->len) {
-            off = f->len;
         }
         int      binary = h.path_len > 9 && !memcmp(path + h.path_len - 9, ".binary.g", 9);
         uint32_t ns = NS_ROOT;
@@ -2225,7 +2238,9 @@ static int64_t import_files(const struct source_request* q) {
     return result;
 }
 
-/* A function pin has no project history. Reconstitute only the definitions
+#include "apps/source_directory.h"
+
+/* A source pin has no project history. Reconstitute only the definitions
  * verified by the closure walk. Reading creates no graph roots. A copy
  * becomes visible with the new local session, never by moving a ref. */
 static int from_pin(struct graph* g, const struct source_request* q) {
@@ -2233,12 +2248,16 @@ static int from_pin(struct graph* g, const struct source_request* q) {
     if (!graph_begin(g)
         || (!share_pinned(g, q->base, SHARE_INSTALLED)
             && !share_pinned(g, q->base, SHARE_ON_DEMAND))
-        || share_walk(g, q->base, &closure, entry) != SHARE_OK)
+        || share_snapshot(g, q->base, &closure, entry) != SHARE_OK)
     {
         out_put(g->err, "The saved program is unavailable on this computer.\n");
         return graph_end(g, 2);
     }
     if (q->kind == SOURCE_SHOW) {
+        if (!q->name[0] && !entry[0]) {
+            out_put(g->err, "source: choose a definition in the namespace\n");
+            return graph_end(g, 2);
+        }
         if (!q->name[0])
             out_printf(g->out, "%s\n", entry);
         return graph_end(g, graph_definition_loaded(g, q->name[0] ? q->name : entry));
@@ -2253,7 +2272,7 @@ static int from_pin(struct graph* g, const struct source_request* q) {
         out_put(g->err, "Choose a new branch name.\n");
         return graph_end(g, 2);
     }
-    /* share_walk checked the program using compiler scratch space shared
+    /* share_snapshot checked the source using compiler scratch space shared
      * with source resolution. Rebuild the bindings before storing the tree. */
     if (graph_read_loaded(g, 1) != 0)
         return graph_end(g, 2);
@@ -2338,6 +2357,7 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_MOVE:   return graph_move(g, q->session, q->name, q->other);
         case SOURCE_PLACE:  return graph_place(g, q->session, q->name, after);
         case SOURCE_IMPORT: return import_files(q);
+        case SOURCE_DERIVE: return derive_files(q);
         case SOURCE_COMMIT: {
             static char message[GRAPH_MESSAGE_MAX + 1];
             if (q->text > GRAPH_MESSAGE_MAX || memchr(transfer, 0, q->text) != NULL) {
@@ -2425,7 +2445,7 @@ static void serve(const struct source_request* q) {
     serving = 0;
     answer_send(SOURCE_DONE, status);
     if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
-        || q->kind == SOURCE_DROP)
+        || q->kind == SOURCE_DROP || (q->kind == SOURCE_DERIVE && !status))
         status_changed();
 }
 
@@ -2635,6 +2655,7 @@ void cell_main(const struct sys_boot_info* boot) {
             int64_t reply = (int64_t)e->caps[0];
             cell_event_done();
             private_build = 1;
+            build_failure.status = INIT_E_BUILD;
             diagnostic_size = 0;
             struct kv_stat before;
             kv_stat(graph.s, &before);
@@ -2653,7 +2674,8 @@ void cell_main(const struct sys_boot_info* boot) {
             if (store_settle(&before) != 0)
                 status = 2;
             private_build = 0;
-            build_failure.status = !compiler ? INIT_E_COMPILER : INIT_E_BUILD;
+            if (!compiler)
+                build_failure.status = INIT_E_COMPILER;
             int64_t sent =
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)

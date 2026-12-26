@@ -35,7 +35,7 @@ static int offer(struct share_peer* p, uint64_t id, const uint8_t root[32]) {
     char          name[DEF_STR_MAX];
     p->offering = 0;
     int ok = graph_begin(g) && share_pinned(g, root, SHARE_PUBLISHED)
-          && share_walk(g, root, &p->offer, name) == SHARE_OK;
+          && share_snapshot(g, root, &p->offer, name) == SHARE_OK;
     graph_end(g, 0);
     if (ok) {
         uint32_t            bytes = p->offer.count * sizeof(struct share_entry);

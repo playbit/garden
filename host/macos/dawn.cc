@@ -616,8 +616,9 @@ bool pass_out(Writer* w) {
 
 // After Dawn's events: each copy in that is done is followed by the copy
 // out, when a texture shows the surface; and a present that waited is
-// passed.
-void pass_on() {
+// passed. Whether one was, whose copy is then under way.
+bool pass_on() {
+    bool under_way = false;
     for (Writer& w : gWriters) {
         if (w.stream == 0 || !w.done) {
             continue;
@@ -629,8 +630,10 @@ void pass_on() {
         }
         if (w.again) {
             pass(&w);
+            under_way |= w.busy;
         }
     }
+    return under_way;
 }
 
 // The two have one size and r shows nothing yet: r shows w from here,
@@ -1226,7 +1229,7 @@ int garden_gpu_events(void) {
     // Its result is whether more is under way: work whose end no frame
     // announces, which gpuring.c then looks at again by itself.
     bool more = dawn::native::InstanceProcessEvents(gInstance->Get());
-    pass_on();
+    more |= pass_on();
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
         if (gStreams[k].server != nullptr) {
             (void)gStreams[k].out->Flush(); // a ring that failed is gpuring.c's to see, in emit

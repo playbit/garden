@@ -10,7 +10,7 @@ fn request owner int, op int, file std.fs.Token, mode int, number u64 -> std.fs.
   }
   var scope = 0
   var gate = sys.fs.membership.journal.Gate { }
-  sys.fs.handle owner 1 scope q "" gate
+  sys.fs.handle owner 1 scope sys.fs.history.len q "" gate
 }
 
 fn pending owner int, file std.fs.Token -> std.fs.Status = {

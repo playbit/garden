@@ -193,6 +193,7 @@ static int64_t source_asset_session, source_asset_updates, fs_root;
 static int64_t blob_provider, blob_requests, blob_fs_root, blob_fs_accept;
 static int64_t blob_read_port;
 static int64_t fs_number(const char** cursor);
+static void    fs_selection(const char* p);
 static int64_t clipboard = NONE, clipboard_device, clipboard_admin;
 static bool    compositor_clipboard; /* offered to the current display owner, once */
 /* While the display boot queue is full: its private receive handle or a negative refusal. */
@@ -1445,17 +1446,10 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             return;
         case SYS_BOOT_FS_MOUNT: {
             const char* p = m->path + sizeof fs_nonce;
-            if (cap || fs_first || m->path[sizeof m->path - 1])
+            if (cap || fs_nonce[0] || fs_nonce[1] || m->path[sizeof m->path - 1])
                 fail("invalid fsids grant");
             memcpy(fs_nonce, m->path, sizeof fs_nonce);
-            if (!*p)
-                return;
-            fs_first = fs_number(&p);
-            if (*p++ != '-')
-                fail("fsids=: expected first-last");
-            fs_last = fs_number(&p);
-            if (*p || fs_first < 2 || fs_last < fs_first || fs_last == INT64_MAX)
-                fail("fsids=: invalid allocation interval");
+            fs_selection(p);
             return;
         }
         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
@@ -1514,6 +1508,57 @@ static int64_t fs_number(const char** cursor) {
     }
     *cursor = p;
     return n;
+}
+
+static uint8_t  fs_key[28] = "fs.mount.1";
+static uint32_t fs_key_len = 10;
+
+static uint8_t fs_branch[16];
+static bool    fs_branched;
+static enum { FS_REOPEN, FS_FORK, FS_BASE } fs_branch_mode;
+
+static const char* fs_selector(const char* p, uint8_t id[16]) {
+    if (length(p, 32) != 32)
+        fail("fsids=: short project or branch selector");
+    uint32_t any = 0;
+    for (uint32_t i = 0; i < 16; i++) {
+        int hi = hex_digit(*p++), lo = hex_digit(*p++);
+        if (hi < 0 || lo < 0)
+            fail("fsids=: expected a hexadecimal selector");
+        id[i] = (uint8_t)(hi * 16 + lo);
+        any |= id[i];
+    }
+    if (!any || (*p && (*p != ':' || !p[1])))
+        fail("fsids=: invalid selector");
+    return *p ? p + 1 : p;
+}
+
+/* Only the project selects the PRIVATE space. A branch selects a
+ * history inside it, with the same audience and File ID ledger. */
+static void fs_selection(const char* p) {
+    if (length(p, 8) == 8 && !memcmp(p, "project:", 8)) {
+        memcpy(fs_key, "fs.project.1", 12);
+        fs_key_len = sizeof fs_key;
+        p = fs_selector(p + 8, fs_key + 12);
+        if (length(p, 5) == 5 && !memcmp(p, "fork:", 5))
+            fs_branch_mode = FS_FORK;
+        else if (length(p, 5) == 5 && !memcmp(p, "base:", 5))
+            fs_branch_mode = FS_BASE;
+        else
+            fs_branch_mode = FS_REOPEN;
+        fs_branched =
+            fs_branch_mode != FS_REOPEN || (length(p, 7) == 7 && !memcmp(p, "branch:", 7));
+        if (fs_branched)
+            p = fs_selector(p + (fs_branch_mode == FS_REOPEN ? 7 : 5), fs_branch);
+    }
+    if (!*p)
+        return;
+    fs_first = fs_number(&p);
+    if (*p++ != '-')
+        fail("fsids=: expected first-last");
+    fs_last = fs_number(&p);
+    if (*p || fs_first < 2 || fs_last < fs_first || fs_last == INT64_MAX)
+        fail("fsids=: invalid allocation interval");
 }
 
 static const char* fs_grant(const char* p, struct fs_peer_grant* g) {
@@ -1600,6 +1645,9 @@ static void roles(void) {
     quic = role("quic=");
     quic_client = role("quic_client=");
     vault = role("vault=");
+    if (fs_key_len == sizeof fs_key
+        && (fs == NONE || vault != NONE || replicator != NONE || source_cell != NONE))
+        fail("fsids=: a project needs an explicit standalone filesystem");
     store_owner = role("storeowner=");
     home_cell = role("home="); /* a root's too, as root_binaries wrote the words */
     llm_cell = role("llm=");
@@ -1650,6 +1698,8 @@ static void roles(void) {
             || (ap_client && memcmp(fs_consent, "deliver.", 8)) || fs_pair[0].scope
             || blob_read_port))
         fail("filesystem invitation needs its own port and vault");
+    if (fs_pair[0].scope && fs_branched)
+        fail("fsids=: branches are local");
     if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
         fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
@@ -1781,6 +1831,8 @@ static void read_boot(void) {
         }
         cell_event_done();
     }
+    if (root_boot && fs_key_len == sizeof fs_key)
+        fail("fsids=: installed roots cannot select a project");
     if (!root_boot) { /* a root's words are made from its line (root_binaries) */
         SAY("init: ");
         put_u64(binary_count);
@@ -3509,12 +3561,11 @@ static int64_t room(uint64_t bytes) {
 /* The archive is an init-owned PRIVATE space. Publish its birth and ID together.
  * Reopening an existing archive leaves the filesystem and init's store clean. */
 static int64_t fs_archive(uint64_t id[2]) {
-    static const uint8_t key[] = "fs.mount.1";
-    int64_t              owner = cell_store_handle(), t = cache_read();
+    int64_t owner = cell_store_handle(), t = cache_read();
     if (t < 0)
         return t;
     const uint8_t* bytes;
-    int64_t        n = kv_get(cache, t, key, sizeof key - 1, &bytes);
+    int64_t        n = kv_get(cache, t, fs_key, fs_key_len, &bytes);
     if (n == 16)
         memcpy(id, bytes, 16);
     cell_assert(kv_end_read(cache, t) == 0);
@@ -3522,13 +3573,25 @@ static int64_t fs_archive(uint64_t id[2]) {
         return cell_space_open(owner, id);
     if (n != KV_E_NOTFOUND)
         return n < 0 ? n : KV_E_FORMAT;
+    if (fs_branched)
+        return KV_E_NOTFOUND;
+    /* A new selector adds a persistent row. A standalone boot can
+     * compact the index without the compiler grant required by collect. */
+    if (fs_key_len == sizeof fs_key && cache_full(cache, 0)) {
+        int64_t compacted = kv_compact(cache);
+        int64_t settled = cache_commit();
+        if (compacted < 0 || settled < 0)
+            return compacted < 0 ? store_error(compacted) : settled;
+        if (cache_full(cache, 0))
+            return SYS_E_FULL;
+    }
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
     int64_t r = cache_writer();
     if (r >= 0) {
         int64_t w = r;
-        r = kv_put(cache, w, key, sizeof key - 1, (const uint8_t*)id, 16);
+        r = kv_put(cache, w, fs_key, fs_key_len, (const uint8_t*)id, 16);
         if (r < 0) {
             r = cache_abort(w, r);
         } else {
@@ -3552,6 +3615,9 @@ static int64_t fs_archive(uint64_t id[2]) {
     return archive;
 }
 
+/* Keep the installed Mount layout. Negative results are errors, zero
+ * selects the default filesystem and this success selects a project. */
+#define FS_MOUNT_PROJECT 1
 struct fs_mount {
     struct sys_cap_slot archive;
     uint64_t            root, id[2], epoch[2];
@@ -3585,6 +3651,15 @@ static int64_t send_fs_mount(
                 drop(tx);
         }
         return sent;
+    }
+    if (fs_branched) {
+        struct {
+            struct fs_mount mount;
+            uint8_t         branch[16];
+            int64_t         mode;
+        } boot = { .mount = *m, .mode = fs_branch_mode };
+        memcpy(boot.branch, fs_branch, sizeof fs_branch);
+        return cell_msg_send(admin, &boot, sizeof boot, caps, n, 0);
     }
     if (!fs_pair[0].scope)
         return cell_msg_send(admin, m, sizeof *m, caps, n, 0);
@@ -3656,6 +3731,13 @@ static int64_t fs_boot(void) {
         .error = archive < 0 ? archive : 0
     };
     memcpy(m.epoch, digest, sizeof m.epoch);
+    if (fs_key_len == sizeof fs_key) {
+        if (archive > 0)
+            m.error = FS_MOUNT_PROJECT;
+        sha256(fs_key, fs_key_len, digest);
+        memcpy(m.id, digest, sizeof m.id);
+        cell_assert(m.id[0] || m.id[1]);
+    }
     /* Mount counters start at one. Counter zero gives this boot's trusted
      * fs cells a private key for authenticating physical copy snapshots. */
     seed[2] = 0;

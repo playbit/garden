@@ -1,10 +1,14 @@
 -- A fault before a program reports readiness ends its spawner. Start it
 -- here so Home can keep serving other windows. A closed reply without a
 -- Cell means startup failed. On success Home owns the only child handle.
+--
+-- Without a program this opens the target in the text editor. Taking its
+-- two sessions here costs Home no coroutine stacks, which its open drawings
+-- can have used up. Both are rooted at that file and the second only reads, to
+-- wait for changes with. The editor never sees the root.
 type Request = rec
   program opt cap prog std.start.Grants,
-  grant std.fs.Session,
-  watch std.fs.Session,
+  root opt wchan std.fs.Attach,
   target std.fs.FileRef,
   name buffer 255 byte,
   reply wchan Started
@@ -27,12 +31,35 @@ fn main supplied Request = {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up }
     }
   } else {
-    let grant = std.fs.Session { request.grant.tx, request.grant.rx, false }
-    let watch = std.fs.Session { request.watch.tx, request.watch.rx, false }
+    let status, access, observer = if let root = request.root then scoped root request.target else return
+    if status != std.fs.Ok then {
+      let _ = send request.reply Started { status = status }
+      return
+    }
+    let grant = try access
+    let watch = try observer
     let close, closing = channel bool 1
     let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, closing }
     if let child = spawn prog text_editor.main file then {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, request = Some close }
     }
   }
+}
+
+-- Attach to the file and check the filesystem as well as the numeric ID.
+fn scoped given wchan std.fs.Attach, target std.fs.FileRef -> std.fs.Status, opt std.fs.Session, opt std.fs.Session = {
+  use std.fs
+  var root = fs.Root { given }
+  let status, access = fs.subtree (ref root) target.file
+  if let session = access then {
+    var s = session
+    let file = fs.lookup (ref s) target.file
+    if file.status != fs.Ok then return file.status, None, None
+    let closed = fs.close (ref s) file.file 0 { }
+    if closed.status != fs.Ok then return closed.status, None, None
+    if file.info.file != target.file || !std.ap.equal file.info.filesystem target.filesystem then return fs.Conflict, None, None
+    let waiting, observer = fs.readonly (ref root) target.file
+    return waiting, Some s, observer
+  }
+  status, None, None
 }

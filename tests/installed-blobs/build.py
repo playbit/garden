@@ -16,6 +16,7 @@ def main():
     cli.add_argument("out", type=Path)
     cli.add_argument("files", nargs="+", type=Path)
     cli.add_argument("--record", type=Path, default=ROOT / "_build/app.env")
+    cli.add_argument("--whole", action="store_true", help="serve only the supplied files as whole v1 blobs")
     cli.add_argument("--reader", action="store_true", help="also build the cold/warm reader and missing-font GPU check")
     args = cli.parse_args()
     out = args.out.resolve()
@@ -41,14 +42,16 @@ def main():
             recipe[key] = shlex.split(shlex.split(value)[0])
 
     # The desktop can publish catalog blobs already retained at this origin.
-    for path in recipe["SYSTEM_ASSETS"]:
-        data = (ROOT / path).read_bytes()
+    whole = args.files if args.whole else [ROOT / path for path in recipe["SYSTEM_ASSETS"]]
+    ranges = [] if args.whole else args.files
+    for path in whole:
+        data = path.read_bytes()
         keep(struct.pack("<8sQqq32s", b"GRDNBLB1", len(data), 0, 0, keep(data)))
 
     descriptors = {bytes.fromhex(line.partition("#")[0].strip())
                    for line in (ROOT / "tools/system-ranges.txt").read_text().splitlines()
                    if line.partition("#")[0].strip()}
-    for file in args.files:
+    for file in ranges:
         body = file.read_bytes()
         manifest = b"".join(keep(body[i:i + CHUNK]) for i in range(0, len(body), CHUNK))
         descriptor = struct.pack("<8sQqq32s", b"GRDNBLB2", len(body), 0, 0, keep(manifest))

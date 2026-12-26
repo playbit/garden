@@ -249,14 +249,17 @@ for one minute from its first drawing loop, then exits and powers off.
 Use the console to check for `panel: first frame presented`, button events
 and the final frame count.
 
-For the **Home desktop** on the same panel use `gmake pi5-home`. The
-first build needs SSH to the trusted Pi OS installation at `rpi5.local`
-(override with `PI5_HOST`). It copies the Pi's ARM64 Mesa, EGL and loader
-libraries into `_build/pi-gpu`. After a Pi OS graphics upgrade use
-`gmake -W host/pi5/runtime.sh pi5-home` or the same command with
-`pi5-kms`. Keep these development images local.
+For the **Home desktop** on the same panel use `gmake pi5-kms`.
+This builds [Mesa 26.2.8](../host/pi5/runtime.sh) on
+the Mac for surfaceless EGL, GLES and V3D. No Pi connection is needed
+to build. Install Homebrew Bison, pkgconf, Ninja and LLVM. The script
+uses Python 3 to create a private build environment under `_build/mesa`.
+It verifies the source archive against its pinned SHA-256 before
+unpacking. The graphics runtime uses the Debian sysroot below for
+libdrm and the C and C++ runtimes. No GLVND, desktop GL, software
+rasterizer, shader cache, Vulkan or LLVM is packaged with Mesa.
 
-Both targets cross-compile [native Dawn 7895](../host/pi5/kms/dawn.sh)
+The build cross-compiles [native Dawn 7895](../host/pi5/kms/dawn.sh)
 and its wire server. Install CMake, Ninja and Go, and put a Debian
 trixie arm64 sysroot at `_build/kms/sysroot` with libc6-dev, linux-libc-dev,
 libstdc++-14-dev, libdrm-dev, libegl-dev, libgles-dev and dependencies.
@@ -278,15 +281,12 @@ run without an operator port. In that case it receives no input writer.
 Source runs the native G compiler. The service supplies the startup grant.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
-Look for `gpu: backend 8 adapter V3D`, `home: on screen` and
-`bedrock: display: first frame written to fb0`. Home stays up. On exit
-Bedrock requests a restart into the normal system.
+Look for `gpu: backend 8 adapter V3D` and `home: on screen`. Home stays
+up. On exit Bedrock requests a restart into the normal system.
 
-### Experimental direct presentation
+### Direct presentation
 
-`gmake pi5-kms` builds a separate Home trial with the same four boot
-filenames. Keep a copy of the previous files before building. Use the
-same one-shot installation below. The KMS target also needs
+Use the one-shot installation below. The KMS target also needs
 Zstandard (`brew install zstd`) to compress the root, seed store
 and graphics libraries.
 
@@ -296,10 +296,15 @@ to SDR and rotates it on V3D. The first KMS frame sets the CRTC.
 Subsequent frames wait for page flip completion before reusing the
 previous buffer. Look for `panel: KMS frame 2` on the console.
 
-The Pi desktop images show the Garden mark when Bedrock first activates
+The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+
+For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
+warnings and errors on serial along with the Garden logs. Set
+`loglevel=7` in the trial's `garden.txt` for kernel probe details.
+The netconsole build keeps those details enabled.
 
 The desktop expects the Touch Display 2 on DSI1. After display setup
 it checks the GT911 at `11-005d` and asks Linux to probe once more
@@ -452,32 +457,43 @@ a value that affects the output each time. On UART, match the two
 reports microseconds by phase and output bytes. A previously compiled
 program may already be present, in which case there is no compiler job.
 
-1. In Home, open **Source**, edit a definition on main, save and commit
-   the draft. For example, change the value of `sys.home.frame.BAR`.
-2. Return to main and select **Use this system on…** then **This instance**.
+1. Open **Sources → Garden → Refs → main**, select `sys.home.frame` and
+   choose **Edit namespace...**. Change `BAR`, save and commit the draft.
+   Tap **Keys** in the namespace editor to type without a keyboard.
+   **Shift** affects the next character and **#+=** opens punctuation.
+2. Open **Instances → This instance** and choose **Review System...**.
+   Check the commit and choose **Request Review**.
    The request identifies the commit even if main later moves.
-3. On a USB keyboard, press **F12**. Compare the commit on the Pi's
-   review screen with the one in Home. **F11** prepares that source on the
-   Pi and replaces the trial slot. The running desktop stays selected.
-   During a build, use **F12** to return to Home and **F12** again to
-   inspect the result.
-4. Review the resulting build. **F10** selects it for the next start.
-   **F12** closes the review without changing a saved choice.
-5. Hold **F12** and press **F9** to flush the store and restart the
-   development desktop. Save open work first.
+3. Touch both bottom corners together and lift, or press **F12**.
+   Compare the commit on the Pi's review screen with the one in Home.
+   **Prepare** (**F11**) builds that source on the Pi and replaces the
+   trial slot. The running desktop stays selected. During a build, use
+   **Close** (**F12**) to return to Home. Reopen review to see the result.
+4. Review the resulting build. **Select** (**F10**) chooses it for the
+   next start. Each button requires a new tap after its page appears.
+   **Close** leaves the boot choice unchanged.
+5. On the review screen, hold both top corners for one second and lift.
+   Or hold **F12** and press **F9**. This flushes the store and restarts the
+   development desktop. Save open work first. Linux stays up. Bedrock
+   stops the cells and the local services, executes itself and waits
+   for the old processes to exit before opening the selected desktop.
+   The normal boot checks and fallback to the last good root still apply.
+   The power button and paired reboot command still return to Pi OS.
 
 ```mermaid
 flowchart LR
     H[Home] -->|commit| G[Gateway]
     K[USB keyboard] -->|F12| O[Local review]
+    T[Built-in touchscreen] -->|both bottom corners| O
     O -->|inspect| G
     G -->|commit and slots| O
-    O -->|F11 source| I[Init via gateway]
+    O -->|Prepare source| I[Init via gateway]
     I -->|build| C[Source and sys.compiler]
     C -->|trial build| I
-    O -->|F10 build| I
+    O -->|Select build| I
     I -->|current| S[SD store]
-    K -->|F12 + F9| B[Restart via tryboot]
+    K -->|F12 + F9| B[Restart Bedrock]
+    O -->|hold both top corners| B
     B -->|read selection| S
 ```
 
@@ -1726,6 +1742,34 @@ For the GPU check, omit `--offscreen` on a Mac with a visible display.
 The guest renders 1,200 frames from the installed shader. To save a picture,
 pass `--capture _build/offline-gradient.png` and allow Screen Recording.
 
+### Build Weather station
+
+After `gmake`, run `python3 -B tools/sharing/test-weather.py`. It boots
+offscreen instances, edits the G text and SVG independently, replays an
+earlier pin, collects the derived objects and reconstructs the selection
+after restart and in a fresh store. Separate recipients check the exact
+function and namespace packs and all Blob provider reads. They build
+offline with the ordinary filesystem after the author and fixture are gone.
+
+For a small [directory selection](source.md#a-directory-selection) on a
+running development instance with Source, the filesystem and compiler,
+set `dir` to a directory with `bindings` containing `G1` and a newline
+and a small `display/icon.svg` file. Save the following as `display.g`.
+
+```g
+const ICON str = blob "./display/icon.svg"
+fn main = exit ICON.len
+```
+
+```sh
+_build/garden src derive display.main "$dir" display.g display/icon.svg
+_build/garden run -w 15 "$hash"
+```
+
+Set `hash` to the first output line. After an edit, repeat the first
+command to get a new pin. Both hashes work until dropped. Use `display`
+as the selection to include all its members and comments.
+
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and
@@ -1847,6 +1891,9 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
+| Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after a build boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
+| Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
 | Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
@@ -2037,6 +2084,57 @@ only for that kernel boot. With the same build, run
 check the Bedrock identities, compiler launches, failures, visits and
 output hashes against fresh Mac runs.
 
+#### Independent foundation recovery
+
+After `gmake`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
+It boots fresh VMs on disposable disks without the checkout, network
+or build port. One disk tests interrupted staging, a failure before
+the first cell, a broken compiler, interrupted confirmation, promotion
+and return. A second disk checks a foreign approval and a compiler
+result that disagrees with the expected executable. The suite also
+rejects unsupported stores and reader ranges and an update that cannot
+fit without exhausting the working store. A counter in the
+same store checks that returning to an earlier build preserves edits.
+
+The fixed Linux image and rescue loader run first on every boot.
+Make an initramfs with `python3 tools/foundation-image.py FILE`.
+With no other arguments this builds the rescue image alone. Each of
+`--install` and `--candidate` takes five files in order, Bedrock,
+cell launcher, trusted G first cell, compiler and public asset catalog.
+The test produces examples in `_build/native/foundation/`. Inspect
+the inputs before use. Both Bedrocks are privileged. Use compatible
+versions on a disposable store. The loader cannot undo bad writes.
+
+1. Boot `pairs.cpio` with `foundation=install` to install a known good
+   A on an empty disk. Installation never replaces an existing selection.
+2. Boot with `foundation=boot` to run the default and review the console.
+   Compare the default, candidate and any retained pair being replaced
+   with the [expected digests](store.md#independent-foundations).
+   An approval covers the installation, current choices and proposed pair.
+   Control of the boot line is the authority to approve.
+3. Boot with `foundation=<approval>` using the printed 64 hex digits.
+   The loader consumes this choice before transferring control. Reset
+   with the same line to boot the default, even if B hangs. The test's
+   first cell compiles the stored request locally, checks the executable
+   digest and waits for the program to commit its visit and exit.
+   Only a clean end of that trusted first cell with no live children
+   promotes B. Compare `running`, `confirmed` and the next `default`.
+4. Remove both installation inputs by booting `offline.cpio`. The
+   inactive pair is now the candidate. Use its new approval to return.
+
+For a [coordinated Pi 5 trial](pi5.md), use a kernel built with the
+installed store driver. From the Mac run `sh host/pi5/provision.sh recovery`
+once while Pi OS is running. This creates a separate 1 GiB
+`/garden-recovery.store` and refuses to replace it. Keep the regular boot
+untouched. Use the one-shot configuration with `set_reboot_arg1=71`,
+a serial console, `store=/sd/garden-recovery.store` and the same
+`foundation=` choices. A trial exit requests one more one-shot boot
+to verify the default. A default exit restarts Pi OS. For the failure
+case use `bad-bedrock.cpio` for review and trial. Verify on UART that
+the trial fails before the first cell and the next boot reports the
+old digest and next visit. Restore the boot files and remove only the
+disposable store after the exercise.
+
 #### Compiler preparation and bootstrap
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
@@ -2128,9 +2226,11 @@ first declaration. Keep both a program and a binary pin with those bytes.
 
 Run `python3 -Bu tests/compiler/entry.py` to compile application entries
 from frozen Source packs on both builds of the G scanner. Include entries
-with a record, byte array or mailbox argument. Compare the complete flat images,
-including program identity, with the checked-stream control for Mac and
-web. Run both profiles in a disposable Mac instance with their matching
+with a record, byte array or mailbox argument. Build a caller and children
+for every scalar argument type for Mac and web. On the Mac, check the value
+each child receives in its first message. Where the checked-stream control
+supports the program, compare complete flat images including program identity
+for Mac and web. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed
@@ -2352,14 +2452,20 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $wo
 _build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
 ```
 
-Two named desktops keep separate [Clock documents](home.md#the-clock-document)
-in one filesystem while the test edits, breaks, repairs and removes them
-from another session. The second boot reads both choices back after a
+Two named desktops keep separate [Clock
+documents](home.md#the-clock-document) in one filesystem while the test
+edits, breaks, repairs and removes them from another session, and each
+desktop follows by itself. The second boot reads both choices back after a
 cold start. Expect `home_clock: ok` from each.
 
+Run the same two boots with `home_appearance` in place of `home_clock`.
+Each desktop keeps its own [colors](home.md#the-appearance-document) while
+both edit one theme. Expect `home_appearance: ok` from each.
+
 After `gmake`, run `python3 tests/home-settings.py --out /tmp/settings`
-to change the offset in Home's Settings, reboot and find it kept, with a
-screenshot of each step. It uses a disposable store.
+to change the offset and the colors in Home's Settings and in the text
+editor, reboot and find them kept, with a screenshot of each step. It uses
+a disposable store.
 
 ### Drawings in Home
 
@@ -2652,6 +2758,20 @@ position, object kind, source mask, requested mask and core decision
 (1 allows). Lean stops on a mismatch and reports the inputs. Other
 operations run in the harness without a Lean comparison.
 
+For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
+`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+the same Lean version. It runs `gmake conform`, builds the isolated
+executable at `_build/native/bedrock/clone` and runs it alone in a
+second VM. To repeat just the comparison and timings without a compiler
+or Garden instance, run
+
+```sh
+_build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
+```
+
+Look for `Space SNAPSHOT: 0 with bit 63: -6` and `clone comparison passed`.
+The two tick columns cover the same calls, with first runner alternating.
+
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
 ring test's sources or headers, the Lean model or toolchain pin, the
@@ -2836,9 +2956,10 @@ a colliding File ID on another mount, scope, aliases, a concurrent edit,
 invalid records and an absent pin.
 
 The [training caller](../src/tests/fs_training.g) gives a separately built
-[trainer](../src/tests/fs_trainer.g) a read-only input subtree and a
-writable output subtree. The trainer averages four samples, stores its
-model and copies the samples to output. It also attempts mutations
+[trainer](../src/tests/fs_trainer.g) a snapshot of its input and a
+writable output subtree. The caller replaces a grandchild before the
+trainer opens it. The trainer still averages the original four samples,
+stores its model and copies the original samples to output. It attempts mutations
 through the input session. A second boot reopens the input read-only
 and checks both files and the absence of receipts for refused writes.
 
@@ -3245,7 +3366,30 @@ gmake _build/storeverify
 python3 -B tests/fs-peer.py
 ```
 
-The harness seeds a 256 MiB disk, forks it, and boots the two writable
+For a new plain project choose a random nonzero 16-byte selector once
+and keep it with its allocation ledger. In an explicit filesystem boot,
+use `fsids=project:HEX:first-last`, with 32 lowercase hex digits,
+or `fsids=project:HEX` for no births. Use the same selector on each replica.
+Init creates a separate archive on first use, including on a blank disk.
+A typo can select an empty archive. Omitting the prefix selects the
+original default filesystem. These standalone boots exclude installed
+roots, Source, the replicator and the vault. Use the signed invitation
+flow below for account sharing. The selector identifies a filesystem
+and confers no peer authority. The plain link relies on trusted operators
+and transport at both ends.
+
+The project test sends Weather to an empty recipient and to a peer with
+its first two edits. The owner also writes Clock to the default filesystem
+using the same File ID and request number. It checks the wire for Clock's
+name and epoch, tries a missing parent, reconnects and verifies the
+reopened receipts. A plain paired group can arrive before its blob.
+An explicit project grant also transfers the bytes of eligible single-file
+closes up to 96 bytes. Give that grant only to a recipient authorized for
+those contents. The test reopens the changed bytes and maps the original.
+It also covers empty, 32, 64, 96 and 97-byte values and a copied body.
+The default mount still exercises `Unavailable` for absent blobs.
+
+The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
 branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
@@ -3274,6 +3418,44 @@ Each run checks the recovered and replayed projections. The expected
 fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
+
+### Local project branches
+
+Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
+standalone project. For the first boot choose a fresh random branch ID
+(32 lowercase hex digits, excluding the all-zero ID) and pass
+`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+`fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
+interval for a boot without births. Use one disjoint File ID ledger for
+the whole project across all branches and writable replicas. Keep the
+branch selector alongside any FileRef that must resolve on that branch.
+
+To read the original common state after either side advances, boot with
+`fsids=project:PROJECT:base:BRANCH` and the same branch owner. This
+read-only mount selects exactly the verified trunk prefix. The original
+FileRefs, alternatives and receipts from that prefix remain available.
+WAIT and edits return Denied. Both histories have the same audience.
+
+The fork retains the verified trunk through the last complete publication.
+Each mount rebuilds the shared prefix and its own suffix. Creation commits
+before clients enter. If a reply is lost or the service dies during a
+fork boot, explicitly reopen that ID to check the result. A repeated fork
+refuses an occupied ID. A branch is local to the project audience. Use
+a separate filesystem when access differs. Paired sync, branch deletion
+and pruning are unavailable for these histories.
+
+`tests/fs-peer.py` selects both histories through Init and checks independent
+receipts for the same Weather replacement. `tests/fs-local.py` boots the
+[branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
+on one disk. It exercises simultaneous tips, an alias, separate births,
+orphan suffix and damaged prefix checks, and cold reads of the branch
+and its shared base after both histories advance.
+
+For the [branch identity comparison](measurements/branch-identity.md),
+run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
+The disposable launcher opens Main, a draft and a fixed base together.
+It runs Sketch and text edits headlessly and checks each disk after
+every boot. Branch removal and name reuse happen in the test launcher.
 
 ### Create a private filesystem
 

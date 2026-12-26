@@ -252,7 +252,8 @@ fn advance = {
 }
 
 -- The namespace belongs to an immutable Code visit. Only resolve its
--- main against the saved working tree. No new session or commit is made.
+-- main against the saved working tree, the branch's head when no session
+-- is open. No new session or commit is made.
 fn rundraft window int, space int, guard str = {
   if phase != Closed || launch.owner != 0 then return
   let t = (sources.node (sources.node space).root).thread
@@ -271,10 +272,17 @@ fn rundraft window int, space int, guard str = {
   std.ui.again ()
 }
 
+-- What Source said to rundraft: the session's state, then the entry's
+-- hash. With no session open the branch's head is what was saved last.
 fn draftreply a real.Ask, result int, text str, err str = {
   let t = (sources.node (sources.node draftspace).root).thread
   if data.concluded t then return fail "This branch is closed."
-  if result == std.gateway.SOURCE_CHANGED then return fail (if a.kind == real.AskDraft then "Save a draft first, or choose Run Snapshot." else "The saved draft changed. Review it before running again.")
+  if result == std.gateway.SOURCE_CHANGED then {
+    if a.kind == real.AskDraftHash then return fail "The saved draft changed. Review it before running again."
+    if !real.queue real.AskDraftHash generation a.name a.where "" then fail "Home is busy. Try again."
+    return
+  }
+  if a.kind == real.AskDraftHash && a.other.len == 0 && result != 0 && real.noref () then return fail "Save a draft first, or choose Run Snapshot."
   if result != 0 || real.cut then return fail (if err.len > 0 then err else "Could not read the draft entry.")
   if a.kind == real.AskDraft then {
     var saved = real.Draft { }

@@ -69,8 +69,11 @@ leave my desktop alone. Following a shared file is a separate choice.
 Keep together what people edit, validate, apply, share and restore
 together. A palette can be one file. A complete replacement switches
 all its colors at once. Use ordinary data the consumer understands.
-A G program can generate it. Reading it requires no compiler, execution
-of received code or system-wide serialization format.
+Try [G constants](lang_plan.md#reading-checked-constants-as-data) where
+people want named expressions and definition-level merges. A private
+file stays private. Checking it runs no received code. Keep history,
+sharing, sync and rollback with the file. Publishing immutable source
+is a separate action.
 
 | Where I keep it | Who selects it |
 |---|---|

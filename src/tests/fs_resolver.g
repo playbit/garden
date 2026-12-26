@@ -182,6 +182,7 @@ fn permutations -> int = {
       bag[j] = bag[n - 1]
       deliver i groups changes
       assert resolver.project 1 groups changes result revisions counters
+      for h in revisions { assert resolver.same h.body.stamp groups[h.group].edit.stamp }
       invariants result
       let size = changes.len
       deliver i groups changes
@@ -199,6 +200,7 @@ fn main = {
   aliases.cases ()
   admission.cases ()
   admission.operations ()
+  frontier.cases ()
   epochs.cases ()
   forks.cases true
   forks.cases false

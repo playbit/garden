@@ -1004,7 +1004,20 @@ static uint32_t parse_global(struct parser* p, uint32_t d) {
  * 1, or 0 when it is not the base58 of 32 bytes. */
 int blob_id(const struct unit* u, uint32_t tok, uint8_t out[32]) {
     const struct tok* t = &u->toks[tok];
-    return t->kind == T_STR && t->len >= 2 && base58_decode32(u->src + t->off + 1, t->len - 2, out);
+    if (t->kind != T_STR || t->len < 2)
+        return 0;
+    const char* s = u->src + t->off + 1;
+    if (t->len > 4 && s[0] == '.' && s[1] == '/') {
+        for (uint32_t i = 0; i < u->blob_count; i++) {
+            const struct blob_file* b = &u->blob_files[i];
+            if (b->path_len == t->len - 4 && !memcmp(s + 2, b->path, b->path_len)) {
+                memcpy(out, b->id, 32);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return base58_decode32(s, t->len - 2, out);
 }
 
 /* const NAME T = e (lang.md 2, "Definitions"): a named constant. The name
@@ -1033,7 +1046,13 @@ static uint32_t parse_const(struct parser* p, uint32_t d) {
         advance(p);
         uint8_t id[32];
         if (!blob_id(p->u, p->pos, id)) {
-            report(p, 10, "Literal", "a blob id is the base58 of 32 bytes");
+            report(
+                p,
+                10,
+                "Literal",
+                p->u->blob_files
+                    ? "expected an exact Blob ID or a file available in this revision"
+                    : "a blob id is the base58 of 32 bytes");
             return 0;
         }
         value = leaf(p, N_BLOB);

@@ -344,6 +344,9 @@ static int take_frame(
                 return TICK;
             }
         }
+        // A simulated run holds its clock until this says 1 (bedrock/gpu.c,
+        // gpu_ring_idle): every answer so far is in the queue by now.
+        __atomic_store_n(&ring->hello.idle, !s->more, __ATOMIC_SEQ_CST);
         // Asleep until the cell knocks on the port, or a tick or work done
         // writes its byte: whichever pipe has bytes is emptied of what is
         // there, since a byte says only "look".
@@ -356,6 +359,7 @@ static int take_frame(
 #else
         int ready = poll(on, 2, s->more ? LOOK_MS : -1);
 #endif
+        __atomic_store_n(&ring->hello.idle, 0, __ATOMIC_SEQ_CST);
         (void)__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
         gpu_wake(&ring->to_host); // a knock may be an old one, with the flag still ours
         if (ready < 0 && errno == EINTR) {

@@ -8,7 +8,8 @@ type Command = rec
   parent int,
   flags int,
   name str,
-  removed slice int
+  removed slice int,
+  inlinebody opt buffer compact.LIMIT byte
 
 global groups buffer resolver.Group
 global facts buffer resolver.Fact

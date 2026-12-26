@@ -233,6 +233,11 @@ _build/measure-preparation: tools/measure-preparation.c $(filter-out lang/main.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 
+# Host-only replay of the refactoring trial against the pinned planner.
+_build/refactor: tools/refactor.c lang/test/edit_test.c $(filter-out lang/main.c,$(LANG_SOURCES)) Makefile
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter-out lang/test/edit_test.c,$(LANG_C)) -o $@
+
 # Standalone compiler tests load the prelude, the device bindings and
 # std.atomic.
 G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
@@ -246,7 +251,7 @@ $(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test 
 # The source graph's model test (lang/test/graph_test.c, docs/source_plan.md
 # L3c): the graph without lang's command line, under ASan and UBSan like
 # the store's tests below, on two stores in memory.
-GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c $(LANG_LIB)
+GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c lang/test/edit_test.c $(LANG_LIB)
 $(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
@@ -312,6 +317,19 @@ $(B)/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h l
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+
+# The storage world of the simulator (docs/sim.md): the same core and
+# Bedrock's own device loops over a drive with pending and durable writes.
+$(B)/simstore: tests/sim/storage.c bedrock/store_device.c lib/ostore.c lib/sha256.c tests/sim/linux.h $(wildcard bedrock/*.h) cell/sys.h lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto -include tests/sim/linux.h $(filter %.c,$^) -o $@
+
+$(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/storage*.sim)
+	@echo "test $<"
+	@python3 tests/sim.py storage
+	@touch $@
 
 $(B)/ostoretest.ok: $(B)/ostoretest
 	@echo "test $<"
@@ -410,7 +428,7 @@ SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( 
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-home pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -859,7 +877,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@touch $@
 
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
-    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok \
+    $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
 build: $(B)/app.env $(APP_BINS) test-host $(B)/bedrock
 
@@ -918,13 +936,9 @@ pi5-hello: $(B)/bedrock $(B)/cell-launcher $(B)/tests/hello.bin _build/linux/gen
 pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel.g.bin _build/linux/gen_init_cpio
 	@sh linux/build.sh pi5 display
 
-# The development GPU host is outside the cells. Cache the large runtime
-# separately so subsequent image builds work with the Pi offline.
-$(B)/pi-gpu/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
+# Cross-build V3D from the same sysroot as Dawn. No board access required.
+$(B)/mesa/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
-
-$(B)/pi-gpu/runtime.gz: $(B)/pi-gpu/libs.cpio
-	@gzip -c $< > $@.tmp && mv $@.tmp $@
 
 # The installed Pi uses the Mac seed's profile key. Only disposable
 # boots need the ephemeral service.
@@ -936,14 +950,13 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
 
-.PHONY: pi5-home pi5-kms
-pi5-home pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
+.PHONY: pi5-kms
+pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
     $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
     $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
-	@sh linux/build.sh pi5 $(@:pi5-%=%)
+	@sh linux/build.sh pi5 kms
 
-pi5-home: $(B)/pi-gpu/runtime.gz
 export PI5_STORE
 pi5-kms: $(B)/kms/panel $(B)/kms/runtime.zst
 ifeq ($(PI5_STORE),installed)
@@ -982,7 +995,7 @@ $(B)/kms/panel: host/pi5/kms/panel.c host/pi5/review.h
 	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
 	  -I$(B)/kms/sysroot/usr/include/libdrm -Wall -Wextra -Werror -O2 -fuse-ld=lld $< -ldrm -o $@
 
-$(B)/kms/runtime.zst: $(B)/pi-gpu/libs.cpio
+$(B)/kms/runtime.zst: $(B)/mesa/libs.cpio
 	@zstd -q -T4 -15 -c $< > $@.tmp && mv $@.tmp $@
 
 # An installed disk for arm64 virt. Only preparation uses the Mac runner.

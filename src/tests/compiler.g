@@ -17,6 +17,27 @@ fn sendbytes reply wchan arr byte, bytes str = {
   }
 }
 
+-- The checker takes a program. Emit only its one ordinary function,
+-- with no startup, trap handler, support symbols or runtime bindings.
+-- The function name is only used in trap reports.
+fn leaf data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compiler.ssa.Pool -> str = {
+  use sys.compiler.input sys.compiler sys.compiler.ssa sys.compiler.arm64.object
+  var p = input.Program { }
+  let why = input.discover data p
+  if why.len != 0 then return why
+  if p.count != 2 || p.ng != 0 || p.assets != 0 || p.tasks then return "expected one stateless leaf"
+  let sig = ref p.functions[2]
+  if sig.n != 3 || sig.params[0] != input.U32 || sig.params[1] != input.U64 || sig.params[2] != input.U64 || sig.result != input.INT || sig.stacks != 0 then return "wrong leaf signature"
+  var f = ssa.Func { }
+  let err = ssa.lower f data p pool 2 false
+  if err.len != 0 then return err
+  for i in 1..f.nb + 1 { if f.blocks[i].term == ssa.TRAP then return "leaf can trap" }
+  if object.symbol obj "g_clone_rights" != 1 || !object.add obj f 1 then return "leaf encoding failed"
+  if obj.nr != 0 || pool.n != f.length || obj.frame > 64 then return "leaf needs support or a larger stack"
+  pool.n = 0
+  ""
+}
+
 -- The parent owns the disposable test port. Each compiler cell gets just
 -- a read-only clone of one request and a separate reply channel.
 fn compile request cap Memory, n int, reply wchan arr byte = {
@@ -25,7 +46,7 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   let mode = int bytes[34]
   let level = int bytes[35]
   let data = bytes[36..n]
-  if level > 4 || mode > 13 || mode >= 7 && level != 0 then {
+  if level > 4 || mode > 14 || mode >= 7 && level != 0 then {
     try send reply (copy "bad compiler test")
     return
   }
@@ -34,14 +55,14 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     try send reply (copy "bad target")
     return
   }
-  if mode >= 10 then {
+  if mode >= 10 && mode <= 13 then {
     linker.compile data target mode (clone reply)
     return
   }
-  if mode == 9 then {
+  if mode == 9 || mode == 14 then {
     var obj = compiler.arm64.object.create true
     var pool = compiler.ssa.Pool { }
-    let error = compiler.program.encode obj pool data
+    let error = if mode == 14 then leaf data obj pool else compiler.program.encode obj pool data
     if error.len > 0 then try send reply (copy error) else if !compiler.arm64.object.finish obj pool.bytes[0..pool.n] then try send reply (copy "invalid object") else {
       publish (clone reply) obj.bytes[0..obj.size]
     }
