@@ -317,7 +317,8 @@ fn output out wchan std.scene.host.Up -> opt wchan std.scene.Msg = {
   try recv take
 }
 
-fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
+-- A program's window. Its view can end while the program answers.
+fn present active ref Active, i int, view int, given wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
   use std.fs std.scene.host
   if !room () then return fs.Full
   let down, inbox = channel std.scene.Msg 16
@@ -326,7 +327,7 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
   let reply, result = channel std.open_file.Result 1
   let deadline = monotime () + 15sec
   select {
-    send views std.open_file.View { try output, inbox, reply } ok => if !ok then return fs.Offline
+    send given std.open_file.View { try output, inbox, reply } ok => if !ok then return fs.Offline
     until deadline => return fs.Busy
   }
   var response = select {
@@ -334,6 +335,7 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
     until deadline => return fs.Busy
   }
   if response.status != fs.Ok then return response.status
+  if !views.granted view then return fs.Missing
   if !room () then return fs.Full
   if let child = response.child then {
     let deliver, feed = channel std.scene.Msg 16
@@ -354,9 +356,9 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
 
 fn reattach active ref Active, i int, control wchan std.scene.host.Boot -> std.fs.Status = {
   if active.window then return std.fs.Ok
-  if let views = active.views then {
-    active.views = Some (clone views)
-    return present active i views control
+  if let held = active.views then {
+    active.views = Some (clone held)
+    return present active i files.sheets[i].view held control
   }
   std.fs.Offline
 }
@@ -460,12 +462,13 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
   if !views.granted view then return fs.Missing
   let grant, access = fs.subtree root selected.target.file
   if grant != fs.Ok then return grant
+  if !views.granted view then return fs.Missing
   if testing then {
     if trial.cancelled then return fs.Busy
     trial.starting = true
     std.ui.again ()
   }
-  let views, requests = channel open_file.View
+  let given, requests = channel open_file.View
   let saves, checks = channel open_file.Save
   let ready, answers = channel fs.Status
   let args = open_file.OpenFile { try access, selected, ready, requests, checks }
@@ -480,9 +483,9 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
       until (monotime () + 15sec) => return fs.Busy
     }
     if status != fs.Ok then return status
-    let shown = present active i (clone views) (clone control)
+    let shown = present active i view (clone given) (clone control)
     if shown != fs.Ok then return shown
-    active.views = Some views
+    active.views = Some given
     active.saves = Some saves
     active.service = Some child
     active.revision = selected.revision
@@ -650,6 +653,7 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
 -- view before taking the revision to move, then reopen the receipt.
 -- The first drawing can start as a blank trial. Copy needs an
 -- existing parent, unlike creating a session by path.
+-- A trial copies a Personal drawing whatever was opened last.
 fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, requested files.Action -> std.fs.Status = {
   use std.fs
   if requested == files.UpdateDrawings || requested == files.CheckUpdate then {
@@ -770,7 +774,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     if action == files.Browse || action == files.Alias then return fs.Ok
     files.choice = row
   }
-  let outside = row.view != views.PERSONAL
+  let outside = requested != files.StartTrial && row.view != views.PERSONAL
   var base = fs.Root { clone root.tx }
   var own = fs.Session { }
   if outside then {

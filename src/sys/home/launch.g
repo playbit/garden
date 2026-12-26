@@ -75,12 +75,10 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str 
   if control then {
     var label = buffer 255 byte
     for b in name { push label b }
-    var end = look.min name.len 64
-    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
     owner = window
     pending = 0
     edited = views.Target { view, target.file }
-    title = look.words name[0..end]
+    title = look.words name[0..look.fit name 64]
     hash = sourceof text_editor.main
     let reply, result = channel starter.Started 1
     started = Some result
@@ -147,9 +145,7 @@ fn drafttitle name str, entry arr 32 byte, branchname str -> buffer 64 byte = {
     label = look.words "Draft "
     data.add (ref label) pin[0..6]
     data.add (ref label) "  ·  "
-    var end = look.min name.len (64 - label.len)
-    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
-    data.add (ref label) name[0..end]
+    data.add (ref label) name[0..look.fit name (64 - label.len)]
   }
   if label.len + 3 + branchname.len <= 64 then {
     data.add (ref label) " / "
