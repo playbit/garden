@@ -79,7 +79,7 @@ static int load(struct unit* u, void* context) {
     return 1;
 }
 
-static struct checker* read_files(unsigned slot, struct inputs in, bool text) {
+static struct checker* parse_files(unsigned slot, struct inputs in, bool text) {
     static struct unit units[4];
     assert(slot < 4);
     size_t size = run_unit_bytes();
@@ -93,33 +93,23 @@ static struct checker* read_files(unsigned slot, struct inputs in, bool text) {
     u->has_text = text;
     if (!load(u, &in) || parse(u) || check_begin(ck, u))
         return NULL;
-    if (!text) {
-        resolve_all(ck, NULL, NULL);
-    } else {
-        for (uint32_t d = 1; d < ck->def_count; d++) {
-            if (ck->defs[d].kind != D_CONST)
-                return NULL;
-            program_add(ck, d);
-        }
-        if (program_reach(ck, NULL))
-            return NULL;
-        for (uint32_t d = 1; d < ck->def_count; d++) {
-            check_def(ck, d);
-            if (ck->errors || ck->defs[d].type != TY_U32)
-                return NULL;
-        }
-    }
+    return ck;
+}
+
+static struct checker* read_files(unsigned slot, struct inputs in) {
+    struct checker* ck = parse_files(slot, in, false);
+    if (!ck)
+        return NULL;
+    resolve_all(ck, NULL, NULL);
     return ck->errors ? NULL : ck;
 }
 
 static struct edit_snapshot pin(unsigned slot, uint8_t revision, const struct fixture* files) {
-    return (struct edit_snapshot){
-        { revision }, read_files(slot, (struct inputs){ files, NULL }, false)
-    };
+    return (struct edit_snapshot){ { revision }, read_files(slot, (struct inputs){ files, NULL }) };
 }
 
 static struct checker* overlay(void* context, const struct edit_group* edits) {
-    return read_files(3, (struct inputs){ context, edits }, false);
+    return read_files(3, (struct inputs){ context, edits });
 }
 
 /* The only visible write is the switch from one complete collection to the
@@ -432,16 +422,35 @@ static void rebound(void) {
 
 /* A private text has no project namespace or prelude. Use the compiler
  * as the checker for this fixture, including each candidate and merge. */
-static struct edit_snapshot palette(unsigned slot, uint8_t revision, const char* bytes) {
+static struct checker* read_palette(
+    unsigned slot, const char* bytes, const struct edit_group* edits) {
     const struct fixture files[] = { { "Appearance.g", bytes }, { NULL, NULL } };
-    struct checker*      ck = read_files(slot, (struct inputs){ files, NULL }, true);
+    struct checker*      ck = parse_files(slot, (struct inputs){ files, edits }, true);
+    if (!ck)
+        return NULL;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].kind != D_CONST)
+            return NULL;
+        program_add(ck, d);
+    }
+    if (program_reach(ck, NULL))
+        return NULL;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        check_def(ck, d);
+        if (ck->errors || ck->defs[d].type != TY_U32)
+            return NULL;
+    }
+    return ck;
+}
+
+static struct edit_snapshot palette(unsigned slot, uint8_t revision, const char* bytes) {
+    struct checker* ck = read_palette(slot, bytes, NULL);
     assert(ck);
     return (struct edit_snapshot){ { revision }, ck };
 }
 
 static struct checker* recheck(void* context, const struct edit_group* edits) {
-    struct fixture files[] = { { "Appearance.g", context }, { NULL, NULL } };
-    return read_files(3, (struct inputs){ files, edits }, true);
+    return read_palette(3, context, edits);
 }
 
 /* These initializers are each one token. Select the written expression,

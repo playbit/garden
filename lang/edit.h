@@ -4,9 +4,12 @@
 
 #include "lang/check.h"
 
-/* The reader supplies a fresh parse, check_begin and resolve_all for every
- * pin and overlay. Missing files or an incomplete enumeration fail the read.
- * A pin covers the whole collection, including absences and external inputs. */
+/* Parse and run check_begin afresh for each pin and overlay. Project
+ * readers resolve_all, including drafts. A checked document reader must
+ * also check every definition, e.g. program_reach on all its constants
+ * followed by check_def for each. Apply the same checks to candidates.
+ * A pin covers the whole collection, including absences and external
+ * inputs. Missing files or an incomplete enumeration fail the read. */
 struct edit_snapshot {
     uint8_t         revision[32];
     struct checker* ck;
