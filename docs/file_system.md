@@ -1262,6 +1262,10 @@ sequenceDiagram
   refused or discarded edit does not, nor does a change to another file.
   On an encrypted mount a revision covers the epoch's evidence, so any
   admitted group ends the wait, as it would refuse a conditional save.
+- **A file can be waited for before it arrives.** A link or a project names
+  a file that a peer has yet to deliver. Wait with the zero revision, `any ()`.
+  `Ok` means that the file is there and can be read. If it already is, the
+  wait returns at once.
 - **A wake carries no contents.** Several changes can share one. Wait next
   against the revision actually read, even if its contents were malformed.
 - **A merged revision can arrive before its bytes.** Rereading then fails

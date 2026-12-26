@@ -872,9 +872,10 @@ type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
+-- With no revision seen, a missing file is one that has yet to arrive.
 fn waited owner int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
+  if w.file <= 0 then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
@@ -885,7 +886,7 @@ fn waited owner int, scope int, resolved ref int, w Wait, gate ref membership.jo
     if found != fs.Ok then return Some found
   }
   let node = tree.byid w.file
-  if tree.access (copy resolved) node != fs.Ok then return Some fs.Missing
+  if tree.access (copy resolved) node != fs.Ok then return if fs.same w.seen (fs.any ()) then None else Some fs.Missing
   var trace = tree.emptytrace ()
   let followed, target = tree.follow (copy resolved) node history.len trace
   if followed != fs.Ok then return Some followed
