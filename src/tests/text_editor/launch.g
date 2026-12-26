@@ -25,7 +25,14 @@ fn main tx wchan std.fs.Attach = {
   try send down (encode scene.Info { kind = scene.MsgInfo, w = 480, h = 320, cell = client.cell })
   present (clone up)
   print "text editor: Home launch through first Present " ((monotime () - start) / 1us) " us\n"
-  try send down (encode scene.Key { kind = scene.MsgKey, value = scene.KeyDown, logical = 97, modifiers = scene.MOD_META })
+  try send down (encode scene.Frame { kind = scene.MsgFrame })
+  fs_client.save (ref s) CLOCK "bad\r\n" 2
+  present (clone up)
+  try send down (encode scene.Frame { kind = scene.MsgFrame })
+  fs_client.save (ref s) CLOCK OTHER 3
+  let saved = monotime ()
+  present (clone up)
+  print "text editor: external SYNC reply to refreshed Present " ((monotime () - saved) / 1us) " us\n"
   var input = scene.Key { kind = scene.MsgKey, value = scene.KeyDown, logical = 63, textsize = 1 }
   input.text[0] = 63
   try send down (encode input)
@@ -33,17 +40,18 @@ fn main tx wchan std.fs.Attach = {
   assert launch.windows[0].scene == client.cell
   try send down (encode scene.Frame { kind = scene.MsgFrame })
   present (clone up)
-  fs_client.body (ref s) CLOCK INITIAL
+  fs_client.body (ref s) CLOCK OTHER
   try send down (encode scene.Key { kind = scene.MsgKey, value = scene.KeyDown, logical = 115, modifiers = scene.MOD_META })
   try send down (encode scene.Frame { kind = scene.MsgFrame })
   for item in up {
     if item.kind == u32 scene.MsgPresent then try send down (encode scene.Frame { kind = scene.MsgFrame })
   }
   select { await launch.windows[0].child result => assert try result == 0 }
-  fs_client.body (ref s) CLOCK "?"
+  fs_client.body (ref s) CLOCK "offset_minutes = 120\n?"
   launch.close 0
   let gone = try recv inbox
   assert gone.kind == u32 sys.BootGone && gone.cell == client.cell
+  fs_client.admissions (ref root)
   print "text editor: close waited for the draft and its save\n"
 }
 
