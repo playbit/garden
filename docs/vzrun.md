@@ -655,7 +655,7 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init` and the trusted `/cell` launcher, the guest LLVM worker and its SDK, and the management binaries for preparing a source boot |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the compiler startup service and the management binaries including Source |
 | `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
@@ -675,11 +675,14 @@ none, whatever the Finder shows for it.
   about 650 KB packed and unpack in a few hundredths of a second; `xz`
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.
-- **The guest compiler** builds G offline using the Linux helper and SDK
-  inside the initramfs. `garden run HASH client` can fetch the pinned source
+- **The guest compiler** builds G offline. Source carries the native G
+  compiler and its link inputs. `garden run HASH client` can fetch the pinned source
   on demand before building it. The Mac provisions a cache key to verified boots.
-  Packaging compares the guest’s gateway, Home and counter binaries with independent
-  release builds before signing. [Build and cache protocol](source-build.md)
+  Before signing, packaging builds the gateway, replicator, Home and
+  counter on two fresh guest disks. It checks the target, runtime identity,
+  asset slots and program trailer against the independent release builds
+  and requires identical bytes across guest builds.
+  [Build and cache protocol](source-build.md)
 - **The loader.** With no binary on the line, Bedrock boots the selected disk
   root and executes its Bedrock when the digest differs. The loader
   also carries the signed management programs for preparing a missing
@@ -905,8 +908,9 @@ flowchart LR
   G --> E
   E --> T["(profile)/src"]
   E --> S["Source checks G and asks init for the cached binary"]
-  S -- "miss" --> W["guest Clang and LLD"]
-  W --> I1["init verifies and stores the binary"]
+  S -- "miss" --> W["native G compiler cell"]
+  W --> C["Source checks the result"]
+  C --> I1["init verifies and stores the binary"]
   I1 --> B["(profile)/_build/programs/rsms/pong.g.bin"]
   S -- "cache hit" --> B
   B -- "garden_load, client" --> I["init starts the verified binary"]
@@ -918,7 +922,7 @@ device. The Dawn package they link was built for the Mac that made it,
 27.2: until the package is made again for 27.0 (deps/dawn/build.sh),
 nothing here says the app runs on 27.0 or 27.1.
 
-Garden.app builds pinned programs through Source and the guest LLVM worker.
+Garden.app builds pinned programs through Source and the native G compiler.
 Today a version mismatch offers backup and replacement. The old disk
 stays in the backup and the new disk starts without the person's edits.
 The [update plan](source_plan.md#keeping-personal-work-across-updates)

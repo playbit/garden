@@ -139,7 +139,10 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                         assert recovered is not None and "fspeer: peer restarted" in logs[1 - cut_side]
                     return recovered
                 break
-            for sock in select.select(open_ports, [], [], .04)[0]:
+            # The merge waits in the sender's port until the observer is about to wait.
+            held = observer and "fspeer: waiting for a merge" not in logs[1]
+            ready = [sock for sock in open_ports if not held or sock is not peers[0][1]]
+            for sock in select.select(ready, [], [], .04)[0]:
                 data = sock.recv(65536)
                 if data:
                     other = peers[1] if sock is peers[0][1] else peers[0]
@@ -327,7 +330,7 @@ def fault_service(tmp):
            "else tests.fspeerfault.stop 1")
     insert(tree / "sys/fs/publication.g", "var nextheads = buffer resolver.Head",
            "  if writing then tests.fspeerfault.projecting = true")
-    insert(resolver, "names.assign visible groups",
+    insert(resolver, "names.assign out groups",
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
     insert(peer, "let result = publish g (ref stage.start) stage.bytes",
            "    if result == std.fs.Ok then tests.fspeerfault.stop 3")

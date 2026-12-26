@@ -30,7 +30,10 @@ def seed(directory, installed):
     if installed:
         disk.symlink_to(image)
     try:
-        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+        # Checking all of sys.garden.main and its children outgrows
+        # Source's share of the default 2 GiB bootstrap.
+        memory = ["mem=4096"] if installed else []
+        garden("boot", *memory, "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         try:
             garden("src", "import", tree)
@@ -68,7 +71,12 @@ if __name__ == "__main__":
         profile = Path(sys.argv[1]).resolve()
         if profile.is_relative_to(Path.cwd()) or profile.stat().st_mode & 0o077:
             raise RuntimeError("expected a private temporary profile outside the checkout")
-        if Path("_build/compiler-mode").read_text().strip() != "installed":
+        # Source and its compiler are identical on Mac and Pi. Check the
+        # image that will consume this profile, including a debug build.
+        images = Path("_build/linux-pi5")
+        if not any("store=/sd/garden-dev/store" in cmd.read_text().split()
+                   for cmd in (images / "boot/garden.txt", images / "debug/boot/garden.txt")
+                   if cmd.is_file()):
             raise RuntimeError("build pi5-kms PI5_STORE=installed first")
         seed(profile, True)
     else:

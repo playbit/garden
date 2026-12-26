@@ -230,18 +230,18 @@ fn edit = {
     if page > 0 && look.button 811 "Previous" false && flush () then show (page - 1)
     var count = look.num "Part " (page + 1)
     data.add (ref count) (look.num " of " pages)
-    ui.text count look.BLACK
+    ui.text count look.colors.text
     if page + 1 < pages && look.button 812 "Next" false && flush () then show (page + 1)
   }
   if viewing then {
-    ui.para document[offsets[page]..offsets[page + 1]] look.BLACK
+    ui.para document[offsets[page]..offsets[page + 1]] look.colors.text
     return
   }
   if wantkeys then {
     ui.grab ()
     wantkeys = false
   }
-  let _ = ui.latin.field 813 (ref field) code { w = ui.FILL, h = look.max 80 (look.min 440 (ui.winh - 265)), pad = 12, color = look.PATH, radius = look.ROUND } look.BLACK "Enter G source" look.GREY (ui.latin.medium ()) { what gesture text =>
+  let _ = ui.latin.field 813 (ref field) code { w = ui.FILL, h = look.max 80 (look.min 440 (ui.winh - 265)), pad = 12, color = look.colors.path, radius = look.ROUND } look.colors.text "Enter G source" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
     if what == ui.edit.PASTE then clip.requestpaste gesture
     what != ui.edit.PASTE && clip.publish text
   }
@@ -251,8 +251,8 @@ fn edit = {
 fn choose = {
   use std.ui
   data.wantcells ()
-  ui.text "Select one running cell" look.BLACK
-  ui.para "Restart rebuilds its program at the listed revision and reopens its committed data. Other cells keep their runtime." source.PROSE
+  ui.text "Select one running cell" look.colors.text
+  ui.para "Restart rebuilds its program at the listed revision and reopens its committed data. Other cells keep their runtime." look.colors.prose
   var count = 0
   ui.box { w = ui.FILL, maxh = look.max 92 (look.min 248 (ui.winh - 300)), scroll = true, gap = 4 } {
     for c in 0..data.ncells {
@@ -267,12 +267,12 @@ fn choose = {
             ui.again ()
           }
           ui.box { w = ui.FILL } { ui.cut row.program (look.ink active) ui.Start }
-          ui.cut row.follows (if active then look.WHITE else source.PROSE) ui.End
-          ui.text (look.num "Cell " row.id) (if active then look.WHITE else source.PROSE)
+          ui.cut row.follows (if active then look.colors.accenttext else look.colors.prose) ui.End
+          ui.text (look.num "Cell " row.id) (if active then look.colors.accenttext else look.colors.prose)
         }
       }
     }
-    if count == 0 then ui.para "Run a named G program from Source first." source.PROSE
+    if count == 0 then ui.para "Run a named G program from Source first." look.colors.prose
   }
 }
 
@@ -413,17 +413,17 @@ fn view = {
     }
   }
   ui.press 754 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
-    ui.box { w = look.min 800 ui.winw, maxh = ui.winh, scroll = true, pad = 20, gap = 12, color = look.WHITE, radius = look.CARDROUND } {
+    ui.box { w = look.min 800 ui.winw, maxh = ui.winh, scroll = true, pad = 20, gap = 12, color = look.colors.window, radius = look.CARDROUND } {
       ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
         ui.box { w = ui.FILL } {
-          ui.cut (if namespace.len == 0 then "prelude" else namespace[0..namespace.len]) look.BLACK ui.Start
+          ui.cut (if namespace.len == 0 then "prelude" else namespace[0..namespace.len]) look.colors.text ui.Start
         }
-        if viewing then ui.text (std.base58.encode draft.root) source.PROSE else if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) source.PROSE else ui.text session source.PROSE
+        if viewing then ui.text (std.base58.encode draft.root) look.colors.prose else if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) look.colors.prose else ui.text session look.colors.prose
       }
       if phase == Editing || phase == Viewing then edit () else if phase == Choosing then choose () else if phase == Confirm then {
-        ui.text "Commit all saved changes in this draft?" look.BLACK
-        look.kv "Branch" branch 60 source.PROSE
-        if truncated then ui.text "Only the first changes are shown." source.PROSE
+        ui.text "Commit all saved changes in this draft?" look.colors.text
+        look.kv "Branch" branch 60 look.colors.prose
+        if truncated then ui.text "Only the first changes are shown." look.colors.prose
       } else if phase != Failed then {
         let status = match phase {
           Building => "Building runtime..."
@@ -433,9 +433,9 @@ fn view = {
           Committing => "Committing draft..."
           _ => "Reading source..."
         }
-        ui.text status source.PROSE
+        ui.text status look.colors.prose
       }
-      if message.len > 0 then ui.para message look.BLACK
+      if message.len > 0 then ui.para message look.colors.text
       if idle then actions ()
     }
   }

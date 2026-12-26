@@ -1848,6 +1848,17 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
                     return SYS_E_INVALID;
                 }
                 break;
+            case SYS_INPUT_TOUCH:
+                /* A writer owns one virtual panel, never a physical slot. */
+                if (r->code || r->value || r->x || r->y)
+                    return SYS_E_INVALID;
+                for (uint32_t j = 0; j < SYS_TOUCH_SLOTS; j++) {
+                    const struct sys_touch* p = &r->touches[j];
+                    if ((uint32_t)p->x >= mode->w || (uint32_t)p->y >= mode->h
+                        || (!p->id && (p->x || p->y)))
+                        return SYS_E_INVALID;
+                }
+                break;
             case SYS_INPUT_COMPOSITION: break;
             case SYS_INPUT_KEY:
                 if (r->code == 0 || r->code > 0x2ff || r->value < 0 || r->value > 2) {

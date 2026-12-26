@@ -10,6 +10,8 @@ import tempfile
 import time
 import uuid
 
+from compiler_checks import no_compiler
+
 sys.path.insert(0, "tools")
 from blobid import base58, blob_id  # noqa: E402
 
@@ -103,7 +105,7 @@ def exercise(tmp, bootstrap):
         assert f"{root} in slot {slot}" in log and marker in log, log
         owner = "bootstrap" if bootstrap else "init"
         assert f"{owner}: G root ready" in log and "cell 11: exit 0:" in log, log
-        assert ("current copied to good" in log) == previous and "cc-service:" not in log, log
+        assert ("current copied to good" in log) == previous and no_compiler(log), log
         print(tiny.stat().st_size, marker, flush=True)
 
     def remove_catalog():

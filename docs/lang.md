@@ -1797,7 +1797,7 @@ per declared slot. A short value cannot consume room from the next slot.
 Locally buffered arrays reserve space for the length and 4,000 payload
 bytes. A local-only variable-size queue retains its shared allowance
 of 1 KiB per slot. Its value must fit the available bytes and count.
-A cell has 128 coroutines at once (including entry), 68 Channel headers
+A cell has 128 coroutines at once (including entry), 80 Channel headers
 and 64 KiB for ordinary local buffers and stashed deliveries.
 The first direct buffered Channel for transferable variable-size
 messages reserves a separate 64 KiB from the cell’s RAM pool for
@@ -2051,8 +2051,10 @@ fn twice inbox rchan cap prog0 -> opt cell, opt cell = {
 ```
 
 The caller evaluates the argument once and gives it up on the spawn.
-If a code identity needs a build, the child receives the value evaluated
-before the wait, even if another coroutine changes the source.
+The child receives that value even if another coroutine changes the source.
+For a development start by code identity, init prepares the declared
+children before starting the caller. Native spawn returns `None` for an
+absent identity. Use a prepared program capability for a dynamic choice.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
 A record needs no dedicated Channel. Its attachments move in field order

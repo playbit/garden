@@ -411,7 +411,6 @@ fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
     if saved == fs.Conflict && advancing then {
       current.fork = try decode arr 3469 byte signed
       current.forked = true
-      changed ()
       let witness = putpolicy signed close true
       return if witness == fs.Ok then fs.Conflict else witness
     }
@@ -419,7 +418,6 @@ fn acceptpolicy signed str, close str, replay bool -> std.fs.Status = {
   }
   if advancing then {
     pending = true
-    changed ()
     pendinghead = next.head
   }
   if !present then {
@@ -588,6 +586,7 @@ fn decide c ref Custody, incoming Check -> std.fs.Status = {
   status
 }
 
+-- The recovery takes a channel of its own (sys.fs.SESSIONS).
 fn fetchbody gate ref Gate, scope int, file std.fs.Token -> std.fs.Status = {
   use std.fs
   if gate.retired || !gate.bound then return fs.Denied
@@ -595,6 +594,7 @@ fn fetchbody gate ref Gate, scope int, file std.fs.Token -> std.fs.Status = {
     gate.out = Some (clone port)
     let reply, result = channel Verdict 1
     if send port Check { scope = scope, owner = gate.owner, reading = Some file, answer = reply } then if let v = recv result then {
+      drop result
       if v.status != fs.Ok then return v.status
       if let assigned = v.assigned then {
         let fetched = shared.recover (ref gate.transfer) assigned

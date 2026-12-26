@@ -118,10 +118,10 @@ fn overview pane ref files.Browser = {
       files.largeicon ui.icons.Display
       ui.box { w = ui.FILL, gap = 4 } {
         files.heading "This computer"
-        ui.label "Personal  ·  Local only" look.GREY 12 false
+        ui.label "Personal  ·  Local only" look.colors.quiet 12 false
       }
     }
-    ui.para "Drawings are saved here. Some programs need a connection to fetch their assets." look.BLACK
+    ui.para "Drawings are saved here. Some programs need a connection to fetch their assets." look.colors.text
   }
   files.rule ()
   ui.box { w = ui.FILL, padx = 12, pady = 8 } {
@@ -132,8 +132,8 @@ fn overview pane ref files.Browser = {
   }
   files.rule ()
   ui.box { w = ui.FILL, pad = 20, gap = 8 } {
-    ui.title "Other devices" look.BLACK
-    ui.para "Personal stays on this computer. Pairing is unavailable for this volume." look.GREY
+    ui.title "Other devices" look.colors.text
+    ui.para "Personal stays on this computer. Pairing is unavailable for this volume." look.colors.quiet
     if data.nmachines > 1 then files.link pane files.INSTANCES "On this account" (look.num "" data.nmachines)
   }
 }
@@ -141,8 +141,8 @@ fn overview pane ref files.Browser = {
 fn drawings pane ref files.Browser = {
   use std.ui
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 6 } {
-    ui.title (summary ()) look.BLACK
-    ui.para "Select a drawing and choose Keep Offline to store its program and assets here." look.GREY
+    ui.title (summary ()) look.colors.text
+    ui.para "Select a drawing and choose Keep Offline to store its program and assets here." look.colors.quiet
   }
   files.rule ()
   let count = files.split ()
@@ -156,16 +156,16 @@ fn instances pane ref files.Browser = {
   files.link pane files.LOCAL "This computer" "Running"
   files.rule ()
   ui.box { w = ui.FILL, pad = 8, gap = 8 } {
-    ui.title "Other instances" look.BLACK
+    ui.title "Other instances" look.colors.text
     if data.nmachines <= 1 then {
-      ui.para (if !sign_in.available || sign_in.needsupdate || sign_in.name.len == 0 && !sign_in.keeps then "Account discovery is unavailable." else if sign_in.name.len == 0 then "Sign in to see other running instances on your account." else if visible.online == 0 then "Account discovery is offline." else "No other instances are online.") look.GREY
+      ui.para (if !sign_in.available || sign_in.needsupdate || sign_in.name.len == 0 && !sign_in.keeps then "Account discovery is unavailable." else if sign_in.name.len == 0 then "Sign in to see other running instances on your account." else if visible.online == 0 then "Account discovery is offline." else "No other instances are online.") look.colors.quiet
     } else {
-      ui.para "Visible on your account. These instances have no access to Personal." look.GREY
+      ui.para "Visible on your account. These instances have no access to Personal." look.colors.quiet
       for i in 1..data.nmachines {
         ui.box { w = ui.FILL, h = 32, row = true, gap = 8, across = ui.Center } {
-          ui.icon ui.icons.Window false
-          files.caption data.machines[i].name look.BLACK
-          ui.label "Online" look.GREY 11 false
+          look.icon ui.icons.Window look.colors.text
+          files.caption data.machines[i].name look.colors.text
+          ui.label "Online" look.colors.quiet 11 false
         }
       }
     }

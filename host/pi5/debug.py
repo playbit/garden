@@ -180,6 +180,18 @@ def main(cmd, *args):
                     cursor=bool(u32(h, 40)), nodes=nodes)
     if cmd == "key":
         return request(INPUT, event(4, int(args[0]), 1, 0, 0) + event(4, int(args[0]), 0, 0, 0))
+    if cmd == "multitap":
+        if not 2 <= len(args) <= 32 or len(args) % 2:
+            raise ValueError("expected 1 to 16 x y pairs")
+        # Two complete snapshots on the virtual panel, in one checked write.
+        up = event(6, 0, 0, 0, 0)
+        down = bytearray(up)
+        for slot in range(len(args) // 2):
+            x, y = map(int, args[2 * slot:2 * slot + 2])
+            if not (0 <= x < 1280 and 0 <= y < 720):
+                raise ValueError("contact out of range")
+            struct.pack_into("<Iii", down, 40 + slot * 12, slot + 1, x, y)
+        return request(INPUT, down + up)
     if cmd in ("move", "tap", "drag"):
         x, y, *end = map(int, args)
         move = event(1, 0, 0, x, y, touch=cmd == "tap")
@@ -200,7 +212,7 @@ def main(cmd, *args):
         finally:
             request(INPUT, event(2, 1, 0, u, v))
         return True
-    raise ValueError("expected pair, ping, stats, cells, log, tree, shot, move, tap, key, drag or reboot")
+    raise ValueError("expected pair, ping, stats, cells, log, tree, shot, move, tap, multitap, key, drag or reboot")
 
 
 if __name__ == "__main__":

@@ -250,8 +250,8 @@ fn contents id int, w int, h int = {
 
 fn command k int, name str -> bool = {
   use std.ui
-  let p = ui.press k { w = ui.FILL, h = BAR, padx = 10, along = ui.Center, hover = look.BUTTON, radius = 4 } {
-    ui.cut name look.BLACK ui.Start
+  let p = ui.press k { w = ui.FILL, h = BAR, padx = 10, along = ui.Center, hover = look.colors.button, radius = 4 } {
+    ui.cut name look.colors.text ui.Start
   }
   if p.clicked then {
     rail.showmenu = false
@@ -298,10 +298,10 @@ fn commands which int, id int = {
       if id != FILES && command 8 (files.homecommand ()) then files.home pane.place.id
     }
     if files.ready () && pane.editing == files.Browse && pane.place.id > 0 then {
+      if files.duplicable (files.original pane.place.id) && command 5 "Duplicate..." then files.edit pane files.Duplicate (files.copyname pane)
       if files.current pane >= 0 then {
         let row = files.rows[files.findfile pane.place.id]
         if command 4 "Rename..." then files.edit pane files.Rename row.name
-        if command 5 "Duplicate..." then files.edit pane files.Duplicate (files.copyname pane)
         if !row.desktop && command 6 "Make Alias..." then files.edit pane files.Alias row.name
       }
     }

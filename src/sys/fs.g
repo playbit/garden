@@ -1,7 +1,17 @@
 -- Each root attachment introduces a private request/reply pair. A worker
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
-const SESSIONS int = 8
+-- Two of the cell's fixed tables bound the sessions, and running out of
+-- either ends the service. Each session takes one of 64 data stacks, beside
+-- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
+-- adds up. Each also holds three of 80 channel records: its pair and one
+-- question to the custodian or the worker. The rest is at most 48, since a
+-- message's handles take records when it arrives, and one turn can bring
+-- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an
+-- attachment on each root, 8 installed inboxes with a fault in hand each, 4
+-- faults that wait for a transfer, and the change that waits sleep on.
+-- That is 78 with ten sessions. tests.fs_records brings most of it at once.
+const SESSIONS int = 10
 
 const HANDLES int = 16
 const STAGE_BYTES int = 524288
@@ -804,15 +814,19 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   r
 }
 
--- Every waiting session holds a reader of the current Channel. Closing it
+-- Every sleeping session holds a reader of the current Channel. Closing it
 -- wakes them all, and a session that is slow to look leaves nothing behind.
 type Turn = rec open opt wchan bool, ended opt rchan bool
 
 global turn Turn
+global changes int
 
--- Call after a change to the visible namespace or to who may see it, and to
--- end the wait of a canceled session, whose select would sleep on.
-fn changed = { turn = Turn { } }
+-- Call after a change to the visible namespace, and to end the wait of a
+-- canceled session, whose select would sleep on.
+fn changed = {
+  changes = changes + 1
+  turn = Turn { }
+}
 
 fn nextchange now ref Turn -> rchan bool = {
   if let current = now.ended then {
@@ -827,35 +841,29 @@ fn nextchange now ref Turn -> rchan bool = {
   mine
 }
 
--- None while the revision seen is still the visible one. A fence with
--- missing evidence shows no newer view, so it is no change either.
-fn differs scope int, file int, seen std.fs.Token -> opt std.fs.Status = {
-  use std.fs
-  if epoch_archive.fence == fs.Unavailable then return None
-  if epoch_archive.fence != fs.Ok then return Some epoch_archive.fence
-  let node = tree.byid file
-  if tree.access scope node != fs.Ok then return Some fs.Missing
-  if fs.same (tree.infoat node history.len).revision seen then None else Some fs.Ok
-}
-
 -- What a session keeps of its request while it waits.
 type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
 
--- The status that ends a wait, or None while there is nothing to report.
--- Missing epoch evidence is nothing to report: its arrival is a change.
+-- The status that ends a wait, or None while a lookup of the same identity
+-- would still show the revision seen. Like a lookup it follows an alias.
 fn waited owner int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
   if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
-  if epoch_archive.fence == fs.Unavailable then return None
   let access = membership.journal.check gate scope false false
   if access != fs.Ok then return Some access
+  if epoch_archive.fence != fs.Ok then return Some epoch_archive.fence
   if copy resolved < 0 then {
     let found = resolvescope scope resolved
     if found != fs.Ok then return Some found
   }
-  differs (copy resolved) w.file w.seen
+  let node = tree.byid w.file
+  if tree.access (copy resolved) node != fs.Ok then return Some fs.Missing
+  var trace = tree.emptytrace ()
+  let followed, target = tree.follow (copy resolved) node history.len trace
+  if followed != fs.Ok then return Some followed
+  if fs.same (tree.infoat target history.len).revision w.seen then None else Some fs.Ok
 }
 
 fn resolvescope id int, scope ref int -> std.fs.Status = {
@@ -877,10 +885,10 @@ fn releasehandles owner int = {
 
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
--- A wait takes the next change before it compares, so anything published
--- after that point wakes it, even while the access check yields. Its select
--- is here because a function that suspends has data stacks above its
--- caller's, and a sleeping session must hold no more than an idle one.
+-- A wait counts the changes before it compares and sleeps only if there was
+-- none since, as the access check can yield. Its select is here because a
+-- function that suspends has data stacks above its caller's, and a sleeping
+-- session must hold no more than an idle one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
   use std.fs membership.journal
   var provider = dest
@@ -952,11 +960,13 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if !waits then break
     var here = true
     loop {
-      let next = nextchange (ref turn)
+      let before = changes
       if let status = waited owner port.scope scope asked keeper then {
         here = send port.tx fs.Reply { status = status }
         break
       }
+      if changes != before then continue
+      let next = nextchange (ref turn)
       select {
         recv next _ => { }
         recv port.rx _ => here = false

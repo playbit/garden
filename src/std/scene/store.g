@@ -404,9 +404,9 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY | NODE_SELECTABLE | NODE_PIXEL_SHADOW)) != 0 then return BadKind
+  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY | NODE_SELECTABLE | NODE_PIXEL_SHADOW | NODE_TOUCH)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
-  if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group || r.flags & NODE_SELECTABLE != 0 && r.kind != Group && r.kind != GlyphRun && r.kind != Box then return BadKind
+  if r.flags & (NODE_QUIET | NODE_TOUCH) != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group || r.flags & NODE_SELECTABLE != 0 && r.kind != Group && r.kind != GlyphRun && r.kind != Box then return BadKind
   if r.kind == Box && r.flags & NODE_SELECTABLE != 0 && (r.flags != NODE_SELECTABLE || r.paint != ColorPaint) then return BadKind
   if int r.textsize > TEXT_MAX || r.kind != GlyphRun && r.textsize != 0 then return BadText
   var payload = arr TEXT_MAX byte
@@ -2041,6 +2041,7 @@ type Placed = rec
   scrollx int,
   scrolly int,
   input bool,
+  touch bool,
   quiet bool,
   dim bool,
   embed bool,
@@ -2198,6 +2199,7 @@ type Walk = rec
   scrollx int,
   scrolly int,
   input bool,
+  touch bool,
   quiet bool,
   depth int,
   slot int,
@@ -2349,7 +2351,7 @@ fn walk f ref Frame, region u32 = {
     }
     let ri = int nodes[i].resource - 1
     let first = if tr.node.kind == Outline then load u32 metadata[ri][0..8192] (int tr.node.rowfirst * 4) else u32 0
-    push f.rows Placed { first = first, scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.drawclip, resource = i32 ri, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
+    push f.rows Placed { first = first, scrollx = sx, scrolly = sy, tree = tr, slot = e.slot, lifetime = nodes[i].lifetime, x = gx, y = gy, clip = e.drawclip, resource = i32 ri, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, touch = e.touch || nodes[i].n.flags & NODE_TOUCH != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim, embed = mount }
     if tr.node.kind == Box && tr.node.paint == BackdropPaint && tr.node.source[0] > 0 then f.backdrops = f.backdrops + 1
     var next = e
     next.id = nodes[i].nextsibling
@@ -2394,7 +2396,7 @@ fn walk f ref Frame, region u32 = {
         walks[sp] = Walk { bar = i + 1, ox = px, oy = py, k = cl, drawclip = dc, scrollx = sx, scrolly = sy, depth = e.depth + 1, slot = e.slot, dim = e.dim, region = region }
         sp = sp + 1
       }
-      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float tr.scrollx, oy = py + float tr.scrolly, k = cl, drawclip = dc, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
+      walks[sp] = Walk { scrollx = sx, scrolly = sy, id = nodes[i].firstchild, ox = px + float tr.scrollx, oy = py + float tr.scrolly, k = cl, drawclip = dc, depth = e.depth + 1, slot = e.slot, input = e.input || nodes[i].n.flags & NODE_INPUT != 0, touch = e.touch || nodes[i].n.flags & NODE_TOUCH != 0, quiet = e.quiet || nodes[i].n.flags & NODE_QUIET != 0, dim = e.dim }
       sp = sp + 1
     }
     if nodes[i].n.kind == Cell then {
