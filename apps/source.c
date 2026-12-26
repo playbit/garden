@@ -1399,14 +1399,17 @@ static const struct live_pin* checked_pin(
         return pin;
     if (!assets) {
         char name[DEF_STR_MAX];
-        if (share_walk(&graph, root, &closure, name) != SHARE_OK)
+        if (share_snapshot(&graph, root, &closure, name) != SHARE_OK)
             return NULL;
         assets = &closure.assets;
     }
     cell_assert(pin_count < SHARE_PINS_MAX);
     pin = &pins[pin_count++];
+    memset(pin, 0, sizeof *pin);
     memcpy(pin->root, root, 32);
     pin->assets = *assets;
+    if (!graph.ck->root)
+        return pin; /* A namespace holds assets but has no launch contract. */
 
     /* Only the resolved parameter token identifies the declaration. The
      * code hash can be the same for two different named types. */
@@ -1765,7 +1768,7 @@ static int request_fields(const struct source_request* q) {
     }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
         || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_IMPORT || q->kind == SOURCE_CHECK
-        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH)
+        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH || q->kind == SOURCE_ABORT)
     {
         flags |= SOURCE_IF_SESSION;
     }
@@ -2225,7 +2228,7 @@ static int64_t import_files(const struct source_request* q) {
     return result;
 }
 
-/* A function pin has no project history. Reconstitute only the definitions
+/* A source pin has no project history. Reconstitute only the definitions
  * verified by the closure walk. Reading creates no graph roots. A copy
  * becomes visible with the new local session, never by moving a ref. */
 static int from_pin(struct graph* g, const struct source_request* q) {
@@ -2233,12 +2236,16 @@ static int from_pin(struct graph* g, const struct source_request* q) {
     if (!graph_begin(g)
         || (!share_pinned(g, q->base, SHARE_INSTALLED)
             && !share_pinned(g, q->base, SHARE_ON_DEMAND))
-        || share_walk(g, q->base, &closure, entry) != SHARE_OK)
+        || share_snapshot(g, q->base, &closure, entry) != SHARE_OK)
     {
         out_put(g->err, "The saved program is unavailable on this computer.\n");
         return graph_end(g, 2);
     }
     if (q->kind == SOURCE_SHOW) {
+        if (!q->name[0] && !entry[0]) {
+            out_put(g->err, "source: choose a definition in the namespace\n");
+            return graph_end(g, 2);
+        }
         if (!q->name[0])
             out_printf(g->out, "%s\n", entry);
         return graph_end(g, graph_definition_loaded(g, q->name[0] ? q->name : entry));
@@ -2253,7 +2260,7 @@ static int from_pin(struct graph* g, const struct source_request* q) {
         out_put(g->err, "Choose a new branch name.\n");
         return graph_end(g, 2);
     }
-    /* share_walk checked the program using compiler scratch space shared
+    /* share_snapshot checked the source using compiler scratch space shared
      * with source resolution. Rebuild the bindings before storing the tree. */
     if (graph_read_loaded(g, 1) != 0)
         return graph_end(g, 2);

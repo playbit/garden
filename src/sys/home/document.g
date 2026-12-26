@@ -170,7 +170,8 @@ const REST Duration = 2sec
 
 -- Between requests this waits for another hand to change the file.
 -- Dropping the wait gives its session back for the next operation.
--- Without a free session the file was not looked at, so there is no news.
+-- Without a free session the file was not looked at, so there is no news
+-- and the last reading stands, with the revision to wait against.
 fn main start Start = {
   use std.fs
   var root = fs.Root { clone start.root.tx }
@@ -190,11 +191,13 @@ fn main start Start = {
     resting = why != fs.Ok && why != fs.Missing
     if resting then continue
     let known = now.status
+    let against = seen
     now.news = if asked then false else true
     if let q = asked then perform (ref root) q start.folder else read (ref root) start.folder
     resting = now.status != fs.Ok && now.status != fs.Missing
     if now.news && now.status == fs.Full then {
       now.status = known
+      seen = against
       continue
     }
     now.file = choice.file

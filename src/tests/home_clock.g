@@ -181,6 +181,9 @@ fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   assert held.len == LEFT
   let kept = tell desk Rests 0
   assert kept.status == fs.Ok && kept.problem == sys.home.clock.Fine
+  let pressed = tell desk Change 15
+  assert pressed.failure == fs.Full && pressed.status == fs.Ok && pressed.draft
+  let _ = tell desk Discard 0
   print "home_clock: the last reading stood while every session was taken\n"
   put s kept.file "offset_minutes = 90\n"
   trim held
