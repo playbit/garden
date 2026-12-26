@@ -12,6 +12,12 @@ struct edit_snapshot {
     struct checker* ck;
 };
 
+/* A checker range belongs to one reading. off is relative to its file. */
+struct edit_range {
+    struct edit_snapshot source;
+    uint32_t             file, off, len;
+};
+
 struct edit_file {
     char        path[DEF_STR_MAX + 10]; /* relative, including .g */
     const char* bytes; /* NULL deletes, non-NULL with length zero creates an empty file */
@@ -36,10 +42,19 @@ typedef struct checker* edit_read(void* context, const struct edit_group* group)
 /* Byte offset of an entry including its attached comments. Zero node
  * means end of file. Offsets are absolute in u->src. */
 uint32_t edit_start(const struct unit* u, const struct file* file, uint32_t node);
-void     edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns);
+bool     edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns);
 
 int edit_equal(struct unit* a, uint32_t x, struct unit* b, uint32_t y);
 
+/* Replace exactly the selected bytes. The reader checks the candidate.
+ * A standalone text has one root file named by its relative leaf. */
+bool edit_replace(
+    const struct edit_snapshot* base,
+    const struct edit_range*    range,
+    const char*                 text,
+    edit_read*                  read,
+    void*                       context,
+    struct edit_group*          group);
 bool edit_add(
     const struct edit_snapshot* base,
     const char*                 ns,

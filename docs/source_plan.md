@@ -53,16 +53,21 @@ filesystem revision grant, editing by name and merging remain separate.
 
 ### Editing a constant in one file
 
-Try the same operations on a [private palette](home.md#trying-g-constants-in-home).
+The [host test](../lang/test/edit_test.c) also opens a single private
+[`Appearance.g`](home.md#trying-g-constants-in-home) as standalone G text.
+It uses the existing checker to fold the constants and locate the written
+tokens. Changing `ACCENT` changes the value of `HIGHLIGHT` while leaving
+`HIGHLIGHT u32 = ACCENT` intact. Replacing that reference is a separate edit.
+
 A control replaces only the checked literal in the exact input, preserving
 comments and unrelated bytes. Ask before replacing a computed expression.
 Recheck the candidate and save against the revision read. On a race keep
 the draft and recompute ranges from fresh input. Ordinary text edits can
 still save broken source. Neither checking nor editing publishes source.
 
-Merge independent definitions, ask about competing changes to one and
-recheck dependent expressions. Save the whole file together. Even a clean
-merge needs the application's validation before use.
+Competing edits to `ACCENT` need a decision. Independent changes to
+`WINDOW` and `TEXT` merge into one checked file even when both become
+`0x777777`. Home decides whether the result has enough contrast to use.
 
 ### Preserving a reference across a structural edit
 
