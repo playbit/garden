@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, [Dec 25, native pulls control](../native-pulls.md).
+Four alternating headless pairs measured 1,079 → 1,073 ns synchronous and
+5 → 5 ns batched.
+
 M5 Max, [Dec 22, pointer source](../pi5-alphabet.md#host-control).
 One headless VM pair measured 1,020 → 1,015 ns synchronous and
 5 → 5 ns batched.

@@ -25,3 +25,7 @@ nothing.
 In a trial with 96 records `tests.ping_pong` took 98.2 ns (97.0 to 99.3)
 before the change and 53.0 ns (52.3 to 54.3) after it. Each is 16 runs,
 in alternation with 16 of the 80-record tree without the change.
+
+`tests/hello` is C and links none of this runtime. As a control, four
+alternating pairs at a load of 3 took 1,079 ns (1,034 to 1,109) without
+the change and 1,073 ns (1,027 to 1,104) with it, and 5 ns batched in all.
