@@ -127,7 +127,7 @@ def appearance(shot):
     click("Duplicate...")
     wait('"Name the copy"')
     command(30, "a")
-    command(8, "c")
+    command(46, "c")
     click("Cancel")
     click("#26323C")
     command(47, "v")
