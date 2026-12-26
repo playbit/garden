@@ -139,10 +139,10 @@ own and chooses its own document.
 
 - **Another editor's save** shows as soon as it lands. Home waits on the
   revision it read with a read-only session, and gives that session back
-  before it saves. When no session is free, Home looks again every two
-  seconds. **Edit as Text** opens the document in the
-  [text editor](../src/sys/text_editor.g), which gets this file and
-  nothing else.
+  before it saves. After a failed read, or when no session is free, Home
+  looks again every two seconds. **Edit as Text** opens the document in
+  the [text editor](../src/sys/text_editor.g). Its two sessions start at
+  this file, so the rest of Personal is out of reach.
 - **Saving** replaces the revision last read, and only the number in it.
   Notes and spacing stay as they were.
 - **A conflicting save** changes nothing. Home reads the newer document,
@@ -380,12 +380,20 @@ six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
 
-**Transition.** The current workflow below uses a Source ref and
-session per thread. In a [versioned project](source_plan.md#branches-and-checkpoints)
-one editable branch can serve both roles. A thread keeps its conversation
-and selected branch. Show the exact revision under review. Merge only
-that revision and keep the thread open if later edits remain. Verify this
-race before removing the session-versus-ref checks.
+**Target for [versioned projects](source_plan.md#branches-and-checkpoints).**
+Anna can open Main, her forecast and Ben's sensor fix in separate windows,
+compare and run each without switching the others. **Follow branch**
+shows saved changes as they arrive. **Copy revision link** names exactly
+what she saw. Distinguish the last received revision while offline.
+Opening a link requires access. Running a preview leaves deployment alone.
+
+Show who can see saved drafts when forking. Offer a private copy for a
+different audience. A thread keeps its conversation and branch. Review
+pins both inputs. If Anna saves A4 during review of A3, merge only A3
+and leave the thread open. Show both concurrent updates to Main and
+offer Compare and Resolve. Resume unfinished reviews after restart.
+Verify these cases before removing the separate Source ref and session
+checks in the current workflow below.
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source

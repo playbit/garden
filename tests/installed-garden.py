@@ -14,6 +14,7 @@ from desktop.recovery import HOME, cell_records, show_home, wait
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 ENTRY = "sys.garden.main"
+DESKTOP = {HOME, HOME + ".files", HOME + ".clock"}
 
 
 def exercise(profile):
@@ -38,6 +39,11 @@ def exercise(profile):
     def log():
         return console.read_text(errors="replace")
 
+    def desktop_cells():
+        cells = cell_records(name)
+        if DESKTOP <= cells.keys():
+            return cells
+
     def installed(root, first):
         ready = "init: G root ready" + (", current copied to good" if first else "")
         wait(lambda: ready in log(), "Home's first frame")
@@ -47,10 +53,9 @@ def exercise(profile):
         slots = garden("roots")
         assert f"current: root {root}, attempts 0 (running)" in slots, slots
         assert f"good: root {root}, attempts 0" in slots, slots
-        wait(lambda: HOME + ".files" in cell_records(name), "Personal volume")
-        cells = cell_records(name)
-        services = {"#system", HOME, HOME + ".files", "/garden/_build/apps/fs.g.bin",
-                    "source", "#gateway", "#gpu", "#clipboard", "vault"}
+        cells = wait(desktop_cells, "Home, Personal volume and Clock")
+        services = DESKTOP | {"#system", "/garden/_build/apps/fs.g.bin",
+                              "source", "#gateway", "#gpu", "#clipboard", "vault"}
         assert services <= cells.keys(), cells
         return slots
 
@@ -253,13 +258,12 @@ fn main boot rchan sys.llm.Grant = {{
                 say(46)
                 wait(lambda: "llm_probe: holding ask" in log(), "pending conversation")
                 assert "Person: c" in garden("thread", "read", "4")
-                before = cell_records(name)
+                before = wait(desktop_cells, "desktop before replacement")
                 garden("input", "key 88 down", "key 88 up")
                 wait(lambda: "replacement compositor presented" in log(), "Home replacement")
-                wait(lambda: HOME + ".files" in cell_records(name), "replacement Personal volume")
-                after = cell_records(name)
+                after = wait(desktop_cells, "replacement Home, Personal volume and Clock")
                 changed = {label for label in before if before[label] != after.get(label)}
-                assert changed == {HOME, HOME + ".files"}, (before, after)
+                assert changed == DESKTOP, (before, after)
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
                 recovered = garden("thread", "read", "4")
                 assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1

@@ -27,8 +27,9 @@ the closure after the filesystem retains every exported blob.
 ## Waiting for a file to change
 
 A reader can [wait for a revision to change](file_system.md#waiting-for-a-change).
-[Home's clock](home.md#the-clock-document) does. An editor showing an open
-document is to be next. Keep parsing and the last usable value with them.
+[Home's clock](home.md#the-clock-document) and the
+[text editor](running.md#editing-a-supplied-text-file) do. Keep parsing
+and the last usable value with them.
 
 ## Versioned directories
 
@@ -55,32 +56,71 @@ parents. Concurrent tips can coexist. Keep local handle tokens private.
 | Branch | Independent edits sharing contents and ancestry |
 | Share | Access under an explicit grant or membership |
 
-Compare a fresh filesystem identity per branch with a branch selected
-by the session. Require unambiguous durable FileRefs, scoped aliases,
-independent writers and a recoverable common base. Test forking with
-concurrent tips, crossing an audience boundary and deleting one branch.
-Measure creation and first use separately. Avoid copying descendants at
-fork. A copied hash alone cannot retain a project. [Store clones](store_plan.md#6-clones)
-have family limits and do not clone ownership.
+### Branches in one history
+
+**Membership selects the audience. A branch selects the work.** Within
+one filesystem, Main, Anna and Ben share immutable revisions and one
+replication relationship. A branch has a stable identity, an editable
+name and one or more current heads. Fork from an exact revision without
+copying descendants. Each save advances only the selected branch. Retain
+the common base. A checkpoint stays fixed. Saved drafts on a branch
+sync to members automatically. Keep unsaved input local.
+
+Keep two relationships distinct. Seeing Ben's latest save during sync
+does not incorporate it into Anna's next edit. Derive her revision from
+her selected parents. Track the changes to each branch selection with
+the ordinary observed-write rules. A local archive prefix can reproduce
+a fork point on one machine. Replicas that received records in different
+orders must still identify the same revision.
+
+1. Advance a branch against the exact heads reviewed. A known mismatch
+   leaves the proposal intact. A concurrent advance learned later
+   survives as another head. Show both until resolved. Equal content
+   alone cannot establish ancestry.
+2. Retain the selected inputs and decisions through restart. Install the
+   complete result, its ancestry and the new selection in one visible
+   publication. Retry a lost reply without a second advance. Closing a
+   branch must leave revisions reachable by another branch, an active
+   review, a checkpoint or an installed pin intact.
+3. Test two offline advances of Main, a late third edit, deletion racing
+   a save, reordered delivery and repair from an empty peer. A stale
+   replica cannot erase work or recreate a closed branch by name. Keep
+   concurrent work available for recovery. Measure fork, first use,
+   cold reopen and retained bytes separately.
+
+**Two representation trials.** Keep both out of the stored contract
+until they pass.
+
+- [File identity in a view](sessions_plan.md#identity-and-state).
+  Start with the existing FileRef inside a selected session. Compare
+  durable links carrying a branch or exact revision with a stable
+  namespace identity per view. Neither needs new membership per branch.
+  Keep inherited identity for three-way comparison and disjoint new
+  births across writers. A local handle cannot serve as a durable link.
+- Try ordinary files for branch selections outside the trees they
+  select. Compare a direct retained selection. Exercise listing, rename,
+  conditional replacement, wait, conflicts and collection. A copied
+  digest neither pins its target nor grants access. Prove retention
+  across a crash without circular hashes, dangling heads or a second
+  editable index. [Store clones](store_plan.md#6-clones) have family
+  limits and do not clone ownership.
 
 ### Sharing one directory
 
-Opening a directory as source is a local choice. Sharing its editable
-history requires a set of changes the recipient can verify independently.
-Create a private Clock file beside Weather station. Change Clock, then
-edit Weather. A Weather-only peer must be able to admit the latter edit
-without receiving Clock's contents, names or private history. Preserve
-the refusal when a required parent is outside the grant. Never filter
-parents out of a published group to make it fit.
+Give Weather its own filesystem when it needs independent membership.
+Keep ordinary descendants together. Link its root into Personal beside
+Clock. Use [ordinary grants](spaces.md#one-tree-to-browse) to open it.
+For a directory already in Personal, offer an explicit
+[shared copy](sharing_plan.md#share-an-editable-directory).
+Avoid migration, forwarding old IDs and per-recipient history filters.
 
-Compare using an existing filesystem boundary with starting independent
-history at an authorized checkpoint rooted at a stable directory ID.
-Establish dependencies at publication. Keep each group within one such
-history. Refuse cross-boundary moves until their semantics are proven.
-Test onboarding an empty peer, both orders on seeded peers, reconnect,
-rename, revocation and missing parents. Include a returning writer
-whose last base predates a checkpoint. A common seed alone tests only
-incremental sync.
+Reproduce the [empty Weather replica](measurements/versioned-projects.md#empty-weather-replica)
+through real enrollment. Change Clock, then Weather. The recipient must
+admit Weather without Clock's names, bytes, writer sequence or ancestry.
+Never omit required parents. Test reconnect, rename, revocation, missing
+parents and a returning writer whose base predates compaction. Keep the
+existing scoped writer checks. Measure many inactive collections with
+only a few open before choosing how many owners to keep resident.
 
 ### Small changes to ordinary files
 

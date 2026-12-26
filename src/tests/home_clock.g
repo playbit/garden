@@ -5,7 +5,7 @@
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
-type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Hears#7 | Breaks#8 | Vanishes#9 | Ends#10
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Hears#7 | Breaks#8 | Vanishes#9 | Ends#10 | Rests#11
 
 type Shown = rec
   offset int,
@@ -16,6 +16,12 @@ type Shown = rec
   problem sys.home.clock.Problem
 
 fn hear = select { recv sys.home.clock.link.answers state => sys.home.clock.answered state }
+
+-- Longer than a document's cell rests before it looks again.
+fn nap woke wchan bool = {
+  std.time.sleep 3sec
+  let _ = send woke true
+}
 
 -- Run the page's state and the production document cell, without a
 -- window. An early press comes before the first read has answered. It
@@ -32,6 +38,17 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
       Hears => while clock.offset != step.value || clock.problem != clock.Fine { hear () }
       Breaks => while clock.problem == clock.Fine { hear () }
       Vanishes => while clock.link.now.status != fs.Missing { hear () }
+      Rests => {
+        let woke, wakes = channel bool 1
+        let napping = spawn coro nap woke
+        loop {
+          select {
+            recv clock.link.answers state => clock.answered state
+            recv wakes _ => break
+          }
+        }
+        drop napping
+      }
       Ends => {
         clock.link.child = None
         while document.available (ref clock.link) { hear () }
@@ -162,7 +179,10 @@ fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   }
   drop grab
   assert held.len == LEFT
-  put s (tell desk Look 0).file "offset_minutes = 90\n"
+  let kept = tell desk Rests 0
+  assert kept.status == fs.Ok && kept.problem == sys.home.clock.Fine
+  print "home_clock: the last reading stood while every session was taken\n"
+  put s kept.file "offset_minutes = 90\n"
   trim held
   assert (tell desk Hears 90).status == fs.Ok
   assert (tell desk Change 255).offset == 345
