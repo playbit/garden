@@ -131,13 +131,15 @@ fn rename s ref std.fs.Session, id int, name str = {
   fs_namespace.release s folder.file
 }
 
--- With the test's own session and a waiting one for each desktop, five
--- more take all eight. A save has only the session its wait gives back.
+-- Beside the test's own session and a waiting one for each desktop, take
+-- all the rest. A save has only the session its wait gives back.
 -- When that one is taken too, the file is followed once it is free.
+const LEFT int = sys.fs.SESSIONS - 2
+
 fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   use std.fs
-  var held = buffer 7 fs.Session
-  for _ in 0..5 {
+  var held = buffer LEFT fs.Session
+  for _ in 1..LEFT {
     let status, session = fs.session root
     assert status == fs.Ok
     push held (try session)
@@ -150,7 +152,7 @@ fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   let got, took = channel fs.Session 1
   let grab = spawn coro take fs.Root { clone root.tx } got
   for i in 0..1000 {
-    if held.len > 5 then break
+    if held.len == LEFT then break
     let _ = tell desk Change (if i % 2 == 0 then 15 else -15)
     let _ = tell desk Discard 0
     select {
@@ -159,7 +161,7 @@ fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
     }
   }
   drop grab
-  assert held.len == 6
+  assert held.len == LEFT
   put s (tell desk Look 0).file "offset_minutes = 90\n"
   trim held
   assert (tell desk Hears 90).status == fs.Ok

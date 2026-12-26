@@ -138,8 +138,7 @@ own and chooses its own document.
 
 - **Another editor's save** shows as soon as it lands. Home waits on the
   revision it read with a read-only session, and gives that session back
-  before it saves. When something else needs the last session, for example
-  a sixth open drawing, the wait gives it up and Home looks again every two
+  before it saves. When no session is free, Home looks again every two
   seconds. **Edit as Text** opens the document in the
   [text editor](../src/sys/text_editor.g), which gets this file and
   nothing else.
