@@ -355,27 +355,39 @@ static bool same_words(const struct review* r, uint32_t a, uint32_t x, uint32_t 
     }
 }
 
+static bool same_piece(struct edit_piece a, struct edit_piece b) {
+    return a.len == b.len && !memcmp(a.bytes, b.bytes, a.len);
+}
+
 /* A caller nobody edited can bind to a name the other side added. Compare
- * the candidate with each side that wrote the same words. */
+ * the candidate with the sides that wrote its exact text, and only when
+ * there is none with those that wrote the same words. */
 static int rebound(struct review* r, const char* name) {
     uint32_t d = find(r, EDIT_CANDIDATE, name);
-    bool     wrote = false;
     if (!d)
         return 0;
-    for (uint32_t s = EDIT_OURS; s <= EDIT_THEIRS; s++) {
-        uint32_t e = find(r, s, name);
-        if (!e || !same_words(r, s, e, EDIT_CANDIDATE, d))
-            continue;
-        int same = edit_equal(
-            r->ck[s]->u,
-            r->ck[s]->defs[e].node,
-            r->ck[EDIT_CANDIDATE]->u,
-            r->ck[EDIT_CANDIDATE]->defs[d].node);
-        if (same)
-            return same < 0 ? -1 : 0;
-        wrote = true;
+    struct edit_piece mine = written(r, EDIT_CANDIDATE, d);
+    for (uint32_t exact = 1;; exact--) {
+        bool wrote = false;
+        for (uint32_t s = EDIT_OURS; s <= EDIT_THEIRS; s++) {
+            uint32_t e = find(r, s, name);
+            if (!e
+                || !(
+                    exact ? same_piece(written(r, s, e), mine)
+                          : same_words(r, s, e, EDIT_CANDIDATE, d)))
+                continue;
+            int same = edit_equal(
+                r->ck[s]->u,
+                r->ck[s]->defs[e].node,
+                r->ck[EDIT_CANDIDATE]->u,
+                r->ck[EDIT_CANDIDATE]->defs[d].node);
+            if (same)
+                return same < 0 ? -1 : 0;
+            wrote = true;
+        }
+        if (wrote || !exact)
+            return wrote;
     }
-    return wrote;
 }
 
 static bool changes(struct review* r) {

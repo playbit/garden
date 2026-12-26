@@ -469,9 +469,9 @@ fn open -> int = {
 fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Files) && open () == 0
 
 -- What a person gave to the source in the last comparison, for planning
--- again. Read it before the inputs change. A plan by definition takes no
--- whole G file and one by file takes no definition. Such a question is
--- open again in the plan.
+-- again. Read it before the inputs change. Picking a whole G file counts
+-- only while a plan goes by file. One by definition asks about what still
+-- conflicts there.
 --
 -- To take a side in a candidate already edited, plan twice, with the
 -- picks before and after. Then compare those plans as base and source
