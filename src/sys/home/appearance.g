@@ -258,12 +258,14 @@ fn rebase s ref Sheet = {
 fn loose s ref Sheet -> bool = s.link.now.status == std.fs.Ok && s.link.now.file.file == 0 && !same s.palette (look.builtin ())
 
 -- A conflict keeps the draft. Saving again after it puts just the changed
--- colors into the text shown now.
+-- colors into the text shown now. The text of a document that could not be
+-- made is kept for its notes and can name colors that were changed back, so
+-- saving over that names every color.
 fn save = {
   let s = sheet ()
   if s.link.busy then return
   rebase s
-  if loose s then return renew document.Save
+  if loose s || s.link.now.file.file == 0 && s.link.now.text.len > 0 then return renew document.Save
   if s.problem == Fine then write s document.Save s.changed else {
     s.link.failure = std.fs.Conflict
     std.ui.again ()

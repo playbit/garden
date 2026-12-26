@@ -115,20 +115,11 @@ fn derive p Palette -> Colors = {
   c.skyfill = clear c.skytext 0.2
   c.skyrow = clear c.skytext 0.15625
   c.skypressed = clear (against c.sky) 0.3
-  let glass = tone p 0xDFF3FF
-  c.clock = if contrast c.text (over glass 0.3687 c.sky) >= 3 then clear glass 0.3687 else glass
+  let glass = mix p.window p.text 0xDFF3FF
+  c.clock = if contrast c.text (opaque (mix glass p.sky 0x5E5E5E)) >= 3 then clear (opaque glass) 0.3687 else opaque glass
   c.highlight = opaque p.highlight
   c.removed = if lightwindow then tint c.window 0x3AA03AA03C00 else opaque (mix p.window 0xFF4040 0xC0C0C0)
   c.added = if lightwindow then tint c.window 0x3AD03BA039F0 else opaque (mix p.window 0x40FF60 0xC0C0C0)
-  c
-}
-
--- An opaque color with some of another over it.
-fn over a u64, alpha f32, b u64 -> u64 = {
-  var c = u64 0x3C00 << 48
-  for i in 0..3 {
-    c = c | std.ui.half (alpha * f32 (channel a i) + (1 - alpha) * f32 (channel b i)) << u64 (16 * i)
-  }
   c
 }
 
@@ -138,7 +129,8 @@ fn against color u64 -> u64 = if light color then 0x3C00000000000000 else 0x3C00
 fn tone p Palette, weight u32 -> u64 = opaque (mix p.window p.text weight)
 
 -- a over b, channel by channel: all of a where the weight's channel is
--- 255 and none where it is 0.
+-- 255 and none where it is 0. The compositor blends encoded values too
+-- (docs/scene.md), so this is also how a clear color looks over another.
 fn mix a u32, b u32, weight u32 -> u32 = {
   var c = u32 0
   for i in 0..3 {

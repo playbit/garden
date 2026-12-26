@@ -61,6 +61,7 @@ fn choices f ref Form = {
     if choice (10 + i) now.shelf[i].name icons.File (subject == Theme && here) then {
       open file now.shelf[i].name
       f.naming = false
+      trim f.wrong
     }
   }
   if !listed && (subject == Theme || t.changed != 0) && choice 30 (theme_name ()) icons.File (subject == Theme) then pick f Theme
@@ -80,6 +81,7 @@ fn choice k int, s str, icon std.ui.icons.Icon, chosen bool -> bool = {
 fn pick f ref Form, subject Subject = {
   appearance.subject = subject
   f.naming = false
+  trim f.wrong
   std.ui.again ()
 }
 
@@ -289,14 +291,19 @@ fn entry k int, f ref std.ui.Field, t view byte, w int, hint str -> bool = {
   }
 }
 
--- A single color goes in the field. Anything longer is a whole document.
+-- A single color goes in the field, without the spaces or line ends that
+-- came with it. Anything longer is a whole document.
 fn pasted f ref Form, text str = {
-  if text.len <= f.digits.len then {
-    let _ = std.ui.paste (ref f.field) f.digits text
-    return
-  }
   std.ui.again ()
   trim f.wrong
+  var a = 0
+  var b = text.len
+  while a < b && text[a] <= 32 { a = a + 1 }
+  while b > a && text[b - 1] <= 32 { b = b - 1 }
+  if b - a <= f.digits.len then {
+    let _ = std.ui.paste (ref f.field) f.digits text[a..b]
+    return
+  }
   let link = ref (sheet ()).link
   if link.busy || !document.available link then return data.add128 (ref f.wrong) "The colors were not pasted, since the document was busy. Paste again."
   let problem, line = take text
@@ -346,6 +353,7 @@ fn colors f ref Form, p look.Palette = {
     }
     if hit.clicked then {
       f.selected = i
+      trim f.wrong
       ui.again ()
     }
   }

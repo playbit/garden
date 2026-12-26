@@ -142,6 +142,7 @@ fn formats = {
   readable 0xFFFFFF 0x7A7A7A
   appearance.wear (look.builtin ())
   late ()
+  kept ()
 }
 
 -- News of the theme shown before can come after another one was asked for.
@@ -168,6 +169,35 @@ fn late = {
   t.link = document.Link { }
   t.problem = appearance.Fine
   appearance.subject = appearance.Desktop
+}
+
+-- A document that could not be made leaves its text. A color changed back
+-- or discarded since then does not return from it with the next save.
+fn kept = {
+  use sys.home.appearance sys.home sys.home.document
+  let s = ref appearance.sheets[appearance.OURS]
+  let ask, asks = channel document.Ask 2
+  s.link = document.Link { asks = Some ask, busy = true, saving = true }
+  var failed = document.State { edition = 1, failure = std.fs.Full }
+  for c in "# Evening\nwindow = #202428\ntext = #F0F0F0\n" { push failed.text c }
+  s.draft.window = 0x202428
+  s.draft.text = 0xF0F0F0
+  s.changed = 3
+  appearance.answered appearance.OURS (Some failed)
+  appearance.change 0 0xFFFFFF
+  appearance.save ()
+  let first = appearance.parse (try recv asks).text
+  assert first.palette.window == 0xFFFFFF && first.palette.text == 0xF0F0F0
+  s.link.busy = false
+  appearance.discard ()
+  appearance.change 6 0x123456
+  appearance.save ()
+  let again = try recv asks
+  let second = appearance.parse again.text
+  assert second.palette.window == 0xFFFFFF && second.palette.text == 0 && second.palette.highlight == 0x123456
+  assert std.ap.equal again.text[0..10] "# Evening\n"
+  s.link = document.Link { }
+  s.changed = 0
 }
 
 -- Selected words can be read in any colors a desktop may use.

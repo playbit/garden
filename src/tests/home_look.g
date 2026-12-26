@@ -3,6 +3,7 @@
 -- statement. Others keep text, buttons and marks readable.
 --   ./run.sh incognito=1 _build/tests/home_look.g.bin
 -- run: home_look: ok
+-- On screen these words had a contrast of 1.5 through the glass.
 fn main = {
   use sys.home.look
   let c = look.colors
@@ -74,6 +75,10 @@ fn main = {
   skies p
   p.text = 0x000000
   skies p
+  p.window = 0xF5F0E6
+  p.text = 0x3C3C3C
+  p.sky = 0x000000
+  assert (look.derive p).clock >> 48 == 0x3C00
   look.colors = look.derive (look.builtin ())
   print "home_look: ok\n"
 }
@@ -88,9 +93,9 @@ fn skies given sys.home.look.Palette = {
         use sys.home.look
         p.sky = u32 (r * 51) << 16 | u32 (g * 51) << 8 | u32 (b * 51)
         let c = look.derive p
-        let solid = look.opaque (look.mix p.window p.text 0xDFF3FF)
-        let under = if c.clock == solid then solid else look.over solid 0.3687 c.sky
-        assert look.contrast c.text under >= 2.9
+        let glass = look.mix p.window p.text 0xDFF3FF
+        let under = if c.clock == look.opaque glass then glass else look.mix glass p.sky 0x5E5E5E
+        assert look.contrast c.text (look.opaque under) >= 3
         assert look.contrast c.skytext c.sky >= 2 || look.contrast c.skytext c.sky >= look.contrast c.text c.sky && look.contrast c.skytext c.sky >= look.contrast c.window c.sky
       }
     }
