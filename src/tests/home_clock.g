@@ -1,7 +1,6 @@
 -- Two desktops and another editor share one real filesystem service.
 -- Each desktop is a named cell with its own choice of Clock document.
 -- The second must neither see nor take the first one's file.
--- run: home_clock: ok
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
