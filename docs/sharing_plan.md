@@ -71,6 +71,25 @@ The AP relays source from an online publisher. A first fetch needs an
 available peer. An installed pin can be used after every publisher
 disconnects. [Source availability](sharing.md#follow-one-hash)
 
+## Share an editable directory
+
+**M12–13 target.** Rasmus keeps Weather station under Projects. Anna
+accepts an invitation and calls the same collection Weather under Work.
+Each person can rename, move or remove their own reference independently.
+Membership includes retained history and saved branches. Explain that
+before inviting someone. A [branch link](home.md#3-threads) follows work
+within that audience. Sending it gives no additional access.
+
+If Weather lives inside a private filesystem, offer **Create and Share**
+from a pinned revision. Use the [copy rules](file_system.md#copy) to
+populate a new filesystem with fresh identities, internal links remapped
+and bodies sealed for the destination. Refuse outside links before
+publication. Check the selection, including stored alias bodies, before
+inviting anyone. Preserve the original, its history and offline edits.
+Test interrupted creation, the transfer size limit and idempotent retry.
+An independent copy has no implicit merge ancestry. Defer proposals
+between audiences until the base and disclosure rules are explicit.
+
 ## Share a function or namespace
 
 **M13 target.** I send my friend a hash. It identifies public immutable
@@ -87,7 +106,8 @@ Use the [verified transfer](source-pack.md) as the function control.
 Test namespace roots separately. The recipient can inspect a read-only
 snapshot without merging it into their own project. Editing starts a
 copy-on-write branch in their project. Only changed definitions and
-their dependents need new source identities. The branch name is local.
+their dependents need new source identities. Branch names belong to
+the recipient's collection.
 Anyone with a public node's hash can read it. Both parties can keep the
 original by hash. Initial retrieval still needs a provider
 and offline use needs retained objects and assets. Sharing an editable
