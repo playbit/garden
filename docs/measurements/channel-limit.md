@@ -42,6 +42,30 @@ which makes 82 with six drawings. That boot was not measured. Six is the
 most windows a desktop can have, since the compositor has room for seven
 scenes.
 
+## After main moved to 80
+
 Main has since raised the table to [80 records](fs-sessions.md) for the
-file service. The step from there to 96 is 1,920 bytes a cell. The round
-trips above bracket it and were not measured again.
+file service, and its Clock document added two channels to Home. In the
+same offscreen boot at `7ae60f163`, on a busy M5 Max, Home held 29 with no
+drawing open and seven more for each, 72 with six. It lives with 80
+records too. By reading the source, the vault, account and model bring it
+to 79, a model turn to 80, and replies in flight to between 81 and 84.
+That boot was not run.
+
+From 80 to 96 is 1,920 bytes a cell. The round trips above are from the
+LLVM build. The native runtime looks through every record at each switch.
+On the Mac mini at rest, `tests.ping_pong` built natively from two trees
+that differ only in the constant, 16 alternating pairs:
+
+| Records | Median (range) |
+|---:|---:|
+| 80 | 90.5 ns (89.4 to 91.5) |
+| 96 | 98.2 ns (97.0 to 99.3) |
+
+## With the Appearance page
+
+The Appearance change adds two channels to the same offscreen Home and one
+more while its page is open. Measured with six drawings, that is 74 and
+75, and 78 with a model. By reading the source, the vault and the account
+make it 82, a model turn 83, and replies in flight 84 to 87. That is past
+80, so on 2026-12-26 Rasmus chose 96. The fullest Home was not booted.
