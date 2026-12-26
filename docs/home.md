@@ -1775,8 +1775,9 @@ Choose it after saving an edit started in **Code**. From **Changes**,
 return to Code and select the program’s namespace or one of its
 definitions to run the saved draft. The namespace in the snapshot
 must have a window entry. Home checks the saved session before resolving
-that entry, then uses its exact program hash for preparation. This uses
-the existing session and leaves both branch and main commits alone.
+that entry, then uses its exact program hash for preparation. With no
+session open it resolves the entry at the branch's head. This opens no
+session and leaves both branch and main commits alone.
 Cancel stops the launch. Running the same revision again raises its
 window. A different revision gets another window.
 
