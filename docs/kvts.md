@@ -240,7 +240,7 @@ body. A send grant hands over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,
-then 2, 4 and so on, and at once when the peer calls. The peer answers with raw byte 254 (ready), its own
+then 2, 4 and so on up to about 8 minutes, and at once when the peer calls. The peer answers with raw byte 254 (ready), its own
 ID and the requester's. Each attempt has a new ID, the mount epoch combined
 with an attempt number. An end discards bytes until a ready echoes its ID, and
 then answers with a ready for the other. A restart interrupts any partial

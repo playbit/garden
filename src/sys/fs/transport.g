@@ -172,7 +172,7 @@ fn connect p ref Port, epoch str = {
         }
       } else break
     }
-    wait = 2 * wait
+    if wait < 300sec then wait = 2 * wait
   }
 }
 
@@ -461,6 +461,7 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       if value >= GENERATIONS then return Lost
       if states[value] != Sent then return Done
       l.owed = l.owed - 1
+      if head[0] == ACCEPT then l.delay = RETRY
       if head[0] == WAIT then {
         states[value] = Waiting
         l.waiting = l.waiting + 1
@@ -552,7 +553,6 @@ fn awaited l ref Live = {
 -- Start the contents the peer asked for.
 fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   let slot = l.alone
-  l.next = slot
   let found = exchange owner { op = 7, index = slot, digest = l.wanted }
   if found.op != 0 then {
     states[slot] = Refused
@@ -598,7 +598,7 @@ fn live p ref Port, owner ref Link -> End = {
       }
       continue
     }
-    if l.owed == 0 && !l.idle then {
+    if l.owed == 0 && l.item.size == 0 && !l.idle then {
       l.idle = true
       answer p IDLE 0
     }

@@ -135,6 +135,7 @@ global outgoing opt blobs.Pin
 -- when all of it can be read.
 -- A damaged copy here cannot be replaced by a good one.
 fn lacking c ref publication.Command -> bool = {
+  if sameepoch c.stamp.epoch epoch then return false
   if let _ = c.inlinebody then return false
   for row in copies.rows {
     if !std.fs.hasblob row.info then continue
@@ -158,11 +159,13 @@ fn names slot int, id std.fs.Digest -> bool = {
   false
 }
 
+-- Verify all of a file before the first part goes out: a damaged one refuses
+-- this record and not the link.
 fn openbody grants ref arr GRANTS Grant, slot int, id std.fs.Digest, r ref Frame = {
   outgoing = None
   r.op = REFUSED
   if slot < 0 || slot >= history.len || !allowed grants 0 slot || !names slot id then return
-  let found = blobs.descriptor id id
+  let found = blobs.openlive id { true }
   if found.status != blobs.Ok then return
   r.op = 0
   r.size = load int found.pin.descriptor 8
@@ -296,7 +299,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       r.size = if size - q.offset < PART then size - q.offset else PART
       if blobs.read pin q.offset r.data[0..r.size] != blobs.Ok then return Frame { op = -1 }
     } else return Frame { op = -1 }
-    9 => if !expect (try decode fs.BlobInfo q.data[0..64]) then r.op = REFUSED
+    9 => if stage.start.size == 0 || !expect (try decode fs.BlobInfo q.data[0..64]) then r.op = REFUSED
     10 => if q.size < 1 || q.size > PART || !add q.offset q.data[0..q.size] then return Frame { op = -1 }
     11 => if !keep () then return Frame { op = -1 }
     6 => announce (try decode fs.Epoch q.data[0..16])
