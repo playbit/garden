@@ -177,6 +177,11 @@ def main():
     need(said, f"stopped after event {len(events)} at {times[-1]} ns", "a stop at the failure")
     need(said, "  power on\n" if world == "storage" else "  live 1\n", "a look at the failure")
     need(said, "records are the recorded ones", "a run that goes on from its failure")
+    if world == "garden":  # met at a prompt with no step behind it
+        scenario = OUT / "no-steps.sim"
+        text = (ROOT / f"tests/sim/{name}.sim").read_text()
+        scenario.write_text("".join(l for l in text.splitlines(True) if not l.startswith("run ")))
+        need(sim("run", scenario, "--stop", "event:0", "--then", "step 9; continue", status=1), message, "a failure at the prompt")
     altered = OUT / f"{name}-altered.trace"
     altered.write_text(trace.read_text().replace(middle, middle + " altered"))
     said = sim("replay", altered, status=3)

@@ -605,6 +605,14 @@ class Run:
 
     # -- the whole
 
+    def after_step(self):
+        """An order is an instant of its own and may have reached the stop, and
+        a failure may have come while a look or the prompt was answered."""
+        if not self.broken and self.reached():
+            self.prompt()
+        if self.broken:
+            raise Failed(self.broken)
+
     def go(self):
         self.broken = None
         self.world = WORLDS[self.scenario.world](self.scenario, self.seed)
@@ -613,18 +621,14 @@ class Run:
             self.stopped(self.world.answer("the start"))
             self.do_mark("start")
             self.since = 0  # what ran before the clock's first step counts
-            if self.reached():
-                self.prompt()
+            self.after_step()
             for self.at, verb, args in self.scenario.steps:
                 try:
                     getattr(self, "do_" + verb.replace("-", "_"))(*args)
                 except (Broken, TypeError, ValueError, IndexError, ZeroDivisionError) as e:
                     if not self.broken:
                         raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
-                if self.broken:  # while a look was answered
-                    raise Failed(self.broken)
-                if self.reached():  # by an order, which is an instant of its own
-                    self.prompt()
+                self.after_step()
             self.result = "passed"
         except Ended as e:
             if not self.records:
