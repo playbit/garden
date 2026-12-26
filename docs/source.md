@@ -295,8 +295,27 @@ A person could pin the resolved hash or follow the name for updates.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Published symbols](source_plan.md#sharing-and-boot-from-a-source-root)
 
-Home lists installed pins by source hash. Source verifies the object at
-that hash in the authored store or the local cache. A singleton group
+A namespace can be shared by its own hash when it has definitions and
+no child namespaces or binaries. Use `garden src hash main display` to
+obtain the first word, then publish and add it like a function. Inspect
+either installed snapshot with `garden src list --pin HASH display`.
+The [pack](source-pack.md) retains the namespace comment, free comments,
+member order and all members' dependencies. To run one of its programs,
+add that member by its hash locally and run the resulting function pin.
+
+```mermaid
+flowchart LR
+  N["display hash"] --> M["display.main"]
+  N --> U["display.unused"]
+  M --> F["display.FOO"]
+  M --> I["display.ICON and its Blob ID"]
+  N --> F
+  N --> I
+```
+
+Home lists installed programs by source hash, skipping namespace pins.
+Source verifies the object at that hash in the authored store or the local
+cache. A singleton group
 gives the entry name directly. A selector names a recursive group and
 the member's position in it. Source verifies the entire group's encoding
 before showing the name. If either object is missing or malformed, the
@@ -667,7 +686,7 @@ reply object, waiting for each `PART` to be taken before reuse. See
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
+| `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition or namespace |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
 - **An explicit check** verifies resolution and types across the tree.
@@ -708,18 +727,19 @@ reply object, waiting for each `PART` to be taken before reuse. See
 
 [Home's saved program window](home.md#opening-work-and-programs) supplies
 a function source hash in `base` with `SOURCE_BASE` on LIST, SHOW or OPEN.
+These requests also accept a namespace hash with an explicit name on SHOW.
 Source verifies the closure of an installed or on-demand pin locally.
 LIST and SHOW read it without creating a session or following a ref.
 OPEN requires fresh session and ref names. The new session starts with
 that closure as its working tree and an unborn base.
 
 SHOW with `SOURCE_DEFINITION` returns editable text for one definition,
-omitting the heads of the definitions it uses. For a pinned SHOW, an
+omitting the heads of the definitions it uses. For a function pin, an
 empty name requests the entry and its full name on a line before the text.
 PUT with `SOURCE_DEFINITION | SOURCE_IF_SESSION` takes the full name
 of an existing definition. It rejects a rename or additional definitions.
 
-On SHOW, LIST, HASH, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
+On SHOW, LIST, HASH, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT or ABORT, `SOURCE_IF_SESSION` requires
 the named session to remain an ordinary draft on the ref in `where`.
 The field `base` holds SHA-256 of the base commit followed by the working
 tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a

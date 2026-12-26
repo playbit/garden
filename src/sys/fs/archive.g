@@ -138,13 +138,14 @@ fn restore limit int -> std.fs.Status = {
     if probe != fs.Ok then return probe
     let op = if blobs.same wire[0..8] "GRDNDEL1" then fs.DELETE else if blobs.same wire[0..8] "GRDNCPR1" then fs.COPY else if blobs.same wire[0..8] "GRDNMOV1" then fs.MOVE else 0
     if op != 0 || blobs.same wire[0..8] "GRDNEPC1" then {
+      if project then return fs.Denied
       let result = epoch_archive.replay k n op
       if result != fs.Ok then return result
       continue
     }
     if epoch_archive.active () then return fs.Damaged
-    if blobs.same wire[0..8] "GRDNFIL7" then {
-      let result = group_wire.replay k n
+    if compact.valid wire[0..8] n then {
+      let result = group_wire.replay k n wire[0..8]
       if result != fs.Ok then return result
       continue
     }

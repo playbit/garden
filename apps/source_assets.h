@@ -380,7 +380,8 @@ static enum share_result verify_local_assets(const struct share_assets* assets, 
             return SHARE_ERROR;
         const uint8_t* id = assets->entries[i].id;
         uint64_t       length;
-        if (graph.ck->defs[graph.ck->root].bedrock && cell_asset_find(&catalog, id, &length, 1))
+        if ((graph.ck->root && graph.ck->defs[graph.ck->root].bedrock)
+            && cell_asset_find(&catalog, id, &length, 1))
             continue; /* the image already admits this installed range by its descriptor */
         const uint8_t* bytes = cell_asset(&catalog, id, &length);
         if (bytes && !retain)
@@ -465,7 +466,8 @@ static int transfer_assets(const struct share_assets* assets, enum share_pin pur
         uint64_t       installed_length;
         if (purpose == SHARE_ON_DEMAND && cell_asset(&catalog, id, &installed_length))
             continue; /* init binds the image's bytes even on a source-only boot */
-        if ((purpose == SHARE_ON_DEMAND || graph.ck->defs[graph.ck->root].bedrock)
+        if ((purpose == SHARE_ON_DEMAND
+             || (graph.ck->root && graph.ck->defs[graph.ck->root].bedrock))
             && cell_asset_find(&catalog, id, &installed_length, 1))
             continue;
         ok = build_now() < install_deadline

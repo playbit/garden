@@ -30,13 +30,15 @@ const WINDOW_API str = "Garden window apps use fn main startup std.start.Grants 
 -- earlier turns answered (since) and how many this one takes (heard); the
 -- ask out to the llm cell (asking), its answer as it comes and whether it
 -- is whole (answered); the source operation out to the gateway and
--- whether its answer came (opdone); the coroutine's wake-up channel and
--- its task. The channel is a doorbell: what sets answered or opdone rings
--- it, and the coroutine, woken, looks at the flag it waits for, so that a
--- wake that came for something else, or one dropped because one waits
--- already, is never taken for an answer.
+-- whether its answer came (opdone); whether the turn is over and only its
+-- session is left to drop (over), which a discard does not stop; the
+-- coroutine's wake-up channel and its task. The channel is a doorbell:
+-- what sets answered or opdone rings it, and the coroutine, woken, looks
+-- at the flag it waits for, so that a wake that came for something else,
+-- or one dropped because one waits already, is never taken for an answer.
 type Slot = rec
   used bool,
+  over bool,
   ended bool,
   thread int,
   since int,
@@ -148,7 +150,7 @@ fn running t int -> bool = {
 -- or landed. Wake it even if the model has no more output to send.
 fn closed t int = {
   for s in 0..SLOTS {
-    if slots[s].used && slots[s].thread == t then {
+    if slots[s].used && !slots[s].over && slots[s].thread == t then {
       if real.withdrawop s then {
         slots[s].opdone = true
         slots[s].result = -1
@@ -231,7 +233,7 @@ fn sendop g ref std.gateway.Gateway, s int -> bool = {
   let q = ref slots[s]
   if let k = q.op then {
     use std.gateway
-    if k == gateway.SourceShow || k == gateway.SourceList || k == gateway.SourcePut || k == gateway.SourceCheck || k == gateway.SourceCommit then {
+    if k == gateway.SourceShow || k == gateway.SourceList || k == gateway.SourcePut || k == gateway.SourceCheck || k == gateway.SourceCommit || k == gateway.SourceAbort then {
       let text = if q.putlen > 0 then q.answer[q.putat..q.putat + q.putlen] else q.text[0..q.text.len]
       return gateway.sourceat g k gateway.SOURCE_IF_SESSION q.session (data.refname q.thread) q.name q.other text 0 (sha256 (encode q.draft))
     }
@@ -254,12 +256,23 @@ fn wake s int = {
 
 -- ---- The coroutine ----
 
+-- One turn, then its clean session dropped and its slot given back.
+fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
+  var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
+  turn s me
+  slots[s].over = true
+  release s me
+  activity slots[s].thread ""
+  slots[s].ended = true
+  nudge me
+  0
+}
+
 -- Complete definitions go into the open thread session while the model
 -- writes. Repairs update the draft in place. A checked turn that started
 -- clean advances the ref. The stored reply names the resulting source.
-fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
+fn turn s int, me ref Me = {
   use std.gateway
-  var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
   let t = slots[s].thread
   activity t "Reading source"
   nudge me
@@ -268,7 +281,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
   let draft = prepare s t r session me
   if draft < 0 then {
     say t data.Agent AGENT "Could not open the thread's source session: " slots[s].err
-    return end s me
+    return
   }
   var about = buffer 128 byte
   var namespace = buffer 128 byte
@@ -285,12 +298,12 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
       context = bodies s session namespace (copy slots[s].out[0..slots[s].out.len]) me
     } else if about.len > 0 && listed != gateway.SOURCE_CHANGED then {
       say t data.Agent AGENT "Could not read the selected source: " about
-      return end s me
+      return
     }
   }
   if slots[s].result == gateway.SOURCE_CHANGED then {
     say t data.Agent AGENT "Stopped reading source. " slots[s].err
-    return end s me
+    return
   }
   slots[s].ntries = 0
   trim slots[s].tried
@@ -301,29 +314,29 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
     nudge me
     if !ask s t namespace context me then {
       if on then say t data.Agent AGENT "The llm cell could not take the request." ""
-      return end s me
+      return
     }
     let result = receive s t session namespace me
-    if data.concluded t then return end s me
+    if data.concluded t then return
     if result.refused && slots[s].result == gateway.SOURCE_CHANGED then {
       say t data.Agent AGENT "Stopped writing. " slots[s].err
-      return end s me
+      return
     }
     staged = staged || result.staged
     if !result.refused && slots[s].status > 1 then {
       say t data.Agent AGENT "The G model did not finish: " slots[s].why
-      return end s me
+      return
     }
     let short = slots[s].status == u32 std.llm.Length || slots[s].clipped
     if !result.code then {
       if attempt > 0 then break
       if short || slots[s].answer.len == 0 then say t data.Agent AGENT "Generation stopped before a complete answer." "" else say t data.Agent AGENT (answerof s) ""
-      return end s me
+      return
     }
     if !result.refused && result.checked then {
       if draft > 0 then {
         if short then say t data.Agent AGENT "Generation stopped early. The completed definitions check in your existing draft in " namespace else say t data.Agent AGENT "Updated and checked the definitions in your existing draft in " namespace
-        return end s me
+        return
       }
       activity t "Committing definitions"
       nudge me
@@ -332,7 +345,7 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
       let c = op s gateway.SourceCommit session "" "" AGENT message[0..message.len] me
       data.rediff t
       if c != 0 then say t data.Agent AGENT "The definitions check in the session, but the commit failed: " slots[s].err else if short then say t data.Agent AGENT "Generation stopped early. Committed the completed definitions in " namespace else say t data.Agent AGENT "Checked and committed the definitions in " namespace
-      return end s me
+      return
     }
     var fix = buffer 1024 byte
     if !result.refused && !result.staged then lines (ref fix) "No complete G definition was received." 1 else {
@@ -344,7 +357,6 @@ fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> i
   }
   let why = triedfix s (slots[s].ntries - 1)
   if staged then say t data.Agent AGENT "The generated definitions are in the thread's draft. " why else say t data.Agent AGENT "Could not write the generated G. " why
-  end s me
 }
 
 -- Show the editable bodies in a follow-up prompt. A list contains heads
@@ -489,11 +501,17 @@ fn keep s int, answer str, fix str = {
 fn triedanswer s int, k int -> str = slots[s].tried[slots[s].marks[k].answerat..slots[s].marks[k].answerat + slots[s].marks[k].answerlen]
 fn triedfix s int, k int -> str = slots[s].fixes[slots[s].marks[k].fixat..slots[s].marks[k].fixat + slots[s].marks[k].fixlen]
 
-fn end s int, me ref Me -> int = {
-  activity slots[s].thread ""
-  slots[s].ended = true
-  nudge me
-  0
+-- Drop the thread's session when it holds nothing its base does not, since
+-- the graph keeps 16 for all of them. The next turn opens it again.
+-- Uncommitted edits keep it, and so does an editor in Home, which saves
+-- into the session it read. The abort names the draft that was compared,
+-- so an edit made since then keeps the session too. A concluded thread has
+-- no next turn, so its session is dropped here as well (Slot, over).
+fn release s int, me ref Me = {
+  let t = slots[s].thread
+  let session = data.sessionname t
+  if state s (data.refname t) session me != 0 || branch.holds t || editor.phase != editor.Closed && data.same editor.session session then return
+  if op s std.gateway.SourceAbort session "" "" "" "" me == 0 then data.touched session
 }
 
 -- The serve loop woken to draw what changed and send what was queued.
@@ -527,12 +545,8 @@ fn say t int, who data.MessageAuthor, author str, text str, tail str = {
 -- Thread t's ref branched from the branch it was started from, unless it
 -- exists, and its session opened on it, as garden agent does for an
 -- outside agent (host/macos/cli/agent.swift, prepare). An open of a session
--- that is open already is refused. Compare it with its base commit before writing:
--- an existing draft belongs to the person. Leave its commit or abort to them.
--- Return 1 for a draft, 0 for a clean session, -1 on error.
--- A session opened before its ref existed belongs to its owner too.
--- All three hashes come from the same source read. The base's commit
--- is immutable, so comparing with its tree can use a subsequent read.
+-- that is open already is refused. Its state is state's answer: an existing
+-- draft belongs to the person. Leave its commit or abort to them.
 fn prepare s int, t int, r str, session str, me ref Me -> int = {
   use std.gateway
   var base = data.threads[t].origin
@@ -543,10 +557,18 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   }
   let opened = op s gateway.SourceOpen session r "" "" "" me
   let openerr = slots[s].err
-  if op s gateway.SourceSessions session "" "" "" "" me != 0 then {
-    if opened != 0 && slots[s].result == gateway.SOURCE_CHANGED then slots[s].err = openerr
-    return -1
-  }
+  let found = state s r session me
+  if found < 0 && opened != 0 && slots[s].result == gateway.SOURCE_CHANGED then slots[s].err = openerr
+  found
+}
+
+-- The session on r compared with its base commit, and kept as the slot's
+-- draft: 1 for a draft, 0 for a clean session, -1 on error.
+-- A session opened before its ref existed belongs to its owner too.
+-- All three hashes come from the same source read. The base's commit
+-- is immutable, so comparing with its tree can use a subsequent read.
+fn state s int, r str, session str, me ref Me -> int = {
+  if op s std.gateway.SourceSessions session "" "" "" "" me != 0 then return -1
   let info = slots[s].out[0..slots[s].out.len]
   let n = real.wordend info 0
   if n == info.len || !data.same info[0..n] r then {
@@ -566,7 +588,7 @@ fn prepare s int, t int, r str, session str, me ref Me -> int = {
   }
   slots[s].draft = real.Draft { look.unhex parent, look.unhex root }
   if data.same parent real.ZERO_HASH then return 1
-  if op s gateway.SourceHash "" parent "" "" "" me != 0 then return -1
+  if op s std.gateway.SourceHash "" parent "" "" "" me != 0 then return -1
   let basehash = slots[s].out[0..slots[s].out.len]
   if basehash.len >= 64 && data.same root basehash[0..64] then 0 else 1
 }
@@ -619,7 +641,7 @@ fn fill s int, kind std.gateway.SourceOp, session str, where str, name str, othe
 }
 
 fn wait s int, me ref Me -> int = {
-  if data.concluded slots[s].thread then return -1
+  if !slots[s].over && data.concluded slots[s].thread then return -1
   slots[s].opdone = false
   if !real.queue real.AskOp s "" "" "" then return -1
   nudge me

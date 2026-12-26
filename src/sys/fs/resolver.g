@@ -482,9 +482,9 @@ fn parents rows view Row, edges view Edge, work ref Work -> bool = {
 
 -- A selected move base may carry an earlier assignment; only an actual
 -- later body assignment can supersede a concurrent recovery head.
-fn candidate heads ref buffer Head, groups view Group, id int, body ref Value = {
+fn candidate heads ref buffer Head, groups view Group, slot int, id int, body ref Value = {
   if body.stamp.clock == 0 || body.bytes.len == 0 then return
-  let e = groupof groups body.stamp
+  let e = if same body.stamp groups[slot].edit.stamp then slot else groupof groups body.stamp
   assert e >= 0
   var superseded = false
   for i in 0..heads.len {
@@ -552,7 +552,7 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
       live[i] = true
       if later g.edit.stamp rows[i].direct then rows[i].direct = g.edit.stamp
       mergefields rows[i].fields f.fields
-      candidate heads groups f.id f.fields.body
+      candidate heads groups j f.id f.fields.body
     }
   }
   work.edges = edges.len

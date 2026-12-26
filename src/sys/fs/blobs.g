@@ -26,6 +26,14 @@ fn same a str, b str -> bool = {
 fn failure code int -> Status = if code == -5 || code == -67 then Full else if code == -66 then Unavailable else if code == -68 || code == -7 then Busy else Integrity
 
 fn descriptor key str, id std.fs.Digest -> Result = {
+  if project && same key id then {
+    let i = compact.find id
+    if i >= 0 then return compact.checked i
+  }
+  recorddescriptor key id
+}
+
+fn recorddescriptor key str, id std.fs.Digest -> Result = {
   var d = arr 64 byte
   let extent = recordread key 0 d
   if extent < 0 then return Result { status = failure extent }
@@ -35,7 +43,15 @@ fn descriptor key str, id std.fs.Digest -> Result = {
 }
 
 fn verify key str, id std.fs.Digest -> Result = {
-  let r = descriptor key id
+  if project && same key id then {
+    let i = compact.find id
+    if i >= 0 then return compact.checked i
+  }
+  verifyrecord key id
+}
+
+fn verifyrecord key str, id std.fs.Digest -> Result = {
+  let r = recorddescriptor key id
   if r.status != Ok then return r
   let code, sum = recordhash key HEADER (load int r.pin.descriptor 8)
   if code < 0 then return Result { status = failure code }
@@ -57,7 +73,9 @@ fn storage p Pin -> std.fs.Digest = if p.cached then cachekey p.id else p.id
 fn pin id std.fs.Digest -> Result = verify id id
 
 fn openlive id std.fs.Digest, live (fn -> bool) -> Result = {
-  let r = descriptor id id
+  let i = compact.find id
+  if i >= 0 then return if live () then compact.checked i else Result { status = Busy }
+  let r = recorddescriptor id id
   if r.status != Ok then return r
   let checked, sum = digest (-1) id (load int r.pin.descriptor 8) { live () }
   if checked != Ok then return Result { status = checked }
@@ -209,6 +227,10 @@ fn read pinned ref Pin, offset int, dest view byte -> Status = {
   let size = load int pinned.descriptor 8
   if size < 0 || size > CAPACITY - HEADER then return Integrity
   if offset < 0 || offset > size || dest.len > CHUNK || dest.len > size - offset then return Bounds
+  if !pinned.cached && project && size <= compact.LIMIT then {
+    let i = compact.find pinned.id
+    if i >= 0 then return compact.read i offset dest
+  }
   let code = recordread (storage (copy pinned)) (HEADER + offset) dest
   if code < 0 then return failure code
   Ok

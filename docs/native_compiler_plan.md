@@ -75,9 +75,12 @@ The [offline recovery test](running.md#offline-compiler-recovery) rebuilds
 the G compiler, runtime code, bootstrap and an edited program from stored
 inputs. It exercises both a Bedrock failure before the first cell and a
 compiler failure. The Mac boots separate kernels. The Pi 5 restarts
-Bedrock under one kernel with a RAM store. N8.8 still needs the
+Bedrock under one kernel with a RAM store. A separate
+[independent recovery test](running.md#independent-foundation-recovery)
+keeps both Bedrocks and their root inputs on disk across resets under
+a fixed rescue kernel. N8.8 still needs the
 [Bedrock port](bedrock_plan.md#track-c-the-core-in-g), the installed
-system and independent recovery across a device reset under D6. See the
+system and physical D6 qualification including kernel recovery. See the
 [run recipes](running.md#native-g-compiler),
 [runtime measurements](measurements/native-runtime.md) and
 [N6 and N7 results](measurements/native-qualification.md) for coverage,
