@@ -4,7 +4,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-BUILD = Path(__file__).resolve().parents[1] / "_build"
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+CHILDREN = ("fs_member_replace", "fs_member_sessions", "fs_reader_rotation")
 MARKERS = (
     "vault_member: writer admitted and signed rotation staged",
     "vault_member: recovered rotation and retained the reader roster",
@@ -15,6 +17,10 @@ MARKERS = (
 
 
 def run(driver, child, markers):
+    bindings = [word for name in (child, *CHILDREN) for word in
+                ("--bind", f"tests.{name.replace('/', '.')}.main=_build/tests/{name}.g.bin")]
+    selection = subprocess.check_output(["python3", "tools/selection.py", "0", f"_build/tests/{driver}.g.bin",
+                                         *bindings], cwd=ROOT, text=True).strip()
     with tempfile.TemporaryDirectory(prefix="garden-vault-membership-") as temporary:
         disk = Path(temporary) / "store.img"
         with disk.open("xb") as store:
@@ -26,10 +32,8 @@ def run(driver, child, markers):
             result = subprocess.run([
                 BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                 "console=hvc0 share=garden driver_async_probe=virtio-pci "
-                f"prog0=/garden/tests/{child}.g.bin prog1=/garden/tests/fs_member_replace.g.bin "
-                "prog2=/garden/tests/fs_member_sessions.g.bin prog3=/garden/tests/fs_reader_rotation.g.bin "
-                f"-- /garden/tests/{driver}.g.bin",
-                str(ram_mib), "4", f"share={BUILD}", f"disk={disk}",
+                f"{selection} -- /garden/_build/tests/{driver}.g.bin",
+                str(ram_mib), "4", f"share={ROOT}", f"disk={disk}",
             ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
             if result.returncode or marker not in result.stdout or "bedrock: cell 0: exit 0:" not in result.stdout:
                 raise RuntimeError(result.stdout)

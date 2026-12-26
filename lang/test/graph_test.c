@@ -3245,6 +3245,8 @@ static void blob_case(void) {
     ga.transfer_assets = NULL;
 }
 
+void edit_test(struct graph* g, struct out* err);
+
 int main(void) {
     err_fd = dup(2);
     paths_set();
@@ -3256,6 +3258,8 @@ int main(void) {
     work_a = malloc(graph_work_bytes());
     work_b = malloc(graph_work_bytes());
     need(buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL, "memory");
+    store_new(&kv_a, buf_a, &ga, 1);
+    edit_test(&ga, &log_err);
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run(seed);
         phase_two();

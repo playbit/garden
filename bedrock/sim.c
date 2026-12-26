@@ -762,7 +762,7 @@ _Noreturn void sim_main(void) {
 static const char* const refused[] = {
     "window=",     "panel=", "input=",    "dhcp=",       "quic=",        "quic_client=",
     "peer=",       "vault=", "gardenap=", "restart=",    "system=",      "replicator=",
-    "storeowner=", "slot=",  "pi5debug=", "bootreport=", "buildworker=",
+    "storeowner=", "slot=",  "pi5debug=", "bootreport=", "buildworker=", "paired=",
 };
 
 void sim_open(const char** envp, bool binaries, int64_t gpu) {

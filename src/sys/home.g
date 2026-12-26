@@ -245,6 +245,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         }
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
+        recv clock.link.answers done => clock.answered done
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
@@ -369,7 +370,7 @@ fn arrive = {
 
 fn carry w ref std.ui.Window = {
   if launch.closing >= 0 then {
-    launch.close launch.closing
+    launch.requestclose launch.closing
     launch.closing = -1
   }
   if keywish == HOMEKEYS then std.ui.takekeys w else if keywish >= 0 then std.ui.givekeys w (u32 keywish)
@@ -390,19 +391,19 @@ fn browser width int = {
     if ui.focus != 0 && frame.front () == frame.HOME && !dialog () then ui.letgo ()
     menu = false
   }
-  ui.box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.colors.chrome } {
     topbar sw mw pw
-    ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
+    ui.rect { w = ui.FILL, h = 1, color = look.colors.chromerule }
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {
       if sw > 0 then {
         sidebar.view (sw - 1)
-        ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+        ui.rect { w = 1, h = ui.FILL, color = look.colors.chromerule }
       }
-      ui.box { w = mw, h = ui.FILL, clip = true, color = look.WHITE } {
+      ui.box { w = mw, h = ui.FILL, clip = true, color = look.colors.window } {
         if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell else overview ()
       }
       if pw > 0 then {
-        ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+        ui.rect { w = 1, h = ui.FILL, color = look.colors.chromerule }
         panel.view (pw - 1)
       }
     }
@@ -413,22 +414,22 @@ fn overview = {
   use std.ui
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true, pad = 16, gap = 8 } {
     if selected == PageData then {
-      ui.title "Data" look.BLACK
+      ui.title "Data" look.colors.text
       if files.available () then {
         if look.button 109 "Open Drawings" false then frame.open frame.FILES
-      } else ui.para "No files are available here." look.DARKGREY
+      } else ui.para "No files are available here." look.colors.soft
     } else if selected == PageMachine then {
-      ui.title data.machines[selmachine].name look.BLACK
+      ui.title data.machines[selmachine].name look.colors.text
       if !data.live || data.machines[selmachine].here then {
         data.wantcells ()
         for i in 0..data.ncells {
-          if data.cells[i].machine == selmachine && look.link (200 + i) data.cells[i].label look.BLACK then selectcell data.cells[i].id
+          if data.cells[i].machine == selmachine && look.link (200 + i) data.cells[i].label look.colors.text then selectcell data.cells[i].id
         }
       }
     } else {
-      ui.title "Instances" look.BLACK
+      ui.title "Instances" look.colors.text
       for i in 0..data.nmachines {
-        if look.link (100 + i) data.machines[i].name look.BLACK then selectmachine i
+        if look.link (100 + i) data.machines[i].name look.colors.text then selectmachine i
       }
     }
   }
@@ -463,7 +464,7 @@ fn topbar sw int, mw int, pw int = {
       left = sw
       ui.box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
         if toggler 1 false then flipside ()
-        ui.box { w = ui.FILL } { ui.cuttitle "My Garden" look.ONCHROME ui.Start }
+        ui.box { w = ui.FILL } { ui.cuttitle "My Garden" look.colors.text ui.Start }
         arrows ()
         ui.rect { w = 24 }
       }
@@ -488,8 +489,8 @@ const ARROWW int = 32
 fn toggler k int, filled bool -> bool = {
   use std.ui
   let p = ui.press k { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center } {
-    ui.box { w = 10, h = 14, pad = 1, color = look.ONCHROME } {
-      ui.rect { w = ui.FILL, h = ui.FILL, color = (if filled then look.ONCHROME else look.CHROME) }
+    ui.box { w = 10, h = 14, pad = 1, color = look.colors.text } {
+      ui.rect { w = ui.FILL, h = ui.FILL, color = (if filled then look.colors.text else look.colors.chrome) }
     }
   }
   p.clicked
@@ -521,7 +522,7 @@ fn arrow k int, icon std.ui.icons.Icon, can bool -> bool = {
     return false
   }
   let p = ui.press k { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center } {
-    ui.icon icon false
+    look.icon icon look.colors.text
   }
   p.clicked
 }
@@ -653,8 +654,8 @@ fn crumbs room int = {
       _ => if selmachine < data.nmachines then crumb (ref t) data.machines[selmachine].name false
     }
     let idw = if id.len > 0 then look.wide id + look.GAP else 0
-    ui.box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.ONCHROME ui.Start }
-    if id.len > 0 then ui.text id look.DIMCHROME
+    ui.box { maxw = look.max 1 (room - idw) } { ui.cuttitle t look.colors.text ui.Start }
+    if id.len > 0 then ui.text id look.colors.quiet
   }
 }
 
@@ -701,7 +702,7 @@ fn slot w int = {
   use std.ui
   let th = data.threads[current]
   let open = menu && panelshown
-  let head = if open then ui.Box { row = true, w = w, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, color = look.SELCHROME, radius = look.CARDROUND, square = ui.BOTTOM } else ui.Box { row = true, w = w, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND }
+  let head = if open then ui.Box { row = true, w = w, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, color = look.colors.selected, radius = look.CARDROUND, square = ui.BOTTOM } else ui.Box { row = true, w = w, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND }
   ui.press 3 head { p =>
     if p.clicked then {
       if panelshown then menu = !menu else if panelfits && !panelopen then {
@@ -711,10 +712,10 @@ fn slot w int = {
       ui.again ()
     }
     first {
-      ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) false
+      look.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) look.colors.text
     }
-    ui.box { w = ui.FILL } { ui.cuttitle th.name look.ONCHROME ui.Start }
-    if open then ui.icon ui.icons.Minus false
+    ui.box { w = ui.FILL } { ui.cuttitle th.name look.colors.text ui.Start }
+    if open then look.icon ui.icons.Minus look.colors.text
     if panelshown then {
       ui.menu 1 (ref menu) { w = ui.FILL } {
         ui.rect { h = 2 }
@@ -754,23 +755,23 @@ fn threads = {
       n = n + 1
     }
   }
-  ui.box { w = ui.FILL, pady = 4, color = look.SELCHROME, radius = look.CARDROUND, square = ui.TOP } {
+  ui.box { w = ui.FILL, pady = 4, color = look.colors.selected, radius = look.CARDROUND, square = ui.TOP } {
     if n > 0 then {
       ui.box { w = ui.FILL, h = look.min (n * MENUROW) (look.max MENUROW (ui.winh / 2 / MENUROW * MENUROW)), scroll = true } {
         for t in 0..data.threads.len { if data.threads[t].state == data.Open then threadrow t }
       }
       ui.box { w = ui.FILL, h = 10 } {
         ui.rect { h = 4 }
-        ui.rect { w = ui.FILL, h = 2, color = look.MENURULE }
+        ui.rect { w = ui.FILL, h = 2, color = look.colors.chromerule }
       }
     }
-    ui.press 9999 { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.HOVER } { p =>
+    ui.press 9999 { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.colors.hover } { p =>
       if p.clicked then {
         menu = false
         choose PageSource
       }
       first { look.blank () }
-      ui.title "Review changes" look.ONCHROME
+      ui.title "Review changes" look.colors.text
     }
   }
 }
@@ -780,11 +781,11 @@ fn threads = {
 -- fit, and a dot when it has changes. A press makes it current.
 fn threadrow t int = {
   use std.ui
-  ui.press (t + 1) { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.HOVER } { p =>
+  ui.press (t + 1) { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.colors.hover } { p =>
     if p.clicked then pickthread t
-    first { if t == current then ui.icon ui.icons.Checkmark false else look.blank () }
-    ui.icon ui.icons.ThingsFilled false
-    ui.cuttitle data.threads[t].name (if t == current then look.ONCHROME else look.FAINTCHROME) ui.Start
+    first { if t == current then look.icon ui.icons.Checkmark look.colors.text else look.blank () }
+    look.icon ui.icons.ThingsFilled look.colors.text
+    ui.cuttitle data.threads[t].name (if t == current then look.colors.text else look.colors.soft) ui.Start
     if data.changecount t > 0 then look.dot false
   }
 }

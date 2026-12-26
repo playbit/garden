@@ -114,20 +114,20 @@ fn list pane ref files.Browser = {
   use std.ui
   data.wantcells ()
   ui.box { row = true, w = ui.FILL, h = 44, padx = 16, across = ui.Center, gap = 8 } {
-    ui.cuttitle "This instance" look.BLACK ui.Start
-    if data.cellsstate == data.Filled then ui.label (look.num "" data.ncells) look.GREY 12 false
+    ui.cuttitle "This instance" look.colors.text ui.Start
+    if data.cellsstate == data.Filled then ui.label (look.num "" data.ncells) look.colors.quiet 12 false
   }
   files.rule ()
   if data.cellsstate != data.Filled then return look.note "Reading cells…"
   if data.truncated then look.note "Showing the first available cells and display clients."
   ui.list 31 { w = ui.FILL, h = ui.FILL, padx = 8, pady = 6 } data.ncells 36 { i =>
     let r = ref data.cells[i]
-    let p = ui.press (-r.key) { row = true, w = ui.FILL, h = 36, padx = 8, gap = 8, across = ui.Center, hover = look.HOVER, radius = 4 } {
-      ui.icon (if r.client || r.home then ui.icons.Display else ui.icons.Window) false
-      ui.cut (name i) look.BLACK ui.Start
-      ui.label (look.num "CID " r.id) look.GREY 11 false
-      ui.label (cell.state r.state false) look.GREY 11 false
-      ui.icon ui.icons.ChevronRight false
+    let p = ui.press (-r.key) { row = true, w = ui.FILL, h = 36, padx = 8, gap = 8, across = ui.Center, hover = look.colors.hover, radius = 4 } {
+      look.icon (if r.client || r.home then ui.icons.Display else ui.icons.Window) look.colors.text
+      ui.cut (name i) look.colors.text ui.Start
+      ui.label (look.num "CID " r.id) look.colors.quiet 11 false
+      ui.label (cell.state r.state false) look.colors.quiet 11 false
+      look.icon ui.icons.ChevronRight look.colors.text
     }
     if p.clicked then files.reveal pane r.key
   }
@@ -147,18 +147,18 @@ fn view pane ref files.Browser, w int = {
   ui.key (files.itemkey pane.place.id)
   ui.box { w = ui.FILL, h = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
-      ui.icon ui.icons.Volume false
-      ui.cuttitle pane.place.target.label look.BLACK ui.Start
+      look.icon ui.icons.Volume look.colors.text
+      ui.cuttitle pane.place.target.label look.colors.text ui.Start
       if c >= 0 && data.cells[c].client && !data.cells[c].home then {
         if look.button 73 "Show Window" false then frame.open t.id
       } else if w >= 356 && pane.window != frame.FILES && look.button 74 (files.homecommand ()) false then files.home pane.place.id
       if c >= 0 && look.button 83 "Refresh" false then refresh pane
     }
-    ui.box { w = ui.FILL, h = ui.FILL, scroll = true, clip = true, color = look.WHITE } {
+    ui.box { w = ui.FILL, h = ui.FILL, scroll = true, clip = true, color = look.colors.window } {
       if c < 0 then {
         if row pane.place.id < 0 && data.cellindex t.id >= 0 then ui.box { w = ui.FILL, pad = 16, gap = 6 } {
-          ui.title (look.num "Run ended   ·   Cell " t.id) look.BLACK
-          ui.para "Another run is using this cell number." look.GREY
+          ui.title (look.num "Run ended   ·   Cell " t.id) look.colors.text
+          ui.para "Another run is using this cell number." look.colors.quiet
         } else cell.gone p t.id
       } else properties p c w
       files.rule ()
@@ -181,15 +181,15 @@ fn properties p ref cell.Page, c int, w int = {
   if !controls || !paused then p.confirm = false
   ui.box { row = true, w = ui.FILL, h = 48, padx = 16, gap = 8, across = ui.Center } {
     ui.rect { w = 7, h = 7, radius = 4, color = (if paused then 0x3C000000341439AB else 0x3C00305733A1201C) }
-    ui.cuttitle (cell.state r.state busy) look.BLACK ui.Start
-    if !controllable c && !r.role then ui.label "View only" look.GREY 11 false
-    ui.label (look.num (if w >= 400 then "This instance   /   Cell " else "Cell ") r.id) look.GREY 12 false
+    ui.cuttitle (cell.state r.state busy) look.colors.text ui.Start
+    if !controllable c && !r.role then ui.label "View only" look.colors.quiet 11 false
+    ui.label (look.num (if w >= 400 then "This instance   /   Cell " else "Cell ") r.id) look.colors.quiet 12 false
   }
   files.rule ()
   if p.confirm then ui.box { w = ui.FILL, pad = 16, gap = 8 } {
     ui.reveal ()
-    ui.title "Stop this cell?" look.BLACK
-    ui.para "This ends the cell and its children for everyone using them. Unsaved work may be lost." look.BLACK
+    ui.title "Stop this cell?" look.colors.text
+    ui.para "This ends the cell and its children for everyone using them. Unsaved work may be lost." look.colors.text
     ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
       if look.button 95 "Cancel" false then {
         p.confirm = false
@@ -202,29 +202,29 @@ fn properties p ref cell.Page, c int, w int = {
     }
   }
   ui.box { w = ui.FILL, padx = 16, pady = 14, gap = 2 } {
-    if data.noted == r.id && data.cellnote.len > 0 then ui.para data.cellnote look.GREY
-    if r.role then look.kv "Role" "System" cell.KEYW look.GREY else if r.client then look.kv "Role" "Window" cell.KEYW look.GREY
+    if data.noted == r.id && data.cellnote.len > 0 then ui.para data.cellnote look.colors.quiet
+    if r.role then look.kv "Role" "System" cell.KEYW look.colors.quiet else if r.client then look.kv "Role" "Window" cell.KEYW look.colors.quiet
     let preview = editor.preview r.id r.incarnation
     if preview >= 0 then {
-      look.kv "Entry" editor.previews[preview].name cell.KEYW look.GREY
-      look.kv "Draft" (std.base58.encode editor.previews[preview].root) cell.KEYW look.GREY
+      look.kv "Entry" editor.previews[preview].name cell.KEYW look.colors.quiet
+      look.kv "Draft" (std.base58.encode editor.previews[preview].root) cell.KEYW look.colors.quiet
     } else {
-      if r.program.len > 0 then look.kv "Entry" r.program cell.KEYW look.GREY
-      if r.entry.len > 0 then look.kv "Entry" r.entry cell.KEYW look.GREY
-      if r.pin.len > 0 then look.kv "Revision" (look.sourcehash r.pin) cell.KEYW look.GREY
-      if r.follows.len > 0 then look.kv "Source" r.follows cell.KEYW look.GREY
+      if r.program.len > 0 then look.kv "Entry" r.program cell.KEYW look.colors.quiet
+      if r.entry.len > 0 then look.kv "Entry" r.entry cell.KEYW look.colors.quiet
+      if r.pin.len > 0 then look.kv "Revision" (look.sourcehash r.pin) cell.KEYW look.colors.quiet
+      if r.follows.len > 0 then look.kv "Source" r.follows cell.KEYW look.colors.quiet
     }
   }
   files.rule ()
   ui.box { w = ui.FILL, padx = 16, pady = 12, gap = 4 } {
-    ui.title "Resources" look.BLACK
+    ui.title "Resources" look.colors.text
     cell.memory c
   }
 }
 
 fn footer pane ref files.Browser, p ref cell.Page, c int, w int = {
   use std.ui
-  ui.box { w = ui.FILL, h = 48, row = true, padx = 12, gap = 8, across = ui.Center, color = look.PAPER } {
+  ui.box { w = ui.FILL, h = 48, row = true, padx = 12, gap = 8, across = ui.Center, color = look.colors.chrome } {
     if c < 0 || w >= 400 then {
       if look.button 71 "Running Cells" false then files.reveal pane files.CELLS
     }

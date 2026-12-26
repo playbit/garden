@@ -26,43 +26,119 @@ the closure after the filesystem retains every exported blob.
 
 ## Waiting for a file to change
 
-**M12–13 proposal.** [Home's clock](home.md#editing-settings) and an
-editor showing an open document need to notice an external save.
-Try one suspending operation on an ordinary scoped session. Supply the
-resolved FileRef and the revision just read. Use the same comparison
-as [conditional replacement](file_system.md#publication).
-
-- Check and arm against the same published state. If the revision
-  already differs, return immediately. A commit between read and wait
-  must never leave a reader asleep. A merge on this instance counts
-  just like a local edit. Failed or unpublished writes do not count.
-- Wake to **reread**. Several changes can share a wakeup. Reopen by
-  identity, validate and wait against the revision actually read, even
-  after a parse error. A rename can change the token. Never follow a
-  replacement at the old path. Keep existing pinned readers stable.
-- End the wait on disappearance, loss of access or session closure
-  using existing visibility and error rules. Release resources when
-  the waiting task is cancelled. A wakeup reports a visible change.
-  Writers still use the ordinary close receipt to establish durability.
-
-Use the current [one exchange per session](../src/std/fs.g) as a
-constraint. Try a dedicated read session when the editor must continue
-saving. Measure session and waiter cost, cancellation and publication
-work with many idle readers. Prove no periodic work or unbounded queue,
-including for a stalled reader. Exercise changes on both sides of arming,
-burst writes, remote merge, deletion and recreation, revocation and
-repeated cancellation. Check for leaked slots. Avoid an event log,
-polling timer or a settings-specific notification service.
+A reader can [wait for a revision to change](file_system.md#waiting-for-a-change).
+[Home's clock](home.md#editing-settings) and an editor showing an open
+document are its intended first users. Keep parsing and the last usable
+value with them.
 
 ## Versioned directories
 
-**M12–13 experiment D.** Keep small edits cheap in a
-[project](source_plan.md#versioned-project-directories), even for a
-definition like `const FOO int = 123`. Require a CRDT. Independent
-offline edits must converge after duplicate, reordered or relayed
-delivery. Use the [filesystem resolver](file_system.md#5-offline-facts-and-the-visible-namespace)
-as the semantic control. Keep the [stored format](store.md) unchanged
-in production during the experiment.
+**M12–13 target.** A [project](source_plan.md#versioned-project-directories)
+uses ordinary files. Keep G out of the storage model. The directory is
+a CRDT. Independent offline edits converge after duplicate, reordered
+or relayed delivery. Preserve the [resolver](file_system.md#5-offline-facts-and-the-visible-namespace)
+and [stored-data contract](store.md). The encoding remains open.
+
+### What a revision selects
+
+A FileRef identifies an editable file. A revision selects a consistent
+state. A content hash identifies bytes. A subtree view pins the selected
+descendants together. A directory entry's own change token alone cannot
+identify that view. Test a changed grandchild under an unchanged parent.
+Try identifying history by the maximal immutable edit groups and their
+parents. Concurrent tips can coexist. Keep local handle tokens private.
+
+| Operation | Result |
+|---|---|
+| Alias | Another name following the same live target |
+| [Duplicate](file_system.md#copy) | Independent files with fresh identities |
+| Checkpoint | Retained read-only revision, optionally named |
+| Branch | Independent edits sharing contents and ancestry |
+| Share | Access under an explicit grant or membership |
+
+### Branches in one history
+
+**Membership selects the audience. A branch selects the work.** Within
+one filesystem, Main, Anna and Ben share immutable revisions and one
+replication relationship. A branch has a stable identity, an editable
+name and one or more current heads. Fork from an exact revision without
+copying descendants. Each save advances only the selected branch. Retain
+the common base. A checkpoint stays fixed. Saved drafts on a branch
+sync to members automatically. Keep unsaved input local.
+
+Keep two relationships distinct. Seeing Ben's latest save during sync
+does not incorporate it into Anna's next edit. Derive her revision from
+her selected parents. Track the changes to each branch selection with
+the ordinary observed-write rules. A local archive prefix can reproduce
+a fork point on one machine. Replicas that received records in different
+orders must still identify the same revision.
+
+1. Advance a branch against the exact heads reviewed. A known mismatch
+   leaves the proposal intact. A concurrent advance learned later
+   survives as another head. Show both until resolved. Equal content
+   alone cannot establish ancestry.
+2. Retain the selected inputs and decisions through restart. Install the
+   complete result, its ancestry and the new selection in one visible
+   publication. Retry a lost reply without a second advance. Closing a
+   branch must leave revisions reachable by another branch, an active
+   review, a checkpoint or an installed pin intact.
+3. Test two offline advances of Main, a late third edit, deletion racing
+   a save, reordered delivery and repair from an empty peer. A stale
+   replica cannot erase work or recreate a closed branch by name. Keep
+   concurrent work available for recovery. Measure fork, first use,
+   cold reopen and retained bytes separately.
+
+**Two representation trials.** Keep both out of the stored contract
+until they pass.
+
+- [File identity in a view](sessions_plan.md#identity-and-state).
+  Start with the existing FileRef inside a selected session. Compare
+  durable links carrying a branch or exact revision with a stable
+  namespace identity per view. Neither needs new membership per branch.
+  Keep inherited identity for three-way comparison and disjoint new
+  births across writers. A local handle cannot serve as a durable link.
+- Try ordinary files for branch selections outside the trees they
+  select. Compare a direct retained selection. Exercise listing, rename,
+  conditional replacement, wait, conflicts and collection. A copied
+  digest neither pins its target nor grants access. Prove retention
+  across a crash without circular hashes, dangling heads or a second
+  editable index. [Store clones](store_plan.md#6-clones) have family
+  limits and do not clone ownership.
+
+### Sharing one directory
+
+Give Weather its own filesystem when it needs independent membership.
+Keep ordinary descendants together. Link its root into Personal beside
+Clock. Use [ordinary grants](spaces.md#one-tree-to-browse) to open it.
+For a directory already in Personal, offer an explicit
+[shared copy](sharing_plan.md#share-an-editable-directory).
+Avoid migration, forwarding old IDs and per-recipient history filters.
+
+Reproduce the [empty Weather replica](measurements/versioned-projects.md#empty-weather-replica)
+through real enrollment. Change Clock, then Weather. The recipient must
+admit Weather without Clock's names, bytes, writer sequence or ancestry.
+Never omit required parents. Test reconnect, rename, revocation, missing
+parents and a returning writer whose base predates compaction. Keep the
+existing scoped writer checks. Measure many inactive collections with
+only a few open before choosing how many owners to keep resident.
+
+### Small changes to ordinary files
+
+[Measured costs of whole files, packed spans and byte ranges](measurements/file-edits.md)
+
+Compare whole replacement, definition spans and general byte-range
+replacement on identical inputs. Try a group of nonoverlapping ranges
+with offsets relative to one observed body per file. Check bounds,
+result sizes, grants and all required base revisions before publication.
+Publish the resulting file versions and placements together. Retry a
+lost reply by request identity. A stale range must never be replayed
+against a newer body. Keep whole-file replacement for ordinary editors.
+
+Use ranges to share unchanged bytes. Concurrent replacements still
+produce file versions. A language-aware editor can merge those versions.
+Test the same operation on prose, Clock, SVG and G. Prefer generic ranges
+if costs are comparable. Neither a span ordinal nor a byte offset is a
+lasting identity.
 
 ### Editing and resolving
 
@@ -100,11 +176,19 @@ cycle and observed deletion rules.
 
 ### Cost and convergence
 
-Compare today's Source and paired filesystem with a compact representation
-for small values. Try storing short bodies alongside entries and sharing
-packed pages. Measure a file per definition against a namespace file
-with independently addressable definitions. Preserve exact namespace
-order and comments. Keep large assets out of small edit traffic.
+Compare today's Source and paired filesystem with compact small bodies
+and shared pieces. Count physical pages as well as logical records.
+Preserve exact order and comments. Keep large assets out of small edits.
+
+Exercise histories well beyond today's [1,024 groups](../src/sys/fs.g).
+Measure incremental publication, cold reopen and a late competing edit
+as history grows. [Faster context decoding](measurements/fs-group-context.md)
+alone leaves the capacity and retention questions open. Bound replay
+and working memory with checkpoints. Before pruning, prove recovery of
+current state, retained revisions, unresolved alternatives, merge bases,
+receipts and causal evidence needed by returning offline replicas.
+Keep published and installed pins independent. Silence from a peer
+cannot authorize reclamation.
 
 - Use 32, 64 and 96 byte values at increasing counts, then a real G
   tree with artwork. Include repeated writes to one key and sparse

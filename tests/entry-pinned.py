@@ -9,6 +9,8 @@ import subprocess
 import sys
 import uuid
 
+from compiler_checks import no_compiler
+
 base, profile = (Path(p).resolve() for p in sys.argv[1:])
 here = Path.cwd()
 fixture = "bootstrap/offline"
@@ -62,7 +64,7 @@ try:
         "offline: child 7", "bootstrap: G root ready", "cell 11: exit 0:")
     for marker in ("this is Bedrock " + sha("bedrock"), "the root " + root, *markers):
         assert marker in log, log
-    assert "cc-service:" not in log and "source: the source graph" not in log, log
+    assert no_compiler(log) and "source: the source graph" not in log, log
     visits = re.findall(r"offline: visit \d+", log)
     assert visits, log
     print(here, root, fixture, *visits, "pinned boot passed")

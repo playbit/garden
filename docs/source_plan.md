@@ -14,84 +14,162 @@ on a separate development profile. [Next steps](#the-installed-development-garde
 
 ## Versioned project directories
 
-**M12–13 design target (D).** I open Weather station, change
-`display/icon.svg` in a vector editor, save and run `display.main`.
-History shows my edit beside a teammate's change to `display.g`.
-Running yesterday's revision shows yesterday's icon. I can branch the
-project, try another version and merge it back. I can also send just
-the [function or namespace hash](sharing_plan.md#share-a-function-or-namespace).
+**M12–13 target for new projects.** I open Weather station, change
+`display/icon.svg` in a vector editor and run `display.main`. Yesterday's
+revision still shows yesterday's icon. My teammate can edit a definition
+in `display.g` with a text editor or by name. We see the same file.
+
+Choose a directory as the root of an activity. The filesystem owns the
+[files and their history](file_system_plan.md#versioned-directories).
+Source interprets a pinned revision as G, edits it and derives immutable
+[public source identities](source.md#sharing-source-by-hash). The compiler
+builds the selected program. No project node type or second editable tree.
+
+### From ordinary files to a program
+
+1. **Open.** Supply a directory grant. Names are relative to that root.
+   Moving the enclosing project cannot rename its G definitions. Pin
+   the language selection and exact external bindings with the revision.
+   Try one ordinary document for these inputs. Updating a dependency
+   is a reviewed edit. Never consult today's `main` to rebuild yesterday.
+2. **Save.** Keep a namespace in one byte-exact file. Save even malformed
+   text without a placeholder definition, whole-tree check or second
+   Source commit. Show diagnostics. Selecting an earlier runnable
+   revision is explicit. A file save alone publishes no public source.
+3. **Resolve.** Bind symbolic artwork within the same revision. Include
+   its immutable descriptor in the consuming definition's dependencies.
+   The vector editor needs only its file grant. Keep explicit
+   [Blob IDs](lang.md#blobs) exact. Test the binding before choosing
+   syntax. No editable asset table or path lookup at launch.
+4. **Select.** Rebuild indexes from the pinned inputs. Preserve full
+   names, comments, order, recursive groups and exact references.
+   Materialize immutable objects as programs need them. A missing
+   dependency is unavailable. Keep installed and published objects
+   independently of the project and derived indexes.
+
+### Preserving a reference across a structural edit
+
+In `x.g`, define `fn a -> int = 1`. In `x/mine/sub.g`, define
+`fn e -> int = a ()`. Add `fn a -> int = 9` in `x/mine.g` through
+Source. The existing call must still return 1.
 
 ```mermaid
 flowchart LR
-    A["Your edit to icon.svg"] --> D["Weather station revision 12"]
-    B["A teammate's edit to display.g"] --> D
-    D -->|"Publish display.main"| H["Public source hash H"]
-    H -->|"Open read-only"| R["Friend's copy"]
-    R -->|"Edit"| F["Friend's own branch"]
-    D -->|"Keep editing"| N["Revision 13"]
+  A["Add x.mine.a"] --> S["Source preserves the existing call to x.a"]
+  S -->|"Create x/mine.g"| G["One filesystem edit group"]
+  S -->|"Qualify the call in x/mine/sub.g"| G
+  G --> R["Pin the new directory revision"]
+  R --> H["Rebuild with the original caller hash"]
 ```
 
-Use an ordinary directory as the unit of work. Its owner publishes
-consistent, immutable [directory revisions](file_system_plan.md#versioned-directories).
-Source interprets a selected revision as G. Each mutable name has one
-owner. Avoid overlaying two writable trees or advancing a filesystem
-head and an independent Source ref for one save.
+Resolve against the original tree. Write `x.a ()` in the caller, as
+[today's export](source.md#2-the-language-namespaces-and-files) does.
+Check the base and grants for the whole edit. On a stale base, denied
+caller edit or interrupted publication, expose no partial refactoring.
+A standalone text save adding the nearer declaration can instead make
+the unchanged spelling call `x.mine.a`. Show that change in the semantic
+diff. An index cannot secretly give identical inputs different meanings.
 
-- **Open.** Supply a directory grant. Pin one revision including the
-  exact external dependency bindings and the language information
-  needed to read it. Resolve a moving dependency only on an explicit
-  update. Reopening a revision cannot depend on the current `main`,
-  the surrounding path or the author's machine.
-- **Edit.** A text editor and a definition editor see the same contents.
-  Save against the observed revision. A draft can contain incomplete
-  G. Preserve it, show diagnostics and keep the previous runnable
-  revision available by its own identity. Never run it silently in place
-  of a failed draft. Publish a move and its changed callers together.
-- **Bind.** Resolve a symbolic asset inside that snapshot, just as a
-  definition resolves its named references. Pin its immutable descriptor
-  in the dependency graph. A changed icon changes the source hashes of
-  its consumers. Unrelated definitions retain theirs. The vector editor
-  needs only the file grant. No path lookup at launch or second asset
-  import by the author. Today's [blob syntax](lang.md#blobs) stays exact.
-  Test the binding before choosing new syntax.
-- **Build.** Preserve [named references and source identity](source.md#sharing-source-by-hash),
-  ordered definitions, comments, recursive groups and structural merge.
-  Rebuilding an index from the same revision must reproduce the same
-  bindings and hashes. Keep published objects reachable independently
-  of any index. Keep data and deployment choices out of source identity.
-- **Branch.** Start an independent editable head sharing immutable
-  contents and ancestry. An alias follows the original. An ordinary
-  [file copy](file_system.md#copy) still assigns fresh file identities.
-  Compare explicit ancestry with existing copy semantics before making
-  Duplicate create a branch.
+The [host model test](../lang/test/edit_test.c) exercises the
+[edit planner](../lang/edit.h) against immutable files. Run
+`gmake _build/graphtest.ok` on the Mac. The reader must supply a complete
+resolved unit and be able to read it again with proposed bytes overlaid.
+A partial read cannot prove that every caller was considered.
 
-### Three independent experiments
+```mermaid
+flowchart LR
+  P["Pin with e calling x.a"] -->|add x.mine.a| T["Try the new file in memory"]
+  T -->|"a now names x.mine.a"| E["Splice x.a at the call"]
+  P -->|"original full form of e"| V["Compare every old definition"]
+  E -->|read both files again| V
+  V -->|same bindings| G["Two replacements conditional on the pin"]
+```
 
-Use the same input on each branch. Start with `display.g` containing
-`const FOO int = 123`, an unused second definition and an entry using
-`FOO` and `display/icon.svg`. Include an unrelated private sibling and an
-exact library dependency. Keep a control using today's explicit Blob ID.
-Sharing `display.main` should omit the unused definition. Sharing the
-`display` namespace should include it. Neither includes the sibling.
+The planner copies byte ranges from the original files, including free
+comments and whitespace. It uses the graph's move rules to compute the
+expected full forms. An in-place rename keeps its position. A definition
+moved to a different file takes its attached comments and goes last.
+A namespace move includes nested G files and binary leaves. If a local
+hides a new qualifier, retry with `@`. Refuse an edit whose result cannot
+be verified. A semantic diff compares full forms by name, so it shows
+`@x.a` changing to `@x.mine.a` even when the caller's file did not change.
 
-| Trial | Authoritative edits | Question |
-|---|---|---|
-| A · Source as files | Current Source session and commit | Can ordinary editors browse and save through a G view, including a named asset, without a mirrored workspace? |
-| B · Project file | One ordinary file whose body selects a Source commit | Can conditional replacement own a branch, retain its objects and preserve competing heads without also advancing a named ref? |
-| D · Versioned directory | Files and their causal history | Can a directory serve as the editable project and supply reproducible inputs at [small-entry cost](file_system_plan.md#versioned-directories)? |
+Only the fixture currently supplies pins and simulates publication.
+The filesystem must map paths at that pin to the observed entries,
+check grants and publish the whole group conditionally. The planner
+keeps no session, ref or binding table between calls.
 
-Run the edit above, a namespace move, concurrent edits to distinct
-definitions in one file and to the same definition, a branch and merge,
-an interrupted publication and a cold reopen. Compare the old and new
-hashes and bytes on a second instance. Test an incomplete draft and a
-missing dependency. Report unsupported cases. Compare latency, retained
-bytes, bytes sent and implementation removed against today's Source.
+### Branches and checkpoints
 
-Keep these disposable. Prefer D if it preserves the contracts at measured
-cost. B is a smaller alternative. A establishes what presentation alone
-can deliver. Retire separate mutable project refs and manual asset
-rebinding only as replacements pass. Avoid a second working copy inside
-Garden. Keep the host mirror, stored readers and existing pins working.
+Customize forks a selected revision. Use the
+[filesystem's branches](file_system_plan.md#branches-in-one-history)
+for drafts, named checkpoints and [review in Home](home.md#3-threads).
+An application supplies the meaning of a merge. The filesystem retains
+the inputs, publishes a reviewed result and replicates it.
+
+Anna and Ben both start at Weather 100. Both move `weather.read` to
+`weather.sensor.read`. Anna adds `trend`, Ben fixes `poll` and they
+change `scale` differently. Anna continues to A4 during review of A3.
+
+```mermaid
+flowchart LR
+  R["Weather 100"] --> A["Anna A3"]
+  R --> B["Ben B2"]
+  A --> L["Anna A4 stays on her branch"]
+  A -->|"Main advances to A3"| M["Resolve scale on a working branch"]
+  B -->|"Review B2"| M
+  M -->|"Main still at A3"| T["Main includes A3 and B2"]
+```
+
+1. Pin the exact source and target heads. An input already incorporated
+   needs no work. Fast-forward to a reviewed descendant. Otherwise use
+   a verified common ancestor. Stop for missing ancestry. Reuse
+   [Source's three-way rules](source.md#5-history-sync-and-merge).
+2. Keep the move once, take `trend` and `poll`, and ask about `scale`.
+   Recheck bindings even in unchanged callers. A clean merge can advance
+   directly. For conflicts, use an ordinary editable branch with the
+   pinned inputs and outstanding decisions. Leave both originals alone.
+   Reopen, edit, run, share or discard the proposal. Compiling it cannot
+   settle a decision. Keep conflict markers out of program text.
+3. Publish conditionally against the reviewed target. Record both inputs
+   as ancestors even when choosing one side's bytes. A repeat merge of
+   B2 does nothing. A4 remains for later review. If Main moved, retain
+   the prepared result, compare it with the new Main and review changes
+   again. Reuse decisions only where the reviewed inputs still match.
+
+**Refactoring trial.** Compare inference from deleted and added names,
+optional validated move evidence from the editor, and persistent
+definition IDs. Race a move with a fix, identical moves, different
+destinations with and without a caller, and two identical bodies.
+Today's name comparison can retain both destinations without a conflict.
+Expose ambiguity. Test plain text saves with no hints. Evidence may help
+propose a merge. It must never change a program's meaning or source
+hash.
+
+Resume a saved review on another machine. Keep unsaved editor
+state local. Test restart, discard and a late third edit.
+
+### Acceptance and retirement
+
+- Start with Weather station. Have `display.main` use the icon,
+  `const FOO int = 123` and an exact library. Include an unused definition
+  and a private sibling. Changing the icon must preserve unrelated
+  definition hashes. Drop indexes, restart and compare
+  bytes, diagnostics and hashes on another instance. Check
+  [function and namespace publication](sharing_plan.md#share-a-function-or-namespace).
+- Exercise the shadowing case, a move with callers and two offline edits
+  within one namespace. Compare with the existing graph operations.
+  Repeat on a real [installed Home](#the-installed-development-garden)
+  change before moving the editable system over.
+- As each project moves, stop advancing a parallel Source ref, meeting
+  per-replica refs and writing a Source working root or namespace tree
+  solely for draft recovery. Retire dedicated Source merge sessions
+  once an ordinary branch can resume an interrupted review after restart.
+  Use branch history for log and merge bases.
+  Retire Home's fixed project-ref list as ordinary entries take over.
+  Keep structural merge, published symbols, existing pins, boot choices,
+  the host mirror and [stored readers](store.md#the-source-graph) for
+  their callers.
 
 ## Sharing and boot from a source root
 
@@ -128,7 +206,7 @@ covers a draft that the new head fixes and a resolution across restart.
    [published name](#sharing-and-boot-from-a-source-root). Fetch the
    reviewed commit and the history needed to find the common base.
    Check identical commit identities on two machines, a moving name,
-   missing ancestry and [independent activation](machines_plan.md#one-account-across-instances).
+   missing ancestry and [independent activation](machines_plan.md#one-garden-across-many-instances).
    Stop on missing history before merging unrelated trees.
 
 ### Structural commits
@@ -541,6 +619,7 @@ working during the switch. Freeze the desktop `Services` record.
 
 | When this works | Delete |
 |---|---|
+| An installed Home change survives a [project branch, merge and cold rebuild](#acceptance-and-retirement) | Duplicate project history and Source ref updates for that path. Keep the installation's explicit boot selection. |
 | Both foundations start their own verified bootstrap and the same G source | Ordinary roots' `bedrock` declarations and generated Bedrock constants, inline foundation copies and [slot-driven Bedrock replacement](../bedrock/boot.c) as their last callers retire |
 | Retained builds cover preparation, selection, confirmation and return | Whole-slot copies, special header-only writes, the separate previous-header index and fixed trial storage |
 | A second installation [starts the exact result offline](sharing_plan.md#two-installation-experiment) | Rediscovery and recompilation of an already approved build on the destination. Keep explicit binary export for its own callers. |

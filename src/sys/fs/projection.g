@@ -61,7 +61,7 @@ const WITNESSES int = tree.NODES + GENERATIONS
 
 global witnesses buffer WITNESSES Witness
 
-fn signature row resolver.Row, heads slice Body -> std.fs.Digest = {
+fn signature row ref resolver.Row, heads slice Body -> std.fs.Digest = {
   var bytes = arr 415 byte
   store bytes 0 (load u64 "GRDNREV1" 0)
   store bytes 8 filesystem
@@ -83,7 +83,7 @@ fn signature row resolver.Row, heads slice Body -> std.fs.Digest = {
   digest
 }
 
-fn revision row resolver.Row, heads slice Body -> std.fs.Token = {
+fn revision row ref resolver.Row, heads slice Body -> std.fs.Token = {
   use std.fs
   if epoch_archive.active () then return epoch_archive.revision row heads
   if row.file.id == 1 && row.direct.clock == 0 then return fs.Token { try decode fs.Epoch filesystem, 18446744073709551615 }
@@ -110,7 +110,7 @@ fn remember changes view resolver.Fact, rows view resolver.Row, heads view resol
   }
 }
 
-fn bindingchanged node int, r resolver.Row -> bool = {
+fn bindingchanged node int, r ref resolver.Row -> bool = {
   if node <= 0 then return node < 0
   let b = ref tree.bindings[tree.nodes[node].binding]
   b.retired != 0 || tree.nodes[b.parent].id != r.parent || !blobs.same b.name r.name
@@ -119,7 +119,8 @@ fn bindingchanged node int, r resolver.Row -> bool = {
 fn room rows view resolver.Row -> bool = {
   var births = 0
   var bindings = 0
-  for r in rows {
+  for i in 0..rows.len {
+    let r = ref rows[i]
     let n = tree.byid r.file.id
     if n < 0 then births = births + 1
     if bindingchanged n r then bindings = bindings + 1
@@ -162,7 +163,8 @@ fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, co
     push tree.nodes tree.Node { id = r.file.id }
     if nextid >= 2 && r.file.id >= nextid && r.file.id <= lastid then nextid = if r.file.id == 9223372036854775807 then 0 else r.file.id + 1
   }
-  for r in rows {
+  for i in 0..rows.len {
+    let r = ref rows[i]
     let id = r.file.id
     let n = tree.byid id
     let node = ref tree.nodes[n]
@@ -193,6 +195,7 @@ fn install saved ref Saved, rows view resolver.Row, heads view resolver.Head, co
     node.head = versions.len
   }
   push history (copy saved)
+  changed ()
 }
 
 -- Compare all mounted forward rows, including binding names, selected

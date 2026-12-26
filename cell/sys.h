@@ -1388,8 +1388,8 @@
     19 /* build Channel; path to init contains Source, init, Bedrock byte hashes, gateway, \
           vault and clipboard code hashes, then the G first cell byte hash */
 /* Optional grants for init's filesystem mount, in path. */
-#define SYS_BOOT_FS_MOUNT                                                   \
-    20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
+#define SYS_BOOT_FS_MOUNT                                                  \
+    20 /* path: fresh 16-byte boot nonce, then the operator's fsids= value \
         */
 #define SYS_BOOT_SOURCE_ASSETS                                                             \
     22 /* init to source: its filesystem session for public blobs, and the private channel \
@@ -1499,7 +1499,9 @@
 #define SYS_INPUT_MOVE    1  /* x, y: the pointer */
 #define SYS_INPUT_BUTTON  2  /* code: SYS_BUTTON_*; value: 1 down, 0 up */
 #define SYS_INPUT_WHEEL   3  /* code: 0 vertical, 1 horizontal; value: pixels, positive away */
-#define SYS_POINTER_TOUCH 1u /* move, button or wheel from a direct touchscreen */
+#define SYS_POINTER_TOUCH 1u /* plus device number for a multitouch panel */
+#define SYS_TOUCH_DEVICES 8  /* evdev devices, numbered from 1; INPUT_WRITE uses 0 */
+#define SYS_TOUCH_SLOTS   16 /* all slots in one 192-byte payload */
 #define SYS_WHEEL_PAN     2u /* three-finger horizontal wheel, addressed to the desktop */
 #define SYS_WHEEL_SKY     3u /* four-finger vertical wheel, addressed to the desktop */
 /* Wheel phase is zero for unphased devices. Begin, end and cancel can
@@ -1515,6 +1517,7 @@
 #define SYS_BUTTON_MIDDLE 2
 #define SYS_BUTTON_RIGHT  3
 
+#define SYS_INPUT_TOUCH       6 /* code: device; touches: one complete slot snapshot */
 #define SYS_INPUT_COMPOSITION 5 /* code: action; mark_generation, before, start/end and UTF-8 */
 #define SYS_INPUT_MARK        0
 #define SYS_INPUT_DECIDE      1
@@ -2004,7 +2007,11 @@ struct sys_cell_spawn {                /* 480 bytes */
     /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
     #define SYS_KEY_TEXT_MAX 32u       /* one host key's UTF-8 bytes, counted and never split */
     #define SYS_KEY_NAMED    0x110000u /* unidentified, or plus a KEY_* code for a named key */
-struct sys_input {                     /* 240 bytes */
+struct sys_touch {
+    uint32_t id;   /* 0 vacant, otherwise tracking ID + 1 */
+    int32_t  x, y; /* Display pixels */
+};
+struct sys_input { /* 240 bytes */
     uint32_t kind;
     uint32_t code;
     int32_t  value;
@@ -2018,12 +2025,14 @@ struct sys_input {                     /* 240 bytes */
     union {
         uint32_t logical; /* layout character, or SYS_KEY_NAMED + code; 0 asks for the system map */
         uint32_t before;  /* composition: whole graphemes before the caret */
-        uint32_t pointer_source; /* move, button, wheel: zero for mouse or SYS_POINTER_TOUCH */
+        uint32_t
+            pointer_source; /* move, button, wheel: zero for mouse, SYS_POINTER_TOUCH + device */
     };
     uint32_t text_size; /* counted UTF-8 for a key down, repeat or composition */
     union {
-        uint8_t text[SYS_KEY_TEXT_MAX]; /* key text retains its 32-byte limit */
-        uint8_t mark[SYS_MARK_TEXT_MAX];
+        uint8_t          text[SYS_KEY_TEXT_MAX]; /* key text retains its 32-byte limit */
+        uint8_t          mark[SYS_MARK_TEXT_MAX];
+        struct sys_touch touches[SYS_TOUCH_SLOTS];
     };
     union {
         struct {

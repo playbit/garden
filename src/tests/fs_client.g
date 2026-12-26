@@ -5,8 +5,8 @@ fn connected root ref std.fs.Root -> std.fs.Session = {
 }
 
 fn admissions root ref std.fs.Root = {
-  var peers = arr 7 opt std.fs.Session
-  for i in 0..7 { peers[i] = Some (connected root) }
+  var peers = arr fs_wait.OTHERS opt std.fs.Session
+  for i in 0..peers.len { peers[i] = Some (connected root) }
   let status, extra = std.fs.session root
   assert status == std.fs.Full
   if let _ = extra then panic "excess session"
@@ -119,8 +119,8 @@ fn revisions root ref std.fs.Root, s ref std.fs.Session = {
       try send tx fs.Request { op = fs.CLOSE, file = writer, mode = fs.SYNC, request = id 2 }
     } else panic "expected a writer session"
     drop writerport
-    var receipt = fs.recover s (id 2)
-    while receipt.status == fs.Missing { receipt = fs.recover s (id 2) }
+    assert fs.wait s fs.FileRef { old.filesystem, old.file } old.revision == fs.Ok
+    let receipt = fs.recover s (id 2)
     assert receipt.status == fs.Ok
     let fresh = receipt.info
     var hex = arr 64 byte
@@ -261,7 +261,9 @@ fn main channelroot wchan std.fs.Attach = {
     let pending = opened (ref s) "note" fs.WRITE (fs.any ())
     put (ref s) pending 0 "partial"
     print "fs: waiting for service restart\n"
-    while (fs.info (ref s) pending).status == fs.Ok { }
+    let note = fs.info (ref s) live
+    assert note.status == fs.Ok
+    assert fs.wait (ref s) fs.FileRef { note.info.filesystem, note.info.file } note.info.revision == fs.Offline
     var reopened = connected (ref root)
     let later = opened (ref reopened) "note" fs.READ (fs.any ())
     assert (fs.info (ref reopened) pending).status == fs.Stale

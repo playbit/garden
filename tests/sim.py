@@ -84,7 +84,7 @@ def refusals():
         need(said.stdout + said.stderr, f"{word.split('=')[0]}= does not go with sim=", word)
         if said.returncode != 2:
             sys.exit(f"sim.py: FAILED: {word}: status {said.returncode}, not 2")
-    together(refused, ("quic=0", "vault=0", "window=1", "input=_build/x", "dhcp=1", "peer=0", "panel=1"))
+    together(refused, ("quic=0", "vault=0", "window=1", "input=_build/x", "dhcp=1", "peer=0", "panel=1", "paired=trial"))
     used = subprocess.run(["./run.sh", "incognito=1", "timeout=20", "sim=1", "_build/tests/hello.bin"], cwd=ROOT,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
     need(used.stdout + used.stderr, "sim=: the store is not a blank one made for this run", "a used store")

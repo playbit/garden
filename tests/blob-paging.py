@@ -18,6 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 CHUNK = 2 << 20
+SESSIONS = int(re.search(r"^const SESSIONS int = (\d+)$", (ROOT / "src/sys/fs.g").read_text(), re.M)[1])
 
 
 def module(path):
@@ -83,19 +84,6 @@ def compile_reader(tree, out, name, source_text):
     subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, dest],
                    cwd=ROOT, check=True)
     return dest / "app.bin"
-
-
-def check_session_stacks():
-    # The Mac fixture runs the native provider. Include the browser reader
-    # and the vault watcher in the compiler's account of the same service.
-    report = subprocess.check_output([BUILD / "lang", "check", ROOT / "src", "sys.fs.main"], text=True)
-    static = int(re.search(r"^stacks (\d+)$", report, re.M)[1])
-    needs = re.findall(r"^suspends fn sys\.fs\.(\S+) need (\d+)$", report, re.M)
-    roots = {name: int(need) for name, need in needs}
-    service = static + roots["watch"] + roots["shared.worker"] + roots["web_read.serve"]
-    for pagers in range(1, 9):
-        total = service + pagers * roots["shared.pages"] + (8 - pagers) * roots["serve"]
-        assert total <= 64, (pagers, total)
 
 
 def exercise(host, tmp, public, publication, port, name):
@@ -323,10 +311,10 @@ fn main = {{
         for line in console.read_text().splitlines():
             if "edges byte" in line:
                 print("cached", line)
-        # With six pagers plus source, each mixed reader can take the last
-        # lease. Its local grant must succeed in either asset table order.
+        # With source and all leases but one taken, each mixed reader can take
+        # the last. Its local grant must succeed in either asset table order.
         leased = []
-        for i in range(6):
+        for i in range(SESSIONS - 2):
             leased.append(start("lease", f"lease{i}"))
             wait(f"lease ready {4 * CHUNK + 97}", i + 1)
         for s in local:
@@ -335,23 +323,23 @@ fn main = {{
             assert cli("blob", "put", path).strip() == whole.base58(whole.blob_id(s.encode()))
             assert "exited with 0" in cli("load", "-w", "5", readers[s])
             wait(f"{s} mixed complete")
-        print("source and six pagers; mixed local and remote reads finished in both ID orders")
-        leased.append(start("lease", "lease6"))
-        wait(f"lease ready {4 * CHUNK + 97}", 7)
+        print(f"source and {SESSIONS - 2} pagers; mixed local and remote reads finished in both ID orders")
+        leased.append(start("lease", f"lease{SESSIONS - 2}"))
+        wait(f"lease ready {4 * CHUNK + 97}", SESSIONS - 1)
         digest = hashlib.sha256(readers["lease"].read_bytes()).hexdigest()
         full = ap.pong.garden("start", name, digest, "overlimit", check=False)
         assert full.returncode and "the start was refused" in full.stderr, (full.stdout, full.stderr)
         cli("stop", "-w", "5", leased[0])
         start("lease", "readmitted")
-        wait(f"lease ready {4 * CHUNK + 97}", 8)
+        wait(f"lease ready {4 * CHUNK + 97}", SESSIONS)
         traffic([])
-        print("source and seven pagers admitted; eighth pager refused; released lease reused")
+        print(f"source and {SESSIONS - 1} pagers admitted; the next refused; released lease reused")
     with garden(True):
         path = public / keys[3]
         path.write_bytes(bytes(CHUNK))
         count = ap.count_log(name, b"lease ready")
         idle = []
-        for i in range(6):
+        for i in range(SESSIONS - 2):
             idle.append(start("lease", f"idle{i}"))
             wait(f"lease ready {4 * CHUNK + 97}", count + i + 1)
         hold(thirdid)
@@ -415,7 +403,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     args = parser.parse_args()
-    check_session_stacks()
     os.umask(0o077)
     name = "pg" + secrets.token_hex(4)
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:

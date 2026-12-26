@@ -1,12 +1,13 @@
--- A window program owns one presentation. Its only grants are the
--- two scene endpoints. File sessions have their own owners and views.
+-- Ordinary launches get only the scene endpoints. The text editor
+-- also receives a file grant and handles requests to close its window.
 type Window = rec
   scene u32,
   space int,
   title buffer 64 byte,
   branch buffer 64 byte,
   hash arr 32 byte,
-  child opt cell
+  child opt cell,
+  request opt wchan bool
 
 global windows arr files.VIEWS Window
 global control opt wchan std.scene.host.Boot
@@ -46,6 +47,47 @@ fn start window int, entry arr 32 byte, label str, space int = {
   } else note window "Preparation is unavailable in this Garden."
 }
 
+-- Keep the root in Home. Attach away from the UI and check the
+-- filesystem as well as the numeric ID before moving the session.
+fn scoped supplied std.fs.Root, target std.fs.FileRef, name buffer 255 byte, reply wchan starter.Started -> bool = {
+  use std.fs
+  var root = supplied
+  let status, access = fs.subtree (ref root) target.file
+  if status != fs.Ok then return send reply starter.Started { status = status }
+  var session = try access
+  let file = fs.lookup session target.file
+  if file.status != fs.Ok then return send reply starter.Started { status = file.status }
+  let closed = fs.close session file.file 0 { }
+  if closed.status != fs.Ok then return send reply starter.Started { status = closed.status }
+  if file.info.file != target.file || !std.ap.equal file.info.filesystem target.filesystem then return send reply starter.Started { status = fs.Conflict }
+  let waiting, observer = fs.readonly (ref root) target.file
+  if waiting != fs.Ok then return send reply starter.Started { status = waiting }
+  run { grant = session, watch = try observer, target = target, name = name, reply = reply }
+}
+
+-- The browser supplies a resolved identity and a label for display.
+-- Never grant a whole volume or truncate a UTF-8 character in the rail.
+fn edit window int, root std.fs.Root, target std.fs.FileRef, name str = {
+  assert frame.isbrowser window
+  if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
+  if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."
+  if !drawings.room () then return note window "Close a window to make room, then try again."
+  if control then {
+    var label = buffer 255 byte
+    for b in name { push label b }
+    var end = look.min name.len 64
+    while end > 0 && end < name.len && name[end] & 192 == 128 { end = end - 1 }
+    owner = window
+    pending = 0
+    title = look.words name[0..end]
+    hash = sourceof text_editor.main
+    let reply, result = channel starter.Started 1
+    started = Some result
+    job = Some (spawn coro scoped root target label reply)
+    note window ""
+  } else note window "Windows are unavailable in this Garden."
+}
+
 fn cancel = {
   job = None
   results = None
@@ -57,8 +99,8 @@ fn cancel = {
 
 -- Resolving the starter itself can suspend, too. Cancellation drops
 -- this task's Cell handle and closes the private reply in Home.
-fn run program cap prog std.start.Grants, reply wchan starter.Started -> bool = {
-  if let worker = spawn prog starter.main starter.Request { program, reply } then {
+fn run request starter.Request -> bool = {
+  if let worker = spawn prog starter.main request then {
     let _ = await worker
     return true
   }
@@ -83,7 +125,7 @@ fn ready answer opt Prepared = {
       }
       let reply, result = channel starter.Started 1
       started = Some result
-      job = Some (spawn coro run program reply)
+      job = Some (spawn coro run { program = Some program, reply = reply })
       return
     }
   }
@@ -121,6 +163,8 @@ fn open answer opt starter.Started = {
   cancel ()
   if let value = answer then {
     var app = value
+    if app.status == std.fs.Full then return note window "Too many files are open. Close a file and try again."
+    if app.status != std.fs.Ok then return note window "Could not open this file. Check the selection and try again."
     var slot = -1
     for i in 0..files.VIEWS {
       if windows[i].scene == 0 then {
@@ -140,7 +184,7 @@ fn open answer opt starter.Started = {
       data.add (ref label) "   ·   Trial   /   "
       data.add (ref label) (programs.pretty branch)
     }
-    windows[slot] = Window { id, space, label, branch, hash, app.child }
+    windows[slot] = Window { id, space, label, branch, hash, app.child, app.request }
     select {
       send control std.scene.host.Boot { kind = u32 BootClient, cell = id, send = app.down, recv = app.up } ok => if !ok then {
         windows[slot] = Window { }
@@ -157,6 +201,18 @@ fn open answer opt starter.Started = {
     return
   }
   note window "The program could not start. Check its source and try again."
+}
+
+-- Multiple clicks can share one outstanding request. Keep the scene
+-- and Cell handle until the editor accepts and actually exits.
+fn requestclose i int = {
+  if windows[i].request then {
+    select {
+      send windows[i].request true _ => { }
+      default => { }
+    }
+    frame.open (frame.APP - i)
+  } else close i
 }
 
 fn close i int = {

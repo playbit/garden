@@ -1,15 +1,17 @@
 # G2 · compiling inside Garden
 
-Source checks G and emits C. A guest Linux service runs the pinned static
-Clang and LLD, one fresh process per phase. Init owns the executable cache
-and decides what runs. A checkout can also bootstrap the Garden image
-and create independent ELF references with the build machine’s toolchain.
+The [native G compiler](../src/sys/compiler/guest.g) builds applications
+and selectable runtimes in a fresh Garden cell on each miss. Source
+independently checks the graph, prepares the input and verifies the
+result. Init owns the executable cache and decides what runs. The host
+still bootstraps the image with the C compiler and builds separate
+LLVM controls for qualification.
 
 ## The private compiler endpoint
 
-The normal and packaged initramfs carry the Linux service, static helper,
-ordered runtime objects, linker script, and the headers reached by the G
-emitter. The SDK identity covers their names, order and bytes. The runner
+The normal and packaged images embed the G compiler, ordered support
+objects, bootstrap page and target descriptor in Source. They carry the
+Linux service for startup authentication. The runner
 verifies private copies of the kernel and initramfs against the bundle
 manifest, checks the boot options and provisions a cache key on console
 port 8. Only the 32-byte profile key travels on that device. Inside the
@@ -18,8 +20,7 @@ pipes and exposes those pipes as a single private Garden endpoint.
 
 The optional [browser compiler image](web.md#compiling-in-the-browser)
 uses the web target's instruction set and generates its own cache key
-for the ephemeral store. It uses the same private endpoint and worker
-filesystem confinement.
+for the ephemeral store. It uses the same private endpoint and child protocol.
 
 While the port is attached, the bootstrap permits only a vouched-for
 Bedrock binary to execute, including on a boot-slot restart. A root that
@@ -44,9 +45,25 @@ Across VM launches this requires the same persistent profile key.
 [Boot-slot selection](../bedrock/boot.c)
 · [Root binaries and role wiring](../apps/init.c)
 
-Apps and the gateway may ask for a program by identity. The vouched-for
-source cell resolves it in the graph and writes its checked emitter
-output to the port. Init accepts build results on its private Channel
+Apps and the gateway may ask for a program by identity. After checking
+the root and its direct start requirements, [Source](../apps/source_native.h)
+forks a child with read-only Memory and one reply Channel. A 104-byte
+header describes the target, request kind, input lengths and any selected
+runtime. The payload contains the root and its length-prefixed immutable
+records, followed by the default page when needed and the link objects.
+A standalone runtime uses three roots and the union of their records.
+The trusted child entry drops both Spaces inherited by an unnamed fork
+before calling G, revoking the runtime heap mapping too. The compiler
+receives no handle for the store, compiler service or cache.
+
+Source waits for both the reply and successful child exit. A successful
+reply carries the length and a read-only Memory object. Source checks
+the size, copies and hashes the bytes, then verifies the program and
+blob metadata. Diagnostic replies carry no capability. Errors, a full
+completion queue or deadline expiry release the job without publishing.
+The job budget is 120 seconds.
+
+Init accepts build results on its private Channel
 to that source cell. The binary follows its result in pieces of
 `INIT_TRANSFER_SIZE`, a megabyte, through the Memory object the two
 share: init asks for each piece by its offset and writes it into the
@@ -57,7 +74,8 @@ its end of the Channel gives the rest up. [The exchange](../cell/build_cache.h)
 sequenceDiagram
   participant I as Init
   participant S as Source cell
-  participant H as Guest compiler service
+  participant H as Linux startup service
+  participant G as G compiler child
   H-->>I: Private boot preface with instance key and SDK fingerprint
   I-->>H: Acknowledge complete preface
   I->>S: Grant build endpoint, private reply memory and checked front-end identity
@@ -65,9 +83,10 @@ sequenceDiagram
   I->>I: Lookup code hash and active toolchain
   alt Cache miss
     I->>S: Build this code hash
-    S->>S: Resolve frozen graph root, check hash, emit C and record starts
-    S->>H: BUILD with emitted C
-    H-->>S: BINARY with digest and bytes, or ERROR
+    S->>S: Resolve frozen graph root, check hash and record starts
+    S->>G: Read-only snapshot and target inputs
+    G-->>S: Read-only binary or diagnostic
+    S->>S: Verify child exit and result
     S-->>I: Checked result and starts, or diagnostic
     loop each megabyte of the binary
       I->>S: The piece's offset
@@ -80,6 +99,13 @@ sequenceDiagram
     I-->>I: Complete the request with its hash and reason
   end
 ```
+
+### Linux service and LLVM control
+
+The development image stops after INFO. A separately signed
+[comparison image](../tests/compiler/source.py) includes the previous
+Source, Clang, LLD, headers and link inputs. Only this control uses
+BUILD, BINARY and ERROR on the service connection.
 
 **Wire format.** One in-flight build per instance. Each record starts
 with 16 bytes: literal `GBD1`, then little-endian u32 kind, request ID
@@ -98,7 +124,7 @@ ends the request.
 |---|---:|---|
 | Service | 0 | 1 = setup or tool launch failed, 2 = job I/O failed, 3 = deadline expired, 4 = invalid output (including a wrong entry address or an oversized binary). |
 | Compile | 1 | C compiler termination. |
-| Link | 2 | Linker or entry-point checker termination. The installed SDK's combined flat-link helper uses this stage. |
+| Link | 2 | Linker or entry-point checker termination. The LLVM control's combined flat-link helper uses this stage. |
 | Flatten | 3 | Separate objcopy termination. |
 
 For stages 1–3, a normal nonzero tool exit is its exit code (1–255).
@@ -120,9 +146,9 @@ queued. A premature reply cannot overwrite the unit during upload.
 A translation unit can span many fills of the 4 KiB output ring.
 The first header byte starts a single monotonic deadline for input,
 compilation and linking. The budget is 120 seconds. The
-[installed Pi 5](running.md#edit-and-restart-the-pi-desktop-locally)
-uses 900 seconds because a cold Home build exceeded 360 seconds on
-the board. Its seed uses the same worker and budget. Garden's Linux
+[editable Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
+uses the G compiler in a child of Source and only uses the service
+for its startup grant. Garden's Linux
 kernel omits `setitimer`, so the service polls the pipes and each child's
 pidfd with the remaining time. It kills and reaps an overdue child and
 discards the job's scratch files. The reply pipe has one extra second
@@ -173,14 +199,12 @@ The ref-qualified SDK build produced 75,288 bytes with plain SHA-256
 a compositor client drew Clicker's first frame and exited 0.
 [Finding programs](source.md#11-finding-programs) · [Init cache](../apps/init.c)
 
-1. **Select the toolchain.** H is the digest of the guest SDK manifest.
-   The static helper includes Clang, LLD, libc++ and the cc1 flags.
-   The ordered object list is itself a manifest entry. The service, headers,
-   runtime objects and linker script also contribute to H. In particular,
-   the guest linker script supplies the [bootstrap runtime](project.md#bedrock-and-runtime)
-   digest and addresses for the relocations in the guest entry object
-   and its callers. Changing the bootstrap runtime changes the SDK identity
-   without changing the program hash.
+1. **Select the toolchain.** The [image builder](../linux/compiler/grant.py)
+   hashes the NUL-terminated tag `garden-native-v1` followed by five SHA-256
+   digests in order. These cover the service, its empty object list,
+   the native object bundle, target descriptor and bootstrap runtime.
+   This gives H. The LLVM control has a separate identity covering its
+   [worker manifest](../linux/compiler/image.py).
    Init hashes the actual source-cell binary it launches (S) and
    takes H from the trusted port's private preface. Source computes T
    independently from S and its public INFO. The active ID is
@@ -206,14 +230,13 @@ a compositor client drew Clicker's first frame and exited 0.
 3. **Miss.** The source cell resolves the requested P against a retained
    graph snapshot. A hash-only request checks installed and on-demand closures
    before main, live edit sessions and historical commits. Init gives Source
-   an absolute deadline of the worker budget plus 30 seconds.
-   Source reserves the full worker budget
-   and its one-second terminal reply allowance before submitting any C.
+   an absolute deadline of the build budget plus 30 seconds.
+   Source reserves the job budget and a one-second reply allowance.
    An expired lookup releases its graph readers and leaves the port available.
    Recompute P before
    emission and retain the snapshot through completion. Source returns
    the checked program's direct start hashes alongside the successful
-   result. It verifies the worker's B. Init copies into private memory,
+   result. It computes B from the checked bytes. Init copies into private memory,
    independently checks B and validates the matching P, T, dependency
    count and total entry size before tagging and publishing the complete
    entry in one KV transaction. The same verified-object start path
@@ -270,7 +293,10 @@ explicit builds. Init returns only B on a hit. On a miss Source returns B
 after init acknowledges admission. Both paths require the declared Bedrock
 digest to match before returning B for launch. Explicit export can still
 target another Bedrock. The gateway starts B under the requested
-label before another request can collect it.
+label before another request can collect it. For a default link the
+gateway marks this private start so init can authenticate the row for
+the exact B and prepare its declared children. A direct byte start
+continues to work without consulting the compiler.
 
 [Edit and build in Garden](running.md#edit-and-build-in-garden) uses
 a runtime BUILD followed by a START with a link request. The gateway
@@ -287,7 +313,7 @@ sequenceDiagram
   opt Use a different runtime
   C->>G: src runtime trial
   G->>S: Build runtime at trial
-  S->>W: Checked sys.runtime functions and ABI wrappers
+  S->>W: Three sys.runtime roots and source records
   W-->>S: Packed descriptor and one page or less of code
   S->>I: Store by byte hash R
   S-->>G: R
@@ -300,7 +326,7 @@ sequenceDiagram
     I-->>S: Verified app hash B
   else Miss
     I-->>S: Cache miss or three checked addresses for R
-    S->>W: Checked app and any selected runtime symbols
+    S->>W: App snapshot and any selected runtime addresses
     W-->>S: Linked app
     S->>I: Store B and authenticate the binding
   end
@@ -314,20 +340,16 @@ sequenceDiagram
 The runtime build checks the three signatures together. Read-only inputs
 are borrowed `str` values and destinations are `view byte`. The wrappers
 supply the byte counts and return the destination for memcpy and memset.
-Bounds checks trap locally. The guest [linker script](../linux/compiler/guest.ld.S)
-places the descriptor immediately before the runtime address. Only the
-code is mapped. The runtime supplies its own entry, so section collection
-discards the ordinary cell startup. Extra app sections, writable storage
-and implicit calls to memory primitives fail the link. For example, zeroing
-a local array in `memset` can otherwise make `memset` call itself. The
-worker still accepts only checked emitter output on its existing private
-port.
+Bounds checks trap locally. The [runtime compiler](../src/sys/compiler/ssa/source.g)
+accepts only its restricted set of operations. It cannot generate
+recursive calls through implicit memory helpers. The descriptor precedes
+the entry points. Only the code is mapped.
 
 For a selected app, init reads R through the frozen binary path and
 checks its ISA, export names and instruction addresses. Both sides derive
 `T' = SHA256("garden-link-v1" || T || R)` with no terminating zero.
 A miss links ordinary direct calls. Only the three verified addresses
-and four digest words enter the fixed symbol definitions. Source verifies
+and the runtime digest enter the native link. Source verifies
 the resulting header before init authenticates the row under (P, T').
 Default builds continue to use (P, T). P stays independent of R.
 The gateway starts by B before serving another request, including
@@ -350,6 +372,14 @@ at [admission](source.md#11-finding-programs).
 `CELL_SPAWN`. A selected caller can start only a reachable entry by P.
 Absence is final. [Explicit preparation](system.md#preparing-and-starting-software)
 obtains additional software before admission.
+
+When a development start names P and its authenticated row has direct
+requirements, init prepares the whole selection before replacing the
+running label. For example, starting `tests.prog_spawn.main` also prepares
+the reader and writer. The parent's first spawn can then use the writer
+even when the parent decoded its identity from bytes. A display client
+keeps the same selection across a desktop restart. Starting raw bytes by
+their digest does not authorize a search for other programs.
 
 **Explicit preparation.** With a trusted Source build port, init
 offers the gateway a separate send-only Channel in the optional
@@ -388,7 +418,7 @@ sequenceDiagram
 
 A miss stays inside H. The checker already computed the hashes of
 named program targets there. Consecutive misses can reuse its verified
-model while it fits alongside emitted code. A displaced model costs
+model while it fits alongside the compiler input. A displaced model costs
 another read of H. A hit still has to authenticate each binding.
 
 Init checks the current pin and entry key after building, then acquires
@@ -402,7 +432,7 @@ service, keep H for source display and recheck its choice before granting
 access. Admission checks the structural argument and borrows the handle.
 
 **Temporary legacy path.** An unselected caller can use a boot entry.
-Only a bare miss there (`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
+Only the C backend handles a bare miss there (`SYS_E_NO_PROGRAM`) by waiting on a private
 `PROGRAM_RESOLVE` reply. The request must name `SYS_OBJ_PROGRAM` as its
 result kind. Bedrock refuses a status-only request before allocating
 a reply endpoint. Siblings keep running. G rebuilds the message
@@ -477,7 +507,7 @@ optional final argument selects another ref, session or commit. The source
 cell verifies the binary's SHA-256. The CLI writes the bytes atomically
 and prints the path. On failure it writes the diagnostic to stderr and
 returns a nonzero status. Source computes the program hash and looks it up in
-init’s authenticated cache before emitting C. A hit returns checked bytes.
+init’s authenticated cache before starting a compiler cell. A hit returns checked bytes.
 On a miss, init admits the checked result by the same path as a start, and
 acknowledges the committed row before Source returns bytes to the caller.
 
@@ -493,8 +523,8 @@ sequenceDiagram
     I-->>S: Read-only verified binary
   else Miss
     I-->>S: Compile
-    S->>W: Emitted C
-    W-->>S: Flat binary and digest
+    S->>W: Frozen records and link inputs
+    W-->>S: Read-only flat binary
     S->>I: Checked metadata and bytes
     I-->>S: Cache commit acknowledged
   end
