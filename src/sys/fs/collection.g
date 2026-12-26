@@ -216,7 +216,9 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     projection.installview view views.rows views.heads viewrows viewheads count gen
     views.rows = viewrows
     views.heads = viewheads
-    views.slots[view].shown = views.packed ready
+    let slot = ref views.slots[view]
+    slot.shown = views.packed ready
+    for j in 0..slot.seen.bits.len { slot.seen.bits[j] = slot.seen.bits[j] | slot.shown.bits[j] }
   }
   publication.rows = rows
   projection.currentheads = heads
