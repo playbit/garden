@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-#include "lang/edit.h"
+#include "lang/edit_merge.h"
 #include "lang/graph_in.h"
 
 struct fixture {
@@ -107,8 +107,13 @@ static struct checker* overlay(void* context, const struct edit_group* edits) {
 /* The only visible write is the switch from one complete collection to the
  * next. Cut power after staging any number of files, including the last. */
 static bool publish(
-    struct inputs* live, const uint8_t revision[32], const char* denied, uint32_t cut) {
-    if (memcmp(group.revision, revision, 32))
+    struct inputs* live,
+    const uint8_t  revision[32],
+    const uint8_t  other[32],
+    const char*    denied,
+    uint32_t       cut) {
+    if (memcmp(group.revision, revision, 32)
+        || memcmp(group.other, other ? other : graph_zero_hash, 32))
         return false;
     for (uint32_t i = 0; i < group.count; i++) {
         if ((denied && !strcmp(group.files[i].path, denied)) || i == cut)
@@ -158,12 +163,12 @@ static void shadow(struct graph* g) {
     assert(group.count == 2);
     expect_file("x/mine.g", nearer);
     expect_file("x/mine/sub.g", "fn e -> int = x.a ()\n");
-    assert(!publish(&live, (uint8_t[32]){ 2 }, NULL, UINT32_MAX));
-    assert(!publish(&live, base.revision, files[1].path, UINT32_MAX));
+    assert(!publish(&live, (uint8_t[32]){ 2 }, NULL, NULL, UINT32_MAX));
+    assert(!publish(&live, base.revision, NULL, files[1].path, UINT32_MAX));
     for (uint32_t cut = 0; cut <= group.count; cut++)
-        assert(!publish(&live, base.revision, NULL, cut));
+        assert(!publish(&live, base.revision, NULL, NULL, cut));
     assert(!live.edits);
-    assert(publish(&live, base.revision, NULL, UINT32_MAX));
+    assert(publish(&live, base.revision, NULL, NULL, UINT32_MAX));
     assert(!graph_import(g, "draft", NULL, load, &live));
     caller_hash(g, after);
     assert(!memcmp(before, after, 32));
@@ -325,10 +330,134 @@ static void moves(struct graph* g) {
     expect_file("x/sub.g", "fn  e x int -> int = @x.a () + x -- a ()\n\nfn a -> int = 9\n");
 }
 
+static void offline(void) {
+    struct fixture common[] = {
+        { "x.g", "-- Pair\n\nfn  a -> int = 1\n\n-- Right\nfn b -> int = 2\n" }, { NULL, NULL }
+    };
+    struct fixture left[] = {
+        { "x.g", "-- Pair\n\nfn  a -> int = 10\n\n-- Right\nfn b -> int = 2\n" }, { NULL, NULL }
+    };
+    struct fixture right[] = {
+        { "x.g", "-- Pair\n\nfn  a -> int = 1\n\n-- Right\nfn b -> int = 20\n" }, { NULL, NULL }
+    };
+    const char           merged[] = "-- Pair\n\nfn  a -> int = 10\n\n-- Right\nfn b -> int = 20\n";
+    struct edit_snapshot base = pin(0, 1, common), a = pin(1, 2, left), b = pin(2, 3, right);
+    struct edit_conflict c;
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, left, &group) == EDIT_CLEAN);
+    expect_file("x.g", merged);
+    assert(edit_merge(&base, &b, &a, NULL, 0, &c, overlay, right, &group) == EDIT_CLEAN);
+    expect_file("x.g", merged);
+    assert(edit_merge(NULL, &a, &b, NULL, 0, &c, overlay, left, &group) == EDIT_INVALID);
+    assert(!group.count);
+
+    /* Disagree on a. Keep b's clean edit even when we choose our a.
+     * The inputs themselves are the alternatives, including a deletion. */
+    right[0].text = "-- Pair\n\nfn  a -> int = 11\n\n-- Right\nfn b -> int = 20\n";
+    b = pin(2, 4, right);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, left, &group) == EDIT_CONFLICT);
+    assert(!group.count && !strcmp(c.name, "x.a") && !c.rebound);
+    struct edit_choice pick = { c, false };
+    assert(edit_merge(&base, &a, &b, &pick, 1, &c, overlay, left, &group) == EDIT_CLEAN);
+    assert(!memcmp(group.revision, a.revision, 32) && !memcmp(group.other, b.revision, 32));
+    expect_file("x.g", merged);
+    struct inputs live = { left, NULL };
+    assert(!publish(&live, (uint8_t[32]){ 5 }, b.revision, NULL, UINT32_MAX));
+    assert(!publish(&live, a.revision, (uint8_t[32]){ 5 }, NULL, UINT32_MAX));
+    assert(!live.edits && publish(&live, a.revision, b.revision, NULL, UINT32_MAX));
+
+    /* The published resolution descends from 2 and 4. A third device
+     * branched at 1. The same choice cannot supersede its unseen 12. */
+    struct fixture resolved[] = { { "x.g", merged }, { NULL, NULL } };
+    struct fixture late[] = {
+        { "x.g", "-- Pair\n\nfn  a -> int = 12\n\n-- Right\nfn b -> int = 2\n" }, { NULL, NULL }
+    };
+    struct edit_snapshot r = pin(1, 6, resolved), third = pin(2, 5, late);
+    assert(edit_merge(&base, &r, &third, &pick, 1, &c, overlay, resolved, &group) == EDIT_INVALID);
+    assert(edit_merge(&base, &r, &third, NULL, 0, &c, overlay, resolved, &group) == EDIT_CONFLICT);
+    assert(
+        !strcmp(c.name, "x.a") && c.revision[1][0] == 6 && c.revision[2][0] == 5 && !group.count);
+    /* Keeping our bytes still needs to observe the other head. */
+    pick = (struct edit_choice){ c, false };
+    assert(edit_merge(&base, &r, &third, &pick, 1, &c, overlay, resolved, &group) == EDIT_CLEAN);
+    assert(!group.count);
+    live = (struct inputs){ resolved, NULL };
+    assert(!publish(&live, r.revision, b.revision, NULL, UINT32_MAX));
+    assert(!live.edits && publish(&live, r.revision, third.revision, NULL, UINT32_MAX));
+    pick = (struct edit_choice){ c, true };
+    assert(edit_merge(&base, &r, &third, &pick, 1, &c, overlay, resolved, &group) == EDIT_CLEAN);
+    expect_file("x.g", "-- Pair\n\nfn  a -> int = 12\n\n-- Right\nfn b -> int = 20\n");
+
+    struct fixture removed[] = { { NULL, NULL } };
+    b = pin(2, 7, removed);
+    a = pin(1, 2, left);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, left, &group) == EDIT_CONFLICT);
+    assert(!strcmp(c.name, "x.a") && !group.count);
+    pick = (struct edit_choice){ c, true };
+    assert(edit_merge(&base, &a, &b, &pick, 1, &c, overlay, left, &group) == EDIT_CLEAN);
+    expect_file("x.g", NULL);
+}
+
+static void rebound(void) {
+    struct fixture old[] = { { "x.g", "fn a -> int = 1\n" }, { NULL, NULL } };
+    struct fixture caller[] = { old[0], { "x/sub/m.g", "fn e -> int = a ()\n" }, { NULL, NULL } };
+    struct fixture nearer[] = { old[0], { "x/sub.g", "fn a -> int = 2\n" }, { NULL, NULL } };
+    struct edit_snapshot base = pin(0, 1, old), a = pin(1, 2, caller), b = pin(2, 3, nearer);
+    struct edit_conflict c;
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, caller, &group) == EDIT_CONFLICT);
+    assert(c.rebound && !strcmp(c.name, "x.sub.m.e") && !group.count);
+    caller[1].text = "fn e -> int = x.a ()\n";
+    a = pin(1, 4, caller);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, caller, &group) == EDIT_CLEAN);
+    assert(group.count == 1);
+    expect_file("x/sub.g", nearer[1].text);
+}
+
+/* A pair of offline edits should give the same bytes in both directions. */
+static void placement(const char* before, const char* left, const char* right, const char* result) {
+    struct fixture       common[] = { { "m.g", before }, { NULL, NULL } };
+    struct fixture       earlier[] = { { "m.g", left }, { NULL, NULL } };
+    struct fixture       later[] = { { "m.g", right }, { NULL, NULL } };
+    struct edit_snapshot base = pin(0, 1, common), a = pin(1, 2, earlier), b = pin(2, 3, later);
+    struct edit_conflict c;
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, earlier, &group) == EDIT_CLEAN);
+    expect_file("m.g", result);
+    assert(edit_merge(&base, &b, &a, NULL, 0, &c, overlay, later, &group) == EDIT_CLEAN);
+    expect_file("m.g", result);
+}
+
 void edit_test(struct graph* g, struct out* err) {
     diagnostics = err;
     shadow(g);
     moves(g);
+    offline();
+    rebound();
+    placement(
+        "fn top = 1\n\n-- Section\n\nfn end = 0\n",
+        "fn top = 1\n\n-- left\nfn one = 1\n\n-- Section\n\nfn end = 0\n",
+        "fn top = 1\n\nfn two = 2\n\n-- Section\n\nfn end = 0\n",
+        "fn top = 1\n\n-- left\nfn one = 1\n\nfn two = 2\n\n-- Section\n\nfn end = 0\n");
+    placement(
+        "fn a = 1\n\n-- End",
+        "fn a = 1\n\n-- End\n\nfn b = 2\n",
+        "fn a = 1\n\n-- New",
+        "fn a = 1\n\nfn b = 2\n-- New");
+    placement(
+        "fn a = 1;\nfn b = 2\n",
+        "fn a = 1; fn b = 2\n",
+        "fn a = 1\nfn b = 2\n",
+        "fn a = 1\n fn b = 2\n");
+    placement("", "fn a = 1 -- note;", "fn b = 2\n", "fn a = 1 -- note;\nfn b = 2\n");
+    placement(
+        "fn a = 1\nfn b = 2\n",
+        "fn a = 1 -- note\nfn b = 2\n",
+        "fn a = 1\n-- Section\n\nfn b = 2\n",
+        "fn a = 1 -- note\n\n-- Section\n\nfn b = 2\n");
+    placement(
+        "",
+        "fn a = 1 -- first\n-- continued",
+        "fn b = 2\n",
+        "fn a = 1 -- first\n-- continued\n\nfn b = 2\n");
+    placement("", "fn a = 1;", "-- About b\nfn b = 2\n", "fn a = 1;\n-- About b\nfn b = 2\n");
     for (unsigned i = 0; i < 4; i++) {
         free(arenas[i]);
         arenas[i] = NULL;

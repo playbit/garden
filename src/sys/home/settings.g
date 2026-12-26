@@ -55,6 +55,7 @@ fn view pane ref files.Browser, id int, w int = {
       files.link pane files.NETWORK "Demo interfaces" ""
       files.link pane files.STORAGE "Personal" ""
       files.link pane files.DATE_TIME "Clock and UTC offset" ""
+      files.link pane files.APPEARANCE "Colors and themes" ""
       files.link pane files.ACCOUNT (if sign_in.name.len > 0 then sign_in.title () else "Signed out") ""
     }
   } else if id == files.NETWORK then network () else if id == files.STORAGE then {
@@ -73,7 +74,7 @@ fn view pane ref files.Browser, id int, w int = {
       date pane narrow
       launch.refusal pane.window
     }
-  } else if id == files.ACCOUNT then {
+  } else if id == files.APPEARANCE then appearance.page.view pane w else if id == files.ACCOUNT then {
     look.kv "Garden" (if sign_in.name.len > 0 then sign_in.title () else "Signed out") 100 look.colors.quiet
     if data.live && files.button 1 (if sign_in.name.len > 0 then "Manage Account" else sign_in.label ()) ui.icons.Person false then sign_in.show ()
   }
@@ -119,7 +120,7 @@ fn date pane ref files.Browser, narrow bool = {
     ui.para (refused ()) look.colors.text
     ui.para (if drafting && failed then "Your offset has not been saved. Repair the document, or replace all of it." else "Repair the document, or replace all of it.") look.colors.quiet
     ui.box { row = true, gap = 6 } {
-      if clock.problem != clock.Both && look.button 11 "Edit as Text" true then clock.edit pane.window
+      if clock.problem != clock.Both && look.button 11 "Edit as Text" true then document.edit (ref clock.link) pane.window "Clock"
       if look.button 10 (joined "Replace With " (zone (wish ()))) (clock.problem == clock.Both) then clock.replace ()
       if drafting && look.button 8 "Discard" false then clock.discard ()
     }
@@ -145,7 +146,7 @@ fn date pane ref files.Browser, narrow bool = {
     }
   }
   ui.para (if drafting then "Saving..." else if clock.link.busy then "Reading your Clock document..." else if clock.link.now.file.file == 0 then "Changing the offset creates a Clock document in your files." else "Saved in your Clock document.") look.colors.quiet
-  if clock.link.now.file.file != 0 && look.button 11 "Edit as Text" false then clock.edit pane.window
+  if clock.link.now.file.file != 0 && look.button 11 "Edit as Text" false then document.edit (ref clock.link) pane.window "Clock"
 }
 
 -- What a new or replaced document would say.
