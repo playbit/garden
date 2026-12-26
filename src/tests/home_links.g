@@ -1,0 +1,75 @@
+-- run: home_links: ok
+
+-- One spelling for each link, and no way for a link to pick another
+-- branch, another project or a view that this Home no longer holds.
+fn refused text str = { if let _ = sys.home.links.parse text then panic text }
+
+fn around start str, end str = {
+  var text = buffer 256 byte
+  for b in start { push text b }
+  for b in end { push text b }
+  refused text
+}
+
+-- The same file in two views is two selections and two owners.
+-- A link can lead to a file whose folder has not been read yet.
+-- Retire Draft, then let another branch take its name. The old link
+-- stays closed. The same ID coming back opens the same view again.
+-- Cut anywhere, it is no link or names a project Home does not have.
+fn main = {
+  use sys.home.views sys.home sys.home.links sys.home.files std.fs
+  let project = try decode arr 16 byte "identity-project"
+  let revision = sha256 "R100"
+  let grants, _ = channel fs.Attach 1
+  let main = views.admit { filesystem = project, branch = 7 } "Weather" "Main" fs.Root { clone grants }
+  let draft = views.admit { filesystem = project, branch = 12 } "Weather" "Draft" fs.Root { clone grants }
+  let pin = views.admit { filesystem = project, revision = revision } "Weather" "R100" fs.Root { clone grants }
+  assert main == 1 && draft == 2 && pin == 3 && views.exact pin && !views.exact draft
+  for v in 1..4 {
+    let text = links.text views.Target { v, 100 }
+    print text "\n"
+    if let link = links.parse text then {
+      assert link.file == 100 && views.find link.selector == v
+      assert std.ap.equal (links.text views.Target { views.find link.selector, link.file }) text
+    } else panic "a link Home wrote was refused"
+  }
+  assert !views.equal views.Target { main, 100 } views.Target { draft, 100 }
+  files.sheets[0] = files.Sheet { view = main, original = 100, scene = 1 }
+  assert files.attached views.Target { main, 100 } == 0
+  assert files.attached views.Target { draft, 100 } == -1
+  assert files.attached (files.personal 100) == -1
+  let unread = views.visit views.Target { draft, 100 }
+  assert views.place views.Target { draft, 100 } == unread && views.place views.Target { main, 100 } == 0
+  assert views.child (views.node unread).parent 0 == 0
+  let pane = files.bywindow home.frame.FILES
+  let first = links.text views.Target { draft, 100 }
+  let _ = std.ui.set (ref pane.field) pane.input first
+  assert links.open pane == fs.Ok && files.choice.view == draft && files.choice.id == 100
+  views.withdraw draft
+  assert links.open pane == fs.Missing
+  let other = views.admit { filesystem = project, branch = 13 } "Weather" "Draft" fs.Root { clone grants }
+  assert other == 4 && links.open pane == fs.Missing
+  assert views.admit { filesystem = project, branch = 12 } "Weather" "Sensor fix" fs.Root { clone grants } == draft
+  assert links.open pane == fs.Ok && files.choice.view == draft
+  let whole = links.text views.Target { main, 100 }
+  for n in 0..whole.len {
+    if let link = links.parse whole[0..n] then assert views.find link.selector < 0
+  }
+  let end = whole["garden:1/branch/7/100".len..whole.len]
+  refused "garden:1/branch/7/100/"
+  refused "garden:1/branch/7/100//"
+  around "garden:2/branch/7/100" end
+  around "garden:1/branch/07/100" end
+  around "garden:1/branch/0/100" end
+  around "garden:1/branch/-7/100" end
+  around "garden:1/branch/7/0" end
+  around "garden:1/branch/7/0100" end
+  around "garden:1/branch/7/1 0" end
+  around "garden:1/branch/9223372036854775808/1" end
+  around "garden:1/branches/7/100" end
+  around "garden:1/revision/7/100" end
+  around "garden:1/revision/11111111111111111111111111111111/100" end
+  around whole "/"
+  around whole "1"
+  print "home_links: ok\n"
+}
