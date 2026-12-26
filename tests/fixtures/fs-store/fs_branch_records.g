@@ -193,6 +193,10 @@ fn older s ref std.fs.Session, trunk ref std.fs.Session = {
   let second = untagged (large 51 1051 1 1 (one (token 50)) x "older still" "") "GRDNFIL7"
   assert deliver 51 second == std.fs.Ok && deliver 51 second == std.fs.Ok
   assert (std.fs.open trunk "older still" std.fs.READ (std.fs.any ())).status == std.fs.Ok
+  var both = one (token 50)
+  push both (token 51)
+  let third = untagged (large 54 1053 1 1 both x "after both" "") "GRDNFIL7"
+  assert deliver 54 third == std.fs.Ok && deliver 54 third == std.fs.Ok
   assert deliver 52 (untagged (small 52 1052 1 (one (token 44)) "stray" "x" 0 0 (none ()) 8) "GRDNFIL8") == std.fs.Damaged
   fs_client.body trunk "before" "1"
   let info = fs_project_branches.entry s "Main"
@@ -442,7 +446,7 @@ fn finished = {
 fn main = {
   let stage = fs_project_branches.next 2
   let kind = if stage == 0 then sys.fs.MOUNT_PROJECT else sys.fs.MOUNT_COLLECTION
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-records!") kind stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-records!") kind stage 100
   match stage {
     0 => plain ()
     1 => faults ()

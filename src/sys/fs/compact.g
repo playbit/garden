@@ -115,6 +115,7 @@ fn expand bytes str, count int, ctx ref buffer resolver.Stamp -> std.fs.Status =
   fs.Ok
 }
 
+-- An edit can have seen Main's birth beside every record before its own.
 fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   if bytes.len < HEADER || bytes.len > MAX || !enabled () then return fs.Damaged
@@ -131,7 +132,6 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
   let known = expand bytes[HEADER..pos] count ctx
   if known != fs.Ok then return known
   let stamp = try decode fs.Token bytes[40..64]
-  -- Main's birth is one more event than the records before this one.
   if stamp.serial < u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
   for dep in ctx {
     if dep.replica[0] == stamp.epoch[0] && dep.replica[1] == stamp.epoch[1] && dep.seq & collection.CATALOG - 1 >= stamp.serial then return fs.Damaged

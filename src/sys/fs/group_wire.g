@@ -254,12 +254,10 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     return publication.apply base e (ref c) (ref saved) receiving receiving
   }
   if !branched then {
-    if let entryctx = collection.mainctx ctx then {
-      c.link = collection.Link { branch = fs.MAIN, parents = compact.parents entryctx, plain = true }
-      let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
-      return if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
-    }
-    return fs.Damaged
+    let entryctx = collection.mainctx ctx
+    c.link = collection.Link { branch = fs.MAIN, parents = compact.parents entryctx, plain = true }
+    let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
+    return if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
   }
   c.link = trail
   var wire = buffer byte

@@ -1201,11 +1201,10 @@ dependencies outside the granted Space. The inline record is retained.
 
 ### Projects with branches (GRDNFIL9)
 
-A plain project can hold any number of named branches in its one journal.
-Its mounted root is then the **catalogue**, an ordinary filesystem with one
-file per branch, outside every tree the branches select. The body of a
-branch's file is a **revision**, a causally closed set of saves named by
-its maximal members:
+A project holds any number of named branches in its one journal. The
+**catalogue** is an ordinary filesystem with one file per branch, outside
+every tree the branches select. The body of a branch's file is a
+**revision**, a causally closed set of saves named by its maximal members:
 
 | Offset | Bytes | Contents |
 | --- | ---: | --- |
@@ -1262,12 +1261,20 @@ as a fork of them does. Nothing more is stored for this. A replay finds
 the same late saves. A deleted folder that still has children stays as a
 folder.
 
-The first catalogue record of a project must select every save it has.
-Their receipts move to that branch. A peer can write it only into an
-empty project. No record of another layout is accepted after it. An
-earlier reader refuses the tag. The journal key, the generation limit and
-the File ID interval are those of the plain project, shared by all
-branches.
+**Every project has the branch Main**, whose File ID is 2^63 − 1. No record
+founds it. All replicas know its birth: a catalogue event whose epoch is the
+filesystem ID and whose serial is just bit 62, an entry named `Main` with
+the empty revision, both of its times zero. Main can be renamed. A record that
+deletes it is damaged.
+
+A `GRDNFIL7` or `GRDNFIL8` record of a project is a save on Main. Its entry's
+parents are the assignments of the saves it follows, or Main's birth when it
+follows none, and the entry's new body has modification time zero. Such a
+record is admitted whenever it arrives and is stored and sent on
+unchanged. So a disk from before projects had branches needs no conversion,
+and another replica's older saves still join. New saves are always
+`GRDNFIL9`, which an earlier reader refuses. The journal key, the generation
+limit and the File ID interval are shared by all branches.
 
 ```mermaid
 flowchart LR
@@ -1276,7 +1283,7 @@ flowchart LR
     F --> S["10 · forecast 'sun'"]
   end
   subgraph C["Catalogue"]
-    M["Main · File ID 4"]
+    M["Main · File ID 2^63 − 1"]
     A["Anna · File ID 5"]
   end
   A -->|GRDNREV2| R

@@ -354,46 +354,59 @@ fn giveMain = {
 }
 
 -- The catalogue events that a plain save on Main follows: the assignments
--- made by the saves it follows. None if one of those is not here.
-fn mainctx ctx slice resolver.Stamp -> opt buffer resolver.Stamp = {
+-- made by the saves it follows. A save of another branch among those is not
+-- on Main, and admission then finds that Main does not select what it needs.
+fn mainctx ctx slice resolver.Stamp -> buffer resolver.Stamp = {
   var ready = views.pending publication.groups.len
   let first = revision.eventof (born ())
   assert first >= 0
   ready[first] = resolver.Ready
   for s in ctx {
     let slot = revision.eventof (publication.token s)
-    if slot < 0 then return None
-    ready[slot] = resolver.Ready
+    if slot >= 0 then ready[slot] = resolver.Ready
   }
-  Some (contextof ready)
+  contextof ready
 }
 
 -- A project's records from before it had a catalogue are saves on Main.
 -- Nothing is written. A replica that has more of them can still send them.
+-- The events follow Main's birth in the order of their saves, so that a
+-- save's bits give those of its event.
 fn begin -> std.fs.Status = {
   use std.fs
   if active then return fs.Ok
   let count = publication.groups.len
   giveMain ()
+  var slot = 0
   for i in 0..history.len {
     let h = ref history[i]
     h.branch = fs.MAIN
-    let slot = revision.slotof h.stamp
-    if slot < 0 then continue
-    assert slot < count
-    let known = resolver.expanded publication.groups publication.groups[slot]
-    if let entryctx = mainctx known.context then {
-      let e = event h.stamp entryctx true
-      var tips = buffer revision.TIPS fs.Token
-      push tips h.stamp
-      h.entry = revision.describe tips 0 0
-      h.entryblob = sha256 h.entry
-      var changes = buffer resolver.Fact
-      push changes resolver.Fact { op = resolver.Change, id = fs.MAIN, fields = resolver.Fields { body = resolver.Value { e.stamp, h.entry } } }
-      if !resolver.receive publication.groups publication.facts e changes then return fs.Damaged
-    } else return fs.Damaged
+    if slot == count then continue
+    let own = ref publication.groups[slot]
+    if !fs.same h.stamp (publication.token own.edit.stamp) then continue
+    if own.edit.context.len != 0 then return fs.Damaged
+    var known = buffer u64
+    mark known count
+    for k in 0..slot {
+      if k / 64 < own.known.len && own.known[k / 64] & u64 1 << u64 (k % 64) != 0 then mark known (count + 1 + k)
+    }
+    var tips = buffer revision.TIPS fs.Token
+    push tips h.stamp
+    h.entry = revision.describe tips 0 0
+    h.entryblob = sha256 h.entry
+    let e = event h.stamp (buffer resolver.Stamp) true
+    let start = publication.facts.len
+    push publication.facts resolver.Fact { op = resolver.Change, id = fs.MAIN, fields = resolver.Fields { body = resolver.Value { e.stamp, h.entry } } }
+    push publication.groups resolver.Group { e, start, 1, known }
+    slot = slot + 1
   }
+  if slot != count then return fs.Damaged
   active = true
   views.remount ()
   fs.Ok
+}
+
+fn mark bits ref buffer u64, slot int = {
+  while bits.len <= slot / 64 { push bits 0 }
+  bits[slot / 64] = bits[slot / 64] | u64 1 << u64 (slot % 64)
 }

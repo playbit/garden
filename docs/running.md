@@ -3438,13 +3438,11 @@ the missing-role diagnostic and local client admission on a damaged archive.
 ### Projects with branches
 
 Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
-mount a project's catalogue. The first such boot gives a new or existing
-project the branch `Main`, which selects everything it has. It needs a
-free File ID, room for two more files and one more save, and at most
-three concurrent saves without a common successor. Otherwise the mount
-returns `Full`, and the plain selector still opens the project. Later
-boots can use the project's plain selector too. One File ID interval
-serves all branches. Paired sync of such a project is not qualified yet.
+mount a project's catalogue. Without `:branches` the same project shows
+just the files of its branch Main, and no session there reaches another
+branch. Any boot can use either selector, for a new project and for one
+from before projects had branches. One File ID interval serves all
+branches.
 
 `tests/fs-local.py` boots the [branch fixture](../tests/fixtures/fs-store/fs_project_branches.g)
 six times on one disk. One writer alternates between two branches, a pin
