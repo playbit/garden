@@ -136,6 +136,10 @@ fn formats = {
   assert takes "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
   assert appearance.same (appearance.parse (appearance.whole ())).palette (appearance.viewed ())
   appearance.discard ()
+  for i in 0..appearance.COLORS { appearance.change i (u32 i + 1) }
+  assert appearance.sheets[0].changed == appearance.EVERY
+  for i in 0..appearance.COLORS { appearance.change i (appearance.color (look.builtin ()) i) }
+  assert appearance.sheets[0].changed == 0
   readable 0xFFFFFF 0x000000
   readable 0x000000 0xFFFFFF
   readable 0x000000 0x4789BC

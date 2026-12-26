@@ -150,14 +150,16 @@ fn compose old str, p look.Palette, marked u32 -> buffer document.LIMIT byte = {
 -- The desktop's own document, or the theme that is open. The palette is
 -- what the file says, or what the desktop wears while its own file says
 -- nothing usable. A draft is only the colors that were changed, so the
--- others follow the file.
+-- others follow the file. A whole palette is one to save in full, as a
+-- theme or a pasted one is, however many of its colors differ.
 type Sheet = rec
   link document.Link,
   palette look.Palette,
   problem Problem,
   line int,
   draft look.Palette,
-  changed u32
+  changed u32,
+  whole bool
 
 const OURS int = 0
 const THEME int = 1
@@ -237,10 +239,13 @@ fn change i int, rgb u32 = {
   if subject == Builtin then return
   let s = sheet ()
   if s.link.busy || !document.available (ref s.link) then return
-  if s.changed == 0 then s.link.base = s.link.now.edition
+  if s.changed == 0 then {
+    s.link.base = s.link.now.edition
+    s.whole = false
+  }
   setcolor (ref s.draft) i rgb
   let bit = u32 1 << u32 i
-  s.changed = if color s.palette i == rgb && s.changed != EVERY then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
+  s.changed = if color s.palette i == rgb && !s.whole then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
   if s.changed == 0 || s.link.failure != std.fs.Conflict then s.link.failure = std.fs.Ok
   std.ui.again ()
 }
@@ -267,7 +272,7 @@ fn loose s ref Sheet -> bool = s.link.now.status == std.fs.Ok && s.link.now.file
 fn save = {
   let s = sheet ()
   if s.link.busy then return
-  document.rebase (ref s.link)
+  if s.link.failure == std.fs.Conflict || s.link.now.file.file == 0 then s.link.base = s.link.now.edition
   if loose s || s.link.now.file.file == 0 && s.link.now.text.len > 0 then return renew document.Save
   if s.problem == Fine then write s document.Save s.changed else {
     s.link.failure = std.fs.Conflict
@@ -282,6 +287,7 @@ fn renew what document.Kind = {
   if s.link.busy then return
   s.draft = tried s
   s.changed = EVERY
+  s.whole = true
   s.link.base = s.link.now.edition
   write s what EVERY
 }
@@ -319,6 +325,7 @@ fn use_shown = {
   subject = Desktop
   s.draft = p
   s.changed = EVERY
+  s.whole = true
   s.link.base = s.link.now.edition
   s.link.failure = std.fs.Ok
   std.ui.again ()
@@ -364,7 +371,10 @@ fn take text str -> Problem, int = {
   if p.problem != Fine || named == 0 then return (if named == 0 && p.problem == Fine then Unknown else p.problem), look.max 1 p.line
   for i in 0..COLORS { change i (color p.palette i) }
   let s = sheet ()
-  if subject != Builtin && s.changed != 0 then s.changed = EVERY
+  if subject != Builtin && s.changed != 0 then {
+    s.changed = EVERY
+    s.whole = true
+  }
   Fine, 0
 }
 

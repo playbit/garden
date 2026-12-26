@@ -125,9 +125,12 @@ fn submit = {
   if draft then { if !link.busy then link.failure = std.fs.Conflict }
 }
 
+-- After a conflict the person has been told of the newer text, so the draft
+-- goes over that. Any other failure leaves the base, and a text that changed
+-- since is a conflict first.
 fn save = {
   if link.busy then return
-  document.rebase (ref link)
+  if link.failure == std.fs.Conflict || link.now.file.file == 0 then link.base = link.now.edition
   submit ()
 }
 
