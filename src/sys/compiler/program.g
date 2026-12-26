@@ -253,7 +253,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
   let size = key.len + 1 + schema.bytes.len
-  if size > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  if !ssa.fits pool size then return "literal pool capacity"
   g.name = u32 pool.n
   g.length = u16 key.len
   g.schema_len = u16 schema.bytes.len
@@ -346,7 +346,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       } else if decl.b != 0 then {
         global_slot.name = u32 pool.n
         let word = source.fault_name tree decl
-        if word.len >= linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+        if !ssa.fits pool (word.len + 1) then return "literal pool capacity"
         ssa.extend pool word.len
         std.blit pool.bytes[pool.n..pool.n + word.len] word
         pool.bytes[pool.n + word.len] = 0
@@ -829,7 +829,7 @@ fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref type
   var schema = shape.Writer { message = true }
   shape.write schema t tree payload false
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid entry schema"
-  if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "literal pool capacity"
+  if !ssa.fits pool schema.bytes.len then return "literal pool capacity"
   imports.message_size = int row.size
   imports.schema = pool.n
   imports.schema_len = schema.bytes.len
@@ -851,7 +851,7 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
   var schema = shape.Writer { message = owned }
   shape.write schema t tree plan.payload false
   if schema.failed || schema.invalid || t.error.len != 0 || schema.bytes.len == 0 then return "invalid child schema"
-  if schema.bytes.len > linker.PROGRAM_MAX - pool.n then return "child schema capacity"
+  if !ssa.fits pool schema.bytes.len then return "child schema capacity"
   if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
   plan.schema = pool.n
   plan.length = schema.bytes.len
@@ -869,7 +869,7 @@ fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Sou
   for i in 2..paths.len - 1 { if paths[i].child then entries = i + 1 }
   var pos = 8 + entries * 8
   let bytes = layout.round (pos + names.len * 65) 4
-  if bytes > 4096 || pool.n > linker.PROGRAM_MAX - bytes then return false
+  if bytes > 4096 || !ssa.fits pool bytes then return false
   ssa.extend pool bytes
   let table = pool.bytes[pool.n..pool.n + bytes]
   for i in 0..bytes { table[i] = 0 }
@@ -1174,7 +1174,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       if height != 0 || plan.child != 0 then {
         let def = tree.definitions[int functions[order[i]].member]
         let name = source.fault_name tree tree.nodes[int def.node]
-        if pool.n >= linker.PROGRAM_MAX - name.len then return "literal pool capacity"
+        if !ssa.fits pool (name.len + 1) then return "literal pool capacity"
         ssa.extend pool (name.len + 1)
         std.blit pool.bytes[pool.n..pool.n + name.len] name
         pool.bytes[pool.n + name.len] = 0
@@ -1195,7 +1195,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskpart = object.symbol obj "app_task_part"
     imports.awaitparts = object.symbol obj "app_await_parts"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
-    if pool.n > linker.PROGRAM_MAX - 8 then return "literal pool capacity"
+    if !ssa.fits pool 8 then return "literal pool capacity"
     ssa.extend pool 8
     imports.task_bytes = pool.n
     pool.n = pool.n + 8

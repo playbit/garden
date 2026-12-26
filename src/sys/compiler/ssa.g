@@ -500,7 +500,14 @@ fn views f ref Func, data str, entry int, separate bool -> str = {
   lower f data p pool entry separate
 }
 
-type Pool = rec n int, bytes buffer byte
+type Pool = rec n int, oversized bool, bytes buffer byte
+
+-- Distinguish a program that cannot fit a slot from other compiler limits.
+fn fits pool ref Pool, size int -> bool = {
+  if size <= linker.PROGRAM_MAX - pool.n then return true
+  pool.oversized = true
+  false
+}
 
 -- Keep a full word writable at the end for a partial final chunk.
 fn extend pool ref Pool, n int = {

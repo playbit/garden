@@ -109,6 +109,12 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
             if (e->kind != SYS_EVENT_MESSAGE)
                 return "native compiler stopped";
             if (e->ncaps == 0 && e->size && e->size <= BUILD_DIAG_MAX) {
+                /* compile_job returns a single NUL for a program over the slot limit. */
+                if (e->size == 1 && !e->payload[0]) {
+                    if (private_build)
+                        build_failure.status = INIT_E_TOOBIG;
+                    return "program exceeds 4 MiB";
+                }
                 struct build_error err = { BUILD_COMPILE, 1, 0 };
                 memcpy(build_buffer, &err, sizeof err);
                 memcpy(build_buffer + sizeof err, e->payload, e->size);

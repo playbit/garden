@@ -2635,6 +2635,7 @@ void cell_main(const struct sys_boot_info* boot) {
             int64_t reply = (int64_t)e->caps[0];
             cell_event_done();
             private_build = 1;
+            build_failure.status = INIT_E_BUILD;
             diagnostic_size = 0;
             struct kv_stat before;
             kv_stat(graph.s, &before);
@@ -2653,7 +2654,8 @@ void cell_main(const struct sys_boot_info* boot) {
             if (store_settle(&before) != 0)
                 status = 2;
             private_build = 0;
-            build_failure.status = !compiler ? INIT_E_COMPILER : INIT_E_BUILD;
+            if (!compiler)
+                build_failure.status = INIT_E_COMPILER;
             int64_t sent =
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
