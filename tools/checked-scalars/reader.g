@@ -129,10 +129,10 @@ fn check s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out
       push diagnostics types.Issue { member = u32 i, statement = u32 number, subject = u32 item.start, actual = u32 item.end }
     }
     if diagnostics.len != start then continue
-    t.values[i].state = fold.VISITED
     push order (u32 i)
   }
   tree.program = order[0..order.len]
+  prepare t tree
   -- Whole checks the builtin clock type even in a standalone file.
   let start_types = t.items.len
   let _ = instance.clock_type t tree b s
@@ -150,6 +150,32 @@ fn check s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out
   }
   if out.len != 0 then return 1
   publish tree t out
+}
+
+-- Keep fold.check's first-use order, including the diagnostic member it
+-- leaves for clock_type. Constants have only direct name dependencies.
+fn prepare t ref types.Table, tree ref types.Source = {
+  var work = buffer fold.Demand
+  for member in tree.program {
+    var top = instance.save work 0 fold.Demand { member = member }
+    while top != 0 {
+      top = top - 1
+      let job = work[top]
+      let i = int job.member
+      if t.values[i].state != fold.NEW then continue
+      fold.prepare_number t tree job true
+      if t.values[i].state == fold.FOLDED then continue
+      t.values[i].state = fold.VISITED
+      var end = if i + 1 < tree.definitions.len then tree.definitions[i + 1].token else tree.input.tokens.len
+      while end > tree.definitions[i].token {
+        end = end - 1
+        let slot = tree.refs[end]
+        if slot == 0 then continue
+        let target = types.member tree.definitions (slot - 1)
+        top = instance.save work top fold.Demand { member = u32 target, depth = job.depth + 1 }
+      }
+    }
+  }
 }
 
 fn constants t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot = {

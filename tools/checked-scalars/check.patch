@@ -72,3 +72,37 @@
 +  if mode == Named then report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
    0
  }
+--- a/src/sys/compiler/fold.g
++++ b/src/sys/compiler/fold.g
+@@ -544,3 +544,15 @@
+   let token = s.nodes[int s.definitions[int member].node].b
+   if (parse.spelling s.input (int token)).len > 64 then types.reject t 4 "a storage namespace longer than 64 bytes" else types.reject t 4 "more than 31 bound storage namespaces"
++}
++
++fn prepare_number t ref types.Table, s ref types.Source, job Demand, defer_errors bool = {
++  t.member = job.member
++  t.statement = 1
++  let _ = count t s s.definitions[int job.member].node job.depth
++  if t.error.len != 0 then {
++    if !defer_errors then return
++    trim t.error
++    t.code = 0
++  }
++  t.statement = 0
+ }
+@@ -630,13 +642,6 @@
+               let _ = instance.string_type t s n
+             } else {
+-              t.member = u32 index
+-              t.statement = 1
+-              let _ = count t s d.node job.depth
+-              if t.error.len != 0 then {
+-                if !defer_errors then return
+-                trim t.error
+-                t.code = 0
+-              }
+-              t.statement = 0
++              prepare_number t s job defer_errors
++              if t.error.len != 0 then return
+             }
+             if t.values[index].state == FOLDED then continue

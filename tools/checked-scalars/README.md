@@ -55,8 +55,10 @@ and both placements. No input becomes a program.
   An empty file has zero rows. A missing reference fails the read. The
   application decides whether a required setting is absent.
 - Whole calls `unit.check_unit` after the common admission checks. Replace
-  its final report with `publish`. Local supplies a smaller expression
-  walk to the same ordered constant pass. It uses the compiler's binding,
+  its final report with `publish`. Local follows resolved references to
+  prepare numeric constants in first-use order, sharing the numeric step
+  of `fold.check`. It supplies a smaller expression walk to the same
+  ordered constant pass. It uses the compiler's binding,
   name lookup, operand, type and folding routines. The walk is separate
   control flow to keep in sync with `instance.body`. No separate grammar
   or evaluator is involved.
