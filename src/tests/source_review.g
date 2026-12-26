@@ -120,6 +120,53 @@ fn check state ref sys.gateway.State = {
   print "review: malformed candidates remain open\n"
 }
 
+-- Take Ben's scale in a candidate that a person has edited elsewhere.
+fn retake state ref sys.gateway.State = {
+  use sys.review
+  var plans = arr 2 review.Span
+  var kept = buffer byte
+  trim review.decisions
+  for i in 0..2 {
+    revisions ()
+    assert ask state (review.picks ()) == 0
+    let start = kept.len
+    review.put (ref kept) review.planned
+    plans[i] = review.Span { true, start, kept.len }
+    review.decide (item review.Conflict "weather.SCALE") review.Source
+  }
+  review.reset ()
+  review.give review.BASE kept[plans[0].start..plans[0].end]
+  weather review.TARGET (text "-- Mine\n\nconst SCALE int = 2\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
+  review.give review.SOURCE kept[plans[1].start..plans[1].end]
+  assert ask state "" == 0 && review.open () == 0
+  file "weather.g" (text "-- Mine\n\nconst SCALE int = 3\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
+  trim review.decisions
+  print "review: took one side and kept the person's edits\n"
+}
+
+fn destination side int, path str, body str = {
+  var set = buffer byte
+  sys.review.add (ref set) "bindings" "G1\n"
+  sys.review.add (ref set) "w.g" (if path.len == 0 then "fn read -> int = 1\n\nfn on -> int = 1\n" else "fn on -> int = 1\n")
+  if path.len > 0 then sys.review.add (ref set) path body
+  sys.review.give side set
+}
+
+-- Both sides dropped a name that nothing calls and each has its own new
+-- one. No text conflicts, and only a person knows what was meant.
+fn destinations state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  destination review.BASE "" ""
+  destination review.TARGET "w/sensor.g" "fn read -> int = 1\n"
+  destination review.SOURCE "w/device.g" "fn read -> int = 2\n"
+  assert ask state "" == 0 && review.open () == 1
+  let asked = item review.Competing "w.read"
+  has asked review.TARGET "w.sensor.read\n"
+  has asked review.SOURCE "w.device.read\n"
+  print "review: asked about two destinations with no caller\n"
+}
+
 fn main boots rchan sys.gateway.Boot = {
   var state = sys.gateway.State { boots = clone boots }
   for message in boots {
@@ -129,6 +176,8 @@ fn main boots rchan sys.gateway.Boot = {
       sys.gateway.sourceport (ref state) (try portgrant)
     } else if b.kind == u32 sys.BootAgent then {
       check (ref state)
+      retake (ref state)
+      destinations (ref state)
       print "review: passed\n"
       let tx, rx = std.mailbox.split arr byte (try portgrant)
       var port = sys.gateway.Output { channel = Some tx }
