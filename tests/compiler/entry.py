@@ -2300,7 +2300,7 @@ fn main = {
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
                 assert matches(expected[name, target], actual), (name, target)
                 assert images.setdefault((name, target), actual) == actual, (name, target)
-        # The final literal starts beyond the 2 MiB instruction buffer.
+        # The final literal starts beyond the first 2 MiB of the program.
         # Compare scanners directly and execute the load on each profile.
         for target, sdk, page in profiles:
             data = large + target + lex.unit(page) + sdk

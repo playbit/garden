@@ -554,12 +554,13 @@ static int build_result(const struct build_export* x) {
         if (valid && error.truncated <= 1) {
             out_printf(
                 &sink_err,
-                "source: backend stage %u status %u%s\n",
+                "source: backend stage %u status %u%s: ",
                 error.stage,
                 error.status,
                 error.truncated ? " (diagnostic truncated)" : "");
             out_bytes(
                 &sink_err, (char*)build_buffer + sizeof error, build_reply.size - sizeof error);
+            out_put(&sink_err, "\n");
             if (error.stage == BUILD_SERVICE && error.status == BUILD_TIMEOUT)
                 retire_compiler();
             return 2;
