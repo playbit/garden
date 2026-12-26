@@ -5,8 +5,9 @@ and 2 describe the design. Section 7 identifies what the running Home
 can show and which parts still need support from the system.
 
 [Home v2, light desktop](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-120609)
-provides the desktop and controls. The browser, inspector and conversation
-share one Home window. Applications have their own windows.
+provides the desktop and controls. Installed Home opens **My Garden**.
+The outline selects what the right pane shows. Open another browser to
+keep two selections in view. Applications have their own windows.
 
 ## 1) What Home is
 
@@ -17,6 +18,9 @@ Home draws its own retained nodes and remote clients through one scene host.
 A desktop of someone's own or a full-screen game can hold the same grants.
 Ctrl-Alt-Space is reserved to flip the display between Home and the cell
 that last had it (not built here: it belongs under every display holder).
+
+**+ → Project Tools** opens the three-pane developer window on demand.
+The standalone checkout without Personal opens this window as Home.
 
 The [browser](#opening-work-and-programs) already shows files, Sources
 and Running Cells. The target is [one tree I can arrange](spaces.md#one-tree-to-browse).
@@ -59,7 +63,7 @@ to a drawing without adding them to my index or sharing my files.
 
 ```mermaid
 flowchart TB
-  subgraph window["Home's window"]
+  subgraph window["Project Tools"]
     T["top bar<br/>toggles · back, forward · where the main area is · the current thread, its menu"]
     subgraph row[" "]
       direction LR
@@ -205,7 +209,7 @@ The scene host hit-tests, captures drags and routes events. Home
 discards a stale window when a slot is reused. Only the local display
 owner reports a press inside a client back to Home.
 
-A 34-unit toolbar spans the three panes of the Home window.
+A 34-unit toolbar spans the three panes of Project Tools.
 The sidebar takes a fifth of the width, bounded to 212–272 units,
 and the conversation 280–320 units plus a divider. Each collapses
 by its toggle, giving its space to the middle. A side the window has no room for
@@ -1674,7 +1678,7 @@ browser in its own workspace. Home uses one of the seven scene slots. Up to six 
 can each have a window, an input stream and an owner.
 Other scene clients share those six slots.
 A window keeps its slot, width and pen as focus moves.
-The browsers and Home window can move independently of the drawings.
+Browsers and Project Tools can move independently of the drawings.
 The launcher mounts a private, persistent `sys.fs` child under its own named store.
 Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
@@ -1711,6 +1715,9 @@ buffer, the inspector shows **Unavailable**.
 browser. **Show Window** returns to its rail or fullscreen space, or
 reopens a hidden client. **Show Source** opens the revision for a
 client launched by source hash or a recorded namespace preview.
+For a named run such as `tide_clock.main@main`, **Browse Current Source**
+resolves the entry at the named location when clicked. That location
+may have changed since the program started.
 Private window programs use local scene IDs. Home cannot yet match
 those IDs to cell incarnations. Their caption menu still opens the
 exact source.
@@ -1738,7 +1745,26 @@ and lists those with a commit. It reads namespaces on demand. Refresh
 checks for new heads. Visiting an earlier selection still shows the
 commit from that visit. Private branches return to their editable
 Source windows. **History** under a ref lists commits from the selected
-snapshot. Open any commit to browse the code at that point.
+snapshot. Open any commit to browse the code at that point. **Garden**
+lists branches merged into main, newest first. Open one to read the
+conversation and its history.
+
+On the current **main** or **stable** ref, **Edit prelude...** opens
+the root namespace. **Edit namespace...** on a namespace or one of its
+definitions resumes that ref's [draft](#editing-a-namespace). A draft
+based on a different commit needs review in Project Tools. Older
+snapshots and upstream stay read-only.
+
+Choose **Review Promotion...** on main or **Compare with main...** on
+stable. The comparison uses the displayed main commit. **Promote to
+stable** merges that commit into stable, creating the ref on first
+use. Home checks stable again before requesting the merge. A later
+advance of main cannot change the commit being promoted. Existing
+drawings and the selected system build keep their revisions.
+
+Under **Instances → This instance**, **Review System...** reads
+the commit at main for [operator review](running.md#boot-home-from-a-local-g-root).
+The operator chooses whether to stage and boot it.
 
 Select **tide_clock** or **tide_clock.main** and choose **Run Snapshot**
 to open a window at the displayed commit. The browser uses the entry

@@ -891,8 +891,9 @@ current boot.
 
 The first launch imports a copy of `src/`, starts `main` and `upstream`
 together, stages `sys.garden.main` and activates it. The shipped root selects
-Home with [Drawings](#drawings-in-home). My Garden opens first. Choose
-**+ → Home** and expand the window for the source browser and conversations.
+Home with [Drawings](#drawings-in-home). My Garden opens on its own.
+Choose **Sources** to browse code or conversations. **+ → Project Tools**
+opens the three-pane developer window.
 Setup waits for the desktop to confirm and the temporary VM to stop
 before publishing `disk.img`. Keep its private `build-cache.key` with it.
 The temporary installation reuses an existing key.
@@ -1383,8 +1384,9 @@ else
 fi
 ```
 
-Choose **+ → Home**, expand it, open Source and select `sys.garden.main`. Inspect `#gateway`
-under This instance to see its read-only Instance. Use `garden tree`
+Choose **Sources → Garden → Refs → main** and select `sys.garden.main`.
+Inspect `#gateway` under **Instances → This instance → Running Cells**
+to see its read-only Instance. Use `garden tree`
 or `garden shot -f "_build/$name.png"` after presentation. On a later
 launch use just `garden boot background=1 service=0 network=0` with
 the same profile and name. Keep the foundation and compiler grants
@@ -1404,8 +1406,8 @@ With the verified gateway, use `garden src build` and
 or a different build-cache key, the desktop keeps inspection, Source
 and halt without application management.
 
-After the installed desktop confirms, open **Source** on **main** in Home.
-Choose **Use this system on…**, check the commit and select **This instance**.
+After the installed desktop confirms, open **Instances → This instance**.
+Choose **Review System...**, check the commit and select **Request Review**.
 The gateway keeps the latest suggestion until Home disconnects. Main may
 advance without changing the request.
 
@@ -2522,8 +2524,8 @@ printed in the inspector is the one saved with the drawing.
 The square moves the window to a fullscreen space. Control-Escape
 returns it to the rail. Drag the caption to move or the side grip to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
-the file list. Choose **Drawings** in Home's sidebar to reopen it.
-Use **+** to switch between Home, browsers and open drawings,
+the browser. Choose **+ → My Garden** to reopen it.
+Use **+** to switch between Project Tools, browsers and open drawings,
 including windows offscreen.
 
 ### Editing a supplied text file

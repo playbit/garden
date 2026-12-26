@@ -225,7 +225,7 @@ fn properties p ref cell.Page, c int, w int = {
 fn footer pane ref files.Browser, p ref cell.Page, c int, w int = {
   use std.ui
   ui.box { w = ui.FILL, h = 48, row = true, padx = 12, gap = 8, across = ui.Center, color = look.colors.chrome } {
-    if c < 0 || w >= 400 then {
+    if c < 0 || w >= (if data.cells[c].named then 470 else 400) then {
       if look.button 71 "Running Cells" false then files.reveal pane files.CELLS
     }
     if c < 0 then return
@@ -233,7 +233,9 @@ fn footer pane ref files.Browser, p ref cell.Page, c int, w int = {
     let preview = editor.preview r.id r.incarnation
     if preview >= 0 then {
       if look.button 72 "Show Source" false then editor.inspect preview
-    } else if r.pin.len > 0 && look.button 72 "Show Source" false then revision.show (look.unhex r.pin) 0
+    } else if r.pin.len > 0 then {
+      if look.button 72 "Show Source" false then revision.show (look.unhex r.pin) 0
+    } else if r.named && look.button 72 "Browse Current Source" false then editor.currententry r
     ui.rect { w = ui.FILL }
     if !controllable c || r.state == data.Stopped || data.acting >= 0 || p.confirm then return
     if r.state == data.Paused then {

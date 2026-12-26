@@ -180,7 +180,7 @@ def exercise(profile, shots, home):
         click("Notes")
         wait(lambda: locate("The picture of Notes"), "sample window")
         garden("shot", "-f", home / "after.png")
-        select_window(garden, "Home")
+        select_window(garden, "Project Tools")
         wait_fullscreen(garden)
         click("Source", column=(0, 256))
         wait(lambda: locate("Edit prelude..."), "outer Source browser")

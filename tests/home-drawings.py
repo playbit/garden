@@ -669,9 +669,10 @@ def run(out, tree, origin):
     garden("halt")
     boot()
     wait("Your first drawing")
+    assert '"Project Tools"' not in garden("tree")
     # Make Drawings the root, go to an ancestor through the title,
     # then walk both visits without opening a drawing.
-    click("Drawings")
+    click("Drawings", first=True)  # Sidebar, above the gallery heading.
     wait('"0 items"')
     garden("input", "key 28 down", "key 28 up")
     time.sleep(.2)

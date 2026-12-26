@@ -8,7 +8,7 @@ const PARTS int = 296
 -- Source can resolve a named ref but has no operation to enumerate refs.
 const REFS int = 3
 
-type Tip = rec id int, state data.LoadState
+type Tip = rec id int, state data.LoadState, dirty bool
 
 global tips arr REFS Tip
 
@@ -33,17 +33,30 @@ fn key i int -> int = -files.BUILTINS - 1 - i
 fn node id int -> ref Node = ref nodes[index id]
 fn tipname i int -> str = if i == 0 then "main" else if i == 1 then "stable" else "upstream"
 
+fn latest root ref Node -> int = {
+  for tip in tips { if tip.id != 0 && data.same (node tip.id).name root.name then return tip.id }
+  0
+}
+
 fn heads = {
   for i in 0..REFS {
     if tips[i].state == data.Unasked && real.offer real.AskRef i "" (tipname i) "" then tips[i].state = data.Asked
   }
 }
 
-fn resolved i int, result int, text str = {
+-- HEAD also returns a session's base. Only publish a named ref when
+-- Source confirms that this name does not belong to a session.
+fn head i int, result int, text str = {
+  if result == 0 && !real.cut && text.len == 65 && text[64] == 10 && look.ishex text[0..64] then {
+    if real.offer real.AskRefName i "" (tipname i) text[0..64] then return
+  }
+  tips[i].state = data.Refused
+}
+
+fn checked i int, result int, pin buffer 64 byte = {
   let tip = ref tips[i]
   tip.state = data.Refused
-  if result != 0 || real.cut || text.len != 65 || text[64] != 10 || !look.ishex text[0..64] then return
-  let pin = look.words text[0..64]
+  if result != std.gateway.SOURCE_CHANGED then return
   if tip.id != 0 && data.same (node tip.id).tag pin then {
     tip.state = data.Filled
     return
@@ -287,6 +300,18 @@ fn received id int, result int, text str = {
   }
 }
 
+-- Source notifications retire an editable tip, never a browser visit.
+-- The next listing can expose a new tip beside the pinned selection.
+-- Drain the outstanding reply before asking again. HEAD and the
+-- session check must describe the same use of this name.
+fn changed where str = {
+  for i in 0..REFS {
+    if where.len > 0 && !data.same where (tipname i) then continue
+    let tip = ref tips[i]
+    if tip.state == data.Asked then tip.dirty = true else tip.state = data.Unasked
+  }
+}
+
 fn refresh pane ref files.Browser = {
   work.invalidate pane
   programs.refresh ()
@@ -338,9 +363,19 @@ fn overview pane ref files.Browser = {
         if tip.state == data.Asked || tip.state == data.Unasked then loading = true
         if tip.id == 0 then continue
         let hash = std.base58.encode (look.unhex (node tip.id).tag)
-        files.link pane tip.id hash (if tip.state == data.Refused then "Last seen" else "Read only")
+        files.link pane tip.id hash (if tip.state == data.Refused then "Last seen" else if editable tip.id >= 0 then "Current" else "Read only")
       }
       if loading then ui.text "Checking refs..." look.colors.quiet else if tips[0].state == data.Refused then ui.para "Could not read main. Choose Refresh to check again." look.colors.quiet
+      if id == files.PROJECT && data.landed.len > 0 then {
+        files.rule ()
+        ui.title "Merged into main" look.colors.text
+        for i in 0..data.landed.len {
+          let t = data.landed[data.landed.len - i - 1]
+          if t <= data.STABLE || t >= data.threads.len then continue
+          let root = work.ensure t
+          if root != 0 then files.link pane root data.threads[t].summary data.shown[t].time
+        }
+      }
     }
   }
 }
@@ -369,6 +404,7 @@ fn view pane ref files.Browser, w int = {
     return
   }
   let root = node n.root
+  if root.kind == Branch then heads ()
   if root.kind == Code && root.tag.len == 0 then {
     read id
     ui.box { w = ui.FILL, h = ui.FILL, pad = 16 } {
@@ -382,15 +418,14 @@ fn view pane ref files.Browser, w int = {
     look.icon ui.icons.Branch look.colors.text
     ui.cuttitle root.name look.colors.text ui.Start
     ui.label (look.short hash) look.colors.quiet 11 false
-    var current = 0
-    for tip in tips {
-      if tip.id != 0 && data.same (node tip.id).name root.name then current = tip.id
-    }
+    let current = latest root
     if root.kind == Code then {
       ui.label "Snapshot" look.colors.quiet 11 false
       if look.button 80 "History" false then files.reveal pane (work.roots[root.thread] - 4)
     } else if current != 0 && current != n.root then {
       if look.button 80 "Show Latest" false then files.reveal pane current
+    } else if editable n.root >= 0 then {
+      if n.kind != Branch && root.count > 0 && look.button 80 "History" false then files.reveal pane (key root.first)
     } else ui.label "Read only" look.colors.quiet 11 false
   }
   files.rule ()
@@ -505,11 +540,36 @@ fn runnable id int -> int = {
   if ns.kind == Namespace && ns.state == data.Filled && ns.tag.len == 64 then owner else 0
 }
 
+-- Browsing a revision doesn't confer an edit target. Only the live
+-- project refs open named drafts. Other commits remain read-only.
+fn editable id int -> int = {
+  if !dynamic id then return -1
+  let n = node id
+  if n.kind != Namespace && n.kind != Definition && n.kind != Branch then return -1
+  for i in 0..2 {
+    if tips[i].state == data.Filled && tips[i].id != 0 && tips[i].id == n.root then return i
+  }
+  -1
+}
+
+fn editref id int, t int = {
+  let n = node id
+  let owner = if n.kind == Definition then n.parent else id
+  let name = path owner
+  if name.len == 0 && owner != n.root then return
+  if look.button 54 (if name.len == 0 then "Edit prelude..." else if data.same name "sys.runtime" then "Edit runtime..." else "Edit namespace...") false then {
+    editor.open (-1) name t
+    editor.expected = (node n.root).tag
+  }
+}
+
 fn footer pane ref files.Browser, w int = {
   use std.ui
   if work.here pane.place.id then return work.footer pane
   let id = pane.place.id
   ui.box { w = ui.FILL, row = true, h = 48, padx = 12, gap = 8, across = ui.Center } {
+    let t = editable id
+    if t >= 0 then editref id t
     let entry = runnable id
     if entry != 0 then {
       let window = pane.window
@@ -519,7 +579,7 @@ fn footer pane ref files.Browser, w int = {
       let snapshot = !definition || data.same (node id).name "main"
       if root.kind == Code then {
         if w >= (if draft && snapshot && definition then 390 else 320) && look.button 56 "Changes" false then files.reveal pane (work.roots[root.thread] - 2)
-      } else if w >= 337 && look.button 52 "Open in New Window" false then files.separate pane
+      } else if w >= (if t >= 0 then 463 else 337) && look.button 52 "Open in New Window" false then files.separate pane
       ui.rect { w = ui.FILL }
       if sharing.receiving () then sharing.progress () else if launch.owner != 0 then {
         ui.cut (if launch.pending != 0 then "Preparing draft..." else "Preparing...") look.colors.quiet ui.End
@@ -535,18 +595,22 @@ fn footer pane ref files.Browser, w int = {
       return
     }
     if dynamic id && (node id).root != 0 && (node (node id).root).kind == Code then {
-      let t = (node (node id).root).thread
-      if look.button 56 "Changes" false then files.reveal pane (work.roots[t] - 2)
+      let thread = (node (node id).root).thread
+      if look.button 56 "Changes" false then files.reveal pane (work.roots[thread] - 2)
       ui.rect { w = ui.FILL }
-      if (node id).kind == Definition && !data.concluded t then {
-        if look.button 55 "Edit Draft..." true then branch.begin pane branch.Edit t (path id)
+      if (node id).kind == Definition && !data.concluded thread then {
+        if look.button 55 "Edit Draft..." true then branch.begin pane branch.Edit thread (path id)
       } else if look.button 52 "Open in New Window" false then files.separate pane
       return
     }
-    if look.button 50 "Project Tools..." false then {
-      choose PageSource
-      frame.open frame.HOME
+    if t >= 0 then {
+      ui.rect { w = ui.FILL }
+      if (node id).kind == Branch && tips[0].state == data.Filled then {
+        if look.button 53 (if t == data.MAIN then "Review Promotion..." else "Compare with main...") true then branch.begin pane branch.Promote data.STABLE (node tips[0].id).tag
+      } else if w >= 330 && look.button 52 "Open in New Window" false then files.separate pane
+      return
     }
+    if id == files.SOURCES && look.button 50 "Project Tools..." false then frame.open frame.HOME
     ui.rect { w = ui.FILL }
     if id == files.SOURCES then {
       if look.button 51 "Browse Refs" true then files.reveal pane files.REFS

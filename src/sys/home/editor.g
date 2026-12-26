@@ -20,6 +20,7 @@ global noted int
 global digest buffer 64 byte
 global target data.Cell
 global viewing bool
+global expected buffer 64 byte
 
 -- STARTED supplies the identity. Never infer the tree from a client
 -- label, nor transfer it to a subsequent occupant of the same slot.
@@ -57,8 +58,19 @@ fn refresh = {
 fn inspect i int = {
   let p = previews[i]
   viewing = true
+  trim branch
   namespace = p.name
   draft.root = p.root
+  length = 0
+  ask Loading
+}
+
+-- A named run identifies a location, not an installed program.
+-- Read the definition there on demand, without opening an edit session.
+fn currententry row ref data.Cell = {
+  viewing = true
+  branch = row.follows
+  namespace = real.key row.program
   length = 0
   ask Loading
 }
@@ -96,10 +108,11 @@ fn ask step Phase = {
 
 fn open c int, name str, t int = {
   viewing = false
+  trim expected
   target = if c >= 0 then data.cells[c] else data.Cell { id = -1 }
   trim namespace
   for b in name { push namespace b }
-  let origin = if t == data.MAIN || data.hasref[t] || data.hassession[t] then t else data.MAIN
+  let origin = if t == data.MAIN || t == data.STABLE && sources.tips[1].state == data.Filled || data.hasref[t] || data.hassession[t] then t else data.MAIN
   branch = data.refname origin
   session = data.sessionname origin
   if origin == data.MAIN then session = look.words (if runtime () then "home-runtime" else "home-main")
@@ -116,6 +129,7 @@ fn close = {
 
 fn sendone g ref std.gateway.Gateway -> bool = {
   use std.gateway
+  if viewing && branch.len > 0 then return gateway.source g gateway.SourceShow gateway.SOURCE_DEFINITION "" branch namespace "" ""
   if viewing then return gateway.sourceat g gateway.SourceShow (gateway.SOURCE_NAMESPACE | gateway.SOURCE_TREE) "" "" namespace "" "" 0 draft.root
   let check = sha256 (encode draft)
   match phase {
@@ -154,7 +168,7 @@ fn answer result int, text str, err str = {
   }
   if result < 0 || phase != Starting && phase != Running && result != 0 then {
     if viewing then {
-      fail "The source for this preview is unavailable."
+      fail (if branch.len > 0 then "The current definition is unavailable at this location." else "The source for this preview is unavailable.")
       return
     }
     if err.len > 0 then fail err else if phase == Starting && result == -8 then fail "That cell ended or was replaced. Choose a running cell." else if phase == Starting && result == std.gateway.ROLE then fail "System cells and apps with service grants cannot be replaced here." else fail (look.num "Request refused with status " result)
@@ -174,6 +188,10 @@ fn answer result int, text str, err str = {
       return
     }
     draft = real.Draft { look.unhex text[n + 1..n + 65], look.unhex text[n + 66..n + 130] }
+    if expected.len > 0 && !data.same draft.base (look.unhex expected) then {
+      fail "This draft has a different base. Refresh the ref or resume the earlier draft in Project Tools."
+      return
+    }
     length = 0
     ask Loading
   } else if phase == Loading then loaded () else if phase == Reviewing then {
@@ -418,8 +436,11 @@ fn view = {
         ui.box { w = ui.FILL } {
           ui.cut (if namespace.len == 0 then "prelude" else namespace[0..namespace.len]) look.colors.text ui.Start
         }
-        if viewing then ui.text (std.base58.encode draft.root) look.colors.prose else if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) look.colors.prose else ui.text session look.colors.prose
+        if viewing then {
+          if branch.len > 0 then ui.text branch look.colors.prose else ui.text (std.base58.encode draft.root) look.colors.prose
+        } else if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) look.colors.prose else ui.text session look.colors.prose
       }
+      if phase == Viewing && branch.len > 0 then ui.para "Current source. This definition may have changed since the cell started." look.colors.prose
       if phase == Editing || phase == Viewing then edit () else if phase == Choosing then choose () else if phase == Confirm then {
         ui.text "Commit all saved changes in this draft?" look.colors.text
         look.kv "Branch" branch 60 look.colors.prose
