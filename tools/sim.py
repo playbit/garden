@@ -22,6 +22,7 @@ import socket
 import subprocess
 import sys
 import time
+from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -482,12 +483,12 @@ class Run:
         actual = self.look(key)
         self.record("see", f"{key} {actual}")
         if op == "~" and len(words) == 4:
-            good = abs(float(actual) - float(value)) <= float(words[3])
+            good = abs(Fraction(actual) - Fraction(value)) <= Fraction(words[3])
         elif op in OPS:
             wanted = self.look(value[1:]) if value.startswith("$") else value
             both = [actual, wanted]
             if all(re.fullmatch(r"-?\d+(\.\d+)?", v) for v in both):
-                both = [float(v) for v in both]
+                both = [Fraction(v) for v in both]  # exact: a time may be past 2^53
             good = OPS[op](*both)
         else:
             raise Broken(f"{op}: one of {' '.join(OPS)} or ~ with a tolerance")
@@ -612,14 +613,18 @@ class Run:
             self.stopped(self.world.answer("the start"))
             self.do_mark("start")
             self.since = 0  # what ran before the clock's first step counts
+            if self.reached():
+                self.prompt()
             for self.at, verb, args in self.scenario.steps:
                 try:
                     getattr(self, "do_" + verb.replace("-", "_"))(*args)
-                except (Broken, TypeError, ValueError, IndexError) as e:
+                except (Broken, TypeError, ValueError, IndexError, ZeroDivisionError) as e:
                     if not self.broken:
                         raise Broken(f"{self.scenario.name}:{self.at}: {verb}: {e}") from None
                 if self.broken:  # while a look was answered
                     raise Failed(self.broken)
+                if self.reached():  # by an order, which is an instant of its own
+                    self.prompt()
             self.result = "passed"
         except Ended as e:
             if not self.records:

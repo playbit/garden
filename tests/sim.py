@@ -65,6 +65,15 @@ def cannot():
     sim("replay", trace, status=2)
 
 
+def exact():
+    """Times are compared as whole numbers, past what a float holds."""
+    scenario = OUT / "exact.sim"
+    text = "garden-sim 1\nworld storage\nseed 1\ndo boot\nrun idle\nrun start+9007198254740992ns\nexpect time == {}\n"
+    for now, status in ((2**53, 0), (2**53 + 1, 1)):
+        scenario.write_text(text.format(now))
+        sim("run", scenario, status=status)
+
+
 def refusals():
     """What reaches a person, a network, a secret or a used store."""
     def refused(word):
@@ -104,6 +113,11 @@ def looks():
     clock = [l for l in said.splitlines() if l.startswith("  now ")]
     if len(clock) != 2 or clock[0] != clock[1]:
         sys.exit(f"sim.py: FAILED: looks moved the clock: {clock}")
+    # A stop at an order's event is there, before the order after it.
+    events = [l.split(maxsplit=3) for l in (OUT / "home_motion-1.trace").read_text().splitlines() if l.startswith("event ")]
+    down, up = (max(i for i, e in enumerate(events) if e[3] == f"input {way} left") for way in ("down", "up"))
+    need(sim("replay", "_build/sim/home_motion-1.trace", "--stop", f"event:{events[down][1]}", "--then", "continue"),
+         f"stopped after event {events[up - 1][1]} at {events[down][2]} ns", "a stop at an input")
     if len(first) != 3 or pictures() != first:
         sys.exit("sim.py: FAILED: the pictures of two runs differ")
 
@@ -171,6 +185,7 @@ def main():
         refusals()
     else:
         cannot()
+        exact()
     print(f"tests/sim.py: {world}: {len(PASS[world])} scenarios repeat, 1 failure replays")
 
 

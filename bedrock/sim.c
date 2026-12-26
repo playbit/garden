@@ -181,7 +181,23 @@ void sim_shown(uint64_t frame) {
     event("shown ", frame);
 }
 
+/* The line a slot's cell has begun, as an event. */
+static void say_line(uint64_t slot) {
+    struct party* p = &parties[slot];
+    struct text   t;
+    begin_event(&t);
+    put(&t, "say ");
+    put_u64(&t, slot);
+    put(&t, " ");
+    p->said[p->said_len] = 0;
+    put(&t, p->said);
+    say(&t);
+    p->said_len = 0;
+}
+
 void sim_exited(const struct cell* c) {
+    if (parties[c->index].said_len != 0)
+        say_line(c->index); /* its last, without an end: the next cell here starts its own */
     struct text how = { .n = 0 };
     if (c->exit_code == SYS_EXIT_FAULTED) {
         put(&how, " fault");
@@ -222,15 +238,7 @@ void sim_said(const uint8_t* bytes, uint64_t n) {
                 p->said[p->said_len++] = bytes[i] < ' ' ? ' ' : (char)bytes[i];
             continue;
         }
-        struct text t;
-        begin_event(&t);
-        put(&t, "say ");
-        put_u64(&t, slot);
-        put(&t, " ");
-        p->said[p->said_len] = 0;
-        put(&t, p->said);
-        say(&t);
-        p->said_len = 0;
+        say_line(slot);
     }
 }
 
