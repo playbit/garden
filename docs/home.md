@@ -2323,7 +2323,9 @@ window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
-**Debt:** this guards one button. Such an agent can still change what is
+The **Share** that answers **Share...** is guarded in the same way.
+
+**Debt:** this guards two buttons. Such an agent can still change what is
 on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
@@ -2353,7 +2355,9 @@ Garden linked to his, and **Open Here** makes it one of his projects. From
 then on each gets what the other saves while the two are linked, and what was
 saved apart when they meet again. Neither has to be there for the other to
 work. If Ben's disk is lost he opens Weather again and has his own old saves
-back. **Stop Sharing** ends that at Anna's side. Ben keeps what he got.
+back. **Stop Sharing** ends that at Anna's side. Ben keeps what he got, and
+his page says that the Garden linked to his no longer shares it, or has not
+opened it. Home cannot tell which.
 
 The names of projects that are not shared stay on this computer. A project
 opened from another Garden gets another name if Home has one of that name.

@@ -492,12 +492,13 @@ fn error pane ref Browser -> str = {
   }
 }
 
-fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
-  let p = std.ui.press key { row = true, across = std.ui.Center, h = 24, padx = 8, gap = 5, color = (if primary then look.colors.accent else look.colors.button), hover = (if primary then look.colors.strong else look.colors.selected), radius = 6 } { _ =>
+fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = (pushed key text icon primary).clicked && !locked ()
+
+fn pushed key int, text str, icon std.ui.icons.Icon, primary bool -> std.ui.Press = {
+  std.ui.press key { row = true, across = std.ui.Center, h = 24, padx = 8, gap = 5, color = (if primary then look.colors.accent else look.colors.button), hover = (if primary then look.colors.strong else look.colors.selected), radius = 6 } { _ =>
     look.icon icon (look.ink primary)
     std.ui.label text (look.ink primary) 12 false
   }
-  p.clicked && !locked ()
 }
 
 -- Across three windows, reserve up to 48 outline rows and 24 directory
@@ -653,6 +654,7 @@ fn copyname pane ref Browser -> buffer 255 byte = {
 }
 
 -- The footer disappears when editing starts. Keep the same field key.
+-- What this lets out is not for an agent to give (sys.home.agents).
 fn editor pane ref Browser = {
   use std.ui
   let prompt = match pane.editing {
@@ -705,7 +707,10 @@ fn editor pane ref Browser = {
       if requester == pane.window then status = std.fs.Ok
       ui.letgo ()
       ui.again ()
-    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == CloseBranch then "Close Branch" else if pane.editing == KeepVersion then "Keep Version" else if pane.editing == ShareProject then "Share" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
+    } else if pane.editing == ShareProject then {
+      let p = pushed 10 "Share" ui.icons.Checkmark true
+      if p.clicked && !locked () then if p.written then print "home: only a person can press Share\n" else ask pane ShareProject
+    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == CloseBranch then "Close Branch" else if pane.editing == KeepVersion then "Keep Version" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
   }
 }
 

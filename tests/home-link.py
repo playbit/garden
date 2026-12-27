@@ -4,6 +4,11 @@ the install happens in Home, with keys and presses, except that this script
 stands in for whoever links the two: it starts and stops garden link, cuts
 the power and loses a disk.
 
+Home takes Share only from a person, and what garden input presses is an
+agent's. An input= script counts as a person's (tests/home-agents.py). Its
+times count from Bedrock's start and such a Garden builds nothing, so each
+Garden starts again for it, and as usual when it has to run a program.
+
     python3 tests/home-link.py --out /tmp/link
 """
 from importlib import import_module
@@ -20,6 +25,10 @@ from desktop.recovery import press, wait
 
 project = import_module("home-project")
 BUILD, ROOT = project.BUILD, project.ROOT
+
+
+IGNORED = "home: only a person can press Share"
+SHARED = '"Every Garden linked to this one can have this project[^"]*"'
 
 
 class Garden(project.Desktop):
@@ -65,13 +74,32 @@ class Garden(project.Desktop):
         self.outline("File Systems", name)
         self.see('"[^"]*(?:linked to this one|no longer shared|not shared with anyone)[^"]*"')
 
-    def share(self, name):
+    def ask(self, name):
+        """Where a person has to press to share."""
         self.page(name)
         self.click("Share...")
         self.see('"Share this project\\?"')
-        self.shot("ask")
-        self.click("Share")
-        self.see('"Every Garden linked to this one can have this project[^"]*"')
+        return self.place(self("tree"), "Share")
+
+    def person(self, seconds, at):
+        """Start with a person who presses there after so many seconds."""
+        self.until = time.monotonic() + seconds
+        script = BUILD / (self.name + ".input")
+        x, y = map(round, at)
+        script.write_text("".join(f"{1000 * seconds + 100 * i} {event}\n"
+                                  for i, event in enumerate((f"move {x} {y}", "down left", "up left"))))
+        try:
+            self.boot(f"input={script.relative_to(ROOT)}")
+        finally:
+            script.unlink()
+
+    def share(self, name, at):
+        """The question has to be on screen when the person presses."""
+        assert self.ask(name) == at, "Share is not where the person will press"
+        assert time.monotonic() < self.until, "the person pressed too early"
+
+    def shared(self):
+        self.see(SHARED, max(0, self.until - time.monotonic()) + 20)
 
     def accept(self, name):
         self.outline("File Systems")
@@ -121,6 +149,15 @@ class Link:
             self.running = None
 
 
+def again(link, *gardens):
+    """Start as usual, linked."""
+    link.part()
+    for garden in gardens:
+        garden.halt()
+        garden.boot()
+    link.join()
+
+
 def meet(anna, ben, link):
     anna.boot()
     ben.boot()
@@ -129,28 +166,42 @@ def meet(anna, ben, link):
     anna.make("Diary")
     anna.page("Weather")
     assert '"Share..."' not in anna("tree"), "nobody is there to share with"
+    ben.make("Clock")
     link.join()
-    anna.share("Weather")
+    at = anna.ask("Weather")
+    anna.shot("ask")
+    anna.click("Share")
+    wait(lambda: IGNORED in anna.log(), "the ignored press")
+    assert not re.search(SHARED, anna("tree")), "an agent shared a project"
+    link.part()
+    for garden in (anna, ben):
+        garden.halt()
+        garden.person(45, at)
+    link.join()
+    # Each shares a project of theirs, over the one link.
+    anna.share("Weather", at)
+    ben.share("Clock", at)
+    anna.shared()
+    ben.shared()
     ben.accept("Weather")
     # Only what she shared is named there.
     ben.outline("File Systems")
     assert "Diary" not in ben("tree") and "Open Here" not in ben("tree")
     ben.shot("joined")
+    anna.accept("Clock")
+    anna.branch(None, "Night")
+    again(link, anna, ben)
     # A page of the project looks for what arrived.
-    ben.outline("Weather")
+    ben.outline("File Systems", "Weather")
     ben.see('"Evening"')
     ben.change("Evening", "Hello", "Good evening")
     anna.outline("File Systems", "Weather")
     anna.says("Weather", "Evening", "Good evening")
     anna.shot("received")
-    # The other way, a project of his, over the same link.
-    ben.make("Clock")
-    ben.share("Clock")
-    anna.accept("Clock")
-    anna.branch(None, "Night")
     ben.outline("File Systems", "Clock")
     ben.see('"Night"')
     print("Each shared a project, and each has the other's saves", flush=True)
+    return at
 
 
 def apart(anna, ben, link):
@@ -173,26 +224,32 @@ def apart(anna, ben, link):
     print("Both lost power after working apart, and have each other's work", flush=True)
 
 
-def stop(anna, ben):
+def stop(anna, ben, link, at):
+    link.part()
+    anna.halt()
+    anna.person(60, at)
+    link.join()
+    ben.page("Weather")
     anna.page("Weather")
     anna.click("Stop Sharing")
     anna.see('"This project is no longer shared[^"]*"')
     anna.shot("stopped")
-    ben.outline("File Systems", "Weather")
+    ben.see('"[^"]*no longer shares it[^"]*"')
     ben.branch("Main", "Noon")
     ben.outline("Weather")
-    anna.outline("Weather")
-    anna.branch("Main", "Night")
+    anna.branch("Main", "Dusk")
     anna.outline("Weather")
     time.sleep(5)
-    assert '"Noon"' not in anna("tree") and '"Night"' not in ben("tree")
-    anna.share("Weather")
+    assert '"Noon"' not in anna("tree") and '"Dusk"' not in ben("tree")
+    anna.share("Weather", at)
+    anna.shared()
     anna.see('"Noon"')
-    ben.see('"Night"')
+    ben.see('"Dusk"')
     # One transport for each shared project, however often she changed her mind.
     log = anna.log()
     time.sleep(3)
     assert anna.log().count("fspeer: this mount writes as") == log.count("fspeer: this mount writes as")
+    again(link, anna)
     print("Nothing came or went while she did not share", flush=True)
 
 
@@ -226,9 +283,9 @@ def story(tmp, shots, package):
             garden.install(package)
         blank = tmp / "blank.img"
         subprocess.run(["cp", "-c", ben.profile / "disk.img", blank], check=True)
-        meet(anna, ben, link)
+        at = meet(anna, ben, link)
         apart(anna, ben, link)
-        stop(anna, ben)
+        stop(anna, ben, link, at)
         lose(anna, ben, link, blank)
         for garden in gardens:
             assert not re.search(r": fault|assert failed|fspeer: refused\r?\n", garden.log()), garden.log()[-3000:]

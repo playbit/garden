@@ -390,6 +390,13 @@ fn ended i int = {
 -- Ask again whoever has not listed a branch yet, or whose cell ended.
 fn advance = {
   due = None
+  if link.missing () then {
+    if link.start () then {
+      for i in 0..count {
+        if all[i].mine > 0 && kept[all[i].mine - 1].sharing == On then { let _ = offer i true }
+      }
+    } else soon AGAIN
+  }
   while mounted < kept.len && count < LIMIT {
     if !mount mounted then {
       soon AGAIN
@@ -615,7 +622,7 @@ fn standing v int = {
   if k < 0 then return
   std.ui.box { w = std.ui.FILL, padx = 8, pady = 8 } {
     std.ui.para (match kept[k].sharing {
-      On => "Every Garden linked to this one can have this project and change it. While they are linked each gets what is saved on the other."
+      On => if link.absent kept[k].id then "Every Garden linked to this one can have this project and change it. The one that is linked now has not opened it, or no longer shares it." else "Every Garden linked to this one can have this project and change it. While they are linked each gets what is saved on the other."
       Stopped => "This project is no longer shared. A Garden that had it keeps what it got."
       _ => "This project is not shared with anyone."
     }) look.colors.quiet

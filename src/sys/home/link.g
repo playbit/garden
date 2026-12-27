@@ -45,32 +45,81 @@ global note buffer byte
 -- Whether the other Garden has answered since this cell started.
 global met bool
 
+-- What this Garden still has to say. The port may be full, as whoever is at
+-- the other end need not read it, so only speak waits for it.
+global asking bool
+
+global listing bool
+global bell opt wchan int
+
+-- Three coroutines, since each can wait for something else: obey for Home,
+-- speak for room in the port, and this one for bytes and for a project that
+-- takes them. A person can therefore always stop.
 fn run boot Start = {
-  var start = Start { std.gateway.Peer { clone boot.port.out, clone boot.port.inbox }, clone boot.lanes, clone boot.heard }
   whose = NOBODY
   digits = 32
+  let ring, rung = channel int 1
+  bell = Some ring
+  let _ = spawn coro obey (clone boot.lanes) (clone boot.port.out)
+  let _ = spawn coro speak rung (clone boot.port.out)
+  var start = Start { std.gateway.Peer { clone boot.port.out, clone boot.port.inbox }, clone boot.lanes, clone boot.heard }
+  for bytes in start.port.inbox {
+    sort bytes (ref start)
+    yield ()
+  }
+}
+
+fn obey lanes rchan Lane, out wchan arr byte = {
+  for lane in lanes {
+    var l = lane
+    change (ref l) (clone out)
+  }
+}
+
+-- Ask until somebody has answered, ever less often. This ends with the port
+-- or with whoever rings, since a closed channel is always ready.
+fn speak rung rchan int, out wchan arr byte = {
   var wait = 1sec
   var next = monotime ()
   loop {
     var due = Some next
     if met then due = None
     select {
-      recv start.port.inbox message => if let bytes = message then sort bytes (ref start) else return
-      recv start.lanes message => if let lane = message then {
-        var l = lane
-        change (ref l) (ref start)
-      } else return
+      recv rung more => if let _ = more then { } else return
       until due => {
-        tell (ref start) ASK
+        asking = !met
         next = monotime () + wait
         if wait < 1hour then wait = 2 * wait
       }
     }
+    if !settle (clone out) then return
   }
 }
 
-fn tell s ref Start, kind byte = {
-  var packet = buffer 4000 byte
+fn owe kind byte = {
+  if kind == ASK then asking = true else listing = true
+  select {
+    send bell 1 _ => { }
+    default => { }
+  }
+}
+
+fn settle out wchan arr byte -> bool = {
+  if asking then {
+    asking = false
+    let packet = say ASK
+    if !send out (copy packet[0..packet.len]) then return false
+  }
+  if listing then {
+    listing = false
+    let packet = say LIST
+    if !send out (copy packet[0..packet.len]) then return false
+  }
+  true
+}
+
+fn say kind byte -> buffer byte = {
+  var packet = buffer byte
   for b in fs.transport.mark (arr 16 byte) { push packet b }
   push packet kind
   var offers = arr projects.LIMIT Offer
@@ -79,7 +128,7 @@ fn tell s ref Start, kind byte = {
     push packet (b >> 4)
     push packet (b & 15)
   }
-  let _ = send s.port.out (copy packet[0..packet.len])
+  packet
 }
 
 -- A message can end anywhere, and a cut can drop any part of one.
@@ -97,7 +146,7 @@ fn sort bytes str, s ref Start = {
         digits = digits + 1
         if digits == 32 then {
           whose = lane mark
-          if whose == NOBODY then tell s ASK
+          if whose == NOBODY then owe ASK
         }
       }
       i = i + 1
@@ -130,7 +179,7 @@ fn read bytes str, s ref Start = {
   let size = 1 + 2 * (encode (arr projects.LIMIT Offer)).len
   for b in bytes { if note.len < size then push note b }
   if note.len < size || note[0] != ASK && note[0] != LIST then return
-  if note[0] == ASK then tell s LIST
+  if note[0] == ASK then owe LIST
   var packed = buffer byte
   for k in 0..note.len / 2 { push packed (note[1 + 2 * k] << 4 | note[2 + 2 * k]) }
   trim note
@@ -140,7 +189,7 @@ fn read bytes str, s ref Start = {
   }
 }
 
-fn change lane ref Lane, s ref Start = {
+fn change lane ref Lane, out wchan arr byte = {
   var i = -1
   for k in 0..open.len {
     if std.ap.equal open[k].offer.filesystem lane.offer.filesystem then i = k
@@ -152,8 +201,8 @@ fn change lane ref Lane, s ref Start = {
   open[i].offer = if lane.on then lane.offer else Offer { }
   if whose == i then whose = NOBODY
   let given = lane.volume
-  if lane.on then if let volume = given then open[i].running = Some (spawn coro tend i open[i].turn volume (clone s.port.out))
-  tell s LIST
+  if lane.on then if let volume = given then open[i].running = Some (spawn coro tend i open[i].turn volume out)
+  owe LIST
 }
 
 -- One project's transport, between the port and the project's own cell.
@@ -188,27 +237,42 @@ global lanes opt wchan Lane
 global heard opt rchan Offers
 global cell opt cell
 
--- Whether that cell runs.
+type Port = rec out opt wchan arr byte, inbox opt rchan arr byte
+
+-- The port, for as long as Home runs, and whether that cell runs.
+global given Port
+
 global linked bool
 
 -- What the Garden at the other end shares. None until it has answered.
 global offers opt Offers
 
-fn start port std.gateway.Peer = {
-  let tx, orders = channel Lane 16
-  let told, rx = channel Offers 1
-  let tell, link = channel Start 1
-  let _, none = channel projects.Start 1
-  let _ = send tell Start { port, orders, told }
-  if let child = spawn prog projects.main projects.Job { none, link } then {
-    cell = Some child
-    linked = true
-    lanes = Some tx
-    heard = Some rx
+-- The cell is not there while init waits for a build, or when it ended.
+fn missing -> bool = if given.out then !linked else false
+
+fn start -> bool = {
+  let g = ref given
+  let ours = g.out
+  let theirs = g.inbox
+  if let out = ours then if let inbox = theirs then {
+    g.out = Some (clone out)
+    g.inbox = Some (clone inbox)
+    let tx, orders = channel Lane 16
+    let told, rx = channel Offers 1
+    let tell, link = channel Start 1
+    let _, none = channel projects.Start 1
+    let _ = send tell Start { std.gateway.Peer { out, inbox }, orders, told }
+    if let child = spawn prog projects.main projects.Job { none, link } then {
+      cell = Some child
+      linked = true
+      lanes = Some tx
+      heard = Some rx
+    }
   }
+  linked
 }
 
--- With no port nothing is carried, so a project can always be stopped.
+-- With no cell nothing is carried, so a project can always be stopped.
 fn put lane Lane -> bool = {
   if !linked then return !lane.on
   select {
@@ -222,6 +286,17 @@ fn take message opt Offers = {
   std.ui.again ()
   if let _ = message then return
   linked = false
+  cell = None
   heard = None
   lanes = None
+  projects.soon projects.AGAIN
+}
+
+-- Whether the other Garden answered that it does not have this project.
+fn absent id arr 16 byte -> bool = {
+  if let theirs = offers then {
+    for o in theirs { if std.ap.equal o.filesystem id then return false }
+    return true
+  }
+  false
 }

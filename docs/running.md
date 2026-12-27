@@ -2731,6 +2731,10 @@ pass either way while she has stopped sharing. At last Ben's disk is replaced by
 empty one. He opens Weather again and finds his own old saves. The options
 are those of the scenario above.
 
+Home must ignore Share when the test presses it as an agent. As in the next
+scenario the person's press comes from an `input=` script, for which the
+Garden starts again.
+
 ### An agent in a project's branch
 
 After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It

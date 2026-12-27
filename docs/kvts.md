@@ -432,9 +432,16 @@ transport starts over, and a record is taken only if its digest is right. Home
 checks the names and IDs before it
 shows them.
 
-A project that takes its bytes slowly holds up the ones behind it on the port.
+A project that takes its bytes slowly holds up the ones behind it on the port,
+and whoever is at the other end may not read what is sent. Neither holds up a
+person who stops sharing. The link cell reads the port, writes to it and obeys
+Home in three coroutines, and a stop ends that project's transport at once.
+What the transport had already put in the port still goes out.
+
 If a transport ends, the link cell starts another a second later. The
-filesystem owner serves one at a time.
+filesystem owner serves one at a time, and none for a project that it could
+not open. If the link cell itself cannot start, or ends, Home tries again
+every two seconds and then offers each shared project again.
 
 **Who may read and write.** Sharing a project gives it whole to whoever is at
 the other end, every branch and its history, and takes records of any writer

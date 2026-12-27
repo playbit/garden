@@ -16,16 +16,18 @@ fn main start Start = {
   let status = fs.restore (ref m) std.fs.Ok
   let requests = clone start.requests
   let _ = spawn coro serve requests
-  let links = clone start.links
-  let _ = spawn coro attach links status
+  let _ = spawn coro attach start status
   fs.sessions (ref m) status
 }
 
 -- One transport at a time. The next one gets its turn when that has ended.
-fn attach links rchan fs.peer.Ends, status std.fs.Status = {
+-- It has the only end of links, so a project that cannot be opened gets none.
+fn attach start Start, status std.fs.Status = {
   if status != std.fs.Ok then return
-  fs.peer.whole = true
-  for ends in links { fs.peer.attend (arr fs.peer.GRANTS fs.peer.Grant) ends }
+  for ends in start.links {
+    fs.peer.whole = true
+    fs.peer.attend (arr fs.peer.GRANTS fs.peer.Grant) ends
+  }
 }
 
 -- Only the owner of this private volume gets this port. A file grant

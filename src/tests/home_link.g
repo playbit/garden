@@ -55,12 +55,89 @@ fn random seed u64 -> u64 = {
 -- here, and nothing else. Then come pieces of the stream in any order, with
 -- noise in them, and nothing ends.
 fn main = {
+  bytes ()
+  stopped ()
+  unopened ()
+  print "home_link: ok\n"
+}
+
+-- Nobody reads the port and a project takes nothing. The other end asks for
+-- more all the time. Home can still stop the project, and its transport ends.
+fn stopped = {
+  use sys.home.link sys.fs
+  link.open = arr sys.home.projects.LIMIT link.Open
+  let out, _ = channel arr byte 1
+  let tx, inbox = channel arr byte 1
+  let lanes, orders = channel link.Lane 1
+  let heard, _ = channel link.Offers 1
+  let volume, links = channel fs.peer.Ends 1
+  let _ = spawn coro link.run link.Start { std.gateway.Peer { out, inbox }, orders, heard }
+  assert send lanes link.Lane { link.Offer { filesystem = id 1 }, true, Some volume }
+  let ends = try recv links
+  let end = monotime () + 2sec
+  var room = true
+  while room {
+    var bytes = buffer 4000 byte
+    for b in fs.transport.mark (id 60) { push bytes b }
+    for b in fs.transport.mark (id 1) { push bytes b }
+    push bytes 97
+    select {
+      send tx (copy bytes[0..bytes.len]) _ => { }
+      until end => room = false
+    }
+  }
+  assert send lanes link.Lane { link.Offer { filesystem = id 1 }, false, None }
+  let late = monotime () + 5sec
+  loop {
+    select {
+      recv ends.asks ask => if let _ = ask then { } else return
+      until late => panic "the transport of a stopped project goes on"
+    }
+  }
+}
+
+-- A shared project whose store cannot be opened gets no transport. More of
+-- its bytes than any channel holds do not keep the next message back.
+fn unopened = {
+  use sys.home.link sys.home sys.home.drawings.volume std.fs
+  link.open = arr home.projects.LIMIT link.Open
+  link.met = false
+  let out, sent = channel arr byte 4
+  let tx, inbox = channel arr byte 1
+  let lanes, orders = channel link.Lane 1
+  let heard, told = channel link.Offers 1
+  let _, root = channel fs.Attach 1
+  let _, requests = channel volume.Request 1
+  let attach, links = channel sys.fs.peer.Ends 1
+  let _ = spawn coro volume.attach volume.Start { root, id 1, 2, try decode fs.Epoch (arr 16 byte), true, requests, links } fs.Damaged
+  let _ = spawn coro discard sent
+  let _ = spawn coro link.run link.Start { std.gateway.Peer { out, inbox }, orders, heard }
+  assert send lanes link.Lane { link.Offer { filesystem = id 1 }, true, Some attach }
+  std.time.sleep 100ms
+  for _ in 0..100 {
+    var bytes = buffer 100 byte
+    for b in sys.fs.transport.mark (id 1) { push bytes b }
+    push bytes 97
+    assert send tx (copy bytes[0..bytes.len])
+  }
+  let answer = list link.LIST (arr home.projects.LIMIT link.Offer)
+  assert send tx (copy answer[0..answer.len])
+  let late = monotime () + 5sec
+  select {
+    recv told _ => { }
+    until late => panic "a project that cannot be opened holds up the port"
+  }
+}
+
+fn discard sent rchan arr byte = { for _ in sent { } }
+
+fn bytes = {
   use sys.home.link sys.home sys.home.data sys.fs.transport
   let out, sent = channel arr byte 4
+  let heard, told = channel link.Offers 4
   let _, inbox = channel arr byte 1
   let _, lanes = channel link.Lane 1
-  let heard, told = channel link.Offers 4
-  var s = link.Start { std.gateway.Peer { out, inbox }, lanes, heard }
+  var s = link.Start { std.gateway.Peer { clone out, inbox }, lanes, heard }
   let atx, arx = channel arr byte 8
   let btx, brx = channel arr byte 8
   var a = Ear { rx = arx }
@@ -92,6 +169,7 @@ fn main = {
     let list = try recv told
     assert std.ap.equal list[2].filesystem (id 90) && data.same list[2].name "Weather"
   }
+  assert link.settle (clone out)
   drain (ref replies)
   assert replies.text.len == 0
   for lost in 0..stream.len {
@@ -109,15 +187,18 @@ fn main = {
       recv told _ => { }
       default => { }
     }
+    assert link.settle (clone out)
     drain (ref replies)
     trim replies.text
   }
   link.sort (transport.mark (id 60)) (ref s)
   link.sort "secret" (ref s)
+  assert link.settle (clone out)
   drain (ref replies)
   assert replies.text[33] == link.ASK
   trim replies.text
   link.sort (list link.ASK theirs) (ref s)
+  assert link.settle (clone out)
   drain (ref replies)
   var ours = arr home.projects.LIMIT link.Offer
   ours[0].filesystem = id 1
@@ -135,6 +216,7 @@ fn main = {
       noise[i] = if seed >> 58 == 0 then byte (seed >> 40 & 255) else stream[start + i]
     }
     link.sort noise (ref s)
+    assert link.settle (clone out)
     drain (ref a)
     drain (ref b)
     drain (ref replies)
@@ -146,5 +228,4 @@ fn main = {
       default => { }
     }
   }
-  print "home_link: ok\n"
 }
