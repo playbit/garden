@@ -68,7 +68,8 @@ def tiff(path):
     return width, sample
 
 
-def png(path, *, require_srgb=False):
+def png_rows(path, *, require_srgb=False):
+    """The RGB bytes of an unfiltered screenshot and its row pitch."""
     data = Path(path).read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     width, height, depth, color = struct.unpack_from(">IIBB", data, 16)
@@ -88,6 +89,11 @@ def png(path, *, require_srgb=False):
     rows = zlib.decompress(idat)
     pitch = 1 + 3 * width
     assert len(rows) == pitch * height and rows[::pitch] == bytes(height)
+    return rows, pitch
+
+
+def png(path, *, require_srgb=False):
+    rows, pitch = png_rows(path, require_srgb=require_srgb)
     return lambda x, y: tuple(rows[y * pitch + 1 + x * 3 : y * pitch + 4 + x * 3])
 
 
