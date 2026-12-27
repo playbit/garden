@@ -1897,7 +1897,7 @@ fn unused_arms tree ref types.Source, t ref types.Table, index int, d snapshot.D
 
 -- Tag uniqueness belongs to the declaration, even for an enum
 -- that is never constructed.
-fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, b ref bind.Bindings, scope ref resolve.Scope, names ref Names, args ref buffer bind.Argument, sites ref buffer bind.Call, mode Mode, covered view bool, programs view bool, out ref buffer byte -> int = {
+fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, b ref bind.Bindings, scope ref resolve.Scope, names ref Names, args ref buffer bind.Argument, sites ref buffer bind.Call, mode Mode, covered view bool, programs view bool, found opt ref buffer constants.Constant, out ref buffer byte -> int = {
   var tree = types.Source { input = parse.Input { input.source, input.tokens }, nodes = p.nodes[0..p.nodes.len], refs = scope.refs[0..2 * input.tokens.len] }
   var uses = buffer instance.Use
   var loans = buffer instance.Loan
@@ -2092,11 +2092,26 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     return 1
   }
   if out.len != 0 then return 1
+  if let rows = found then {
+    constants.publish rows tree t s.root
+    return 0
+  }
   if mode == Named || mode == Whole then report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
   0
 }
 
-fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, root str, build bool, out ref buffer byte -> int = {
+-- Each root reaches its own definitions.
+fn unmark s ref snapshot.Snapshot = {
+  for i in 0..s.definitions.len {
+    s.definitions[i].mark = 0
+    s.definitions[i].roles = 0
+  }
+}
+
+-- With found, check each constant of the first file by itself and add
+-- what the checker knows of it there. One that fails leaves the others.
+-- Two definitions of one name leave a control nothing to bind to.
+fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, root str, build bool, found opt ref buffer constants.Constant, out ref buffer byte -> int = {
   var count = s.definitions.len
   for n in p.nodes { if n.kind == parse.Variant then count = count + 1 }
   if count > 65535 then return 2
@@ -2135,14 +2150,23 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var names = Names { imports = ref imports, issues = ref issues, messages = ref messages }
   var args = buffer bind.Argument
   var sites = buffer bind.Call
-  var covered = buffer bool
-  var programs = buffer bool
-  for _ in s.definitions {
-    push covered false
-    push programs false
+  var marks = buffer bool
+  for _ in 0..2 * s.definitions.len { push marks false }
+  let covered = marks[0..s.definitions.len]
+  let programs = marks[s.definitions.len..marks.len]
+  if let rows = found then {
+    if out.len != 0 then return 1
+    for i in 0..s.definitions.len {
+      if s.definitions[i].text != 0 || p.nodes[int s.definitions[i].node].kind != parse.Constant then continue
+      s.root = i
+      unmark s
+      var why = buffer byte
+      if check_root s p input b scope names args sites Named covered programs (Some rows) why != 0 then constants.refuse rows input s.definitions[i] why[0..why.len]
+    }
+    return 0
   }
   let mode = if s.standalone && root.len == 0 then if build then Text else Whole else if build then Program else if root.len == 0 then Declarations else Named
-  let status = check_root s p input b scope names args sites mode covered[0..covered.len] programs[0..programs.len] out
+  let status = check_root s p input b scope names args sites mode covered programs None out
   if status != 0 || mode != Declarations then return status
   var total = 0
   for pass in 0..2 {
@@ -2153,11 +2177,8 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then continue
       if pass == 0 then total = total + 1
       s.root = i
-      for j in 0..s.definitions.len {
-        s.definitions[j].mark = 0
-        s.definitions[j].roles = 0
-      }
-      let result = check_root s p input b scope names args sites (if pass == 0 then Program else Definition) covered[0..covered.len] programs[0..programs.len] out
+      unmark s
+      let result = check_root s p input b scope names args sites (if pass == 0 then Program else Definition) covered programs None out
       if result != 0 then return result
     }
   }

@@ -1,0 +1,136 @@
+-- The int and u32 constants of one G file, as the compiler checks them.
+-- An editor binds a control to a constant by name, and replaces exactly
+-- the bytes that hold its value.
+type Kind = enum#u32 Unknown#0 | Int#1 | U32#2
+
+-- A Literal is one number, with its sign. A Computed value is worked out
+-- from an expression, which only its author may replace. A Refused
+-- constant has no value, and says why. One with no name is the file.
+type Form = enum#u32 Refused#0 | Literal#1 | Computed#2
+
+-- Offsets are bytes of the file. The declaration runs from its const to
+-- the end of its value, which starts at first.
+type Constant = rec
+  name buffer 64 byte,
+  kind Kind,
+  form Form,
+  value int,
+  start int,
+  first int,
+  end int,
+  why buffer 256 byte
+
+-- ---- In the compiler ----
+
+fn located input ref parse.Input, d snapshot.Definition -> Constant = {
+  var c = Constant { }
+  for b in parse.spelling input d.token { push c.name b }
+  var start = d.token - 1
+  while input.tokens[start].kind == lex.Comment { start = start - 1 }
+  var equal = d.token
+  while input.tokens[equal].kind != lex.Equal { equal = equal + 1 }
+  let first = parse.after input equal
+  var last = first
+  loop {
+    let next = parse.after input last
+    if input.tokens[next].kind == lex.Semi || input.tokens[next].kind == lex.End then break
+    last = next
+  }
+  c.start = int input.tokens[start].offset
+  c.first = int input.tokens[first].offset
+  c.end = int input.tokens[last].offset + int input.tokens[last].length
+  let number = if input.tokens[first].kind == lex.Minus then parse.after input first else first
+  c.form = if number == last && input.tokens[number].kind == lex.Integer then Literal else Computed
+  c
+}
+
+-- The checked table holds the type and the folded value. Read them and
+-- evaluate nothing here.
+fn publish rows ref buffer Constant, tree ref types.Source, t ref types.Table, index int = {
+  let d = tree.definitions[index]
+  let item = t.values[index]
+  let kind = t.items[int (instance.field_type t tree tree.nodes[int d.node] 0)].kind
+  if item.state != fold.FOLDED || kind != types.Int && kind != types.U32 then return
+  var c = located (ref tree.input) d
+  c.kind = if kind == types.Int then Int else U32
+  c.value = if item.negative == 0 then int item.magnitude else -1 - int (item.magnitude - 1)
+  push rows c
+}
+
+fn refuse rows ref buffer Constant, input ref parse.Input, d snapshot.Definition, why str = {
+  var c = located input d
+  c.form = Refused
+  explain (ref c) why
+  push rows c
+}
+
+fn explain c ref Constant, why str = {
+  for i in 0..why.len {
+    if c.why.len == 256 || why[i] == 10 then return
+    push c.why why[i]
+  }
+}
+
+-- ---- In a cell of its own ----
+
+-- The check needs nearly all of a cell's data stacks and leaves its
+-- memory behind, so each text gets a program that ends with it.
+const LIMIT int = 65536
+
+type Start = rec request cap Memory, len int, out wchan Constant
+
+-- Start one check of source, the text of the file at path. The channel
+-- closes after the last constant. The program's status is then 0, or the
+-- check did not finish.
+fn start path str, source str, out wchan Constant -> opt cell = {
+  if path.len <= 2 || path.len > 1024 || source.len > LIMIT then return None
+  let len = 12 + 2 * path.len - 1 + source.len
+  let request = try memcreate ((len + 4095) / 4096 * 4096)
+  let bytes = try map request
+  var end = field bytes 0 path[0..path.len - 1]
+  bytes[end - 1] = 47
+  end = field bytes end path
+  let _ = field bytes end source
+  spawn prog main Start { clone request, len, out }
+}
+
+fn field bytes view byte, start int, text str -> int = {
+  store bytes start (u32 text.len)
+  for i in 0..text.len { bytes[start + 4 + i] = text[i] }
+  start + 4 + text.len
+}
+
+fn main start Start = {
+  let bytes = map slice byte start.request
+  var rows = buffer Constant
+  inspect bytes[0..start.len] rows
+  for row in rows { try send start.out row }
+}
+
+fn inspect data str, rows ref buffer Constant = {
+  var s = snapshot.create ()
+  var u = lex.Unit { }
+  var p = parse.Parser { }
+  var text = buffer byte
+  var out = buffer byte
+  var status = unit.parse_files s data u p text out
+  if status == 0 then {
+    var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
+    status = unit.check_unit s p input "" false (Some rows) out
+  }
+  if status != 0 then {
+    trim rows
+    var c = Constant { }
+    explain (ref c) out[0..out.len]
+    push rows c
+    return
+  }
+  let path = 4 + int (load u32 data 0)
+  let source = path + 4 + int (load u32 data path) + 4
+  for i in 0..rows.len {
+    let c = ref rows[i]
+    c.start = c.start - source
+    c.first = c.first - source
+    c.end = c.end - source
+  }
+}
