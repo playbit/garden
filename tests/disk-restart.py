@@ -4,7 +4,8 @@
 Virtualization.framework's helper holds the disk until it ends, after the
 killed vzrun. Here it is paused, as a busy Mac would delay it, until the next
 vzrun waits for it. A disk whose VM still runs is refused by name, and the
-wait for it ends with the garden boot that asked.
+wait for it ends with the garden boot that asked. The private copy of the boot
+files that a build port takes is gone once the VM runs, so no kill leaves it.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,11 +21,11 @@ WAITING = "vzrun: waiting for another VM to let go of "
 
 
 class Run:
-    def __init__(self, tmp, name, disk, **env):
+    def __init__(self, tmp, name, disk, line="first=1 -- /apps/gateway.g.bin /apps/init.bin", **env):
         self.log = tmp / f"{name}.log"
         with self.log.open("wb") as out:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                        "console=hvc0 gateway=0 first=1 -- /apps/gateway.g.bin /apps/init.bin",
+                                        f"console=hvc0 gateway=0 {line}",
                                         "2048", "2", f"disk={disk}", f"agent={tmp / name}.a"],
                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                        env={**os.environ, **env})
@@ -33,8 +34,11 @@ class Run:
         return self.log.read_text(errors="replace")
 
     def wait(self, marker):
+        self.until(lambda: marker in self.text())
+
+    def until(self, done):
         until = time.monotonic() + 30
-        while marker not in self.text():
+        while not done():
             assert self.vm.poll() is None and time.monotonic() < until, self.text()[-3000:]
             time.sleep(.01)
 
@@ -97,10 +101,25 @@ def in_use(tmp):
     print("Disk restart: the disk of a VM that runs was refused by name")
 
 
+def boot_files(tmp):
+    temp = Path(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip())
+    # The build port needs a source cell, or a boot with no binaries named.
+    run = Run(tmp, "files", new_disk(tmp, "files"),
+              "source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
+    copies = f"vzrun-{run.vm.pid}-*"
+    try:
+        run.until(lambda: list(temp.glob(copies + "/Image")))
+        run.wait(UP)
+        run.until(lambda: not list(temp.glob(copies)))
+    finally:
+        run.cut()
+    print("Disk restart: a VM that runs has no boot files left to leave behind")
+
+
 def main():
     # A socket's path has at most 104 bytes.
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="dr-") as path, ThreadPoolExecutor() as pool:
-        for job in [pool.submit(case, Path(path)) for case in (restart, in_use)]:
+        for job in [pool.submit(case, Path(path)) for case in (restart, in_use, boot_files)]:
             job.result()
 
 
