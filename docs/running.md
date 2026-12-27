@@ -3003,9 +3003,9 @@ Run `python3 tests/review-run.py` for
 A test program in Home's place reviews Ben's work through the shipped
 gateway, Source and init. It runs the result, edits the candidate, runs the
 same bytes again and then the edited ones, also as a selection of two
-pieces. Main as it is runs beside them. A candidate that does not check
-cannot run, Source's refs and sessions stay as they were, and what Home
-may not ask for is refused.
+pieces. Main as it is runs beside them. A program whose own code does not
+check cannot run. Source's main, sessions, installed roots and pins stay
+as they were, and what Home may not ask for is refused.
 
 [Another program](../src/tests/review_apart.g) tells what can go wrong as
 a list of acts: people who save meanwhile or remove a file, a change that
