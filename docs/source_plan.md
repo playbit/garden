@@ -90,14 +90,14 @@ flowchart LR
    removed the definition, show that change instead of recreating it.
 
 The [host test](../lang/test/edit_test.c) already replaces a checked
-range in a pinned palette. Extend [project review](source.md#reviewing-two-revisions)
-to show [folded values](lang_plan.md#reading-checked-constants-as-data)
-before and after a change. Exercise both directions with [`lang hash`](source.md#3-identity-text-code-and-source-hashes).
+range in a pinned palette. [Project review](source.md#reviewing-two-revisions)
+has the text and the checked value of each constant that a change touched,
+in all four revisions. Home does not show them yet.
 
-| Edit | What review should show |
+| Edit | What review shows |
 |---|---|
-| Change [`ACCENT`](home.md#trying-g-constants-in-home) from `0x2F6FD0` to `0xFFD400` | `HIGHLIGHT` changes value too. Its text hash stays the same. Show the consequence without creating an extra edit or conflict. |
-| Rewrite `14` as `7 * 2` | The expression changed. The checked value and code hash stayed the same. Preserve the expression. |
+| Change [`ACCENT`](home.md#trying-g-constants-in-home) from `0x2F6FD0` to `0xFFD400` | `HIGHLIGHT` changes value too, though its text stays the same. That is a consequence, and no extra edit or conflict. |
+| Rewrite `14` as `7 * 2` | The expression changed. The checked value stayed the same. The expression is kept. |
 
 Use the checked values for display. Keep text review available when
 a value cannot be checked.

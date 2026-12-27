@@ -106,34 +106,36 @@ class Person:
 
     def alone(self, part, ids=None):
         log = attached(fs_peer.fs_local.boot, self.disk, f"fsids={PROJECT}:{ids or self.take()}", program=part)
-        assert re.search(r"replica: part \d done", log), log[-3000:]
+        assert re.search(r"replica: part \d+ done", log), log[-3000:]
         self.wrote(log)
         return log
 
 
-def grants(me, peer, only=None, running=()):
+def grants(me, peer, only=None, running=(), giving=(), getting=()):
     """The operator names each author that one side has and the other lacks.
 
     only={role: authors}: leave every other earlier writer of that role unnamed.
+    giving, getting: writers both sides know, of files that one of them gave up.
     running: the peer's mount, if it is up and gets cut later. That can come
     after a save and before it announces itself to this boot."""
-    def side(role, person, other, *live):
+    def side(role, person, other, again, *live):
         ranges = {person.range: [*live]}
         for author, ids in person.authors.items():
-            if author not in other.authors and author in (only or {}).get(role, person.authors):
+            if author not in other.authors and author in (only or {}).get(role, person.authors) or author in again:
                 ranges.setdefault(ids, []).append(author)
         return [f"{role},1,{ids},{'/'.join(authors)}" for ids, authors in ranges.items()]
-    words = "+".join(side("send", me, peer, "self") + side("pull", peer, me, "peer", *running))
+    words = "+".join(side("send", me, peer, giving, "self") + side("pull", peer, me, getting, "peer", *running))
     named.append(len(re.findall(r"self|peer|[0-9a-f]{32}", words)))
     return words
 
 
-def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN):
+def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), again=((), ()), left=CLEAN):
     """Join two people until both programs end and the link is in step.
 
     cuts=[(side, text)]: kill that guest when its log shows the text, and boot
     it again on the same disk with the same program and a new author. One after
     the other. stops is the owner that the second person starts with.
+    again: the writers of files that each side gives back to the other.
     left: the records each side cannot deliver, waiting and refused.
     The link stays for a second after its last byte. A program can read a save
     before its disk has it, and nothing waits for the last one."""
@@ -146,7 +148,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             running = MOUNT.findall(peers[1 - i][2].read_text(errors="replace")) if peers and any(k != i for k, _ in ahead) else ()
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
-                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running)} -- "
+                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running, again[i], again[1 - i])} -- "
                     f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
                     f"{(parts[i] or '') + ' '}/apps/init.bin")
             boots[i] += 1
@@ -326,6 +328,85 @@ def authority(tmp, programs, alice, ben, carol):
     print("replicas: an unnamed writer is neither offered nor admitted, a missing ancestor is withheld")
 
 
+# Someone else gets the project from a full disk. These owners of that disk
+# keep the closes back, as if the link had ended before them, and say of
+# everything that it was given up.
+UNCLOSED = [("sys/fs/peer.g", "!allowed grants (if pass == PULL then 1 else 0) i {", "(!allowed grants (if pass == PULL then 1 else 0) i || history[i].branch == 0 && history[i].op == std.fs.DELETE) {")]
+WRONG = [("sys/fs/peer.g", "  if found.status != blobs.Ok then return\n", "  if true then {\n    r.op = GONE\n    return\n  }\n")]
+
+
+def halfway(tmp, alice, ben, first, programs, unclosed):
+    """Dora doesn't know yet that branches are closed. She can't go on from one whose files she lacks.
+
+    Ben doesn't know either, and still has the files. She asks him for those that a new branch needs,
+    and gets them once his grant names their writer. That she has the writer's records is not enough."""
+    dora = Person(tmp, "dora", 5000)
+    source = Person(tmp, "alice-unclosed", 6000, copy=alice)
+    logs = link(dora, source, None, None, stops=unclosed, left=None)
+    assert "comes without contents that were given up" in logs[0], logs[0][-3000:]
+    dora.alone(programs[7])
+    away = Person(tmp, "ben-away", 9000, copy=ben)
+    away.alone(programs[9])
+    # She has the rest from Alice. The boot line has no room to name it again.
+    dora.authors = dict(source.authors)
+    unnamed = ({"send": ()}, {"pull": ()})
+    before = len(away.sent)
+    logs = link(dora, away, None, None, only=unnamed, left=None)
+    assert len(away.sent) - before < 1 << 20, "contents of an unnamed writer left"
+    assert "needs contents that are not here or not granted" in logs[1], logs[1][-3000:]
+    link(dora, away, None, None, only=unnamed, again=((), first))
+    dora.alone(programs[10])
+
+
+def damaged(tmp, alice, programs, wrong):
+    """Main never closes, so Erin doesn't take a save on it without its files. Another device can still give it to her."""
+    erin = Person(tmp, "erin", 7000)
+    source = Person(tmp, "alice-wrong", 8000, copy=alice)
+    logs = link(erin, source, None, None, stops=wrong, left=None)
+    assert "refused group" in logs[0], logs[0][-3000:]
+    link(erin, source, None, None)
+    erin.alone(programs[8])
+
+
+def collected(tmp, programs, unclosed, wrong):
+    """Alice's disk is full, and she gives up what her closed branches held.
+
+    Ben was away. He had saved on one of those branches and published another."""
+    tmp.mkdir()
+    alice = Person(tmp, "alice", 1080)
+    alice.range = SEED
+    alice.alone(programs[0], SEED)
+    first = dict(alice.authors)
+    alice.range = "1000-1099"
+    ben = Person(tmp, "ben", 2000)
+    link(alice, ben, None, None)
+    together((alice.alone, programs[11], "1000-1079"), (ben.alone, programs[12]))
+    link(alice, ben, None, None)
+    # Most of her disk holds something else, or the link would carry it all.
+    attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program=programs[6])
+    together((alice.alone, programs[1], "1000-1079"), (ben.alone, programs[2]))
+
+    # Someone new gets the project from the full disk.
+    carol = Person(tmp, "carol", 3000)
+    logs, _, _ = together((link, alice, carol, None, None), (halfway, tmp, alice, ben, first, programs, unclosed), (damaged, tmp, alice, programs, wrong))
+    given = logs[1].count("comes without contents that were given up")
+    assert given > 0, logs[1][-3000:]
+
+    # Ben's work arrives. His own disk still has all of it, and what he
+    # published and recovered brings the old contents back to the others. Their
+    # writer has to be named for that, though everyone has those records.
+    link(alice, ben, None, None, again=((), first))
+    alice.alone(programs[3])
+    ben.alone(programs[4])
+    link(alice, ben, None, None, again=((), first))
+    link(alice, carol, None, None, again=(first, ()))
+    ends = together(*[(snapshot, who, programs, 5) for who in (alice, ben, carol)])
+    assert ends[0] == ends[1] == ends[2], ends
+    assert "replica: everything open can be read" in ends[0][0], ends[0][0]
+    print(f"replicas: a full disk gave up closed branches, a new one took {given} records without their contents, "
+          f"and all three read what was published and recovered, in {len(ends[0][1])} records")
+
+
 # This owner has all of a branch save, the fourth it gets, and stops there.
 STOP = [
     ("sys/fs/peer.g", "type Stage = rec start", "global branched int\n\ntype Stage = rec start"),
@@ -351,7 +432,7 @@ SHUFFLE = [
       } else break
     }
 """),
-    ("sys/fs/transport.g", "    l.next = l.next + (if l.item.contents then 0 else 1)\n", "    l.next = 0\n"),
+    ("sys/fs/transport.g", "    if l.item.contents then awaited l l.item.slot\n", "    if l.item.contents then awaited l l.item.slot\n    l.next = 0\n"),
     ("sys/fs/transport.g", "const RETRY Duration = 30sec\n", "const RETRY Duration = 200ms\n"),
     ("sys/fs/transport.g", "global states arr GENERATIONS State\n",
      "global states arr GENERATIONS State\nglobal repeated arr GENERATIONS bool\n"),
@@ -384,21 +465,26 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="fsreplicas-") as path:
         tmp = Path(path)
 
-        def part(n):
-            tree = copy_source(tmp, f"src-{n}", [("tests/replica_weather.g", "const PART int = 0", f"const PART int = {n}")])
-            return compile_program(tmp, tree, f"weather-{n}", "tests.replica_weather.main")
+        def part(n, program="replica_weather"):
+            tree = copy_source(tmp, f"src-{program}-{n}", [(f"tests/{program}.g", "const PART int = 0", f"const PART int = {n}")])
+            return compile_program(tmp, tree, f"{program}-{n}", f"tests.{program}.main")
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)
-        *programs, transport, owner, stops = together(*[(part, n) for n in range(12)],
+        *programs, unclosed, wrong, transport, owner, stops = together(*[(part, n) for n in range(12)],
+                                        *[(part, n, "replica_collected") for n in range(13)],
+                                        *[(compile_program, tmp, copy_source(tmp, f"src-{name}", edits), name, "sys.fs.peer.main")
+                                          for name, edits in (("unclosed", UNCLOSED), ("wrong", WRONG))],
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
                                         (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"),
                                         (compile_program, tmp, stopping, "stopping", "sys.fs.peer.main"))
         print(f"replicas: built after {time.monotonic() - began:.0f} s")
-        plain, cut, shuffle = together(
+        programs, collecting = programs[:12], programs[12:]
+        plain, cut, shuffle, _ = together(
             (lambda: story(tmp / "story-plain", programs),),
             (lambda: story(tmp / "story-cuts", programs, stops=stops),),
-            (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),))
+            (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),),
+            (collected, tmp / "story-collected", collecting, unclosed, wrong))
         for name, (rows, records) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
             print(f"replicas: {name}: three disks agree on {len(rows)} rows, two of them on {len(records)} records")
         print(f"replicas: a boot named at most {max(named)} writers")

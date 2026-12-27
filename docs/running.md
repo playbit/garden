@@ -2629,6 +2629,21 @@ two minutes, is offscreen and leaves the Mac's clipboard alone.
 `./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
 cut short and every second spelling of a number. Expect `home_links: ok`.
 
+### A project on an installed Garden
+
+After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
+installs Garden on a disk of its own and then only presses and types in
+Home. It makes a project, starts a branch and edits a function there and
+in Main. It restarts Garden and expects each version to have its own
+text. The run is offscreen and stops at any fault.
+
+With `--package _build/release/Garden.app`, the disk is the one that
+Garden.app gives a person. Make it with `host/macos/package.sh`. Otherwise
+the scenario builds this checkout's desktop on the disk first, in 4 GiB.
+Home runs in the 2 GiB that Garden.app has. The disk lies outside the
+checkout, as a normal profile does. One inside it gets no lasting build
+key, and Garden then starts no program that it built.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
@@ -3022,12 +3037,49 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
-Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions)
-in one boot. A test gateway gives the Source cell Weather 100, A3 and B2.
-It checks the plan, the question about the scale, a decision that lapses
-when the candidate changes, and candidates that do not check or parse.
-The machine has 2,048 MiB. After the reviews the test imports `src/` and
-builds a program, which needs the memory that they used.
+Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions).
+A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
+plan, the question about the scale, a decision that lapses when the
+candidate changes, and candidates that do not check or parse. One project
+shows every kind of item a review can list. The machine has
+2,048 MiB. After the reviews the test imports `src/` and builds a program,
+which needs the memory that they used.
+
+Four more starts share a disk. Two computers hold the same project and
+meet through its records alone. The first plans a review of B2 on a
+candidate branch and loses power. The second finds the same questions,
+settles them, is refused because Main moved, compares again and
+publishes. Main then follows both sides, also after a second review that
+keeps its own bytes. The last start has no filesystem and launches the
+reviewed program by hash with Ben's edited icon. No Mac directory is read.
+
+Run `python3 tests/review-run.py` for
+[running a result before it is published](m6.md#running-files-that-home-sends).
+A test program in Home's place reviews Ben's work through the shipped
+gateway, Source and init. It runs the result, edits the candidate, runs the
+same bytes again and then the edited ones, also as a selection of two
+pieces. Main as it is runs beside them. A program whose own code does not
+check cannot run. Source's main, sessions, installed roots and pins stay
+as they were, and what Home may not ask for is refused.
+
+[Another program](../src/tests/review_apart.g) tells what can go wrong as
+a list of acts: people who save meanwhile or remove a file, a change that
+a save dropped, questions given to one side, an older copy of the record,
+power lost between two saves, a candidate from another computer and inputs
+that cannot be compared. It writes the other computer's files itself.
+[A second list](../src/tests/review_joins.g) has what only a join still
+knows, a file renamed while a plan is being written and a Main that cannot
+be planned. [A third](../src/tests/review_long.g) has more joins than a
+review can keep, and goes on in a new review.
+
+Run `python3 -B tests/review-gardens.py` to begin a review on one Garden and
+finish it on another. Each has a disk of its own, and Ben's starts empty. A
+stand-in for Home mounts the project on its own records and links it over the
+peer port that `peer=` gives it. Only that link carries anything between the
+two. Anna plans the review, and it reaches Ben. Both are cut. While they are
+apart Ben answers the questions and Main moves on Anna's side. When they meet
+again Ben is refused, compares once more and publishes. Reopened without a link,
+both disks show the same Main, the same files and the same finished review.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
@@ -3492,6 +3544,14 @@ must then show the same after a restart, and hold the same records but for one
 that Carol has yet to get. Writers the operator did not name are neither
 offered nor admitted.
 
+In another story Alice's disk is full and gives up the files of branches she
+closed, one of them renamed by Ben while she saved on it. Carol is new and
+still gets the project from her. Ben was away, had saved on one of the branches
+and published the other. Once he is back, Alice and Carol can read all that
+Main and Recovered show. Dora gets the project from Alice too, but the link
+ends before the closes, and Erin's peer wrongly says that Main's files were
+given up. Neither can end up with a Main that can't be read.
+
 `tests/fs-together.py` checks [what must stay together](file_system_plan.md#what-must-stay-together)
 when three people work apart on one weather station. No link has the station's
 own program beside it. The program runs later, on one device at a time.
@@ -3542,11 +3602,12 @@ pulling. Name an earlier mount, or a third person whose edits this link
 relays, by those digits on both sides. The value holds 231 bytes. Use fresh
 disjoint birth ranges on writable boots. Only the receiving end checks the
 range: a send grant hands over every record of its writer in the scope, with
-the contents that the record names. The trusted host chooses both ports and
+the contents that the record brought. The trusted host chooses both ports and
 grants. When both ends have nothing left to send, each transport prints
 `fspeer: in step` with the records that wait and those refused. A record that
 keeps waiting follows a save whose writer no grant names, usually an earlier
-mount.
+mount. A refused one can need contents of such a save, after a full disk
+[gave them up](kvts.md#paired-filesystem-link). Name the writer on both ends then.
 
 `tests/fs-peer.py` boots both disks again with the ordinary filesystem
 protocol. It compares every visible row, conditional token, body head and index entry,

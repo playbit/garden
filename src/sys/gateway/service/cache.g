@@ -139,7 +139,7 @@ fn empty b str -> bool = {
 }
 
 -- Only the gateway may set init's preview bit, after checking a Home
--- draft request. A preview takes no application pin.
+-- draft or its files. A preview takes no application pin.
 -- One suggestion per Home link. Check eligibility with init without
 -- disclosing the slots or passing a selection from Home to init.
 fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
@@ -147,7 +147,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   let propose = kind == u32 gateway.MsgPropose && out.homeGeneration != 0
   let start = kind == u32 gateway.MsgStart
   let prefix = if out.homeGeneration != 0 && b.len == 48 + source.HEADER then 48 else 272
-  let link = start && b.len == prefix + source.HEADER
+  let link = start && (b.len == prefix + source.HEADER || source.selection b)
   let size = if link then prefix else b.len
   let ok = if propose then size == 32 else if start then link || size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
     PUSH => size > 16
