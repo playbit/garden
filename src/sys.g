@@ -8,6 +8,10 @@ type InputKind = enum#u32 Move#1 | Button#2 | Wheel#3 | Key#4 | Composition#5 | 
 -- Move, Button and Wheel use the logical word for the pointer source.
 const POINTER_TOUCH u32 = 1
 
+-- InputRecord.gesture of a Button that INPUT_WRITE made, as an agent's is.
+-- Bedrock says it. Zero means a device or a boot script.
+const BUTTON_WRITTEN u32 = 1
+
 -- A complete evdev report in InputRecord's 192-byte payload. Device
 -- zero belongs to INPUT_WRITE. The other eight are physical devices.
 type TouchSample = rec id u32, x i32, y i32

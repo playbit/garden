@@ -64,8 +64,8 @@ class Desktop:
         wait(lambda: "init: G root ready, current copied to good" in self.log(), "the installed desktop", 60)
         self.halt()
 
-    def boot(self):
-        self("boot", *OPTIONS, MEMORY)
+    def boot(self, *extra):
+        self("boot", *OPTIONS, MEMORY, *extra)
         self.see('"Your first drawing"')
 
     def halt(self):

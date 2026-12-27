@@ -2314,10 +2314,20 @@ Garden's own source there (`garden mcp project`). It cannot press
 buttons or start programs. Without the grant the agent port says only
 that such a conversation exists and how many messages it has.
 
-**Debt:** in a conversation about Garden's own source the agent also has
-`garden_input`, with which it can press what a person can, **Let Agents
-Edit** included. So can any program on the Mac that may use the agent
-port. The grant does not hold against one that sets out to press it.
+In a conversation about Garden's own source the agent also has
+`garden_input`, with which it can press what a person can, except **Let
+Agents Edit**. Home ignores a click there if an agent, or another program
+that uses the agent port, pressed or let go any mouse button since all
+of them were up, and says so on its console. A click from the Mac's
+window, a mouse or a touch screen counts, and so does one in an
+[`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
+takes any click.
+
+**Debt:** this guards one button. Such an agent can still change what is
+on screen before a person clicks. It can also move the pointer, which a
+mouse on the computer itself shares, just before a person clicks without
+moving it. A click in the Mac's window brings its own place. Who can boot
+Garden or replace its Home decides what it runs.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and

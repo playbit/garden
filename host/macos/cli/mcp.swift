@@ -49,7 +49,7 @@ var graphOnly = false
 // garden mcp project, for the conversation of a project's branch: graphOnly
 // with projectTools alone, and of garden_src the operations that only read.
 // The person let agents edit one branch, and Garden's source is not in it.
-// Input would let the agent press Let Agents Edit itself.
+// Input would let the agent press what the person did not let it do.
 var projectOnly = false
 let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "src"]
 let projectSource = ["show", "list", "find", "check", "hash", "log", "diff"]
@@ -183,6 +183,7 @@ let tools: [Tool] = [
              + "Optional phase is begin, change, end, cancel or momentum. Begin, end and cancel allow zero distance. "
              + "\"key CODE down|up|repeat\" a key by its Linux code "
              + "(30 is A). events go in one batch, in order, 64 at most; a click is [\"move 420 220\",\"down left\",\"up left\"]. "
+             + "Home ignores a click from here on Let Agents Edit, which only a person can press. "
              + (graphOnly ? "" : "file instead replays a script, \"<ms> <event>\" per line, at its times. ")
              + "Bedrock refuses a batch with a pointer outside the display or a bad event, and takes none of it."
              + " For a field, mark START END BEFORE [UTF8_HEX] changes its composition, decide with the same arguments commits it, and cancel discards it.",

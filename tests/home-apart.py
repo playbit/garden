@@ -103,7 +103,6 @@ def scenario(shot):
     views.write("please look")
     keys("\n")
     outline("Anna")
-    click("Let Agents Edit")
     wait('"Stop Agents"')
     shot("agents")
     agent = agents.Agent(SimpleNamespace(name=home.NAME, profile=os.environ["GARDEN_PROFILE"]))
