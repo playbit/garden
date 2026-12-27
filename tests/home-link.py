@@ -222,10 +222,10 @@ def story(tmp, shots, package):
     anna, ben = gardens
     link = Link(anna, ben)
     try:
-        anna.install(package)
+        for garden in gardens:
+            garden.install(package)
         blank = tmp / "blank.img"
-        for copy in (blank, ben.profile / "disk.img"):
-            subprocess.run(["cp", "-c", anna.profile / "disk.img", copy], check=True)
+        subprocess.run(["cp", "-c", ben.profile / "disk.img", blank], check=True)
         meet(anna, ben, link)
         apart(anna, ben, link)
         stop(anna, ben)
