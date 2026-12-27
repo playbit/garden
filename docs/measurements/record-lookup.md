@@ -54,6 +54,23 @@ A service built with a timer around each `recordread` made 2,003 calls in a
 mount. They took 2.51–2.61 s of 2.79–2.91 s before and 74–91 ms of 324–389 ms
 after, over six opens each.
 
+## Since data stacks belong to live values
+
+On 2026-12-27 the open went back to seconds, from work in the service and
+not from lookups. The blocks loaded are still 506. These are three cold
+starts of the service at each commit of main, all with this change, on the
+same kernel, init and client.
+
+| Service from | Open |
+|---|---:|
+| `69e108694` | 295–305 ms |
+| `d7de50391` | 294–298 ms |
+| `fca2cc28c` | 301–307 ms |
+| `68cd519ac`, [stacks claimed by live values](live-data-stacks.md) | 4,260–4,384 ms |
+
+Main at `e8ea4ba39` took 5,723–5,908 ms without this change and
+4,120–4,174 ms with it. The cause is not yet known.
+
 ## Setup and limits
 
 [Garden VM setup](README.md#november-2026-mac-setups) with EL0 cells, 2 GiB
