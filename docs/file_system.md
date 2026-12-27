@@ -1461,7 +1461,8 @@ sequenceDiagram
   in this list. More than three concurrent saves come in parts, one after another. To give it up, close that entry too.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. A branch holds up to 4,096 files and folders, and all open views
-  together the same number. The catalogue's entries have room of their own.
+  together the same number. The catalogue has room of its own for 1,024 entries
+  besides Main, closed ones included.
   Opening a view returns `Full` when its files do not fit beside the others. A save that adds files can also return `Full` while somebody else's
   view is open, and its handle is then gone. Two different views of a
   project with more than about 2,000 files cannot be open together.
