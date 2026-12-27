@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Settle what eight computers saved apart, in the real Home.
+"""Settle what twelve computers saved apart, in the real Home.
 
 The project Harbour has the branches Anna, Ben and Summer. Two computers
 changed the same files on Anna while apart. A third had changed two of those
 files too, and its saves arrive while Home shows the first two. A fourth saved
 on Summer, which is closed here before that save arrives. Four changed one
-file on Ben, and the save of a fifth arrives while Home shows it.
+file on Ben, and the save of a fifth arrives while Home shows it. The last
+four saved apart on Main.
 
     python3 tests/home-apart.py --out _build/home-apart
 """
@@ -32,6 +33,23 @@ def page(version, name):
     wait(f'"Harbour   /   {version}"[\\s\\S]*"(?:These files have|One file has) more than one version"[\\s\\S]*"{name}"')
     click(name)
     wait(f'"Harbour   /   {version}"[\\s\\S]*"\\d versions of this file"')
+
+
+def page_of(version, name):
+    outline(version)
+    wait(f'"Harbour   /   {version}"[\\s\\S]*"{name}"')
+    click(name)
+    wait(f'"Harbour   /   {version}"[\\s\\S]*"Status"')
+
+
+def edit(name, version, text):
+    click("Open")
+    wait(f'"{name}   ·   {version}"[\\s\\S]*"Saved"')
+    keys(text)
+    wait('"Unsaved changes"')
+    views.command(31)
+    wait('"Saved"')
+    select_window(garden, "My Garden")
 
 
 def press(label, beside):
@@ -209,8 +227,8 @@ def scenario(shot):
 
     # More were made apart on Ben than one revision can join.
     outline("Ben")
-    click("Review...")
-    wait('"More saves were made here apart than a review can join[^"]*"')
+    wait('"More saves were made apart in Ben than a review can join[^"]*"')
+    assert '"Review..."' not in garden("tree")
     shot("crowded")
     views.start("Main", "Dora", "Harbour")
     page("Ben", "crowd.txt")
@@ -221,6 +239,14 @@ def scenario(shot):
     wait('"More than 4 versions of this file"')
     assert '"Keep This..."' not in garden("tree")
     shot("many")
+    # Any save joins them, and the file still has all of its versions.
+    page_of("Ben", "notes.txt")
+    edit("notes.txt", "Ben", "Today: ")
+    outline("Ben")
+    wait('"Review..."')
+    assert "than a review can join" not in garden("tree")
+    click("crowd.txt")
+    wait('"More than 4 versions of this file"')
     outline("Ben")
     click("Close...")
     wait('"Close this branch for everyone[?]"')
@@ -280,6 +306,26 @@ def scenario(shot):
     time.sleep(1)
     assert '"Several versions"' not in garden("tree")
     print("Late saves of a closed branch have a branch, and nothing asks again after a restart", flush=True)
+
+    # Now Main itself has more than one revision can join. That says nothing
+    # about what Main has of a branch, and no branch can be reviewed.
+    wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review..."')
+    views.start("Main", "Edda", "Harbour")
+    home.wait_console("apart: the last four computers are back")
+    outline("Main")
+    wait('"More saves were made apart in Main than a review can join[^"]*"')
+    assert '"Review..."' not in garden("tree")
+    outline("Anna")
+    wait('"More saves were made apart in Main than a review can join[^"]*"')
+    tree = garden("tree")
+    assert '"Review..."' not in tree and "have the latest saves" not in tree
+    shot("crowded-main")
+    page_of("Main", "notes.txt")
+    edit("notes.txt", "Main", "Today: ")
+    outline("Anna")
+    wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review..."')
+    assert "than a review can join" not in garden("tree")
+    print("One save in Main joined what four others saved there", flush=True)
 
 
 if __name__ == "__main__":

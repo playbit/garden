@@ -1,10 +1,12 @@
 -- Launch the real Home with the project Harbour, for tests/home-apart.py.
--- Eight computers have it. Each saves into a journal of its own, and they meet
+-- Twelve computers have it. Each saves into a journal of its own, and they meet
 -- only through the records of those saves. Home runs on the first one. It has
 -- the records of the second, fifth, sixth and seventh from the start. Those of
 -- the third come a while after there is a branch called Cleo, those of the
--- fourth once Summer is closed, and those of the eighth after Dora. The project is mounted by the cell that brings the records, so Home
--- sees nothing but its root.
+-- fourth once Summer is closed, and those of the eighth after Dora. The
+-- last four saved on Main, and their records come once there is a branch
+-- called Edda. The project is mounted by the cell that brings the records,
+-- so Home sees nothing but its root.
 const NAME str = "home-apart-main!"
 
 -- A computer's records lie in a range of their own in the one store, and so
@@ -13,7 +15,7 @@ const NAME str = "home-apart-main!"
 -- others save apart, and then the first saves too.
 fn journal number int -> int = number * fs_branch_offline.FAR
 
-const COMPUTERS int = 8
+const COMPUTERS int = 12
 const RUNS int = COMPUTERS + 1
 
 fn computer n int = {
@@ -43,6 +45,10 @@ fn computer n int = {
     5 => save root "Ben" "crowd.txt" "Three\n"
     6 => save root "Ben" "crowd.txt" "Four\n"
     7 => save root "Ben" "crowd.txt" "Five\n"
+    8 => save root "Main" "north.txt" "North\n"
+    9 => save root "Main" "east.txt" "East\n"
+    10 => save root "Main" "south.txt" "South\n"
+    11 => save root "Main" "west.txt" "West\n"
     _ => {
       save root "Anna" "notes.txt" "Meet at the bridge\nBring a map\n"
       save root "Anna" "docs/plan.txt" "Paint the shed, and then the roof\n"
@@ -134,6 +140,7 @@ fn project start Served = {
   var third = false
   var fourth = false
   var eighth = false
+  var others = false
   loop {
     std.time.sleep 500ms
     if !third && home_views.branch (ref root) "Cleo" != 0 then {
@@ -153,6 +160,11 @@ fn project start Served = {
       std.time.sleep 12sec
       let _ = fs_branch_offline.deliver (journal 7) false
       print "apart: the eighth computer is back\n"
+    }
+    if !others && home_views.branch (ref root) "Edda" != 0 then {
+      others = true
+      for i in 8..COMPUTERS { let _ = fs_branch_offline.deliver (journal i) false }
+      print "apart: the last four computers are back\n"
     }
   }
 }

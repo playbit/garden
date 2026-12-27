@@ -113,13 +113,14 @@ fn main start Start = {
 
 -- Saves made apart show together as one revision, which only the branch
 -- can give. A single save can also be found by itself after a later one.
--- Conflict says that more were made apart than one revision can join.
+-- Conflict says that since Home looked more were made apart than one
+-- revision can join.
 fn begin c ref std.fs.Session, root ref std.fs.Root, start ref Start -> std.fs.Status = {
   use std.fs sys.review.branch
   if start.target.file == 0 then return branch.resume c start.id
   var bytes = buffer 80 byte
   let known, now = fs.selected c start.branch
-  if known == fs.Full then return fs.Conflict
+  if known == fs.Full || known == fs.Invalid then return fs.Conflict
   if known == fs.Ok && std.ap.equal (sha256 now) start.source then bytes = now else {
     let status, grant = fs.exact root start.source
     if status != fs.Ok then return status

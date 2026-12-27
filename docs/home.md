@@ -2237,8 +2237,10 @@ four versions. Of a file with more it shows four of them in no set order,
 and it settles none.
 
 A branch can also be apart when nobody changed the same file. Then the
-next save in any of its files joins the two sets of saves. Until then it
-cannot run, and it cannot be reviewed when more than three were made apart.
+next save in any of its files joins what was saved apart. Until then it
+cannot run. When more than three were made apart, it cannot be reviewed
+either, and in Main no branch can. The page then says which branch needs
+that save.
 
 A laptop that was offline can bring saves for a branch that was closed
 meanwhile. No branch has them, so the project's page says so and File

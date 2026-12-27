@@ -17,6 +17,7 @@ type View = rec
   name buffer 64 byte,
   revision arr 32 byte,
   apart bool,
+  crowded bool,
   closed bool,
   arrived bool,
   merged bool,

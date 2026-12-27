@@ -210,12 +210,30 @@ fn filled r ref worker.Report -> bool = {
 
 -- ---- On a branch's page ----
 
-fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v].merged && !views.all[v].closed && !job.working && target v >= 0
+fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v].merged && !views.all[v].closed && !job.working && target v >= 0 && target v != v && blocked v < 0
+
+-- The branch that keeps this one's review from going on, because more was
+-- saved apart there than one revision can join. A review that has begun
+-- keeps the revision it takes in, so its source does not count.
+fn blocked v int -> int = {
+  let main = target v
+  if main >= 0 && views.all[main].crowded then main else if views.all[v].crowded then v else -1
+}
+
+fn crowd v int = {
+  var text = buffer 512 byte
+  data.addtext (ref text) "More saves were made apart in "
+  data.addtext (ref text) views.all[v].name
+  data.addtext (ref text) " than a review can join. The next save there, in any file, joins them."
+  std.ui.para text look.colors.text
+}
 
 -- Whether the first branch has what this one saved.
 fn standing pane ref files.Browser, v int = {
   let main = target v
-  if views.exact v || !views.granted v || main < 0 || main == v || views.all[v].source != views.PERSONAL then return
+  if views.exact v || !views.granted v || main < 0 || views.all[v].source != views.PERSONAL then return
+  if blocked v >= 0 then return crowd (blocked v)
+  if main == v then return
   var text = buffer 512 byte
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
@@ -251,7 +269,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
   if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then try again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => if r.stopped.len == 0 then "More saves were made here apart than a review can join. After one more save in any file here it can." else "This file has more than one version, or somebody saved it a moment ago. Its page shows what is there. Settle it if it has several, then try again."
+    fs.Conflict => if r.stopped.len == 0 then "Somebody saved here a moment ago. Try again." else "This file has more than one version, or somebody saved it a moment ago. Its page shows what is there. Settle it if it has several, then try again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
@@ -289,7 +307,7 @@ fn elsewhere pane ref files.Browser -> bool = {
 -- Begin or go on with the review when its page is shown. The result is
 -- judged again after a save in it, once for each revision that Home sees.
 fn refresh pane ref files.Browser, v int = {
-  if views.all[v].merged && job.view != v || job.working || !views.granted v then return
+  if views.all[v].merged && job.view != v || job.working || !views.granted v || blocked v >= 0 then return
   if job.view != v then {
     let taken = if let _ = asked then true else elsewhere pane
     if !taken then want v views.all[v].source pane.window
@@ -329,7 +347,10 @@ fn page pane ref files.Browser, v int, w int = {
   let into = views.all[main].name
   let branch = views.all[views.all[v].source].name
   ui.box { w = ui.FILL, padx = 8, pady = 6, gap = 10 } {
+    let stuck = if job.view == v && job.report.finished then -1 else blocked v
+    if stuck >= 0 then crowd stuck
     if job.view != v then {
+      if stuck >= 0 then return
       if views.all[v].merged then {
         var text = buffer 512 byte
         data.addtext (ref text) into
@@ -342,8 +363,10 @@ fn page pane ref files.Browser, v int, w int = {
       ui.para "Comparing..." look.colors.quiet
       return
     }
-    trouble pane into branch
-    status v into branch
+    if stuck < 0 then {
+      trouble pane into branch
+      status v into branch
+    }
     for pass in 0..2 {
       var any = false
       for i in 0..rows.len {
@@ -509,6 +532,7 @@ fn footer pane ref files.Browser, v int = {
     if files.button 61 label icons.Branch true then files.reveal pane (views.top main)
     return
   }
+  if blocked v >= 0 then return
   let ok = job.report.status == std.fs.Ok
   if ok && stale v && files.button 58 "Compare Again" icons.Reload true then { let _ = tell { } }
   if !ok && files.button 58 "Try Again" icons.Reload false then want v views.all[v].source pane.window

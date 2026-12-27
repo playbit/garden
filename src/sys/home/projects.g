@@ -31,7 +31,8 @@ type Order = rec
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
 -- that a Fork started, a Close ended, or that a Fork could not start from
--- because its saves made apart cannot be joined. merged says that Main has every
+-- because its saves made apart cannot be joined, which crowded says of a
+-- branch. merged says that Main has every
 -- save from here. reviews is the branch whose work a review's result takes
 -- in, and name is then the review's. After Files, made is how many entries
 -- or bytes there were, or why not. A Piece has one entry's name or some of
@@ -47,6 +48,7 @@ type Event = rec
   filesystem arr 16 byte,
   revision std.fs.Digest,
   apart bool,
+  crowded bool,
   merged bool,
   reviews int,
   status std.fs.Status,
@@ -226,6 +228,7 @@ fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Tok
     e.apart = !one || bytes.len > 32
   }
   e.revision = if one then sha256 bytes else sha256 (encode info.revision)
+  e.crowded = !one
   e.merged = one && has s bytes
   for b in name { push e.name b }
   if send events e then fs.Ok else fs.Offline
@@ -370,8 +373,9 @@ fn advance = {
   for i in 0..count {
     let lost = if all[i].orders then false else true
     if !lost && all[i].heard || all[i].looking then continue
-    if monotime () < all[i].looked + AGAIN * 1sec then {
-      soon AGAIN
+    let next = all[i].looked + AGAIN * 1sec
+    if monotime () < next then {
+      by next
       continue
     }
     if lost then start i else { let _ = order i { } 0 0 }
@@ -584,8 +588,9 @@ const AGAIN int = 2
 -- When a page wants to be drawn again to look.
 global due opt MonoTime
 
-fn soon seconds int = {
-  let when = monotime () + seconds * 1sec
+fn soon seconds int = by (monotime () + seconds * 1sec)
+
+fn by when MonoTime = {
   if let t = due then if t <= when then return
   due = Some when
 }
@@ -598,7 +603,8 @@ fn shown v int = {
   }
   let p = ref all[i]
   let next = p.looked + AGAIN * 1sec
-  if !p.looking && monotime () >= next then { let _ = order i { } 0 0 }
+  if !p.looking && monotime () < next then return by next
+  if !p.looking then { let _ = order i { } 0 0 }
   soon AGAIN
 }
 
@@ -673,6 +679,7 @@ fn arrive i int, e ref Event = {
     return
   }
   views.saved v name e.revision e.apart
+  views.all[v].crowded = e.crowded
   views.all[v].merged = e.merged
   views.all[v].arrived = true
 }
