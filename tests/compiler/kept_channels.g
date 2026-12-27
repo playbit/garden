@@ -11,7 +11,7 @@ fn full i int -> bool = if ports[i] then true else false
 -- reference. A condition leaves the element it looks at in place.
 fn tell f ref Feed = {
   if let tx = f.tx then {
-    let running = try spawn prog child Start { 40, clone tx }
+    let running = try spawn cell child Start { 40, clone tx }
     assert try await running == 0
   }
 }
