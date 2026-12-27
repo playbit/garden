@@ -68,7 +68,7 @@ fn check s ref std.fs.Session, home arr 16 byte, file int, k int, seen ref std.f
     while done < expected.len {
       let status, n = fs.read s found.file done bytes
       assert status == fs.Ok && n > 0
-      if !sys.fs.blobs.same bytes[0..n] expected[done..done + n] then break
+      if n > expected.len - done || !sys.fs.blobs.same bytes[0..n] expected[done..done + n] then break
       done = done + n
     }
     let checked = monotime ()
