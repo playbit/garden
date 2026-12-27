@@ -2487,11 +2487,12 @@ uint32_t emit_roots(struct emitter* em) {
         root_cnames(em, d, place, hash);
         ebuf_printf(
             &em->decls,
-            "    %s = G_HELD(%u);\n"
+            "    %s = G_HELD(%u, sizeof *%s);\n"
             "    g_held_init(%s, (uintptr_t)(%s + 1));\n"
             "    g_kepts[%u].top = ((uint64_t*)%s) - 1;\n",
             place,
             em->st->global_stack[d],
+            place,
             place,
             place,
             entry_index(em, d),
