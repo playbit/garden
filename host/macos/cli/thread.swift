@@ -162,7 +162,7 @@ let filesRefusals: [Int64: String] = [
     -303: "there is no such file or folder",
     -304: "conflict: the file changed after you read it, and nothing was saved. Read it again and save with its new revision",
     -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",
-    -306: "people saved this file while they were apart, so it has two versions. A person has to join them first",
+    -306: "people saved this file while they were apart, so it has several versions. A person has to settle it first: the file's page in Home shows every version, to keep one or edit one. Say so in the conversation, and read the file again after that",
     -307: "that is a folder where a file is needed, or a file where a folder is",
     -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than 1024 entries",
     -309: "the project has no room for it, and nothing was saved. A project also holds at most 60 files that are not .g files",

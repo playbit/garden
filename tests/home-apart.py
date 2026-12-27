@@ -10,10 +10,13 @@ that save arrives.
     python3 tests/home-apart.py --out _build/home-apart
 """
 from importlib import import_module
+import os
 import re
 import time
+from types import SimpleNamespace
 
 views = import_module("home-views")
+agents = import_module("home-agents")
 home, garden, wait, click, keys, outline = views.home, views.garden, views.wait, views.click, views.keys, views.outline
 select_window = views.select_window
 
@@ -66,6 +69,22 @@ def scenario(shot):
     assert re.search('takes the place[\\s\\S]*for everyone who has this[\\s\\S]*project[.]"', tree)
     assert '"Open"' not in tree and tree.count('"Keep This..."') == tree.count('"Edit This..."') == 2
     shot("two")
+
+    # An agent waits for a person to settle a file, and not for equal bytes.
+    outline("Anna")
+    click("Conversation")
+    views.write("please look")
+    keys("\n")
+    outline("Anna")
+    click("Let Agents Edit")
+    wait('"Stop Agents"')
+    shot("agents")
+    agent = agents.Agent(SimpleNamespace(name=home.NAME, profile=os.environ["GARDEN_PROFILE"]))
+    thread = next(t["number"] for t in agent("threads")["threads"] if t["origin"] == "Anna")
+    agent.refused("the file's page in Home shows every version", "thread_file", thread=thread, path="notes.txt")
+    assert agent("thread_file", thread=thread, path="same.txt")["text"] == "agreed\n"
+    print("An agent was told that a person has to settle the file", flush=True)
+    page("Anna", "notes.txt")
 
     # A save arrives after the person chose from what was on screen, in the
     # editor and on the page.
@@ -151,6 +170,8 @@ def scenario(shot):
     click("Keep Version")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
     print("Every kind of file was settled by keeping one version", flush=True)
+    assert agent("thread_file", thread=thread, path="notes.txt")["text"].endswith("and a kite")
+    agent.end()
 
     outline("Anna")
     time.sleep(3)

@@ -75,15 +75,16 @@ fn list s ref std.fs.Session, path str, project int, events wchan Event -> int =
   gateway.FILES_LARGE
 }
 
--- One handle reads it all, so every piece is of the same revision.
+-- One handle reads it all, so every piece is of the same revision. Only
+-- different texts saved apart wait for a person, as on the file's page.
 fn read s ref std.fs.Session, path str, project int, events wchan Event -> int = {
   use std.fs std.gateway
   let f = fs.open s path fs.READ (fs.any ())
   if f.status != fs.Ok then return refused f.status
   if !fs.hasblob f.info then return gateway.FILES_KIND
-  let more, _ = fs.head s f.file 1
-  if more == fs.Ok then return gateway.FILES_APART
-  if more != fs.End then return refused more
+  let one = text_editor.document.alone s f
+  if one == fs.Conflict then return gateway.FILES_APART
+  if one != fs.Ok then return refused one
   let size = load int f.info.descriptor 8
   if size > gateway.THREAD_FILE_MAX then return gateway.FILES_LARGE
   var offset = 0

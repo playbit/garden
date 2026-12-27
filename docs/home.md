@@ -2273,10 +2273,10 @@ refuse the whole project for is refused here, and so is the 61st file
 that is not G, since nobody could take the file away again. It arrives
 in pieces, is held in memory and replaces the file at once after the
 last piece, so one that is cut off changes nothing. A file is at most
-256 KiB. A file that people saved while apart has two versions, and an
-agent cannot read it until they are joined. An agent cannot build or run
-these files, delete one, or make, close or review a branch. The person
-presses **Run** and **Review...** for that.
+256 KiB. An agent cannot read a file with several versions until a person
+settles it on its page. An agent cannot build or run these files, delete
+one, or make, close or review a branch. The person presses **Run** and
+**Review...** for that.
 
 An agent that the service starts for such a conversation has these three
 tools, the conversation's own and `garden_src`, which only reads
