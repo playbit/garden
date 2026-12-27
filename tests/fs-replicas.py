@@ -368,6 +368,8 @@ def collected(tmp, programs, unclosed, wrong):
     alice.range = "1000-1099"
     ben = Person(tmp, "ben", 2000)
     link(alice, ben, None, None)
+    together((alice.alone, programs[11], "1000-1079"), (ben.alone, programs[12]))
+    link(alice, ben, None, None)
     # Most of her disk holds something else, or the link would carry it all.
     attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program=programs[6])
     together((alice.alone, programs[1], "1000-1079"), (ben.alone, programs[2]))
@@ -457,7 +459,7 @@ def main():
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)
         *programs, unclosed, wrong, transport, owner, stops = together(*[(part, n) for n in range(12)],
-                                        *[(part, n, "replica_collected") for n in range(11)],
+                                        *[(part, n, "replica_collected") for n in range(13)],
                                         *[(compile_program, tmp, copy_source(tmp, f"src-{name}", edits), name, "sys.fs.peer.main")
                                           for name, edits in (("unclosed", UNCLOSED), ("wrong", WRONG))],
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),

@@ -78,9 +78,25 @@ fn begin root ref std.fs.Root, s ref std.fs.Session = {
   }
 }
 
+-- While Alice saves once more on Early, Ben renames it. His rename doesn't
+-- know of her save, and somebody new gets both without the contents.
+fn rename root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  if PART == 11 then {
+    var early = entered root s "Early"
+    write early "More" 5 1
+    return
+  }
+  let entry = fs_moves.reader s "Early"
+  let folder = fs.lookup s 1
+  let moved = fs.move s entry folder "Dawn" fs.EXCLUSIVE (request 1)
+  assert moved.status == fs.Ok
+  fs_peer_left.author moved.info
+}
+
 -- What else is on Alice's disk. It is no part of the project and never leaves.
 fn ballast s ref std.fs.Session = {
-  for i in 0..25 {
+  for i in 0..24 {
     var name = buffer byte
     push name (byte (97 + i))
     write s name (100 + i) (u64 (1 + i))
@@ -96,7 +112,7 @@ fn fill root ref std.fs.Root, s ref std.fs.Session = {
   assert status == fs.Ok
   shut s "Notes" 1
   shut s "Ideas" 2
-  shut s "Early" 3
+  shut s "Dawn" 3
   shut s "Draft" 4
   for i in 0..8 {
     let n = 10 + 4 * i
@@ -146,9 +162,9 @@ fn recover root ref std.fs.Root, s ref std.fs.Session = {
 fn stay root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   for i in 0..3 {
-    let name = if i == 0 then "Early" else if i == 1 then "Notes" else "Draft"
+    let name = if i == 0 then "Dawn" else if i == 1 then "Notes" else "Draft"
     var files = entered root s name
-    let f = fs.open (ref files) (if i == 2 then "Notes" else name) fs.READ (fs.any ())
+    let f = fs.open (ref files) (if i == 0 then "Early" else "Notes") fs.READ (fs.any ())
     assert f.status == fs.Unavailable
     let status, revision = fs.revision (ref files)
     assert status == fs.Ok
@@ -192,7 +208,7 @@ fn check root ref std.fs.Root, s ref std.fs.Session = {
 fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var s = fs_client.connected (ref root)
-  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else if PART == 6 then ballast (ref s) else if PART == 7 then stay (ref root) (ref s) else if PART == 9 then replace (ref s) else if PART == 10 then {
+  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else if PART == 6 then ballast (ref s) else if PART == 7 then stay (ref root) (ref s) else if PART == 9 then replace (ref s) else if PART == 11 || PART == 12 then rename (ref root) (ref s) else if PART == 10 then {
     var notes = entered (ref root) (ref s) "Notes"
     whole (ref notes) "Notes" 2
   } else {
