@@ -187,7 +187,8 @@ def check_projects(tmp):
     def transfer(disk, epoch, ids, **options):
         pair(owner, disk, epoch, ids, scope=1, allocations=(project, project), wire=wire, **options)
 
-    seed = fs_local.boot(owner, project + ":100-199", program="fs_project")
+    # The project is from before every project had Main.
+    seed = fs_local.boot(owner, project + ":100-199", program="fs_project", service="/tests/fs_older_project.g.bin")
     assert "fspeer: filesystem " + filesystem.hex() in seed, seed[-3200:]
     transfer(seeded, author(seed), "100-199")
     # Both sides of the fork replace the same file with the same request.
@@ -215,7 +216,7 @@ def check_projects(tmp):
         assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
-    assert b"GRDNFIL9" in wire and b"Fahrenheit" in wire
+    assert b"GRDNFIL8" in wire and b"GRDNFIL9" in wire and b"Fahrenheit" in wire
     for allocation in (":300-399", ""):
         log = fs_local.boot(owner, project + allocation, program="fs_project_values")
         assert "mixed project values verified" in log, log[-3000:]

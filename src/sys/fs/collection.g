@@ -276,6 +276,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   }
   publication.rows = rows
   projection.currentheads = heads
+  if history.len == 0 then older = c.link.plain
   push history (copy saved)
   changed ()
   fs.Ok
@@ -318,6 +319,10 @@ fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status 
   revision.recent = None
   result
 }
+
+-- The project's first record is from before projects had Main, so the disk
+-- can have a local branch from then (GRDNBRN1), which shares its files.
+global older bool
 
 fn plain f ref resolver.Fields -> bool = resolver.same f.kind.stamp { } && resolver.same f.alias.stamp { }
 
