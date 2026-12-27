@@ -1368,7 +1368,6 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
   if project then { let _ = retention.reserve () }
-  if branch.mode == branch.FORK then return if collection.older then branch.create branch.id else fs.Denied
   journal.replay ()
 }
 

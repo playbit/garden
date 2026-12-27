@@ -78,10 +78,9 @@ across branches and writers.
 Derive each edit from the selected parents. Receiving Ben's work never
 adds it to Anna's next save. Use the same projection to reconstruct the
 author's input, open a reader and supply a [merge base](source_plan.md#branches-and-checkpoints).
-For new work replace the [mount-wide local context](../src/sys/fs/publication.g)
-and [trunk prefix and suffix](../src/sys/fs/branch.g) with selected
-ancestry. Keep [stored local branches](store.md#local-project-branches-grdnbrn1)
-readable. The existing prefix digest depends on one archive's order.
+[Projects work this way now](file_system.md#branches-of-a-project). Keep
+[stored local branches](store.md#local-project-branches-grdnbrn1) readable.
+Their prefix digest depends on one archive's order.
 
 #### Publishing and retaining a selection
 
@@ -215,8 +214,9 @@ merge callbacks in the filesystem. Even disjoint edits can violate a
 the combined value before use. A failed preview leaves the work intact.
 
 For review, use existing group identities and members to show what
-was saved together. Verify what a retained revision can reconstruct
-after restart and compaction before promising grouped undo. One
+was saved together. [They survive a restart and
+collection](file_system.md#branches-of-a-project). Compaction must
+keep them before we promise grouped undo. One
 refactoring can span many autosaves. Use a branch or checkpoint to
 mark that boundary. Avoid a second changeset log.
 

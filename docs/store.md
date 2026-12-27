@@ -1332,13 +1332,11 @@ flowchart LR
 
 ### Local project branches (GRDNBRN1)
 
-A plain project mount can select one local branch for every session.
-The all-zero 16-byte ID selects the trunk. A fork requires a fresh
-nonzero ID chosen by the operator. Opening an absent ID fails. Repeating
-a fork returns `Occupied`. A project whose first record is a `GRDNFIL9`, or
-that has none, can't be forked this way (`Denied`). After a lost reply, open the same ID to check
-whether creation committed. Keep branch IDs unique across restored disks
-and replicas, as for File ID reservations above.
+Garden makes no more of these. New work uses a
+[project with branches](#projects-with-branches-grdnfil9). A plain
+project mount can still select one existing local branch for every
+session, read it and save on it. The all-zero 16-byte ID selects the
+trunk. Opening an absent ID fails.
 
 The mount selects the branch so an existing FileRef still resolves in the
 project, including through an alias. A durable reference to a particular
@@ -1362,8 +1360,7 @@ descriptor. Slots starting at one hold ordinary file publications.
 Start with 32 zero bytes. In increasing generation order, replace the
 digest by SHA-256 of the digest followed by SHA-256 of the complete
 publication record. This includes every receipt and concurrent tip.
-After checking the trunk projection, publish the descriptor with one
-synchronous finish. It shares existing records and blobs. Reopen verifies
+The descriptor shares existing records and blobs. Reopen verifies
 the entire prefix before replaying any branch publications. A missing or
 mismatched dependency fails the mount.
 
