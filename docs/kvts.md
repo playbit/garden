@@ -424,8 +424,9 @@ flowchart LR
 Bytes behind a mark of zeros are between the two link cells. `ASK` and `LIST`
 both carry the sender's list, eight filesystem IDs with their names, as
 nibbles. `ASK` is answered with `LIST`. A link cell asks when it starts, again
-after 1, 2, 4 seconds and so on until the other has answered, and when bytes
-come for a project that it doesn't carry. It sends `LIST` when its own list
+after 1, 2, 4 seconds and so on up to every 32, and when bytes come for a
+project that it doesn't carry. What was said as a link closed is lost, and
+somebody else may be there after the next one. It sends `LIST` when its own list
 changes. A garbled list is dropped. If a cut loses the start of a mark, the
 bytes behind it reach the project before it. They don't fit there, so that
 transport starts over, and a record is taken only if its digest is right. Home

@@ -42,9 +42,6 @@ global digits int
 global mark arr 16 byte
 global note buffer byte
 
--- Whether the other Garden has answered since this cell started.
-global met bool
-
 -- What this Garden still has to say. The port may be full, as whoever is at
 -- the other end need not read it, so only speak waits for it.
 global asking bool
@@ -63,10 +60,7 @@ fn run boot Start = {
   let _ = spawn coro obey (clone boot.lanes) (clone boot.port.out)
   let _ = spawn coro speak rung (clone boot.port.out)
   var start = Start { std.gateway.Peer { clone boot.port.out, clone boot.port.inbox }, clone boot.lanes, clone boot.heard }
-  for bytes in start.port.inbox {
-    sort bytes (ref start)
-    yield ()
-  }
+  for bytes in start.port.inbox { sort bytes (ref start) }
 }
 
 fn obey lanes rchan Lane, out wchan arr byte = {
@@ -76,20 +70,19 @@ fn obey lanes rchan Lane, out wchan arr byte = {
   }
 }
 
--- Ask until somebody has answered, ever less often. This ends with the port
--- or with whoever rings, since a closed channel is always ready.
+-- Ask ever less often, and never stop. What was said as the link closed is
+-- lost, and another Garden may be there next time. This ends with the port or
+-- with whoever rings, since a closed channel is always ready.
 fn speak rung rchan int, out wchan arr byte = {
   var wait = 1sec
   var next = monotime ()
   loop {
-    var due = Some next
-    if met then due = None
     select {
       recv rung more => if let _ = more then { } else return
-      until due => {
-        asking = !met
+      until next => {
+        asking = true
         next = monotime () + wait
-        if wait < 1hour then wait = 2 * wait
+        if wait < 30sec then wait = 2 * wait
       }
     }
     if !settle (clone out) then return
@@ -183,10 +176,7 @@ fn read bytes str, s ref Start = {
   var packed = buffer byte
   for k in 0..note.len / 2 { push packed (note[1 + 2 * k] << 4 | note[2 + 2 * k]) }
   trim note
-  if let named = decode Offers packed then {
-    met = true
-    let _ = send s.heard named
-  }
+  if let named = decode Offers packed then { let _ = send s.heard named }
 }
 
 fn change lane ref Lane, out wchan arr byte = {

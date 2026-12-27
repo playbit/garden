@@ -97,11 +97,11 @@ fn stopped = {
 }
 
 -- A shared project whose store cannot be opened gets no transport. More of
--- its bytes than any channel holds do not keep the next message back.
+-- its bytes than any channel holds do not keep the next message back. The
+-- answer does not end the questions: another Garden may be linked later.
 fn unopened = {
   use sys.home.link sys.home sys.home.drawings.volume std.fs
   link.open = arr home.projects.LIMIT link.Open
-  link.met = false
   let out, sent = channel arr byte 4
   let tx, inbox = channel arr byte 1
   let lanes, orders = channel link.Lane 1
@@ -127,9 +127,14 @@ fn unopened = {
     recv told _ => { }
     until late => panic "a project that cannot be opened holds up the port"
   }
+  let before = said
+  std.time.sleep 3sec
+  if said == before then panic "nobody asks any more"
 }
 
-fn discard sent rchan arr byte = { for _ in sent { } }
+global said int
+
+fn discard sent rchan arr byte = { for _ in sent { said = said + 1 } }
 
 fn bytes = {
   use sys.home.link sys.home sys.home.data sys.fs.transport

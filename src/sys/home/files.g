@@ -654,7 +654,8 @@ fn copyname pane ref Browser -> buffer 255 byte = {
 }
 
 -- The footer disappears when editing starts. Keep the same field key.
--- What this lets out is not for an agent to give (sys.home.agents).
+-- An agent may not let a project out, so Share asks who pressed it
+-- (sys.home.agents).
 fn editor pane ref Browser = {
   use std.ui
   let prompt = match pane.editing {

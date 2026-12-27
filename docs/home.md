@@ -2323,7 +2323,8 @@ window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
-The **Share** that answers **Share...** is guarded in the same way.
+The **Share** that answers **Share...** is guarded in the same way. **Open
+Here** takes any click, since nothing that was in this Garden before leaves it.
 
 **Debt:** this guards two buttons. Such an agent can still change what is
 on screen before a person clicks. It can also move the pointer, which a
