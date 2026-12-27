@@ -461,7 +461,7 @@ sequenceDiagram
 - An update is a [review](#reviewing-two-revisions) of the original, its
   new revision and the draft. If both changed a constant, the person picks.
 
-The editor holds sessions on the file that it may change. The program that
+The editor holds a session on the file that it may change. The program that
 it edits gets no such grant. Its constants are compiled in as usual.
 
 ### Sharing source by hash
