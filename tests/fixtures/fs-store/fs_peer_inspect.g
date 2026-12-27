@@ -38,9 +38,7 @@ fn replay = {
 fn main boot rchan sys.fs.Mount = {
   use sys.fs
   var m = try recv boot
-  if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
-  fs.initialize (ref m)
-  assert fs.archive.restore fs.GENERATIONS == std.fs.Ok && fs.projection.check ()
+  assert fs.mount (ref m) == std.fs.Ok
   replay ()
   for row in fs.publication.rows {
     let id = row.file.id
@@ -66,6 +64,13 @@ fn main boot rchan sys.fs.Mount = {
   for h in fs.projection.currentheads {
     print "HEAD " h.id " " h.body.stamp.replica[0] " " h.body.stamp.replica[1] " " h.body.stamp.seq " "
     blobs.hex h.body.bytes
+    print "\n"
+  }
+  for i in 0..fs.history.len {
+    let record = fs.peer.description i
+    assert record.op == 0
+    print "RECORD "
+    blobs.hex record.digest
     print "\n"
   }
   print "fspeer: verified archive " fs.history.len " groups " fs.publication.groups.len "\n"
