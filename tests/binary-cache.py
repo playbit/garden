@@ -164,14 +164,7 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         assert "exited with 0" in garden("start", "-w", "30", digest, "big")
         kill(int((build / (name + ".pid")).read_text()))
         subprocess.run([build / "storeverify", disk], check=True, capture_output=True)
-        for turn in range(10):  # the killed VM's helper may hold the disk a moment longer
-            try:
-                boot()
-                break
-            except RuntimeError as error:
-                if "storage device attachment is invalid" not in str(error) or turn == 9:
-                    raise
-                time.sleep(1)
+        boot()
         listing = garden("binaries")
         assert f"binary {digest}: {len(image)} bytes" in listing
         assert hashlib.sha256(b"abc").hexdigest() in listing and owned(store) == 2
