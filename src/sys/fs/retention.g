@@ -129,19 +129,24 @@ fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
   resolver.same f.fields.body.stamp g.edit.stamp && d.len == 64 && load int d 8 != 0
 }
 
--- Has another device made or moved this entry by naming a revision? It can
--- name a save whose body went before the record came.
+-- Could this entry have come to select a save whose body went before? One
+-- that another mount made or moved by naming a revision could. So could one
+-- that ever had an ordinary body, since the edit that settles it can let go
+-- of saves. All others only grow, by saves that came with their bodies.
 fn lent id int -> bool = {
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
-    var t = publication.token g.edit.stamp
-    if !collection.catalogued g.edit.stamp || peer.sameepoch t.epoch epoch then continue
-    t.serial = t.serial ^ collection.CATALOG
-    if revision.slotof t >= 0 then continue
+    if !collection.catalogued g.edit.stamp then continue
     for j in g.start..g.start + g.count {
       let f = ref publication.facts[j]
-      if f.id != id || f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
-      if let tips = revision.named f.fields.body then if tips.len != 0 then return true
+      if f.id != id || f.op == resolver.Delete || !brought g f then continue
+      var t = publication.token g.edit.stamp
+      let own = peer.sameepoch t.epoch epoch
+      t.serial = t.serial ^ collection.CATALOG
+      if revision.slotof t >= 0 then continue
+      if let tips = revision.named f.fields.body then {
+        if tips.len != 0 && !own then return true
+      } else return true
     }
   }
   false

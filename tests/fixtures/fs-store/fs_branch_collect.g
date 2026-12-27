@@ -77,6 +77,46 @@ fn swept bytes str, n u64 = {
   assert (fs.close s f fs.SYNC (fs_client.id n)).status == fs.Missing
 }
 
+-- Publish a folder of two files with one save, and close the branch after a
+-- later edit of one of them. The revision of that one save comes back.
+fn published s ref std.fs.Session, start str, salt int, n u64 -> std.fs.Revision = {
+  use std.fs
+  let entry = fs_project_branches.fork s "Set" start n
+  var v = fs_project_branches.view entry.file
+  assert writes v "kit/day" SMALL salt (n + 1) == fs.Ok && writes v "kit/night" SMALL (salt + 1) (n + 2) == fs.Ok
+  let folder = fs.open v "kit" fs.READ (fs.any ())
+  let top = fs.lookup v 1
+  assert (fs.copyat v folder top "kit 2" fs.EXCLUSIVE (fs_client.id (n + 3))).status == fs.Ok
+  let one = fs_project_branches.selected v
+  assert writes v "kit 2/day" SMALL (salt + 2) (n + 4) == fs.Ok
+  drop v
+  assert shut s "Set" (n + 5) == fs.Ok
+  one
+}
+
+-- Every save keeps its members for good: which files, under which names and
+-- with which contents. A sweep takes the contents of one that nothing held.
+fn members = {
+  use sys.fs
+  var sets = 0
+  var whole = 0
+  for i in 0..fs.publication.groups.len {
+    let g = ref fs.publication.groups[i]
+    let top = ref fs.publication.facts[g.start]
+    if g.count != 3 || !fs.blobs.same top.name "kit 2" then continue
+    for j in 1..3 {
+      let f = ref fs.publication.facts[g.start + j]
+      assert f.op == fs.resolver.Birth && f.parent == top.id && load int f.fields.body.bytes 8 == SMALL
+      assert fs.blobs.same f.name "day" || fs.blobs.same f.name "night"
+    }
+    sets = sets + 1
+    var one = fs.views.Groups { }
+    fs.retention.keep one i
+    if fs.retention.intact one then whole = whole + 1
+  }
+  assert sets == 2 && whole == 1
+}
+
 fn collected = {
   use std.fs
   var s = fs_project_branches.catalogue ()
@@ -113,6 +153,10 @@ fn collected = {
   drop lent
   assert shut s "Lent" 16 == fs.Ok
 
+  let set = published s start 20 5000
+  var kit = fs_project_branches.fork s "Kit" set 5010
+  published s start 30 5020
+
   churn s start 0 36
   let window = fs.maprange one { } 4096 4096
   assert window.status == fs.Ok
@@ -125,6 +169,10 @@ fn collected = {
   drop reader
   drop live
   churn s start 36 4
+  var both = fs_project_branches.pinned kit
+  shows both "kit 2/day" SMALL 20
+  shows both "kit 2/night" SMALL 21
+  drop both
   swept last 10
   swept after 11
   let copied = fs.call s { op = fs.COPY_IMPORT, file = ready.file, memory = packet.memory, count = packet.count, request = fs_client.id 17 }
@@ -215,7 +263,7 @@ fn spent = {
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
   -- A move that changes nothing is a record too.
   var moves = 0
-  while moves < 400 && renamed trunk "note" (2000 + u64 moves) == fs.Ok { moves = moves + 1 }
+  while moves < 400 && renamed trunk "small" (2000 + u64 moves) == fs.Ok { moves = moves + 1 }
   print "branches: and " moves " empty moves\n"
   assert moves < 400
   var more = 0
@@ -228,7 +276,7 @@ fn spent = {
 fn finished = {
   var s = fs_project_branches.catalogue ()
   -- Race is the folder of the file that arrived under it.
-  fs_project_branches.names s "Main Race "
+  fs_project_branches.names s "Kit Main Race "
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
   shows trunk "small" SMALL 539
   let f = fs_client.opened trunk "map" std.fs.READ (std.fs.any ())
@@ -412,7 +460,7 @@ fn main = {
       -- The mark of a finished stage needs room too.
       let _ = sys.fs.retention.spend ()
     }
-    _ => { }
+    _ => members ()
   }
   fs_project_branches.done stage 2
   drop worker

@@ -220,7 +220,8 @@ fn keep -> bool = {
   let d = incoming.descriptor
   let size = load int d 8
   if received != size then return false
-  if !unstored && !seal size (load int d 16) (load int d 24) then abandon ()
+  -- A close can have spent the reserve while the parts came.
+  if !unstored && (collection.active && retention.reserve () < 0 || !seal size (load int d 16) (load int d 24)) then abandon ()
   incoming = blobs.Pin { }
   received = 0
   true
@@ -364,6 +365,7 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
       cache.settle ()
       due = None
       stage = Stage { }
+      outgoing = None
       abandon ()
       unstored = false
     }
