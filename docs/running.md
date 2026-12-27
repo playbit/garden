@@ -2644,6 +2644,21 @@ Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
 
+### An agent in a project's branch
+
+After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
+installs Garden as above, makes a project and a branch, and acts as the
+[agent](home.md#agents-in-a-projects-branch) through `garden mcp graph`,
+the tools that the agent service gives one. No model runs. Before the
+grant every request must be refused. After Let Agents Edit the test reads
+`app.g`, has a stale save refused, saves over the person's newer one in
+an open Text Editor, and moves files of one piece and of 256 KiB. The
+grant must outlive a rename and a restart, and end with Stop Agents and
+with the branch.
+
+`tests/home-views.py` runs [the checks of the grant
+alone](../tests/fixtures/home_agents.g).
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
