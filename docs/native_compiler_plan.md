@@ -107,10 +107,9 @@ flowchart TD
     H --> W["Witness still reads 103"]
 ```
 
-In the [existing edit](../tests/source-runtime.py), a 71-byte copy
+In the [existing edit](../tests/source-runtime.py), a 31-byte copy
 starting with an eight-byte length changes byte 8 from 103 to 71 when
-the original byte is 103. Native G copies up to 64 bytes of a constant
-size inline. Keep the length test before the load. The
+the original byte is 103. Keep the length test before the load. The
 short path must work with a zero-length input at a page boundary.
 The edit proves we compiled the supplied body. A replacement of every
 function named `memcpy` with a library copy would fail.

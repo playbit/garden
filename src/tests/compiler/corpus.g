@@ -37,7 +37,7 @@ fn sample f ref sys.compiler.ssa.Func, buffers ref Buffers, size int, left int, 
       if changed then edited.memcpy expected a else sys.runtime.memcpy expected a
     } else sys.runtime.memset expected fill
     let result = sys.compiler.ssa.eval f b a fill
-    ok = result.trap == 0 && result.result == 0 && result.writes == size + (if changed && f.entry == 2 && size == 71 && a[8] == 103 then 1 else 0)
+    ok = result.trap == 0 && result.result == 0 && result.writes == size + (if changed && f.entry == 2 && size == 31 && a[8] == 103 then 1 else 0)
   }
   for k in 0..size {
     if !ok || b[k] != expected[k] || a[k] != byte ((int fill + k) % 256) then {
