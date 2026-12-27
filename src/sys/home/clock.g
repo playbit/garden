@@ -165,7 +165,7 @@ fn discard = {
 
 -- A press made during a save goes out next, from the text just saved. A
 -- failed save waits for the person.
-fn answered message opt document.State = {
+fn answered message document.Answer = {
   let saved = document.answered (ref link) message
   adopt ()
   if link.failure == std.fs.Ok then {

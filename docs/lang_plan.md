@@ -85,9 +85,7 @@ made](stacks.md#5-which-stack-a-value-takes). What it left to do:
   as the C path does. A coroutine that waits holds them until then.
 - Move a result to its owner in the C path instead of copying it. Native G
   already takes it over.
-- Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change)
-  and compare [Home's document workers](home.md#document-workers-in-home)
-  with the same work inside Home.
+- Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change).
 
 ### Zero initialization
 
