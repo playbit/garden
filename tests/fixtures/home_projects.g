@@ -49,7 +49,19 @@ fn main = {
   done projects.List 0 true
   assert !projects.all[0].partial && !projects.all[0].stale
   assert views.granted main && !closed (FIRST + 6) && closed (FIRST + 7)
+  refused projects.Close "This project has no room for that."
+  refused projects.Fork "Saves were made apart here that Home cannot join, so no branch can start from it yet."
   print "home_projects: ok\n"
+}
+
+-- The project had no room. A Fork says which branch it could not start from.
+fn refused kind sys.home.projects.OrderKind, why str = {
+  use sys.home.files sys.home.projects sys.home.data
+  let pane = files.bywindow projects.all[0].window
+  pane.editing = if kind == projects.Fork then files.NewBranch else files.CloseBranch
+  pane.ticket = projects.all[0].ticket
+  projects.take (Some projects.Event { kind = kind, filesystem = id (), listed = true, status = std.fs.Full, made = FIRST + 6 })
+  assert data.same pane.note why
 }
 
 fn id -> arr 16 byte = {
