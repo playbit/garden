@@ -1025,12 +1025,13 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if body.flags != 0 && body.flags != 2 || body.c == 0 then return "unsupported application function"
     push templates Usage { cursor = calls.len, first_write = changes.len }
     let _ = source.remember catalog t (instance.result t item.signature)
+    let copies = instance.copies_parameters q item
     var param = t.items[int item.signature].a
     while param != 0 {
       let parameter = t.items[int param]
       let _ = source.remember catalog t parameter.a
       let value = instance.outer t parameter.a
-      if instance.stack_sequence value.kind || source.stack_record t value then templates[index + 1].need = templates[index + 1].need + 1
+      if copies && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
       param = parameter.b
     }
     catalog.reads = 0
@@ -1296,6 +1297,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       imports.trim = object.symbol obj "app_stack_trim"
     }
     imports.base = q.globals + paths[i + 1].base
+    imports.lent = !instance.copies_parameters q item
     if paths[i + 1].height != 0 then imports.base = input.STACKS + paths[i + 1].relative
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets

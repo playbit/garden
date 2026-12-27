@@ -363,7 +363,7 @@ void declare_stack_local(
     flag_declare(em, em->bind_count - 1);
 }
 
-void param_copy(
+void param_bind(
     struct emitter* em,
     uint32_t        tok,
     const char*     word,
@@ -371,9 +371,21 @@ void param_copy(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    declare_stack_local(em, tok, word, type, node, STACK_HEADER, v);
-    held_init(em, type, v);
-    copy_line(em, type, v, src);
+    if (item_stack(em, frame_top(em)->gnode, node) != NO_STACK) {
+        declare_stack_local(em, tok, word, type, node, STACK_HEADER, v);
+        held_init(em, type, v);
+        copy_line(em, type, v, src);
+        return;
+    }
+    char cb[CX_MAX];
+    char name[CX_MAX];
+    ctype(em, type, cb);
+    strcat(cb, "*");
+    local_name(em, tok, word, name);
+    cvar(em, cb, name, src, v);
+    eline(em, "(void)%s;", v);
+    bind_local(em, tok, word, type, v);
+    flag_declare(em, em->bind_count - 1);
 }
 
 /* Make room for the next projection and its use. With nested options
@@ -480,6 +492,24 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     temp_c(em, cb, init, out);
     held_init(em, t, out);
     vemit(em, n, out, t);
+}
+
+void arg_copy(struct emitter* em, uint32_t n, char* v) {
+    uint32_t t = ntype(em, n);
+    char     cb[CX_MAX];
+    char     k[CX_MAX];
+    char     init[CX_MAX];
+    char     out[CX_MAX];
+    if (!item_expr(em, copy_item(em->st, frame_top(em)->gnode, n), k)) {
+        return;
+    }
+    stack_ptr(em, t, k, STACK_HEADER, init);
+    ctype(em, t, cb);
+    strcat(cb, "*");
+    temp_c(em, cb, init, out);
+    held_init(em, t, out);
+    copy_line(em, t, out, v);
+    strcpy(v, out);
 }
 
 /* ---- building a value where it goes ------------------------------------------ */

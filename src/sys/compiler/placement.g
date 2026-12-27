@@ -1239,6 +1239,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
+    let copies = instance.copies_parameters q f
     var peak = 0
     var param = signature.a
     while param != 0 {
@@ -1250,7 +1251,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
         param = item.b
         continue
       }
-      if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
+      if copies && values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
     if index == 0 then q.entry_stacks = peak

@@ -62,6 +62,7 @@ type Queue = rec
   declarations bool,
   globals int,
   entry_stacks int,
+  program u32,
   clock u32,
   active u32,
   suspending_global u32,
@@ -992,6 +993,7 @@ type Frame = rec
   pattern_global bool,
   pattern_stored bool,
   takes_handle bool,
+  copied bool,
   static_data bool,
   subject u32,
   heads int,
@@ -4336,7 +4338,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
             if !belongs name "std.mailbox." && !belongs name "std.replica." && !belongs name "std.kvts." then return wrapped, Read
           }
           let moved = param != 0 && !borrows t t.items[int param].a
-          return wrapped, if moved then Move else Read
+          return wrapped || stack[depth].copied, if moved then Move else Read
         }
         let name = types.spelling tree head
         if lex.same name "Some" then wrapped = true else {
@@ -5323,6 +5325,10 @@ fn hold_temporary t ref types.Table, tree ref types.Source, frames ref buffer Fr
         total = total + 1
       }
     }
+    if frame.copied && parent.kind == parse.Call then {
+      temporary_stack t value (if depth < frames.len && frames[depth].node == node then int frames[depth].use_start else t.uses.len)
+      return total + 1
+    }
     let send = parent.kind == parse.Call && parent.b != node && lex.same (types.spelling tree tree.nodes[int parent.a]) "send"
     let arm = parent.kind == parse.Select && tree.nodes[int frame.arg].b == node
     let place = n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index
@@ -5680,6 +5686,14 @@ fn check_program_argument q ref Queue, t ref types.Table, tree ref types.Source,
     if t.recording_body then push t.uses (use_site t.statement frame.param Message)
   }
   0
+}
+
+-- A builtin uses its operands in place, and a task is given copies.
+fn lend_argument t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, locals slice Local, inputs int = {
+  frame.copied = false
+  if start || frame.device || tree.refs[int tree.nodes[int n.a].token] == 0 || borrows t t.items[int frame.param].a then return
+  frame.copied = !lending.lends t tree locals inputs frame.arg n.b frame.call.signature
+  if frame.copied then lending.mark tree frame.arg
 }
 
 fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, locals slice Local, value u32, access Access, values ref buffer u32, used ref int -> int = {
@@ -6468,6 +6482,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
           id = frame.arg
+          if !frame.callbacks then lend_argument t tree frame n start locals[0..count] inputs
           depth = save stack depth frame
         } else {
           t.in_callback = q.active != fnc.vertex
@@ -6510,8 +6525,13 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
     types.fail t "generic entry"
     return
   }
+  q.program = u32 root + 1
   let _ = require q t { member = u32 root, signature = signature }
 }
+
+-- The program, one past its definition, and a started function have no
+-- caller whose stacks outlive them. They copy their variable-size parameters.
+fn copies_parameters q ref Queue, f Function -> bool = f.started || f.member + 1 == q.program
 
 -- Drain each declaration's calls before starting the next body.
 -- Discovery order selects the final instance after name erasure.

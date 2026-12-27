@@ -2,7 +2,7 @@
 -- stacks: stacks 4
 -- stacks: fn mkarr none
 -- stacks: fn mkbuf 3..3 v=3
--- stacks: fn two 3..3 b=3
+-- stacks: fn two none
 -- stacks: fn tie 0..2 tmp=0 b=1 tmp=2
 -- stacks: fn wide 0..2 t=0 tmp=1 tmp=2
 -- stacks: fn main none

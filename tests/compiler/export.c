@@ -951,14 +951,20 @@ static bool layout(struct writer* w) {
 /* A nonzero destination is the checked data stack index plus one. The
  * checker gives each concrete instance its own base and assigns slots
  * to parameters, bindings and materialized temporaries. */
-static uint32_t destination(struct writer* w, uint32_t n) {
-    if (!w->program)
-        return 0;
-    uint32_t i = stack_item(w->st, w->instance, n);
+static uint32_t item_slot(struct writer* w, uint32_t i) {
     if (!i || w->st->items[i].stack == NO_STACK)
         return 0;
     uint32_t base = w->stack_plan[w->active] ? w->rel_base : w->st->ginfo[w->instance].base;
     return base + w->st->items[i].stack + 1;
+}
+
+static uint32_t destination(struct writer* w, uint32_t n) {
+    return w->program ? item_slot(w, stack_item(w->st, w->instance, n)) : 0;
+}
+
+/* The slot of the copy a caller makes of its argument n, or 0. */
+static uint32_t copy_slot(struct writer* w, uint32_t n) {
+    return w->program ? item_slot(w, copy_item(w->st, w->instance, n)) : 0;
 }
 
 /* lang/roots.c colors tuple leaves separately. Its bit set is in
@@ -2790,6 +2796,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         depth++;
     }
     uint32_t params[FN_PARAMS_MAX], types[FN_PARAMS_MAX], positions[FN_PARAMS_MAX];
+    uint32_t copies[FN_PARAMS_MAX];
     uint32_t count = 0, p = nodes[source].a;
     for (uint32_t a = nodes[n].b; a; a = nodes[a].next, p = nodes[p].next) {
         if (!list || depth == LOCALS)
@@ -2819,6 +2826,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
             return false;
         params[count] = p ? p : source; /* the implicit it */
         types[count] = t;
+        copies[count] = copy_slot(w, a);
         positions[count++] = depth;
     }
     if (list || nb != gn->nblocks)
@@ -2855,12 +2863,15 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     /* Captured slots remain owned by their lexical frame. Parameters
      * belong to this invocation and leave with its local bindings. */
     w->inline_floor = captured ? captured->depth : 0;
-    /* The first argument was pushed first. Copy a sized argument onto
-     * its parameter's stack only after all arguments have run. */
+    /* The first argument was pushed first. All have run, so copy what
+     * the call could change (lang/roots.c arg_borrows). Only a function
+     * that is also started has stacks for its parameters. */
     while (count) {
         count--;
-        uint32_t  param = params[count];
-        uint32_t  dest = destination(w, param);
+        uint32_t param = params[count];
+        uint32_t dest = destination(w, param);
+        if (!dest)
+            dest = copies[count];
         enum kind type = wire_type(w, types[count]);
         if (w->ids == LOCALS || (dest && !record(w, &nodes[param], COPY, type, dest, type)))
             return false;
@@ -2900,6 +2911,33 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     return true;
 }
 
+/* Once every operand has run, copy the arguments the call could change
+ * (lang/roots.c arg_borrows). They lie on the value stack as the types of
+ * their parameters, so set the later ones aside to reach each. */
+static bool copy_arguments(
+    struct writer* w, const uint32_t* args, const enum kind* types, uint32_t count) {
+    const struct node* nodes = w->ck->u->nodes;
+    uint32_t           ids[FN_PARAMS_MAX], first = 0;
+    while (first < count && !copy_slot(w, args[first]))
+        first++;
+    for (uint32_t i = count; i > first; i--) {
+        uint32_t  a = args[i - 1], dest = copy_slot(w, a);
+        enum kind type = types[i - 1];
+        if (w->ids == LOCALS || (dest && !record(w, &nodes[a], COPY, type, dest, type)))
+            return false;
+        ids[i - 1] = ++w->ids;
+        w->declared[w->ids] = type;
+        w->destination[w->ids] = dest;
+        if (!record(w, &nodes[a], LET, type, w->ids, 0))
+            return false;
+    }
+    for (uint32_t i = first; i < count; i++) {
+        if (!record(w, &nodes[args[i]], LOCAL, types[i], ids[i], 0))
+            return false;
+    }
+    return true;
+}
+
 static bool direct(
     struct writer*     w,
     const struct node* e,
@@ -2919,13 +2957,17 @@ static bool direct(
             w->last_child = id;
     }
     uint32_t list = ck->types[ck->defs[d].type].a;
+    uint32_t args[FN_PARAMS_MAX], count = 0;
+    enum kind types[FN_PARAMS_MAX];
     uint64_t kinds = shape;
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next, kinds >>= 4) {
-        if (!list)
+        if (!list || count == FN_PARAMS_MAX)
             return false;
         uint32_t pt = ck->types[list].a;
         if (g)
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
+        args[count] = arg;
+        types[count++] = wire_type(w, pt);
         /* Even the last value argument needs a private copy. The
          * callee can write through another argument, a global, or
          * a view of its own parameter. A borrow still aliases. */
@@ -2935,7 +2977,8 @@ static bool direct(
             return false;
         list = ck->types[list].b;
     }
-    return !list && record(w, e, op, type, id, count_list(ck, e->b) + 16 * shape);
+    return !list && copy_arguments(w, args, types, count)
+        && record(w, e, op, type, id, count + 16 * shape);
 }
 
 /* The target may be a dynamic prog value. Supply the expected

@@ -125,6 +125,7 @@ fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, 
 -- a lexical position but has no runtime value or stack slot.
 -- A synthetic parameter lives for the whole expanded call.
 -- A zero target would release its stack after the initializer.
+-- A parameter names the caller's place unless the call needs a copy.
 fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, index int, call parse.Node, target u32, closure Binding -> u32 = {
   let current = e.work[index].scope
   var scope = Scope { locals = current.locals, local_return = e.work[index].dest, home = e.work[index].dest }
@@ -174,7 +175,8 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
       outer.locals = outer.locals + 1
       let name = append e { kind = parse.Name, token = call.token } param.a 0
       bind e scope name 0 0
-      let id = append e { kind = parse.Let, token = call.token, a = name, b = value, c = name } e.unit name
+      let lent = !lending.copied tree arg && lending.place tree arg
+      let id = append e { kind = parse.Let, flags = (if lent then lending.LENT else byte 0), token = call.token, a = name, b = value, c = name } e.unit name
       if last == 0 then head = id else e.nodes[int last].next = id
       last = id
     }
