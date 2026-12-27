@@ -1,5 +1,9 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Two warm upgrade trials reached the first KMS frame 2.726 and 3.155 s
+after the first Linux message. The first ran a fresh local frame build.
+[Dec 27, second Pi foundation](../pi5-foundation-trial.md#trial)
+
 With the original EEPROM settings, one cold start into a desktop
 edited and compiled on the Pi reached the first flip at 10.040 s
 and confirmed the selection at 10.078 s. A panic and a startup hang

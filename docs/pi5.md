@@ -5,6 +5,11 @@ opening the serial port or KVM, contacting the board or rebooting. Even
 a Garden ping confirms a trial boot. Ask which image and store are
 running, which checkout is paired, and which state to leave on exit.
 
+If `tryboot.txt` or `config.txt` names `garden-b/`, check the
+[upgrade handoff](running.md#trying-a-new-pi-foundation) before
+rebooting or replacing files. The two profiles diverge after staging.
+Starting A can invalidate a pending review of B.
+
 ## Connect from an existing Mac checkout
 
 Garden and Raspberry Pi OS run at different times on the same board.
@@ -139,6 +144,10 @@ or press F12 to open review. Tap Close or press F12 to leave. Verify the propose
 commit and build on the board before using the
 [prepare, select or restart controls](running.md#edit-and-restart-the-pi-desktop-locally).
 Ethernet input is refused during review.
+
+For [touch-only recovery](running.md#touch-only-recovery), hold both
+top corners before the logo appears at startup. This menu is separate
+from the local build review. It works before the gateway starts.
 
 ## Exercise Garden over Ethernet
 

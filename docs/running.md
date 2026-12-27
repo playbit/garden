@@ -365,6 +365,8 @@ A keyboard power key or an injected key cannot do this. The paired
 client's `reboot` takes the same shutdown path. In Pi OS, `sudo reboot`
 starts Garden again.
 
+On an installed editable image you can also [start from the touchscreen](#touch-only-recovery).
+
 ```mermaid
 flowchart LR
   A["Start with boot_arg1 = 0"] -->|set next argument to 71| G["Garden on SD"]
@@ -524,7 +526,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
-    P[Cold start] -->|read selection| S
+    P[Cold start] -->|ordinary boot| S
+    P -->|hold top corners| M[Startup menu]
+    M -->|Start Garden or timeout| S
+    M -->|Previous desktop| V[Confirmed owner checks retained build]
+    V -->|valid and committed| S
+    M -->|Recovery| OS[Raspberry Pi OS]
     S -->|changed current| A[Start desktop]
     A -->|first frame and ready| D[Confirm current]
     A -->|first exit or timeout| A
@@ -536,6 +543,109 @@ The unpaired image has no Ethernet operator. The optional
 [paired image](#paired-pi-5-development-image) accepts the same limited
 debug commands as before. Injected input cannot approve a build or
 invoke the restart chord.
+
+### Touch-only recovery
+
+On an editable Pi 5, hold both **top** corners of the built-in screen
+before the Garden logo appears and keep holding until the menu opens.
+Lift both fingers and tap one row. The menu runs before Home, the GPU
+service and the network operator start. The KVM and injected contacts
+cannot select a row.
+
+* **Start Garden** continues the ordinary boot. Waiting ten seconds
+  does the same. Opening the menu spends no boot attempt.
+* **Return to the previous desktop** uses the [previous confirmed
+  build](source.md#updating-garden). The current desktop must have
+  been confirmed. Init checks the retained build and its dependencies
+  before changing the selection. If the return is unavailable, the
+  board restarts into Pi OS. Files and source drafts keep their latest
+  contents. A build that cannot read newer data may still fail.
+* **Start Raspberry Pi OS** uses the existing recovery boot. Reboot
+  there to return to Garden.
+
+Only a fresh Linux boot offers the menu. A local desktop restart skips
+it, including the automatic retries of an unconfirmed selection.
+
+### Trying a new Pi foundation
+
+Use this supervised procedure to test a matching kernel, Bedrock, init,
+compiler and desktop on an **installed editable** Pi 5. A is the working
+installation. B has its own copy of A's store and profile key. A reboot
+into A cannot see later writes to B, or vice versa. Keep a card backup.
+Use a trusted Mac, checkout and SSH connection. The Mac temporarily holds
+a complete private profile, including the compiler key.
+
+```mermaid
+flowchart TD
+  A["Default A · garden / garden-dev"] -->|reboot| OS[Raspberry Pi OS]
+  OS -->|copy halted profile over SSH| VM[Private Mac guest]
+  VM -->|merge upstream into main and confirm| B["Staged B · garden-b / garden-dev-b"]
+  B -->|tryboot| T[Test Home and compile on Pi]
+  T -->|reset with marker 71| OS
+  OS -->|normal start before adoption| A
+  OS -->|review trace and adopt exact copy| D[Default B]
+  D -->|reboot| OS
+```
+
+Start from [standalone Garden](#standalone-pi-5-and-recovery) with a
+confirmed `main`, no different prepared trial and the original development
+`tryboot.txt`. Save work and return to Pi OS. Keep at least 2 GiB free
+on the Pi OS partition. On the Mac, review the checkout including local
+edits. Stop other writers and builds. For a paired board run
+
+```sh
+gmake -j12 build pi5-kms PI5_STORE=installed PI5_DEBUG=1
+background=1 python3 host/pi5/upgrade.py stage debug
+```
+
+Omit both `PI5_DEBUG=1` and `debug` for an unpaired image. Set
+`PI5_HOST` to override `rpi5.local`. The offscreen guest merges the
+checkout through Source's upstream history, stages the merged root,
+activates it and checks the restarted management gateway. Budget space
+for two temporary 1 GiB disks on the Mac. A fresh guest starts a
+disposable copy with the saved profile key, checks management and
+runs the frame sample. If the compiler reuses an existing binary,
+staging stops before upload. Use a checkout with a new frame code
+hash or toolchain for that trial. The check leaves the candidate's
+cache untouched. Conflicts also stop the upgrade. The Pi checks A
+again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
+and `garden/pi-os.txt` stay in place.
+
+1. Start a [Debug Probe capture](pi5.md#debug-probe-and-kvm). Include
+   exactly one firmware start, from before the following command until
+   the sample Home opens. The firmware must log file loads on UART.
+   Run `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired
+   trial within three minutes.
+2. Check the actual desktop, personal edits and input. In **Sources →
+   Garden → Refs → main → sys → home → frame**, choose **Run Snapshot**.
+   Check that the sample opens inside a window. Keep the first trace
+   with a fresh native compile. A subsequent run may reuse its binary.
+   Stop capture before restarting. Save it privately as `trial.uart`.
+3. Briefly press the board button or use paired `debug.py reboot`.
+   The marker from B selects Pi OS through A's unchanged recovery
+   settings. A hang may need a reset. After recovery, stay in Pi OS
+   through review. A normal Garden boot can advance A and invalidate B.
+4. Run `background=1 python3 host/pi5/upgrade.py review trial.uart`.
+   This checks the firmware paths and exact command with its per-stage
+   trial ID, running Bedrock, init, root,
+   G binary, first frames, sample build and the selected root on a fresh
+   copy. The UART record is operator evidence, not authenticated attestation.
+   Review prints a token covering the firmware receipt and post-trial store.
+   Only to make B the default, run
+   `background=1 python3 host/pi5/upgrade.py adopt trial.uart TOKEN` with
+   that exact token. Adoption repeats the checks, restores the development
+   trial, then publishes B's configuration. Reboot normally.
+
+From Pi OS, `python3 host/pi5/upgrade.py cancel` clears a pending upgrade
+or switches back to A after adoption. Both profiles stay on disk.
+The [permanent Pi OS restore command](#standalone-pi-5-and-recovery)
+also works if B is damaged. If the firmware partition itself is damaged,
+restore `garden/pi-os.txt` as `config.txt` from another machine.
+
+This procedure reserves one candidate. It refuses to replace an existing
+`/garden-dev-b` or `/boot/firmware/garden-b`, including a partial upload.
+Back up and inspect both before moving them aside. A paired B contains
+debug access just like a paired A. Keep the development board private.
 
 ### Pi 5 serial console
 
