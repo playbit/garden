@@ -19,8 +19,9 @@ type Order = rec
 
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
--- that a Fork started. merged says that Main has every save from here. reviews is the branch whose work a review's result takes in, and
--- name is then the review's.
+-- that a Fork started. merged says that Main has every save from here.
+-- reviews is the branch whose work a review's result takes in, and name is
+-- then the review's.
 type Event = rec
   project int,
   kind OrderKind,
