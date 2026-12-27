@@ -6,7 +6,16 @@
 -- name the view they began in after a branch is retired or replaced.
 type Selector = rec filesystem arr 16 byte, branch int, revision arr 32 byte
 
-type View = rec selector Selector, name buffer 64 byte
+-- revision is the one a branch showed when Home last looked. apart says that
+-- people saved there while they could not see each other's work, and
+-- arrived that the look under way found it.
+type View = rec
+  selector Selector,
+  name buffer 64 byte,
+  revision arr 32 byte,
+  apart bool,
+  closed bool,
+  arrived bool
 
 -- A closed branch that has a conversation keeps its view, and Home keeps
 -- 64 conversations.
@@ -29,10 +38,11 @@ fn filesystem v int -> arr 16 byte = if v == PERSONAL then drawings.disk.id else
 -- An exact revision accepts no writes and never changes.
 fn exact v int -> bool = v != PERSONAL && !std.ap.equal all[v].selector.revision (arr 32 byte)
 
+fn same a Selector, b Selector -> bool = std.ap.equal (encode a) (encode b)
+fn full -> bool = all.len == LIMIT || nodes.len + 3 > NODES
+
 fn find s Selector -> int = {
-  for v in PERSONAL + 1..all.len {
-    if std.ap.equal (encode all[v].selector) (encode s) then return v
-  }
+  for v in PERSONAL + 1..all.len { if same all[v].selector s then return v }
   -1
 }
 
@@ -46,6 +56,7 @@ fn admit s Selector, project str, name str, root std.fs.Root -> int = {
   trim p.entry.name
   for b in project { push p.entry.name b }
   roots[v] = Some root
+  all[v].closed = false
   if data.live then recall ()
   v
 }
@@ -71,11 +82,19 @@ fn recall = {
   if renamed then data.save ()
 }
 
+-- Rows keep the order they were added in. Every project has Main, so its
+-- row comes first, also before the project answers.
 fn show s Selector, project str, name str -> int = {
   if all.len == 0 then push all View { }
+  let main = Selector { filesystem = s.filesystem, branch = std.fs.MAIN }
+  if find main < 0 then { let _ = add main project "Main" }
+  add s project name
+}
+
+fn add s Selector, project str, name str -> int = {
   var v = find s
   if v < 0 then {
-    if all.len == LIMIT || nodes.len + 3 > NODES then return -1
+    if full () then return -1
     v = all.len
     push all View { selector = s }
     var parent = 0
@@ -108,6 +127,30 @@ fn withdraw v int = {
   std.ui.again ()
 }
 
+-- What a branch shows now. A new save makes Home read its folders again.
+fn saved v int, name str, revision std.fs.Digest, apart bool = {
+  let w = ref all[v]
+  if !data.same w.name name then {
+    trim w.name
+    data.add (ref w.name) name
+    if data.live then recall ()
+    std.ui.again ()
+  }
+  if std.ap.equal w.revision revision && w.apart == apart then return
+  w.revision = revision
+  w.apart = apart
+  for i in 0..nodes.len {
+    if nodes[i].view != v || leaf (key i) || nodes[i].kind == Project then continue
+    if nodes[i].state == data.Asked then nodes[i].late = true else nodes[i].state = data.Unasked
+  }
+  std.ui.again ()
+}
+
+-- A project's root opens any of its branches, so every session names the
+-- view it is for. No window gets the root. Home's own cells do, the
+-- project's and the one that starts an editor.
+fn scope v int -> std.fs.Digest = if v == PERSONAL then arr 32 byte else if exact v then all[v].selector.revision else std.fs.branchview all[v].selector.branch
+
 fn granted v int -> bool = v == PERSONAL || (if roots[v] then true else false)
 
 -- Every open asks here again, also when a warm owner could answer.
@@ -135,6 +178,7 @@ type Node = rec
   view int,
   state data.LoadState,
   listing Listing,
+  late bool,
   entry files.Entry
 
 const NODES int = 1024
@@ -255,7 +299,8 @@ fn listed ok bool = {
   let n = node id
   let view = n.view
   reading = 0
-  n.state = if ok then data.Filled else data.Refused
+  n.state = if n.late then data.Unasked else if ok then data.Filled else data.Refused
+  n.late = false
   std.ui.again ()
   if !ok then return
   var fresh = 0
@@ -295,7 +340,7 @@ fn listed ok bool = {
 fn enter v int -> std.fs.Status, opt std.fs.Root, opt std.fs.Session = {
   if let held = root v then {
     var base = held
-    let status, access = std.fs.readonly (ref base) 1
+    let status, access = std.fs.connect (ref base) std.fs.ReadOnly (scope v) 1
     return status, Some base, access
   }
   std.fs.Missing, None, None
@@ -488,9 +533,11 @@ fn caption t Target -> buffer 64 byte = {
 }
 
 fn state v int -> str = {
-  if !granted v then return "You no longer have access to this version."
+  if all[v].closed then return "This branch is closed. Its conversation can still be read."
+  if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
-  "Saves go to this version. Home cannot tell yet who else sees them."
+  if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
+  "Everyone who has this project can see what is saved here."
 }
 
 fn info id int -> str = {
@@ -513,6 +560,7 @@ fn view pane ref files.Browser, w int = {
     files.caption (location id) look.colors.quiet
   }
   files.rule ()
+  projects.shown n.view
   if n.kind == Talk then return work.conversation pane w (thread n.view)
   if n.kind == File then return file pane id w
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12 } {
@@ -601,26 +649,39 @@ fn file pane ref files.Browser, id int, w int = {
   }
 }
 
+-- Saves made apart have no one revision until somebody saves again.
 fn footer pane ref files.Browser = {
   use std.ui
   let id = pane.place.id
   let n = node id
   if n.kind == Talk then return work.reply pane
   ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.colors.chrome } {
-    if !leaf id && n.kind != Project && n.state != data.Asked then {
-      if files.button 50 "Refresh" ui.icons.Reload false then refresh id
+    use std.ui.icons
+    if !leaf id && n.kind != Project && n.state != data.Asked && (n.state == data.Refused || exact n.view || projects.find (filesystem n.view) < 0) then {
+      if files.button 50 "Refresh" icons.Reload false then refresh id
+    }
+    if n.kind == State && granted n.view && !projects.busy n.view then {
+      if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
+      if !exact n.view then {
+        if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
+        if all[n.view].selector.branch != std.fs.MAIN && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
+      }
     }
     if n.kind == Project then {
-      if files.button 51 "Open Link..." ui.icons.Globe false then files.edit pane files.OpenLink ""
+      if files.button 51 "Open Link..." icons.Globe false then files.edit pane files.OpenLink ""
     }
     ui.rect { w = ui.FILL }
     if n.kind == File && n.listing != Gone && granted n.view then {
-      if files.button 52 (if exact n.view then "Copy Revision Link" else "Copy Branch Link") ui.icons.Copy false then {
-        let _ = clip.publish (links.text Target { n.view, n.entry.id })
+      if !exact n.view && files.button 52 "Copy Branch Link" icons.Copy false then {
+        let _ = clip.publish (links.text all[n.view].selector n.entry.id)
+      }
+      let shown = if exact n.view then all[n.view].selector.revision else all[n.view].revision
+      if !all[n.view].apart && !std.ap.equal shown (arr 32 byte) && files.button 56 "Copy Revision Link" icons.Copy false then {
+        let _ = clip.publish (links.text { filesystem = filesystem n.view, revision = shown } n.entry.id)
       }
     }
     if n.kind == File && opens id then {
-      if files.button 7 (if exact n.view then "Preview" else "Open") ui.icons.Window true then files.activate pane
+      if files.button 7 (if exact n.view then "Preview" else "Open") icons.Window true then files.activate pane
     }
   }
 }

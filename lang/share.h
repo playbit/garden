@@ -33,6 +33,15 @@ struct share_inventory {
     uint32_t            count, bytes, max_group;
 };
 
+/* Objects in the order of their hashes, for a graph with no store. */
+struct share_table {
+    uint32_t count;
+    struct {
+        uint8_t  hash[32];
+        uint32_t at, size; /* the object's bytes, from the table's start */
+    } entries[];
+};
+
 /* Lookup and walk require the caller's graph readers. Lookup returns the
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
  * verified private tree in g->u. Its inventory borrows g->walk until the
