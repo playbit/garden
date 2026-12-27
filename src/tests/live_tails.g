@@ -2,8 +2,8 @@
 -- every byte it wrote.
 -- The last value's pages stay on the stack, offered to other cells. A copy
 -- that goes past the first of them has to claim its own. Each case writes
--- 256 KiB where 24 MiB were, then takes nearly the whole memory share, so
--- the offered pages go. An unclaimed one comes back as zeros.
+-- where a larger value was, 24 MiB in most, then takes nearly the whole
+-- memory share, so the offered pages go. An unclaimed one comes back as zeros.
 -- run: live_tails: copied
 -- run: live_tails: assigned
 -- run: live_tails: in a record

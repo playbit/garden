@@ -60,8 +60,9 @@ uint64_t                       cell_stack_stale;
 /* The stacks with a page that is not offered. */
 static uint64_t mapped;
 
-/* A stack with no more pages than these comes back as it is, with no call,
- * so small values over the tails of large ones hold at most 4 MiB. */
+/* A stack with no more pages than these in either half comes back as it is,
+ * with no call, so small values over the tails of large ones hold at most
+ * 8 MiB, and 4 MiB unless buffers of values with slices were there. */
 #define WARM_PAGES ((uint32_t)(CELL_STACK_WARM / SYS_PAGE_SIZE))
 
 static uint32_t stack_offer(uint32_t k) {
@@ -85,7 +86,7 @@ static uint32_t stack_high(uint32_t k) {
 static void note_pages(uint32_t k) {
     uint64_t bit = UINT64_C(1) << k;
     uint32_t offer = stack_offer(k);
-    int      stale = offer != 0 || half_high[k][0] + half_high[k][1] > WARM_PAGES;
+    int      stale = offer != 0 || half_high[k][0] > WARM_PAGES || half_high[k][1] > WARM_PAGES;
     int      kept = offer != 0 ? keep_pages(offer) != 0 : stack_high(k) != 0;
     cell_stack_stale = stale ? cell_stack_stale | bit : cell_stack_stale & ~bit;
     mapped = kept ? mapped | bit : mapped & ~bit;
@@ -548,18 +549,15 @@ static void trim_half(uint32_t k, uint32_t half, uint32_t first) {
 }
 
 /* Take the offer back first, so that no page can go under the new value.
- * What Bedrock has not evicted by then is still mapped, and needs no call.
- * The second half keeps at most half of the warm pages, and the first the
- * rest, so that a small buffer of values with slices keeps both parts. */
+ * What Bedrock has not evicted by then is still mapped, and needs no call. */
 void* cell_stack_held(uint32_t k, uint64_t size) {
     cell_assert(k < cell_stack_count && size <= SYS_DATA_STACK_SIZE);
     uint32_t old = __atomic_exchange_n(&offers[k], 0, __ATOMIC_ACQ_REL);
     if (old & SYS_STACK_EVICTED) {
         recycle(k, keep_pages(old));
     }
-    uint32_t second = half_high[k][1] < WARM_PAGES / 2 ? half_high[k][1] : WARM_PAGES / 2;
-    trim_half(k, 0, warm_pages(size) - second);
-    trim_half(k, 1, second);
+    trim_half(k, 0, warm_pages(size));
+    trim_half(k, 1, WARM_PAGES);
     note_pages(k);
     return cell_stack_base(k);
 }
