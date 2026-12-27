@@ -18,10 +18,11 @@ every start and end. It agreed with the compiler's report in each state.
 |---|---:|---:|
 | No drawing open | 44 | 47 |
 | Six drawings, Clock and theme | 56 | 53 |
-| Highest, reconciling while the sixth opens | 59 | 57 |
+| Reconciling while the sixth opens | 59 | 57 |
 | Six drawings and four projects | 64 | 53 |
 | Six drawings and eight projects | ends Home | 53 |
 | Six drawings and a reply from Home's model, counted only | 61 | 58 |
+| The same, reconciling during a refresh, counted only | ends Home | 63 |
 
 - **The documents cost 3 slots.** Their coroutine takes 4, and the one that
   starts it needs 1 less. Two other coroutines gave back more:
@@ -30,8 +31,10 @@ every start and end. It agreed with the compiler's report in each state.
   and now starts a coroutine to send it.
 - **Main's Home ends here.** With six drawings open, the fifth project
   gives `stacks: spawn coro watch needs 2, none left`.
-- **The branch needs arguments read in place.** Without that and the two
-  savings it held 64 slots with six drawings, and nothing else could start.
+- On the compiler before that change, and without the two savings, the
+  branch held 64 slots with six drawings, and nothing else could start.
+- **Little is left at the worst.** At 63 slots, a project's cell that ends
+  asks for 2 and ends Home.
 - Reconciling a drawing with two unmerged versions was forced by a scratch
   build for every drawing. No drawing with two versions was made. No model
   ran, so its reply is the compiler's count of 5 slots.
