@@ -1,0 +1,13 @@
+# Device 1 closes Anna and gives back the file saved there, so device 0 has the
+# save without it. Device 2 still has the file and starts Ben from that save.
+# That brings the file to device 0, where an open view of Anna can now read it.
+1 look Main r0
+1 fork Anna r0
+0 sync 1 0
+1 save Anna a 1
+1 look Anna r1
+2 sync 1 0
+1 close Anna
+1 collect
+0 hold s0 Anna
+2 fork Ben r1

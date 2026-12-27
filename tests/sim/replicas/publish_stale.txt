@@ -1,0 +1,11 @@
+# Main moves between the review and the publication, here or elsewhere.
+0 save Main a 0
+0 look Main r0
+0 fork Anna r0
+0 save Anna b 2
+0 look Anna r1
+1 sync 0 0
+1 save Main a 4
+0 sync 1 0
+0 publish Main r0 r1
+1 sync 0 1
