@@ -231,8 +231,13 @@ fn sceneid -> u32 = {
 
 -- Give the input stream its own end. The compositor keeps accepting
 -- redraws until the view has finished the pointer messages preceding
--- Close. A buffered receive takes priority over the stop signal.
+-- Close. A buffered receive takes priority over the stop signal. A view
+-- cannot start without the first message, so pass that on before stopping.
 fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> int = {
+  for info in feed {
+    if !send down info then return 0
+    break
+  }
   loop {
     select {
       recv feed message => if message then { if !send down message then return 0 } else return 0
