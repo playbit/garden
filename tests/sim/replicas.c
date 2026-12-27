@@ -56,6 +56,7 @@ enum kind {
     REMOVE,
     MOVE,
     COPY,
+    BRING,
     KIND,
     LOOK,
     LATE,
@@ -88,7 +89,8 @@ static const struct {
     [PUBLISH] = { "publish", "brr", 10 }, [CLOSE] = { "close", "b", 8 },
     [RENAME] = { "rename", "bn", 4 },     [REMOVE] = { "remove", "bp", 3 },
     [MOVE] = { "move", "bpp", 4 },        [COPY] = { "copy", "bpp", 4 },
-    [KIND] = { "kind", "bpv", 3 },        [LOOK] = { "look", "br", 16 },
+    [BRING] = { "bring", "bpb", 5 },      [KIND] = { "kind", "bpv", 3 },
+    [LOOK] = { "look", "br", 16 },
     [LATE] = { "late", "r", 4 },          [JOIN] = { "join", "rr", 3 },
     [HOLD] = { "hold", "sb", 3 },         [PIN] = { "pin", "sr", 3 },
     [WRITE] = { "write", "spv", 4 },      [EDIT] = { "edit", "sp", 6 },
@@ -1480,10 +1482,15 @@ static void check_files(
     const char*  old = section(before, branch, &a);
     const char*  now = section(r->shown, branch, &b);
     const char*  path = place(o);
-    bool         carries = o->kind == MOVE || o->kind == COPY;
-    const char*  to = carries ? paths[o->arg[2]] : path;
-    int64_t      source = file_at(old, a, path);
-    int64_t      replaced = carries ? file_at(old, a, to) : 0;
+    bool         brings = o->kind == BRING, copies = brings || o->kind == COPY;
+    const char*  to = o->kind == MOVE || o->kind == COPY ? paths[o->arg[2]] : path;
+    size_t       k = a;
+    const char*  from = old; /* the branch that a copy is of */
+    if (brings)
+        from = section(
+            before, branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES), &k);
+    int64_t      original = file_at(from, k, path), source = brings ? 0 : original;
+    int64_t      replaced = copies || o->kind == MOVE ? file_at(old, a, to) : 0;
     const char*  wrong = NULL;
     struct entry e, f = { 0 };
     if (!old || !now)
@@ -1519,7 +1526,7 @@ static void check_files(
             if (!same_bytes(e.body, e.body_size - e.kind_size, f.body, f.body_size - f.kind_size)
                 || !same_bytes(f.kind, f.kind_size, kind, w))
                 wrong = "changed more or less than its kind";
-        } else if (e.id != file || o->kind == COPY)
+        } else if (e.id != file || copies)
             wrong = same_state(&e, &f) ? NULL : "changed";
         else if (!same_bytes(e.kind, e.kind_size, f.kind, f.kind_size))
             wrong = "lost its kind";
@@ -1533,9 +1540,10 @@ static void check_files(
         wrong = "is not at the path it was given";
     }
     /* A copy has all that is in its source, with the contents and kind it showed. */
-    for (const char* at = old; !wrong && !part && o->kind == COPY && entry_next(&at, old + a, &e);)
+    part |= unlisted(from, k, path);
+    for (const char* at = from; !wrong && !part && copies && entry_next(&at, from + k, &e);)
     {
-        bool copied = !path_in(old, a, e.id, source, mine);
+        bool copied = !path_in(from, k, e.id, original, mine);
         for (const char* in = now; !copied && entry_next(&in, now + b, &f);)
             copied = path_in(now, b, f.id, file, theirs) && !strcmp(mine, theirs)
                   && same_bytes(e.body, e.value_size, f.body, f.value_size)
@@ -1544,7 +1552,7 @@ static void check_files(
     }
     for (const char* at = now; !wrong && !part && entry_next(&at, now + b, &e);)
         if (!entry_of(old, a, e.id, &f) && e.id != file && !under(now, b, file, e.id)
-            && !(o->kind == COPY && under(now, b, e.id, file)))
+            && !(copies && under(now, b, e.id, file)))
             wrong = "came from nowhere";
     if (wrong)
         fail(
@@ -1570,7 +1578,7 @@ static struct command command_of(struct replica* r, const struct op* o) {
         [SAVE] = 1, [FORK] = 2,   [PUBLISH] = 3,  [CLOSE] = 4,   [RENAME] = 5, [REMOVE] = 6,
         [MOVE] = 7, [COPY] = 8,   [KIND] = 9,     [LOOK] = 10,   [LATE] = 20,  [HOLD] = 11,
         [PIN] = 12, [WRITE] = 13, [RELEASE] = 15, [COLLECT] = 17,
-        [EDIT] = 26, [CREATE] = 27, [FINISH] = 28
+        [EDIT] = 26, [CREATE] = 27, [FINISH] = 28, [BRING] = 29
     };
     struct command c = {
         .op = code[o->kind],
@@ -1595,7 +1603,7 @@ static int64_t check_receipt(struct replica* r, const struct op* o, int64_t numb
     if (o->kind == WRITE || o->kind == FINISH)
         return 0;
     bool    entry = o->kind == FORK || o->kind == PUBLISH || o->kind == CLOSE || o->kind == RENAME;
-    int64_t where = entry ? -1 : o->arg[0], file = 0;
+    int64_t where = entry ? -1 : o->arg[o->kind == BRING ? 2 : 0], file = 0;
     for (int64_t at = -1; at < 2 * NAMES; at++) {
         if (at >= 0 && !branch_shown(r, names[at % NAMES], at >= NAMES))
             continue;
@@ -1637,6 +1645,15 @@ static bool closing(const struct replica* r, int64_t id, const char* s, size_t n
         if ((saves[i].branch ? saves[i].branch : saves[i].file) == id)
             set_add(&holds, i);
     return id != INT64_MAX && set_meets(&missing, &holds);
+}
+
+/* Is all there that a copy of this file or folder needs? */
+static bool readable(const char* s, size_t n, int64_t file) {
+    struct entry e;
+    for (const char* at = s; entry_next(&at, s + n, &e);)
+        if (memmem(e.body, e.value_size, " unread ", 8) && under(s, n, e.id, file))
+            return false;
+    return true;
 }
 
 /* The answers that an operation may have when the store refuses nothing, a
@@ -1726,6 +1743,34 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                  : forgone(s, n, file_at(s, n, paths[a[1]])) ? UNAVAILABLE
                  : late                                      ? MISSING
                                                              : OK;
+        }
+        case BRING: {
+            const char* path = paths[a[1]];
+            int64_t     into = branch_shown(r, names[a[2] % NAMES], a[2] >= NAMES);
+            size_t      m = 0;
+            const char* t = section(r->shown, into, &m);
+            if (!id || !into)
+                return MISSING;
+            s = section(r->shown, id, &n);
+            bool late = closing(r, into, t, m);
+            if (unlisted(s, n, path) || unlisted(t, m, path))
+                return late ? unknown & ~OK : unknown;
+            int64_t file = file_at(s, n, path), onto = file_at(t, m, path);
+            if (!file)
+                return MISSING;
+            if (forgone(s, n, file))
+                return UNAVAILABLE;
+            /* The place is looked at first, then the contents. */
+            char folder[64];
+            snprintf(folder, sizeof folder, "%.*s", (int)strcspn(path, "/"), path);
+            if (strchr(path, '/') && !file_at(t, m, folder))
+                return MISSING;
+            const uint32_t done = !readable(s, n, file) ? UNAVAILABLE : late ? MISSING : OK;
+            struct entry   e;
+            for (const char* at = t; onto && entry_next(&at, t + m, &e);)
+                if (e.parent == onto)
+                    return OCCUPIED;
+            return onto && forgone(t, m, onto) ? done | OCCUPIED : done;
         }
         case FINISH: {
             /* It is saved over what was there when it was opened, or not at all. */
@@ -1976,6 +2021,8 @@ static void perform(struct replica* r, const struct op* o) {
     }
     if (o->kind == WRITE || o->kind == FINISH)
         target = held_branch[n][o->arg[0]];
+    else if (o->kind == BRING)
+        target = branch_shown(r, names[o->arg[2] % NAMES], o->arg[2] >= NAMES);
     else if (changes(o->kind) && o->kind != FORK)
         target = branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES);
     uint32_t may = answers_of(r, o);

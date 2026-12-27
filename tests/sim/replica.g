@@ -199,6 +199,22 @@ fn change s ref std.fs.Session, c ref Command = {
   done (if c.op == 7 then fs.move s source top (path c.c) 0 (id c) else fs.copyat s source top (path c.c) 0 (id c))
 }
 
+-- A file or folder goes from one branch to the same place in another.
+fn bring c ref Command = {
+  use std.fs
+  let shown, a = view c.a
+  if shown != fs.Ok then return failed shown
+  let opened, b = view c.c
+  if opened != fs.Ok then return failed opened
+  var left = try a
+  var right = try b
+  let source = fs.open (ref left) (path c.b) fs.READ (fs.any ())
+  if source.status != fs.Ok then return failed source.status
+  let top = fs.lookup (ref right) 1
+  if top.status != fs.Ok then return failed top.status
+  done (fs.copybetween (ref left) source (ref right) top (path c.b) 0 (id c))
+}
+
 fn catalogued c ref Command = {
   use std.fs
   let status, port = catalogue ()
@@ -471,6 +487,7 @@ fn run c ref Command, taking ref sys.fs.peer.Stage = {
     14 => contents (ref held[c.a])
     26 | 27 => edit c
     28 => finished c
+    29 => bring c
     15 => {
       held[c.a] = std.fs.Session { }
       edits[c.a] = std.fs.any ()
