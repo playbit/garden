@@ -74,7 +74,8 @@ fn script who int, start int -> buffer Do = {
 -- one place here. Every step first reads what Main, Anna's branch and Ben's
 -- show on this disk. Last prints what a finished review left there, which
 -- must be the same on both, and also after a cut. Finished follows Moved. The
--- record that came before Main moved has a join, and the finished one has none.
+-- record that came before Ben published has a join, and the finished one has none.
+-- A plan that Source made file by file, or that doesn't check, says so.
 fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session, steps view Do = {
   var seen = buffer 80 byte
   for step in steps {
@@ -135,6 +136,7 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
       review_run.ask g set
       if review.outcome != (if judging then review.Compared else review.Planned) then print review.said[0..review.said.len]
       assert review.outcome == (if judging then review.Compared else review.Planned)
+      if act == Plan then for item in review.items { assert item.kind != review.Unread }
       if !judging then continue
       if act == Answer then for item in review.items {
         if review.asks item && !review.settled item then review.decide item (if review.alike item review.TARGET review.CANDIDATE then review.Target else review.Accepted)
