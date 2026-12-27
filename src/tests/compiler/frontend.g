@@ -12,7 +12,7 @@ fn check_unit data str, tx wchan arr byte = {
     status = compiler.unit.parse_files s data[end..data.len] u p text out
     if status == 0 then {
       var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
-      status = compiler.unit.check_unit s p input data[6..end] (data[1] != 0) out
+      status = compiler.unit.check_unit s p input data[6..end] (data[1] != 0) None out
     }
   }
   var result = buffer byte

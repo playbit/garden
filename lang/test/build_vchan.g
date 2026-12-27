@@ -1,6 +1,6 @@
 -- expect: ok
--- suspends: fn shout need 3
--- suspends: fn upper need 3
+-- suspends: fn shout
+-- suspends: fn upper
 -- suspends: fn main
 -- run: vchan: hey!
 -- run: vchan: one three
@@ -13,8 +13,7 @@
 -- with a variable-size parameter, copied onto its own stacks at spawn coro, and a
 -- variable-size result, copied into the awaiter's binding at await; a
 -- variable-size local live across the await. The suspension report names
--- each root's stack need: its parameter, its buffer and the copy it sends or
--- returns, upper's as a root that never suspends.
+-- each root, upper's as one that never suspends.
 fn shout name arr byte, out wchan arr byte = {
   var s = buffer byte
   for b in name { push s b }

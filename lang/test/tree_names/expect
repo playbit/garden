@@ -1,6 +1,5 @@
 $ check app.main
 = 0
-stacks 0
 fn app.main none
 fn app.helper none
 fn lib.scale none

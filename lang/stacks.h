@@ -140,12 +140,12 @@ struct wbind {
 
 /* ---- what an instance and a message type come out as --------------------- */
 
-/* One variable-size local or temporary and its stack, relative to the
- * instance's base. A4 reads these per instance. */
+/* One variable-size local or temporary and its place among those that its
+ * instance holds at once. */
 struct item {
     uint32_t tok;          /* the name, or 0 for a temporary */
     uint32_t node;         /* the binding's name node, or the temporary's expression */
-    uint32_t stack;        /* relative to the instance's base */
+    uint32_t stack;        /* its place */
     uint32_t next;         /* the instance's next item, 0 at the end */
     uint64_t parts;        /* receiver-owned tuple fields, in increasing stack order */
     uint32_t holds;        /* the results that can escape on this stack */
@@ -170,12 +170,7 @@ struct ginfo {
     uint32_t shrinks;  /* 1 + its first slot of st->shrinks, a slot a parameter; 0 for none */
     uint64_t globals;  /* the globals that can shrink it may shrink, a bit each (shrinkable) */
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
-    uint32_t base;     /* the first stack of the instance */
-    uint32_t need;     /* how many it uses at once */
-    uint8_t  dynamic;  /* reached on a coroutine's own stacks */
-    uint8_t  home;     /* reached in main's own cell, not only in one that spawn cell starts */
-    uint8_t  task;     /* reached on the stacks of a coroutine that main's own cell starts */
-    uint8_t  fixed;    /* also or only reached on the static stacks */
+    uint32_t need;     /* how many variable-size values it holds at once */
     uint32_t items;    /* head and tail of its item list */
     uint32_t items_tail;
     uint32_t bdef; /* G_BLOCK: the definition and statement the block is written in */
@@ -307,10 +302,8 @@ struct stacks {
     uint8_t lend[AST_NODES_MAX / 8];  /* the branches' values a choice used in place lends,
                                          which stay their places' (lang/roots.c lend_mark) */
     /* results */
-    uint32_t globals;  /* stacks taken by variable-size globals */
-    uint32_t objects;  /* persistent roots that are objects of their own */
-    uint32_t count;    /* the program's stack count */
-    uint32_t count_at; /* the graph node that reaches the count */
+    uint32_t globals; /* stacks taken by variable-size globals */
+    uint32_t objects; /* persistent roots that are objects of their own */
 };
 
 /* ---- between lang/stacks.c and lang/roots.c ------------------------------- */
@@ -347,6 +340,8 @@ int      has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
 int      has_handle(struct stacks* st, uint32_t t);
 uint32_t place_root(const struct stacks* st, uint32_t n);
 uint32_t consumed_name(const struct stacks* st, uint32_t n);
+/* The item of a binding made for node, a tuple's of variable-size parts included. */
+uint32_t bind_item(const struct stacks* st, uint32_t g, uint32_t node);
 uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node);
 /* The item of the copy a caller makes of its argument at node, or 0. */
 uint32_t copy_item(const struct stacks* st, uint32_t g, uint32_t node);

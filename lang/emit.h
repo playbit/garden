@@ -27,12 +27,13 @@
 #define EMIT_TYPES_MAX (2u << 20)  /* the C types of one program */
 #define EMIT_DECLS_MAX (1u << 20)  /* its prototypes and globals */
 #define EMIT_CODE_MAX  (13u << 20) /* its functions: the C is at most 16x the source */
-#define EMIT_FRAME_MAX (1u << 20)  /* the fields of one coroutine's frame */
+#define EMIT_FRAME_MAX (2u << 20)  /* the fields of one coroutine's frame */
 #define CX_MAX         256u        /* one C expression, a name or a place */
-#define CWORD_MAX      32u  /* a G name in C: itself, or a longer one's short form (tok_cstr) */
-#define CNAME_MAX      40u  /* a definition's: a CWORD_MAX and what def_cstr puts before it */
-#define TNAME_MAX      96u  /* a type's (tname): two and the text around them are one CX_MAX */
-#define EFRAMES_MAX    256u /* inlined instances and blocks nested at one point */
+#define CWORD_MAX      32u   /* a G name in C: itself, or a longer one's short form (tok_cstr) */
+#define CNAME_MAX      40u   /* a definition's: a CWORD_MAX and what def_cstr puts before it */
+#define TNAME_MAX      96u   /* a type's (tname): two and the text around them are one CX_MAX */
+#define EFRAMES_MAX    256u  /* inlined instances and blocks nested at one point */
+#define LEVELS_MAX     4096u /* scopes and statements open at one point */
 #define EBINDS_MAX     SCOPE_MAX /* bindings visible at one point */
 #define REFUSALS_MAX   4096u     /* distinct refusals remembered, so each prints once */
 #define ATFNS_MAX      1024u     /* the g_at functions of one program: a type, a link's target */
@@ -52,7 +53,7 @@ _Static_assert(
 /* The set of a frame's field names (cvar): more slots than the frame's
  * text holds fields, a field's line being 9 bytes or more, "    T x;\n",
  * so that it never fills. */
-#define FRAME_FIELDS_SLOTS (1u << 17)
+#define FRAME_FIELDS_SLOTS (1u << 18)
 _Static_assert(
     FRAME_FIELDS_SLOTS > EMIT_FRAME_MAX / 9 && (FRAME_FIELDS_SLOTS & (FRAME_FIELDS_SLOTS - 1)) == 0,
     "the set of a frame's field names never fills, and a mask indexes it");
@@ -74,26 +75,30 @@ enum ebind_kind {
     EB_NARROW, /* an opt narrowed by if or assert: node = the original local */
 };
 
-/* While emitting a statement, these buffers have left scope but its value
- * may still read them. Stack numbers are relative to the coroutine root. */
-struct offers {
-    struct offers* outer;
-    uint64_t       slots;
+/* A scope or a statement that gives its data stacks back when control
+ * leaves it: one C variable, a bit a stack, declared where the level opens
+ * once something inside claims one (level_pop). A binding's stack belongs
+ * to its scope, a temporary's to its statement. */
+struct level {
+    uint32_t var;       /* the variable's number, 0 while nothing has claimed */
+    uint32_t at;        /* where in the code its declaration goes */
+    uint32_t statement; /* the innermost statement when it opened */
+    uint32_t scope;
+    uint8_t  root; /* a coroutine root's: co->slots, which its await gives back */
 };
 
 struct ebind {
     uint8_t kind;
-    uint8_t mutable;         /* EB_LOCAL: a var */
-    uint8_t     buffer;      /* 1 + relative stack of an eligible coroutine buffer */
-    uint32_t    buffer_item; /* the placement and result lifetimes of this buffer */
-    uint8_t     owns;        /* EB_LOCAL: a value holding handles: its scope's exit drops them */
-    uint32_t    tok;         /* the name, or 0 when word names it */
-    const char* word;        /* "it", a block's implicit parameter */
-    uint32_t    type;        /* the declared type; EB_NARROW: the narrowed type */
-    uint32_t    frame;       /* the id of the frame it was made in */
-    uint32_t    node;        /* EB_BLOCK: its graph node; EB_NARROW: original local */
-    uint32_t    lexical;     /* EB_BLOCK: the index of the frame the block is written in */
-    uint32_t    bdef;        /* EB_BLOCK: the definition and statement it is written in */
+    uint8_t mutable;     /* EB_LOCAL: a var */
+    uint32_t    item;    /* a variable-size local's, for the results that hold it */
+    uint8_t     owns;    /* EB_LOCAL: a value holding handles: its scope's exit drops them */
+    uint32_t    tok;     /* the name, or 0 when word names it */
+    const char* word;    /* "it", a block's implicit parameter */
+    uint32_t    type;    /* the declared type; EB_NARROW: the narrowed type */
+    uint32_t    frame;   /* the id of the frame it was made in */
+    uint32_t    node;    /* EB_BLOCK: its graph node; EB_NARROW: original local */
+    uint32_t    lexical; /* EB_BLOCK: the index of the frame the block is written in */
+    uint32_t    bdef;    /* EB_BLOCK: the definition and statement it is written in */
     uint32_t    bstmt;
     char        cname[CX_MAX]; /* EB_LOCAL or EB_NARROW: C expression */
     char        mflag[CX_MAX]; /* owns: the C name of its moved flag, "" until declared: set
@@ -108,22 +113,20 @@ struct ebind {
 enum eframe_kind { EF_FN, EF_INLINE, EF_BLOCK };
 
 struct eframe {
-    uint8_t kind;
-    uint8_t label_used;       /* a return jumped to the end label */
-    uint8_t dyn;              /* inside a coroutine root (spawn coro): its stacks are the root's, at
-                                 co->sbase plus a relative number (lang.md 3) */
-    uint32_t       rel_base;  /* dyn: the first stack of this frame's node, relative to the root */
-    uint32_t       id;        /* unique in the program: the suffix of its C names */
-    uint32_t       lexical;   /* EF_BLOCK: the frame the block is written in */
-    uint32_t       gnode;     /* the instance, or the block's graph node: its stacks */
-    uint32_t       result;    /* the result type */
-    uint32_t       label;     /* EF_INLINE, EF_BLOCK: the end label's number */
-    uint32_t       def;       /* the definition whose statements number the messages */
-    uint32_t       saved_def; /* the checker's context when the frame was pushed */
-    uint32_t       saved_stmt;
-    uint32_t       mark;         /* the scope when it was pushed: what a return drops */
-    struct offers* caller;       /* the statement consuming an inlined frame's result */
-    char           dest[CX_MAX]; /* EF_INLINE, EF_BLOCK, a coroutine root: where the result goes */
+    uint8_t  kind;
+    uint8_t  label_used; /* a return jumped to the end label */
+    uint32_t id;         /* unique in the program: the suffix of its C names */
+    uint32_t lexical;    /* EF_BLOCK: the frame the block is written in */
+    uint32_t gnode;      /* the instance, or the block's graph node: its stacks */
+    uint32_t result;     /* the result type */
+    uint32_t label;      /* EF_INLINE, EF_BLOCK: the end label's number */
+    uint32_t def;        /* the definition whose statements number the messages */
+    uint32_t saved_def;  /* the checker's context when the frame was pushed */
+    uint32_t saved_stmt;
+    uint32_t mark;         /* the scope when it was pushed: what a return drops */
+    uint32_t caller;       /* the statement consuming an inlined frame's result */
+    uint32_t level;        /* the levels open when it was pushed: what a return leaves */
+    char     dest[CX_MAX]; /* EF_INLINE, EF_BLOCK, a coroutine root: where the result goes */
 };
 
 /* ---- the output ---------------------------------------------------------- */
@@ -162,14 +165,18 @@ struct emitter {
     uint32_t        temps;              /* per C function */
     uint32_t        labels;
     uint32_t        strings;
-    uint32_t        loops;                /* loops open in the current C function */
-    uint32_t loop_marks[PARSE_DEPTH_MAX]; /* the scope at each open loop: what a break drops */
-    struct offers* statement;
-    struct offers* loop_statement[PARSE_DEPTH_MAX];
-    uint32_t       bind_node;          /* the node lang/roots.c keyed the next binding's item by */
-    uint32_t       seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
-    uint8_t        dropfn[TYPES_MAX];  /* g_drop: 1 visiting, 2 declared or defined */
-    uint8_t        okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
+    uint32_t        loops;                     /* loops open in the current C function */
+    uint32_t     loop_marks[PARSE_DEPTH_MAX];  /* the scope at each open loop: what a break drops */
+    uint32_t     loop_levels[PARSE_DEPTH_MAX]; /* the levels open around each loop's body */
+    struct level levels[LEVELS_MAX];           /* from 1 */
+    uint32_t     level_count;
+    uint32_t     statement; /* the innermost of each kind */
+    uint32_t     scope;
+    uint32_t     kept_call; /* the call whose result's stacks are in g_kept, yet to be owned */
+    uint32_t     bind_node; /* the node lang/roots.c keyed the next binding's item by */
+    uint32_t     seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
+    uint8_t      dropfn[TYPES_MAX];  /* g_drop: 1 visiting, 2 declared or defined */
+    uint8_t      okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
     uint32_t okin[TYPES_MAX];   /* a type holding a link: the root its g_ok was last emitted for */
     uint32_t ats[ATFNS_MAX][2]; /* the g_at functions emitted: a type, a link's target in it */
     uint32_t at_count;
@@ -342,34 +349,36 @@ void           frame_pop(struct emitter* em);
 struct eframe* frame_top(struct emitter* em);
 /* The C name of a new local of the current frame. */
 const char* local_name(struct emitter* em, uint32_t tok, const char* word, char* buf);
-/* The data stack of the current frame's item made for node (lang/stacks.h:
- * a variable-size local, parameter or temporary), as the C expression of
- * its number into out: a constant, or "co->sbase + k" inside a coroutine
- * root whose stacks are its own (lang.md 3). 0 when there is none. */
+/* The claim of a data stack for the temporary made for node, owned by the
+ * current statement, as the C expression of its number, evaluated once. 0
+ * when lang/roots.c gave the node no storage. */
 int stack_expr(struct emitter* em, uint32_t node, char* out);
 /* The same for an item, 0 for none. */
-int  item_expr(struct emitter* em, uint32_t item, char* out);
-void finish_tuple(struct emitter* em, uint32_t type, const char* value);
-void assign_value(
+int item_expr(struct emitter* em, uint32_t item, char* out);
+/* The claim of a stack that the statement, the scope or, with own not
+ * NULL, the C lvalue own gives back. */
+void slot_claim(struct emitter* em, int scope, const char* own, char* out);
+/* Opens and closes a level. A close only declares its variable; what it
+ * holds is given back by levels_leave, on every way out. */
+void level_push(struct emitter* em, int statement);
+void level_pop(struct emitter* em);
+/* The variable of an open level, now used. */
+const char* level_var(struct emitter* em, uint32_t level, char* out);
+/* Control leaves every level above stop. The stacks that keep names go to
+ * the statement to, or with to 0 are left for the caller: in g_kept from a
+ * C function, in co->slots from a coroutine root. */
+void levels_leave(struct emitter* em, uint32_t stop, const char* keep, uint32_t to);
+/* Adds to the mask keep the stacks that a value of type t lies on: its own
+ * when it is variable-size, and each such field's of a tuple. */
+void        slots_keep(struct emitter* em, uint32_t t, const char* value, const char* keep);
+int         result_slots(struct emitter* em, uint32_t t);
+const char* tuple_path(struct emitter* em, uint32_t t, const char* value, char* short_value);
+void        finish_tuple(struct emitter* em, uint32_t type, const char* value, const char* own);
+void        assign_value(
     struct emitter* em, uint32_t type, const char* dst, const char* src, int indirect);
-void copy_tuple_parts(
-    struct emitter* em,
-    uint32_t        g,
-    uint32_t        node,
-    int             binding,
-    uint32_t        type,
-    const char*     value,
-    const char*     base);
-void local_tuple_parts(
-    struct emitter*      em,
-    const struct eframe* fr,
-    uint32_t             node,
-    int                  binding,
-    uint32_t             type,
-    const char*          value);
-/* The same for an item of the instance g, relative to g's own base: what spawn coro
- * copies a variable-size argument onto (lang/cco.c). NO_STACK for none. */
-uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node);
+/* Each variable-size field of the tuple at value copied to a stack of its
+ * own, given back as slot_claim says. */
+void tuple_parts(struct emitter* em, int scope, const char* own, uint32_t type, const char* value);
 /* The C function name of an instance. */
 const char* inst_name(struct emitter* em, uint32_t g, char* buf);
 /* Queues an instance for emission as a C function; its name. */
@@ -417,14 +426,11 @@ void xoperand(struct emitter* em, uint32_t n, int later_runs, char* out);
 /* Emits n as a statement whose value, when dest is not NULL, is assigned to
  * dest, a C lvalue of type want, with the conversion want needs. */
 void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
-/* Finish a lexical scope after its result has been emitted to dest. */
-void buffer_drops(
-    struct emitter* em,
-    uint32_t        from,
-    struct offers*  stop,
-    const char*     dest,
-    uint32_t        want,
-    uint32_t        site);
+/* Every way out of a function's frame, its result in dest: the stacks the
+ * result lies on stay claimed for the caller. */
+void frame_leave(struct emitter* em, const struct eframe* fr, const char* dest);
+/* Finish a lexical scope after its result has been emitted to dest, and
+ * close its level. */
 void scope_end(struct emitter* em, uint32_t mark, uint32_t site, const char* dest, uint32_t want);
 /* The statements of a block, in a scope of their own; the last one into
  * dest. top numbers the statements for messages. */
@@ -478,20 +484,13 @@ void xnew(struct emitter* em, uint32_t n, char* out);
 /* Puts the argument n, at v, on the stack of its caller's copy if it has
  * one (lang/roots.c arg_borrows), and leaves the copy's address in v. */
 void arg_copy(struct emitter* em, uint32_t n, char* v);
-enum stack_use { STACK_DEFERRED, STACK_HEADER, STACK_BUFFER };
 
 /* A variable-size local on its stack, bound; its pointer name into out.
  * node is what lang/stacks.c keyed its item by. A new holder's top is its
  * caller's to set (held_init), since a root's parameter lies there
  * already. */
 void declare_stack_local(
-    struct emitter* em,
-    uint32_t        tok,
-    const char*     word,
-    uint32_t        type,
-    uint32_t        node,
-    enum stack_use  use,
-    char*           out);
+    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out);
 /* "g_size_T(p)": the bytes of the value at p. */
 void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
 /* "g_copy(dst, src, size)": one value onto another's place; a holder's
@@ -499,7 +498,7 @@ void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
 void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src);
 /* The pointer to the value on stack k, the C expression of its number:
  * at its base, or 8 bytes past it for a holder, whose top is there. */
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use, char* out);
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out);
 /* The top of a new holder's elements at p, which it lies at the base of:
  * past it, or a buffer's at its stack's second half (lang/emit.c
  * slice_decl). Nothing for any other type. */

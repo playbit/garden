@@ -201,8 +201,7 @@ fn pending closes view Close, claims slice Member -> Outcome = {
 }
 
 -- Drop the open edits that conflict and those built on them, then project
--- what is left. These buffers are apart from project's because a callee's
--- data stacks lie above all its caller's, and check is the deeper call.
+-- what is left.
 fn settle fs int, epoch std.fs.Digest, checked view Checked, past int, saves view Save, facts view resolver.Fact, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
   var suspended = bitmap checked.len
   for i in past..checked.len {

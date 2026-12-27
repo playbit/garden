@@ -11,8 +11,9 @@ The starter already chooses a root's data.
 [clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup),
 [the two together](#lookup-and-clone-rights-together),
 [slot reservation](#reserving-one-clone-slot),
-[Space clone admission](#space-clone-admission) and
-[installation and charging](#clone-installation-and-charging).
+[Space clone admission](#space-clone-admission),
+[installation and charging](#clone-installation-and-charging) and
+[drop and uncharging](#capability-drop-and-uncharging).
 
 ## Track A. The core under test
 
@@ -356,9 +357,9 @@ counts, calls the usual endpoint and holder hooks and adds the object
 cost to each ancestor. The same lock must cover all of this in Bedrock.
 
 The [test compiler driver](../src/tests/compiler.g) checks the reference
-type, field widths and offsets. Arithmetic guards in this one function
-return on failure instead of calling a cell trap handler. G writes the
-handle last. A zero handle after admission is a broken invariant, so the
+type, field widths and offsets. Both record functions return on a failed
+arithmetic guard without calling a cell trap handler. Installation writes
+the handle last. A zero handle after admission is a broken invariant, so the
 shell discards the record and stops the trial. A refused request never
 reaches the installer. Table growth already paid for stays in place.
 
@@ -369,6 +370,44 @@ one writer and no devices. The live path stays in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-install.md)
+
+### Capability drop and uncharging
+
+The [fourth trial](../bedrock/test/reserve.c) follows a successful clone
+with a drop and another clone. `CAP_DROP` uses `cap_lookup_reserved`.
+A dormant lender can give up its reservation even though ordinary
+lookup refuses to use it. Invalid flags, extra arguments and stale
+handles return `SYS_E_INVALID` before any accounting changes.
+
+```mermaid
+flowchart TD
+  A["Drop SNAPSHOT at slot 127"] --> B["Check reserved handle and generation"]
+  B -->|Stale| C["SYS_E_INVALID · no change"]
+  B -->|Match| D["G refunds one charge and releases the snapshot hold"]
+  D --> E["G returns 127 as the free head and retires the generation"]
+  E --> F["Shell clears the slot and updates the share chain"]
+  F --> G["Clone into 127 with a new generation"]
+  G -->|"Drop old handle"| C
+```
+
+The C reference calls `cap_uncharge`, `cap_drop` and `object_release`.
+[G](../bedrock/test/cap_drop.g) works on a private 64-byte record as in
+installation. It refunds one object only for a charged slot, preserving
+the objects that pay for queues. It links the old free head behind the
+retired index, updates holds, writers and Channel counts, and reports
+which directions just closed. The table's next generation stays put.
+G writes the retired generation last. A failed check leaves that word
+zero, so the shell stops the trial without copying a partial result.
+
+The shell detaches the receiver record or cancels a dormant reservation,
+returns the charge up the share chain and clears the slot. A share that
+now holds nothing leaves its parent. The test compares the close mask
+and resulting bytes before any queue discard or object teardown. The
+fixture has no mappings, pending sends or revisions, borrower claims
+or waiting return notices. The live close path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-drop.md)
 
 ### C1. Lean from G
 

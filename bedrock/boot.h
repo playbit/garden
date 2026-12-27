@@ -65,7 +65,7 @@ void boot_root_say(void);
  * when the slot was chosen. With no root in good a restart would reach
  * nothing else. */
 int      boot_root_restarts(void);
-uint32_t boot_root_flags(void);
+uint32_t boot_root_flags(int installed_panel);
 /* Check a role prefix on a word boundary before granting the selected root
  * its GPU ring or UDP port. Init parses and validates the whole line. */
 int boot_root_role(const char* word, uint32_t len);

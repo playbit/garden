@@ -767,6 +767,18 @@ uint32_t copy_item(const struct stacks* st, uint32_t g, uint32_t node) {
     return node_item(st, g, node, 1);
 }
 
+uint32_t bind_item(const struct stacks* st, uint32_t g, uint32_t node) {
+    uint32_t found = 0;
+    for (uint32_t i = st->ginfo[g].items; i != 0; i = st->items[i].next) {
+        if (st->items[i].node == node && !st->items[i].copy
+            && (found == 0 || st->items[i].tok != 0))
+        {
+            found = i;
+        }
+    }
+    return found;
+}
+
 int stack_held(const struct stacks* st, uint32_t item, uint32_t site) {
     if (st->items[item].holds == UINT32_MAX) {
         return 1;
@@ -959,7 +971,7 @@ static uint32_t bind_new(
         && tinfo_get(st, type, 0)->tuple_parts)
     {
         wb->parts = tuple_take(st, type, 0);
-        item_add(st, tok, node, NO_STACK, wb->parts);
+        wb->item = item_add(st, tok, node, NO_STACK, wb->parts);
     }
     /* Bindings own their sized fields, but a borrowed field may still
      * point to a buffer. Conservatively retain candidate sources when
@@ -995,10 +1007,7 @@ static uint32_t bind_new(
     wb->root = has_root(st, type) ? root_of(R_BIND, b) : root_of(R_NONE, 0);
     if (is_varsize(st, type) && type != TY_ERR && !lent) {
         wb->stack = st->bind_stack != NO_STACK ? st->bind_stack : stack_take(st, 0);
-        uint32_t item = item_add(st, tok, node, wb->stack, 0);
-        if (st->co->conc && ty(st, type)->kind == TY_VEC && !is_holder(st, type)) {
-            wb->item = item;
-        }
+        wb->item = item_add(st, tok, node, wb->stack, 0);
     }
     st->bind_stack = NO_STACK;
     return b;
@@ -4795,9 +4804,8 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     }
     inplace_check(st, n, pos, out);
     /* A new variable-size value that is not built where it goes: a
-     * temporary with a stack of its own until the statement ends, so that
-     * a callee's locals cannot overwrite it, since every callee's stacks
-     * begin above everything live here. A new fixed-size value is rooted
+     * temporary with a stack of its own until the statement ends, which no
+     * callee's local can claim before then. A new fixed-size value is rooted
      * in the statement too (Decision: a reference read out of a call's
      * result dies with the statement; bind the result first). */
     if (out->is_place || propagates(e->kind, st, n) || is_ref_type(st, out->type)
