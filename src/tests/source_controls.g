@@ -16,6 +16,7 @@ global note buffer 512 byte
 
 -- The draft that note is about. An edit makes it untrue.
 global about buffer LIMIT byte
+
 global working bool
 
 -- The program on screen, from a draft that Source checked.
@@ -59,11 +60,11 @@ fn answer g ref std.gateway.Gateway -> Answer = {
   panic "the gateway closed"
 }
 
+-- Once one name is there the Mac has imported them all.
 fn bind g ref std.gateway.Gateway, name str = {
   loop {
     assert std.gateway.source g std.gateway.SourceHash 0 "" "main" name "" ""
     if (answer g).status == 0 then break
-    -- Once one name is there the Mac has imported them all.
     if bindings.len > 3 then {
       print "controls: no definition " name "\n"
       panic "bindings"
@@ -162,7 +163,7 @@ fn update g ref std.gateway.Gateway = {
 -- The planned text is a draft like any other until it is saved. Its new
 -- original is the text it now comes from.
 fn settle g ref std.gateway.Gateway = {
-  use sys.review sys.text_editor.document sys.text_editor.controls
+  use sys.text_editor.controls sys.review sys.text_editor.document
   update g
   if review.outcome != review.Planned then {
     say "Your draft or the original could not be read as source. Finish the edit, then try again."
@@ -194,6 +195,7 @@ fn settle g ref std.gateway.Gateway = {
   print "controls: took the update\n"
 }
 
+-- Done is false for a job here and true for a check (controls.checker).
 fn runner connected std.gateway.Gateway, work rchan Job, done wchan bool = {
   var g = connected
   for job in work {
@@ -202,7 +204,7 @@ fn runner connected std.gateway.Gateway, work rchan Job, done wchan bool = {
       Update => settle (ref g)
     }
     working = false
-    if !send done true then return
+    if !send done false then return
   }
 }
 
@@ -229,16 +231,16 @@ fn choices = {
     use sys.review
     if answers[i].chosen then continue
     for item in review.items {
-      use std.ui sys.text_editor
+      use std.ui
       if item.kind != review.Conflict || !review.same item.key answers[i].key then continue
       ui.key (2000 + i)
       ui.box { w = ui.FILL, gap = 6 } {
-        ui.text "Both you and the original changed this." text_editor.INK
-        ui.para (shown item.pieces[review.SOURCE]) text_editor.INK
-        ui.para (shown item.pieces[review.TARGET]) text_editor.INK
+        ui.text "Both you and the original changed this." sys.text_editor.INK
+        ui.para (shown item.pieces[review.SOURCE]) sys.text_editor.INK
+        ui.para (shown item.pieces[review.TARGET]) sys.text_editor.INK
         ui.box { row = true, gap = 8 } {
-          if text_editor.button 1 "Keep Mine" false then choose i true
-          if text_editor.button 2 "Use the Original's" false then choose i false
+          if sys.text_editor.button 1 "Keep Mine" false then choose i true
+          if sys.text_editor.button 2 "Use the Original's" false then choose i false
         }
       }
     }
@@ -381,8 +383,10 @@ fn main startup rchan std.gateway.Boot = {
   let _ = spawn coro controls.checker path checks done
   var w = ui.windowon (clone home.out) (clone home.inbox)
   var other = false
+  var asked = monotime ()
   loop {
     if controls.stale () then {
+      asked = monotime ()
       controls.busy = true
       try send asks true
     }
@@ -409,7 +413,7 @@ fn main startup rchan std.gateway.Boot = {
     } else select {
       recv w.inbox m => ui.handle (try m)
       recv finished more => {
-        let _ = try more
+        if try more then print "controls: checked in " ((monotime () - asked) / 1us) " us\n"
         ui.again ()
       }
     }

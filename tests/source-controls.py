@@ -198,9 +198,41 @@ def exercise(g):
     g.wait(value("FONT_SIZE", 16), value("LINE_HEIGHT", 24))
 
 
+def measure(g, rounds):
+    """Press a control and try the draft, over and over."""
+    g.wait(value("FONT_SIZE", 14), '"Saved"', timeout=45)
+    g.click("Try")
+    g.said("controls: started a draft", 1)
+    g.wait('"Running this draft"', '"In the gard')
+    size = r'glyph-run at [^\n]*? visible [\d.]+,[\d.]+ ([\d.]+)x[\d.]+ color \w+ "In the gardn"'
+    seen = []
+    for i in range(rounds):
+        checks = g.log().count("controls: checked in")
+        g.click("+", "FONT_SIZE")
+        g.said("controls: checked in", checks + 1)
+        width = re.search(size, g.garden("tree"))[1]
+        g.click("Try")
+        begin = time.monotonic()
+        while True:
+            now = re.search(size, g.garden("tree"))
+            if now and now[1] != width:
+                break
+            assert time.monotonic() - begin < 10
+        seen.append(int(1e6 * (time.monotonic() - begin)))
+    log = g.log()
+    # The first check is of a cold compiler that Source has just built.
+    for what, times in (("a press or key to its checked value", re.findall(r"checked in (\d+)", log)[1:]),
+                        ("Try to the draft's start", re.findall(r"started a draft in (\d+)", log)[1:]),
+                        ("Try to its new text on screen, seen from the Mac", seen)):
+        times = sorted(map(int, times))
+        print(f"{what}: median {times[len(times) // 2]} us, "
+              f"p95 {times[len(times) * 95 // 100]} us, longest {times[-1]} us, {len(times)} times")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
+    parser.add_argument("--time", type=int, default=0, metavar="N", help="time N edits and drafts instead")
     args = parser.parse_args()
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -221,6 +253,9 @@ def main():
         g = Instance(Path(directory).name, args.out)
         try:
             g.boot(tree)
+            if args.time:
+                measure(g, args.time)
+                return
             exercise(g)
             print("\n".join(re.findall(r"controls: .*", g.log())))
         except Exception:

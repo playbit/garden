@@ -107,6 +107,7 @@ fn main start Start = {
   for row in rows { try send start.out row }
 }
 
+-- A file refused as a whole has no rows yet.
 fn inspect data str, rows ref buffer Constant = {
   var s = snapshot.create ()
   var u = lex.Unit { }
@@ -119,7 +120,6 @@ fn inspect data str, rows ref buffer Constant = {
     status = unit.check_unit s p input "" false rows out
   }
   if status != 0 then {
-    -- A file refused as a whole has no rows yet.
     assert rows.len == 0
     var c = Constant { }
     explain (ref c) out[0..out.len]
