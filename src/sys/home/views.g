@@ -472,8 +472,11 @@ fn opens id int -> bool = {
 
 -- ---- The outline ----
 
+-- Nobody can begin a conversation on a closed branch.
 fn child id int, first int -> int = {
   for i in first..nodes.len {
+    let v = nodes[i].view
+    if nodes[i].kind == Talk && all[v].closed && spoken v == 0 then continue
     if nodes[i].parent == id && nodes[i].listing == Listed then return key i
   }
   0
@@ -626,7 +629,7 @@ fn note id int -> buffer 64 byte = {
     if count > 1 then return look.num2 count " messages"
     return look.words (if count == 0 then "No messages yet" else "1 message")
   }
-  look.words (if !granted n.view then "No access" else if exact n.view then "Fixed revision" else if all[n.view].source == PERSONAL then "Branch" else if all[n.view].merged then "Finished" else "Review")
+  look.words (if all[n.view].closed then "Closed" else if !granted n.view then "No access" else if exact n.view then "Fixed revision" else if all[n.view].source == PERSONAL then "Branch" else if all[n.view].merged then "Finished" else "Review")
 }
 
 fn looked id int -> bool = {
