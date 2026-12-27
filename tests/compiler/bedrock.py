@@ -9,6 +9,7 @@ import test
 
 DIR = test.BUILD / "bedrock"
 LEAVES = [
+    ("cap_drop.g", "cap_drop x 1 1 0"),
     ("clone.g", "clone_rights 3 17 64"),
     ("clone_admit.g", "clone_admit 3 1 1 0"),
     ("clone_install.g", "clone_install x 1 1"),
@@ -22,7 +23,8 @@ def checked(source, call):
     # The existing checked-program exporter needs a root. Only function 2
     # reaches the object writer. The root is never emitted or linked.
     path = DIR / "input.g"
-    setup = "var x = Install { }\n  " if call.startswith("clone_install ") else "let _ = "
+    record = {"clone_install": "Install", "cap_drop": "Drop"}.get(call.split()[0])
+    setup = f"var x = {record} {{ }}\n  " if record else "let _ = "
     path.write_text(source + "\nfn main = {\n  " + setup + call + "\n}\n")
     data = DIR / "input"
     subprocess.run([test.BUILD / "export", "--program", path, data], check=True)
@@ -44,6 +46,10 @@ def compile_leaves(peer):
     wrong = checked("type Install = rec generation u64\n"
                     "fn clone_install x ref Install, o u32, r u32 = { x.generation = 1 }",
                     "clone_install x 1 1")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Drop = rec generation u64\n"
+                    "fn cap_drop x ref Drop, i u32, r u32, q u32 = { x.generation = 0 }",
+                    "cap_drop x 1 1 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
@@ -68,12 +74,12 @@ def instructions(elf, name):
     return ops
 
 
-def inspect_record(ops):
+def inspect_record(ops, name):
     # The only pointer is argument zero, kept in x8 throughout the
-    # installer. Accept only aligned accesses to the declared fields.
+    # function. Accept only aligned accesses to the declared fields.
     assert ops[4] == "mov x8, x0"
     stores = []
-    for op in ops[5:]:
+    for i, op in enumerate(ops[5:], 5):
         assert not re.match(r"\w+ [wx]8\b", op), op
         if "[" not in op or "[sp" in op:
             continue
@@ -83,9 +89,17 @@ def inspect_record(ops):
         assert offset in ((0, 8) if m[2] == "x" else range(16, 64, 4)), op
         if m[1] == "str":
             stores.append(offset)
-    # No writes to link or kind. Only the final store publishes a handle.
-    assert sorted(stores) == [0, 8, 16, 20, 32, 36, 40, 44, 48, 52, 56, 60]
-    assert stores[-1] == 8
+            # Other basic blocks can follow in address order. The
+            # completion store itself must lead straight to return.
+            if offset == 8:
+                assert ops[i + 1:i + 5] == ["ldr x29, [sp]", "ldr x30, [sp, #8]",
+                                            "add sp, sp, #16", "ret"], op
+    # Kind is read-only. Only drop writes the link. The last store
+    # publishes the new handle or retired generation.
+    expected = [0, 8, 16, 20, 32, 36, 40, 44, 48, 52, 56, 60]
+    if name == "g_cap_drop":
+        expected.insert(4, 24)
+    assert sorted(stores) == expected, stores
 
 
 def inspect(elf, name):
@@ -94,8 +108,8 @@ def inspect(elf, name):
     ops = instructions(elf, name)
     assert not any(op.split()[0] in ("bl", "blr", "br", "brk", "svc", "udf") for op in ops), ops
     frame = [op for op in ops if "sp" in op or "[" in op or op == "ret"]
-    if name == "g_clone_install":
-        inspect_record(ops)
+    if name in ("g_clone_install", "g_cap_drop"):
+        inspect_record(ops, name)
         frame = [op for op in frame if "[x8" not in op]
     size = 0
     if frame[0] != "ret":
@@ -161,6 +175,14 @@ def inspect_reserve(elf):
     inspect_frame(elf, "shell_install", 128,
                   ["shell_admit", "g_clone_install"] + enter + ["chain_add"])
     inspect(elf, "g_clone_install")
+    # Drop can go through drop_detach and endpoint_leave on both paths.
+    inspect_frame(elf, "c_drop", 64, ["drop_detach", "share_sub", "cap_drop", "object_release"])
+    inspect_frame(elf, "shell_drop", 128, leaves[:2] + ["g_cap_drop", "drop_detach"])
+    inspect_frame(elf, "drop_detach", 32, ["endpoint_leave"])
+    inspect_frame(elf, "endpoint_leave", 32, ["memset"])
+    for name in ("share_sub", "cap_drop", "object_release"):
+        inspect_frame(elf, name, 16, [])
+    inspect(elf, "g_cap_drop")
     for name in ("share_chain_left", "share_own_fits", "chain_add"):
         inspect_frame(elf, name, 16, [])
     inspect_frame(elf, "cap_table_grow", 64, ["memset", "memset"])
@@ -199,7 +221,8 @@ def compare(name):
     groups = re.findall(r"^(\w+ )?Hz (\d+) decisions (\d+)\n((?:ticks C G \d+ \d+\n)+)", log, re.M)
     labels = [""]
     if name == "reserve":
-        labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short ", "snapshot ", "memory "]
+        labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short ",
+                  "snapshot ", "memory ", "drop_snapshot ", "drop_memory "]
     assert [g[0] for g in groups] == labels
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
