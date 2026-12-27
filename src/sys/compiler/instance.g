@@ -4497,7 +4497,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
             if path.kind == parse.Field || path.kind == parse.Index then site.ordinal = input.token
             t.loans[int site.statement - 1].operation = frame.node
           }
-        } else if input.receiver == 0 && input.shrink_root != 0 then {
+        } else if input.shrink_root != 0 then {
           late_shrink t tree locals input.shrink_root ABSENT (u16 target) input.argument frame.held input.held input.root_name
         }
       }

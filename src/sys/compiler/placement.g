@@ -1017,11 +1017,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- the reference is in. Without one, the callee's fields may be those
 -- of a nested record, so its trim counts for the whole root. A
 -- reference to several roots or read out of a record is never
--- trimmed. The frontend reports it where the trim is (uses).
+-- trimmed. The frontend reports it where the trim is (uses). The
+-- result of several arguments is named by the first.
 fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, item ref instance.Loan = {
   let root = t.loans[int item.shrink_root - 1]
+  var first = item.shrink_root
+  while t.loans[int first - 1].prior != 0 { first = t.loans[int first - 1].prior }
+  while t.loans[int first - 1].root_name == 0 && t.loans[int first - 1].source != 0 { first = t.loans[int first - 1].source }
   item.shrink_root = 0
-  item.root_name = root.root_name
+  item.root_name = if root.root_name != 0 then root.root_name else t.loans[int first - 1].root_name
   item.field = root.field
   item.wide = item.when_called != 0 && root.field == 0
   if !root.wide && !root.far && root.local != 0 && root.local != instance.PARTIAL && root.sources == 0 then {
