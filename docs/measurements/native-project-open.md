@@ -57,8 +57,8 @@ out fields without slices and names a nested record's only slice in its place.
 
 ## Code size
 
-Flat native programs in bytes, before and with all four changes. Nearly all
-of it is from the inline copies.
+Flat native programs in bytes, before and with all four changes. In `sys.fs`
+the inline copies are 20,784 of the 21,152 bytes.
 
 | Program | Before | After | |
 |---|---:|---:|---:|
