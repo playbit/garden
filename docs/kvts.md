@@ -421,17 +421,17 @@ flowchart LR
   end
 ```
 
-Bytes behind a mark of zeros are between the two link cells. `ASK` and `LIST`
-both carry the sender's list, eight filesystem IDs with their names, as
-nibbles. `ASK` is answered with `LIST`. A link cell asks when it starts, again
-after 1, 2, 4 seconds and so on up to every 32, and when bytes come for a
-project that it doesn't carry. What was said as a link closed is lost, and
-somebody else may be there after the next one. It sends `LIST` when its own list
-changes. A garbled list is dropped. If a cut loses the start of a mark, the
-bytes behind it reach the project before it. They don't fit there, so that
-transport starts over, and a record is taken only if its digest is right. Home
-checks the names and IDs before it
-shows them.
+Bytes behind a mark of zeros are between the two link cells. `ASK` is answered
+with `LIST`, which carries eight filesystem IDs with their names, as nibbles.
+`NEWS` says that the sender's list has changed, and is answered with `ASK`. A
+link cell asks when it starts, again after 1, 2, 4 seconds and so on up to
+every 32, and when bytes come for a project that it doesn't carry. What was
+said as a link closed is lost, and somebody else may be there after the next
+one. The port keeps what is sent while nobody is linked, so names go out only
+to a Garden that has just asked. A garbled list is dropped. If a cut loses the
+start of a mark, the bytes behind it reach the project before it. They don't
+fit there, so that transport starts over, and a record is taken only if its
+digest is right. Home checks the names and IDs before it shows them.
 
 A project that takes its bytes slowly holds up the ones behind it on the port,
 and whoever is at the other end may not read what is sent. Neither holds up a

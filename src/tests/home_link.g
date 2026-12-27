@@ -29,10 +29,10 @@ fn drain ear ref Ear = {
 
 fn put out ref buffer 4096 byte, bytes str = { for b in bytes { push out b } }
 
-fn list kind byte, offers sys.home.link.Offers -> buffer 4096 byte = {
+fn list offers sys.home.link.Offers -> buffer 4096 byte = {
   var out = buffer 4096 byte
   put (ref out) (sys.fs.transport.mark (arr 16 byte))
-  push out kind
+  push out sys.home.link.LIST
   for b in encode offers {
     push out (b >> 4)
     push out (b & 15)
@@ -120,7 +120,7 @@ fn unopened = {
     push bytes 97
     assert send tx (copy bytes[0..bytes.len])
   }
-  let answer = list link.LIST (arr home.projects.LIMIT link.Offer)
+  let answer = list (arr home.projects.LIMIT link.Offer)
   assert send tx (copy answer[0..answer.len])
   let late = monotime () + 5sec
   select {
@@ -160,7 +160,7 @@ fn bytes = {
   put (ref stream) "aaaa"
   put (ref stream) (transport.mark (id 200))
   put (ref stream) "bb"
-  put (ref stream) (list link.LIST theirs)
+  put (ref stream) (list theirs)
   put (ref stream) (transport.mark (id 1))
   put (ref stream) "aa"
   for cut in 0..stream.len + 1 {
@@ -202,15 +202,19 @@ fn bytes = {
   drain (ref replies)
   assert replies.text[33] == link.ASK
   trim replies.text
-  link.sort (list link.ASK theirs) (ref s)
+  link.sort (link.say link.NEWS) (ref s)
+  assert link.settle (clone out)
+  drain (ref replies)
+  assert data.same replies.text (link.say link.ASK) && replies.text.len == 34
+  trim replies.text
+  link.sort (link.say link.ASK) (ref s)
   assert link.settle (clone out)
   drain (ref replies)
   var ours = arr home.projects.LIMIT link.Offer
   ours[0].filesystem = id 1
   ours[1].filesystem = id 200
-  assert data.same replies.text (list link.LIST ours)
+  assert data.same replies.text (list ours)
   trim replies.text
-  let _ = recv told
   var seed = u64 7
   for _ in 0..4000 {
     var noise = arr 64 byte

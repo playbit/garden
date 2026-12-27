@@ -25,12 +25,15 @@ type Open = rec
 
 global open arr projects.LIMIT Open
 
--- Between the two Homes a mark of zeros comes first, then ASK or LIST, then
--- the sender's Offers in nibbles. ASK is answered with LIST, also by a Garden
--- that shares nothing, so each end learns that somebody is there.
+-- Between the two Homes a mark of zeros comes first, then one of these. LIST
+-- is the answer to ASK, also from a Garden that shares nothing, so each end
+-- learns that somebody is there. The sender's Offers follow it in nibbles. NEWS
+-- says that they changed. The port keeps what nobody reads for whoever is
+-- linked next, so only the answer has names in it.
 const ASK byte = 1
 
 const LIST byte = 2
+const NEWS byte = 3
 
 -- Whose bytes come now, by the mark before them.
 const NOBODY int = -1
@@ -44,9 +47,8 @@ global note buffer byte
 
 -- What this Garden still has to say. The port may be full, as whoever is at
 -- the other end need not read it, so only speak waits for it.
-global asking bool
+global owed arr 4 bool
 
-global listing bool
 global bell opt wchan int
 
 -- Three coroutines, since each can wait for something else: obey for Home,
@@ -80,7 +82,7 @@ fn speak rung rchan int, out wchan arr byte = {
     select {
       recv rung more => if let _ = more then { } else return
       until next => {
-        asking = true
+        owed[int ASK] = true
         next = monotime () + wait
         if wait < 30sec then wait = 2 * wait
       }
@@ -90,7 +92,7 @@ fn speak rung rchan int, out wchan arr byte = {
 }
 
 fn owe kind byte = {
-  if kind == ASK then asking = true else listing = true
+  owed[int kind] = true
   select {
     send bell 1 _ => { }
     default => { }
@@ -98,14 +100,10 @@ fn owe kind byte = {
 }
 
 fn settle out wchan arr byte -> bool = {
-  if asking then {
-    asking = false
-    let packet = say ASK
-    if !send out (copy packet[0..packet.len]) then return false
-  }
-  if listing then {
-    listing = false
-    let packet = say LIST
+  for i in 0..owed.len {
+    if !owed[i] then continue
+    owed[i] = false
+    let packet = say (byte i)
     if !send out (copy packet[0..packet.len]) then return false
   }
   true
@@ -115,6 +113,7 @@ fn say kind byte -> buffer byte = {
   var packet = buffer byte
   for b in fs.transport.mark (arr 16 byte) { push packet b }
   push packet kind
+  if kind != LIST then return packet
   var offers = arr projects.LIMIT Offer
   for i in 0..offers.len { offers[i] = open[i].offer }
   for b in encode offers {
@@ -170,9 +169,13 @@ fn deliver i int, bytes str = {
 
 fn read bytes str, s ref Start = {
   let size = 1 + 2 * (encode (arr projects.LIMIT Offer)).len
+  if note.len == 0 then match bytes[0] {
+    ASK => owe LIST
+    NEWS => owe ASK
+    _ => { }
+  }
   for b in bytes { if note.len < size then push note b }
-  if note.len < size || note[0] != ASK && note[0] != LIST then return
-  if note[0] == ASK then owe LIST
+  if note.len < size || note[0] != LIST then return
   var packed = buffer byte
   for k in 0..note.len / 2 { push packed (note[1 + 2 * k] << 4 | note[2 + 2 * k]) }
   trim note
@@ -192,7 +195,7 @@ fn change lane ref Lane, out wchan arr byte = {
   if whose == i then whose = NOBODY
   let given = lane.volume
   if lane.on then if let volume = given then open[i].running = Some (spawn coro tend i open[i].turn volume out)
-  owe LIST
+  owe NEWS
 }
 
 -- One project's transport, between the port and the project's own cell.
