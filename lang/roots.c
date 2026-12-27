@@ -2227,16 +2227,16 @@ static void walk_block_arg(
     uint32_t           saved_bfloor = st->block_floor;
     uint64_t           saved_gheld = st->gheld;
     /* in a global's initializer (walk_global) the walk is for its roots:
-     * the block's stacks and name are left as the stacks pass has them */
-    int          init = st->inst == 0;
-    struct ginfo saved_gi = *gi;
-    if (init) {
-        gi->walked = 1;
-    }
+     * the block's stacks are left as the stacks pass has them */
+    int init = st->inst == 0;
     if (gi->bdef == 0) {
         gi->bdef = st->ck->def;
         gi->bstmt = st->ck->stmt;
         gi->bord = ++st->blocks_in_stmt;
+    }
+    struct ginfo saved_gi = *gi;
+    if (init) {
+        gi->walked = 1;
     }
     st->gnode = g;
     st->used = 0;
@@ -2287,6 +2287,7 @@ static void walk_block_arg(
     gi->walked = 1;
     if (init) {
         *gi = saved_gi;
+        gi->walked = 1; /* the report names it, with no stack (lang/stacks.c) */
     }
     st->need = saved_need;
     st->temps = saved_temps;
