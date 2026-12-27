@@ -344,6 +344,33 @@ nothing. A candidate with errors, or text that is not G, stays editable.
 [sys.review](../src/sys/review.g) compares files that Source does not
 read by their whole bytes.
 
+**What follows from an edit** is told apart from the edit. Ben changes
+`ACCENT`. Nobody edits `HIGHLIGHT`, and it changes color too. Anna writes
+14 as `7 * 2`, and the size stays.
+
+```mermaid
+flowchart LR
+  A["ACCENT u32 = 0xFFD400<br/>Ben's edit"] -->|"3108816 to 16765952"| H["HIGHLIGHT u32 = ACCENT<br/>consequence"]
+  F["FONT_SIZE int = 7 * 2<br/>Anna's edit"] -->|"14 to 14"| S["the same value"]
+```
+
+The review lists each project constant that the base, target, source and
+candidate do not write alike, or that does not come to the same value in
+all four. It gives the text and the value on each side. The compiler
+checks the constants of each revision with
+what they reach and [says what they come to](../lang/const.c). Nothing is
+stored, and these have no key, so they ask nothing and answer nothing.
+`sys.review.effect` says whether a side's value stays, changes or is
+unknown in the candidate, and `sys.review.consequence` whether that comes
+from an edit elsewhere.
+
+A constant that does not check has no value, and neither does one that
+names it. The others keep theirs, so an unfinished candidate still shows
+what it can. When the files are compared whole there are no values.
+Functions are not listed, though they may do something else after an edit
+they reach. Values are the compiler's: numbers in decimal, strings as
+written, the fields of a record by name, and no type.
+
 [A review of a branch](../src/sys/review/branch.g) lives in the
 [catalogue of its project](file_system.md#branches-of-a-project), so it
 travels and reopens wherever the project does.

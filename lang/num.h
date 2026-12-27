@@ -28,6 +28,10 @@ float num_parse32(const char* s, uint32_t len);
  * NaN is "nan", whatever its sign, as Apple's libc writes it. */
 uint32_t num_g17(double v, char* out);
 
+/* As num_g17 with the fewest digits that mean v, as a double or, when
+ * single is not zero, as the nearest binary32. */
+uint32_t num_shortest(double v, int single, char* out);
+
 /* C's fmod: x - n*y for the integer n of x/y truncated toward zero, which
  * is exact, with x's sign. A NaN operand is the result, made quiet, in the
  * order of Arm's floating point: a signaling x, a signaling y, a quiet x,

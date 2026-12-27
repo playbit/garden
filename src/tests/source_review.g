@@ -88,6 +88,59 @@ fn file path str, text str = {
   assert sys.review.same sys.review.planned[f.bytes.start..f.bytes.end] text
 }
 
+fn theme side int, accent str, size str = weather side (text accent "\nconst HIGHLIGHT u32 = ACCENT\n\n" size)
+
+fn constant name str -> sys.review.Constant = {
+  for c in sys.review.constants {
+    if sys.review.same sys.review.texts[c.name.start..c.name.end] name then return c
+  }
+  panic "missing constant"
+}
+
+fn worth c sys.review.Constant, side int, value str -> bool = {
+  let v = c.value[side]
+  v.present && sys.review.same sys.review.texts[v.start..v.end] value
+}
+
+-- Ben changes ACCENT, which HIGHLIGHT names. Anna writes 14 as 7 * 2. The
+-- review has those two edits and no question. HIGHLIGHT is a consequence.
+-- While a person types, what still checks has its value.
+fn consequences state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  theme review.BASE "const ACCENT u32 = 0x2F6FD0\n" "const FONT_SIZE int = 14\n"
+  theme review.TARGET "const ACCENT u32 = 0x2F6FD0\n" "const FONT_SIZE int = 7 * 2\n"
+  theme review.SOURCE "const ACCENT u32 = 0xFFD400\n" "const FONT_SIZE int = 14\n"
+  for judging in 0..2 {
+    if judging == 1 then theme review.CANDIDATE "const ACCENT u32 = 0xFFD400\n" "const FONT_SIZE int = 7 * 2\n"
+    assert ask state (none ()) == 0 && review.open () == 0 && review.items.len == 3 && review.constants.len == 3
+    item review.FromSource "weather.ACCENT"
+    item review.FromTarget "weather.FONT_SIZE"
+    item review.OnBoth "weather.sensor.read"
+    let accent = constant "weather.ACCENT"
+    assert review.effect accent review.TARGET == review.Changed && !review.consequence accent review.TARGET
+    let highlight = constant "weather.HIGHLIGHT"
+    assert worth highlight review.TARGET "3108816" && worth highlight review.CANDIDATE "16765952"
+    assert review.consequence highlight review.TARGET && !review.consequence highlight review.SOURCE
+    let size = constant "weather.FONT_SIZE"
+    assert review.effect size review.SOURCE == review.Same && worth size review.CANDIDATE "14"
+    assert !review.consequence size review.SOURCE && !review.consequence size review.TARGET
+  }
+  assert review.ready ()
+  theme review.CANDIDATE "const ACCENT u32 = true\n" "const FONT_SIZE int = 15\n"
+  assert ask state (none ()) == 1 && review.outcome == review.Unchecked
+  let highlight = constant "weather.HIGHLIGHT"
+  assert review.effect highlight review.TARGET == review.Unknown && review.consequence highlight review.TARGET
+  assert worth (constant "weather.FONT_SIZE") review.CANDIDATE "15"
+  theme review.TARGET "const ACCENT u32 = true\n" "const FONT_SIZE int = 7 * 2\n"
+  theme review.CANDIDATE "const ACCENT u32 = true\n" "const FONT_SIZE int = 15\n"
+  assert ask state (none ()) == 1
+  let neither = constant "weather.HIGHLIGHT"
+  assert review.effect neither review.TARGET == review.Unknown && !review.consequence neither review.TARGET
+  assert review.consequence neither review.SOURCE
+  print "review: told what an edit led to from the edits\n"
+}
+
 -- A person writes a third scale, then accepts it.
 -- The accepted answer does not cover a later edit of it.
 -- Errors and unreadable text stay the person's to edit or accept.
@@ -456,6 +509,7 @@ fn main boots rchan sys.gateway.Boot = {
       sys.gateway.sourceport (ref state) (try portgrant)
     } else if b.kind == u32 sys.BootAgent then {
       check (ref state)
+      consequences (ref state)
       late ()
       whole (ref state)
       meanings (ref state)

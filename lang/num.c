@@ -545,7 +545,76 @@ static uint32_t put_g(const struct digits* g, char* out, uint32_t len) {
     return len;
 }
 
-uint32_t num_g17(double v, char* out) {
+/* The digits of a finite magnitude that is not zero. */
+static void put_mag(struct digits* g, uint64_t mag) {
+    uint32_t field = (uint32_t)(mag >> 52);
+    uint64_t m = mag & (HIDDEN - 1);
+    int32_t  e = -1074;
+    if (field != 0) {
+        m |= HIDDEN;
+        e = (int32_t)field - 1075;
+    }
+    memset(g, 0, sizeof *g);
+    if (e >= 0) {
+        digits_int(g, m, (uint32_t)e);
+    } else {
+        digits_frac(g, m, (uint32_t)-e);
+    }
+}
+
+/* Round half to even at the nd-th digit, 17 at most, with zeros after it. A
+ * carry past the first makes the digits 1 and zeros, one power of ten up. */
+static void round_to(struct digits* g, uint32_t nd) {
+    uint32_t next = g->d[nd];
+    int      rest = g->sticky;
+    /* Bound: 18 digits. */
+    for (uint32_t i = nd + 1; i < 18; i++) {
+        rest = rest || g->d[i] != 0;
+    }
+    memset(&g->d[nd], 0, 18 - nd);
+    if (next < 5 || (next == 5 && !rest && g->d[nd - 1] % 2 == 0)) {
+        return;
+    }
+    int32_t i = (int32_t)nd - 1;
+    /* Bound: 17 digits. */
+    while (i >= 0 && g->d[i] == 9) {
+        g->d[i] = 0;
+        i--;
+    }
+    if (i < 0) {
+        g->d[0] = 1;
+        g->x++;
+    } else {
+        g->d[i]++;
+    }
+}
+
+/* The fewest digits of v that read back as it, 17 at most. */
+static uint32_t shortest(const struct digits* whole, uint64_t mag, int single) {
+    uint64_t want = mag;
+    if (single) {
+        float    f = (float)from_bits(mag);
+        uint32_t bits;
+        memcpy(&bits, &f, sizeof bits);
+        want = bits;
+    }
+    /* Bound: 17 digits. */
+    for (uint32_t nd = 1; nd < 17; nd++) {
+        struct digits g = *whole;
+        uint32_t      kept = nd;
+        round_to(&g, nd);
+        while (kept > 1 && g.d[kept - 1] == 0) {
+            kept--;
+        }
+        if (digits_value(g.d, kept, g.x - (int32_t)kept + 1, single) == want) {
+            return nd;
+        }
+    }
+    return 17;
+}
+
+/* v with 17 digits, or with the fewest. */
+static uint32_t put_double(double v, int fewest, int single, char* out) {
     uint64_t bits = to_bits(v);
     uint64_t mag = bits & ~SIGN;
     uint32_t len = 0;
@@ -561,37 +630,18 @@ uint32_t num_g17(double v, char* out) {
     if (mag == 0) {
         return put_text(out, len, "0");
     }
-    uint32_t      field = (uint32_t)(mag >> 52);
-    uint64_t      m = mag & (HIDDEN - 1);
-    int32_t       e = -1074;
     struct digits g;
-    if (field != 0) {
-        m |= HIDDEN;
-        e = (int32_t)field - 1075;
-    }
-    memset(&g, 0, sizeof g);
-    if (e >= 0) {
-        digits_int(&g, m, (uint32_t)e);
-    } else {
-        digits_frac(&g, m, (uint32_t)-e);
-    }
-    /* Round half to even at the 17th digit; a carry past the first makes
-     * the digits 1 and zeros, one power of ten up. */
-    if (g.d[17] > 5 || (g.d[17] == 5 && (g.sticky || g.d[16] % 2 == 1))) {
-        int32_t i = 16;
-        /* Bound: 17 digits. */
-        while (i >= 0 && g.d[i] == 9) {
-            g.d[i] = 0;
-            i--;
-        }
-        if (i < 0) {
-            g.d[0] = 1;
-            g.x++;
-        } else {
-            g.d[i]++;
-        }
-    }
+    put_mag(&g, mag);
+    round_to(&g, fewest ? shortest(&g, mag, single) : 17);
     return put_g(&g, out, len);
+}
+
+uint32_t num_g17(double v, char* out) {
+    return put_double(v, 0, 0, out);
+}
+
+uint32_t num_shortest(double v, int single, char* out) {
+    return put_double(v, 1, single, out);
 }
 
 /* ---- fmod -------------------------------------------------------------- */

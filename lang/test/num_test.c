@@ -102,6 +102,30 @@ static void check_g17(double v) {
     }
 }
 
+/* The text means v again, and one digit fewer does not. */
+static void check_shortest(double v, int single) {
+    char     got[NUM_G17_MAX], less[64];
+    uint32_t len = num_shortest(v, single, got);
+    double   back = single ? (double)strtof(got, NULL) : strtod(got, NULL);
+    int      digits = 0;
+    for (uint32_t i = 0; i < len && got[i] != 'e'; i++)
+        digits += got[i] >= '0' && got[i] <= '9' && (digits || got[i] != '0');
+    int end = (int)strcspn(got, "e");
+    if (!memchr(got, '.', (size_t)end)) /* zeros that only place the point */
+        while (digits > 1 && got[--end] == '0')
+            digits--;
+    snprintf(less, sizeof less, "%.*e", digits - 2, v);
+    double coarse = single ? (double)strtof(less, NULL) : strtod(less, NULL);
+    if (len != strlen(got) || bits_of(back) != bits_of(v)
+        || (digits > 1 && bits_of(coarse) == bits_of(v)))
+    {
+        if (shown()) {
+            printf("num_shortest(%a, %d) = \"%s\"\n", v, single, got);
+        }
+        fail();
+    }
+}
+
 static void check_fmod(double x, double y) {
     double want = fmod(x, y);
     double got = num_fmod(x, y);
@@ -429,6 +453,7 @@ static void edges(void) {
     for (uint32_t i = 0; i < sizeof values / sizeof values[0]; i++) {
         check_g17(values[i]);
         if (isfinite(values[i])) {
+            check_shortest(values[i], 0);
             check_printed(values[i], "%.17g");
         }
     }
@@ -469,6 +494,9 @@ static void random_doubles(void) {
         }
         check_g17(v);
         if (isfinite(v)) {
+            check_shortest(v, 0);
+            if (isfinite((float)v))
+                check_shortest((double)(float)v, 1);
             check_printed(v, "%.17g");
             check_printed(v, "%.20g");
             check_printed(v, "%.40g");

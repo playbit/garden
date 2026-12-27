@@ -218,6 +218,12 @@ struct source_review {
 /* A function of the candidate that a window can run. Its argument is
  * std.start.Grants. Only DONE 0 says that the candidate checks. */
 #define SOURCE_REVIEW_PROGRAM 8
+/* A project constant that is not written the same in all four revisions or
+ * does not come to the same value. WRITTEN has its text and VALUE, which
+ * comes next, what that is worth, empty where it does not check. Neither
+ * has a key, since they ask nothing. */
+#define SOURCE_REVIEW_WRITTEN 9
+#define SOURCE_REVIEW_VALUE   10
 /* The other kinds are lang/edit_review.h's, which says what each means and what
  * the pieces hold. The name, then the present pieces, then zeros to 8. */
 #define SOURCE_ABSENT UINT32_MAX

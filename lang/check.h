@@ -507,6 +507,11 @@ uint32_t    count_types(const struct checker* ck, uint32_t l);
 /* Checks a constant: its type, a scalar, an arr byte or a rec of what
  * const_field takes, and its value, folded. */
 void check_const(struct checker* ck, uint32_t d);
+/* A checked constant's value as text, or false and nothing when the check
+ * failed or did not come to it. A number is decimal, a string its literal,
+ * a rec its fields by name, a prog the full name it starts. Only the value
+ * is told, never the type. */
+bool const_text(struct checker* ck, uint32_t d, struct out* out);
 /* What a field of type t is to a constant of a rec: a scalar, a buffer n
  * byte or a prog T; CF_NONE for any other type, which waits for a constant
  * that needs one. */

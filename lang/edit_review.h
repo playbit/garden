@@ -18,6 +18,9 @@ enum edit_kind {
     EDIT_KIND_COMPETING, /* asks: both dropped a name and each added its own */
     EDIT_KIND_REBOUND,   /* asks: the written definition may now mean something else */
     EDIT_KIND_MOVE,      /* a possible move. No edit follows from it */
+    /* 8 is Source's own. cell/source.h names 9 and 10 too. */
+    EDIT_KIND_WRITTEN = 9, /* a constant as each revision has it written */
+    EDIT_KIND_VALUE,       /* what that comes to, right after */
 };
 
 /* bytes is NULL when that side has no such definition. */
@@ -50,6 +53,23 @@ struct edit_pick {
 
 /* An item and its pieces last for the call. */
 typedef void edit_report(void* context, const struct edit_item* item);
+
+/* Report each project constant whose written text or checked value is not
+ * the same in all four, as two items without a key: they ask nothing. An
+ * empty value is one that the check could not give, which the rest of the
+ * revision may still have. A constant that reads the same and comes to
+ * something else is the consequence of an edit elsewhere. One that reads
+ * otherwise and comes to the same was only rewritten.
+ *
+ * This checks the constants and what they reach, in the pins' own
+ * readings. It replaces what an earlier check left there, and an edit may
+ * be planned from them no more. passes is as program_reach takes it. */
+void edit_values(
+    const struct edit_snapshot pins[4],
+    char*                      passes,
+    edit_report*               report,
+    void*                      arg,
+    struct edit_group*         group);
 
 #define EDIT_CONFLICTS_MAX 256
 
