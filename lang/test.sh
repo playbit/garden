@@ -98,6 +98,11 @@ mkdir -p "$OUT"
 failed=0
 passed=0
 
+# Every run of the compiler starts in memory filled with this byte, as after
+# another program in a source cell (lang/main.c). A pass that counts on zeroed
+# memory then fails some test here.
+export LANG_TEST_FILL=1
+
 fail() { # <test> <message>
   echo "lang/test.sh: $1: $2" >&2
   failed=$((failed + 1))
