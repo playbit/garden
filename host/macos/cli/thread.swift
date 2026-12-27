@@ -77,7 +77,7 @@ func threadRequest(_ c: Connection, _ type: UInt32, _ payload: [UInt8], thread: 
     let r = try request(c, type, payload, wholeMs: 10000)
     if r.result < 0 {
         let which = thread.map { "no thread \($0) in Home's table, " } ?? ""
-        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a field it does not take, or its store of threads is full")
+        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a conversation whose person does not let agents in, a field it does not take, or a full store of threads")
     }
     return r
 }
