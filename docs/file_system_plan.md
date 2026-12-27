@@ -59,7 +59,9 @@ it alone at `c2d905eb7` and adding up the report as `tests/fs-wait.py` does.
 | [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it | not counted |
 | A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits | not counted |
 
-The two that save nothing alone can go before the trial ends. Keep rows, facts
+The two that save nothing alone can go before the trial ends. The shared rows
+and heads are globals, which keep a slot each in the proposal. Separating them
+needs room that calls and workers give back. Keep rows, facts
 and edits borrowed in the resolver, which also saves copies. One
 [transfer worker](../src/sys/fs/shared.g) holds five stacks, and one Blob
 stream needs its requests in order anyway.
