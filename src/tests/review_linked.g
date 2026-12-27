@@ -84,6 +84,9 @@ fn asks g ref std.gateway.Gateway, body str, out ref buffer byte -> int = {
   -1
 }
 
+-- Finished follows Moved. The record that came before Main moved has a join,
+-- and the finished one has none.
+--
 -- G copies a function that waits into each place that calls it, so each has
 -- one place here. Every step first reads what Main, Anna's branch and Ben's
 -- show on this disk. Last prints what a finished review left there, which

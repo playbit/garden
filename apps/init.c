@@ -1748,7 +1748,7 @@ static void roles(void) {
         fail("a role without its port");
     }
     if (home_cell != NONE && peer_cell == home_cell) {
-        say_cell(peer_cell, "is Home with the peer port: it links the projects it mounts");
+        say_cell(peer_cell, "is Home and holds the peer port");
         home_peer = peer;
         peer = 0;
         peer_cell = NONE;
