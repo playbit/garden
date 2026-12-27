@@ -151,23 +151,13 @@ global compared buffer 128 Compared
 
 -- A folder or a note may lie beside the branches. The reviews' results are
 -- branches in a folder of their own.
--- What one of its saves has, Main has too.
 fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status = {
   use std.fs
   let status, grant = fs.readonly root 1
   if status != fs.Ok then return status
   var s = try grant
-  let one, joined = fs.selected (ref s) fs.MAIN
-  var main = joined
-  if one != fs.Ok then {
-    let f = fs.lookup (ref s) fs.MAIN
-    if f.status != fs.Ok then return f.status
-    var head = arr 80 byte
-    let read, n = fs.read (ref s) f.file 0 head
-    if read != fs.Ok then return read
-    trim main
-    for b in head[0..n] { push main b }
-  }
+  let known, main = whole (ref s)
+  if known != fs.Ok then return known
   if !std.ap.equal main base then {
     trim compared
     base = main
@@ -201,6 +191,21 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
     if !send events Event { project = project, branch = id, revision = sha256 bytes, late = true } then return fs.Offline
     last = id
   }
+}
+
+-- What Main has. When its saves cannot be joined this is one of them. Main
+-- has all that this one has, and may have more.
+fn whole s ref std.fs.Session -> std.fs.Status, std.fs.Revision = {
+  use std.fs
+  let status, joined = fs.selected s fs.MAIN
+  if status == fs.Ok then return status, joined
+  var bytes = buffer 80 byte
+  let f = fs.lookup s fs.MAIN
+  if f.status != fs.Ok then return f.status, bytes
+  var head = arr 80 byte
+  let read, n = fs.read s f.file 0 head
+  for b in head[0..n] { push bytes b }
+  return read, bytes
 }
 
 fn has s ref std.fs.Session, bytes str -> bool = {
