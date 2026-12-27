@@ -6,7 +6,6 @@ const ROLE int = 0
 -- Bytes in each edit, or 0 for 5, 32, 64 and 96 in turn.
 const SIZE int = 0
 
-const FLAGS int = std.fs.SYNC
 const COUNT int = 64
 
 -- Saves in each turn, one right after the other. The reader looks for the last.
@@ -42,7 +41,7 @@ fn edit s ref std.fs.Session, file int, k int, start MonoTime, seen ref std.fs.T
     done = done + n
   }
   let ready = monotime ()
-  let saved = fs.close s f.file FLAGS fs.RequestId { home.client + u64 ROLE, u64 (500 + k) }
+  let saved = fs.close s f.file fs.SYNC fs.RequestId { home.client + u64 ROLE, u64 (500 + k) }
   let closed = monotime ()
   assert saved.status == fs.Ok
   seen = saved.info.revision

@@ -104,6 +104,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
         peers = [start(0), start(1)]
         open_ports = [sock for _, sock, _ in peers]
         recovered = None
+        answers = b""
         until = time.monotonic() + 45
         while time.monotonic() < until:
             logs = [console.read_text(errors="replace") for _, _, console in peers]
@@ -112,6 +113,13 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             at_cut = len(queued) >= ready_size + 32 if inventory_cut else f"fspeer: power cut {cut}" in logs[cut_side]
             if cut is not None and recovered is None and at_cut:
                 vm, sock, _ = peers[cut_side]
+                if cut == 3 and cut_side == 1:
+                    # The writer has heard SHOWN and not ACCEPT. The other way,
+                    # this side's own records come between.
+                    while select.select([sock], [], [], .1)[0]:
+                        answers = (answers + sock.recv(65536))[-4096:]
+                    last = re.search(rb"([\x03\x0b])..\0\0(\x06\0\0\0\0)*\Z", answers, re.DOTALL)
+                    assert last and last[1] == b"\x0b", answers[-40:]
                 vm.kill()
                 vm.wait()
                 open_ports.remove(sock)
@@ -152,6 +160,8 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 if data:
                     if wire is not None and sock is peers[0][1]:
                         wire.extend(data)
+                    if sock is peers[cut_side][1]:
+                        answers = (answers + data)[-4096:]
                     other = peers[1] if sock is peers[0][1] else peers[0]
                     if inventory_cut and recovered is None and sock is peers[0][1]:
                         n = min(opening, len(data))
@@ -430,7 +440,7 @@ def fault_service(tmp):
     insert(peer, "let result = publish grants (ref stage.start) stage.bytes slot",
            "    if result == std.fs.Ok then tests.fspeerfault.stop 5")
     # The record is durable here, and the writer has yet to hear so.
-    insert(peer, "      until due => {\n        cache.settle ()", "        tests.fspeerfault.stop 3")
+    insert(peer, "if let _ = due then if cache.settled then {", "      tests.fspeerfault.stop 3")
     # The contents are here, and the record that names them is not.
     insert(peer, "  if received != size then return false",
            "  if tests.fspeerfault.selected == 3004 then { assert seal size (load int d 16) (load int d 24); tests.fspeerfault.stop 4 }")
@@ -505,8 +515,9 @@ def main():
             assert inspect(scratch) == snapshots[0]
             print(f"fspeer: {boundary}: reopened generation {recovered[1]}, replayed to {snapshots[0][1]}")
 
-        # Programs there have the record and the disk may not. Bedrock's own flush
-        # starts within 10 ms, so only a quick cut takes the record back. Both are right.
+        # The record is published there and the disk may not have it. Bedrock's own
+        # flush starts within 10 ms, so only a quick cut takes the record back. Both
+        # are right.
         lost = 0
         for i in range(6):
             scratch = tmp / f"visible-{i}.img"

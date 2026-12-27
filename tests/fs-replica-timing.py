@@ -117,14 +117,12 @@ def compile_program(tmp, tree, name, program):
     return "/garden/" + (out / "app.bin").relative_to(ROOT).as_posix()
 
 
-def build(tmp, queued, size, count, burst):
+def build(tmp, size, count, burst):
     def client(role):
         edits = [("tests/replica_timing.g", "const ROLE int = 0", f"const ROLE int = {role}"),
                  ("tests/replica_timing.g", "const SIZE int = 0", f"const SIZE int = {size}"),
                  ("tests/replica_timing.g", "const COUNT int = 64", f"const COUNT int = {count}"),
                  ("tests/replica_timing.g", "const BURST int = 1", f"const BURST int = {burst}")]
-        if queued:
-            edits.append(("tests/replica_timing.g", "const FLAGS int = std.fs.SYNC", "const FLAGS int = 0"))
         return compile_program(tmp, copy_source(tmp, f"src-{role}", edits), f"role-{role}",
                                         "tests.replica_timing.main")
 
@@ -276,13 +274,12 @@ def main():
     parser.add_argument("--runs", type=int, default=2)
     parser.add_argument("--size", type=int, default=0, metavar="BYTES", help="instead of 5, 32, 64 and 96 bytes in turn")
     parser.add_argument("--burst", type=int, default=1, help="saves in each turn, timed from the first to the last")
-    parser.add_argument("--queued", action="store_true", help="close without waiting for the writer's disk")
     options = parser.parse_args()
     count = 64 if options.burst == 1 else 16  # a filesystem holds 1,024 saves
     assert 1 <= options.burst <= 24
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="fstiming-") as path, ExitStack() as stack:
         tmp = Path(path)
-        programs = build(tmp, options.queued, options.size, count, options.burst)
+        programs = build(tmp, options.size, count, options.burst)
         address = options.listen or options.join
         if address:
             host, port = address.rsplit(":", 1)

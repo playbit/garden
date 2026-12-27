@@ -75,8 +75,8 @@ p95 stayed above 1.1 s in both builds, so the change doesn't help there.
 - **The writer's own disk flush, 16 ms.** A save leaves only once it is
   durable at its writer. Otherwise a power cut could make the writer forget a
   save that others have, and give its number to another one.
-- **About 6 ms from the close to the offer**, and **4 ms to look up and
-  replace the file** before it.
+- **About 4 ms to look up and replace the file** before that, and **about 2 ms
+  from the close to the offer** after it.
 - **About 10 ms from the offer to the checked read**: the network, the
   receiver's checks and commit, and the reader's own wake, lookup and read,
   which take 3 ms.
