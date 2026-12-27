@@ -282,6 +282,7 @@ fn exchange s ref Session, q Request, prefix str -> Reply = {
 
 -- Most calls have no prefix. Sending directly keeps each one small.
 fn call s ref Session, q Request -> Reply = {
+  if q.op == PATH_PREFIX then return Reply { status = Invalid }
   if let tx = s.tx then if let rx = s.rx then {
     s.busy = true
     if send tx q then if let reply = recv rx then {
