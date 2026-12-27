@@ -2883,6 +2883,7 @@ fn keep_loan t ref types.Table, tree ref types.Source, locals view Local, owner 
 -- The read type is a reference. The field stores a relative offset.
 -- Replacing a fixed handle invalidates earlier operands, but leaves
 -- references into the containing record valid.
+-- What was read out of a value is refused as that, and by nothing else.
 fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, access Access, destination Access, held u32, rhs_node u32 = {
   let whole = (through t target).kind
   if types.recovering t && !reference t value && contains t tree value Handles then {
@@ -2895,7 +2896,11 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
   let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
   let replaces_handle = types.recovering t && parameter && contains t tree value Handles
-  if !reference t value && (resized || replaces_handle) then {
+  var read_out = false
+  if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
+    read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
+  }
+  if !read_out && !reference t value && (resized || replaces_handle) then {
     let before = t.uses.len
     let dst = tree.nodes[int destination.token]
     let receiver_slot = if dst.kind == parse.Field && tree.nodes[int dst.a].kind == parse.Name then local_slot tree locals tree.nodes[int dst.a] + 1 else 0
@@ -2921,12 +2926,10 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     let site = loan t { source = access.linked, stored = true, link_store = true, token = destination.token, retarget = destination.loan, holds_root = contains t tree value Handles, statement = t.statement }
     push t.uses (use_site site value LoanCheck)
   }
-  if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
-    let source = t.loans[int destination.loan - 1]
-    if source.far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter then {
-      let site = loan t { source = destination.loan, statement = t.statement, checked_place = destination.token, root_name = (if source.far then 0 else locals[slot - 1].token) }
-      push t.uses (use_site site value LoanCheck)
-    }
+  if read_out then {
+    let far = t.loans[int destination.loan - 1].far
+    let site = loan t { source = destination.loan, statement = t.statement, checked_place = destination.token, root_name = (if far then 0 else locals[slot - 1].token) }
+    push t.uses (use_site site value LoanCheck)
   }
   var place = target
   var expected = place
