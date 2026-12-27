@@ -1,7 +1,6 @@
 -- expect: ok
--- stacks: stacks 1
 -- stacks: fn insert none
--- stacks: fn main 0..0 pool=0
+-- stacks: fn main 1 pool=0
 -- The binary search tree in one grow-only array (lang.md 2, "Binding and
 -- references"), as written there, with a main that grows it: the pool is
 -- the one growable value and the only stack, insert grows it through its

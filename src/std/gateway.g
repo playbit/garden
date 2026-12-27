@@ -1,4 +1,4 @@
--- Home's scene, gateway, account, vault, llm and clipboard channels.
+-- Home's scene, gateway, account, vault, llm, clipboard and peer channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -12,7 +12,11 @@ type Home = rec
   account opt Gateway,
   vault opt Gateway,
   llm opt Gateway,
-  clipboard opt clipboard.Link
+  clipboard opt clipboard.Link,
+  peer opt Peer
+
+-- The bytes to and from another Garden, on a boot whose peer= names Home.
+type Peer = rec out wchan arr byte, inbox rchan arr byte
 
 -- The Channel to the gateway.
 type Gateway = rec out wchan scene.Msg, inbox rchan scene.Msg
@@ -52,13 +56,14 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account, vault, llm and clipboard grants
+-- Init queues the optional account, vault, llm, clipboard and peer grants
 -- before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 -- The llm cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
+-- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.fs.transport).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..4 {
+  for _ in 0..5 {
     select {
       recv boot message => if let next = message then {
         var grant = next
@@ -66,6 +71,9 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
         match grant.flags {
           0x80000000 => {
             if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
+          }
+          0x08000000 => {
+            if let tx = grant.gpusend then if let rx = grant.gpurecv then home.peer = Some Peer { out = tx, inbox = rx }
           }
           0x40000000 => {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
@@ -97,7 +105,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgThreadFiles#40 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126 | MsgThreadFile#130
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -297,7 +305,8 @@ const TEXT_MAX int = 2616
 -- in additional messages up to this total (src/sys/gateway/home.g).
 const LONG_TEXT_MAX int = 65536
 
--- An edited namespace may fill the Source transfer (SOURCE_TEXT_MAX).
+-- An edited namespace, a review and a selection may fill the Source
+-- transfer (SOURCE_TEXT_MAX).
 const NAMESPACE_MAX int = 1047200
 
 -- The source graph's operations, a request's kind, and its flags
@@ -305,6 +314,7 @@ const NAMESPACE_MAX int = 1047200
 type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | SourcePut#4 | SourceReplaceAll#5 | SourceDelete#6 | SourceMove#7 | SourcePlace#8 | SourceImport#9 | SourceCommit#10 | SourceMerge#11 | SourceConflicts#12 | SourceShow#13 | SourceList#14 | SourceFind#15 | SourceCheck#16 | SourceHash#17 | SourceLog#18 | SourceDiff#19 | SourcePublish#22 | SourceAdd#23 | SourceStatus#24 | SourcePreview#28 | SourceInstalled#29 | SourceBuild#30 | SourceOnDemand#33 | SourceDerive#35 | SourceReview#36
 
 const SOURCE_AFTER u32 = 1
+const SOURCE_CHUNK u32 = 8
 const SOURCE_BASE u32 = 2
 const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
@@ -318,6 +328,7 @@ const SOURCE_RUNTIME u32 = 1024
 const SOURCE_BUILD_PINNED u32 = 512
 const SOURCE_LINK u32 = 2048
 const SOURCE_IF_SESSION u32 = 64
+const SOURCE_CONTINUE int = 4
 const SOURCE_CHANGED int = 5
 
 -- An operation on the source graph, its fields as cell/source.h says
@@ -348,8 +359,11 @@ fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, nam
   blit a.bytes[0..first] text[0..first]
   a.size = u32 (1376 + text.len)
   let b = encode a
-  if !send g.out (copy b[0..8 + 1376 + first]) then return false
-  var off = first
+  send g.out (copy b[0..8 + 1376 + first]) && rest g text first
+}
+
+fn rest g ref Gateway, text str, start int -> bool = {
+  var off = start
   while off < text.len {
     let n = if text.len - off < 4000 then text.len - off else 4000
     if !send g.out (copy text[off..off + n]) then return false
@@ -357,6 +371,61 @@ fn sourceat g ref Gateway, kind SourceOp, flags u32, session str, where str, nam
   }
   true
 }
+
+-- A review's text and a selection's files can be longer than a transfer.
+-- Then they go in pieces, each a message of its own with SOURCE_CHUNK, and
+-- Source answers SOURCE_CONTINUE until the last. next says where the piece
+-- after the one at offset starts, or total when that is the last.
+const PIECE int = 40
+
+fn next offset int, total int -> int = if offset == 0 && total <= NAMESPACE_MAX || total - offset < NAMESPACE_MAX - PIECE then total else offset + NAMESPACE_MAX - PIECE
+fn put out ref buffer byte, bytes str = { for b in bytes { push out b } }
+
+-- The source request with the piece of text at offset, without a header.
+-- digest is the whole text's SHA-256.
+fn piece kind SourceOp, flags u32, name str, text str, digest arr 32 byte, offset int -> buffer byte = {
+  var out = buffer byte
+  let whole = text.len <= NAMESPACE_MAX
+  let end = next offset text.len
+  let size = end - offset + (if whole then 0 else PIECE)
+  var a = AskSource { kind = MsgSource, op = kind, flags = (if whole then flags else flags | SOURCE_CHUNK), text = u32 size, base = digest }
+  if !address (ref a) "" "" name "" then return out
+  put (ref out) (encode a)[8..1384]
+  if !whole then {
+    var head = arr PIECE byte
+    store head 0 (u32 offset)
+    store head 4 (u32 text.len)
+    blit head[8..PIECE] digest
+    put (ref out) head
+  }
+  put (ref out) text[offset..end]
+  out
+}
+
+fn message kind MessageKind, first str, rest str -> buffer byte = {
+  var out = buffer byte
+  put (ref out) (encode Ask { kind, u32 (first.len + rest.len) })
+  put (ref out) first
+  put (ref out) rest
+  out
+}
+
+-- The message that asks for a review of sys.review's text.
+fn review text str, digest arr 32 byte, offset int -> buffer byte = message MsgSource "" (piece SourceReview 0 "" text digest offset)
+
+-- The message that starts a program from exactly these files, as the bytes
+-- that a review shows as its candidate. Nothing is installed or committed.
+-- The program gets temporary storage and no access to the project, as a
+-- draft's does. The last piece carries the START, which answers as launch
+-- does.
+fn preview program str, files str, digest arr 32 byte, offset int -> buffer byte = {
+  let q = piece SourceDerive SOURCE_LINK program files digest offset
+  if next offset files.len < files.len then return message MsgSource "" q
+  message MsgStart (encode AskStart { kind = MsgStart, flags = CLIENT })[8..280] q
+}
+
+-- Send a message that another cell may have made.
+fn forward g ref Gateway, bytes str -> bool = rest g bytes 0
 
 fn list g ref Gateway, where str, namespace str -> bool = source g SourceList 0 "" where namespace "" ""
 fn show g ref Gateway, where str, name str -> bool = source g SourceShow 0 "" where name "" ""
@@ -417,8 +486,44 @@ type ThreadSay = rec thread u32, who u32, author arr 32 byte
 -- the text after it is empty for no agent and no activity.
 type ThreadSet = rec thread u32, which u32
 
--- A thread request, decoded, a Say's and a Set's text beside it.
-type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte
+-- struct agent_thread_files: what an agent asks of the files of the branch
+-- that a project's conversation belongs to. The path and a Save's bytes
+-- follow it.
+type ThreadFiles = rec
+  thread u32,
+  op u32,
+  offset int,
+  size int,
+  revision fs.Token,
+  digest arr 32 byte,
+  path u32,
+  reserved u32
+
+type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3
+
+const THREAD_PATH_MAX int = 512
+const THREAD_PIECE_MAX int = 3072
+const THREAD_FILE_MAX int = 262144
+const FILES_ENTRIES int = 1024
+
+-- Why a request for files was refused (cell/agent.h, AGENT_FILES_*).
+const FILES_INVALID int = -1
+
+const FILES_DENIED int = -301
+const FILES_CLOSED int = -302
+const FILES_MISSING int = -303
+const FILES_CONFLICT int = -304
+const FILES_EXISTS int = -305
+const FILES_APART int = -306
+const FILES_KIND int = -307
+const FILES_LARGE int = -308
+const FILES_FULL int = -309
+const FILES_BUSY int = -310
+const FILES_OFFLINE int = -311
+const FILES_NAME int = -312
+
+-- A thread request, decoded, with what follows its fields beside it.
+type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte | Files q ThreadFiles, text arr byte
 
 -- The thread request m is: None for a record that is none, or one the
 -- gateway would not have sent, which it checked as these do.
@@ -429,6 +534,7 @@ fn asked m str -> opt Asked = {
   if k == u32 MsgThreadRead then if let q = decode ThreadRead p then return Some Read { q }
   if k == u32 MsgThreadSay && p.len > 40 && p.len <= 40 + THREAD_TEXT_MAX then if let q = decode ThreadSay p[0..40] then return Some Say { q, copy p[40..p.len] }
   if k == u32 MsgThreadSet && p.len >= 8 && p.len <= 8 + THREAD_TEXT_MAX then if let q = decode ThreadSet p[0..8] then return Some Set { q, copy p[8..p.len] }
+  if k == u32 MsgThreadFiles && p.len >= 88 && p.len <= 88 + THREAD_PATH_MAX + THREAD_PIECE_MAX then if let q = decode ThreadFiles p[0..88] then return Some Files { q, copy p[88..p.len] }
   None
 }
 
@@ -503,6 +609,24 @@ fn threadmessage g ref Gateway, thread u32, sequence u32, who Author, author str
   blit a.bytes[0..text.len] text
   let b = encode a
   send g.out (copy b[0..56 + text.len])
+}
+
+-- struct agent_thread_file with its header and room for a piece after it.
+type TellFile = rec
+  kind MessageKind,
+  size u32,
+  revision fs.Token,
+  length int,
+  folder u32,
+  reserved u32,
+  bytes arr THREAD_PIECE_MAX byte
+
+fn threadfile g ref Gateway, revision fs.Token, length int, folder bool, text str -> bool = {
+  if text.len > THREAD_PIECE_MAX then return false
+  var a = TellFile { kind = MsgThreadFile, size = u32 (40 + text.len), revision = revision, length = length, folder = (if folder then 1 else 0) }
+  blit a.bytes[0..text.len] text
+  let b = encode a
+  send g.out (copy b[0..48 + text.len])
 }
 
 -- struct agent_done with its header.

@@ -162,7 +162,7 @@ static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
 static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
-static bool    promote_source, return_previous;
+static bool    promote_source, return_previous, panel_trial;
 static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
 /* sys.desktop.root.Start. The installed selection chooses the executable
  * and which of its two display workspaces to open, never a storage label. */
@@ -217,6 +217,7 @@ static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem gr
  * of its Channel to the GPU's cell until its grant carries it (start_gpu,
  * start_llm). */
 static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu;
+static int64_t home_peer; /* the peer port of a boot whose peer= names Home */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Only that launch owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -1475,6 +1476,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             root_slot = m->cell;
             return_previous = (m->flags & SYS_BOOT_WORDS_PREVIOUS) != 0;
             promote_source = (m->flags & SYS_BOOT_WORDS_PROMOTE) != 0;
+            panel_trial = (m->flags & SYS_BOOT_WORDS_PANEL) != 0;
             pending_program_assets = m->flags >> SYS_BOOT_PROGRAM_SHIFT;
             if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
             {
@@ -1702,7 +1704,7 @@ static void roles(void) {
     /* The AP client keeps its credential in the account compartment. */
     if (ap_client && vault == NONE)
         fail("the Garden AP client needs vault=");
-    int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
+    int64_t plain_peer = peer_cell == source_cell || peer_cell == home_cell ? NONE : peer_cell;
     int64_t r[ROLES] = {
         display_owner, gateway,   plain_peer, replicator, gpu_cell, source_cell, quic,
         quic_client,   clipboard, fs,         fs_client,  vault,    store_owner, llm_cell
@@ -1727,7 +1729,7 @@ static void roles(void) {
         fail("filesystem invitation needs its own port and vault");
     if (fs_pair[0].scope && fs_branched)
         fail("fsids=: branches are local");
-    if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
+    if (fs_pair[0].scope && (peer_cell == source_cell || peer_cell == home_cell || ap_client))
         fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
@@ -1745,6 +1747,12 @@ static void roles(void) {
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
     {
         fail("a role without its port");
+    }
+    if (home_cell != NONE && peer_cell == home_cell) {
+        say_cell(peer_cell, "is Home and holds the peer port");
+        home_peer = peer;
+        peer = 0;
+        peer_cell = NONE;
     }
 }
 
@@ -2477,7 +2485,7 @@ static void start_clipboard(void) {
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
- * the vault's control channel and the llm cell's channel.
+ * the vault's control channel, the llm cell's channel and the peer port.
  * A packaged Home gets the reader at start. A source Home holds the
  * checked private reader and waits for Input after these grants. */
 static void send_home_boot(int64_t mine, int64_t end, int direct) {
@@ -2523,6 +2531,12 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
     if (home_llm != 0) {
         tell_or_fail(mine, SYS_BOOT_CLIENT, llm_cell, SYS_BOOT_CLIENT_LLM, NULL, home_llm);
         home_llm = 0;
+    }
+    if (home_peer != 0) {
+        /* Home links the projects it mounts itself. A clone, for the next Home. */
+        int64_t port = cell_cap_clone(
+            home_peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        tell_or_fail(mine, SYS_BOOT_CLIENT, NONE, SYS_BOOT_CLIENT_PEER, NULL, port);
     }
     drop(mine);
 }
@@ -5982,6 +5996,24 @@ static int64_t choose(const struct init_request* q) {
     return r < 0 ? r : write_current(trial, sizeof *trial);
 }
 
+/* A boot from good normally leaves the failed selection for inspection.
+ * The standalone panel must also be able to review the next repair.
+ * Only restore after a successful frame, for this exact installation.
+ * Leave the source, trial and previous selections untouched. */
+static void recover_panel(void) {
+    struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
+    struct sys_boot_slot* saved = slot_at(SYS_BOOT_SLOT_GOOD);
+    if (!running_slot(SYS_BOOT_SLOT_GOOD) || !root_header(current) || !same_owner(current, saved)
+        || current->attempts != SYS_BOOT_ATTEMPTS_MAX || saved->attempts
+        || write_current(saved, sizeof *saved) < 0)
+    {
+        SAY("init: running good without changing current\n");
+        return;
+    }
+    root_slot = SYS_BOOT_SLOT_CURRENT;
+    SAY("init: restored good to current\n");
+}
+
 static void restore_previous(void) {
     struct sys_boot_slot target;
     if (!root_boot || root_slot != SYS_BOOT_SLOT_GOOD || !slots_map()
@@ -6267,6 +6299,10 @@ static void role_ended(const struct cell* c, int64_t code) {
                 ? "was the source cell: it ended badly, and the run ends"
                 : "was the replicator: it ended badly, and the run ends");
         leave(1);
+    }
+    if (k == home_cell) {
+        drop(home_peer);
+        home_peer = 0;
     }
     if (role == ROLE_COMPOSITOR) {
         drop(to_display);
@@ -8037,11 +8073,13 @@ static bool source_event(const struct sys_event* e) {
         source_services(&q);
         return true;
     }
-    if (signal != 1 || e->ncaps || (system_root.files && !system_root.replies)
+    if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
         || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
         fail("invalid source root message");
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
+    if (panel_trial && root_slot == SYS_BOOT_SLOT_GOOD)
+        recover_panel();
     SAY("init: G root ready");
     if (promote_source)
         SAY(", current copied to good");

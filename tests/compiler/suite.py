@@ -119,7 +119,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "global_record", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -225,12 +225,10 @@ def layouts():
                 parts.append("  exit 0")
             parts.append("}")
         path.write_text("\n".join(parts) + "\n")
+        lines = tuple(f"{i} {i + 7}" for i in range(56, -1, -8))
         if extra:
-            error = "E026 nest7:0 Stacks 65 stacks, the limit is 64\n"
-            yield Case("layout.limit65", (path,), error=error, code=1)
-        else:
-            lines = tuple(f"{i} {i + 7}" for i in range(56, -1, -8))
-            yield Case("layout.limit64", (path,), lines)
+            lines = ("nest7:17 all 64 data stacks hold a value", FAULT)
+        yield Case(f"layout.limit{64 + extra}", (path,), lines)
 
 
 def access(elf):
@@ -409,10 +407,10 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok"
+LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
 
 
-def output(log, expected, main_bounds=None, *, control=False, source=False):
+def output(log, expected, main_bounds=None, *, control=False):
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
@@ -444,7 +442,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
         "selected ends: 19 23": (3,),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
-            (54, 54, 17, 17, 51, 51) + ((70 if source else 71),) * 22 + (40,),
+            (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "kept: true true 42": (2 if control else 4,),
@@ -463,7 +461,9 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]
     if expected[0] == "select_recv: ok":
-        starts = (2, 5, 6, 7, 8) if control else (17, 10, 11, 22, 23)
+        starts = (2, 5, 6, 7, 8) if control else (16, 10, 8, 20, 21)
+    if expected[0] == "live_lifetimes: exits":
+        starts = (6,) * 3 if control else (20,) * 3
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     lend = expected[0] == "lend: ok"
@@ -552,13 +552,13 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith("actors:") and i == 2:
+                    assert end[2] is None, text
+                    lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
+                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text
-                elif starts == (2, 2, 3) and i == 2:
-                    assert end[2] is None, text
-                    lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
                 else:
                     assert end[2] == ("42" if expected[0] == "child: 42" and i == 1 else "0"), text
             else:

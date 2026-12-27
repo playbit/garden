@@ -2,9 +2,9 @@
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
 -- Two of the cell's fixed tables bound the sessions, and running out of
--- either ends the service. Each session takes one of 64 data stacks, beside
--- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
--- adds up. Each also holds three of 96 channel records: its pair and one
+-- either ends the service. The sessions, the calls, web_read and the transfer
+-- worker take data stacks for the values they hold, of 64. tests/fs-wait.py
+-- fills the sessions with 16 of those out of reach. Each also holds three of 96 channel records: its pair and one
 -- question to the custodian or the worker. The rest is at most 48, since a
 -- message's handles take records when it arrives, and one turn can bring
 -- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an
@@ -73,6 +73,7 @@ type Handle = rec
 -- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
 -- the revision chain from the publication. A save on a branch keeps that
 -- branch's File ID with the descriptor and blob of its entry's new body.
+-- A small body stays here, since a store lookup takes milliseconds.
 type Saved = rec
   info std.fs.FileInfo,
   request std.fs.RequestId,
@@ -82,7 +83,8 @@ type Saved = rec
   session int,
   closed std.fs.Token,
   sync bool,
-  bodyoffset int,
+  small bool,
+  body arr compact.LIMIT byte,
   branch int,
   entry std.fs.BlobInfo,
   entryblob std.fs.Digest
@@ -498,7 +500,7 @@ fn revisionbody i int, info ref std.fs.FileInfo, first int -> std.fs.Status = {
 }
 
 -- Sealing can yield. Build the publication command in the serialized part
--- so a suspended session never reserves a data stack for it.
+-- so a suspended session never holds a data stack for it.
 fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation, inlinebody bool -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
@@ -665,6 +667,10 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str, gate ref members
   }
   let allowed = tree.bindingcheck scope node parent occupied q.mode
   if allowed != fs.Ok then return fs.Reply { status = allowed }
+  if q.op == fs.DELETE && !fs.same q.expected (fs.any ()) then {
+    if !fs.same q.expected (tree.infoat node history.len).revision then return fs.Reply { status = fs.Conflict }
+    if tree.visible tree.nodes[node].child history.len != 0 then return fs.Reply { status = fs.Occupied }
+  }
   if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
   let name = path[start..path.len]
   if journal.current.pinned then {
@@ -911,15 +917,24 @@ fn nextchange now ref Turn -> rchan bool = {
 }
 
 -- What a session keeps of its request while it waits.
-type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
+-- The listing is a handle of its own when it waits for the entries of a folder.
+type Wait = rec
+  filesystem arr 16 byte,
+  file int,
+  seen std.fs.Token,
+  listing std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
 -- With no revision seen, a missing file is one that has yet to arrive.
+-- A listing is looked up only after the access check, which can yield while a
+-- sweep releases the handles. Its wait also ends when an alias that led to the
+-- folder, or the folder itself, has another target.
 fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 then return Some fs.Invalid
-  if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
+  let entries = !fs.same w.listing (fs.any ())
+  if w.file < 0 || entries == (w.file > 0) then return Some fs.Invalid
+  if !entries && !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
   if access != fs.Ok then return Some access
@@ -930,6 +945,14 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
   }
   let branch = views.slots[view].branch
   if branch != 0 && !views.standing branch then return Some fs.Missing
+  if entries then {
+    let i = slot owner w.listing
+    if i < 0 || files[i].mode != fs.LIST then return Some fs.Invalid
+    let f = ref files[i]
+    if tree.access (copy resolved) f.node != fs.Ok then return Some fs.Missing
+    if tree.checktrace (copy resolved) f.chain f.generation != fs.Ok || tree.nodes[f.node].aliasversion > f.generation then return Some fs.Ok
+    return if tree.listsame f.node f.generation history.len then None else Some fs.Ok
+  }
   let node = tree.byidin view w.file
   if tree.access (copy resolved) node != fs.Ok then return if fs.same w.seen (fs.any ()) then None else Some fs.Missing
   var trace = tree.emptytrace ()
@@ -958,9 +981,7 @@ fn releasehandles owner int = {
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
 -- A wait counts the changes before it compares and sleeps only if there was
--- none since, as the access check can yield. Its select is here because a
--- function that suspends has data stacks above its caller's, and a sleeping
--- session must hold no more than an idle one.
+-- none since, as the access check can yield.
 -- Capture the complete publication prefix before acknowledging the grant.
 -- Only this worker knows the generation. The client cannot request an older one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
@@ -1029,7 +1050,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
           if pin then {
             if initial && port.access == fs.ReadOnly then snapshot = true else reply.status = fs.Denied
           } else if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else if request.op == fs.WAIT then {
-            asked = Wait { request.filesystem, request.offset, request.expected }
+            asked = Wait { request.filesystem, request.offset, request.expected, request.file }
             waits = true
             break
           } else reply = if request.op == fs.REVISION then if request.mode == fs.LATE then latereply view scope request else revisionreply view port.scope request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper

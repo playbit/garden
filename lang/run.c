@@ -73,14 +73,15 @@ void unit_parse_begin(struct unit* u) {
 
 size_t run_pass_bytes(enum run_kind kind) {
     size_t checks = sizeof(struct stacks) + sizeof(struct co);
+    size_t fold = source_fold_bytes(); /* the checker's, before a pass begins */
     switch (kind) {
-        case RUN_HASH: return sizeof(struct hasher);
+        case RUN_HASH: return fold > sizeof(struct hasher) ? fold : sizeof(struct hasher);
         case RUN_BUILD:
             return checks + sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
                  + EMIT_FRAME_MAX + sizeof(struct hasher);
-        case RUN_CHECK: return checks;
+        case RUN_CHECK: break;
     }
-    return checks;
+    return fold > checks ? fold : checks;
 }
 
 /* The emitter's hasher, for the schema hashes of the persistent roots

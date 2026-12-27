@@ -344,13 +344,192 @@ nothing. A candidate with errors, or text that is not G, stays editable.
 [sys.review](../src/sys/review.g) compares files that Source does not
 read by their whole bytes.
 
+**What follows from an edit** is told apart from the edit. Ben changes
+`ACCENT`. Nobody edits `HIGHLIGHT`, and it changes color too. Anna writes
+14 as `7 * 2`, and the size stays.
+
+```mermaid
+flowchart LR
+  A["ACCENT u32 = 0xFFD400<br/>Ben's edit"] -->|"3108816 to 16765952"| H["HIGHLIGHT u32 = ACCENT<br/>consequence"]
+  F["FONT_SIZE int = 7 * 2<br/>Anna's edit"] -->|"14 to 14"| S["the same value"]
+```
+
+The review lists each project constant that the base, target, source and
+candidate do not write alike, or that does not come to the same value in
+all four. It gives the text and the value on each side. The compiler
+checks the constants of each revision with what they reach and
+[says what they come to](../lang/const.c). Nothing is stored, and these
+have no key, so they ask nothing and answer nothing.
+`sys.review.effect` says whether a side's value stays, changes or is
+unknown in the candidate, and `sys.review.consequence` whether that comes
+from an edit elsewhere.
+
+A constant that does not check has no value, and neither does one that
+names it. The others keep theirs, so an unfinished candidate still shows
+what it can. When the files are compared whole there are no values. A
+comment on a constant is part of its text, so changing one is an edit.
+Artwork that a constant names by path is listed as a file, and the
+constant's value is that path.
+Functions are not listed, though they may do something else after an edit
+they reach. Values are the compiler's: numbers in decimal, strings as
+written, the fields of a record by name, and no type.
+
+[A review of a branch](../src/sys/review/branch.g) lives in the
+[catalogue of its project](file_system.md#branches-of-a-project), so it
+travels and reopens wherever the project does.
+
+```mermaid
+flowchart LR
+  M["Main · A3"] --> C["reviews/weather/candidate"]
+  B["Ben · B2"] --> C
+  R["reviews/weather/record<br/>source, answers, joins"] -.-> C
+  C -->|"publish, if Main is still A3"| N["Main follows A3 and B2"]
+  C -->|"Main is A4"| D["Join A4 to the candidate"]
+  D --> C
+```
+
+- **The candidate is an ordinary branch.** It starts from both revisions
+  together, so it follows both whichever bytes a person keeps, and it
+  retains every input. Writing the plan leaves alone each file that a
+  person saved, renamed or removed there. Where a saved file also has
+  another version, it stops with `Conflict` until someone saves the file
+  they want.
+- **Questions come from the inputs.** Judging compares the target as it is
+  now with the source, and both with the candidate. A change that only one
+  of them made is a question too when the candidate lacks it, whatever the
+  record remembers. That covers definitions, bindings, other files and the
+  comments that belong to a file. The order of definitions in a file is not
+  compared.
+- **Code that a person wrote** is a question when a name in it, also one
+  that goes through a `use`, could mean another definition, constructor or
+  builtin of the target, the source or the candidate, and one of the two is
+  not in every revision. A name that starts with `@` has one meaning. The
+  answer holds for the text with the meaning it has then, in each
+  comparison that asks.
+- **The record** names the target, the candidate and the exact source, and
+  has the answers. A later save by Ben changes nothing in it. If two
+  computers saved it apart, one copy counts, and answers in the other are
+  asked again.
+- **When the target moves**, publishing returns `Conflict`. `prepare` plans
+  what the target gained into the candidate, where a conflict leaves the
+  person's bytes in place and asks. The record keeps each such join until
+  the review is published. Judging compares them too, newest first, for
+  what the first comparison cannot see. That is a change which the target
+  took back and the candidate still has, two names that the candidate has
+  for one definition, and what a caller meant when that definition is gone
+  from the target, the source and the candidate. If two computers saved the
+  record apart, the joins of one count, and only what the joins of the
+  other knew goes unasked. A join made while a file could not be read by
+  definition went file by file. It asks about each G file it took that the
+  candidate has otherwise by now, and older joins then ask about their
+  definitions again. It cannot ask about a caller or a competing name that
+  only it knew. A join can also ask about a caller that means the same
+  in Main by now, when Main gave a name in it another meaning after that
+  join. One answer settles each.
+- **A target that cannot be planned**, such as one that binds a definition
+  that is not here, leaves the candidate as it is. `prepare` starts from the
+  target again, so the review goes on once that is repaired. An emptied
+  candidate does take such a target in, since that join goes file by file. An
+  older record that comes back from another computer can still name a join
+  that cannot be planned. Then start a review with another name, from the
+  candidate's revision.
+- **A shared revision that cannot be read any more** has the files compared
+  whole. A person cannot repair it, so the review does not wait for it.
+- **A side without files** is compared file by file, so an emptied candidate
+  asks about every file that either side changed.
+- **The record has room for 16 joins.** Then `prepare` returns `Full`.
+  `look` still judges the candidate against the target it last took in.
+  Settle every question, and go on with a new review that has the
+  candidate's revision as its source. The new review does not have the old
+  one's questions.
+- **One question can go to a side.** `take` gives it Main's or Ben's text
+  and leaves the other edits in the candidate, which is then judged again.
+  While the candidate's own file does not parse, it has no side to take and
+  waits for an edit.
+- **A review stops** when the two revisions share no save, when a save is
+  missing here, or when a file in an input or in what they share has two
+  versions with different bytes. `sys.review.project.stopped` names the
+  input or file, and `sys.review.branch.stopped_in` the side to settle the
+  file on. Nothing joins the candidate then.
+- **Merging the same revision again** finds that the target has it.
+- **The result can run first.** `branch.whole` is the candidate as it was
+  read for judging, artwork included. Home
+  [starts a preview](m6.md#running-files-that-home-sends) from those bytes,
+  so a later save changes neither what is judged nor what runs, until the
+  next `look`. Running settles nothing and leaves Main alone. Source names
+  the candidate's programs that a window can run in `sys.review.programs`.
+
+Two computers that are apart when each starts the project's first review
+make two `reviews` folders. After they meet, the second has a
+[conflict name](file_system.md#sibling-name-collisions), and its candidates
+are still branches to edit or to review. A review opens by name only from
+the first.
+
+An input that joins several saves is named by a branch entry of its own in
+the review's folder, called by its SHA-256. It keeps those saves here and
+lets the review open them later. A list of a project's branches can leave
+out what is under `reviews`.
+
 Text longer than one transfer goes in pieces. Each conflict plans the
 merge again, up to 256 times, and Source answers nothing else meanwhile.
 The candidate also gets the ordinary whole-program check, which takes
 longer than the comparison in a large project.
 
-The three readings stay in one Memory object after the first review. It
-is promised whole, about 561 MiB, and backed only where a review writes.
+Each review runs in a cell of its own, forked from Source as the native
+compiler is. The cell holds the request's text and the source objects its
+bindings reach, both read-only, and a Channel for its one answer. It has
+no store. The readings are in data stacks, backed only where they are
+written, and all of that memory goes back when the cell ends. Source
+refuses a review whose cell faults or takes more than ten minutes, and
+serves the next request.
+
+### Changing constants with controls
+
+A program's `int` and `u32` constants can be its preferences. A control
+and the source change the same draft, and there is no second store. The
+[controls](../src/sys/text_editor/controls.g) add a line for each constant
+to the [text editor](../src/sys/text_editor.g). An
+[example](running.md#changing-a-programs-constants) puts them beside a
+running reader.
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant E as Editor
+  participant C as sys.compiler.constants
+  participant S as Source
+  P->>E: + beside FONT_SIZE
+  E->>E: replace 14 with 15 in the draft
+  E->>C: the draft's text
+  C-->>E: FONT_SIZE 15, LINE_HEIGHT 22, offsets
+  P->>E: Try
+  E->>S: the draft as a private project
+  S-->>E: the running preview
+```
+
+- The [check](../src/sys/compiler/constants.g) is the compiler's own. It
+  runs in a program that gets the text and a channel to answer on. The
+  editor keeps the text that was checked, and changes nothing by offset
+  unless the draft is still those bytes. Presses that arrive during a
+  check wait for it, in order, and end there if the text has an error.
+- Only the window changes the draft, between a frame and the next input.
+  Answers wait for it, so none lands while a save is under way.
+- A press replaces the digits of a number and leaves the rest of the file
+  alone. Undo takes it back. An expression shows its value and stays until
+  the person chooses **Replace**, and so does a number in another notation.
+  **Restore** puts back what the project's source has there, also when
+  that is an expression.
+- A definition that the original has and the draft does not keeps a line
+  that says so. Nothing writes it back.
+- A constant that fails its check says why beside its name. The others
+  still work. **Try** checks the whole program and leaves the running one
+  alone when it fails.
+- An update is a [review](#reviewing-two-revisions) of the original, its
+  new revision and the draft. If both changed a constant, the person
+  picks. A draft that cannot be read as G is left alone until it can.
+
+The editor holds a session on the file that it may change. The program that
+it edits gets no such grant. Its constants are compiled in as usual.
 
 ### Sharing source by hash
 
@@ -1243,8 +1422,9 @@ the running Bedrock.
    current gets two attempts when a valid alternative exists. The
    [boot Space contract](store.md#the-boot-space) governs exact selection,
    attempt write failure, confirmation, GPU ring return and restart on
-   first-cell exit. There is no hang timer. A hung root needs another
-   boot.
+   first-cell exit. The [installed Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
+   times out a counted attempt after 20 seconds. Elsewhere a hung root
+   needs another boot.
 5. **Return after confirmation.** `system=previous` asks the installed
    owner in good to restore its immediate predecessor before starting
    any program. This works between source systems with the same Bedrock

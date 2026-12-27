@@ -31,16 +31,47 @@ A reader can [wait for a revision to change](file_system.md#waiting-for-a-change
 [text editor](running.md#editing-a-supplied-text-file) do. Keep parsing
 and the last usable value with them.
 
-For the [data stack trial](lang_plan.md#data-stacks-for-live-values),
-trace `wait` through `call`, `exchange` and Channel packing in
-[std.fs](../src/std/fs.g). A wait supplies no path, yet the shared
-request owns a string. Count copies, bytes, frames and live slots before
-and during the wait. Compare borrowing or constructing directly in the
-destination with the same protocol. Keep the session exclusive across
+Trace `wait` through `call`, `exchange` and Channel packing in
+[std.fs](../src/std/fs.g). It takes
+[four slots](measurements/borrowed-arguments.md#one-pathless-wait) since
+arguments are read in place: the request, the unused path prefix and a packed
+message for each. Giving the prefix's request back once it is packed would
+save one more with the same protocol. Keep the session exclusive across
 both parts of a long path. Check [cancellation, lost replies and all
 ten sessions](running.md#waiting-for-a-file-to-change) under load.
-Replace the test's static stack sum only when actual peak demand and
-exhaustion are covered.
+
+### What data stacks shaped
+
+These choices in the filesystem were made when each session reserved the
+data stacks of its worst moment, which filled all 64. A value now [takes one
+only while it lives](stacks.md#5-which-stack-a-value-takes), and
+`tests/fs-wait.py` passes with 20 out of reach. Undo each choice that has no
+other reason.
+
+| Choice today | Without the limit |
+|---|---|
+| [`SESSIONS`](../src/sys/fs.g) is 10 | Channel records and memory decide |
+| An archive being staged and the branch view last used share [`projection.otherrows` and `otherheads`](../src/sys/fs/projection.g) | Each has its own |
+| [`group_wire`](../src/sys/fs/group_wire.g) reads a trailer in two steps, `trailerof` and `link` | One function returns the trailer and its parents |
+| [`epochs.settle`](../src/sys/fs/epochs.g) is apart from `project` | It is part of `project` |
+| [`collection.remember`](../src/sys/fs/collection.g) fills buffers of `settle` | It has its own |
+| The peer's [`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that needs more is refused | It grows |
+| [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it |
+| A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits |
+
+The shared rows and heads are globals, which keep a stack each. Keep rows,
+facts and edits borrowed in the resolver, which also saves copies. One Blob
+stream needs its requests in order anyway.
+
+**Workloads.** Each boots from a fresh disk and ends by itself.
+Run them unchanged before and after each change.
+
+| Command | What it demands |
+|---|---|
+| `python3 -B tests/fs-wait.py` | All ten sessions in use, abandoned waits, and [every receiver's message in one turn](../src/tests/fs_records.g). Add `--measure` for close and wake times. |
+| `python3 -B tests/fs-replicas.py` | The deepest calls: a received save is projected for several branches while its files arrive. Guests are cut, and records come reversed and twice. |
+| `python3 tests/fs-local.py` | [Projects at their limits](../tests/fixtures/fs-store/fs_full_project.g), and disks that fill. |
+| `python3 -B tests/fs-replica-timing.py` | A small edit until the other Garden has read it, for before and after. |
 
 ## Versioned directories
 
@@ -218,8 +249,8 @@ keep Anna's A and Ben's B and C. Choose the representation accordingly.
 | Use one complete calibration | Select one immutable body or [directory revision](#publishing-and-retaining-a-selection). Keep competing selections available. Never assemble a calibration from parts of both. |
 | Reconcile a rename and an edit to a caller | The editor reads the base and both revisions, proposes a candidate and asks about unresolved decisions. Publish against the reviewed heads. |
 
-Test each case in both delivery orders. Sync must work with the
-application absent. Run domain logic in the editor, without registering
+[Each case is tested](running.md#paired-filesystem-sync) in both delivery
+orders. Sync must work with the application absent. Run domain logic in the editor, without registering
 merge callbacks in the filesystem. Even disjoint edits can violate a
 [rule of the application](home.md#trying-g-constants-in-home). Validate
 the combined value before use. A failed preview leaves the work intact.

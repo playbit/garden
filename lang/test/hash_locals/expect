@@ -1,21 +1,17 @@
 $ check a.total
 = 0
-stacks 0
 fn a.total none
 block a.total:3 none
 $ check b.total
 = 0
-stacks 0
 fn b.total none
 block b.total:3 none
 $ check c.total
 = 0
-stacks 0
 fn c.total none
 block c.total:3 none
 $ check c.count
 = 0
-stacks 0
 fn c.side none
 $ hash a.total
 = 0

@@ -1200,9 +1200,10 @@ flowchart LR
 
 The inline group publishes the body and receipt together. An ordinary
 close queues it. SYNC and plain peer receipt wait for record finish.
-Readers verify bytes against the reconstructed descriptor. Whole MAP
-materializes a standalone blob on demand to keep names, grants and
-dependencies outside the granted Space. The inline record is retained.
+Replay and peer receipt hash the body to make its descriptor. The service
+then answers reads from memory. Whole MAP materializes a standalone blob
+on demand to keep names, grants and dependencies outside the granted
+Space. The inline record is retained.
 
 ### Projects with branches (GRDNFIL9)
 
@@ -1309,10 +1310,11 @@ others. A new entry or an exact view that would need such a body is refused
 with `Missing`. A late save can follow saves whose bodies this device gave
 back before it arrived. It is then recovered on a device that still has
 them, and its author's is one. Another device can also fork or publish a
-revision that this one has given up. That entry is admitted, and the files
-open with `Unavailable`. So a body that is absent and that no live entry
-contains was given up. One that a live entry contains was given up before
-another device named it, was not delivered or is damage.
+revision that this one has given up. The [link](kvts.md#paired-filesystem-link)
+brings the bodies back before that entry is admitted. So a body that is absent
+and that no live entry contains was given up. One that a live entry other than
+Main contains can have been given up by the device it came from, whose close of
+that branch has yet to arrive. Any other is damage.
 
 The record at SHA-256 of `GRDNROOM` and eight zero bytes is 2 MiB of room
 that closing a branch on a full disk gives back. A save rewrites up to
@@ -2876,6 +2878,16 @@ only if good held another root to reach when the slot was chosen, and
 powers off otherwise. For a source boot it checks good again at exit.
 If good holds the running build, the system can finish immediately after
 reporting readiness without a restart.
+
+On the installed Pi panel, a counted source trial with a fallback
+also restarts if still unconfirmed after 20 seconds. Each restart
+closes the SD store and stops the local services before executing
+Bedrock again. After both attempts, init running good can restore
+its own checked header to current on readiness. This requires the
+same foundation, exhausted current and a live display. The trial
+slot, previous build and source refs stay intact. An explicit
+`system=` boot never performs this repair.
+
 A life that made the GPU ring (`gpu=` or a source root with a GPU
 port) first has `vzrun` give the ring back,
 since the next life's pool is on the memory `vzrun` maps (docs/m7.md

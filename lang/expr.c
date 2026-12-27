@@ -46,7 +46,70 @@ void immutable_error(struct checker* ck, const struct place* pl) {
     }
     const struct bind* b = &ck->scope[pl->bind];
     const char*        what = b->kind == B_PARAM ? "a parameter" : "a let";
-    check_error(ck, 14, "Immutable", "%.*s is %s", tok_len(ck, b->tok), tok_text(ck, b->tok), what);
+    const char*        name = b->word != NULL ? b->word : tok_text(ck, b->tok);
+    int                len = b->word != NULL ? (int)strlen(name) : tok_len(ck, b->tok);
+    check_error(ck, 14, "Immutable", "%.*s is %s", len, name, what);
+}
+
+/* The value parameters whose storage the place n may lie in are written
+ * through a view. Such a parameter keeps a copy of its own (lang.md 3,
+ * "Data stacks"), since its caller's value must not change. A choice may
+ * be either of its places. Bound: a turn moves into n, no deeper than
+ * PARSE_DEPTH_MAX. */
+static void param_keep(struct checker* ck, uint32_t n) {
+    for (;;) {
+        const struct node* e = at(ck, n);
+        switch (e->kind) {
+            case N_NAME: {
+                uint32_t b = scope_find(ck, e->tok);
+                if (b != 0 && ck->scope[b].kind == B_NARROW) {
+                    b = ck->scope[b].node;
+                }
+                if (b != 0 && (ck->scope[b].kind == B_PARAM || ck->scope[b].kind == B_BLOCK_PARAM))
+                {
+                    uint32_t tok = ck->scope[b].tok;
+                    ck->kept[tok / 8] |= (uint8_t)(1u << (tok % 8));
+                }
+                return;
+            }
+            case N_PREFIX:
+                if (ck->u->toks[e->tok].kind != T_TRY) {
+                    return;
+                }
+                n = e->a;
+                break;
+            case N_FIELD:
+            case N_INDEX: n = e->a; break;
+            case N_IF:
+            case N_IFLET:
+                param_keep(ck, e->b);
+                if (e->c == 0) {
+                    return;
+                }
+                n = e->c;
+                break;
+            case N_MATCH:
+                for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
+                    param_keep(ck, at(ck, arm)->b);
+                }
+                return;
+            case N_SELECT:
+                for (uint32_t c = e->a; c != 0; c = at(ck, c)->next) {
+                    param_keep(ck, at(ck, c)->c);
+                }
+                return;
+            case N_BLOCK:
+                n = e->b;
+                if (n == 0) {
+                    return;
+                }
+                while (at(ck, n)->next != 0) {
+                    n = at(ck, n)->next;
+                }
+                break;
+            default: return;
+        }
+    }
 }
 
 /* A deprecated field is read and never written (lang.md 3, "A type that
@@ -54,8 +117,10 @@ void immutable_error(struct checker* ck, const struct place* pl) {
  * ref parameter, a view of it (view_lent, check_index), a push or a trim
  * of it. E037. An in field and the handle one names are written by their
  * record's construction alone (lang.md 2, "Binding and references"), so
- * that the view stays the handle's: the same writes are E014. */
-void field_write(struct checker* ck, const struct place* pl) {
+ * that the view stays the handle's: the same writes are E014. n is the
+ * place's expression. */
+void field_write(struct checker* ck, uint32_t n, const struct place* pl) {
+    param_keep(ck, n);
     if (pl->dep != 0) {
         uint32_t rec = ck->defs[pl->dep_rec].tok;
         uint32_t f = at(ck, pl->dep)->tok;
@@ -95,8 +160,8 @@ void field_write(struct checker* ck, const struct place* pl) {
  * asks this of the type its context expects, which reaches the value
  * through a block or a branch; a context whose type has variables expects
  * none and asks it of the type unification found (check_arg, cons_field). */
-void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl) {
-    if ((!pl->dep && !pl->slice) || t == TY_ERR || t == TY_NEVER) {
+void view_lent(struct checker* ck, uint32_t n, uint32_t want, uint32_t t, const struct place* pl) {
+    if (t == TY_ERR || t == TY_NEVER) {
         return;
     }
     uint32_t v = want;
@@ -109,7 +174,7 @@ void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place
         if (pl->slice)
             immutable_error(ck, pl);
         else
-            field_write(ck, pl);
+            field_write(ck, n, pl);
     }
 }
 
@@ -520,7 +585,7 @@ static uint32_t check_index(
         pl->dep = bp.dep;
         pl->dep_rec = bp.dep_rec;
         if (!(flags & (X_READ | X_OBJ_PLACE)) && ck->types[expected].kind != TY_SLICE) {
-            field_write(ck, pl);
+            field_write(ck, e->a, pl);
         }
         return type_new(ck, TY_VIEW, elem, 0);
     }
@@ -1206,7 +1271,7 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
         check_expr(ck, e->b, 0, 0, NULL);
         return TY_UNIT;
     }
-    field_write(ck, &pl);
+    field_write(ck, e->a, &pl);
     /* Narrowing changes the place type, never the binding's mutability. */
     if (at(ck, e->a)->kind == N_NAME && pl.bind != 0 && type_is_reference(ck, pt)) {
         const struct bind* b = &ck->scope[pl.bind];
@@ -1309,7 +1374,7 @@ static uint32_t check_return(struct checker* ck, uint32_t n) {
     {
         type_error(ck, result, v);
     } else if (fr->bindings && ck->types[result].has_var) {
-        view_lent(ck, type_subst(ck, fr->result, fr->bindings), v, &pl);
+        view_lent(ck, e->a, type_subst(ck, fr->result, fr->bindings), v, &pl);
     }
     ck->var_def = saved_var_def;
     return TY_NEVER;
@@ -1375,7 +1440,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             if (!vp.writable) {
                 immutable_error(ck, &vp);
             }
-            field_write(ck, &vp);
+            field_write(ck, e->a, &vp);
             return type_new(ck, TY_REF, v, 0);
         }
         case T_COPY: {
@@ -1899,7 +1964,7 @@ uint32_t check_expr(
             t = TY_ERR;
             break;
     }
-    view_lent(ck, expected, t, pl);
+    view_lent(ck, n, expected, t, pl);
     if (!(flags & X_OBJ_PLACE) && type_contains(ck, t, TY_OBJ)) {
         check_error(ck, 19, "Place", "an owned object field cannot be copied, use moveobj");
         t = TY_ERR;

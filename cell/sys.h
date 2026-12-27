@@ -1430,10 +1430,14 @@
     (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: its Channel to the llm cell */
+#define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, for peer= naming Home */
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
 /* An automatic boot of current: init may confirm the source build on readiness. */
 #define SYS_BOOT_WORDS_PROMOTE  4
 #define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
+/* Installed panel trial with a fallback. Require a live display before
+ * confirming current or restoring good after the last failed attempt. */
+#define SYS_BOOT_WORDS_PANEL    16
 #define SYS_BOOT_WORDS_AP_SETUP 2 /* explicitly enable AP provisioning through the agent */
 #define SYS_BOOT_WORDS_ROOT     1 /* WORDS: a boot from the boot space; cell is the slot */
 
@@ -1878,8 +1882,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         if (n != 2) {
             return -1;
         }
-        /* Home and the display use the byte-channel slots for clipboard. */
-        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD) {
+        /* The clipboard and the peer port carry bytes. */
+        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD
+            && m->flags != SYS_BOOT_CLIENT_PEER)
+        {
             m->send.tag = 1;
             m->recv.tag = 1;
         } else {

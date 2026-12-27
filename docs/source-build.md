@@ -228,9 +228,9 @@ a compositor client drew Clicker's first frame and exited 0.
    program. If deletion fails, report the store error and keep the
    candidate out of use.
 3. **Miss.** The source cell resolves the requested P against a retained
-   graph snapshot. A hash-only request checks installed and on-demand closures
-   before main, live edit sessions and historical commits. Init gives Source
-   an absolute deadline of the build budget plus 30 seconds.
+   graph snapshot. A hash-only request checks what the last preview selected,
+   then installed and on-demand closures, main, live edit sessions and
+   historical commits. Init gives Source an absolute deadline of the build budget plus 30 seconds.
    Source reserves the job budget and a one-second reply allowance.
    An expired lookup releases its graph readers and leaves the port available.
    Recompute P before

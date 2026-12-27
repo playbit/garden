@@ -1,6 +1,5 @@
 $ check app.main
 = 0
-stacks 0
 fn app.main none
 fn app.calc none
 fn app.siblings none
@@ -102,14 +101,12 @@ fn separate -> int = {
 }
 $ check app.callback
 = 0
-stacks 0
 fn app.callback none
 block app.callback:1 none
 fn lib.it.one none
 fn app.invoke {app.callback:1} none
 $ check app.inside
 = 0
-stacks 0
 fn app.inside none
 block app.inside:1 none
 fn lib.it.one none

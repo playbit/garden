@@ -1,8 +1,8 @@
 -- expect: ok
--- suspends: fn square need 0
--- suspends: fn double need 0
--- suspends: fn relay need 0
--- suspends: fn waiter need 0
+-- suspends: fn square
+-- suspends: fn double
+-- suspends: fn relay
+-- suspends: fn waiter
 -- suspends: fn main
 -- run: co: 6 9
 -- run: co: 30
@@ -17,8 +17,7 @@
 -- one receiving handle is cloned for each coroutine that reads from it. An
 -- awaited value is bound before it is printed: print writes each argument
 -- as it is evaluated, and the waiter prints while main awaits. The report
--- names every root spawn coro starts with its stack need, square's line saying it
--- never suspends.
+-- names every root spawn coro starts, square's line saying it never suspends.
 fn square n int -> int = n * n
 fn double ch rchan int -> int = { let v = try recv ch; v * 2 }
 fn relay ch rchan int, n int -> int = { let d = double ch; d + n }

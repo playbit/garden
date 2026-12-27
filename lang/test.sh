@@ -22,9 +22,8 @@
 #                        lines, in order; without the marker it is ignored
 #     -- suspends: <name>  the suspension report after it (lang.md 4, 5), one
 #                        "suspends fn f" or "suspends block f:n" line per
-#                        instance or block that suspends, a root spawn coro starts
-#                        ending in its stack need ("suspends fn f need 2";
-#                        "coro fn f need 1" when it never suspends), names
+#                        instance or block that suspends and one "coro fn f"
+#                        line per root spawn coro starts that never does, names
 #                        exactly these without the first word, in order;
 #                        without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
@@ -508,6 +507,27 @@ fn other = print (leaf 2 "ok")
 fn start = other ()
 EOF
 builds erased-edge "$OUT/erased-edge.g" "E021 wrap:2 RootEscapes a -> the result"
+
+# A parameter written through a view is copied first (docs/lang.md 3,
+# "Data stacks"), in a global's initializer too. Native G has no blocks in
+# one, so this is not in lang/test/.
+cat > "$OUT/init-block.g" <<'EOF'
+fn list n int -> buffer int = {
+  var ys = buffer int
+  push ys n
+  ys
+}
+fn nine w view int = { w[0] = 9 }
+fn both ys buffer int, f (fn buffer int -> int) -> int = {
+  let a = f ys
+  a * 10 + ys[0]
+}
+global xs buffer int = list 1
+global got int = both xs { nine it; it[0] }
+fn main = { print got "\n" }
+EOF
+builds init-block "$OUT/init-block.g"
+grep -q "v_it_[0-9]* = .*g_slot" "$OUT/init-block.c" || fail init-block "the block writes its caller's value"
 
 # Each initializer fits the visible-binding limit, including when the first
 # reads a global whose initializer has not been checked yet.

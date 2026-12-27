@@ -9,3 +9,7 @@ save of a project costs what a branch's does. A reopen takes 43–47 ms at 65 re
 [2026-12-26, branches of one history](../fs-branches.md)
 These reopens are of a program on its default store. The filesystem service
 now [opens 500 saves in 0.33 s](record-lookup.md).
+
+On an M4 Pro, on the service's archive with 40 forked branches and 400
+saves, an exact view opens in 0.4 ms and a fork takes 13–15 ms.
+[2026-12-26, small bodies kept in memory](../fs-small-bodies.md)

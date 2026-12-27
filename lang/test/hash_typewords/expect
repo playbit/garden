@@ -1,19 +1,15 @@
 $ check a.f
 = 0
-stacks 1
-fn a.f 0..0 buffer=0
+fn a.f 1 buffer=0
 $ check b.f
 = 0
-stacks 1
-fn b.f 0..0 bytes=0
+fn b.f 1 bytes=0
 $ check c.f
 = 0
-stacks 1
-fn c.f 0..0 arr=0
+fn c.f 1 arr=0
 $ check d.f
 = 0
-stacks 1
-fn d.f 0..0 bytes=0
+fn d.f 1 bytes=0
 $ hash a.f
 = 0
 4ab7035d3edb431c2b0c721b0544108f917bf5d22db33a0fb4612bce16472ac5 db12b282a5c076bcb938108df8fd41706da00261fe1b2b178337cd1467a79e54 a.f
