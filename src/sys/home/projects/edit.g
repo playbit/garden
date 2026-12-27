@@ -196,6 +196,7 @@ fn save s ref std.fs.Session, path str, q std.gateway.ThreadFiles, project int, 
     offset = offset + count
   }
   let done = fs.close s f.file fs.SYNC (std.session.request ())
+  if done.status == fs.Missing then return std.gateway.FILES_CLOSED
   if done.status != fs.Ok then return refused done.status
   let _ = send events Event { project = project, kind = Piece, token = done.info.revision, size = q.size }
   q.size

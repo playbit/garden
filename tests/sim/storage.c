@@ -353,6 +353,15 @@ void print_str(int64_t fd, const char* s) {
 }
 
 /* What host_store_open asks, which opens a real device and never runs here. */
+int boot_desktop_requested(void) {
+    return 0;
+}
+
+void boot_desktop_open(void* device) {
+    (void)device;
+    bedrock_die("unexpected desktop container in simstore");
+}
+
 int sha256_supported(uint64_t hwcap) {
     (void)hwcap;
     return 0;

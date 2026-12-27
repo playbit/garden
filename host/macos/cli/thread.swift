@@ -158,7 +158,7 @@ let FILES_LIST: UInt32 = 1, FILES_READ: UInt32 = 2, FILES_SAVE: UInt32 = 3
 let filesRefusals: [Int64: String] = [
     -1: "not a project's conversation, or not a path inside its branch",
     -301: "the person does not let agents edit this branch, or stopped it. They can allow it with Let Agents Edit on the branch's page. Say so in the conversation and stop",
-    -302: "the branch is closed. Nothing can be read or saved there",
+    -302: "the branch is closed, here or on another device. Nothing can be saved there",
     -303: "there is no such file or folder",
     -304: "conflict: the file changed after you read it, and nothing was saved. Read it again and save with its new revision",
     -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",

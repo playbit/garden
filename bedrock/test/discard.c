@@ -1,0 +1,667 @@
+/* The discard worklist in mailbox.c, up to the unbind and final release
+ * passes. All data belongs to one thread. No running cell or live queue. */
+#include "bedrock/cap.c"
+#include "bedrock/mem.h"
+#include "bedrock/test/trial.h"
+
+int bedrock_locked(void) {
+    return 1;
+}
+_Noreturn void host_exit_group(int64_t code) {
+    linux_exit_group(code);
+}
+
+enum {
+    ENDPOINTS = 512,
+    ROWS = 2 + 2 * ENDPOINTS,
+    RECORDS = ENDPOINTS * SYS_CHANNEL_DEPTH,
+    MEMORY = 0,
+    SPACE = 1
+};
+#include "bedrock/test/reach.h"
+
+enum {
+    DONE = 1,
+    START,
+    CLOSED,
+    RELEASE,
+    REPAY,
+    CASCADE,
+    POP,
+    DRAINED,
+    RETURN_CLAIM,
+    CLIPBOARD_CLOSED,
+    UDP_CLOSED,
+    PORT_CLOSED
+};
+struct discard {
+    uint64_t bits, action;
+    uint32_t work, budget, active, head;
+    uint32_t count, first, pending, ncaps;
+    uint32_t next, top, receivers, discarded;
+};
+_Static_assert(
+    sizeof(struct discard) == 64 && SYS_CHANNEL_DEPTH == 16 && SYS_MSG_CAPS == 8
+        && SYS_OBJ_MEMORY == 1 && SYS_OBJ_CHANNEL == 2 && SYS_OBJ_SPACE == 3 && SYS_RIGHT_RECV == 8
+        && OBJECT_OWNER_BEDROCK == UINT32_MAX,
+    "mailbox_discard.g");
+extern void     g_mailbox_discard(struct discard*, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef int64_t attempt(void);
+extern int64_t  probe_abi(void*, void*, void*, attempt*);
+
+struct effect {
+    uint64_t a, b;
+    uint32_t kind, index;
+};
+
+static struct fixture {
+    struct object  rows[ROWS];
+    uint8_t        marks[ROWS];
+    uint32_t       order[ROWS], candidates[ROWS], found, lost;
+    struct message records[RECORDS];
+    uint64_t       used[RECORDS / 64];
+    struct share   payer, parent;
+    uint32_t       list[ENDPOINTS], work;
+    uint32_t       first, top, reserved;
+    /* At most one note and one pop per message, one release and one
+     * loan return per attachment, three closes and a completion per endpoint. */
+    struct effect effects[RECORDS * (2 + 2 * SYS_MSG_CAPS) + 4 * ENDPOINTS];
+    uint32_t      neffects;
+} state, expected;
+
+static void record(uint32_t kind, uint32_t index, uint64_t a, uint64_t b) {
+    if (state.neffects >= sizeof state.effects / sizeof state.effects[0])
+        finish("too many effects\n");
+    state.effects[state.neffects++] = (struct effect){ a, b, kind, index };
+}
+
+/* Capture the calls to note_push and loan_return, before cell lookup.
+ * All Space and Memory attachments have an outside holder. Channel
+ * attachments carry only RECV. Record release before returning a loan. */
+static void note(const struct message* m) {
+    record(CLOSED, m->sender, m->sender_handle, m->seq);
+}
+
+static __attribute__((noinline)) uint32_t release_cap(const struct msg_cap* k, bool repay) {
+    if (repay)
+        share_repay(&state.payer, 1);
+    uint32_t closed = object_release(k->object, k->rights);
+    record(repay ? REPAY : RELEASE, k->object, k->rights, closed);
+    if (k->claim.handle)
+        record(RETURN_CLAIM, k->claim.lender, k->claim.handle, k->claim.incarnation);
+    return closed;
+}
+
+/* C reference for the first loop of mailbox_discard and discard_caps.
+ * Use the real FIFO, hold and share operations. Record the calls out
+ * to the shell in order, including the end of an empty queue. */
+static __attribute__((noinline)) int64_t c_discard(void) {
+    uint32_t left = ENDPOINTS;
+    while (state.work) {
+        if (state.work > left)
+            finish("C worklist bound\n");
+        left--;
+        uint32_t      e = state.list[--state.work];
+        struct queue* q = object_queue(e);
+        while (q->count) {
+            struct message* m = queue_peek(q);
+            if (m->pending) {
+                m->pending = 0;
+                note(m);
+            }
+            for (uint32_t i = 0; i < m->ncaps; i++) {
+                const struct msg_cap* k = &m->caps[i];
+                struct object*        o = object_at(k->object);
+                bool     repay = m->payer != OBJECT_OWNER_BEDROCK && o->kind == SYS_OBJ_SPACE;
+                uint32_t closed = release_cap(k, repay);
+                if ((closed & ENDPOINT_NO_RECEIVERS) && !o->discarded) {
+                    if (state.work == left)
+                        finish("C cascade bound\n");
+                    o->discarded = 1;
+                    state.list[state.work++] = k->object;
+                }
+            }
+            record(POP, e, m->seq, q->records[q->head]);
+            queue_pop(q);
+        }
+        record(DRAINED, e, 0, 0);
+    }
+    return 1;
+}
+
+struct front {
+    uint32_t              id;
+    struct message*       m;
+    const struct msg_cap* cap;
+    struct object*        object;
+};
+
+/* Only read a checked front record and attachment. A zero action
+ * rejects this step before the shell applies any of its effects. */
+static uint64_t choose(struct discard* x, struct queue* q, struct front* f) {
+    if (q && q->count) {
+        if (q->head >= SYS_CHANNEL_DEPTH || q->count > SYS_CHANNEL_DEPTH || !q->reserved)
+            return 0;
+        uint32_t id = q->records[q->head];
+        if (id >= io_top || id >= RECORDS)
+            return 0;
+        f->id = id;
+        x->bits = io_used[id / 64];
+        if (!(x->bits & (UINT64_C(1) << (id % 64))))
+            return 0;
+        f->m = &messages[id];
+        x->pending = f->m->pending;
+        x->ncaps = f->m->ncaps;
+        if (x->next < x->ncaps && x->ncaps <= SYS_MSG_CAPS) {
+            f->cap = &f->m->caps[x->next];
+            if (f->cap->object >= object_made)
+                return 0;
+            f->object = &objects[f->cap->object];
+            x->receivers = f->object->receivers;
+            x->discarded = f->object->discarded;
+        }
+    }
+    x->action = 0;
+    g_mailbox_discard(
+        x,
+        f->id,
+        f->object ? f->object->kind : 0,
+        f->cap ? f->cap->rights : 0,
+        f->m ? f->m->payer : 0);
+    return x->action;
+}
+
+static __attribute__((noinline)) int64_t shell_discard(void) {
+    struct discard x = {
+        .work = state.work, .budget = ENDPOINTS, .top = io_top, .first = io_first
+    };
+    struct queue* q = NULL;
+    uint32_t      e = 0;
+    /* Start and finish, then at most a note, eight releases and a pop
+     * per message, plus one final DONE for the entire worklist. */
+    const uint32_t limit = ENDPOINTS * (2 + SYS_CHANNEL_DEPTH * (2 + SYS_MSG_CAPS));
+    for (uint32_t step = 0; step <= limit; step++) {
+        struct front f = { 0 };
+        switch (choose(&x, q, &f)) {
+            case DONE:
+                if (q || x.work)
+                    finish("unfinished discard\n");
+                state.work = x.work;
+                return 1;
+            case START:
+                if (q || x.work >= ENDPOINTS)
+                    finish("bad worklist index\n");
+                e = state.list[x.work];
+                q = object_queue(e);
+                x.head = q->head;
+                x.count = q->count;
+                break;
+            case CLOSED:
+                if (!f.m || x.pending)
+                    finish("bad notice\n");
+                f.m->pending = (uint16_t)x.pending;
+                note(f.m);
+                break;
+            case REPAY:
+            case RELEASE:
+            case CASCADE:
+                if (!f.cap || x.work > ENDPOINTS || (x.action == CASCADE && !x.work))
+                    finish("bad attachment action\n");
+                (void)release_cap(f.cap, x.action == REPAY);
+                if (x.action == CASCADE) {
+                    f.object->discarded = 1;
+                    state.list[x.work - 1] = f.cap->object;
+                }
+                break;
+            case POP:
+                if (!f.m || x.head >= SYS_CHANNEL_DEPTH || x.count >= SYS_CHANNEL_DEPTH)
+                    finish("bad pop\n");
+                record(POP, e, f.m->seq, f.id);
+                io_used[f.id / 64] = x.bits;
+                io_first = x.first;
+                q->head = x.head;
+                q->count = x.count;
+                break;
+            case DRAINED:
+                if (!q || q->count)
+                    finish("queue still occupied\n");
+                record(DRAINED, e, 0, 0);
+                q = NULL;
+                break;
+            default: return -1;
+        }
+    }
+    finish("G step bound\n");
+}
+
+static void setup(uint32_t n) {
+    memset(&state, 0, sizeof state);
+    objects = state.rows;
+    object_top = object_made = 2 + 2 * n;
+    reach_count = 0;
+    reached = state.marks;
+    reach_list = state.order;
+    messages = state.records;
+    io_used = state.used;
+    io_top = io_first = 0;
+    io_reserved = n * SYS_CHANNEL_DEPTH;
+    message_seq = 0;
+    objects[MEMORY] = (struct object){ .kind = SYS_OBJ_MEMORY, .holds = 1 };
+    objects[SPACE] =
+        (struct object){ .kind = SYS_OBJ_SPACE, .holds = 1, .owner = OBJECT_OWNER_BEDROCK };
+    for (uint32_t e = 2; e < object_made; e += 2) {
+        objects[e] =
+            (struct object){ .kind = SYS_OBJ_CHANNEL, .peer = e + 1, .queue.reserved = true };
+        objects[e + 1] =
+            (struct object){ .kind = SYS_OBJ_CHANNEL, .peer = e, .holds = 1, .senders = 1 };
+    }
+}
+
+static void list(uint32_t e) {
+    if (state.work == ENDPOINTS || objects[e].discarded)
+        finish("bad initial worklist\n");
+    objects[e].discarded = 1;
+    state.list[state.work++] = e;
+}
+
+/* The two loops around mailbox_discard in cell_finish. Capture the
+ * requests to the three services in call order. No callback runs. */
+static void closes(uint32_t e) {
+    record(CLIPBOARD_CLOSED, e, 0, 0);
+    record(UDP_CLOSED, e, 0, 0);
+    record(PORT_CLOSED, e, 0, 0);
+}
+
+static __attribute__((noinline)) int64_t c_collect(void) {
+    state.lost = reach_unreached(state.candidates);
+    for (uint32_t i = 0; i < state.lost; i++) {
+        uint32_t e = state.candidates[i];
+        list(e);
+        closes(e);
+    }
+    c_discard();
+    for (uint32_t i = 0; i < state.lost; i++)
+        if (endpoint_receiving(state.candidates[i]))
+            finish("C retained a receiver\n");
+    return 1;
+}
+
+enum { ADVANCE = 1, APPEND, DRAIN, VERIFIED };
+struct handoff {
+    uint64_t phase, action;
+    uint32_t count, limit, work, cursor;
+    uint32_t index, previous, top, kind;
+    uint32_t receivers, discarded, reached, queued;
+};
+_Static_assert(sizeof(struct handoff) == 64 && SYS_OBJ_CHANNEL == 2, "mailbox_handoff.g");
+extern void g_mailbox_handoff(struct handoff*);
+
+/* One visit per candidate and one end turn per pass. Only the private
+ * sweep is read across the drain. Object rows stay allocated here. */
+static __attribute__((noinline)) int64_t shell_handoff(void) {
+    struct handoff x = {
+        .count = state.lost, .limit = ENDPOINTS, .work = state.work, .top = object_top
+    };
+    for (uint32_t i = 0; i < 3 * (ENDPOINTS + 1); i++) {
+        struct object* o = NULL;
+        uint32_t       e = 0;
+        if (x.cursor < x.count) {
+            if (x.cursor >= ROWS)
+                return -1;
+            e = state.candidates[x.cursor];
+            if (e >= object_top || e >= ROWS)
+                return -1;
+            o = &objects[e];
+            x.index = e;
+            x.previous = x.cursor ? state.candidates[x.cursor - 1] : 0;
+            x.kind = o->kind;
+            x.receivers = o->receivers;
+            x.discarded = o->discarded;
+            x.reached = reached[e];
+            x.queued = o->kind == SYS_OBJ_CHANNEL ? o->queue.count : 0;
+        }
+        x.action = 0;
+        g_mailbox_handoff(&x);
+        switch (x.action) {
+            case ADVANCE: break;
+            case APPEND:
+                if (!o || state.work >= ENDPOINTS || x.work != state.work + 1)
+                    finish("bad append\n");
+                o->discarded = 1;
+                state.list[state.work++] = e;
+                closes(e);
+                break;
+            case DRAIN:
+                if (shell_discard() != 1)
+                    return -1;
+                x.work = state.work;
+                break;
+            case VERIFIED: return 1;
+            default:       return -1;
+        }
+    }
+    finish("handoff step bound\n");
+}
+
+static __attribute__((noinline)) int64_t shell_collect(void) {
+    uint32_t n = shell_reach(state.candidates);
+    if (n == UINT32_MAX)
+        return -1;
+    state.lost = n;
+    if (shell_handoff() != 1)
+        return -1;
+    if (state.work)
+        finish("undrained worklist\n");
+    return 1;
+}
+
+static struct message* push(uint32_t e, bool pending) {
+    struct message* m = queue_push(object_queue(e), (const uint8_t*)"x", 1, NULL, 0, e, 1, 65537);
+    if (!m)
+        finish("overfull fixture\n");
+    m->pending = pending;
+    m->payer = 0;
+    return m;
+}
+
+static struct msg_cap* attach(struct message* m, uint32_t object, uint32_t rights) {
+    if (m->ncaps == SYS_MSG_CAPS)
+        finish("too many grants\n");
+    object_hold(object, rights);
+    if (object == SPACE && m->payer != OBJECT_OWNER_BEDROCK) {
+        state.payer.parent = &state.parent;
+        share_pay(&state.payer, 1);
+    }
+    struct msg_cap* k = &m->caps[m->ncaps++];
+    k->object = object;
+    k->rights = rights;
+    return k;
+}
+
+static void snapshot(void) {
+    state.found = reach_count;
+    state.first = io_first;
+    state.top = io_top;
+    state.reserved = io_reserved;
+}
+
+static void compare(attempt* c, attempt* g) {
+    static struct fixture initial;
+    snapshot();
+    memcpy(&initial, &state, sizeof state);
+    if (probe_abi(NULL, NULL, NULL, c) != 1)
+        finish("bad C discard\n");
+    snapshot();
+    memcpy(&expected, &state, sizeof state);
+    memcpy(&state, &initial, sizeof state);
+    reach_count = state.found;
+    io_first = state.first;
+    io_top = state.top;
+    io_reserved = state.reserved;
+    if (probe_abi(NULL, NULL, NULL, g) != 1)
+        finish("bad G discard\n");
+    snapshot();
+    if (memcmp(&expected, &state, sizeof state))
+        finish("wrong discard state or effect order\n");
+}
+
+static void directed(void) {
+    setup(1);
+    compare(c_discard, shell_discard);
+    list(2);
+    compare(c_discard, shell_discard);
+
+    /* The front wraps. Two releases list 4 then 6. Finish 2 before
+     * draining 6 then 4. The first RECV on 4 leaves another holder. */
+    setup(3);
+    object_queue(2)->head = SYS_CHANNEL_DEPTH - 1;
+    struct message* m = push(2, true);
+    attach(m, 4, SYS_RIGHT_RECV);
+    attach(m, 4, SYS_RIGHT_RECV);
+    attach(m, 6, SYS_RIGHT_RECV);
+    attach(m, MEMORY, SYS_RIGHT_READ)->claim = (struct loan_claim){
+        .lender = m->sender, .handle = 65538, .incarnation = m->sender_incarnation
+    };
+    attach(m, SPACE, SYS_RIGHT_SNAPSHOT);
+    attach(push(2, true), MEMORY, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    m = push(4, false);
+    m->payer = m->sender = OBJECT_OWNER_BEDROCK;
+    attach(m, SPACE, SYS_RIGHT_READ);
+    push(6, true);
+    list(2);
+    compare(c_discard, shell_discard);
+    if (state.work || state.payer.objects || state.parent.below || state.used[0]
+        || objects[MEMORY].holds != 1 || objects[MEMORY].writers || !state.neffects
+        || state.effects[state.neffects - 1].index != 4)
+        finish("wrong cascade\n");
+
+    /* Reachability already listed both sides of a cycle. Neither
+     * final RECV may put an endpoint on the worklist twice. */
+    setup(2);
+    attach(push(2, false), 4, SYS_RIGHT_RECV);
+    attach(push(4, true), 2, SYS_RIGHT_RECV);
+    list(2);
+    list(4);
+    compare(c_discard, shell_discard);
+
+    /* A live record above a shrunken reservation stays where it is. */
+    setup(1);
+    m = push(2, false);
+    messages[64] = *m;
+    messages[64].payload = messages[64].small;
+    object_queue(2)->records[0] = 64;
+    io_top = 65;
+    io_used[0] = 0;
+    io_used[1] = 1;
+    list(2);
+    compare(c_discard, shell_discard);
+
+    /* All steps for one FIFO. The adjacent live record must survive. */
+    setup(2);
+    for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH; i++) {
+        m = push(2, true);
+        for (uint32_t j = 0; j < SYS_MSG_CAPS; j++)
+            attach(m, SPACE, SYS_RIGHT_SNAPSHOT);
+    }
+    push(4, false);
+    object_hold(4, SYS_RIGHT_RECV);
+    list(2);
+    compare(c_discard, shell_discard);
+    if (io_used[0] != (UINT64_C(1) << SYS_CHANNEL_DEPTH) || object_queue(4)->count != 1)
+        finish("discard touched another queue\n");
+}
+
+static void invalid(void) {
+    setup(1);
+    struct message* m = push(2, true);
+    m->ncaps = SYS_MSG_CAPS + 1;
+    list(2);
+    snapshot();
+    memcpy(&expected, &state, sizeof state);
+    int64_t result = shell_discard();
+    snapshot();
+    if (result != -1 || memcmp(&state, &expected, sizeof state))
+        finish("accepted excess attachments\n");
+    struct discard x = { .active = 1, .count = 1, .top = 1 };
+    g_mailbox_discard(&x, 0, 0, 0, 0);
+    if (x.action)
+        finish("accepted free record\n");
+    x.bits = 1;
+    x.ncaps = x.receivers = 1;
+    g_mailbox_discard(&x, 0, SYS_OBJ_CHANNEL, SYS_RIGHT_RECV, 0);
+    if (x.action)
+        finish("accepted cascade past budget\n");
+}
+
+static void root(uint32_t e) {
+    object_hold(e, SYS_RIGHT_RECV);
+    objects[e].dormant_receivers++;
+}
+
+static void connected(void) {
+    /* A cycle, a second cycle kept by a dormant receiver, and one
+     * earlier entry. Mark both orphans before dropping either RECV. */
+    setup(5);
+    struct message* m = push(2, true);
+    attach(m, 4, SYS_RIGHT_RECV);
+    attach(m, SPACE, SYS_RIGHT_SNAPSHOT);
+    attach(push(4, false), 2, SYS_RIGHT_RECV);
+    root(6);
+    attach(push(6, false), 8, SYS_RIGHT_RECV);
+    attach(push(8, true), 6, SYS_RIGHT_RECV);
+    attach(push(10, true), 4, SYS_RIGHT_RECV);
+    list(10);
+    compare(c_collect, shell_collect);
+    if (state.lost != 2 || state.candidates[0] != 2 || state.candidates[1] != 4 || state.found != 2
+        || state.payer.objects || state.work || state.neffects < 7 || state.effects[0].index != 2
+        || state.effects[3].index != 4 || state.effects[6].kind != RELEASE
+        || state.effects[state.neffects - 1].index != 10 || objects[6].discarded
+        || objects[8].discarded || !object_queue(8)->count)
+        finish("wrong cycle handoff\n");
+    for (uint32_t i = 0; i < 6; i++)
+        if (state.effects[i].kind != CLIPBOARD_CLOSED + i % 3)
+            finish("wrong service close order\n");
+    uint32_t effects = state.neffects;
+    compare(c_collect, shell_collect);
+    if (state.lost || state.neffects != effects)
+        finish("repeated close\n");
+
+    /* Even an empty sweep must drain earlier work. */
+    setup(1);
+    push(2, false);
+    list(2);
+    compare(c_collect, shell_collect);
+    if (state.lost || state.work || io_used[0])
+        finish("skipped prior discard\n");
+}
+
+static void refused(void) {
+    memcpy(&expected, &state, sizeof state);
+    if (shell_handoff() != -1 || memcmp(&expected, &state, sizeof state))
+        finish("bad sweep applied\n");
+}
+
+static void invalid_handoff(void) {
+    setup(2);
+    root(2);
+    object_queue(2)->count = SYS_CHANNEL_DEPTH + 1;
+    list(4);
+    if (shell_collect() != -1 || state.work != 1 || state.neffects)
+        finish("drained after failed walk\n");
+
+    setup(2);
+    attach(push(2, false), 4, SYS_RIGHT_RECV);
+    attach(push(4, false), 2, SYS_RIGHT_RECV);
+    state.lost = 2;
+    state.candidates[0] = state.candidates[1] = 2;
+    refused();
+    state.candidates[0] = 4;
+    refused();
+    state.candidates[0] = 2;
+    state.candidates[1] = object_top;
+    refused();
+    state.candidates[1] = 4;
+    objects[4].discarded = 1;
+    refused();
+    objects[4].discarded = 0;
+    reached[4] = 1;
+    refused();
+    reached[4] = 0;
+    state.work = ENDPOINTS - 1;
+    refused();
+
+    /* A bad attachment in the first queue drained stops the trial
+     * after both closes, before releasing a grant. */
+    state.work = 0;
+    queue_peek(object_queue(4))->ncaps = SYS_MSG_CAPS + 1;
+    if (shell_collect() != -1 || state.neffects != 6 || !objects[2].discarded
+        || !objects[4].discarded)
+        finish("missed discard refusal\n");
+
+    /* An unaccounted holder survives the drain. The postcondition
+     * fails after the effects, just where untakeable_check would. */
+    setup(1);
+    attach(push(2, false), 2, SYS_RIGHT_RECV);
+    object_hold(2, SYS_RIGHT_RECV);
+    if (shell_collect() != -1 || state.work || !state.neffects || !endpoint_receiving(2))
+        finish("missed retained receiver\n");
+}
+
+static void cycle(bool kept) {
+    setup(ENDPOINTS);
+    for (uint32_t e = 2; e < object_made; e += 2)
+        attach(push(e, false), e + 2 == object_made ? 2 : e + 2, SYS_RIGHT_RECV);
+    if (kept)
+        root(2);
+}
+
+static void batch(bool cascade) {
+    setup(ENDPOINTS);
+    for (uint32_t e = 2; e < object_made; e += 2) {
+        for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH; i++) {
+            bool            last = i == SYS_CHANNEL_DEPTH - 1;
+            struct message* m = push(e, cascade && last);
+            if (cascade) {
+                if (last && e + 2 < object_made)
+                    attach(m, e + 2, SYS_RIGHT_RECV);
+                else
+                    attach(m, SPACE, SYS_RIGHT_SNAPSHOT);
+            }
+        }
+        if (!cascade || e == 2)
+            list(e);
+    }
+}
+
+/* Prepare identical inputs and compare every byte outside the timer. */
+typedef void                              prepare(bool);
+static __attribute__((noinline)) uint64_t sample(attempt* run, prepare* build, bool flag) {
+    build(flag);
+    uint64_t start = ticks();
+    int64_t  result = run();
+    uint64_t elapsed = ticks() - start;
+    snapshot();
+    if (result != 1 || memcmp(&expected, &state, sizeof state))
+        finish("wrong batch\n");
+    return elapsed;
+}
+
+static void pairs(attempt* c, attempt* g, prepare* build, bool flag, uint32_t count) {
+    begin_samples(count);
+    for (uint32_t i = 0; i < 10; i++) {
+        uint64_t first = sample(i & 1 ? g : c, build, flag);
+        uint64_t next = sample(i & 1 ? c : g, build, flag);
+        print_pair(i, first, next);
+    }
+}
+
+_Noreturn void bedrock_main(uint64_t* sp) {
+    (void)sp;
+    side_bytes = 24;
+    directed();
+    invalid();
+    connected();
+    invalid_handoff();
+    for (uint32_t cascade = 0; cascade <= 1; cascade++) {
+        batch(cascade);
+        compare(c_discard, shell_discard);
+        if (state.work || io_first || state.payer.objects || state.payer.parent
+            || state.parent.below || objects[SPACE].holds != 1 || objects[SPACE].snapshot_holds)
+            finish("incomplete discard\n");
+        for (uint32_t i = 0; i < RECORDS / 64; i++)
+            if (io_used[i])
+                finish("record still in use\n");
+        print_str(BEDROCK_STDERR, cascade ? "cascade " : "buffered ");
+        pairs(c_discard, shell_discard, batch, cascade, RECORDS);
+    }
+    for (uint32_t kept = 0; kept <= 1; kept++) {
+        cycle(kept);
+        compare(c_collect, shell_collect);
+        if (state.lost != (kept ? 0 : ENDPOINTS) || state.found != (kept ? ENDPOINTS : 0)
+            || state.neffects != (kept ? 0 : 6 * ENDPOINTS))
+            finish("wrong cycle counts\n");
+        print_str(BEDROCK_STDERR, kept ? "kept " : "orphan ");
+        pairs(c_collect, shell_collect, cycle, kept, 1);
+    }
+    finish("discard comparison passed\n");
+}

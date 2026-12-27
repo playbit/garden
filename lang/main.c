@@ -678,6 +678,12 @@ int main(int argc, char** argv) {
         fputs("lang: out of memory\n", stderr);
         return 2;
     }
+    /* A source cell builds one program after another in this memory, so no
+     * pass may count on finding it zero. lang/test.sh sets a byte to fill it
+     * with. */
+    const char* fill = getenv("LANG_TEST_FILL");
+    if (fill != NULL)
+        memset(arena, atoi(fill), unit + run);
     struct unit u;
     run_unit(&u, arena, !plain, &wrong);
     char src_dir[4096];

@@ -110,9 +110,10 @@ def standalone_command(line, directory=Path("/garden-dev")):
         require(directory == Path("/garden-dev") and stores == ["store=/sd/garden.store"] and programs.strip(),
                 "Build pi5-kms with PI5_STORE=installed or PI5_STORE=1")
         store = Path("/garden.store")
+    size = (1 << 30) + (8192 if directory == shared else 0)
     st = store.lstat()
     require(st.st_mode == stat.S_IFREG | 0o600 and st.st_uid == st.st_gid == 0
-            and st.st_nlink == 1 and st.st_size == 1 << 30 and st.st_blocks >= 1 << 21,
+            and st.st_nlink == 1 and st.st_size == size and st.st_blocks >= size // 512,
             f"Provision {store} first")
     if "pi5debug=1" in args or "watchdog.open_timeout=0" in args:
         return line
@@ -327,6 +328,104 @@ def upgrade(action):
         raise SystemExit("Unknown installation command")
 
 
+shared = Path("/garden-shared")
+images = (boot / "garden-shared-a", boot / "garden-shared-b")
+
+
+def shared_identity(image, command):
+    content = bytes.fromhex(digest(image / "garden8.img") + digest(image / "garden.cpio"))
+    return hashlib.sha256(b"GRDNPI01" + content + command.encode()).hexdigest()
+
+
+def shared_source(name):
+    require(name in ("a", "b"), "Expected source profile a or b")
+    profile = a if name == "a" else b
+    directory = slot if name == "a" else bank
+    line = (directory / "garden.txt").read_text()
+    require(f"store=/sd{profile}/store" in line.split(), "Expected an installed desktop")
+    standalone_command(line, profile)
+    return profile
+
+
+def shared_settings(image):
+    return firmware(original.read_bytes(), saved_trial.read_text().splitlines(), image.name)
+
+
+def check_shared(image, info):
+    # Check only the selected image. Returning must work if its peer is gone.
+    n = images.index(image)
+    for i, name in enumerate(assets):
+        require(digest(image / name) == info["files"][n * len(assets) + i][1], f"Changed {name}")
+    line = (image / "garden.txt").read_text()
+    require(standalone_command(line, shared) == line, "Unexpected shared command")
+    command, sep, identity = line.strip().rpartition(" desktop=")
+    require(sep and "desktop=" not in command and identity == shared_identity(image, command),
+            "Wrong shared image")
+    with (shared / "store").open("rb") as f:
+        data = f.read(136)
+    require(data[:8] == b"GRDNDS01" and hashlib.sha256(data[:104]).digest() == data[104:]
+            and data[40 + n * 32:72 + n * 32].hex() == identity
+            and digest(shared / "build-cache.key") == info["key"], "Wrong shared profile")
+
+
+def stage_shared():
+    require(not any(os.path.lexists(p) for p in (shared, *images)), "Shared trial already exists")
+    saved = trial.read_bytes()
+    require(saved in (development_trial(), shared_settings(bank)), "Unknown pending trial")
+    with gzip.GzipFile(fileobj=sys.stdin.buffer) as stream:
+        info = json.loads(stream.readline(4096))
+        source = shared_source(info["source"])
+        require(digest(source / "store") == info["original"]
+                and digest(source / "build-cache.key") == info["key"], "Source profile changed")
+        files = info["files"]
+        require(len(files) == len(images) * len(assets)
+                and all(0 < size <= 128 << 20 for size, _ in files)
+                and sum(size for size, _ in files) + (1 << 20) < shutil.disk_usage(boot).free
+                and shutil.disk_usage("/").free > 2 << 30, "Check shared trial size")
+        shared.mkdir(mode=0o700)
+        (shared / "saved.txt").write_bytes(saved)
+        shutil.copyfile(source / "build-cache.key", shared / "build-cache.key")
+        receive(stream, shared / "store", (1 << 30) + 8192, info["copy"])
+        entries = iter(files)
+        for image in images:
+            image.mkdir()
+            for name in assets:
+                receive(stream, image / name, *next(entries))
+            check_shared(image, info)
+        require(not stream.read(1), "Trailing bytes in shared trial")
+    (shared / "receipt.json").write_text(json.dumps(info))
+    os.sync()
+    print("Shared trial staged. Boot settings unchanged.")
+
+
+def shared_action(action):
+    check_root()
+    os.umask(0o077)
+    check_saved(False)
+    require(config.read_bytes() == candidate.read_bytes() ==
+            firmware(original.read_bytes(), saved_trial.read_text().splitlines()),
+            "Expected original default with Pi OS recovery")
+    if action in ("shared-copy-a", "shared-copy-b"):
+        source = shared_source(action[-1])
+        print(digest(source / "store"), flush=True)
+        snapshot(source)
+    elif action == "shared-stage":
+        stage_shared()
+    else:
+        saved = (shared / "saved.txt").read_bytes()
+        require(saved in (development_trial(), shared_settings(bank))
+                and trial.read_bytes() in (saved, *(shared_settings(i) for i in images)),
+                "Unexpected pending trial")
+        if action == "shared-restore":
+            publish(trial, saved)
+        else:
+            require(action in ("shared-a", "shared-b"), "Unknown shared trial")
+            image = images[action == "shared-b"]
+            check_shared(image, json.loads((shared / "receipt.json").read_text()))
+            publish(trial, shared_settings(image))
+            print("Selected for one boot with sudo reboot '0 tryboot'.")
+
+
 def check_board():
     require(os.geteuid() == 0 and boot.is_mount() and not (boot / "autoboot.txt").exists()
             and Path("/proc/device-tree/model").read_bytes().startswith(b"Raspberry Pi 5 Model B"),
@@ -341,7 +440,9 @@ def check_root():
 if __name__ == "__main__":
     check_board()
     require(len(sys.argv) == 2, "Expected one installation command")
-    if sys.argv[1] == "stage":
+    if sys.argv[1].startswith("shared-"):
+        shared_action(sys.argv[1])
+    elif sys.argv[1] == "stage":
         check_root()
         stage()
     elif sys.argv[1] in ("enable", "restore"):

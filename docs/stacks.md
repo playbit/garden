@@ -123,10 +123,11 @@ sequenceDiagram
     A->>W: scope ends, give stack 0
 ```
 
-A function's result keeps the stacks it lies on, and the caller owns them
-from then on. `spawn coro` claims only for the arguments it copies. A
-finished coroutine keeps only what its result lies on, until `await` copies
-it or the task is dropped. Globals on stacks hold theirs from the start.
+The example shows the C path. A function's result keeps the stacks it
+lies on, and the caller owns them from then on. `spawn coro` claims
+only for the arguments it copies. A finished coroutine keeps only what
+its result lies on, until `await` copies it or the task is dropped.
+Globals on stacks hold theirs from the start.
 
 The two compilers record ownership in different places.
 
@@ -139,6 +140,9 @@ The two compilers record ownership in different places.
 | Coroutine | Masks in its frame | Bytes on its own machine stack |
 
 So native G can hold more stacks at once than the C path for the same source.
+The [forwarding plan](lang_plan.md#passing-and-returning-values) uses
+these same owner records. Passing an address to another function leaves
+the slot claimed. Exactly one owner must eventually give it back.
 
 When all 64 hold a value, the claim ends the cell and names the function and
 its statement:

@@ -177,8 +177,7 @@ static bool op_parse(char* line, struct op* o) {
 
 static jmp_buf failed;
 static char    failure[ANSWER_MAX];
-static bool    talk;      /* say each operation and its answer */
-static bool    exploring; /* count a known fault and go on */
+static bool    talk; /* say each operation and its answer */
 
 /* The message up to its first colon names the check. Reduction keeps it. */
 static _Noreturn __attribute__((format(printf, 1, 2))) void fail(const char* format, ...) {
@@ -1101,8 +1100,7 @@ static int stops; /* cuts and refusals that struck in this scenario */
 /* Of every process. */
 static struct {
     _Atomic uint64_t scenarios, ops, deliveries, shows, boots, cuts, answers[KINDS][20];
-    _Atomic uint64_t excused; /* late saves that met the known fault */
-    _Atomic uint64_t digest;  /* of every answer, so that two runs can be compared */
+    _Atomic uint64_t digest; /* of every answer, so that two runs can be compared */
 }* totals;
 
 /* Give the device far bytes and ask it to take them. */
@@ -1561,6 +1559,16 @@ static bool vouched(const struct replica* r, const struct set* holds) {
     return false;
 }
 
+/* Did an open branch come without some of what it holds? Only a closed branch
+ * gives contents up, so its close is on its way, and nothing is saved there. */
+static bool closing(const struct replica* r, int64_t id, const char* s, size_t n) {
+    struct set missing = without(r), holds = covers_of(s, n);
+    for (int i = 0; i < save_count; i++) /* also with too many saves to list, or as an entry */
+        if ((saves[i].branch ? saves[i].branch : saves[i].file) == id)
+            set_add(&holds, i);
+    return id != INT64_MAX && set_meets(&missing, &holds);
+}
+
 /* The answers that an operation may have when the store refuses nothing, a
  * bit each. All that stands in its way is in what the device shows. */
 static uint32_t answers_of(const struct replica* r, const struct op* o) {
@@ -1625,11 +1633,13 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             if (pinned[d][a[0]])
                 return DENIED;
             s = section(r->shown, held_branch[d][a[0]], &n);
-            return !s                          ? MISSING
-                 : unlisted(s, n, paths[a[1]]) ? unknown
-                 : forgone(s, n, file_at(s, n, paths[a[1]]))
-                     ? UNAVAILABLE
-                     : OK;
+            if (!s)
+                return MISSING;
+            bool late = closing(r, held_branch[d][a[0]], s, n);
+            return unlisted(s, n, paths[a[1]])               ? unknown & ~OK
+                 : forgone(s, n, file_at(s, n, paths[a[1]])) ? UNAVAILABLE
+                 : late                                      ? MISSING
+                                                             : OK;
         }
         default: break;
     }
@@ -1663,15 +1673,22 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
     }
     if (unlisted(s, n, paths[a[1]])
         || ((o->kind == MOVE || o->kind == COPY) && unlisted(s, n, paths[a[2]])))
-        return unknown;
-    int64_t      file = file_at(s, n, paths[a[1]]);
-    struct entry e;
+        /* What is there already changes nothing, and that is no save. */
+        return o->kind == KIND || (o->kind == MOVE && a[1] == a[2]) ? unknown : unknown & ~OK;
+    const uint32_t done = closing(r, id, s, n) ? MISSING : OK;
+    int64_t        file = file_at(s, n, paths[a[1]]);
+    struct entry   e;
     if (!file)
-        return o->kind == SAVE ? OK : MISSING;
+        return o->kind == SAVE ? done : MISSING;
     if (forgone(s, n, file))
         return UNAVAILABLE;
     if (o->kind == SAVE)
-        return OK;
+        return done;
+    if (o->kind == KIND) {
+        char   kind[32];
+        size_t w = (size_t)snprintf(kind, sizeof kind, " kind v%d", 2 * a[2]);
+        return entry_of(s, n, file, &e) && same_bytes(e.kind, e.kind_size, kind, w) ? OK : done;
+    }
     if (o->kind == MOVE || o->kind == COPY) {
         char folder[64];
         snprintf(folder, sizeof folder, "%s", paths[a[2]]);
@@ -1687,12 +1704,14 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
         if (o->kind == COPY && onto == file)
             return OCCUPIED;
         if (onto != file && forgone(s, n, onto))
-            return OK | OCCUPIED; /* by what is in it, and that isn't listed */
-        for (const char* at = s; onto && onto != file && entry_next(&at, s + n, &e);)
+            return done | OCCUPIED; /* by what is in it, and that isn't listed */
+        if (onto == file)
+            return OK; /* it is there already, which is no save */
+        for (const char* at = s; onto && entry_next(&at, s + n, &e);)
             if (e.parent == onto)
                 return OCCUPIED;
     }
-    return OK;
+    return done;
 }
 
 static void join_registers(const struct op* o) {
@@ -2040,6 +2059,20 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
     int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES,
             kept = (int32_t)roll(REGISTERS);
     bool    late = roll(3);
+    if (!late && roll(2)) {
+        /* Or it gets a save whose contents are gone before it hears of the close. */
+        struct op last[] = {
+            { SYNC, other, { dev, (int32_t)roll(900) } },
+            { SAVE, dev, { branch, (int32_t)roll(m->path_max), 2 * step + 61 } },
+            { CLOSE, dev, { branch } },
+            { COLLECT, dev, { 0 } },
+            { SEND, other, { dev, 0 } },
+            { SAVE, other, { branch, (int32_t)roll(m->path_max), 2 * step + 60 } },
+        };
+        memcpy(m->plan, last, sizeof last);
+        m->planned = sizeof last / sizeof *last;
+        return;
+    }
     if (late)
         m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
     if (roll(3) == 0) /* it stays open here meanwhile */
@@ -2197,9 +2230,7 @@ static void check_kept(void) {
     }
 }
 
-/* Every late save can be opened whole on some device, to go on from it. One
- * whose author had taken what it follows without its contents can't
- * (replicas/late_without.txt). Seeds that meet this known fault are counted. */
+/* Every late save can be opened whole on some device, to go on from it. */
 static void check_late(void) {
     struct set some = { 0 };
     for (int i = 0; i < DEVICES; i++) {
@@ -2213,14 +2244,6 @@ static void check_late(void) {
             int save = save_find(late.bytes + at);
             if (set_has(&some, save))
                 continue;
-            struct set gone = without(&replica[word_at(saves[save].stamp) - 1]);
-            bool       known = set_meets(&covers, &gone);
-            for (int i = 0; i < save_count; i++) /* or what the branch started from */
-                known |= set_has(&gone, i) && !saves[i].branch && saves[i].file == id;
-            if (exploring && known) {
-                totals->excused++;
-                continue;
-            }
             fail(
                 "late work gone: %s is late on branch %lld and no device can open it",
                 save_name(save),
@@ -2552,7 +2575,6 @@ static int explore(struct share w) {
     mkdir(w.out, 0777);
     clock_gettime(CLOCK_MONOTONIC, &a);
     fflush(NULL); /* or each process says it again */
-    exploring = true;
     pid_t part[PARTS_MAX];
     for (w.part = 0; w.part < w.parts; w.part++)
         if ((part[w.part] = fork()) == 0) {
@@ -2583,11 +2605,10 @@ static int explore(struct share w) {
             bad |= WEXITSTATUS(status) != 0;
     }
     clock_gettime(CLOCK_MONOTONIC, &b);
-    exploring = false;
     double seconds = (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9;
     printf(
         "  %s: %llu scenarios passed, %llu operations, %llu deliveries, %llu looks, %llu starts, "
-        "%llu power cuts, %llu excused in %.1f s, answers %016llx\n",
+        "%llu power cuts in %.1f s, answers %016llx\n",
         w.how,
         (unsigned long long)totals->scenarios,
         (unsigned long long)totals->ops,
@@ -2595,7 +2616,6 @@ static int explore(struct share w) {
         (unsigned long long)totals->shows,
         (unsigned long long)totals->boots,
         (unsigned long long)totals->cuts,
-        (unsigned long long)totals->excused,
         seconds,
         (unsigned long long)totals->digest);
     for (int k = 0; k < KINDS && !strcmp(w.how, "explore"); k++) {

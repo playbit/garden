@@ -257,6 +257,15 @@ or for USB.
   initramfs and a line, and `garden` works on the repository's
   `_build`. The app a person is given, which runs by itself, is made
   from it (section 9).
+- `disk=` waits up to 10 s for another VM to let go of the image. The
+  framework runs each VM in a helper process that locks the image, and
+  the helper of a killed `vzrun` ends a little after it. A start before
+  that would be refused with "The storage device attachment is invalid".
+  An image that is still locked after the wait is in use, and the start
+  is refused by that name. The end of a `garden boot` that runs the VM
+  ends the wait. Of two starts that wait for one image, one gets it and
+  the framework refuses the other with the message above.
+  `python3 tests/disk-restart.py` checks the wait, its end and the name.
 - `incognito=1` with `disk=` attaches an APFS clone of the image in its
   place, made with `clonefile` as `<image>.<pid>` beside it (135 to
   231 µs for the 17 GB sparse store, no block copied) and unlinked once
@@ -268,6 +277,13 @@ or for USB.
   while it waits for the window to be fullscreen, leaves
   `<image>.<pid>` behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
+- A run with the build port copies the kernel and the initramfs to a
+  directory of its own, `vzrun-<pid>-<UUID>` in the Mac user's temporary
+  directory, and boots the copies it verified. It removes them once the
+  VM has started and holds them open, so a `vzrun` that is killed later
+  leaves nothing. One killed before the start completes, which includes a
+  wait for the disk or for fullscreen, leaves the directory behind, to
+  remove by hand. `python3 tests/disk-restart.py` checks this too.
 - The window's content is two `NSView` subclasses, each over all of
   the window whatever its size: `SurfaceView`, whose layer is the
   surface's `CAMetalLayer`, hidden while no stream has the surface,

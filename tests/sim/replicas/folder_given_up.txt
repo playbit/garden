@@ -1,7 +1,6 @@
-# fails: late work gone
 # Device 0 closes Anna and gives back what only she had. Device 1 hears of that
 # before the close. It shows d without contents and still shows e. It can't
-# list what is in d, but can work there. The end meets late_without.txt.
+# list what is in d, and saves nothing on Anna.
 0 look Main r0
 0 fork Anna r0
 0 save Anna d 3

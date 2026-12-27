@@ -13,8 +13,11 @@ The starter already chooses a root's data.
 [slot reservation](#reserving-one-clone-slot),
 [Space clone admission](#space-clone-admission),
 [installation and charging](#clone-installation-and-charging),
-[drop and uncharging](#capability-drop-and-uncharging) and
-[final object release](#final-object-release).
+[drop and uncharging](#capability-drop-and-uncharging),
+[final object release](#final-object-release),
+[bounded mailbox discard](#bounded-mailbox-discard),
+[bounded mailbox reachability](#bounded-mailbox-reachability) and
+[the two together](#from-reachability-to-discard).
 
 ## Track A. The core under test
 
@@ -438,11 +441,129 @@ The shell clears entries, updates ancestors and clamps the outstanding
 queue backing estimate. It clears small Memory through `pool_give` and
 records the deferred unmap of a large extent. Actual unmapping, bound
 objects, Space notifications and mailbox worklists remain outside this
-trial. Moving the worklists requires bounded access to more than one
-record and a way to request shell effects. Live Bedrock still uses C.
+trial. Live Bedrock still uses C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-release.md)
+
+### Bounded mailbox discard
+
+The [sixth trial](../bedrock/test/discard.c) first runs with a list of
+Channel endpoints whose queues can no longer be taken. Its C reference
+follows the first loop of [`mailbox_discard`](../bedrock/mailbox.c)
+through `discard_caps`, using Bedrock’s FIFO, share and object operations.
+It stops before unbinding and final pair release.
+
+```mermaid
+flowchart LR
+  A["Drain endpoint 2"] --> B["Tell pending sender CLOSED"]
+  B --> C["Release the last RECV on 4"]
+  C --> D["Add 4 to the worklist"]
+  D --> E["Finish the FIFO on 2"]
+  E --> F["Drain 4"]
+```
+
+The shell passes [G](../bedrock/test/mailbox_discard.g) a private
+64-byte record, I/O index, attachment kind and rights, and message
+payer. G returns one action at a time. It takes the last listed endpoint
+and clears a pending send before releasing attachments in order. A
+charged Space returns one object to the payer. Losing the last RECV
+lists another endpoint unless already marked. Only after all attachments
+does G advance the FIFO head and clear the I/O bit. An index above a
+shrunken reservation can still be live. The bound is `io_top`.
+
+The fixture has 512 receiving endpoints. Each starts and finishes once.
+Each of its 16 messages takes at most one notice, eight releases and
+one pop. Including the final stop, the shell allows at most 82,945
+calls without recursion. A zero action stops the trial before applying
+that step. Earlier steps are not rolled back.
+
+These cases record pending CLOSED and loan return requests before cell
+lookup. They also record the end of each FIFO and exercise RECV attachments
+and Memory and Space grants with another holder. Reachability, cell
+wakeups, actual loan delivery, device callbacks and the later teardown
+passes stay outside the comparison. The live path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-discard.md)
+
+### Bounded mailbox reachability
+
+The [seventh trial](../bedrock/test/reach.c) compares the step before
+discard with [`reach_unreached`](../bedrock/cap.c). When a cell ends,
+two queues can still hold each other’s last RECV. Counting holders alone
+would keep both alive even when no cell can take either message.
+
+```mermaid
+flowchart LR
+  A["Table holds RECV on 2"] --> B["Mark 2"]
+  B --> C["Queue 2 carries RECV on 4"]
+  C --> D["Mark 4"]
+  E["6 and 8 hold each other's RECV"] --> F["No path from a root"]
+  F --> G["Return 6 and 8 for discard"]
+```
+
+[G](../bedrock/test/mailbox_reach.g) scans the object table for Channel
+endpoints with a receiver record or a dormant reservation. Each becomes
+a root. In discovery order it follows RECV grants in queued messages,
+including pending sends. Each newly marked endpoint joins the list once.
+A queued SEND alone cannot keep a cycle reachable. A final table scan
+reports unmarked endpoints with receivers in index order, skipping those
+already listed for discard.
+
+The shell checks indices and supplies one row or attachment at a time in
+a private 80-byte record. G advances the cursors and requests each mark
+or report. For a table prefix of N rows the limit is 147N + 3 calls.
+Two scans take 2N turns. Each reached queue takes at most one end check
+and 16 messages of eight grants and an end check each. Three more calls
+change phases and finish.
+
+The fixture holds 4,096 rows and 4,096 message records. Only a completed
+walk publishes counts. A bad index, excessive count or exhausted budget
+returns `UINT32_MAX` from the shell and invalidates the scratch lists.
+The trial never discards a message. Live reachability and discard stay
+in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-reach.md)
+
+### From reachability to discard
+
+The [discard executable](../bedrock/test/discard.c) also starts with the
+same [walk](../bedrock/test/reach.h) as the seventh trial. Its C path
+uses `reach_unreached` and follows `untakeable_discard` and
+`untakeable_check` in [mailbox.c](../bedrock/mailbox.c) around the FIFO
+drain. The fixture keeps object rows allocated throughout.
+
+```mermaid
+flowchart LR
+  A["2 holds RECV on 4<br/>4 holds RECV on 2"] --> B["G reach reports 2, 4"]
+  B --> C["G checks both, then lists 2, 4"]
+  P["10 already waiting"] --> D["Discard stack 10, 2, 4"]
+  C --> D
+  D --> E["Drain 4, 2, 10"]
+  E --> F["Check 2 and 4 have no receivers"]
+```
+
+The [G handoff](../bedrock/test/mailbox_handoff.g) checks that the whole
+list fits above earlier work and each entry names an unreached Channel
+with receivers, in strictly increasing order. It then asks the shell to
+mark and append each endpoint and record the clipboard, UDP and port
+close requests in that order. Marking both sides first prevents a final
+RECV from listing either twice. The shell runs the G discard loop even
+if the walk found nothing new. Only after all work drains does G check
+that each candidate is marked, empty and without receivers.
+
+The shell supplies one candidate in a private 64-byte record. Three
+passes over at most 512 entries, each with an end turn, add at most
+1,539 calls to the separate walk and drain bounds. A failed walk or
+list check stops before any close. A later refusal stops the trial
+without undoing earlier effects. One thread owns all tables. Device
+callbacks, cell delivery, unbinding and final release remain outside
+this comparison. Live Bedrock still uses C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-handoff.md)
 
 ### C1. Lean from G
 
