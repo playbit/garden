@@ -1262,12 +1262,22 @@ sequenceDiagram
   refused or discarded edit does not, nor does a change to another file.
   On an encrypted mount a revision covers the epoch's evidence, so any
   admitted group ends the wait, as it would refuse a conditional save.
+- **A file can be waited for before it arrives.** A link or a project names
+  a file that a peer has yet to deliver. Wait with the zero revision, `any ()`.
+  `Ok` means that the file is there and can be read. If it already is, the
+  wait returns at once. A file that was deleted or lies outside the grant
+  looks the same as one on its way, so such a wait can last until the caller
+  cancels it.
 - **A wake carries no contents.** Several changes can share one. Wait next
   against the revision actually read, even if its contents were malformed.
-- **A merged revision can arrive before its bytes.** Rereading then fails
+- **A revision can be here before its bytes.** A paired link delivers both
+  together, but an account's metadata can come first. Rereading then fails
   with `Unavailable`, and the reply's `FileInfo` names the new revision.
   Keep showing the last contents. The arrival of bytes ends no wait: open
   the file again as after any `Unavailable`.
+- **A wake says visible, not durable.** Another program's queued save and a
+  peer's save can both be read before the disk has them, and a power cut then
+  takes them back. A synchronous save on top makes them durable with it.
 - **A wait follows an alias as `lookup` does.** On an alias it reports the
   target's edits and a new target. Pass the alias's own File ID with the
   revision that the lookup returned. A reference taken from the returned
@@ -1391,10 +1401,12 @@ flowchart LR
 
 ### Branches of a project
 
-A project with branches mounts its **catalogue**, an ordinary directory
-beside the project's files. It holds one file per line of work, and that
-file's body names an immutable revision. The existing operations on a
-file are therefore the operations on a branch.
+A project has a **catalogue**, an ordinary directory beside the project's
+files. It holds one file per line of work, and that file's body names an
+immutable revision. The existing operations on a file are therefore the
+operations on a branch. Every project has Main from the start, under the
+same File ID everywhere, `std.fs.MAIN`. A mount shows either the catalogue
+or just the files of Main ([running](running.md#projects-with-branches)).
 
 | To | Call on the catalogue's session |
 | --- | --- |
@@ -1402,7 +1414,8 @@ file are therefore the operations on a branch.
 | Fork any revision | Create a file with that revision as its body |
 | Rename | `move`. The File ID is the branch's identity and stays |
 | Publish, fast-forward or combine | `publish` with the revision that was reviewed and the next one |
-| Close | `delete` |
+| Close for good | `delete`. Main refuses it with `Invalid` |
+| Find saves that a close had not seen | `std.fs.late` |
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
@@ -1412,8 +1425,8 @@ place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body, and
 `std.fs.selected(session, file)` those of a branch on a catalogue session.
-A project without branches refuses both views with `Invalid`. So does a
-file that is no branch, or an all-zero digest. A file or revision that is
+A mount of Main alone refuses both views with `Denied`. A file that is no
+branch and an all-zero digest return `Invalid`. A file or revision that is
 not there returns `Missing`.
 
 To review a merge, `common(session, a, b)` on a catalogue session returns
@@ -1451,26 +1464,41 @@ sequenceDiagram
   ordinary body, a kind or an alias on an entry returns `Invalid`, and a
   save this journal lacks `Missing`.
 - **Devices that work apart can leave an entry several assignments.** The
-  branch then shows all their saves together. `head` on the open entry
-  returns each assignment. Its `descriptor[32..64]` is the digest of the
-  revision it selects, and equal ones select the same, as after the same
-  fast-forward on two devices. The entry's own `info` names only one, so
+  branch then shows all their saves together, resolved file by file.
+  `head` on the open entry returns each assignment, oldest first in event
+  order, which is the same on every device that has the same ones. The
+  `descriptor[32..64]` of an assignment is the digest of the revision it
+  selects, and equal ones select the same, as after the same fast-forward
+  on two devices. The entry's own `info` names only the last one, so
   review what `selected` returns. The next save or publication there
   replaces them all. With more than three saves to join, `selected` and
   `publish` return `Full` until somebody saves on the branch.
+- **Files that are only right as a set need an entry of their own.** Read
+  the assignment that `info` names with `exact`, not the branch, which can
+  show one file from each author. An assignment made with knowledge of the
+  others comes after them. A concurrent one that arrives later can still
+  take its place, so a reader that must not switch keeps the digest it
+  chose.
 - **An entry retains everything its revision contains.** To pin a
   revision, give it an entry. A copied digest retains nothing.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
-  waits return `Missing`. A save made on another device before it heard of
-  the close brings the branch back under its File ID, with that save. A
-  rename there does too, with the saves that device had.
+  waits return `Missing`.
+- **A closed branch stays closed.** Its File ID never opens again, and a
+  new branch with the old name has another one. A save made elsewhere
+  before the close was known there is stored and passed on like any other.
+  `std.fs.late(catalogue, after)` returns the first closed branch with such
+  saves whose File ID follows `after`, and the revision they make up. Read it with
+  `exact`. Create an entry with that body to go on from it, which also ends its place
+  in this list. More than three concurrent saves come in parts, one after another. To give it up, close that entry too.
 - **Sessions on the same view share it.** Exact views take no `wait` or
-  `recover`. All open views share the one tree's 4,096 files and folders,
-  catalogue included. Opening a view returns `Full` when its files do not
-  fit. A save that adds files can also return `Full` while somebody else's
-  view is open, and its handle is then gone. Two different views of a
+  `recover`. A branch holds up to 4,096 files and folders, and all open views
+  together the same number. The catalogue has room of its own for 1,024 entries
+  besides Main, closed ones included. Opening a view returns `Full` when its
+  files do not fit beside the others. A save that adds files can also return
+  `Full` while somebody else's view is open, and its handle is then gone. So
+  can a new branch, once merges have moved some thousand files in open views. Two different views of a
   project with more than about 2,000 files cannot be open together.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
@@ -1569,8 +1597,9 @@ group before exposing its effects. Duplicate delivery is idempotent.
 Keep the previous consistent view while dependencies are in transit.
 An alias reference is metadata. Shared cross-filesystem imports admit
 only targets born in the same copy group.
-A paired plain project transfers inline bytes with the corresponding edit.
-Other bodies may require a separate fetch after namespace admission.
+A [paired link](kvts.md#paired-filesystem-link) transfers a record's contents
+before it admits the record. Elsewhere bodies may require a separate fetch
+after namespace admission.
 
 A reference model can identify an edit by a persistent replica ID and
 monotonic sequence number and encode its context as a causal frontier.

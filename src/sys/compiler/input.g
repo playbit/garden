@@ -966,6 +966,16 @@ fn globals data str, p ref Program -> bool = {
           }
           i = i + 1
         }
+        for _ in 0..2 {
+          if i >= n then return false
+          let text = read data i
+          if text.op != NAME || text.ty != STR || text.id < 1 || text.id > 1024 then return false
+          i = i + 1
+          for _ in 0..(text.id + 7) / 8 {
+            if i >= n || (read data i).op != CHUNK then return false
+            i = i + 1
+          }
+        }
       }
     } else if x.site != 1 then return false
     if p.bss > 1073741824 then return false

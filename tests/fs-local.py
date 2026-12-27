@@ -26,8 +26,8 @@ def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bi
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
         words = f"fs=0 fsclient=1 {grant} first={3 if restart else 2}"
-        programs = f"{service} /tests/{program}.g.bin"
-        if service.startswith("/garden/"):
+        programs = f"{service} {program if program.startswith('/') else f'/tests/{program}.g.bin'}"
+        if "/garden/" in programs:
             words += " share=garden"
         if restart:
             words += " gateway=2 cells=12"
@@ -38,7 +38,7 @@ def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bi
         command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                    f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
                    str(memory_mib), "4", f"disk={disk}"]
-        if service.startswith("/garden/"):
+        if "/garden/" in programs:
             command.append(f"share={ROOT}")
         # A run with an agent socket takes its deadline from this harness.
         if restart or timeout > 120:
@@ -442,10 +442,12 @@ def main():
 
         with ThreadPoolExecutor() as pool:
             for done, shown in [
-                (pool.submit(project, "fs_project_branches", 4), "two branches and a pinned revision reopened with their own files and receipts"),
+                (pool.submit(project, "fs_project_branches", 5), "two branches and a pinned revision reopened with their own files and receipts"),
                 (pool.submit(project, "fs_branch_merge", 3), "a reviewed merge landed across a rename, a lost reply and refused publications"),
                 (pool.submit(project, "fs_branch_offline", 6), "two devices that worked apart agree in either order of delivery"),
                 (pool.submit(project, "fs_branch_records", 2), "hostile and concurrent branch records were refused or installed whole"),
+                (pool.submit(project, "fs_old_project", 3), "a project from before branches joined another device's older saves and opened again"),
+                (pool.submit(project, "fs_full_project", 2), "a project from before branches opened with its tree full"),
             ]:
                 done.result()
                 print("Garden fs:", shown)

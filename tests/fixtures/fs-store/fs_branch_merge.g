@@ -93,6 +93,8 @@ fn review = {
   let b = fs_project_branches.selected his
   let found, common = fs.common s a b
   assert found == fs.Ok && sys.fs.blobs.same common seed
+  let unnamed, _ = fs.common s "" ""
+  assert unnamed == fs.Invalid
 
   -- Main takes Anna's work. The reply is lost, and the receipt shows it.
   main = fs_project_branches.entry s "Main"
@@ -272,7 +274,7 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
 
 fn main = {
   let stage = fs_project_branches.next 3
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-reviewed") sys.fs.MOUNT_COLLECTION stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-reviewed") sys.fs.MOUNT_COLLECTION stage 100
   let finish, ended = channel bool 1
   let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
   assert try recv ended

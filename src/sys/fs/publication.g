@@ -15,7 +15,8 @@ type Command = rec
   link collection.Link
 
 -- A save on a branch adds two groups, its own and its branch's advance.
-const GROUPS int = 2 * GENERATIONS
+-- The birth of Main is one more.
+const GROUPS int = 2 * GENERATIONS + 1
 
 global groups buffer resolver.Group
 global facts buffer resolver.Fact
@@ -86,7 +87,7 @@ fn subtree node int -> buffer int = {
     for f in resolver.edit.deletion rows root { push ids f.id }
   } else {
     views.show view
-    for f in resolver.edit.deletion views.rows root { push ids f.id }
+    for f in resolver.edit.deletion projection.otherrows root { push ids f.id }
   }
   ids
 }
@@ -279,10 +280,12 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
   }
   if changes.len == 0 then {
     if writing then {
+      if peer.lacking c then return fs.Unavailable
       let r = group_wire.install c saved e.context sync
       if r != fs.Ok then return r
     }
     push history (copy saved)
+    if writing then changed ()
     return fs.Ok
   }
   var nextgroups = groups
@@ -296,6 +299,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
   if !resolver.snapshot 1 nextgroups nextfacts ready nextrows nextheads (ref work) then return fs.Damaged
   if !projection.room nextrows then return fs.Full
   if writing then {
+    if peer.lacking c then return fs.Unavailable
     let r = group_wire.install c saved e.context sync
     if r != fs.Ok then return r
   }

@@ -292,8 +292,10 @@ fn recordhashstep slot int, key str, off int, size int, state view byte -> int
 -- the commit's generation, which is above 0, or a negative error for a
 -- duplicate key or a failure of the store. An empty key discards the stage
 -- and gives 0. The stage is gone in each of these cases. A key of another
--- length, or a call with no stage, gives a negative error and leaves the
--- stage as it was.
+-- length, or a key with no stage, gives a negative error and leaves the
+-- stage as it was. An empty key with no stage waits until every earlier
+-- recordpublish is durable. It is an error in a cell that has not used its
+-- records.
 fn recordfinish key str -> int
 
 -- As recordfinish, with an ordinary local commit, which is not yet durable

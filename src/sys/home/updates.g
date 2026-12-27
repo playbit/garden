@@ -41,7 +41,7 @@ fn reason plan ref Plan, item ref Item -> str = {
   if item.conflict then return "Resolve conflict"
   if std.ap.equal item.record.entry plan.target.hash then return "Already current"
   if !programs.known item.record.entry then return "Review separately"
-  if files.attached item.record.target.file >= 0 then return "Open · Close first"
+  if files.attached (files.personal item.record.target.file) >= 0 then return "Open · Close first"
   if !same item then return "Changed · Review again"
   ""
 }
