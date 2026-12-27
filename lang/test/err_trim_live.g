@@ -1,0 +1,102 @@
+-- expect: E022 direct:2 Shrunk rows under c
+-- expect: E022 loops:1 Shrunk rows under c
+-- expect: E022 view:2 Shrunk rows under v
+-- expect: E022 alias:3 Shrunk p under c
+-- expect: E022 payload:1 Shrunk q under c
+-- expect: E022 tried:3 Shrunk q under c
+-- expect: E022 implicit:2 Shrunk rows under c
+-- expect: E022 explicit:2 Shrunk rows under c
+-- expect: E022 field:5 Shrunk x under c
+-- expect: E022 element:6 Shrunk x under c
+-- expect: E022 lent:3 Shrunk z.rows is read out of z
+-- expect: E022 stored:5 Shrunk own under a reference into it held elsewhere
+-- A trim under a live borrow (lang.md 2), through each way a function
+-- can reach the buffer it was lent. The same shapes with the borrow
+-- after the trim are accepted (build_trim_return.g). Each function
+-- takes the same parameter, so entry.py can build a program of each.
+type C = rec a int
+type Pool = rec more buffer 4 C, items buffer C
+type Bag = rec n int, items buffer 4 C
+type Lent = rec rows ref buffer C
+type Held = rec c ref C
+fn direct rows ref buffer C = {
+  let c = ref rows[0]
+  trim rows
+  c.a = 1
+}
+fn loops rows ref buffer C = {
+  for i in 0..rows.len {
+    let c = ref rows[i]
+    if i == 1 then {
+      trim rows
+      return
+    }
+    c.a = 1
+  }
+}
+fn view rows ref buffer C = {
+  let v = rows[0..1]
+  trim rows
+  assert v.len == 1
+}
+fn alias rows ref buffer C = {
+  let p = ref rows
+  let c = ref rows[0]
+  trim p
+  c.a = 1
+}
+fn payload rows opt ref buffer C = {
+  if let q = rows then {
+    let c = ref q[0]
+    trim q
+    c.a = 1
+  }
+}
+fn tried rows opt ref buffer C = {
+  let q = try rows
+  let c = ref q[0]
+  trim q
+  c.a = 1
+}
+fn empty rows opt ref buffer C = { if let q = rows then trim q }
+fn implicit rows ref buffer C = {
+  let c = ref rows[0]
+  empty rows
+  c.a = 1
+}
+fn explicit rows ref buffer C = {
+  let c = ref rows[0]
+  empty (Some rows)
+  c.a = 1
+}
+fn field rows ref buffer C = {
+  var h = Pool { }
+  push h.items C { 1 }
+  let x = ref h.items
+  let c = ref h.items[0]
+  trim x
+  c.a = 1
+}
+fn element rows ref buffer C = {
+  var bags = buffer Bag
+  push bags Bag { n = rows.len }
+  push bags[0].items C { 1 }
+  let c = ref bags[0].items[0]
+  let x = ref bags[0].items
+  trim x
+  c.a = 1
+}
+fn lent rows ref buffer C = {
+  let z = Lent { ref rows }
+  let c = ref rows[0]
+  trim z.rows
+  c.a = 1
+}
+fn stored rows ref buffer C = {
+  var h = Held { ref rows[0] }
+  var own = buffer C
+  push own C { 1 }
+  h.c = if rows.len == 1 then ref rows[0] else ref own[0]
+  trim own
+  h.c.a = 1
+}

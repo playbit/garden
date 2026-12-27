@@ -1,0 +1,110 @@
+-- expect: ok
+-- run: trim ok
+-- A trim ends no borrow that starts after it. Only a reference
+-- that is live at the trim itself conflicts (err_trim_live.g).
+type C = rec a int
+type Pool = rec more buffer 4 C, items buffer C
+type Bag = rec n int, items buffer 4 C
+global shared buffer C
+fn some rows ref buffer C = {
+  if rows.len == 9 then {
+    trim rows
+    return
+  }
+  for i in 0..rows.len {
+    let c = ref rows[i]
+    c.a = c.a + 1
+  }
+}
+fn alias rows ref buffer C = {
+  let p = ref rows
+  if p.len == 1 then {
+    trim p
+    return
+  }
+  let c = ref rows[0]
+  c.a = 7
+}
+fn again rows ref buffer C = {
+  for i in 0..3 {
+    trim rows
+    push rows C { i }
+    let c = ref rows[0]
+    c.a = c.a + 1
+  }
+}
+fn maybe p opt ref buffer C = {
+  if let q = p then {
+    if q.len == 9 then {
+      trim q
+      return
+    }
+    let c = ref q[0]
+    c.a = 8
+  }
+}
+-- Trimming one field leaves a reference into another alone.
+fn part h ref Pool = {
+  let x = ref h.items
+  let c = ref h.more[0]
+  trim x
+  c.a = 9
+}
+fn row bags ref buffer Bag = {
+  let x = ref bags[0].items
+  if x.len == 2 then {
+    trim x
+    return
+  }
+  let c = ref x[0]
+  c.a = 10
+}
+fn fresh rows ref buffer C = {
+  if rows.len == 9 then {
+    rows = buffer C
+    return
+  }
+  let c = ref rows[0]
+  c.a = 11
+}
+fn main = {
+  var b = buffer C
+  push b C { a = 1 }
+  some b
+  assert b[0].a == 2
+  again b
+  assert b.len == 1 && b[0].a == 3
+  alias b
+  assert b.len == 0
+  push b C { 1 }
+  push b C { 2 }
+  alias b
+  assert b.len == 2 && b[0].a == 7
+  for _ in 0..8 { push b C { 0 } }
+  trim b
+  for _ in 0..9 { push b C { 0 } }
+  some b
+  assert b.len == 0
+  push shared C { 1 }
+  some shared
+  assert shared[0].a == 2
+  maybe shared
+  assert shared[0].a == 8
+  fresh shared
+  assert shared[0].a == 11
+  var h = Pool { }
+  push h.more C { 1 }
+  push h.items C { 2 }
+  part h
+  assert h.more[0].a == 9 && h.items.len == 0
+  var bags = buffer Bag
+  push bags Bag { n = 1 }
+  push bags[0].items C { 1 }
+  row bags
+  assert bags[0].items[0].a == 10
+  push bags[0].items C { 2 }
+  row bags
+  assert bags[0].items.len == 0
+  print "trim ok\n"
+  exit 0
+}
