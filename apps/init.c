@@ -269,6 +269,7 @@ static int64_t     to_gpu;                                /* the same, to the GP
 static int64_t     requests;                              /* init's end of INIT, SEND and RECV */
 static int64_t     tree, tree_read;
 static int64_t     boot_space;      /* with WORDS: the boot space, READ and WRITE */
+static uint8_t     bank; /* 0 standalone, 1 or 2 on a shared desktop */
 static int         root_boot;       /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
 static uint32_t    root_slot;       /* the slot it booted, SYS_BOOT_SLOT_* */
 static uint64_t    installation[2]; /* store identity, independent of the selected build */
@@ -1470,6 +1471,10 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 fail("a WORDS message without the boot space: a Bedrock older than this init");
             }
             boot_space = cap;
+            bank = (m->flags & (SYS_BOOT_WORDS_BANK_A | SYS_BOOT_WORDS_BANK_B))
+                 / SYS_BOOT_WORDS_BANK_A;
+            if (bank > 2)
+                fail("invalid desktop bank");
             binaries_wanted = m->code;
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
             ap_setup = (m->flags & SYS_BOOT_WORDS_AP_SETUP) != 0;
@@ -3285,7 +3290,7 @@ static void wire_session(void) {
  * it alone (docs/kvr.md 3). Its keys and values are docs/store.md, "The
  * binary cache": 'i' and a binary's SHA-256 to a struct binary_entry, which
  * names the private Space of this store that holds the binary's bytes; 'p'
- * and a name to a pinned hash; 'r' and a build binding to the previous
+ * and a name to a pinned hash; 'r' (shared banks 'A' and 'B') and a build binding to the previous
  * source header. An entry and its Space are committed
  * together where a binary is stored (draft_commit), and what else changed
  * at a COLLECT and a HALT (cache_commit). */
@@ -5286,7 +5291,7 @@ struct root_line {
 static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_binaries), */
                        /* or else at the first request that needs them */
 static uint8_t slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
-static uint8_t slot_hashes[(SYS_BOOT_SLOTS + 1) * (2 + 2 * BOOT_PROGRAMS_MAX)][SHA256_SIZE];
+static uint8_t slot_hashes[2 * (SYS_BOOT_SLOTS + 1) * (2 + 2 * BOOT_PROGRAMS_MAX)][SHA256_SIZE];
 _Static_assert(BOOT_PROGRAMS_MAX >= ROOT_ROLES, "room for either slot format");
 static uint32_t slot_hash_count; /* the hashes the slots name, for a collection */
 
@@ -5343,20 +5348,18 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
 /* The boot space's slots, mapped: NULL when the map is refused. */
 static uint8_t* slots_map(void) {
     if (slots == NULL) {
-        slots = cell_space_map(boot_space, 0, SYS_BOOT_SLOTS);
+        slots = cell_space_map(boot_space, 0, bank ? 2 * SYS_BOOT_SLOTS : SYS_BOOT_SLOTS);
     }
     return slots;
 }
 
-static struct sys_boot_slot* slot_at(uint32_t k) {
-    return (struct sys_boot_slot*)(slots + (uint64_t)k * SYS_BLOCK_SIZE);
+static struct sys_boot_slot* bank_slot(uint8_t which, uint32_t k) {
+    uint32_t block = which == 2 ? SYS_BOOT_SLOTS + k : k;
+    return (struct sys_boot_slot*)(slots + (uint64_t)block * SYS_BLOCK_SIZE);
 }
 
-/* Whether slot k holds nothing, as Bedrock reads one (bedrock/boot.c, slot_check): a
- * slot never written, or emptied, is zero there. */
-static int slot_empty(uint32_t k) {
-    const struct sys_boot_slot* s = slot_at(k);
-    return s->magic == 0 && s->state == SYS_BOOT_SLOT_EMPTY;
+static struct sys_boot_slot* slot_at(uint32_t k) {
+    return bank_slot(bank, k);
 }
 
 /* Whether slot k's header says it holds a root; Bedrock checks the rest. */
@@ -5391,14 +5394,18 @@ static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot
 /* One entry in init's index, outside the binary and public pin prefixes.
  * Only a confirmation writes it. Key by the successor's exact binding
  * so a different owner changing good cannot make a stale choice live. */
-static int64_t previous_read(struct sys_boot_slot* previous) {
-    const struct sys_boot_slot* good = slot_at(SYS_BOOT_SLOT_GOOD);
+static uint8_t previous_prefix(uint8_t which) {
+    return which == 0 ? 'r' : which == 1 ? 'A' : 'B';
+}
+
+static int64_t previous_read(uint8_t which, struct sys_boot_slot* previous) {
+    const struct sys_boot_slot* good = bank_slot(which, SYS_BOOT_SLOT_GOOD);
     if (!boot_source(good) || !root_header(good))
         return KV_E_NOTFOUND;
     int64_t t = cache_read();
     if (t < 0)
         return t;
-    uint8_t key[33] = { 'r' };
+    uint8_t key[33] = { previous_prefix(which) };
     memcpy(key + 1, good->binding, 32);
     const uint8_t* value;
     int64_t        n = kv_get(cache, t, key, sizeof key, &value);
@@ -5528,20 +5535,16 @@ static int64_t slots_restored(int64_t error) {
  * with a word it does not know. What such a root names is not known here,
  * and a collection that went on would delete it as garbage: a later
  * init's root, booted back from, would find its binaries gone. */
-static int64_t slot_hashes_load(void) {
-    slot_hash_count = 0;
-    if (slots_map() == NULL) {
-        return SYS_E_FULL;
-    }
+static int64_t bank_hashes_load(uint8_t which) {
     struct sys_boot_slot previous;
-    int64_t              found = previous_read(&previous);
+    int64_t              found = previous_read(which, &previous);
     if (found < 0 && found != KV_E_NOTFOUND)
         return found;
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS + (found == 0); k++) {
-        if (k < SYS_BOOT_SLOTS && slot_empty(k))
+        const struct sys_boot_slot* s = k == SYS_BOOT_SLOTS ? &previous : bank_slot(which, k);
+        if (s->magic == 0 && s->state == SYS_BOOT_SLOT_EMPTY)
             continue;
-        const struct sys_boot_slot* s = k == SYS_BOOT_SLOTS ? &previous : slot_at(k);
-        if (!root_header(s))
+        if (!root_header(s) || (which && !boot_source(s)))
             return SYS_E_INVALID;
         struct root_line r;
         memcpy(slot_hashes[slot_hash_count++], s->bedrock_hash, SHA256_SIZE);
@@ -5567,6 +5570,16 @@ static int64_t slot_hashes_load(void) {
         }
     }
     return 0;
+}
+
+static int64_t slot_hashes_load(void) {
+    slot_hash_count = 0;
+    if (!slots_map())
+        return SYS_E_FULL;
+    int64_t r = bank_hashes_load(bank);
+    if (r < 0 || !bank)
+        return r;
+    return bank_hashes_load(bank == 1 ? 2 : 1);
 }
 
 static int slot_named(const uint8_t hash[SHA256_SIZE]) {
@@ -5626,7 +5639,10 @@ static int64_t stage_binary(
  * the old trial on a cache read or commit failure. */
 static int64_t stage_write(struct sys_boot_slot* h) {
     const uint8_t* corrupt = NULL;
-    uint8_t*       b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
+    if (bank && (!boot_source(h) || memcmp(h->init_hash, bootstrap_digest, 32)
+                 || memcmp(h->bedrock_hash, bedrock_digest, 32)))
+        return SYS_E_UNSUPPORTED;
+    uint8_t* b = (uint8_t*)slot_at(SYS_BOOT_SLOT_TRIAL);
     int64_t        r = cell_space_prepare(b);
     if (r < 0)
         return r;
@@ -6019,7 +6035,7 @@ static void restore_previous(void) {
     if (!root_boot || root_slot != SYS_BOOT_SLOT_GOOD || !slots_map()
         || memcmp(slot_at(SYS_BOOT_SLOT_CURRENT), slot_at(SYS_BOOT_SLOT_GOOD), SYS_BLOCK_SIZE))
         fail("previous requires confirmed current");
-    if (previous_read(&target) < 0)
+    if (previous_read(bank, &target) < 0)
         fail("no previous build for good");
     int64_t r = check_build(&target);
     if (r == INIT_E_NOBINARY)
@@ -6072,9 +6088,9 @@ static int64_t remember_previous(
     if (t < 0)
         return t;
     struct kv_cursor c;
-    uint8_t          key[33] = { 'r' };
+    uint8_t          key[33] = { previous_prefix(bank) };
     int64_t          r = kv_seek(cache, t, &c, key, 1);
-    bool             replace = !r && c.key[0] == 'r';
+    bool             replace = !r && c.key[0] == key[0];
     if (replace) {
         if (c.key_len == sizeof key)
             memcpy(key, c.key, sizeof key);

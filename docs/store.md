@@ -2667,6 +2667,42 @@ inside that set. It verifies the digest again. Flush the first cell's committed 
 before committing the new default. The G4 slots below are independent
 of these banks. A reset discards the pending decision in RAM.
 
+## Shared Pi desktops
+
+The [paired trial](running.md#sharing-edits-between-two-pi-foundations)
+uses a separate device container. Version `GRDNDS01` prefixes a 1 GiB
+version 7 volume with 8192 bytes. A legacy reader sees neither front
+superblock. Bedrock only accepts this container with an explicit
+`desktop=` digest and verified compiler manifest, on the fixed shared
+SD path or the preparation VM disk. It never formats it.
+
+| Byte | Length | Value |
+|---:|---:|---|
+| 0 | 8 | ASCII `GRDNDS01` |
+| 8 | 32 | SHA-256 of the 224-byte build grants |
+| 40 | 64 | Two distinct image digests in A, B order |
+| 104 | 32 | SHA-256 of bytes 0 through 103 |
+| 136 | 8056 | Reserved, written zero |
+
+The trusted host hashes `GRDNPI01`, the binary SHA-256 digests of
+the kernel and archive, and the trimmed command before appending
+` desktop=<digest>`. It verifies these files again before selection.
+Firmware supplies that digest. This relies on trusted firmware files.
+Bedrock checks its own executable against the grants and rejects a
+foreign Bedrock, packaged root or different first cell before dispatch.
+
+The first 16 bytes of the header digest identify a protected six-block
+boot Space. Only explicit provisioning creates it. WORDS selects A
+(bit 5, blocks 0–2) or B (bit 6, blocks 3–5). Both use the slot layout
+below. Each bank rotates its own previous header under the uppercase
+byte `A` or `B` plus the successor binding. The original three-block
+Space and `r` entry stay inactive. Attempts and confirmation affect
+only the selected bank. Before sweeping, init must read both banks,
+including both previous headers, retaining the union of their build
+dependencies. All other data stays on the same volume. Use only with
+mutually compatible writers. Keep an isolated copy for recovery from
+an incompatible change or corruption of shared data.
+
 ## The boot space
 
 A raw space of three blocks (docs/source.md 9), no key-value page in it.

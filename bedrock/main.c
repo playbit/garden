@@ -663,7 +663,7 @@ static void give_words(const char** envp, uint32_t binaries, uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.code = binaries;
-    m.flags = flags | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
+    m.flags = flags | boot_desktop_flags() | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
     uint64_t n = 0;
     for (uint32_t i = 0; i < ROLE_WORDS; i++) {
         const char* v = env_value(envp, role_words[i]);
@@ -759,7 +759,7 @@ static void give_line(uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.flags = flags | SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
-    m.flags |= boot_root_flags(port_review);
+    m.flags |= boot_root_flags(port_review) | boot_desktop_flags();
     m.cell = (uint32_t)boot_root_slot();
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }

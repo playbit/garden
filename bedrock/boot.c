@@ -32,6 +32,8 @@ static const char*         self; /* the file this Bedrock was executed from */
 static uint8_t             self_hash[SHA256_SIZE];
 static uint8_t             slot_buf[SYS_BLOCK_SIZE] __attribute__((aligned(16)));
 static struct ostore_block slot_node;
+static uint32_t            desktop_flags;
+static uint8_t             desktop_space[32];
 static struct sys_boot_slot
                          selected; /* header of the running root, independent of later slot reads */
 static int64_t           root_slot = -1; /* -1: a test run */
@@ -184,6 +186,8 @@ static void foundation_id(uint64_t id[2]) {
 
 int boot_space_is(const uint64_t id[2]) {
     uint64_t b[2];
+    if (desktop_flags && !memcmp(id, desktop_space, 16))
+        return 1;
     boot_id(b);
     if (id[0] == b[0] && id[1] == b[1])
         return 1;
@@ -193,13 +197,25 @@ int boot_space_is(const uint64_t id[2]) {
 
 uint32_t boot_space_index(void) {
     uint64_t id[2];
-    boot_id(id);
+    if (desktop_flags)
+        memcpy(id, desktop_space, sizeof id);
+    else
+        boot_id(id);
     int64_t space = store_space_find(id);
     if (space < 0) {
-        space = store_space_create(id, SYS_BOOT_SLOTS, 0, STORE_NO_OWNER);
+        if (desktop_flags && !word("first="))
+            bedrock_die("boot: shared desktop has not been prepared");
+        uint32_t blocks = desktop_flags ? 2 * SYS_BOOT_SLOTS : SYS_BOOT_SLOTS;
+        space = store_space_create(id, blocks, 0, STORE_NO_OWNER);
         if (space < 0) {
             bedrock_die("boot: no room in the store for the boot space");
         }
+    }
+    if (desktop_flags) {
+        uint64_t blocks, generation, flags;
+        store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
+        if (blocks != 2 * SYS_BOOT_SLOTS || flags || store_space_owner((uint32_t)space) != STORE_NO_OWNER)
+            bedrock_die("boot: invalid shared desktop Space");
     }
     return (uint32_t)space;
 }
@@ -351,11 +367,15 @@ static const char* slot_check(void) {
     return NULL;
 }
 
+static uint32_t slot_block(uint32_t k) {
+    return desktop_flags == SYS_BOOT_WORDS_BANK_B ? SYS_BOOT_SLOTS + k : k;
+}
+
 /* Slot k into slot_buf and checked: NULL for a root, else as slot_check,
  * a refusal said with the slot's name. A block that fails its hash is the
  * store's to report, and no root. */
 static const char* slot_load(uint32_t space, uint32_t k) {
-    if (store_block_read(space, k, slot_buf, &slot_node) < 0) {
+    if (store_block_read(space, slot_block(k), slot_buf, &slot_node) < 0) {
         print_str(BEDROCK_STDERR, "bedrock: boot: slot ");
         print_str(BEDROCK_STDERR, slot_names[k]);
         print_str(BEDROCK_STDERR, " cannot be read: not a root\n");
@@ -367,6 +387,10 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         && (slot->bedrock_size < 16
             || !supports_store(slot_buf + SYS_BOOT_SLOT_BEDROCK + slot->bedrock_size - 16)))
         why = slot_incompatible;
+    if (!why && desktop_flags
+        && (!boot_source(slot) || memcmp(slot->bedrock_hash, build_grants[0], 32)
+            || memcmp(slot->init_hash, build_grants[1], 32)))
+        why = "wrong shared desktop owner";
     if (why != NULL && why != slot_empty) {
         print_str(BEDROCK_STDERR, "bedrock: boot: slot ");
         print_str(BEDROCK_STDERR, slot_names[k]);
@@ -403,6 +427,50 @@ static void parse_hash(const char* w, uint8_t out[SHA256_SIZE]) {
     const char* error = "system=: not a hash of 64 lowercase hexadecimal digits";
     if (*read_hash(w, out, error))
         power_off(error);
+}
+
+int boot_desktop_requested(void) {
+    return word("desktop=") != NULL;
+}
+
+uint32_t boot_desktop_flags(void) {
+    return desktop_flags;
+}
+
+/* The trusted packager names the kernel, archive and command in desktop=.
+ * Require an identical verified build manifest on both images, including
+ * this Bedrock and C init. The immutable header also names the boot Space,
+ * so swapping the order cannot silently swap the selections. */
+void boot_desktop_open(void* device) {
+    struct desktop_header {
+        char    magic[8];
+        uint8_t grants[32];
+        uint8_t images[2][32];
+        uint8_t digest[32];
+    } h;
+    _Static_assert(sizeof h == 136, "host/pi5/shared.py header");
+    if (!boot_build_worker() || word("foundation=") || word("paired=") || word("slot="))
+        bedrock_die("boot: shared desktops require the installed compiler and owner");
+    ostore_host_read(device, 0, slot_buf, 1);
+    memcpy(&h, slot_buf, sizeof h);
+    uint8_t grants[32], image[32];
+    sha256(build_grants, sizeof build_grants, grants);
+    sha256(&h, sizeof h - sizeof h.digest, desktop_space);
+    if (memcmp(h.magic, "GRDNDS01", 8) || memcmp(h.digest, desktop_space, 32)
+        || memcmp(h.grants, grants, 32) || !memcmp(h.images[0], h.images[1], 32))
+        bedrock_die("boot: incompatible shared desktop header");
+    const char* error = "boot: unknown shared desktop";
+    if (*read_hash(word("desktop="), image, error))
+        power_off(error);
+    if (!memcmp(image, h.images[0], 32))
+        desktop_flags = SYS_BOOT_WORDS_BANK_A;
+    else if (!memcmp(image, h.images[1], 32))
+        desktop_flags = SYS_BOOT_WORDS_BANK_B;
+    else
+        power_off(error);
+    print_str(BEDROCK_STDERR, "bedrock: shared desktop ");
+    print_hash(image);
+    print_str(BEDROCK_STDERR, desktop_flags == SYS_BOOT_WORDS_BANK_A ? " A\n" : " B\n");
 }
 
 /* tools/selection.py emits kind, direct mask and B for each row. Only
@@ -502,7 +570,7 @@ static int save_block(uint32_t space, uint32_t k) {
 static int count_attempt(uint32_t space, uint32_t k) {
     struct sys_boot_slot* s = (struct sys_boot_slot*)slot_buf;
     s->attempts++;
-    if (save_block(space, k))
+    if (save_block(space, slot_block(k)))
         return 1;
     s->attempts--;
     return 0;

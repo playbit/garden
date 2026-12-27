@@ -2,6 +2,7 @@
 #include "bedrock/store.h"
 
 #include "bedrock/bedrock.h"
+#include "bedrock/boot.h"
 #include "bedrock/host.h"
 #include "bedrock/linux.h"
 #include "bedrock/print.h"
@@ -11,6 +12,7 @@
  * Detach it immediately. The private descriptor keeps ext4 alive until
  * shutdown, with the same fsync boundaries as the block device. */
 static int64_t sd_fd = -1;
+static uint64_t volume_offset; /* immutable after open, also for the flush thread */
 
 void host_store_close_sd(void) {
     if (sd_fd >= 0) {
@@ -125,7 +127,7 @@ static void* open_sd_store(const char* path, const char* directory, uint64_t* si
         bedrock_die("store: cannot open the Pi OS store file");
 
     *size = 1ULL << 30;
-    check_private_file(sd_fd, *size);
+    check_private_file(sd_fd, *size + (boot_desktop_requested() ? BOOT_DESKTOP_BYTES : 0));
     return &sd_fd;
 }
 
@@ -156,6 +158,26 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
     static const char installed[] = "/sd/garden-dev/store";
     static const char recovery[] = "/sd/garden-recovery.store";
     static const char upgrade[] = "/sd/garden-dev-b/store";
+    static const char shared[] = "/sd/garden-shared/store";
+    if (boot_desktop_requested()) {
+        *format_empty = false;
+        void* dev;
+        if (store_path(path, shared, sizeof shared)) {
+            dev = open_sd_store(path, "/sd/garden-shared", size);
+        } else {
+            if (!store_path(path, "/dev/vda", sizeof "/dev/vda"))
+                bedrock_die("store: unexpected shared desktop path");
+            fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC);
+            if (fd < 0 || linux_ioctl(fd, LINUX_BLKGETSIZE64, size) < 0
+                || *size != (1ULL << 30) + BOOT_DESKTOP_BYTES)
+                bedrock_die("store: expected a shared Pi profile");
+            *size -= BOOT_DESKTOP_BYTES;
+            dev = &fd;
+        }
+        boot_desktop_open(dev);
+        volume_offset = BOOT_DESKTOP_BYTES;
+        return dev;
+    }
     const char*       desktop = NULL;
     if (store_path(path, installed, sizeof installed))
         desktop = "/sd/garden-dev";
@@ -195,7 +217,7 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
  * flush's thread writes with no lock, so nothing here touches state. */
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
     int64_t  fd = *(int64_t*)dev;
-    uint64_t offset = page * SYS_PAGE_SIZE, len = pages * SYS_PAGE_SIZE;
+    uint64_t offset = volume_offset + page * SYS_PAGE_SIZE, len = pages * SYS_PAGE_SIZE;
     uint8_t* p = buf;
     for (uint32_t i = 0; i < 1024 && len > 0; i++) {
         int64_t n = linux_pread64(fd, p, len, offset);
@@ -216,7 +238,7 @@ void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
 
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
     int64_t        fd = *(int64_t*)dev;
-    uint64_t       offset = page * SYS_PAGE_SIZE, len = pages * SYS_PAGE_SIZE;
+    uint64_t       offset = volume_offset + page * SYS_PAGE_SIZE, len = pages * SYS_PAGE_SIZE;
     const uint8_t* p = buf;
     for (uint32_t i = 0; i < 1024 && len > 0; i++) {
         int64_t n = linux_pwrite64(fd, p, len, offset);

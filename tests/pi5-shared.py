@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Exercise both desktop banks against one disposable, compiler-enabled Pi profile."""
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, "host/pi5")
+import shared
+import upgrade
+
+
+def refused(profile, image, reason):
+    before = upgrade.digest(profile / "disk.img")
+    try:
+        with upgrade.machine(profile, installed=True, desktop=image):
+            raise AssertionError("unexpected boot")
+    except SystemExit:
+        assert reason in (profile / "console").read_text(errors="replace"), reason
+    assert before == upgrade.digest(profile / "disk.img")
+
+
+def exercise(profile):
+    with (profile / "disk.img").open("xb") as f:
+        f.truncate(1 << 30)
+    key = os.urandom(32)
+    (profile / "build-cache.key").write_bytes(key)
+    tree = profile / "src"
+    shutil.copytree("src", tree, ignore=shutil.ignore_patterns(".base", ".git"))
+    with upgrade.machine(profile) as (garden, _):
+        garden("src", "import", tree)
+        garden("src", "merge", "upstream", (tree / ".base").read_text().strip())
+        garden("src", "abort", "mirror")
+        root = garden("src", "hash", "main", "sys.garden.main").split()[0]
+    initial = shared.confirm(profile, None, root)
+    a, b = "a" * 64, "b" * 64
+    shared.prepare(profile, [a, b])
+    refused(profile, "c" * 64, "unknown shared desktop")
+    refused(profile, None, "no superblock verifies")
+    disk = profile / "disk.img"
+    with disk.open("r+b") as f:
+        saved = f.read(136)
+        f.seek(8)
+        f.write(bytes(32))
+    refused(profile, a, "incompatible shared desktop header")
+    with disk.open("r+b") as f:
+        f.write(saved)
+
+    with upgrade.machine(profile, installed=True, desktop=b) as (garden, _):
+        garden("src", "open", "main", "personal")
+        garden("src", "put", "personal", "sys.home.frame", stdin="const BAR int = 35\n")
+        garden("src", "commit", "personal", "Edit under B")
+        edited = garden("src", "hash", "main", "sys.garden.main").split()[0]
+        assert edited != root
+        garden("src", "open", "main", "scratch")
+        garden("src", "put", "scratch", "studio", stdin="fn idea -> int = 42\n")
+    with upgrade.machine(profile, desktop=b) as (garden, _):
+        garden("stage", edited)
+    # Stop after stage, before activation. A must not even see B's trial.
+    with upgrade.machine(profile, installed=True, desktop=a) as (garden, _):
+        assert upgrade.selection(garden("roots"), root, True) == initial
+        assert edited not in garden("roots")
+        assert "42" in garden("src", "show", "scratch", "studio.idea")
+        garden("collect")
+    with upgrade.machine(profile, installed=True, desktop=b) as (garden, _):
+        assert "trial: root " + edited in garden("roots")
+    second = shared.confirm(profile, b, edited)
+    for image, expected in ((a, initial), (b, second), (a, initial)):
+        with upgrade.machine(profile, installed=True, desktop=image) as (garden, _):
+            assert upgrade.selection(garden("roots"), expected["root"], True) == expected
+            assert garden("src", "hash", "main", "sys.garden.main").split()[0] == edited
+            assert "35" in garden("src", "show", "main", "sys.home.frame.BAR")
+            assert "42" in garden("src", "show", "scratch", "studio.idea")
+            garden("collect")
+    assert (profile / "build-cache.key").read_bytes() == key
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as tmp:
+        profile = Path(tmp).resolve()
+        assert not profile.is_relative_to(Path.cwd())
+        try:
+            exercise(profile)
+        except BaseException:
+            print((profile / "console").read_text(errors="replace")[-1200:])
+            raise
+    print("Shared desktop selections, edits, drafts and collection passed")

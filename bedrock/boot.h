@@ -24,6 +24,11 @@ int            boot_again(void);
 /* Enroll the operator's program binaries after Memory and the share are ready. */
 void     boot_programs_load(uint32_t roots, int with_init);
 uint32_t boot_selection(uint32_t root, uint32_t memory, uint64_t size);
+/* The shared desktop container has two header pages before the v7 volume. */
+#define BOOT_DESKTOP_BYTES 8192
+int      boot_desktop_requested(void);
+void     boot_desktop_open(void* device);
+uint32_t boot_desktop_flags(void);
 /* The boot space's index in the store, created with SYS_BOOT_SLOTS blocks
  * when the store has none. Terminates Bedrock when the store has no room. */
 uint32_t boot_space_index(void);
