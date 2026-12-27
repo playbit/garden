@@ -2640,6 +2640,9 @@ answered before a restart. After it the note is edited in the result,
 Main changes, the review compares again and Main gets the result. Anna's
 newer save must still be outstanding.
 
+`./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
+on for the cells that review and run. Expect `home_relay: ok`.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.

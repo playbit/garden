@@ -1,8 +1,8 @@
 -- Questions for Source from a cell that Home started. Only Home has the
--- gateway. The cell writes a whole gateway message into its memory, Home
--- sends it, and writes the answer into memory of its own as records of a
--- kind, a length and the bytes. Only the cell that made a memory can write
--- in it.
+-- gateway. The cell writes a whole gateway message into its memory. Home
+-- copies it, checks the copy and sends that, so the cell cannot change what
+-- was checked. Home writes the answer into memory of its own as records of
+-- a kind, a length and the bytes.
 type Asked = rec memory opt cap Memory, size int
 
 -- What the cell gets to ask with. A status answers each question.
@@ -10,7 +10,11 @@ type Line = rec asks wchan Asked, answers rchan int, answer cap Memory
 
 const REVIEW int = 0
 const RUN int = 1
-const ASKED int = 2097152
+
+-- The longest message that the gateway takes from Home. It would read the
+-- rest of a longer one as further requests.
+const ASKED int = 8 + 272 + 1376 + std.gateway.NAMESPACE_MAX
+
 const ANSWERED int = 4194304
 const FAILED int = -1
 
@@ -19,7 +23,7 @@ const FAILED int = -1
 type Port = rec out cap Memory, line Line
 
 fn open l ref Line -> opt Port = {
-  let out = try memcreate ASKED
+  let out = try memcreate (pages ASKED)
   Some Port { out, Line { clone l.asks, clone l.answers, clone l.answer } }
 }
 
@@ -76,9 +80,12 @@ fn collect p ref Port -> bool = {
   }
 }
 
+fn pages size int -> int = (size + 4095) / 4096 * 4096
+
 -- ---- In Home ----
 
--- cell and incarnation are of the program that the last answer started.
+-- busy is from a question until its answer. cell and incarnation are of
+-- the program that the last answer started.
 type Slot = rec
   asks opt rchan Asked,
   answers opt wchan int,
@@ -88,13 +95,16 @@ type Slot = rec
   written int,
   full bool,
   owed bool,
+  busy bool,
   cell int,
   incarnation u64
 
 global slots arr 2 Slot
 
--- A new cell in slot i. Its last cell's questions go unanswered.
+-- A new cell in slot i. While the last cell's question is out there can be
+-- none, or it would get that answer.
 fn connect i int -> opt Line = {
+  if slots[i].busy then return None
   let answer = try memcreate ANSWERED
   let asks, asked = channel Asked 1
   let answers, answered = channel int 1
@@ -103,43 +113,65 @@ fn connect i int -> opt Line = {
   Some line
 }
 
--- A review only compares. Run hands over the files that it read and starts
--- a program from them, and the gateway refuses Home any other START.
-fn allowed i int, head str -> bool = {
+-- One whole message of a kind that this cell is for. Both compare, which
+-- also names the programs that a set of files has. Run hands over the files
+-- that it read, in pieces, and starts one of them as any program with a
+-- window. On a Garden whose Home manages applications the gateway would
+-- take every other START too.
+fn allowed i int, message str -> bool = {
   use std.gateway
-  let kind = load u32 head 0
-  let op = load u32 head 8
-  if i == REVIEW then return kind == u32 gateway.MsgSource && op == u32 gateway.SourceReview
-  kind == u32 gateway.MsgStart || kind == u32 gateway.MsgSource && op == u32 gateway.SourceDerive
+  if message.len < 8 + 272 + 8 || message.len > ASKED || 8 + int (load u32 message 4) != message.len then return false
+  let kind = load u32 message 0
+  let p = message[8..message.len]
+  if kind == u32 gateway.MsgSource && source p gateway.SourceReview 0 then return true
+  if i != RUN then return false
+  if kind == u32 gateway.MsgSource then return source p gateway.SourceDerive gateway.SOURCE_LINK
+  let start = encode gateway.AskStart { kind = gateway.MsgStart, flags = gateway.CLIENT }
+  kind == u32 gateway.MsgStart && std.ap.equal p[0..272] start[8..280] && source p[272..p.len] gateway.SourceDerive gateway.SOURCE_LINK
+}
+
+fn source p str, op std.gateway.SourceOp, flags u32 -> bool = {
+  let f = load u32 p 4
+  load u32 p 0 == u32 op && (f == flags || f == flags | std.gateway.SOURCE_CHUNK)
 }
 
 fn take i int, event opt Asked = {
-  if let asked = event then {
-    var q = asked
-    let memory = q.memory
-    if let m = memory then {
-      var head = arr 12 byte
-      let fits = q.size >= head.len && q.size <= ASKED && memread m 0 head
-      if fits && allowed i head then {
-        slots[i].size = q.size
-        slots[i].question = Some m
-        slots[i].owed = true
-        return std.ui.again ()
-      }
-    }
-    slots[i].written = 0
-    answered i FAILED 0
-  } else slots[i].asks = None
+  let asked = if let e = event then e else {
+    slots[i].asks = None
+    return
+  }
+  if slots[i].busy then return
+  slots[i].busy = true
+  slots[i].written = 0
+  slots[i].size = asked.size
+  slots[i].question = copied asked
+  slots[i].owed = allowable i
+  if slots[i].owed then std.ui.again () else answered i FAILED 0
+}
+
+fn copied asked Asked -> opt cap Memory = {
+  var q = asked
+  let held = q.memory
+  let theirs = try held
+  let bytes = map slice byte theirs
+  if q.size < 1 || q.size > ASKED || q.size > bytes.len then return None
+  let own = try memcreate (pages q.size)
+  if memwrite own 0 bytes[0..q.size] then Some own else None
+}
+
+fn allowable i int -> bool = {
+  let m = if let own = question i then own else return false
+  let bytes = map slice byte m
+  allowed i bytes[0..slots[i].size]
 }
 
 fn sendone g ref std.gateway.Gateway, i int -> bool = {
-  let size = slots[i].size
   slots[i].written = 0
   slots[i].full = false
   slots[i].cell = -1
   if let m = question i then {
     let bytes = map slice byte m
-    if size <= bytes.len then return std.gateway.forward g bytes[0..size]
+    return std.gateway.forward g bytes[0..slots[i].size]
   }
   false
 }
@@ -180,6 +212,8 @@ fn answered i int, result int, incarnation u64 = {
   let s = ref slots[i]
   s.cell = if incarnation == 0 then -1 else result
   s.incarnation = incarnation
+  s.question = None
+  s.busy = false
   select {
     send s.answers status _ => { }
     default => { }
