@@ -2516,12 +2516,12 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
 fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u32, head u32, bindings u32, part Property = {
-  if part != Roots then {
+  if part != Roots && part != TupleRoots then {
     types.fields t tree work lex.MAX head bindings
     return
   }
@@ -2541,6 +2541,7 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
 -- so pin and address checks visit every reachable type once.
 -- A tuple has a fixed header even for sized parts. It still
 -- carries mappings, which keep a choice of its owner by address.
+-- Roots stops at a tuple, and TupleRoots looks into it.
 -- A pinned tuple can carry its pin through a reference
 -- even when none of the results stores a link inline.
 -- Generic records and enums have no declared layout until
@@ -2553,7 +2554,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       if part != Mapping then return part == Handles
     }
     types.Object => return part == Objects
-    types.Ref | types.View => return part == Roots || part == StackResult
+    types.Ref | types.View => return part == Roots || part == StackResult || part == TupleRoots
     types.Slice => return part == StackResult
     types.Link => return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
@@ -2591,7 +2592,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       types.Object => { if part == Objects then return true }
       types.Link => { if links then return true }
       types.Ref | types.View => {
-        if indirect || part == Roots || part == StackResult then return true
+        if indirect || part == Roots || part == StackResult || part == TupleRoots then return true
       }
       types.Array | types.Buffer | types.Packed => {
         if sized_part || part == StackResult then return true

@@ -19,7 +19,8 @@ const KEPT byte = 32
 
 -- No argument of the call can write to the local at slot. No block runs,
 -- and each writable reference visibly names something else, which holds no
--- reference into that local. A global and a reference parameter do not.
+-- reference into that local, in a tuple either. A global and a reference
+-- parameter do not.
 fn apart t ref types.Table, tree ref types.Source, locals slice instance.Local, inputs int, first u32, params u32, slot int -> bool = {
   var arg = first
   var list = params
@@ -27,7 +28,7 @@ fn apart t ref types.Table, tree ref types.Source, locals slice instance.Local, 
     let param = t.items[int list]
     let kind = instance.payload_kind t param.a
     if kind == types.Function then return false
-    let writes = kind == types.Ref || kind == types.View || kind != types.Slice && (t.items[int param.a].variable || instance.contains t tree param.a instance.Roots)
+    let writes = kind == types.Ref || kind == types.View || kind != types.Slice && (t.items[int param.a].variable || instance.contains t tree param.a instance.TupleRoots)
     if writes then {
       let name = root tree arg
       if name == 0 then return false
@@ -36,7 +37,7 @@ fn apart t ref types.Table, tree ref types.Source, locals slice instance.Local, 
       if other >= 0 then {
         let ty = locals[other].ty
         let passed = other < inputs && (instance.reference t ty || instance.borrows t ty)
-        if !passed && (instance.reference t ty || instance.contains t tree ty instance.Roots) then return false
+        if !passed && (instance.reference t ty || instance.contains t tree ty instance.TupleRoots) then return false
       }
     }
     arg = tree.nodes[int arg].next

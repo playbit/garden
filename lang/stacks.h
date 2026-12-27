@@ -63,6 +63,7 @@ struct tinfo {
     uint8_t  plain;       /* a number, or a nonempty record or fixed array of them */
     uint8_t  has_ref;     /* a ref or view at any depth: not flat */
     uint8_t  has_root;    /* has_ref, an in field's view aside: rooted outside the value */
+    uint8_t  tuple_root;  /* has_root of what a tuple in it carries, which has_root leaves out */
     uint8_t  has_link;    /* a link not under a buffer or arr: only valid in place */
     uint8_t  any_link;    /* a link at any depth, under a buffer or arr too */
     uint8_t  has_cap;     /* a cap, wchan or rchan at any depth: what Bedrock moves in a message */
@@ -340,6 +341,7 @@ int is_holder(struct stacks* st, uint32_t t);
 int      is_resized(struct stacks* st, uint32_t t);
 int      has_ref(struct stacks* st, uint32_t t);
 int      has_root(struct stacks* st, uint32_t t);
+int      reaches_out(struct stacks* st, uint32_t t);
 int      has_link(struct stacks* st, uint32_t t);
 int      has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
 int      has_handle(struct stacks* st, uint32_t t);

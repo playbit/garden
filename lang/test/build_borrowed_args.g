@@ -19,6 +19,7 @@
 -- run: an inlined result 1 3 13 21
 -- run: a generic function's block 1 91 9
 -- run: tried 1
+-- run: a reference in a tuple 1
 -- A variable-size argument is read where its caller has it, unless the
 -- call can change it there first (docs/lang.md 3, "Data stacks"): through
 -- a reference to it, in a block, or as a global. Its caller copies those,
@@ -89,6 +90,14 @@ fn replaced xs buffer int -> int = { held_list = Some (list 9); xs[0] }
 fn tried -> opt int = {
   let n = replaced (try (behind { it }))
   Some n
+}
+fn both n int, r ref Row -> int, ref Row = {
+  n, r
+}
+fn through v Row, pair opt T -> int = {
+  let n, r = try pair
+  r.n = n
+  v.n
 }
 fn main = {
   var v = row 1
@@ -176,4 +185,7 @@ fn main = {
   print " " ns[0] "\n"
   held_list = Some (list 1)
   if let n = tried () then print "tried " n "\n"
+  v = row 1
+  let pair = Some (both 2 (ref v))
+  print "a reference in a tuple " (through v pair) "\n"
 }

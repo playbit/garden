@@ -2312,7 +2312,7 @@ static uint32_t bound_type(const struct stacks* st, uint32_t b, uint32_t n) {
 /* Whether no argument of a call can write to local x of this body: no block
  * runs, and each writable reference visibly names something else, another
  * value of this body, a parameter or a global, which holds no reference
- * into x. first and list are the arguments and the declared parameters. */
+ * into x, in a tuple either. first and list are the arguments and the declared parameters. */
 static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_t x) {
     for (uint32_t a = first; a != 0 && list != 0; a = at(st, a)->next, list = ty(st, list)->b) {
         uint32_t want = ty(st, list)->a;
@@ -2323,9 +2323,7 @@ static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_
         if (k == TY_FN) {
             return 0;
         }
-        if (k == TY_SLICE
-            || (k != TY_REF && k != TY_VIEW && !ty(st, want)->has_var && !has_root(st, want)))
-        {
+        if (k == TY_SLICE || (!ty(st, want)->has_var && !reaches_out(st, want))) {
             continue;
         }
         uint32_t r = place_root(st, a);
@@ -2335,7 +2333,7 @@ static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_
         }
         if (b != 0 && st->binds[b].kind != WB_PARAM_REF) {
             uint32_t t = bound_type(st, b, r);
-            if (is_ref_type(st, t) || has_root(st, t)) {
+            if (is_ref_type(st, t) || reaches_out(st, t)) {
                 return 0;
             }
         }
@@ -2450,6 +2448,15 @@ static uint32_t walk_args(
             if (kind == ARGS_CALL && (pos & P_MOVE) && is_varsize(st, ntype(st, a))
                 && !arg_borrows(st, a, first, sig))
             {
+                if (st->gnode == 0) { /* an initializer has no stacks (walk_global) */
+                    check_error(
+                        st->ck,
+                        E_STACKS,
+                        "Stacks",
+                        "a copy of %s has no stack",
+                        type_str(st->ck, ntype(st, a), buf));
+                    continue;
+                }
                 st->items[item_add(st, 0, a, stack_take(st, 1), 0)].copy = 1;
             }
             /* Unlike a call, a spawn consumes its arguments together. */
