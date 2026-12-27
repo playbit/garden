@@ -357,9 +357,9 @@ flowchart LR
 The review lists each project constant that the base, target, source and
 candidate do not write alike, or that does not come to the same value in
 all four. It gives the text and the value on each side. The compiler
-checks the constants of each revision with
-what they reach and [says what they come to](../lang/const.c). Nothing is
-stored, and these have no key, so they ask nothing and answer nothing.
+checks the constants of each revision with what they reach and
+[says what they come to](../lang/const.c). Nothing is stored, and these
+have no key, so they ask nothing and answer nothing.
 `sys.review.effect` says whether a side's value stays, changes or is
 unknown in the candidate, and `sys.review.consequence` whether that comes
 from an edit elsewhere.
