@@ -12,7 +12,7 @@ int64_t cell_kv_get_inline_snapshot(
     int64_t owner, const uint8_t* key, uint32_t key_size, void* value, uint32_t size);
 
 /* The same value through an open store's own mapping, whose blocks stay
- * resident between calls. It sees what the store's writer has committed,
+ * resident until Bedrock evicts them. It sees what the store's writer has committed,
  * published or not. */
 int64_t cell_kv_get_inline(
     struct kv* s, const uint8_t* key, uint32_t key_size, void* value, uint32_t size);

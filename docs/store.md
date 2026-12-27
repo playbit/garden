@@ -710,9 +710,9 @@ available to the owner. The length selects the local placement.
 
 The KV writes changed pages at its frontier, so the pages that one lookup
 visits end up in several 2 MiB blocks. A mounted archive is looked up through
-the mapping its writer keeps, whose blocks stay resident between lookups.
-A program on its default store takes a snapshot of each block for each
-lookup, since opening the store would format an empty one.
+the mapping its writer keeps, whose blocks stay resident until Bedrock
+evicts them. A program on its default store takes a snapshot of each block
+for each lookup, since opening the store would format an empty one.
 [What each costs](measurements/record-lookup.md)
 
 | Length | Child |
