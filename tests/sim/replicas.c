@@ -627,9 +627,8 @@ static bool entry_of(const char* s, size_t n, int64_t id, struct entry* e) {
     return false;
 }
 
-/* The file at a path, or 0. */
-static int64_t file_at(const char* s, size_t n, const char* path) {
-    int64_t parent = 1;
+/* The file at a path from a folder, or 0. */
+static int64_t file_from(const char* s, size_t n, int64_t parent, const char* path) {
     while (s && parent) {
         size_t       size = strcspn(path, "/");
         struct entry e;
@@ -644,6 +643,10 @@ static int64_t file_at(const char* s, size_t n, const char* path) {
         path += size + 1;
     }
     return 0;
+}
+
+static int64_t file_at(const char* s, size_t n, const char* path) {
+    return file_from(s, n, 1, path);
 }
 
 /* The path of a file from a folder that has it: /name/name, or nothing for the
@@ -1021,7 +1024,17 @@ static struct edit {
     int64_t file, parent; /* 0 is a new one, which goes into this folder */
     char    name[32];     /* and gets this name, or path, there */
     char    was[1024];    /* its alternatives and its kind */
+    struct set had;       /* the records that the device had */
 } edits[DEVICES][SLOTS];
+
+/* Two records can change a file and change it back, which no look shows. */
+static bool twice(const struct replica* r, const struct edit* e, int64_t branch) {
+    int fresh = 0;
+    for (int i = 0; i < save_count; i++)
+        fresh += set_has(&r->have, i) && !set_has(&e->had, i)
+              && (saves[i].branch ? saves[i].branch : saves[i].file) == branch;
+    return fresh > 1;
+}
 
 /* The path that the file has by now, without the marks of shared names. */
 static bool edit_path(const struct edit* e, const char* s, size_t n, char out[128]) {
@@ -1684,7 +1697,21 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             return next_late(r->shown, 0, &unused, &covers) ? OK : MISSING;
         }
         case EDIT:
-        case CREATE:
+        case CREATE: {
+            /* An open session of a closed branch still opens what it shows. */
+            int         d = (int)(r - replica);
+            const char* path = paths[a[1]];
+            if (!held[d][a[0]])
+                return OFFLINE;
+            if (pinned[d][a[0]])
+                return DENIED;
+            s = held[d][a[0]];
+            n = strlen(s);
+            return unlisted(s, n, path)                       ? unknown
+                 : o->kind == CREATE && file_at(s, n, path) ? OCCUPIED
+                 : forgone(s, n, file_at(s, n, path))         ? UNAVAILABLE
+                                                              : OK;
+        }
         case WRITE: {
             int d = (int)(r - replica);
             if (!held[d][a[0]])
@@ -1694,11 +1721,6 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             s = section(r->shown, held_branch[d][a[0]], &n);
             if (!s)
                 return MISSING;
-            if (o->kind != WRITE)
-                return unlisted(s, n, paths[a[1]])               ? unknown
-                     : forgone(s, n, file_at(s, n, paths[a[1]])) ? UNAVAILABLE
-                     : o->kind == CREATE && file_at(s, n, paths[a[1]]) ? OCCUPIED
-                                                                       : OK;
             bool late = closing(r, held_branch[d][a[0]], s, n);
             return unlisted(s, n, paths[a[1]])               ? unknown & ~OK
                  : forgone(s, n, file_at(s, n, paths[a[1]])) ? UNAVAILABLE
@@ -1711,14 +1733,13 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             const struct edit* w = &edits[d][a[0]];
             char               path[128];
             struct entry       f;
-            s = section(r->shown, held_branch[d][a[0]], &n);
-            if (!s)
-                return MISSING;
+            s = held[d][a[0]];
+            n = strlen(s);
             if (!edit_path(w, s, n, path))
-                return CONFLICT;
+                return MISSING; /* the file, or the folder of a new one */
             if (w->file) {
-                if (!entry_of(s, n, w->file, &f)
-                    || !same_bytes(
+                if (entry_of(s, n, w->file, &f)
+                    && !same_bytes(
                         f.body + f.value_size,
                         f.body_size - f.value_size,
                         w->was,
@@ -1727,13 +1748,16 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             } else {
                 if (unlisted(s, n, path + 1))
                     return (unknown & ~OK) | CONFLICT;
-                if (file_at(s, n, path + 1))
+                /* Under the folder itself. Another can have its name by now. */
+                if (file_from(s, n, w->parent, w->name))
                     return w->create ? OCCUPIED : CONFLICT;
-                path[strlen(path) - strlen(w->name) + strcspn(w->name, "/")] = 0;
-                if (file_at(s, n, path + 1))
+                snprintf(path, sizeof path, "%.*s", (int)strcspn(w->name, "/"), w->name);
+                if (file_from(s, n, w->parent, path))
                     return CONFLICT;
             }
-            return closing(r, held_branch[d][a[0]], s, n) ? MISSING : OK;
+            uint32_t also = w->file && twice(r, w, held_branch[d][a[0]]) ? CONFLICT : 0;
+            s = section(r->shown, held_branch[d][a[0]], &n);
+            return also | (!s || closing(r, held_branch[d][a[0]], s, n) ? MISSING : OK);
         }
         default: break;
     }
@@ -1945,9 +1969,8 @@ static void perform(struct replica* r, const struct op* o) {
     struct op  done = *o; /* what is checked: finishing is a write where the file is */
     *finished = 0;
     if (o->kind == FINISH) {
-        size_t      size = 0;
-        const char* s = section(before, held_branch[n][o->arg[0]], &size);
-        if (!s || !edit_path(&edits[n][o->arg[0]], s, size, finished))
+        const char* s = held[n][o->arg[0]];
+        if (!edit_path(&edits[n][o->arg[0]], s, strlen(s), finished))
             *finished = 0;
         done = (struct op){ WRITE, o->dev, { o->arg[0], 0, o->arg[1] } };
     }
@@ -1984,10 +2007,10 @@ static void perform(struct replica* r, const struct op* o) {
         if (o->kind == EDIT || o->kind == CREATE || o->kind == FINISH)
             edits[n][o->arg[0]].open = false;
         if ((o->kind == EDIT || o->kind == CREATE) && status == 0) {
-            size_t      size = 0;
-            const char* s = section(before, held_branch[n][o->arg[0]], &size);
+            const char* s = held[n][o->arg[0]];
             edit_opened(
-                &edits[n][o->arg[0]], s, size, paths[o->arg[1]], o->kind == CREATE);
+                &edits[n][o->arg[0]], s, strlen(s), paths[o->arg[1]], o->kind == CREATE);
+            edits[n][o->arg[0]].had = r->have;
         }
         if (o->kind == HOLD || o->kind == PIN || o->kind == RELEASE) {
             edits[n][o->arg[0]].open = false;
@@ -2211,6 +2234,8 @@ static void plan_edit(struct maker* m, const struct replica* r, struct op o, int
     int32_t branch = pick_branch(m, r), slot = (int32_t)roll(SLOTS), dev = o.dev,
             other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES,
             path = pick_path(m, r, branch), near = roll(3) ? path : (int32_t)roll(m->path_max);
+    if (roll(2)) /* another's save is then at the same time as this one, and either can win */
+        m->plan[m->planned++] = (struct op){ SAVE, dev, { branch, path, 2 * step + 58 } };
     m->plan[m->planned++] = (struct op){ HOLD, dev, { slot, branch } };
     m->plan[m->planned++] = (struct op){ o.kind, dev, { slot, path } };
     if (roll(3)) {
