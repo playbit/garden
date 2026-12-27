@@ -286,8 +286,8 @@ wakes the transport for each. Nothing polls.
 
 **Contents first.** A save becomes visible only when all of it can be read. A
 v8 payload carries its contents. For any other record the receiving owner
-looks for each file's contents and asks for the first it lacks. The sender's
-owner reads them only if its grant allows the record, and the record or a save
+looks for each file's contents and asks for the first it lacks, unless the
+record changed nothing. The sender's owner reads them only if its grant allows the record, and the record or a save
 it builds on brought them. For an earlier save the grant has to allow that save's
 own record too. The receiver checks them against their Blob ID and tries the
 record again, or asks for its next contents. The sender holds back the records behind
