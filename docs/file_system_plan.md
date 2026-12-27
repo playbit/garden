@@ -208,8 +208,8 @@ keep Anna's A and Ben's B and C. Choose the representation accordingly.
 | Use one complete calibration | Select one immutable body or [directory revision](#publishing-and-retaining-a-selection). Keep competing selections available. Never assemble a calibration from parts of both. |
 | Reconcile a rename and an edit to a caller | The editor reads the base and both revisions, proposes a candidate and asks about unresolved decisions. Publish against the reviewed heads. |
 
-Test each case in both delivery orders. Sync must work with the
-application absent. Run domain logic in the editor, without registering
+[Each case is tested](running.md#paired-filesystem-sync) in both delivery
+orders. Sync must work with the application absent. Run domain logic in the editor, without registering
 merge callbacks in the filesystem. Even disjoint edits can violate a
 [rule of the application](home.md#trying-g-constants-in-home). Validate
 the combined value before use. A failed preview leaves the work intact.
