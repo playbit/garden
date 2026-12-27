@@ -271,6 +271,8 @@ fn loops k int = {
   assert o.items.len == 0
   push o.items C { 3 }
   either a b o k
+  again_either a b k
+  if k == 1 then beside (seen a.items) b.items
 }
 fn either a ref Two, b ref Two, o ref Two, k int = {
   for c in (if k == 1 then ref a else ref b).items {
@@ -278,6 +280,24 @@ fn either a ref Two, b ref Two, o ref Two, k int = {
     assert c.a == k
   }
   assert o.items.len == 0
+}
+-- An arm that names a choice of parameters holds no local.
+fn again_either a ref Two, b ref Two, k int = {
+  var o = Two { }
+  push o.items C { 3 }
+  let z = if k == 1 then a else b
+  for c in (if k == 1 then z else b).items {
+    trim o.items
+    assert c.a == k
+  }
+  assert o.items.len == 0
+}
+-- A record passed by value lends its own buffer only.
+type Seen = rec v view C, k int
+fn seen b ref buffer 4 C -> Seen = Seen { b[0..1], 1 }
+fn beside s Seen, b ref buffer 4 C = {
+  trim b
+  assert s.v[0].a == s.k
 }
 -- The option's own name is no other borrow.
 fn inner v opt view buffer 4 C = {

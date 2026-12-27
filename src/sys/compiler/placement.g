@@ -1141,6 +1141,7 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
 -- Whether a trim goes through a reference that was read out of a
 -- record is known only here. The frontend reports it at the
 -- argument (checked_place).
+-- An arm that names a reference to parameters reaches no local.
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
@@ -1248,6 +1249,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
     }
+    if item.through_parameter && item.source != 0 && item.sources != 0 && t.loans[int item.source - 1].local == 0 then item.last_local = 0
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
       if prior.shrinking && (item.shrinking && prior.definition != item.definition || item.local != 0 || item.sources != 0) then {

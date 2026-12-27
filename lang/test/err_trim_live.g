@@ -39,6 +39,7 @@
 -- expect: E022 inline:4 Shrunk n under c
 -- expect: E022 inplace:2 Shrunk q.w under c
 -- expect: E022 fixed:4 Shrunk xs under c
+-- expect: E022 owned:3 Shrunk b under argument 1
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -387,4 +388,15 @@ fn fixed rows ref buffer C = {
   let c = ref xs[1].items[0]
   hose xs
   c.a = 1
+}
+type Seen = rec v view C, k int
+fn seen b ref buffer 4 C -> Seen = Seen { b[0..1], 1 }
+fn read s Seen, b ref buffer 4 C = {
+  trim b
+  assert s.v[0].a == 1
+}
+fn owned rows ref buffer C = {
+  var b = buffer 4 C
+  push b C { rows.len }
+  read (seen b) b
 }

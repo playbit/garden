@@ -4100,7 +4100,8 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- A callee's fields are those of its parameter's type. An argument
 -- of another type than the binding it is in, in a field not known
 -- here, is left to placement. So is a view, whose elements are the
--- parameter's type.
+-- parameter's type. A record passed by value lends what its fields
+-- refer to until the call returns.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, locals slice Local = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -4167,6 +4168,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       frame.held = loan t { source = input.source, local = input.local, live = frame.held, token = frame.node, argument = input.argument }
       input.held = frame.held
       frame.access.loan = loan t input
+    } else if t.recording_body && access.loan != 0 && contains t tree (subst t frame.call item.a) Roots then {
+      let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
+      frame.held = loan t { source = access.loan, live = frame.held, token = frame.node, argument = byte index }
     }
     if frame.call.first_use != 0 then {
       let next = join_use t value (int frame.call.first_use - 1)
