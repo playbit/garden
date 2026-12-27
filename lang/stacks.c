@@ -1192,7 +1192,8 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     memset(st->lend, 0, node_bytes);
     st->bind_stack = NO_STACK; /* lang/roots.c walk_let */
     st->pre_node = 0;
-    st->item_count = 1; /* index 0 ends a list */
+    st->rebuilt_cons = 0; /* and no rebuilt_bind, which goes with it */
+    st->item_count = 1;   /* index 0 ends a list */
     st->hold_count = 1;
     st->msg_count = 0;
     st->shrink_count = 0;
