@@ -92,6 +92,8 @@ enum source_ap_op {
 #define SOURCE_DERIVE       35 /* name, base: SHA256 of the selected file frames, text (CHUNK) */
 #define SOURCE_REVIEW       36 /* base: SHA256 of the text, text (CHUNK): a source_review */
 #define SOURCE_KINDS        36
+/* DERIVE with LINK installs nothing. OUT is the linked binary's hash, as BUILD
+ * with LINK returns, which the START of the same gateway turn runs. */
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
@@ -214,6 +216,16 @@ struct source_review {
 /* A G file or bindings where a plan differs from the target. Its candidate
  * piece is the whole file, or absent when the plan deletes it. */
 #define SOURCE_REVIEW_FILE 0
+/* A function of the candidate that a window can run. Its argument is
+ * std.start.Grants. Only DONE 0 says that the candidate checks. */
+#define SOURCE_REVIEW_PROGRAM 8
+/* A project constant that is not written the same in all four revisions or
+ * does not come to the same value. WRITTEN has its text, but for a side
+ * that writes what the candidate does. VALUE comes next and has what it is
+ * worth on each side that has it, empty where it does not check. Neither
+ * has a key, since they ask nothing. */
+#define SOURCE_REVIEW_WRITTEN 9
+#define SOURCE_REVIEW_VALUE   10
 /* The other kinds are lang/edit_review.h's, which says what each means and what
  * the pieces hold. The name, then the present pieces, then zeros to 8. */
 #define SOURCE_ABSENT UINT32_MAX

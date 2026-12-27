@@ -669,6 +669,116 @@ static bool changes(struct review* r) {
     return true;
 }
 
+/* ---- what the constants come to ------------------------------------------ */
+
+static void quiet(void* arg, const char* bytes, uint32_t len) {
+    (void)arg;
+    (void)bytes;
+    (void)len;
+}
+
+/* An error elsewhere in the project leaves these values standing, also one
+ * that the resolver says and the checker then finds in its place. */
+static bool check_constants(const struct review* r, uint32_t side, char* passes) {
+    struct checker* ck = r->ck[side];
+    struct unit*    u = ck->u;
+    struct out*     err = u->err;
+    u->err = &(struct out){ quiet, NULL };
+    bool begun = !check_begin(ck, u);
+    for (uint32_t d = 1; begun && d < ck->def_count; d++)
+        if (declared(r, side, d) && ck->defs[d].kind == D_CONST)
+            program_add(ck, d);
+    if (begun) {
+        (void)program_reach(ck, passes);
+        (void)check(ck);
+    }
+    u->err = err;
+    return begun;
+}
+
+struct value_text {
+    char*    bytes;
+    uint32_t len, max;
+};
+
+static void append(void* arg, const char* bytes, uint32_t len) {
+    struct value_text* t = arg;
+    if (len <= t->max - t->len)
+        memcpy(t->bytes + t->len, bytes, len);
+    /* A text that does not fit stays unknown. */
+    t->len = len <= t->max - t->len ? t->len + len : t->max;
+}
+
+static bool differ(const struct edit_piece p[4]) {
+    for (uint32_t s = 1; s < 4; s++)
+        if (!p[s].bytes != !p[0].bytes || !same_piece(p[s], p[0]))
+            return true;
+    return false;
+}
+
+static void constant(struct review* r, const char* name) {
+    struct edit_piece text[4] = { 0 }, value[4] = { 0 };
+    uint32_t          max = r->names_max / 4;
+    for (uint32_t s = 0; s < 4; s++) {
+        uint32_t d = find(r, s, name);
+        if (!d || r->ck[s]->defs[d].kind != D_CONST)
+            continue;
+        struct value_text t = { r->names + s * max, 0, max };
+        text[s] = written(r, s, d);
+        bool known = const_text(r->ck[s], d, &(struct out){ append, &t });
+        value[s] = (struct edit_piece){ t.bytes, known && t.len < max ? t.len : 0 };
+    }
+    if (!differ(text) && !differ(value))
+        return;
+    /* A long list of consequences reads alike everywhere. Say it once. */
+    for (uint32_t s = 0; s < EDIT_CANDIDATE; s++)
+        if (text[EDIT_CANDIDATE].bytes && same_piece(text[s], text[EDIT_CANDIDATE]))
+            text[s] = (struct edit_piece){ 0 };
+    for (enum edit_kind kind = EDIT_KIND_WRITTEN; kind <= EDIT_KIND_VALUE; kind++) {
+        item = (struct edit_item){ .kind = kind };
+        strcpy(item.name, name);
+        memcpy(item.piece, kind == EDIT_KIND_VALUE ? value : text, sizeof item.piece);
+        r->report(r->arg, &item);
+    }
+}
+
+void edit_values(
+    const struct edit_snapshot pins[4],
+    char*                      passes,
+    edit_report*               report,
+    void*                      arg,
+    struct edit_group*         group) {
+    struct review r = {
+        .pins = pins,
+        .report = report,
+        .arg = arg,
+        .names = group->data,
+        .names_max = EDIT_BYTES_MAX
+    };
+    for (uint32_t s = 0; s < 4; s++) {
+        r.ck[s] = pins[s].ck;
+        r.first[s] = pins[s].first_file;
+        if (!check_constants(&r, s, passes))
+            return;
+    }
+    for (uint32_t s = 0; s < 4; s++) {
+        struct checker* ck = r.ck[s];
+        for (uint32_t d = 1; d < ck->def_count; d++) {
+            char name[DEF_STR_MAX];
+            bool seen = !declared(&r, s, d) || ck->defs[d].kind != D_CONST;
+            if (seen)
+                continue;
+            def_str(ck, d, name);
+            for (uint32_t e = 0; e < s; e++) {
+                uint32_t other = find(&r, e, name);
+                seen |= other && r.ck[e]->defs[other].kind == D_CONST;
+            }
+            if (!seen)
+                constant(&r, name);
+        }
+    }
+}
+
 /* ---- the review ---------------------------------------------------------- */
 
 /* The candidate to judge is the person's, not the one planned here. */

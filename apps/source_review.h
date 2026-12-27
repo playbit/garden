@@ -162,6 +162,10 @@ static struct checker* review_proposed(void* context, const struct edit_group* g
     return p->g->ck;
 }
 
+_Static_assert(
+    (int)EDIT_KIND_WRITTEN == SOURCE_REVIEW_WRITTEN && (int)EDIT_KIND_VALUE == SOURCE_REVIEW_VALUE,
+    "Source sends these kinds as lang numbers them");
+
 /* ---- items --------------------------------------------------------------- */
 
 static void review_put(
@@ -364,13 +368,30 @@ static uint32_t review_external(
     return used;
 }
 
-/* ---- the operation ------------------------------------------------------- */
-
 static void review_quiet(void* arg, const char* bytes, uint32_t len) {
     (void)arg;
     (void)bytes;
     (void)len;
 }
+
+/* The candidate's programs that a window can run. The check that follows
+ * reports what is wrong with a signature. */
+static void review_programs(struct graph* g, uint32_t first) {
+    static const struct edit_piece none[4];
+    char                           name[DEF_STR_MAX];
+    struct out*                    err = g->u.err;
+    g->u.err = &(struct out){ review_quiet, NULL };
+    for (uint32_t d = 1; d < g->ck->def_count; d++) {
+        if (g->ck->defs[d].kind != D_FN || g->ck->defs[d].file < first || !argument_type(g, d, name)
+            || strcmp(name, "std.start.Grants"))
+            continue;
+        def_str(g->ck, d, name);
+        review_put(SOURCE_REVIEW_PROGRAM, name, none, false, NULL, NULL);
+    }
+    g->u.err = err;
+}
+
+/* ---- the operation ------------------------------------------------------- */
 
 static int review(struct graph* g, const struct source_request* q, struct files f) {
     struct source_review h;
@@ -449,7 +470,17 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     if (planned)
         review_changes(p.sets[EDIT_OURS], p.candidate);
     /* The items are out. The check may overwrite the candidate's reading. */
-    if (review_read(&p, DIRECTORY_CHECKED) || review_read(&p, DIRECTORY_UNRESOLVED)
+    if (review_read(&p, DIRECTORY_CHECKED))
+        return graph_end(g, 1);
+    review_programs(g, p.first_file);
+    edit_values(
+        (struct edit_snapshot[4]){
+            pins[0], pins[1], pins[2], { .ck = g->ck, .first_file = p.first_file } },
+        g->passes,
+        review_emit,
+        NULL,
+        review_work.group);
+    if (review_read(&p, DIRECTORY_UNRESOLVED)
         || run_tree(g->ck, g->passes, &(struct out){ review_quiet, NULL }))
         return graph_end(g, 1);
     return graph_end(g, 0);

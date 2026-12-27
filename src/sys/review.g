@@ -32,6 +32,14 @@ type Item = rec
   key Hash,
   holds Hash
 
+-- A constant that the four revisions do not all write alike, or that does
+-- not come to the same in all. It asks nothing. A value that is present and
+-- empty is one that does not check.
+type Constant = rec name Span, written arr 4 Span, value arr 4 Span
+
+-- Unknown when the constant is missing on a side or does not check there.
+type Effect = enum#byte Same#0 | Changed#1 | Unknown#2
+
 -- What the person answered. Target and Source ask for that side, which a
 -- candidate has once it holds the side's text. Accepted takes exactly
 -- what the candidate held when it was asked, whatever its text.
@@ -44,7 +52,9 @@ type Decision = rec key Hash, holds Hash, choice Choice
 type Picks = rec names int, keys buffer byte
 
 -- Unasked: nothing was compared since the inputs last changed. Planned:
--- planned holds a candidate, which is a proposal until it is reviewed.
+-- planned holds a candidate, which is a proposal until it is reviewed. A
+-- file that both sides changed and that cannot be compared by definition is
+-- in it as the target has it. Its Whole item holds what the source has.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
 -- Source could read. Unavailable: a dependency is not here yet.
@@ -82,6 +92,14 @@ global planned buffer byte
 global changes buffer Item
 global said buffer byte
 
+-- The candidate's programs that a window can run, a full name a line. They
+-- count while the outcome is Compared.
+global programs buffer byte
+
+-- What the constants come to. Edits are in items. These say what an edit
+-- did to a value, its own or that of a constant nobody edited.
+global constants buffer Constant
+
 -- What the person accepted. The record in the project keeps these.
 global decisions buffer Decision
 
@@ -117,6 +135,8 @@ fn forget = {
   asked = None
   trim items
   trim changes
+  trim programs
+  trim constants
   trim texts
 }
 
@@ -218,27 +238,6 @@ fn request picks Picks -> buffer byte = {
   out
 }
 
--- The most text one Source request carries (SOURCE_TEXT_MAX).
-const TEXT int = 1047200
-
--- One piece of a longer text, which goes with CHUNK set. Source answers
--- CONTINUE until the last. next is where the following piece starts.
-const CHUNK u32 = 8
-
-const CONTINUE int = 4
-const PIECE int = 40
-
-fn next offset int, total int -> int = if total - offset < TEXT - PIECE then total else offset + TEXT - PIECE
-
-fn part text str, digest Hash, offset int -> buffer byte = {
-  var out = buffer byte
-  word (ref out) offset
-  word (ref out) text.len
-  put (ref out) digest
-  put (ref out) text[offset..next offset text.len]
-  out
-}
-
 const OUT u32 = 115
 const ERR u32 = 116
 
@@ -274,7 +273,7 @@ fn listed bytes str -> bool = {
     if bytes.len - pos < ITEM then return false
     let size = int (load u32 bytes pos)
     let kind = load u32 bytes (pos + 4)
-    if size < ITEM || size > bytes.len - pos || kind > 7 then return false
+    if size < ITEM || size > bytes.len - pos || kind > 10 then return false
     var item = Item { kind = kinds (int kind), header = load u32 bytes (pos + 8) != 0 }
     var start = pos + ITEM
     var end = start + int (load u32 bytes (pos + 12))
@@ -291,7 +290,19 @@ fn listed bytes str -> bool = {
     std.blit item.key bytes[pos + 32..pos + 64]
     std.blit item.holds bytes[pos + 64..pos + 96]
     if kind == 0 then push changes item
-    if kind != 0 then push items item
+    if kind == 8 then {
+      put (ref programs) texts[item.name.start..item.name.end]
+      push programs 10
+    }
+    if kind == 9 then push constants Constant { name = item.name, written = item.pieces }
+    if kind == 10 then {
+      if constants.len == 0 then return false
+      constants[constants.len - 1].value = item.pieces
+      for i in 0..CANDIDATE {
+        if item.pieces[i].present && !constants[constants.len - 1].written[i].present then constants[constants.len - 1].written[i] = constants[constants.len - 1].written[CANDIDATE]
+      }
+    }
+    if kind != 0 && kind < 8 then push items item
     pos = pos + size
   }
   true
@@ -555,11 +566,24 @@ fn settled item Item -> bool = {
   false
 }
 
-fn alike item Item, a int, b int -> bool = {
-  let x = item.pieces[a]
-  let y = item.pieces[b]
-  x.present == y.present && (!x.present || same texts[x.start..x.end] texts[y.start..y.end])
+fn alike item Item, a int, b int -> bool = matches item.pieces[a] item.pieces[b]
+fn matches x Span, y Span -> bool = x.present == y.present && (!x.present || same texts[x.start..x.end] texts[y.start..y.end])
+
+-- ---- what follows from an edit --------------------------------------------
+
+-- What becomes of a side's value in the candidate. For FONT_SIZE that went
+-- from 14 to 7 * 2 it is Same.
+fn effect c Constant, side int -> Effect = {
+  let a = c.value[side]
+  let b = c.value[CANDIDATE]
+  if a.end == a.start || b.end == b.start then return Unknown
+  if matches a b then Same else Changed
 }
+
+-- Whether the candidate writes the constant as the side does and yet it
+-- comes to something else, or checks on one of them alone. An edit
+-- elsewhere did that.
+fn consequence c Constant, side int -> bool = c.written[side].present && matches c.written[side] c.written[CANDIDATE] && !matches c.value[side] c.value[CANDIDATE]
 
 fn open -> int = {
   var n = 0
