@@ -10,8 +10,8 @@ struct review_slot {
  * back when it ends. These are its data stacks, backed where it writes. */
 enum { REVIEW_GRAPH, REVIEW_WORK, REVIEW_ANSWER, REVIEW_STACKS };
 #ifdef LLVM_CONTROL
-/* The G compiler declares Source's data stacks (lang/native/stack.c), and
- * this build has none. */
+/* The G compiler's driver declares Source's data stacks (lang/emit.c), and
+ * this build leaves it out. */
 const uint32_t cell_stack_count = REVIEW_STACKS;
 #endif
 
