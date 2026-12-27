@@ -3021,6 +3021,8 @@ Run `python3 tests/source-review.py` to [compare two revisions](source.md#review
 in one boot. A test gateway gives the Source cell Weather 100, A3 and B2.
 It checks the plan, the question about the scale, a decision that lapses
 when the candidate changes, and candidates that do not check or parse.
+The machine has 2,048 MiB. After the reviews the test imports `src/` and
+builds a program, which needs the memory that they used.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,

@@ -8,7 +8,12 @@ struct review_slot {
 
 /* A review runs in a cell of its own (review_main), whose memory all goes
  * back when it ends. These are its data stacks, backed where it writes. */
-enum { REVIEW_GRAPH, REVIEW_WORK, REVIEW_ANSWER };
+enum { REVIEW_GRAPH, REVIEW_WORK, REVIEW_ANSWER, REVIEW_STACKS };
+#ifdef LLVM_CONTROL
+/* The G compiler declares Source's data stacks (lang/native/stack.c), and
+ * this build has none. */
+const uint32_t cell_stack_count = REVIEW_STACKS;
+#endif
 
 /* The readings, the planned files and their frames. */
 static struct {
