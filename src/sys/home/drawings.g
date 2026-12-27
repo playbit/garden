@@ -34,15 +34,6 @@ fn remember = {
   commit index
 }
 
--- A mount that ended may have used any ID it was given, so no other mount
--- gets one of those.
-fn reserve next ref int -> int = {
-  let first = copy next
-  if first > 9223372036854775807 - fs.tree.FILES then return 0
-  next = first + fs.tree.FILES
-  first
-}
-
 fn mount -> opt std.fs.Root = {
   var epoch = arr 16 byte
   if !randombytes epoch then return None
@@ -51,8 +42,9 @@ fn mount -> opt std.fs.Root = {
     if !randombytes id then return None
     disk = Disk { id, 2 }
   }
-  let first = reserve (ref disk.next)
-  if first == 0 then return None
+  let first = disk.next
+  if first > 9223372036854775807 - fs.tree.FILES then return None
+  disk.next = first + fs.tree.FILES
   commit disk
   let tx, rx = channel std.fs.Attach 1
   let ask, requests = channel volume.Request 1
