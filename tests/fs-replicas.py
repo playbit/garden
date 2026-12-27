@@ -127,6 +127,9 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
 
         def start(i):
             me, peer = people[i], people[1 - i]
+            # The other guest runs and may have saved. It can be cut before
+            # it announces itself to this boot.
+            peer.wrote(logs[1 - i])
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
                     f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i])} -- "
@@ -135,8 +138,8 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             boots[i] += 1
             return attached(fs_peer.start_peer, stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
-        peers = [start(0), start(1)]
         logs = ["", ""]
+        peers = [start(0), start(1)]
         ahead = list(cuts)
         moved = time.monotonic()
         until = time.monotonic() + 60
