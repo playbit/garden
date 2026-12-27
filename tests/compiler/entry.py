@@ -896,22 +896,6 @@ def qualify(model_dir, scanners):
                          'fn sendone tx wchan int -> int = { var b = buffer byte; push b 42; try send tx (int b[0]); 0 }\n'
                          'fn main = { var q = Queue { }; let tx, rx = channel int; '
                          'for _ in 0..96 { q.worker = Some (spawn coro sendone (clone tx)); assert try recv rx == 42 } }'),
-        # More turns than a cell has coroutines. The task that was replaced
-        # must be canceled, and the one put in must run.
-        *(("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
-           'fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
-           'if let v = recv port then try send out (v + b[0]); 0 }\n'
-           'fn main = { let gate, port = channel int 1; let out, input = channel int 1; ' + first +
-           'for i in 0..300 { let old = spawn coro work (clone port) (clone out) 1000; ' + store.replace("NEW", "old") +
-           ' yield (); let new = spawn coro work (clone port) (clone out) i; ' + store.replace("NEW", "new") +
-           ' try send gate 1; assert try recv input == i + 1 }' + last + ' }')
-          for name, before, first, store, last in (
-              ("global", "global x opt task int\n", "", "x = Some NEW;", "; x = None"),
-              ("local", "", "var x = Some (spawn coro work (clone port) (clone out) 0); ", "x = Some NEW;",
-               "; assert if x then true else false"),
-              ("ref", "global x opt task int\nfn put p ref opt task int, t opt task int = { p = t }\n", "",
-               "put (ref x) (Some NEW);", ""),
-              ("record", "global x opt R\n", "", "x = Some R { i, Some NEW };", "; x = None"))),
         ("option_retire", 'type R = rec n int, reply opt wchan int\nglobal x opt R\n'
                           'fn main = { let tx, rx = channel int; x = Some R { 1, Some tx }; x = Some R { 2, None }; '
                           'if let _ = recv rx then panic "open" }'),
@@ -2282,6 +2266,46 @@ fn main = {
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
         source_cases.update(scalars)
+    # Each turn replaces a waiting task, more often than a cell has
+    # coroutines. The old one must be canceled and the new one must run.
+    tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
+              'fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+              'if let v = recv port then try send out (v + b[0]); 0 }\n'
+              'fn main = { let gate, port = channel int 1; let out, input = channel int 1; ' + first +
+              'for i in 0..300 { let old = spawn coro work (clone port) (clone out) 1000; ' + store.replace("NEW", "old") +
+              ' yield (); let new = spawn coro work (clone port) (clone out) i; ' + store.replace("NEW", "new") +
+              ' try send gate 1; assert try recv input == i + 1 }' + last + ' }')
+             for name, before, first, store, last in (
+                 ("global", "global x opt task int\n", "", "x = Some NEW;", "; x = None"),
+                 ("local", "", "var x = Some (spawn coro work (clone port) (clone out) 0); ", "x = Some NEW;",
+                  "; assert if x then true else false"),
+                 ("ref", "global x opt task int\nfn put p ref opt task int, t opt task int = { p = t }\n", "",
+                  "put (ref x) (Some NEW);", ""),
+                 ("record", "global x opt R\n", "", "x = Some R { i, Some NEW };", "; x = None"))]
+    # A task that moved out of a name must not be canceled there.
+    work = ('fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+            'if let v = recv port then try send out (v + b[0]); 0 }\n')
+    tasks.append(("task_moves", work +
+                  'global x opt task int\nfn same v opt task int -> opt task int = v\n'
+                  'fn pair v opt task int, n int -> opt task int, int = v, n\n'
+                  'fn put p ref opt task int, t opt task int = { p = t }\n'
+                  'fn late port rchan int, out wchan int, n int -> opt task int = { '
+                  'let t = Some (spawn coro work port out n); yield (); t }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..300 { var a = late (clone port) (clone out) i; a = same a; a = a; let b, n = pair a i; '
+                  'a = None; var c = b; if let t = c then put (ref x) (Some t); c = None; yield (); '
+                  'try send gate 1; assert try recv input == n + 1; assert if a then false else true }; x = None }'))
+    # An optional record with a string keeps its value in a data stack.
+    tasks.append(("task_replace_text", work + 'type R = rec n int, worker opt task int, text str\n'
+                  'global x opt R\nfn make port rchan int, out wchan int, n int -> opt R = '
+                  'Some R { n, Some (spawn coro work port out n), "abc" }\n'
+                  'fn put p ref opt R, port rchan int, out wchan int, n int = { p = make port out n }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..150 { x = make (clone port) (clone out) 1000; yield (); '
+                  'put (ref x) (clone port) (clone out) 1000; yield (); '
+                  'var y = make (clone port) (clone out) 1000; yield (); y = None; x = None; '
+                  'y = make (clone port) (clone out) i; yield (); try send gate 1; '
+                  'assert try recv input == i + 1; if y then { } } }'))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program.
@@ -2296,6 +2320,7 @@ fn main = {
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
+        *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
