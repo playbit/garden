@@ -103,7 +103,7 @@ def scenario(shot):
     click("weather.g")
     wait('"Status"')
     click("Open")
-    tree = wait('"const SCALE int = 4"[\\s\\S]*"const POLL int = 15"[\\s\\S]*"fn trend -> int = 1"')
+    tree = wait('"const SCALE int = 2"[\\s\\S]*"const POLL int = 15"[\\s\\S]*"fn trend -> int = 1"')
     shot("main")
     print("Main has the result with what it became meanwhile. Anna's newer save is still outstanding", flush=True)
 
