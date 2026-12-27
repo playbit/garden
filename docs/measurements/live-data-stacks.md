@@ -17,7 +17,7 @@ built through the C path, *G* one from the native compiler.
 |---|---:|---:|
 | `sys.fs.main`, nine sessions waiting | 62 | 42 |
 | `sys.home.drawings.main`, six drawings at rest | 53 | 14 |
-| The same, highest while they open and close | 57 | 25 |
+| The same, highest while they open and close | 57 | 24 |
 | `tests.live_chain`, 65 functions with a buffer each | refused | 1 |
 | `tests.live_parked`, 65 workers waiting | refused | 3 |
 
@@ -26,10 +26,15 @@ out of reach, from either compiler. With 24 it ends at
 `snapshot:9 all 64 data stacks hold a value`.
 [tests.fs_tight](../../src/tests/fs_tight.g) keeps 16 out of reach.
 
+The native compiler holds at most 57 as it compiles `sys.garden`, Home's
+drawings, the filesystem service, itself or a program of `src/tests`, and 58
+when it was built by itself. The suites' driver,
+[tests.compiler.scan](../../src/tests/compiler/scan.g), takes four more.
+
 Home's counts are from a build that printed the bits set in
 `cell_stack_used` as `tests/home-settings.py` ran. The numbers before are
 [main's own](home-documents.md#data-stacks). Up to its first drawing,
-Home peaks at 18 stacks from the C path and 15 from the native compiler.
+Home peaks at 17 stacks from the C path and 15 from the native compiler.
 
 ## Loops
 
@@ -40,17 +45,17 @@ Inline it made programs a tenth larger.
 | | C before | C after | G before | G after |
 |---|---:|---:|---:|---:|
 | Call without a stack | 0.27 | 0.27 | 1.11 | 1.11 |
-| Buffer local | 1.85 | 1.99 | 2.98 | 4.75 |
-| Buffer result, copied | 2.17 | 9.32 | 6.73 | 9.54 |
-| Record result, read | 8.31 | 19.12 | 32.19 | 26.01 |
-| Spawn and await with a buffer | 12,466 | 27.2 | 84.7 | 65.0 |
-| Buffer result, copied in a coroutine | 2.73 | 9.08 | 7.01 | 8.24 |
-| 64 KiB buffer, then a small one | 4,502 | 3,038 | 7,389 | 7,384 |
+| Buffer local | 1.86 | 1.99 | 3.35 | 5.07 |
+| Buffer result, copied | 2.23 | 9.48 | 7.36 | 9.65 |
+| Record result, read | 8.83 | 21.74 | 33.02 | 26.65 |
+| Spawn and await with a buffer | 12,182 | 29.3 | 87.9 | 67.2 |
+| Buffer result, copied in a coroutine | 2.77 | 9.38 | 7.54 | 8.75 |
+| 64 KiB buffer, then a small one | 4,523 | 3,015 | 7,408 | 7,386 |
 
-A buffer or record that a function returns costs 6 to 11 ns more in C. It is
+In C a buffer that a function returns costs 7 ns more, a record 13. It is
 copied out of the callee's stack, where the compiler used to let the callee
 write into the caller's. Native G takes the callee's stack over and pays 1 to
-3 ns for a buffer. A spawn in C no longer asks Bedrock for pages each time.
+2 ns for a buffer. A spawn in C no longer asks Bedrock for pages each time.
 
 `tests/hello` takes no stacks. Eight alternating pairs measured
 1,028 → 1,026.5 ns synchronous and 5 → 5 ns batched, medians, and its G twin
@@ -77,13 +82,13 @@ Bytes of the binaries of one source tree.
 
 | | Before | After | |
 |---|---:|---:|---:|
-| C, 327 programs | 88,513,048 | 90,745,372 | +2.5% |
-| `sys.fs.invite.main`, the most | 1,069,060 | 1,234,004 | +15.4% |
-| `sys.gateway.main` | 413,572 | 465,196 | +12.5% |
-| Native G, 326 programs | 82,540,460 | 82,330,332 | −0.3% |
-| `tests.compiler.maybe_pack.main`, the most | 31,240 | 33,404 | +6.9% |
-| `sys.ap.main`, the least | 624,548 | 450,084 | −27.9% |
-| `sys.home.main` | 2,422,176 | 2,353,020 | −2.9% |
+| C, 327 programs | 88,513,048 | 90,723,180 | +2.5% |
+| `sys.fs.invite.main`, the most | 1,069,060 | 1,233,700 | +15.4% |
+| `sys.gateway.main` | 413,572 | 465,692 | +12.6% |
+| Native G, 326 programs | 82,540,460 | 82,381,180 | −0.2% |
+| `tests.compiler.maybe_pack.main`, the most | 31,240 | 33,540 | +7.4% |
+| `sys.ap.main`, the least | 624,548 | 450,308 | −27.9% |
+| `sys.home.main` | 2,422,176 | 2,353,244 | −2.8% |
 
 C grows where inlined functions return buffers, since each exit gives its
 stacks back. Native G no longer has a second copy of a function for each
