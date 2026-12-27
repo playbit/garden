@@ -300,10 +300,11 @@ static void directed(void) {
     attach(m, 4, SYS_RIGHT_RECV);
     attach(m, 4, SYS_RIGHT_RECV);
     attach(m, 6, SYS_RIGHT_RECV);
-    attach(m, MEMORY, SYS_RIGHT_READ)->claim =
-        (struct loan_claim){ .lender = 3, .handle = 65538, .incarnation = 7 };
+    attach(m, MEMORY, SYS_RIGHT_READ)->claim = (struct loan_claim){
+        .lender = m->sender, .handle = 65538, .incarnation = m->sender_incarnation
+    };
     attach(m, SPACE, SYS_RIGHT_SNAPSHOT);
-    attach(push(2, true), MEMORY, SYS_RIGHT_WRITE);
+    attach(push(2, true), MEMORY, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     m = push(4, false);
     m->payer = m->sender = OBJECT_OWNER_BEDROCK;
     attach(m, SPACE, SYS_RIGHT_READ);
@@ -311,6 +312,7 @@ static void directed(void) {
     list(2);
     compare();
     if (state.work || state.payer.objects || state.parent.below || state.used[0]
+        || objects[MEMORY].holds != 1 || objects[MEMORY].writers || !state.neffects
         || state.effects[state.neffects - 1].index != 4)
         finish("wrong cascade\n");
 

@@ -11,10 +11,10 @@ pairs and the shell with G first in even pairs.
 
 | Case and path | First boot | Second boot | Third boot |
 |---|---:|---:|---:|
-| Buffered, C | 3.316 (3.036–4.379) | 3.255 (2.960–3.438) | 3.248 (3.092–7.640) |
-| Buffered, shell and G | 9.199 (8.728–16.337) | 9.509 (8.870–10.412) | 9.575 (8.667–10.401) |
-| Cascade, C | 11.472 (9.944–19.709) | 11.347 (10.254–22.710) | 10.724 (9.730–21.367) |
-| Cascade, shell and G | 24.890 (23.788–36.184) | 26.014 (23.956–27.334) | 25.119 (22.832–27.903) |
+| Buffered, C | 2.899 (2.726–4.461) | 3.220 (3.016–3.337) | 3.082 (2.665–3.489) |
+| Buffered, shell and G | 8.369 (8.041–9.893) | 10.145 (9.705–10.824) | 9.450 (8.596–9.969) |
+| Cascade, C | 9.521 (8.937–10.523) | 10.417 (9.516–11.820) | 9.837 (9.384–11.027) |
+| Cascade, shell and G | 24.198 (23.860–24.572) | 25.261 (23.951–30.136) | 26.021 (23.560–35.304) |
 
 Each batch drains 512 full queues. Divide elapsed ticks by 24 MHz and
 8,192 messages. The buffered batch starts with all endpoints listed,
@@ -31,7 +31,7 @@ Neither runner delivers events to cells, wakes waiters, unbinds objects
 or frees pairs.
 
 Across 30 sample pairs per case the median within-pair G/C time ratio
-was 2.92 (1.13–4.58) for buffered messages and 2.32 (1.08–3.16) for
+was 3.00 (2.22–3.50) for buffered messages and 2.53 (2.23–3.32) for
 the cascade. The shell with G took longer in all 60 pairs. The live
 path stays in C. No budget changed.
 
