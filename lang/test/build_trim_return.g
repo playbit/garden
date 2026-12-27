@@ -7,6 +7,7 @@ type Pool = rec more buffer 4 C, items buffer C
 type Bag = rec n int, items buffer 4 C
 type Two = rec more buffer 4 C, items buffer 4 C
 type Outer = rec n int, pool Two
+type Rows = rec n int, bags buffer 4 Bag
 global shared buffer C
 fn some rows ref buffer C = {
   if rows.len == 9 then {
@@ -146,9 +147,9 @@ fn lends = {
   push o.items C { 1 }
   let c = ref o.items[0]
   run p { r =>
-    let m = ref r.more[0]
-    trim r.items
-    clear r.items
+    let q = ref r
+    let m = ref q.more[0]
+    trim q.items
     m.a = 2
   }
   c.a = 3
@@ -166,18 +167,18 @@ fn chosen = {
   four o.items { r => trim r }
   assert b.len == 0
 }
-fn picked = {
-  var o = Two { }
-  push o.items C { 1 }
-  match Some (ref o.items) {
+fn picked o ref Rows = {
+  push o.bags Bag { n = 1 }
+  push o.bags[0].items C { 1 }
+  match Some (ref o.bags[0]) {
     Some q => {
-      let n = ref o.more
-      trim q
-      push n C { 4 }
+      let n = ref o.n
+      trim q.items
+      n = 4
     }
     None => { }
   }
-  assert o.more[0].a == 4 && o.items.len == 0
+  assert o.n == 4 && o.bags[0].items.len == 0
 }
 fn main = {
   var b = buffer C
@@ -236,7 +237,8 @@ fn main = {
   parts ()
   lends ()
   chosen ()
-  picked ()
+  var o = Rows { n = 1 }
+  picked o
   print "trim ok\n"
   exit 0
 }

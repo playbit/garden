@@ -1015,7 +1015,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 -- global has its own check. Without a single root, refuse the trim
 -- if another reference is live. A callee's trim counts for the field
 -- the reference is in. Without one, the callee's fields may be those
--- of a nested record, so its trim counts for the whole root.
+-- of a nested record, so its trim counts for the whole root. A
+-- reference to several roots or read out of a record is never
+-- trimmed. The frontend reports it where the trim is (uses).
 fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, item ref instance.Loan = {
   let root = t.loans[int item.shrink_root - 1]
   item.shrink_root = 0
@@ -1034,10 +1036,13 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
     item.through_parameter = true
     return
   }
+  var trimmed = true
   if item.when_called != 0 then {
     let start = q.functions[int item.when_called - 1].shrinks
-    if start == 0 || effects[int start - 1 + int item.argument] == 0 then item.live = 0
+    trimmed = start != 0 && effects[int start - 1 + int item.argument] != 0
+    if !trimmed then item.live = 0
   }
+  if trimmed && (root.wide || root.far) && !types.recovering t then q.unchecked_trim = true
   while !root.wide && !root.far && root.definition == 0 && !root.static_data && item.live != 0 {
     let live = t.loans[int item.live - 1]
     if live.receiver == 0 || live.receiver != item.receiver then q.unchecked_trim = true

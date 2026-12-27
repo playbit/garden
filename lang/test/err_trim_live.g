@@ -21,6 +21,7 @@
 -- expect: E022 shared:3 Shrunk x under c
 -- expect: E022 lends:2 Shrunk p under c
 -- expect: E022 inside:1 Shrunk r.items under c
+-- expect: E022 found:2 Shrunk p under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -194,3 +195,10 @@ fn inside p ref Pool = run p { r =>
   trim r.items
   c.a = 1
 }
+fn rows p ref Pool -> ref buffer C = ref p.items
+fn found p ref Pool, f (fn ref buffer C) = {
+  let c = ref p.items[0]
+  f (rows p)
+  c.a = 1
+}
+fn finds p ref Pool = found p { r => trim r }

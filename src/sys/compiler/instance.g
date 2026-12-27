@@ -4435,7 +4435,12 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     while arg != 0 {
       let input = t.loans[int arg - 1]
       if input.shrink_root != 0 && input.writable then {
-        shrink t tree locals (int input.receiver) 0 0 frame.held input.held input.field
+        if types.recovering t then {
+          let site = loan t { source = input.shrink_root, checked_place = input.token, statement = t.statement }
+          push t.uses (use_site site value LoanCheck)
+        }
+        let apart = input.receiver == 0 || input.source != 0 && t.loans[int input.source - 1].far
+        if !apart then shrink t tree locals (int input.receiver) 0 0 frame.held input.held input.field else late_shrink t tree locals input.shrink_root ABSENT 0 0 frame.held input.held input.root_name
         if q.has_globals then global_shrink t tree locals input.shrink_root 0 0 frame.held input.held input.receiver false
       }
       arg = input.prior
@@ -5036,7 +5041,7 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
       let source = t.loans[int binding.loan - 1]
       if source.sources != 0 then {
         for i in 0..32 { if source.sources == u32 1 << u32 i then root = i + 1 }
-      }
+      } else if source.callback && !source.far then root = int source.local
     }
     if root == 0 && binding.loan != 0 && !binding.parameter then late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
     if root == 0 || root > slot then return
