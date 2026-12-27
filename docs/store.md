@@ -1307,11 +1307,13 @@ back. A copy between filesystems keeps the body, so both can have one.
 
 A save whose body is gone keeps its receipt and its place in the ancestry of
 others. A new entry or an exact view that would need such a body is refused
-with `Missing`. A late save can follow saves whose bodies this device gave
-back before it arrived. It is then recovered on a device that still has
-them, and its author's is one. Another device can also fork or publish a
-revision that this one has given up. The [link](kvts.md#paired-filesystem-link)
-brings the bodies back before that entry is admitted. So a body that is absent
+with `Missing`. So is a save on a branch that came without one, as its close
+is on the way and the save would be late. A late save can follow saves whose
+bodies this device gave back before it arrived. It is then recovered on a
+device that still has them, and its author's is one. Another device can also
+fork or publish a revision that this one has given up. The
+[link](kvts.md#paired-filesystem-link) brings the bodies back before that
+entry is admitted. So a body that is absent
 and that no live entry contains was given up. One that a live entry other than
 Main contains can have been given up by the device it came from, whose close of
 that branch has yet to arrive. Any other is damage.

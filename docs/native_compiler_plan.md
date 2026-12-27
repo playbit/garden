@@ -741,6 +741,15 @@ Move storage lifetime, borrow and move checks, cleanup and coroutine
 analysis into G. [A value's data stack](stacks.md#5-which-stack-a-value-takes)
 is taken when the program runs. Test compilation from source as well as
 exported input so a shared C pass cannot hide a disagreement.
+For [ordinary arguments and results](lang_plan.md#passing-and-returning-values),
+check the interaction of [lending](../src/sys/compiler/lending.g) with
+`copy_arguments` and `copy_parameters` in [SSA construction](../src/sys/compiler/ssa/source.g).
+One private snapshot can cover both an alias at the call and a writable
+view in the body. Check the emitted copies as well as the answers in
+[borrowed arguments](../lang/test/build_borrowed_args.g). Include a
+later operand that writes, a suspending helper, inlined blocks, generic
+instances, a moved handle and a function also used as a task entry.
+Keep the existing entry checks until all callers meet the same contract.
 Include the [late validation](../tests/compiler/late.c)
 that currently uses C emitter state. Feed the existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback

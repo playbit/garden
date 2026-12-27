@@ -161,7 +161,8 @@ fn recover root ref std.fs.Root, s ref std.fs.Session = {
 }
 
 -- Dora has these branches open and lacks what is on them. Main has to stay
--- readable, so none of that gets there, nor on a new branch.
+-- readable, so none of that gets there, nor on a new branch. She saves nothing
+-- on them, since nobody could open that once she hears of the closes.
 fn stay root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   for i in 0..3 {
@@ -170,6 +171,12 @@ fn stay root ref std.fs.Root, s ref std.fs.Session = {
     let f = fs.open (ref files) (if i == 0 then "Early" else "Notes") fs.READ (fs.any ())
     assert f.status == fs.Unavailable
     if i == 0 then assert (fs.open (ref files) "More" fs.READ (fs.any ())).status == fs.Unavailable
+    let mine = fs.open (ref files) "Mine" fs.WRITE (fs.any ())
+    assert mine.status == fs.Ok
+    fs_client.put (ref files) mine.file 0 "Saved too late"
+    let saved = fs.close (ref files) mine.file fs.SYNC (request (u64 (10 + i)))
+    if saved.status != fs.Missing then print "replica: saving on " name " gave " (int (u32 saved.status)) "\n"
+    assert saved.status == fs.Missing
     let status, revision = fs.revision (ref files)
     assert status == fs.Ok
     for main in 0..2 {

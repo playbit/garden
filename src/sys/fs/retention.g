@@ -154,8 +154,8 @@ fn listed ids slice std.fs.Digest, id std.fs.Digest -> bool = {
   false
 }
 
--- Can a new entry or view hold this revision? Main has all that it selects,
--- since it never closes. A peer can have given another branch, not known
+-- Can a new entry or view hold this revision, or a save follow it? Main has
+-- all that it selects, since it never closes. A peer can have given another branch, not known
 -- to be closed here, without its contents, or have made one from saves that
 -- a sweep here had been to. Those are looked up, once until a sweep.
 fn intact next ref views.Groups -> bool = {
@@ -300,6 +300,9 @@ fn reclaim cursor ref int -> bool = {
 fn forget = {
   for i in 0..copies.rows.len {
     let row = ref copies.rows[i]
-    if row.fresh then { let _ = recorddrop row.info.blob }
+    if row.fresh then {
+      let _ = recorddrop row.info.blob
+      forgo row.info.descriptor
+    }
   }
 }
