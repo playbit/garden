@@ -396,12 +396,6 @@ each order and with each stop. A first line `# fails: <check>` marks a known
 fault. That one is only run as it is, and `check` fails once it passes, so the
 mark goes with the fault.
 
-A report counts how often a late save was `excused` because it met the fault of
-[late_without.txt](../tests/sim/replicas/late_without.txt). Somebody saves on a
-branch whose files had come without their contents, because a full disk gave
-them up with the closed branch. Once the close arrives, that work is late and
-no device can open it.
-
 The `answers` at the end of a report is a hash of all that the devices said.
 Two runs of one build give the same.
 
