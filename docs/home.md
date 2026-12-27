@@ -149,11 +149,12 @@ last usable palette and show the candidate for repair.
 
 Today each [worker](../src/sys/home/document.g) has a cell partly for
 the data stacks that starting one used to reserve. A waiting worker now
-[holds only its live values'](stacks.md#5-which-stack-a-value-takes). Run Clock inside Home beside open drawings, then Appearance and a theme.
-Keep each worker's state and watch independent. Preserve existing file
-choices, pending creation receipts and restart behavior under the
-[storage contract](store.md). Dropping a task requests cancellation.
-Check the old wait gives back its session before the next save.
+[holds only its live values'](stacks.md#5-which-stack-a-value-takes). Run
+Clock inside Home beside open drawings, then Appearance and a theme. Keep
+each worker's state and watch independent. Preserve existing file choices,
+pending creation receipts and restart behavior under the [storage
+contract](store.md). Dropping a task requests cancellation. Check the old
+wait gives back its session before the next save.
 
 Compare peak slots, memory, cells and input latency while editing,
 receiving another writer's save and recovering the display. Remove
