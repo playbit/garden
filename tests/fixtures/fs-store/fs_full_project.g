@@ -48,6 +48,12 @@ fn opened = {
   fs_client.save trunk "l/c/b" "y" 2000
   let f = fs_client.opened trunk "more" (std.fs.WRITE + std.fs.EXCLUSIVE) (std.fs.any ())
   assert (std.fs.close trunk f std.fs.SYNC (fs_client.id 2001)).status == std.fs.Full
+  -- An open view of that size leaves no room for another one, and all of it
+  -- for the catalogue.
+  let first = fs_project_branches.fork s "First" (sys.fs.revision.single sys.fs.history[0].stamp) 2002
+  let status, none = std.fs.branch (ref fs_project_branches.root) first.file
+  assert status == std.fs.Full
+  if let _ = none then panic "a view opened without room"
 }
 
 -- Nobody has saved, and a reader still finds Main and its body.

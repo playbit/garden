@@ -150,7 +150,7 @@ fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   assert slot > 0
   cached = 0
   if !project count ready rows heads then return fs.Damaged, -1
-  let nodes, bindings = tree.spare ()
+  let nodes, bindings = tree.spare 1
   if rows.len > nodes || rows.len > bindings then return fs.Full, -1
   next.root = tree.addnode slot 1
   slots[slot] = next

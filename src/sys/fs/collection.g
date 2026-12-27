@@ -225,8 +225,9 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let count = publication.groups.len
   let changes = publication.groups[groups].count
   if !views.project count (views.mounted count) rows heads then return fs.Damaged
-  var births, bindings = projection.need 0 rows
-  if tree.used 0 + births > tree.CATALOGUE then return fs.Full
+  let entries, moves = projection.need 0 rows
+  let room, _ = tree.spare 0
+  if entries > room then return fs.Full
   if crowded () then for f in publication.facts[publication.groups[groups].start..publication.facts.len] {
     let branch = if c.link.branch != 0 then c.link.branch else f.id
     var selected = views.pending count
@@ -236,6 +237,8 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     if c.link.branch != 0 then break
   }
   var ready = views.pending count
+  var births = 0
+  var bindings = moves
   var last = 0
   for view in 1..views.VIEWS {
     if !views.moved view rows heads ready then continue
@@ -245,7 +248,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     bindings = bindings + links
     last = view
   }
-  let nodes, links = tree.spare ()
+  let nodes, links = tree.spare 1
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if writing then {
     let r = record c saved sync

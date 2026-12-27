@@ -48,9 +48,12 @@ type Free = rec
 
 global free Free
 
-fn spare -> int, int = {
-  let limit = if collection.active then NODES else FILES
-  return limit - nodes.len + free.nodes, BINDINGS - bindings.len + free.bindings
+-- The files and bindings that this view can still get. The catalogue of a
+-- project has its own part, and all open branches share the rest.
+fn spare view int -> int, int = {
+  let catalogue = if collection.active then used 0 else 0
+  let left = if collection.active && view == 0 then CATALOGUE - catalogue else FILES + catalogue - nodes.len + free.nodes
+  return left, BINDINGS - bindings.len + free.bindings
 }
 
 fn used view int -> int = {

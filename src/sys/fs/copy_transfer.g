@@ -132,14 +132,14 @@ fn retain info ref std.fs.FileInfo, payload str -> std.fs.Status = {
 
 -- Offsets refer to the receiver's private packet. Inspect every distinct
 -- payload before a single new body becomes visible in the retained store.
-fn unpack bytes str, mode int -> std.fs.Status = {
+fn unpack view int, bytes str, mode int -> std.fs.Status = {
   use std.fs
   if bytes.len < HEADER || bytes.len > LIMIT || !blobs.same bytes[0..8] "GRDNCPY1" then return fs.Invalid
   var sourcefs = arr 16 byte
   std.blit sourcefs bytes[8..24]
   let count = load int bytes 24
   if count < 1 || count > tree.FILES || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Invalid
-  if !copies.room nextid count lastid then return fs.Full
+  if !copies.room view nextid count lastid then return fs.Full
   trim copies.rows
   var pos = HEADER
   for i in 0..count {
@@ -216,7 +216,7 @@ fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.jour
         if different != 0 || load int packet 56 != f.reservation.mode || !fs.same f.token (try decode fs.Token packet[32..56]) then return fs.Reply { status = fs.Denied }
         if epoch_archive.active () && (!membership.journal.current.pinned || !blobs.same f.membership epoch_archive.selected.head) then return fs.Reply { status = fs.Denied }
         if epoch_archive.active () && load int packet 24 > epoch_wire.MEMBER_FACTS then return fs.Reply { status = fs.Full }
-        let loaded = unpack packet[0..end] f.reservation.mode
+        let loaded = unpack tree.nodes[scope].view packet[0..end] f.reservation.mode
         if loaded != fs.Ok then return fs.Reply { status = loaded }
         if epoch_archive.active () then return copy_import.publish gate scope i name packet[0..end]
         if !collection.active && copies.onto occupied then return fs.Reply { status = fs.Occupied }

@@ -41,8 +41,8 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
   fs.Ok
 }
 
-fn room first int, count int, last int -> bool = {
-  let nodes, bindings = tree.spare ()
+fn room view int, first int, count int, last int -> bool = {
+  let nodes, bindings = tree.spare view
   count > 0 && count <= nodes && count <= bindings && history.len < GENERATIONS && first >= 2 && first <= last && count - 1 <= last - first
 }
 
@@ -85,7 +85,7 @@ fn onto occupied int -> bool = blobs.same rows[0].info.filesystem filesystem && 
 -- Imported IDs are independent. The destination allocates every birth.
 fn publish scope int, parent int, occupied int, name str, mode int, request std.fs.RequestId -> std.fs.Reply = {
   use std.fs
-  if !room nextid rows.len lastid then return fs.Reply { status = fs.Full }
+  if !room tree.nodes[scope].view nextid rows.len lastid then return fs.Reply { status = fs.Full }
   renumber nextid fs.Token { epoch, u64 (history.len + 1) }
   trim rows[0].name
   for c in name { push rows[0].name c }

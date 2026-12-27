@@ -402,7 +402,7 @@ fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -
     if f.mode == fs.WRITE + fs.EXCLUSIVE && child >= 0 then return fs.Occupied
     if anchor != f.parent || child >= 0 then return fs.Conflict
     let count = tree.components f.path
-    let spare, _ = tree.spare ()
+    let spare, _ = tree.spare tree.nodes[f.parent].view
     if count > spare || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return fs.Full
     first = nextid
     info.file = nextid + (count - 1)
