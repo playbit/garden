@@ -168,7 +168,7 @@ fn state pane ref files.Browser, f ref Form, p look.Palette = {
     ui.para (if link.now.status == fs.Missing then "The document was removed. The colors shown can go in a new one." else "The document could not be opened.") look.colors.text
     ui.box { row = true, gap = 6 } {
       if link.now.status != fs.Missing && look.button 60 "Try Again" true then document.reread link
-      if theme then copy_button f else if !link.now.unsettled && legible p && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
+      if theme then copy_button f else if !document.unsettled (ref link.now) && legible p && look.button 61 "Create New" (link.now.status == fs.Missing) then renew document.Create
       if s.changed != 0 && look.button 62 "Discard" false then discard ()
     }
     if !theme && !legible p then about p

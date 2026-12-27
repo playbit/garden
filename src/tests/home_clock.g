@@ -4,7 +4,7 @@
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
-type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Hears#7 | Breaks#8 | Vanishes#9 | Ends#10 | Rests#11
+type Kind = enum#u32 Look#0 | Change#1 | Save#2 | Replace#3 | Discard#4 | Recreate#5 | Twice#6 | Hears#7 | Breaks#8 | Vanishes#9 | Rests#10 | Beside#11
 
 type Shown = rec
   offset int,
@@ -14,27 +14,43 @@ type Shown = rec
   status std.fs.Status,
   problem sys.home.clock.Problem
 
-fn hear = select { recv sys.home.clock.link.answers state => sys.home.clock.answered state }
+fn hear = select {
+  recv sys.home.document.volume.answers answer => sys.home.clock.answered (try answer)
+}
 
--- Longer than a document's cell rests before it looks again.
+-- Longer than a document rests before it is looked at again.
 fn nap woke wchan bool = {
   std.time.sleep 3sec
   let _ = send woke true
 }
 
--- Run the page's state and the production document cell, without a
--- window. An early press comes before the first read has answered. It
--- hears of other editors only where a step waits for that, so every
--- other press is made from the text it last showed.
+-- This test has no source to build the program that reads an earlier
+-- store. Every desktop here starts without one.
+fn fresh = {
+  for which in 0..sys.home.document.COUNT { sys.home.document.choices[which].read = true }
+}
+
+-- Run the page's state and the production document, without a window. An
+-- early press comes before the first read has answered. It hears of other
+-- editors only where a step waits for that, so every other press is made
+-- from the text it last showed.
 fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
   use sys.home.clock sys.home sys.home.document std.fs
-  clock.link.child = spawn cell document.main "clock" (document.begin (ref clock.link) fs.Root { root } "")
+  fresh ()
+  document.start fs.Root { root }
+  document.begin (ref clock.link) document.CLOCK
   if early != 0 then clock.change early
   while clock.link.busy { hear () }
   for step in steps {
     match step.what {
       Look => document.reread (ref clock.link)
       Hears => while clock.offset != step.value || clock.problem != clock.Fine { hear () }
+      Beside => while clock.offset != step.value {
+        select {
+          recv document.volume.answers answer => clock.answered (try answer)
+          until (monotime () + 100ms) => document.wake ()
+        }
+      }
       Breaks => while clock.problem == clock.Fine { hear () }
       Vanishes => while clock.link.now.status != fs.Missing { hear () }
       Rests => {
@@ -42,15 +58,11 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
         let napping = spawn coro nap woke
         loop {
           select {
-            recv clock.link.answers state => clock.answered state
+            recv document.volume.answers answer => clock.answered (try answer)
             recv wakes _ => break
           }
         }
         drop napping
-      }
-      Ends => {
-        clock.link.child = None
-        while document.available (ref clock.link) { hear () }
       }
       Change => clock.change step.value
       Save => clock.save ()
@@ -68,16 +80,25 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
 }
 
 -- A desktop that stopped after it asked for a new file and before it
--- heard back. Its document's cell starts with only the request.
-fn stopped start sys.home.document.Start, client int, number int = {
-  use sys.home.document
-  document.choice = document.Choice { request = std.fs.RequestId { u64 client, u64 number } }
-  document.main start
+-- heard back. All that is left is the request.
+fn stopped root wchan std.fs.Attach, client int, number int, out wchan sys.home.document.State = {
+  use sys.home.document sys.home std.fs
+  document.choices[document.CLOCK] = document.Kept { true, document.Choice { request = fs.RequestId { u64 client, u64 number } } }
+  fresh ()
+  document.start fs.Root { root }
+  document.begin (ref home.clock.link) document.CLOCK
+  while home.clock.link.busy { hear () }
+  try send out home.clock.link.now
 }
 
-fn asked ask wchan sys.home.document.Ask, states rchan sys.home.document.State -> sys.home.document.State = {
-  assert send ask sys.home.document.Ask { }
-  try recv states
+-- A desktop whose earlier choice cannot be read uses no document, rather
+-- than taking it that there was none and making a second.
+fn unread root wchan std.fs.Attach, out wchan bool = {
+  use sys.home.document sys.home
+  document.start std.fs.Root { root }
+  document.begin (ref home.clock.link) document.CLOCK
+  while home.clock.link.busy { hear () }
+  try send out (home.clock.link.lost && !document.choices[document.CLOCK].read)
 }
 
 fn tell desk ref Desk, what Kind, value int -> Shown = {
@@ -152,6 +173,8 @@ fn rename s ref std.fs.Session, id int, name str = {
 -- When that one is taken too, the file is followed once it is free.
 const LEFT int = sys.fs.SESSIONS - 2
 
+-- The short sleep lets the document find no session to wait with, which it
+-- does after it has answered.
 fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   use std.fs
   var held = buffer LEFT fs.Session
@@ -183,9 +206,11 @@ fn crowded root ref std.fs.Root, s ref std.fs.Session, desk ref Desk = {
   let pressed = tell desk Change 15
   assert pressed.failure == fs.Full && pressed.status == fs.Ok && pressed.draft
   print "home_clock: the last reading stood while every session was taken\n"
+  std.time.sleep 500ms
   put s kept.file "offset_minutes = 90\n"
   trim held
-  assert (tell desk Hears 90).draft
+  assert (tell desk Beside 90).draft
+  print "home_clock: a busy desktop looked again on time\n"
   let late = tell desk Save 0
   assert late.failure == fs.Conflict && late.draft && late.offset == 90
   holds s kept.file "offset_minutes = 90\n"
@@ -208,7 +233,7 @@ fn take given std.fs.Root, got wchan std.fs.Session = {
 }
 
 fn main tx wchan std.fs.Attach = {
-  use std.fs sys.home.clock sys.home.document
+  use std.fs sys.home.clock
   formats ()
   print "home_clock: format accepts notes, refuses the rest, keeps other bytes\n"
   var root = fs.Root { tx = clone tx }
@@ -301,12 +326,6 @@ fn main tx wchan std.fs.Attach = {
     print "home_clock: a removed document kept its offset and was created again\n"
     crowded (ref root) (ref s) (ref one)
   }
-  let before = tell (ref one) Look 0
-  let ended = tell (ref one) Ends 0
-  assert ended.offset == before.offset && !ended.draft
-  let unsaved = tell (ref one) Change 15
-  assert unsaved.draft && unsaved.offset == before.offset
-  print "home_clock: a desktop whose document's cell ended kept its offset\n"
   drop one
   assert try await desk1 == 0
   let retry, c = channel Step
@@ -322,17 +341,19 @@ fn main tx wchan std.fs.Attach = {
   let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
   fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
   let made = fs.close (ref s) w.file fs.SYNC lost
-  let ask3, asks3 = channel document.Ask 1
-  let reply3, states3 = channel document.State 1
-  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3, buffer 64 byte } (int lost.client) (int lost.number)
-  let settled = asked ask3 states3
-  assert settled.file.file == made.info.file && std.ap.equal settled.text "offset_minutes = 45\n"
-  let ask4, asks4 = channel document.Ask 1
-  let reply4, states4 = channel document.State 1
-  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4, buffer 64 byte } 1 1
-  let unmade = asked ask4 states4
-  assert unmade.file.file == 0 && unmade.text.len == 0 && unmade.status == fs.Ok
+  let found, settled = channel sys.home.document.State 1
+  let _ = try spawn cell stopped "third" (clone tx) (int lost.client) (int lost.number) found
+  let whole = try recv settled
+  assert whole.file.file == made.info.file && std.ap.equal whole.text "offset_minutes = 45\n"
+  let none, unmade = channel sys.home.document.State 1
+  let _ = try spawn cell stopped "fourth" (clone tx) 1 1 none
+  let empty = try recv unmade
+  assert empty.file.file == 0 && empty.request.client == 0 && empty.text.len == 0 && empty.status == fs.Ok
   print "home_clock: a creation without its reply was found by receipt\n"
+  let missing, unknown = channel bool 1
+  let _ = try spawn cell unread "fifth" tx missing
+  assert try recv unknown
+  print "home_clock: an earlier choice that could not be read was not replaced\n"
   print "home_clock: both desktops reopened their own documents\n"
   print "home_clock: ok\n"
 }
