@@ -9,10 +9,17 @@ global below u64
 -- The author may make files from 1000 to 1999, moved up by this.
 global above int
 
+-- The author writes in the name of this mount.
+global forged bool
+
+-- No grant names the author.
+global unnamed bool
+
 fn token serial int -> std.fs.Token = {
   var t = std.fs.Token { serial = u64 serial }
   t.epoch[0] = AUTHOR - below
   t.epoch[1] = 1
+  if forged then t.epoch = sys.fs.epoch
   t
 }
 
@@ -72,7 +79,7 @@ fn deliver serial int, bytes str -> std.fs.Status = {
   author[0] = AUTHOR - below
   author[1] = 1
   var grants = arr sys.fs.peer.GRANTS sys.fs.peer.Grant
-  grants[0] = sys.fs.peer.Grant { author, 1, 1000 + above, 1999 + above, 1 }
+  if !unnamed then grants[0] = sys.fs.peer.Grant { author, 1, 1000 + above, 1999 + above, 1 }
   var start = sys.fs.peer.Frame { index = serial, size = bytes.len, digest = sha256 bytes }
   var slot = 0
   sys.fs.peer.publish grants (ref start) bytes slot
@@ -434,6 +441,25 @@ fn refusedbody trunk ref std.fs.Session, seen std.fs.Token = {
   fs_client.body trunk "before" "1"
 }
 
+-- A project that its person shared takes everybody's saves, whichever files
+-- they made. Only what nobody else can have is refused: a save by this mount
+-- that this mount does not have.
+fn shared = {
+  unnamed = true
+  below = 2
+  let theirs = small 301 7001 1 (none ()) "theirs" "x" 0 0 (none ()) 8
+  assert deliver 301 theirs == std.fs.Denied
+  sys.fs.peer.whole = true
+  assert deliver 301 theirs == std.fs.Ok
+  let _ = fs_project_branches.view 7001
+  forged = true
+  assert deliver 302 (small 302 7002 1 (none ()) "ours" "x" 0 0 (none ()) 8) == std.fs.Denied
+  sys.fs.peer.whole = false
+  forged = false
+  unnamed = false
+  below = 0
+}
+
 fn faults = {
   var s = fs_project_branches.catalogue ()
   let main = fs_project_branches.entry s "Main"
@@ -451,6 +477,7 @@ fn faults = {
   orphaned s trunk
   older s trunk
   permanent s
+  shared ()
 }
 
 fn finished = {

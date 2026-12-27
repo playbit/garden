@@ -56,22 +56,33 @@ global announced buffer 16 std.fs.Epoch
 
 fn sameepoch a std.fs.Epoch, b std.fs.Epoch -> bool = a[0] == b[0] && a[1] == b[1]
 
-fn granted grants ref arr GRANTS Grant, pulling int, author std.fs.Epoch, scope int -> int = {
+-- The person shared this whole filesystem, whoever wrote in it and through
+-- whichever folder. Home is another writer at each start, so no list of
+-- authors stays complete, and a disk that was lost gets its own old saves
+-- back. The other end can then add saves in any writer's name but this
+-- mount's (publish).
+global whole bool
+
+fn granted grants ref arr GRANTS Grant, pulling int, author std.fs.Epoch, scope int -> opt Grant = {
+  if whole then return Some Grant { author, scope, 1, 9223372036854775807, pulling }
   for i in 0..GRANTS {
-    let g = ref grants[i]
+    var g = grants[i]
     if g.scope != scope || g.pulling != pulling then continue
-    if g.author[0] | g.author[1] != 0 then {
-      if sameepoch g.author author then return i
-    } else if pulling == 0 then {
-      if sameepoch epoch author then return i
-    } else for known in announced {
-      if sameepoch known author then return i
+    var named = false
+    if g.author[0] | g.author[1] != 0 then named = sameepoch g.author author else if pulling == 0 then named = sameepoch epoch author else for known in announced {
+      if sameepoch known author then named = true
+    }
+    if named then {
+      g.author = author
+      return Some g
     }
   }
-  -1
+  None
 }
 
-fn allowed grants ref arr GRANTS Grant, pulling int, slot int -> bool = granted grants pulling history[slot].stamp.epoch history[slot].grant >= 0
+fn allowed grants ref arr GRANTS Grant, pulling int, slot int -> bool = {
+  if let _ = granted grants pulling history[slot].stamp.epoch history[slot].grant then true else false
+}
 
 fn announce author std.fs.Epoch = {
   for known in announced { if sameepoch known author then return }
@@ -103,10 +114,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
   if bytes.len < 8 || bytes.len > MAX || bytes.len != start.size || !compact.valid bytes[0..8] bytes.len || !blobs.same (sha256 bytes) start.digest then return fs.Damaged
   if !blobs.same bytes[24..40] filesystem || load int bytes 56 != start.index then return fs.Denied
   let author = try decode fs.Epoch bytes[40..56]
-  let chosen = granted grants 1 author (load int bytes 64)
-  if chosen < 0 then return fs.Denied
-  var g = grants[chosen]
-  g.author = author
+  let g = if let known = granted grants 1 author (load int bytes 64) then known else return fs.Denied
   for i in 0..history.len {
     if fs.same history[i].stamp fs.Token { g.author, u64 start.index } then {
       let old = description i
@@ -114,6 +122,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
       return if old.size == bytes.len && blobs.same old.digest start.digest then fs.Ok else fs.Conflict
     }
   }
+  if sameepoch author epoch then return fs.Denied
   if forgone && (!collection.active || answered.len == tree.FILES) then return fs.Damaged
   if history.len >= GENERATIONS then return fs.Full
   slot = history.len
@@ -460,6 +469,25 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
     if !send tx reply || reply.op < 0 then break
   }
   0
+}
+
+-- A program that mounts a project itself has byte channels to its transport.
+type Ends = rec asks rchan arr byte, answers wchan arr byte
+
+fn frames input rchan arr byte, output wchan Frame = {
+  for bytes in input { if let q = decode Frame bytes then if !send output q then return }
+}
+
+fn packets input rchan Frame, output wchan arr byte = {
+  for f in input { if !send output (encode f) then return }
+}
+
+fn attend grants arr GRANTS Grant, ends Ends = {
+  let ask, asked = channel Frame 1
+  let answer, answered = channel Frame 1
+  let _ = spawn coro frames (clone ends.asks) ask
+  let _ = spawn coro packets answered (clone ends.answers)
+  let _ = serve grants asked answer
 }
 
 -- Take both endpoints so that a failed mount promptly closes the peer port.
