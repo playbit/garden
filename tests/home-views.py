@@ -65,8 +65,8 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    for name in ("home_views", "home_review"):
-        shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{name}.g")
+    for name in ("home_views", "home_review", "fs-store/fs_prefix_fork"):
+        shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
     def compile(name):
