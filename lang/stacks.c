@@ -1125,8 +1125,8 @@ static void graph_bases(struct stacks* st) {
         /* Only ordinary initializer calls run on these static stacks. */
         int main = ck->gnodes[i].kind == G_FN && ck->gnodes[i].def == ck->root;
         st->ginfo[i].dynamic = st->co->root[i];
-        st->ginfo[i].home = main || ck->gnodes[i].init;
-        st->ginfo[i].task = ck->gnodes[i].init && st->co->root[i];
+        st->ginfo[i].home = main || ck->gnodes[i].init_call || ck->gnodes[i].init_coro;
+        st->ginfo[i].task = ck->gnodes[i].init_coro;
         st->ginfo[i].fixed = ck->gnodes[i].init_call || (main && !st->co->root[i]);
         if (main && st->co->root[i])
             entry = 0; /* even the first invocation has its own stacks */

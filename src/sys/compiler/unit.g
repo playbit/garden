@@ -1492,9 +1492,11 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
       if tree.nodes[int e.node].kind == parse.Prefix then {
         frames[i].root = true
         frames[i].dynamic = true
-        if e.caller == 0 && tree.nodes[int e.node].flags != 2 then frames[i].task = true
-      }
-      if e.caller == 0 then frames[i].home = true
+        if e.caller == 0 && tree.nodes[int e.node].flags != 2 then {
+          frames[i].home = true
+          frames[i].task = true
+        }
+      } else if e.caller == 0 then frames[i].home = true
     }
   }
   var slots = buffer Slot
