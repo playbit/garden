@@ -70,27 +70,11 @@ fn script who int, start int -> buffer Do = {
   out
 }
 
--- One question to Source, over the Channel that Home has.
-fn asks g ref std.gateway.Gateway, body str, out ref buffer byte -> int = {
-  use std.gateway
-  if !gateway.sourceat g gateway.SourceReview 0 "" "" "" "" body 0 (sha256 body) then return -1
-  for message in g.inbox {
-    let kind = gateway.kind message
-    if kind == u32 gateway.MsgSourceOut then sys.review.put out (gateway.payload message) else if kind == u32 gateway.MsgSourceErr then print (gateway.payload message) else if let e = gateway.fault message then {
-      print "review: the gateway refused, reason " (u32 e.reason) "\n"
-      return -1
-    } else if let end = gateway.done message then return end.result
-  }
-  -1
-}
-
--- Finished follows Moved. The record that came before Main moved has a join,
--- and the finished one has none.
---
 -- G copies a function that waits into each place that calls it, so each has
 -- one place here. Every step first reads what Main, Anna's branch and Ben's
 -- show on this disk. Last prints what a finished review left there, which
--- must be the same on both, and also after a cut.
+-- must be the same on both, and also after a cut. Finished follows Moved. The
+-- record that came before Main moved has a join, and the finished one has none.
 fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session, steps view Do = {
   var seen = buffer 80 byte
   for step in steps {
@@ -148,11 +132,9 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
     for round in 0..rounds {
       if judging then review_restart.good (branch.load c root round)
       if judging then set = review.request (source_review.none ()) else set = review.request branch.wanted
-      var out = buffer byte
-      assert asks g set (ref out) == 0
-      review.begin ()
-      review.take review.OUT out
-      review.compared (sha256 set) 0
+      review_run.ask g set
+      if review.outcome != (if judging then review.Compared else review.Planned) then print review.said[0..review.said.len]
+      assert review.outcome == (if judging then review.Compared else review.Planned)
       if !judging then continue
       if act == Answer then for item in review.items {
         if review.asks item && !review.settled item then review.decide item (if review.alike item review.TARGET review.CANDIDATE then review.Target else review.Accepted)
@@ -160,10 +142,7 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
       opened = opened + review.open ()
       all = branch.judged ()
     }
-    if act == Plan then {
-      assert review.outcome == review.Planned
-      review_restart.good (branch.settle c root)
-    }
+    if act == Plan then review_restart.good (branch.settle c root)
     if judging then {
       print "review: " opened " open questions in " rounds " comparisons\n"
       assert opened == step.count && all == (opened == 0)

@@ -56,7 +56,7 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account, vault, llm and clipboard grants
+-- Init queues the optional account, vault, llm, clipboard and peer grants
 -- before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
