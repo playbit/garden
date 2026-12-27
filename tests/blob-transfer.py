@@ -446,21 +446,12 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         if args.ranges:
             words = words.replace(" -- ", " prog2=/tests/range_worker.g.bin -- ")
         with ExitStack() as stack:
-            # VZ releases a killed VM's disk attachment asynchronously.
-            for attempt in range(12):
-                out = stack.enter_context(log.open("wb"))
-                vm = stack.enter_context(process(
-                    [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", words, "2048", "4",
-                     f"disk={disk}", "network=1", "mac=" + mac.hex(":"), f"agent={endpoint}", f"vault={unlock}"],
-                    stdout=out, stderr=out))
-                try:
-                    wait_for("is the source cell", log, vm)
-                    break
-                except RuntimeError:
-                    if attempt == 11 or "storage device attachment is invalid" not in log.read_text(errors="replace"):
-                        raise
-                    stack.close()
-                    time.sleep(0.5)
+            out = stack.enter_context(log.open("wb"))
+            vm = stack.enter_context(process(
+                [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", words, "2048", "4",
+                 f"disk={disk}", "network=1", "mac=" + mac.hex(":"), f"agent={endpoint}", f"vault={unlock}"],
+                stdout=out, stderr=out))
+            wait_for("is the source cell", log, vm)
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
                     anchor, private / (actor + ".unlock")]
             def account_args(account):

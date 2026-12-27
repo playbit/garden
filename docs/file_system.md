@@ -1535,6 +1535,9 @@ sequenceDiagram
   in this list. More than three concurrent saves come in parts, one after another.
   `exact` returns `Missing` where a full disk has given back files that the
   save follows. Its author's device still has them. To give it up, close that entry too.
+  A device that has yet to hear of the close can get the branch without files
+  that were given back. A save there returns `Missing`, as it does after the close, or
+  `Unavailable` over a file that was given back.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. A branch holds up to 4,096 files and folders, and all open views
   together the same number. The catalogue has room of its own for 1,024 entries

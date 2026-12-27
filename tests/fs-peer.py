@@ -27,16 +27,7 @@ def copy_disk(src, dst):
 
 
 def inspect(disk, without_effect=0):
-    # Virtualization.framework may still hold the attachment after a power cut.
-    until = time.monotonic() + 10
-    while True:
-        try:
-            log = fs_local.boot(disk, "", program="fs_peer_read", service="/tests/fs_peer_inspect.g.bin")
-            break
-        except RuntimeError as error:
-            if "cannot start the VM" not in str(error) or "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
-                raise
-            time.sleep(.1)
+    log = fs_local.boot(disk, "", program="fs_peer_read", service="/tests/fs_peer_inspect.g.bin")
     assert "fspeer: inspected" in log and "bedrock: cell 1: exit 0:" in log, log[-5000:]
     summary = re.search(r"fspeer: verified archive (\d+) groups (\d+)", log)
     assert summary, log[-5000:]

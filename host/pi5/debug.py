@@ -152,7 +152,8 @@ def main(cmd, *args):
     if cmd == "ping":
         return request(PING, secrets.token_bytes(8))
     if cmd == "reboot":
-        return request(HALT)
+        request(HALT)
+        return True
     if cmd == "shot":
         return shot(*args)
     if cmd in ("cells", "log"):

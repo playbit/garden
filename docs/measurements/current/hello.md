@@ -1,5 +1,11 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 27, second Pi profile](../pi5-foundation-trial.md#control-and-procedure).
+One headless pair measured 1,563 → 1,252 ns synchronous and 9 → 7 ns batched.
+
+M5 Max, [Dec 27, Pi startup recovery](../pi5-touch-recovery.md#host-control).
+One headless VM pair measured 1,545 → 1,563 ns synchronous and 8 → 9 ns batched.
+
 M5 Max, [Dec 26, editable Pi boot](../pi5-editable-boot.md#host-control).
 One headless VM run per version measured 1,432 → 1,577 ns synchronous
 and 7 → 10 ns batched.

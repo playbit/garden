@@ -257,6 +257,15 @@ or for USB.
   initramfs and a line, and `garden` works on the repository's
   `_build`. The app a person is given, which runs by itself, is made
   from it (section 9).
+- `disk=` waits up to 10 s for another VM to let go of the image. The
+  framework runs each VM in a helper process that locks the image, and
+  the helper of a killed `vzrun` ends a little after it. A start before
+  that would be refused with "The storage device attachment is invalid".
+  An image that is still locked after the wait is in use, and the start
+  is refused by that name. The end of a `garden boot` that runs the VM
+  ends the wait. Of two starts that wait for one image, one gets it and
+  the framework refuses the other with the message above.
+  `python3 tests/disk-restart.py` checks the wait, its end and the name.
 - `incognito=1` with `disk=` attaches an APFS clone of the image in its
   place, made with `clonefile` as `<image>.<pid>` beside it (135 to
   231 µs for the 17 GB sparse store, no block copied) and unlinked once

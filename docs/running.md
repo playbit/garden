@@ -365,6 +365,8 @@ A keyboard power key or an injected key cannot do this. The paired
 client's `reboot` takes the same shutdown path. In Pi OS, `sudo reboot`
 starts Garden again.
 
+On an installed editable image you can also [start from the touchscreen](#touch-only-recovery).
+
 ```mermaid
 flowchart LR
   A["Start with boot_arg1 = 0"] -->|set next argument to 71| G["Garden on SD"]
@@ -524,7 +526,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
-    P[Cold start] -->|read selection| S
+    P[Cold start] -->|ordinary boot| S
+    P -->|hold top corners| M[Startup menu]
+    M -->|Start Garden or timeout| S
+    M -->|Previous desktop| V[Confirmed owner checks retained build]
+    V -->|valid and committed| S
+    M -->|Recovery| OS[Raspberry Pi OS]
     S -->|changed current| A[Start desktop]
     A -->|first frame and ready| D[Confirm current]
     A -->|first exit or timeout| A
@@ -536,6 +543,109 @@ The unpaired image has no Ethernet operator. The optional
 [paired image](#paired-pi-5-development-image) accepts the same limited
 debug commands as before. Injected input cannot approve a build or
 invoke the restart chord.
+
+### Touch-only recovery
+
+On an editable Pi 5, hold both **top** corners of the built-in screen
+before the Garden logo appears and keep holding until the menu opens.
+Lift both fingers and tap one row. The menu runs before Home, the GPU
+service and the network operator start. The KVM and injected contacts
+cannot select a row.
+
+* **Start Garden** continues the ordinary boot. Waiting ten seconds
+  does the same. Opening the menu spends no boot attempt.
+* **Return to the previous desktop** uses the [previous confirmed
+  build](source.md#updating-garden). The current desktop must have
+  been confirmed. Init checks the retained build and its dependencies
+  before changing the selection. If the return is unavailable, the
+  board restarts into Pi OS. Files and source drafts keep their latest
+  contents. A build that cannot read newer data may still fail.
+* **Start Raspberry Pi OS** uses the existing recovery boot. Reboot
+  there to return to Garden.
+
+Only a fresh Linux boot offers the menu. A local desktop restart skips
+it, including the automatic retries of an unconfirmed selection.
+
+### Trying a new Pi foundation
+
+Use this supervised procedure to test a matching kernel, Bedrock, init,
+compiler and desktop on an **installed editable** Pi 5. A is the working
+installation. B has its own copy of A's store and profile key. A reboot
+into A cannot see later writes to B, or vice versa. Keep a card backup.
+Use a trusted Mac, checkout and SSH connection. The Mac temporarily holds
+a complete private profile, including the compiler key.
+
+```mermaid
+flowchart TD
+  A["Default A · garden / garden-dev"] -->|reboot| OS[Raspberry Pi OS]
+  OS -->|copy halted profile over SSH| VM[Private Mac guest]
+  VM -->|merge upstream into main and confirm| B["Staged B · garden-b / garden-dev-b"]
+  B -->|tryboot| T[Test Home and compile on Pi]
+  T -->|reset with marker 71| OS
+  OS -->|normal start before adoption| A
+  OS -->|review trace and adopt exact copy| D[Default B]
+  D -->|reboot| OS
+```
+
+Start from [standalone Garden](#standalone-pi-5-and-recovery) with a
+confirmed `main`, no different prepared trial and the original development
+`tryboot.txt`. Save work and return to Pi OS. Keep at least 2 GiB free
+on the Pi OS partition. On the Mac, review the checkout including local
+edits. Stop other writers and builds. For a paired board run
+
+```sh
+gmake -j12 build pi5-kms PI5_STORE=installed PI5_DEBUG=1
+background=1 python3 host/pi5/upgrade.py stage debug
+```
+
+Omit both `PI5_DEBUG=1` and `debug` for an unpaired image. Set
+`PI5_HOST` to override `rpi5.local`. The offscreen guest merges the
+checkout through Source's upstream history, stages the merged root,
+activates it and checks the restarted management gateway. Budget space
+for two temporary 1 GiB disks on the Mac. A fresh guest starts a
+disposable copy with the saved profile key, checks management and
+runs the frame sample. If the compiler reuses an existing binary,
+staging stops before upload. Use a checkout with a new frame code
+hash or toolchain for that trial. The check leaves the candidate's
+cache untouched. Conflicts also stop the upgrade. The Pi checks A
+again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
+and `garden/pi-os.txt` stay in place.
+
+1. Start a [Debug Probe capture](pi5.md#debug-probe-and-kvm). Include
+   exactly one firmware start, from before the following command until
+   the sample Home opens. The firmware must log file loads on UART.
+   Run `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired
+   trial within three minutes.
+2. Check the actual desktop, personal edits and input. In **Sources →
+   Garden → Refs → main → sys → home → frame**, choose **Run Snapshot**.
+   Check that the sample opens inside a window. Keep the first trace
+   with a fresh native compile. A subsequent run may reuse its binary.
+   Stop capture before restarting. Save it privately as `trial.uart`.
+3. Briefly press the board button or use paired `debug.py reboot`.
+   The marker from B selects Pi OS through A's unchanged recovery
+   settings. A hang may need a reset. After recovery, stay in Pi OS
+   through review. A normal Garden boot can advance A and invalidate B.
+4. Run `background=1 python3 host/pi5/upgrade.py review trial.uart`.
+   This checks the firmware paths and exact command with its per-stage
+   trial ID, running Bedrock, init, root,
+   G binary, first frames, sample build and the selected root on a fresh
+   copy. The UART record is operator evidence, not authenticated attestation.
+   Review prints a token covering the firmware receipt and post-trial store.
+   Only to make B the default, run
+   `background=1 python3 host/pi5/upgrade.py adopt trial.uart TOKEN` with
+   that exact token. Adoption repeats the checks, restores the development
+   trial, then publishes B's configuration. Reboot normally.
+
+From Pi OS, `python3 host/pi5/upgrade.py cancel` clears a pending upgrade
+or switches back to A after adoption. Both profiles stay on disk.
+The [permanent Pi OS restore command](#standalone-pi-5-and-recovery)
+also works if B is damaged. If the firmware partition itself is damaged,
+restore `garden/pi-os.txt` as `config.txt` from another machine.
+
+This procedure reserves one candidate. It refuses to replace an existing
+`/garden-dev-b` or `/boot/firmware/garden-b`, including a partial upload.
+Back up and inspect both before moving them aside. A paired B contains
+debug access just like a paired A. Keep the development board private.
 
 ### Pi 5 serial console
 
@@ -1953,6 +2063,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
+| A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It fills one disk before the first cache listing and checks that init survives the refusal. On a second disk it unpins two names of the same binary after all write capacity is consumed and verifies collection after the last unpin. On a fresh disk it forces two write preparations to fail, reads the previous graph, unpins an absent name and tries to stage a missing boot binary. It checks another writer can prepare a block before any extra space is freed, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
@@ -2966,7 +3077,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through object release](bedrock_plan.md#final-object-release)
+[capability trials through mailbox reachability](bedrock_plan.md#bounded-mailbox-reachability)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2976,6 +3087,8 @@ _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/discard.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/reach.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -3019,6 +3132,18 @@ Memory clearing and a deferred unmap request. A short reservation on
 the second endpoint must leave both entries intact. Look for `space`
 (16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
 `release comparison passed`.
+
+The sixth trial compares the order of mailbox effects and the resulting
+queues, records, holds and charges. It checks wraparound, previously
+listed cycles, pending sends, loan return requests and rejected steps.
+Look for `buffered` and `cascade` (8,192 messages each), then
+`discard comparison passed`.
+
+The seventh trial checks marks, discovery order, discard candidates
+and unchanged input against `reach_unreached`. Cases include a dormant
+receiver, a wrapped FIFO, repeated grants, full queues and malformed
+private inputs. Look for `cycle` and `rooted`, each timing one walk of
+the same 4,096 endpoints, then `reach comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the

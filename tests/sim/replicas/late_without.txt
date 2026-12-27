@@ -1,8 +1,7 @@
-# fails: late work gone
 # Device 0 closes Anna, and its full disk gives back the file saved there.
-# Device 2 takes that save without the file, before it hears of the close, and
-# saves on Anna itself. Then the close comes. Its own save is offered as late
-# there, and no device can open it or go on from it.
+# Device 2 takes that save without the file, before it hears of the close. It
+# refuses to save on Anna, as that would be late work without what it follows,
+# which no device could open.
 0 look Main r0
 0 fork Anna r0
 0 save Anna a 1
@@ -14,4 +13,3 @@
 2 save Anna b 2
 2 sync 0 0
 2 late r1
-2 fork Ben r1

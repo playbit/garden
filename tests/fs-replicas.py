@@ -33,31 +33,6 @@ MOUNT = re.compile(r"fspeer: this mount writes as ([0-9a-f]{32})\r?\n")
 STEP = re.compile(r"fspeer: in step, (\d+) waiting, (\d+) refused\r?\n")
 
 
-def attached(start, *args, **options):
-    """Virtualization.framework may still hold a disk just after its guest was cut."""
-    until = time.monotonic() + 10
-    while True:
-        try:
-            return start(*args, **options)
-        except (AssertionError, RuntimeError) as error:
-            if "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
-                raise
-            time.sleep(.1)
-
-
-def start_peer(*args):
-    """The peer port can be open before the runner finds that it can't have the disk."""
-    vm, sock, console = fs_peer.start_peer(*args)
-    until = time.monotonic() + 15
-    while not console.stat().st_size and vm.poll() is None and time.monotonic() < until:
-        time.sleep(.02)
-    log = console.read_text(errors="replace")
-    if "storage device attachment is invalid" in log:
-        vm.wait()
-        raise AssertionError(log)
-    return vm, sock, console
-
-
 def compile_program(tmp, tree, name, program):
     """Build one program of a copied source tree, as tests/fs-peer.py does its fault owner."""
     out = tmp / name
@@ -105,7 +80,7 @@ class Person:
             self.authors[f"{int(a):016x}{int(b):016x}"] = self.range
 
     def alone(self, part, ids=None):
-        log = attached(fs_peer.fs_local.boot, self.disk, f"fsids={PROJECT}:{ids or self.take()}", program=part)
+        log = fs_peer.fs_local.boot(self.disk, f"fsids={PROJECT}:{ids or self.take()}", program=part)
         assert re.search(r"replica: part \d+ done", log), log[-3000:]
         self.wrote(log)
         return log
@@ -152,7 +127,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
                     f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
                     f"{(parts[i] or '') + ' '}/apps/init.bin")
             boots[i] += 1
-            return attached(start_peer, stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
+            return fs_peer.start_peer(stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
         ahead = list(cuts)
         peers = []
@@ -214,7 +189,7 @@ def forward(peers, people):
 
 def snapshot(person, programs, part=10):
     """What the reopened project shows, and the digest of every record it holds."""
-    log = attached(fs_peer.fs_local.boot, person.disk, f"fsids={PROJECT}", program=programs[part],
+    log = fs_peer.fs_local.boot(person.disk, f"fsids={PROJECT}", program=programs[part],
                    service="/tests/fs_peer_inspect.g.bin")
     count = re.search(r"fspeer: verified archive (\d+) groups (\d+)\r?\n", log)
     assert count, log[-4000:]
@@ -245,7 +220,7 @@ def story(tmp, programs, *, stops=None, **options):
     alice.alone(programs[0], SEED)
     alice.range = "1000-1099"
     # A second mount on Alice's disk keeps her Clock project to itself.
-    private = attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program="fs_project_clock")
+    private = fs_peer.fs_local.boot(alice.disk, "fsids=100-199", program="fs_project_clock")
     ben = Person(tmp, "ben", 2000)
 
     # Ben's empty disk receives Weather. Alice alternates between Main and
@@ -383,7 +358,7 @@ def collected(tmp, programs, unclosed, wrong):
     together((alice.alone, programs[11], "1000-1079"), (ben.alone, programs[12]))
     link(alice, ben, None, None)
     # Most of her disk holds something else, or the link would carry it all.
-    attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program=programs[6])
+    fs_peer.fs_local.boot(alice.disk, "fsids=100-199", program=programs[6])
     together((alice.alone, programs[1], "1000-1079"), (ben.alone, programs[2]))
 
     # Someone new gets the project from the full disk.

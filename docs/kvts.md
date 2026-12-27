@@ -308,9 +308,9 @@ stay, since other records can follow them.
 - Carol is new and gets the project from Alice. She asks for the files of the
   first save on Notes, and Alice answers `GONE`. Carol takes the save without
   them. She learns of the close a few records later. Until then Notes is open
-  on her disk and its files return `Unavailable`. She can't publish it or
-  start a branch from it (`Missing`), and can't pass its saves on. If the link
-  ends there for good, or no grant names who closed Notes, that is how it
+  on her disk and its files return `Unavailable`. She can't publish it, save
+  on it or start a branch from it (`Missing`), and can't pass its saves on. If
+  the link ends there for good, or no grant names who closed Notes, that is how it
   stays until she closes it herself or the close reaches her another way.
   A peer that has the files doesn't repair the open branch by itself. Carol
   asks for them when a new branch or Main takes up those saves.
