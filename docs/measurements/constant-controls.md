@@ -57,7 +57,7 @@ each after the first.
 
 | Bytes | Before | With the controls |
 |---|--:|--:|
-| Text editor, 24 stacks of 64 | 377,132 | 403,228 |
+| Text editor, bytes | 377,132 | 403,228 |
 | Home's starter | 89,244 | 92,172 |
 | Home | 2,741,644 | 2,749,812 |
 
