@@ -6247,7 +6247,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
         if head.kind != types.Cell then {
           if !endpoint head then return "unsupported select handle"
           let payload = instance.outer t head.a
-          if array_message t head then {
+          if array_message t head || payload.kind == types.Buffer && sized_message t payload then {
             if arm.b != 0 then {
               if !sequence_source tree t inferred targets writes arm.b then return "expected select array copy"
             }
@@ -6276,7 +6276,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
         depth = instance.save stack (copy depth) (int arm.b)
         let arg = tree.nodes[int arm.b]
         let copied = arg.kind == parse.Prefix && tree.input.tokens[int arg.token].kind == lex.Copy
-        if (stack_record t (instance.outer t head.a) || array_message t head && !copied) && arg.kind != parse.Call && (arg.kind != parse.Construct || sized_message t (instance.outer t head.a)) then depth = instance.save stack (copy depth) (tree.nodes.len + int id_case)
+        if (stack_record t (instance.outer t head.a) || (array_message t head || (instance.outer t head.a).kind == types.Buffer) && !copied) && arg.kind != parse.Call && (arg.kind != parse.Construct || sized_message t (instance.outer t head.a)) then depth = instance.save stack (copy depth) (tree.nodes.len + int id_case)
       }
     }
     id_case = arm.next
@@ -6857,11 +6857,13 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   "missing inline target"
 }
 
+-- A growable buffer stays on the stack its expression filled. A copy into the
+-- frame would hold only its length.
 fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes view u32, step Step, n parse.Node -> str = {
   let payload = if n.b == 0 then types.Type { } else instance.outer t (select_port t inferred[int n.a]).a
   if step.phase != 0 then {
     var home = 0
-    if n.b != 0 && (payload.kind == types.Array || stack_record t payload) then {
+    if n.b != 0 && (payload.kind == types.Array || payload.kind == types.Buffer || stack_record t payload) then {
       let arg = tree.nodes[int n.b]
       home = int targets[int step.node]
       if home == 0 then home = int (if arg.kind == parse.Prefix then targets[int n.b] else writes[int n.b] & ADDRESS - 1)
@@ -6893,6 +6895,12 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
       let home = int targets[int step.node]
       if home != 0 && (instance.outer t inferred[int n.a]).kind != types.Optional && !place_record f s imports payload home (take s) then return "record offer placement"
       if owns_fields t payload && (instance.outer t inferred[int n.a]).kind != types.Optional then consume_owner f s tree tree.nodes[int n.b]
+    } else if payload.kind == types.Buffer then {
+      let home = int targets[int step.node]
+      if home != 0 then {
+        let header = take s
+        return fill_stack f s imports (imports.base + home) (stride_of t payload) header (aggregate.read f s header INT) false
+      }
     } else if handle_role payload == 0 then {
       let issue = capture_offer f s imports tree t inferred n
       if issue.len != 0 then return issue
