@@ -292,10 +292,10 @@ def first(shot):
     wait('"Cove   /   Anna"[\\s\\S]*"Forecast"')
     shot("anna")
     print("Another person's save showed on the open page", flush=True)
-    return blank, drawn, link
+    return blank, drawn, link, pinned
 
 
-def second(blank, drawn, shot):
+def second(blank, drawn, pinned, shot):
     outline("File Systems", "Cove", "Draft")
     # Draft's conversation is read first, and Main is still listed above it.
     wait('"Cove"[\\s\\S]*?"Main"[\\s\\S]*?"Draft"')
@@ -321,6 +321,12 @@ def second(blank, drawn, shot):
     wait('"Cove   ·   Harbour"')
     assert ink() == drawn and len(canvases()) == len(before)
     print("After a restart each version has its own drawing and note", flush=True)
+
+    # Main and the branch both moved on. The project still has what they showed.
+    assert '"Revision ' not in garden("tree")
+    paste(pinned)
+    wait('"This revision never changes."')
+    wait(r'visible \d+,\d+ 360x360 image')
 
     # The branch has another name now, and the conversation gets one too.
     garden("thread", "name", "2", "Evening light")
@@ -400,11 +406,11 @@ def main():
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)
             wait('"My Garden"')
-            blank, drawn, link = first(shot)
+            blank, drawn, link, pinned = first(shot)
             garden("halt")
             home.boot(launcher, *preload)
             wait('"My Garden"')
-            second(blank, drawn, shot)
+            second(blank, drawn, pinned, shot)
             garden("halt")
             home.boot(launcher, *preload)
             wait('"My Garden"')

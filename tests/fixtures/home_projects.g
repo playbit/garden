@@ -4,38 +4,51 @@
 const OLD int = 50
 
 const FIRST int = 100
+const MANY int = 140
 
--- A conversation can bring a branch back before the project answers. Then
--- comes a list that does not fit, with Main last by name. A branch closed
--- here is known to be closed also then. A whole list says what is closed,
--- also what was never open here.
+-- A conversation can bring a branch back before the project answers, and one
+-- of a project that Home was not given. Neither loses its name. A look that
+-- was cut short closes nothing. One that is whole does, also with more
+-- branches than Home can show, and every branch it shows stays up to date.
 fn main = {
-  use sys.home.projects sys.home.views std.fs
+  use sys.home.projects sys.home.views sys.home.data std.fs
   let tx, _ = channel fs.Attach 1
   var p = projects.Project { root = Some fs.Root { tx } }
-  sys.home.data.add (ref p.name) "Cove"
-  p.filesystem = id ()
+  data.add (ref p.name) "Cove"
   p.window = sys.home.frame.FILES
   projects.all[0] = p
   projects.count = 1
-  let old = views.show (selector OLD) "Cove" "Old"
+  talk "Cove" (id ()) "Old"
+  talk "Lake" (other ()) "Shore"
+  views.recall ()
+  assert data.same data.threads[0].project "Cove" && data.same data.threads[1].project "Lake"
+  let old = views.find (selector OLD)
+  assert data.same (views.title (views.home old)) "Cove"
   assert views.find (selector fs.MAIN) == old - 1
-  assert std.ap.equal (views.state old) "This project has not answered yet."
-  many ()
-  done projects.List 0
+  assert data.same (views.state old) "This project has not answered yet."
+  let lake = views.find { filesystem = other (), branch = OLD }
+  assert data.same (views.state lake) "You do not have access to this version."
+  one fs.MAIN "Main" 1
+  done projects.List 0 false
+  assert !views.all[old].closed && !projects.all[0].heard && projects.all[0].stale
+  many 1
+  done projects.List 0 true
   let main = views.find (selector fs.MAIN)
-  assert views.granted main && projects.all[0].partial
-  assert views.find (selector (FIRST + 69)) < 0
-  assert !views.all[old].closed
-  many ()
-  done projects.Close (FIRST + 5)
+  assert views.granted main && projects.all[0].partial && projects.all[0].heard && views.full ()
+  assert views.find (selector (FIRST + MANY - 1)) < 0 && closed OLD
+  many 2
+  done projects.List 0 true
+  for i in 1..views.all.len {
+    if views.granted i then assert views.all[i].revision[0] == 2
+  }
+  many 2
+  done projects.Close (FIRST + 5) true
   assert closed (FIRST + 5) && !closed (FIRST + 6)
-  one fs.MAIN "Main"
-  one (FIRST + 6) "Branch"
-  done projects.List 0
-  assert !projects.all[0].partial
-  assert views.granted main && !closed (FIRST + 6)
-  assert closed (FIRST + 7) && closed OLD
+  one fs.MAIN "Main" 2
+  one (FIRST + 6) "Branch" 2
+  done projects.List 0 true
+  assert !projects.all[0].partial && !projects.all[0].stale
+  assert views.granted main && !closed (FIRST + 6) && closed (FIRST + 7)
   print "home_projects: ok\n"
 }
 
@@ -45,18 +58,32 @@ fn id -> arr 16 byte = {
   fs
 }
 
+fn other -> arr 16 byte = {
+  var fs = arr 16 byte
+  fs[0] = 8
+  fs
+}
+
 fn selector branch int -> sys.home.views.Selector = sys.home.views.Selector { filesystem = id (), branch = branch }
 fn closed branch int -> bool = sys.home.views.all[sys.home.views.find (selector branch)].closed
 
-fn one branch int, name str = {
+fn talk project str, filesystem arr 16 byte, name str = {
+  var t = sys.home.data.Thread { state = sys.home.data.Project, filesystem = filesystem, branch = OLD }
+  for b in project { push t.project b }
+  for b in name { push t.origin b }
+  push sys.home.data.threads t
+}
+
+fn one branch int, name str, revision byte = {
   var e = sys.home.projects.Event { branch = branch, filesystem = id () }
+  e.revision[0] = revision
   for b in name { push e.name b }
   sys.home.projects.take (Some e)
 }
 
-fn many = {
-  for i in 0..70 { one (FIRST + i) "Branch" }
-  one std.fs.MAIN "Main"
+fn many revision byte = {
+  for i in 0..MANY { one (FIRST + i) "Branch" revision }
+  one std.fs.MAIN "Main" revision
 }
 
-fn done kind sys.home.projects.OrderKind, made int = sys.home.projects.take (Some sys.home.projects.Event { kind = kind, filesystem = id (), listed = true, made = made })
+fn done kind sys.home.projects.OrderKind, made int, whole bool = sys.home.projects.take (Some sys.home.projects.Event { kind = kind, filesystem = id (), listed = whole, made = made })

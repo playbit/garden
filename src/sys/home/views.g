@@ -7,13 +7,15 @@
 type Selector = rec filesystem arr 16 byte, branch int, revision arr 32 byte
 
 -- revision is the one a branch showed when Home last looked. apart says that
--- people saved there while they could not see each other's work.
+-- people saved there while they could not see each other's work, and
+-- arrived that the look under way found it.
 type View = rec
   selector Selector,
   name buffer 64 byte,
   revision arr 32 byte,
   apart bool,
-  closed bool
+  closed bool,
+  arrived bool
 
 -- A closed branch that has a conversation keeps its view, and Home keeps
 -- 64 conversations.
@@ -102,6 +104,7 @@ fn add s Selector, project str, name str -> int = {
     if parent == 0 then {
       parent = key nodes.len
       push nodes Node { parent = files.SYSTEMS, kind = Project, view = v, state = data.Filled, listing = Listed }
+      for b in project { push (node parent).entry.name b }
     }
     push nodes Node { parent = parent, kind = State, view = v, listing = Listed }
     nodes[nodes.len - 1].entry.id = 1
@@ -531,7 +534,7 @@ fn caption t Target -> buffer 64 byte = {
 
 fn state v int -> str = {
   if all[v].closed then return "This branch is closed. Its conversation can still be read."
-  if !granted v then return if projects.heard (filesystem v) then "You do not have access to this version." else "This project has not answered yet."
+  if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
   if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
   "Everyone who has this project can see what is saved here."
