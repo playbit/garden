@@ -23,6 +23,22 @@ fn save root ref std.fs.Root, file int, scale str, poll str, more str, note str 
 
 const TREND str = "\nfn trend -> int = 1\n"
 
+-- A file that nobody changes and that makes the project larger than Home
+-- can copy at once.
+fn table -> buffer byte = {
+  use sys.review
+  var out = buffer byte
+  for i in 0..300 {
+    review.put (ref out) "-- "
+    for _ in 0..40 { review.put (ref out) "wind and" }
+    review.put (ref out) "\nfn row_"
+    push out (byte (97 + i / 26))
+    push out (byte (97 + i % 26))
+    review.put (ref out) " -> int = 1\n\n"
+  }
+  out
+}
+
 type Person = rec root wchan std.fs.Attach, stage int, ready wchan bool
 
 fn person start Person = {
@@ -34,6 +50,7 @@ fn person start Person = {
     var s = home_views.on (ref root) main
     review_restart.save (ref s) "bindings" "G1\n"
     review_restart.save (ref s) "plan.txt" "Rain\n"
+    review_restart.save (ref s) "table.g" (table ())
     let read, now = fs.revision (ref s)
     var c = fs_client.connected (ref root)
     assert read == fs.Ok && (sys.review.project.saved (ref c) "Anna" (fs.any ()) now).status == fs.Ok

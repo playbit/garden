@@ -3102,6 +3102,15 @@ knows, a file renamed while a plan is being written and a Main that cannot
 be planned. [A third](../src/tests/review_long.g) has more joins than a
 review can keep, and goes on in a new review.
 
+Run `python3 -B tests/review-gardens.py` to begin a review on one Garden and
+finish it on another. Each has a disk of its own, and Ben's starts empty. A
+stand-in for Home mounts the project on its own records and links it over the
+peer port that `peer=` gives it. Only that link carries anything between the
+two. Anna plans the review, and it reaches Ben. Both are cut. While they are
+apart Ben answers the questions and Main moves on Anna's side. When they meet
+again Ben is refused, compares once more and publishes. Reopened without a link,
+both disks show the same Main, the same files and the same finished review.
+
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
 save one as `Programs/Game`, rename it and reuse its path for the other.
