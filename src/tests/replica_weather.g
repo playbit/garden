@@ -40,9 +40,6 @@ const BEN int = 104
 const README int = 105
 const TEXT str = "Weather belongs to all three of us. Main is what the station shows, and everyone tries things on a branch of their own."
 
--- Nothing tells of a new branch, so Ben says so where everyone looks.
-const LATE str = "Anna is closed. What I saved there meanwhile is on Recovered. Main is what the station shows, and everyone tries things on a branch of their own."
-
 -- One writer alternates between two branches once Ben is there to see it.
 -- Ben starts on an empty disk. Fahrenheit is here and in view when he
 -- saves, and still not an ancestor of his save.
@@ -230,7 +227,7 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
     print "replica: saved " step.value " on " (name step.branch) "\n"
     return
   }
-  if step.op == Note then note s home n else if step.op == Meet then meet s home else if step.op == Same then {
+  if step.op == Note then note s home n else if step.op == Meet then meet s else if step.op == Same then {
     fs_aliases.metadata s "README" fs.EDIT_INFO (fs_aliases.kind "") (request n 0).number
     print "replica: changed nothing\n"
   } else if step.op == Old then old root s home step.branch else catalogue root s n (ref step) seen
@@ -244,26 +241,27 @@ fn note s ref std.fs.Session, home arr 16 byte, n int = {
   assert f.status == fs.Ok && f.info.file == README
   var bytes = arr 256 byte
   let read, size = fs.read s f.file 0 bytes
-  assert read == fs.Ok && sys.fs.blobs.same bytes[0..size] (if PART == 10 then LATE else TEXT)
+  assert read == fs.Ok && sys.fs.blobs.same bytes[0..size] TEXT
   assert (fs.close s f.file 0 (fs_client.noid ())).status == fs.Ok
   print "replica: read the note\n"
 }
 
--- A new branch wakes nobody, since a wait follows one known file. The note
--- that tells of it does, and a save never arrives before what it builds on.
-fn meet s ref std.fs.Session, home arr 16 byte = {
+-- Nobody knows the File ID of a branch that has yet to come, so wait for the
+-- list of branches to change.
+fn meet s ref std.fs.Session = {
   loop {
     use std.fs
-    let told = fs.lookup s README
-    assert told.status == fs.Ok
-    let seen = told.info.revision
-    assert (fs.close s told.file 0 (fs_client.noid ())).status == fs.Ok
+    let top = fs.lookup s 1
+    assert top.status == fs.Ok
+    let l = fs.list s top.file
+    assert l.status == fs.Ok
     let entry = fs.open s "Recovered" fs.READ (fs.any ())
     if entry.status == fs.Ok then {
       print "replica: here is Recovered\n"
       return
     }
-    assert entry.status == fs.Missing && fs.wait s fs.FileRef { home, README } seen == fs.Ok
+    assert entry.status == fs.Missing && fs.waitlist s l.file == fs.Ok
+    assert (fs.close s l.file 0 (fs_client.noid ())).status == fs.Ok && (fs.close s top.file 0 (fs_client.noid ())).status == fs.Ok
   }
 }
 
@@ -334,9 +332,6 @@ fn catalogue root ref std.fs.Root, s ref std.fs.Session, n int, step ref Step, s
     }
     let again, _, _ = fs.late s 0
     assert again == fs.Missing
-    let old = fs.lookup s README
-    assert old.status == fs.Ok
-    fs_peer_left.author (store s "README" LATE old.info.revision fs.SYNC id)
     print "replica: recovered what came late\n"
     return
   }

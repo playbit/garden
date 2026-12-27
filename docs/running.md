@@ -3472,8 +3472,8 @@ A closed branch stays closed. While they are apart, Alice closes Anna and gives
 a new branch that name. Ben, who doesn't know, saves on the old one and renames
 it. Once they meet, the old one is closed on every disk, and a link to it leads
 nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
-saves on from it on a branch named Recovered. The shared README tells the
-others.
+saves on from it on a branch named Recovered. The others wait for the list of
+branches to change and see it come.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,

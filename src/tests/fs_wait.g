@@ -247,6 +247,114 @@ fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo, o
   print "fs: 112 abandoned waits returned their sessions\n"
 }
 
+fn listening grant std.fs.Session, folder int, woke wchan std.fs.Status = {
+  var s = grant
+  let l = listed (ref s) folder
+  try send woke (std.fs.waitlist (ref s) l)
+}
+
+fn listed s ref std.fs.Session, folder int -> std.fs.Token = {
+  use std.fs
+  let there = fs.lookup s folder
+  assert there.status == fs.Ok
+  let l = fs.list s there.file
+  assert l.status == fs.Ok
+  fs_namespace.release s there.file
+  l.file
+}
+
+fn renamed s ref std.fs.Session, old str, new str, n u64 = {
+  let top = std.fs.lookup s 1
+  let f = fs_moves.reader s old
+  assert (std.fs.move s f top new 0 (fs_client.id n)).status == std.fs.Ok
+  fs_namespace.release s top.file
+  fs_namespace.release s f.file
+}
+
+fn removed s ref std.fs.Session, name str, n u64 = {
+  let f = fs_moves.reader s name
+  assert (std.fs.delete s f.file (fs_client.id n)).status == std.fs.Ok
+  fs_namespace.release s f.file
+}
+
+-- A folder's wait ends when a file comes, leaves or has another name, in the
+-- folder itself. Edits, and what happens in or beside its files, end none.
+fn entries root ref std.fs.Root, s ref std.fs.Session = {
+  let folder = fs_client.save s "box" "folder" 200
+  fs_client.save s "box/a" "a" 201
+  fs_client.save s "box/b" "b" 202
+  for step in 0..4 {
+    let n = u64 (210 + 10 * step)
+    let woke, wakes = channel std.fs.Status 1
+    let task = spawn coro listening (reading root folder.file) folder.file woke
+    yield ()
+    fs_client.save s "box/a" "edited" n
+    fs_client.save s "box/b/deep" "deep" (n + 1)
+    fs_client.save s "beside" "beside" (n + 2)
+    removed s "box/b/deep" (n + 3)
+    select {
+      recv wakes _ => panic "woke without a change to the entries"
+      default => { }
+    }
+    if step == 0 then fs_client.save s "box/c" "c" (n + 4) else if step == 1 then removed s "box/c" (n + 4) else if step == 2 then renamed s "box/b" "bee" (n + 4) else {
+      removed s "box/a" (n + 4)
+      removed s "box" (n + 5)
+    }
+    let status = try recv wakes
+    assert status == std.fs.Ok || step == 3 && status == std.fs.Missing
+    try await task
+    if step == 2 then renamed s "bee" "b" (n + 5)
+  }
+  print "fs: a folder's wait ended when a file came, left or moved out\n"
+  names root s
+}
+
+-- The wait compares the listing with what is there now, not with what
+-- happened in between.
+fn names root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  let one = fs_client.save s "one" "1" 250
+  fs_client.save s "two" "2" 251
+  var l = listed s 1
+  renamed s "one" "three" 252
+  renamed s "two" "one" 253
+  renamed s "three" "two" 254
+  assert fs.waitlist s l == fs.Ok
+  fs_namespace.release s l
+  l = listed s 1
+  removed s "one" 255
+  fs_client.save s "one" "another file" 256
+  assert fs.waitlist s l == fs.Ok
+  let entry = fs_moves.reader s "two"
+  assert entry.info.file == one.file
+  assert fs.waitlist s entry.file == fs.Invalid && fs.waitlist s (fs.any ()) == fs.Invalid
+  fs_namespace.release s entry.file
+  fs_namespace.release s l
+  assert fs.waitlist s l == fs.Invalid
+  shared = reading root 1
+  l = listed (ref shared) 1
+  assert fs.waitlist s l == fs.Invalid
+  renamed s "two" "gone" 257
+  renamed s "gone" "two" 258
+  let woke, wakes = channel fs.Status 1
+  let task = spawn coro sharinglist l woke
+  yield ()
+  fs_client.save s "beside" "again" 259
+  select {
+    recv wakes _ => panic "woke for a name that came back"
+    default => { }
+  }
+  removed s "two" 260
+  assert try recv wakes == fs.Ok
+  try await task
+  shared = fs.Session { }
+  print "fs: a folder's wait compared files and names\n"
+}
+
+fn sharinglist l std.fs.Token, woke wchan std.fs.Status = {
+  try send woke (std.fs.waitlist (ref shared) l)
+}
+
 const OTHERS int = sys.fs.SESSIONS - 1
 
 -- Fill every other session with a wait. One save wakes all of them.
@@ -276,6 +384,7 @@ fn main tx wchan std.fs.Attach = {
   leaving (ref root) (ref s) folder
   arriving (ref root) (ref s) folder
   aliased (ref root) (ref s)
+  entries (ref root) (ref s)
   let info = fs_client.save (ref s) "waited" "waited" 90
   abandoned (ref root) (ref s) info clock.revision
   full (ref root) (ref s) info
