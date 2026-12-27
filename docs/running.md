@@ -3422,6 +3422,8 @@ python3 -B tests/fs-wait.py
 A second cell with a read-only grant follows a file while the first saves
 it, saves a burst, renames it, deletes it and creates another at its name.
 Another wait follows an alias through an edit and a new target.
+Waits on folders end when an entry comes, leaves, gets another name or goes
+with its folder, and when an alias leads to another folder.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
 a wait in each of the other nine sessions. The test first adds up the
@@ -3441,6 +3443,7 @@ gmake
 gmake _build/storeverify
 python3 -B tests/fs-peer.py
 python3 -B tests/fs-replicas.py
+python3 -B tests/fs-together.py
 ```
 
 For a new plain project choose a random nonzero 16-byte selector once
@@ -3472,8 +3475,8 @@ A closed branch stays closed. While they are apart, Alice closes Anna and gives
 a new branch that name. Ben, who doesn't know, saves on the old one and renames
 it. Once they meet, the old one is closed on every disk, and a link to it leads
 nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
-goes on from it with another save, on a branch named Recovered. The shared
-README tells the others.
+goes on from it with another save, on a branch named Recovered. The others
+wait for the list of branches to change and see it come.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,
@@ -3481,6 +3484,20 @@ to an owner that is sometimes busy and loses contents once. All three disks
 must then show the same after a restart, and hold the same records but for one
 that Carol has yet to get. Writers the operator did not name are neither
 offered nor admitted.
+
+`tests/fs-together.py` checks [what must stay together](file_system_plan.md#what-must-stay-together)
+when three people work apart on one weather station. No link has the station's
+own program beside it. The program runs later, on one device at a time.
+
+| Case | What every disk must show |
+|---|---|
+| Alice moves the station, Carol renames the file with its position, and all three pick a color | The move and the rename both hold. The colors compete, in the same order everywhere. |
+| Each publishes a calibration of two files | A reader takes the selection that the entry shows, whole. Carol's late one has a lower clock than Ben's choice and doesn't replace it. The others can still be read, also after one was chosen. Joined file by file they would make a calibration that nobody measured, and the test shows that too. |
+| Alice renames a unit, and the others add rules with its old name | No file conflicts and the rules are wrong until the program compares the revisions, corrects the rules and publishes. |
+
+Carol's work arrives late, before the merge on Alice's disk and after it on
+Ben's. The story runs in order, with a guest cut while it receives, and
+reversed with every record repeated.
 
 `tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
