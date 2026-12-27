@@ -21,7 +21,8 @@ global now Checked
 global seen buffer document.LIMIT byte
 global any bool
 
--- The file as the project's source has it, which Restore puts back.
+-- What Restore puts back: the file as it was last read, or what the caller
+-- brings (rebase).
 global original buffer document.LIMIT byte
 
 global first Checked
@@ -86,13 +87,16 @@ fn checker program P, path buffer 255 byte, asks rchan bool, done wchan bool = {
   }
 }
 
--- The file holds another text than the one Restore knows, and the draft
--- is that text. An answer on its way is about neither.
+-- The file was read, so Restore puts back what it has now. An answer on
+-- its way is about another text. A press that waits was for a draft that is
+-- gone when the draft is the file's text.
 global stale bool
 
 fn reopen = {
   any = false
   stale = busy
+  original = document.saved
+  if same original (draft ()) then trim presses
 }
 
 -- Make a press that waited, then say whether the draft needs a check.
@@ -103,13 +107,12 @@ fn ask -> bool = {
   step ()
   if !document.loaded || busy || checked () then return false
   trim asked
-  for b in if any then draft () else document.saved[0..document.saved.len] { push asked b }
+  for b in if any then draft () else original[0..original.len] { push asked b }
   busy = true
   true
 }
 
--- The first text is the file's own, whatever was typed meanwhile. It is
--- the original until the caller brings another.
+-- The first text is the original, whatever was typed meanwhile.
 fn take = {
   let c = try answer
   answer = None
@@ -120,10 +123,7 @@ fn take = {
   }
   now = c
   seen = asked
-  if !any then {
-    original = asked
-    first = c
-  }
+  if !any then first = c
   any = true
   if c.fault.len == 0 then name ()
 }

@@ -13,6 +13,7 @@ type Request = rec
   target std.fs.FileRef,
   name buffer 255 byte,
   check opt cap prog compiler.constants.Start,
+  file buffer 255 byte,
   slot int,
   reply wchan Started
 
@@ -42,7 +43,7 @@ fn main supplied Request = {
     let grant = try access
     let watch = try observer
     let close, closing = channel bool 1
-    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, closing, request.check }
+    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, closing, request.check, request.file }
     if let child = editor request.slot file then {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, request = Some close }
     }

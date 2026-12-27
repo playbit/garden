@@ -668,6 +668,10 @@ fn file pane ref files.Browser, id int, w int = {
     ui.box { w = ui.FILL, padx = 20, gap = 8 } {
       ui.para (state n.view) look.colors.quiet
       launch.refusal pane.window
+      if launch.owner == pane.window then ui.box { row = true, gap = 8, across = ui.Center } {
+        ui.text "Preparing..." look.colors.quiet
+        if files.button 62 "Cancel" ui.icons.Cross false then launch.cancel ()
+      }
     }
   }
 }

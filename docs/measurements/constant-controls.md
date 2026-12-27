@@ -57,9 +57,9 @@ each after the first.
 
 | Bytes | Before | With the controls |
 |---|--:|--:|
-| Text editor, 24 stacks of 64 | 377,132 | 402,948 |
-| Home's starter | 89,244 | 92,140 |
-| Home | 2,741,644 | 2,748,020 |
+| Text editor, 24 stacks of 64 | 377,132 | 403,084 |
+| Home's starter | 89,244 | 92,172 |
+| Home | 2,741,644 | 2,749,172 |
 
 **The check is not one of the desktop's own programs.** The native compiler
 checks a root and all programs it names as one unit of at most 4,096

@@ -59,9 +59,16 @@ def exercise(g):
     after = g.saved(2)
     assert "const FONT_SIZE int = 18 -- try 20\n" in after and "const MARGIN int = 41\n" in after, after
     g.wait('"Saved"', '"Restore"')
-    g.shot("3-saved")
     g.click("Restore", "MARGIN")
     g.wait('"const MARGIN int = 40', '"Unsaved changes"')
+    g.shot("3-restored")
+
+    # Their next version finds a draft. Kept, it is a change to that version.
+    g.wait('"Keep draft"')
+    g.click("Keep draft")
+    g.wait(value("MARGIN", 40), '"Restore"', '"Unsaved changes"', absent=('"Keep draft"',))
+    g.click("Restore", "MARGIN")
+    g.wait('"const MARGIN int = 50', '"Saved"', absent=('"Restore"',))
 
 
 def main():

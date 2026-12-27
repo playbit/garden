@@ -75,16 +75,21 @@ fn editing t views.Target -> int = {
 
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
-fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, code bool = {
+-- With its name in its folder, a G file gets controls.
+fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, file str = {
   assert frame.isbrowser window
   let open = editing views.Target { view, target.file }
   if open >= 0 then return frame.open (frame.APP - open)
+  if owner == window && edited.view == view && edited.file == target.file then return
   if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
   if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."
   if !drawings.room () then return note window "Close a window to make room, then try again."
   if control then {
     var label = buffer 255 byte
     for b in name { push label b }
+    var own = buffer 255 byte
+    for b in file { push own b }
+    let code = views.iscode file
     owner = window
     pending = 0
     edited = views.Target { view, target.file }
@@ -93,7 +98,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     let reply, result = channel starter.Started 1
     started = Some result
     named = free ()
-    waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, slot = named, reply = reply }
+    waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, file = own, slot = named, reply = reply }
     if !code || kept then begin code else if !real.queue real.AskOnDemand 1 "" (fs.shared.hex (sourceof compiler.constants.main)) "" then begin false
     note window ""
   } else note window "Windows are unavailable in this Garden."
@@ -235,6 +240,7 @@ fn open answer opt starter.Started = {
       let base = if space != 0 then look.unhex (sources.node space).tag else (revision.page window).pin
       anchor = beside base slot window
     }
+    note window ""
     frame.open (frame.APP - slot)
     rail.after = anchor
     return

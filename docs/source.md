@@ -520,7 +520,7 @@ sequenceDiagram
   the person chooses **Replace**, and so does a number in another notation.
   **Restore** puts back what the project's source has there, also when
   that is an expression. In Home that is the file as it was opened, or as
-  somebody else has saved it since.
+  the editor last read it from somebody else, also under a kept draft.
 - A definition that the original has and the draft does not keeps a line
   that says so. Nothing writes it back.
 - A constant that fails its check says why beside its name. The others
@@ -536,8 +536,8 @@ it edits gets no such grant. Its constants are compiled in as usual.
 In Home the check is built the first time a G file opens. Home has Source
 keep its source, asks the preparation service for the program and
 hands that to the editor with the file. The editor has no gateway and cannot
-ask for another program. When any of this fails the file opens as text. The
-desktop's root does not include the check, for which it has [no
+ask for another program. When any of this fails the file opens as text. While
+it goes on, the file's page says so and has **Cancel**. The desktop's root does not include the check, for which it has [no
 room](measurements/constant-controls.md#in-home).
 
 ### Sharing source by hash
