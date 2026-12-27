@@ -18,15 +18,39 @@ static void local_key(uint8_t key[33], uint8_t prefix, const uint8_t hash[32]) {
     memcpy(key + 1, hash, 32);
 }
 
-int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes) {
+static int64_t table_get(
+    const struct share_table* t, const uint8_t hash[32], const uint8_t** bytes) {
+    uint32_t low = 0, high = t->count;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        int      order = memcmp(t->entries[mid].hash, hash, 32);
+        if (!order) {
+            *bytes = (const uint8_t*)t + t->entries[mid].at;
+            return t->entries[mid].size;
+        }
+        if (order < 0)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return KV_E_NOTFOUND;
+}
+
+static int64_t store_get(struct graph* g, const uint8_t hash[32], const uint8_t** bytes) {
     struct kvt_entry e;
-    uint8_t          key[33], actual[32];
+    uint8_t          key[33];
     local_key(key, KEY_OBJECT, hash);
     int64_t n = kvt_get(&g->t, g->r0, key, sizeof key, &e);
     if (n >= 0)
         *bytes = e.value;
     else if (n == KV_E_NOTFOUND)
         n = kv_get(g->s, g->r1, key, sizeof key, bytes);
+    return n;
+}
+
+int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes) {
+    uint8_t actual[32];
+    int64_t n = g->s ? store_get(g, hash, bytes) : table_get(g->objects, hash, bytes);
     if (n == KV_E_NOTFOUND)
         return 0;
     if (n < 2 || n > KVT_VALUE_MAX)
@@ -79,13 +103,14 @@ static int visit(struct graph* g, struct share_inventory* inv, const uint8_t has
         w->missing = 1;
     if (n <= 0)
         return -1;
+    /* Past the count, the entry names the object that did not fit. */
+    memcpy(inv->entries[i].hash, hash, 32);
     if ((uint32_t)n > SHARE_BYTES - inv->bytes) {
         out_printf(
             g->err, "source: closure exceeds %u encoded bytes at object %u\n", SHARE_BYTES, i + 1);
         return -1;
     }
     w->slots[slot] = (uint16_t)(i + 1);
-    memcpy(inv->entries[i].hash, hash, 32);
     inv->entries[i].size = (uint32_t)n;
     inv->bytes += (uint32_t)n;
     inv->count++;

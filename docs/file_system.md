@@ -537,8 +537,9 @@ The file's old revision stays visible throughout the edit.
 
 On a plain project mount an eligible single-file close of up to 96 bytes
 stores the complete payload with the file revision and receipt in
-[one record](store.md#inline-plain-project-close-grdnfil8). Reads verify
-the bytes against the reconstructed descriptor.
+[one record](store.md#inline-plain-project-close-grdnfil8). The service
+keeps these bytes in memory from the close, or from the replay that
+hashed them, so a read takes no store lookup.
 
 Other buffered closes copy the payload into a flat private record.
 A spilled writer uses its checkpointed extents. When its body exceeds one

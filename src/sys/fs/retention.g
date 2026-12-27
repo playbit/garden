@@ -86,9 +86,7 @@ fn selected -> views.Groups = {
   var kept = views.Groups { }
   for i in 0..projection.currentheads.len {
     let h = ref projection.currentheads[i]
-    let read, named = revision.recall h.body
-    if let tips = named then hold tips kept
-    if !read then return all ()
+    if let tips = revision.named h.body then hold tips kept
   }
   kept
 }
@@ -108,9 +106,7 @@ fn held -> views.Groups = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || !written i && revision.assigned f.id then continue
-      let read, named = revision.recall f.fields.body
-      if let tips = named then if written i || revision.latein f.id i tips then hold tips kept
-      if !read then return all ()
+      if let tips = revision.named f.fields.body then if written i || revision.latein f.id i tips then hold tips kept
     }
   }
   for i in 0..views.VIEWS {
@@ -122,13 +118,6 @@ fn held -> views.Groups = {
   kept
 }
 
--- A catalogue body that the store can't read could select anything.
-fn all -> views.Groups = {
-  var kept = views.Groups { }
-  for i in 0..publication.groups.len { keep kept i }
-  kept
-}
-
 -- The body that a save brought, unless it is empty.
 fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
   let d = f.fields.body.bytes
@@ -137,7 +126,7 @@ fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
 
 -- The first contents that these saves have and the store lacks. A sweep may
 -- have taken them while nothing selected them. A lookup takes 3 ms on an
--- M5 Max. A small body is in its record. The caller can do without some.
+-- M5 Max. A small body is in memory. The caller can do without some.
 fn gap next ref views.Groups, without slice std.fs.Digest -> opt std.fs.Digest = {
   for i in 0..publication.groups.len {
     if !has next i || has whole i then continue

@@ -244,9 +244,11 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           if let t = settings.tick then { if t <= now then ui.again () }
           if let t = cell.deadline () then { if t <= now then cell.poll () }
           if let t = files.tick then { if t <= now then files.updateclock () }
+          if let t = projects.due then if t <= now then { projects.advance () }
         }
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
+        recv projects.events event => projects.take event
         recv clock.link.answers done => clock.answered done
         recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
         recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done

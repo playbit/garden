@@ -2610,16 +2610,21 @@ including windows offscreen.
 After `gmake`, run `python3 tests/home-views.py --out /tmp/views` for a
 walk through [several versions of one project](home.md#several-versions-of-one-project)
 with screenshots. [The fixture](../tests/fixtures/home_views.g) gives the
-real Home the Main, Draft and exact revision that
-`tests/branch-identity.py` checks without a display. Draft answers a
-second late. The run draws in Draft while Main is open, opens both of
-its aliases, edits the note in both versions, then copies and opens
-links through Garden's session clipboard. After a restart it compares every
-pixel and both notes. In the third boot a new branch has the name Draft.
-The old link must open nothing, and an open that outlives its grant must
-not show a window. A message written on Draft must be there after the
-restart renames the branch and the conversation, stay readable once the
-branch is gone, and never show on the branch that took its name. It runs offscreen and leaves the Mac's clipboard alone.
+real Home the root of one project with a drawing, a note and two aliases,
+and holds each open in Draft for a second. Everything else happens in
+Home. The run starts Draft from Main and opens Main's revision from a
+link. It draws in Draft while Main is open, opens both of its
+aliases, edits the note in both versions, then copies and opens links
+through Garden's session clipboard. A branch called Anna gets a file from
+another session, which its open page must show without a click.
+
+After a restart it renames Draft and the conversation, and compares every
+pixel and both notes. The revision link still opens, though no branch
+shows that revision any more. In the third boot it closes that branch and starts
+another called Draft. The old link must open nothing, the conversation
+must stay readable and never show on the new branch, and a drawing whose
+branch closes while it opens must not show a window. The run takes about
+two minutes, is offscreen and leaves the Mac's clipboard alone.
 
 `./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
 cut short and every second spelling of a number. Expect `home_links: ok`.
@@ -3021,6 +3026,8 @@ Run `python3 tests/source-review.py` to [compare two revisions](source.md#review
 in one boot. A test gateway gives the Source cell Weather 100, A3 and B2.
 It checks the plan, the question about the scale, a decision that lapses
 when the candidate changes, and candidates that do not check or parse.
+The machine has 2,048 MiB. After the reviews the test imports `src/` and
+builds a program, which needs the memory that they used.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,

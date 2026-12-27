@@ -1193,9 +1193,10 @@ flowchart LR
 
 The inline group publishes the body and receipt together. An ordinary
 close queues it. SYNC and plain peer receipt wait for record finish.
-Readers verify bytes against the reconstructed descriptor. Whole MAP
-materializes a standalone blob on demand to keep names, grants and
-dependencies outside the granted Space. The inline record is retained.
+Replay and peer receipt hash the body to make its descriptor. The service
+then answers reads from memory. Whole MAP materializes a standalone blob
+on demand to keep names, grants and dependencies outside the granted
+Space. The inline record is retained.
 
 ### Projects with branches (GRDNFIL9)
 
