@@ -4241,7 +4241,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
       if t.recording_body then {
-        var list = (outer t item.a).a
+        var list = (outer t wanted).a
         while list != 0 {
           let part = t.items[int list]
           push t.uses (use_site t.statement part.a Layout)

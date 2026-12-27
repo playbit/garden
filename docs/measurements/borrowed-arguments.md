@@ -35,7 +35,8 @@ dominates them at 15 to 40 ms a close.
 ## All programs
 
 Static slots plus the need of every coroutine root, over the 327 programs
-under `src/`. 118 changed, one of them up.
+under `src/`. 118 changed, three of them up. In the two link tests `sys.link`
+passes a `let` beside a block, which its caller now copies.
 
 | Program | Before, static and coroutines | After |
 |---|---:|---:|
@@ -47,6 +48,8 @@ under `src/`. 118 changed, one of them up.
 | `sys.home.document.main` | 6 and 6 | 4 and 4 |
 | `sys.compositor.main` | 17 and 3 | 14 and 3 |
 | `sys.quic.main` | 11 and 1 | 12 and 1 |
+| `tests.direct_link.main` | 5 and 17 | 4 and 19 |
+| `tests.link.main` | 11 and 27 | 10 and 30 |
 
 `sys.fs.main` and `sys.fs.peer.main` keep 62 and 64. With Home's Clock watcher as a coroutine
 ([the earlier count](data-stack-demand.md#home-and-a-pathless-wait)), the

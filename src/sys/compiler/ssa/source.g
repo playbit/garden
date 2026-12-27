@@ -7448,14 +7448,21 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
   ""
 }
 
--- An explicit copy of a record lowers to the record's own address. An
--- inlined call lowers to the place its body named, which can be a global.
+-- An explicit copy of a record or in a try lowers to the original's address.
+-- An inlined call lowers to the place its body named, which can be a global.
 fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32 -> bool = {
   let item = instance.outer t inferred[int arg]
-  let n = tree.nodes[int arg]
-  if n.kind == parse.Block then return stack_record t item || instance.stack_sequence item.kind
-  if stack_record t item then return lending.copied tree arg || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
-  lending.copied tree arg && instance.stack_sequence item.kind
+  let record = stack_record t item
+  if !record && !instance.stack_sequence item.kind then return false
+  if lending.copied tree arg then return true
+  var n = tree.nodes[int arg]
+  var tried = false
+  while n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try {
+    n = tree.nodes[int n.a]
+    tried = true
+  }
+  if n.kind == parse.Block then return true
+  (record || tried) && n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
 }
 
 fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> int = {
