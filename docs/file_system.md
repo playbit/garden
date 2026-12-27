@@ -1467,7 +1467,8 @@ sequenceDiagram
   together the same number. The catalogue has room of its own for 1,024 entries
   besides Main, closed ones included. Opening a view returns `Full` when its
   files do not fit beside the others. A save that adds files can also return
-  `Full` while somebody else's view is open, and its handle is then gone. Two different views of a
+  `Full` while somebody else's view is open, and its handle is then gone. So
+  can a new branch, once merges have moved some thousand files in open views. Two different views of a
   project with more than about 2,000 files cannot be open together.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
