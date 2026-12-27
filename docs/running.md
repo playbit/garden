@@ -374,8 +374,9 @@ flowchart LR
 
 Use a Pi 5 with [firmware support](https://www.raspberrypi.com/documentation/computers/config_txt.html)
 for `boot_arg1`, `set_reboot_arg1` and `kernel_watchdog_timeout`. First
-verify the [persistent KMS trial](#persistent-pi-5-store) from this
-revision. Keep a backup of the card. Leave the four trial files in
+verify the [editable desktop](#edit-and-restart-the-pi-desktop-locally)
+or the [fixed KMS desktop](#persistent-pi-5-store) from this revision.
+Keep a backup of the card. Leave the four matching trial files in
 `/boot/firmware` and start in Pi OS. From the Mac, run
 
 ```sh
@@ -399,8 +400,9 @@ ssh rpi5.local 'sudo -n reboot'
 Enable checks the recovery boot arguments and the saved files before
 replacing `config.txt`. The separate development `tryboot.txt` sets
 `set_reboot_arg1=71` so its next restart also selects Pi OS. Preserve
-that line when replacing the development files. Both desktops share
-`/garden.store` when built with `PI5_STORE=1`.
+that line when replacing the development files. Two images built with
+`PI5_STORE=1` share `/garden.store`. Two built with `PI5_STORE=installed`
+share the entire editable installation, including the boot selection.
 
 The firmware arms a 15-second watchdog for the Garden kernel handoff.
 Linux services it until the paired helper takes over, or indefinitely
@@ -422,25 +424,30 @@ private if paired. Archive it off the card before staging a replacement.
 
 ### Edit and restart the Pi desktop locally
 
-This is a separate development installation for the [standalone
-Pi](#standalone-pi-5-and-recovery). First set up and test recovery there.
-Keep its working `garden/`, `config.txt`, `tryboot.txt` and `/garden.store`.
-With the Pi running Raspberry Pi OS, prepare the development desktop once
-on the Mac.
+To boot your selected desktop at power-on, start in Pi OS with its
+original `config.txt`. Save any existing trial files first. For a board
+already using standalone Garden, [restore Pi OS](#standalone-pi-5-and-recovery)
+and archive the previous `garden/` directory before replacing its image.
+Preserve the stores. If an editable profile already exists, use the
+matching image and skip provisioning. Keep a separate backup of the
+whole private profile before installing a different foundation.
+
+On a fresh installation prepare the editable desktop once on the Mac.
 
 ```sh
 gmake pi5-kms PI5_STORE=installed
 sh host/pi5/provision.sh installed
-COPYFILE_DISABLE=1 tar -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt |
-  ssh rpi5.local 'cd /boot/firmware && grep -qx set_reboot_arg1=71 tryboot.txt && sudo -n tar -xf - && sync'
+COPYFILE_DISABLE=1 tar --no-xattrs -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt tryboot.txt |
+  ssh rpi5.local 'cd /boot/firmware && test ! -e garden && sudo -n tar --no-same-owner -xf - && sync'
 ssh rpi5.local "sudo -n reboot '0 tryboot'"
 ```
 
-The last two commands replace the three **trial** files and start the
-trial. Keep the firmware marker in the existing `tryboot.txt`. A short
-press of the board button or an ordinary restart returns to Pi OS. From
-Pi OS, `sudo reboot '0 tryboot'` reopens the installed development
-desktop. A cold power-on still starts the standalone image.
+For a paired board add `PI5_DEBUG=1` to the build and copy from
+`_build/linux-pi5/debug/boot`. Verify Home, open local review, then
+press the board button to return to Pi OS. Complete the [standalone
+stage, recovery trial and enable steps](#standalone-pi-5-and-recovery)
+with those four files. A cold power-on now uses the installed store.
+Pi OS stays available through the board button.
 
 The bootstrap imports a private copy of the checkout, commits
 `sys.garden.main` to current and confirms it. Provisioning refuses to
@@ -456,7 +463,7 @@ offscreen bootstrap uses 4 GiB so the root build fits in Source's share.
 The compiler reads the stored closure, emits AArch64 and links with
 the bundled support objects. The C frontend still checks admission and
 the service supplies the startup grant. There is no LLVM executable in
-this Pi image. The standalone and recovery images are unchanged.
+this Pi image.
 
 To [measure a full Home build](measurements/pi5-native-home.md), change
 a value that affects the output each time. On UART, match the two
@@ -487,6 +494,21 @@ program may already be present, in which case there is no compiler job.
    The normal boot checks and fallback to the last good root still apply.
    The power button and paired reboot command still return to Pi OS.
 
+Selection also survives a full shutdown. On the next start a changed
+desktop has two attempts to confirm a live display. If its init exits
+or it hangs for 20 seconds before confirmation, Bedrock restarts the
+local services and retries without restarting Linux. After two failures
+it boots the last good desktop. Once that desktop shows a frame, init
+restores it as current so you can prepare a repair. The failed source
+revision remains editable. If the store cannot commit the restoration,
+the fallback still runs but selection stays unavailable.
+
+Rollback changes which build runs. Both builds open the same data.
+A [one-way schema change](source.md#updating-garden) can leave the
+previous build unable to read that data even if the new desktop fails
+before its first frame. Test such changes on an isolated copy of the
+profile.
+
 ```mermaid
 flowchart LR
     H[Home] -->|commit| G[Gateway]
@@ -502,6 +524,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
+    P[Cold start] -->|read selection| S
+    S -->|changed current| A[Start desktop]
+    A -->|first frame and ready| D[Confirm current]
+    A -->|first exit or timeout| A
+    A -->|second exit or timeout| R[Start last good desktop]
+    R -->|first frame and ready| U[Restore current]
 ```
 
 The unpaired image has no Ethernet operator. The optional
@@ -2387,6 +2415,21 @@ three before running the same cases. Add `--project` to compare the
 reports for Home and the frontend driver and the whole-tree summary
 for `src`. This uses a 4 GiB VM to keep the full tree in one checker.
 
+[`sys.compiler.constants`](../src/sys/compiler/constants.g) answers an
+editor with a file's `int` and `u32` constants. After `gmake`, run the
+[test](../src/tests/compiler/constants.g) and the
+[timing](../src/tests/compiler/constants_time.g).
+
+```sh
+./run.sh incognito=1 _build/tests/compiler/constants.g.bin
+./run.sh incognito=1 _build/tests/compiler/constants_time.g.bin
+```
+
+The test checks values, types and exact bytes for literals, expressions,
+forward references and the limits of both types. It also checks what is
+said of a cycle, a missing name, a literal out of range, two definitions
+of one name and text that does not parse.
+
 The private checked input used to bootstrap the test compiler fits
 327,680 records of 16 bytes (5 MiB plus the eight-byte header).
 
@@ -2767,6 +2810,27 @@ The supplier checks the bytes before and after closing.
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
 ```
 
+### Changing a program's constants
+
+[An example](../src/tests/source_controls.g) edits a small reader's font
+size, line height and margin [with controls](source.md#changing-constants-with-controls)
+and as text, and runs the result beside them. After `gmake`:
+
+```sh
+python3 -B tests/source-controls.py --out _build/source-controls
+python3 -B tests/source-controls.py --time 40
+```
+
+The first command drives the window through the agent port. It presses
+**+**, types over the definition, restores it, replaces an expression,
+and leaves source that does not parse, a name that does not resolve and a
+removed definition. Then it saves over a newer file and takes an update
+that changes the same constant. `--out` keeps a screenshot of each state.
+`--time` measures a press and a draft instead.
+
+The test imports the parts of `src` that it needs, so Source also builds
+the constant check with Garden's own compiler.
+
 ### Sketch with two local views
 
 Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw
@@ -2882,7 +2946,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone trials through installation](bedrock_plan.md#clone-installation-and-charging)
+[capability trials through drop](bedrock_plan.md#capability-drop-and-uncharging)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2914,13 +2978,19 @@ Memory clones that skip the check and retries after growth. Look for
 `admit` (exact fit), `short` (payer one byte short) and `grown_short`
 (parent one byte short after growth).
 
-The last two groups, `snapshot` and `memory`, time complete clones.
+The `snapshot` and `memory` groups time complete clones.
 Each runner fills 32,766 slots, checking each handle and comparing
 the final state with an independent prediction. The trial also checks
 generation wrap, Channel counts and the receiver record, a Space READ
 charge, refusal after two charges and a checked counter overflow in the
-private G record. Look for `reserve comparison passed` after all eight
-groups.
+private G record.
+
+The final groups, `drop_snapshot` and `drop_memory`, drop 32,766 clones
+in index order. The fixture checks the reversed free list, remaining
+source and share counts. Directed cases also cover dropping a stale
+handle before and after reuse, dormant reservations, last writers and
+Channel close signals. Look for `reserve comparison passed` after all
+ten groups.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the

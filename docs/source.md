@@ -483,6 +483,54 @@ written, and all of that memory goes back when the cell ends. Source
 refuses a review whose cell faults or takes more than ten minutes, and
 serves the next request.
 
+### Changing constants with controls
+
+A program's `int` and `u32` constants can be its preferences. A control
+and the source change the same draft, and there is no second store. The
+[controls](../src/sys/text_editor/controls.g) add a line for each constant
+to the [text editor](../src/sys/text_editor.g). An
+[example](running.md#changing-a-programs-constants) puts them beside a
+running reader.
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant E as Editor
+  participant C as sys.compiler.constants
+  participant S as Source
+  P->>E: + beside FONT_SIZE
+  E->>E: replace 14 with 15 in the draft
+  E->>C: the draft's text
+  C-->>E: FONT_SIZE 15, LINE_HEIGHT 22, offsets
+  P->>E: Try
+  E->>S: the draft as a private project
+  S-->>E: the running preview
+```
+
+- The [check](../src/sys/compiler/constants.g) is the compiler's own. It
+  runs in a program that gets the text and a channel to answer on. The
+  editor keeps the text that was checked, and changes nothing by offset
+  unless the draft is still those bytes. Presses that arrive during a
+  check wait for it, in order, and end there if the text has an error.
+- Only the window changes the draft, between a frame and the next input.
+  Answers wait for it, so none lands while a save is under way.
+- A press replaces the digits of a number and leaves the rest of the file
+  alone. Undo takes it back. An expression shows its value and stays until
+  the person chooses **Replace**, and so does a number in another notation.
+  **Restore** puts back what the project's source has there, also when
+  that is an expression.
+- A definition that the original has and the draft does not keeps a line
+  that says so. Nothing writes it back.
+- A constant that fails its check says why beside its name. The others
+  still work. **Try** checks the whole program and leaves the running one
+  alone when it fails.
+- An update is a [review](#reviewing-two-revisions) of the original, its
+  new revision and the draft. If both changed a constant, the person
+  picks. A draft that cannot be read as G is left alone until it can.
+
+The editor holds a session on the file that it may change. The program that
+it edits gets no such grant. Its constants are compiled in as usual.
+
 ### Sharing source by hash
 
 The shareable identity of a function or constant is its **source hash**. It names an
@@ -1374,8 +1422,9 @@ the running Bedrock.
    current gets two attempts when a valid alternative exists. The
    [boot Space contract](store.md#the-boot-space) governs exact selection,
    attempt write failure, confirmation, GPU ring return and restart on
-   first-cell exit. There is no hang timer. A hung root needs another
-   boot.
+   first-cell exit. The [installed Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
+   times out a counted attempt after 20 seconds. Elsewhere a hung root
+   needs another boot.
 5. **Return after confirmation.** `system=previous` asks the installed
    owner in good to restore its immediate predecessor before starting
    any program. This works between source systems with the same Bedrock
