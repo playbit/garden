@@ -370,8 +370,9 @@ def scenario(shot):
     third(link, shot)
 
 
-def run(doc, name, scenario):
-    """Start Home on one disk, again after every yield of the scenario."""
+def run(doc, name, scenario, own=("programs/sketch/window.g.bin",)):
+    """Start Home on one disk, again after every yield of the scenario.
+    own names the programs that only this scenario starts."""
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
     args = parser.parse_args()
@@ -399,8 +400,7 @@ def run(doc, name, scenario):
                 prepare(Path(tmp))
                 launcher, project, person = built
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", project.removeprefix("_build/"), person.removeprefix("_build/"),
-                        "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
-                        "programs/sketch/window.g.bin", "programs/sys/home/review/worker.g.bin"]
+                        "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)
             wait('"My Garden"')

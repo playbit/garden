@@ -3010,11 +3010,20 @@ publishes. Main then follows both sides, also after a second review that
 keeps its own bytes. The last start has no filesystem and launches the
 reviewed program by hash with Ben's edited icon. No Mac directory is read.
 
+Run `python3 tests/review-run.py` for
+[running a result before it is published](m6.md#running-files-that-home-sends).
+A test program in Home's place reviews Ben's work through the shipped
+gateway, Source and init. It runs the result, edits the candidate, runs the
+same bytes again and then the edited ones, also as a selection of two
+pieces. Main as it is runs beside them. A candidate that does not check
+cannot run, Source's refs and sessions stay as they were, and what Home
+may not ask for is refused.
+
 [Another program](../src/tests/review_apart.g) tells what can go wrong as
-a list of acts: people who save meanwhile, an older copy of the record,
-power lost between two saves, work that two computers did apart and
-inputs that cannot be compared. It writes the other computer's files
-itself.
+a list of acts: people who save meanwhile or remove a file, a change that
+a save dropped, questions given to one side, an older copy of the record,
+power lost between two saves, a candidate from another computer and inputs
+that cannot be compared. It writes the other computer's files itself.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,

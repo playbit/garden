@@ -251,13 +251,29 @@ fn has m ref Mark, save std.fs.Token -> bool = {
   false
 }
 
--- Make a candidate hold a planned set. It starts from the target and the
--- source together, so a file that only one side changed is there already
--- and one that both changed has two versions until it is saved. A save
--- that is neither side's and not the plan's is a person's. That file
+-- The file that a revision has by a name, or 0.
+fn named s ref std.fs.Session, path str -> int = {
+  use std.fs
+  let held = fs.open s path fs.READ (fs.any ())
+  if held.status != fs.Ok then return 0
+  let _ = fs.close s held.file 0 { }
+  held.info.file
+}
+
+-- Make a candidate hold a planned set. It starts from both, the target
+-- and the source together, so a file that only one side changed is there
+-- already and one that both changed has two versions until it is saved. A
+-- save that both lacks and that is not the plan's is a person's. That file
 -- stays, and stops the plan with Conflict where it has another version
 -- too. Writing the same plan again finishes one that was interrupted.
-fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
+--
+-- A name that has another file than in both, or none, is a person's work,
+-- as after a rename. Two files that the sides gave one name have a name
+-- each in both. The plan has one of them, and the other goes.
+--
+-- Files go last to first, so a file's own children go before it. Occupied
+-- means that one stays, and deleting its parent would take it along.
+fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   use std.fs
   let status = walk s
   if status != fs.Ok then return status
@@ -277,12 +293,13 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
         if same names[entries[i].start..entries[i].end] path then id = entries[i].file
       }
     } else if n < order.len then {
-      let e = entries[order[n]]
       n = n + 1
+      let e = entries[order[order.len - n]]
       put (ref path) names[e.start..e.end]
       if let _ = find plan path then continue
       id = e.file
     } else break
+    if named both path != id then continue
     var have = Mark { status = fs.Missing }
     var hash = arr 32 byte
     if want.present then hash = if text path then sha256 plan[want.start..want.end] else try decode arr 32 byte plan[want.start..want.end]
@@ -290,12 +307,11 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
       have = mark s id
       if have.status != fs.Ok then return refuse path have.status
       if want.present && have.count == 1 && same have.saves[0].id hash then continue
-      var a = mark target id
-      var b = mark source id
+      var known = mark both id
       var person = false
       for i in 0..have.count {
         let save = have.saves[i]
-        if !has (ref a) save.at_ && !has (ref b) save.at_ && !(want.present && same save.id hash) then person = true
+        if !has (ref known) save.at_ && !(want.present && same save.id hash) then person = true
       }
       if person && have.count > 1 then return refuse path fs.Conflict
       if person then continue
@@ -305,13 +321,24 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
       let old = fs.lookup s id
       made = old.status
       if made == fs.Ok then {
-        made = (fs.delete s old.file (request ())).status
+        made = childless s old.file
+        if made == fs.Ok then made = (fs.delete s old.file (request ())).status
         let _ = fs.close s old.file 0 { }
       }
     }
     if made != fs.Ok then return refuse path made
   }
   fs.Ok
+}
+
+fn childless s ref std.fs.Session, file std.fs.Token -> std.fs.Status = {
+  use std.fs
+  let list = fs.list s file
+  if list.status != fs.Ok then return list.status
+  let row = fs.next s list.file
+  if row.status == fs.Ok then { let _ = fs.close s row.file 0 { } }
+  let _ = fs.close s list.file 0 { }
+  if row.status == fs.End then fs.Ok else if row.status == fs.Ok then fs.Occupied else row.status
 }
 
 -- A plan has a G file's bytes, and only the identity of any other.

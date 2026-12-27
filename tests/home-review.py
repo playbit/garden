@@ -16,7 +16,7 @@ views = import_module("home-views")
 home, garden, wait, click, keys, outline = views.home, views.garden, views.wait, views.click, views.keys, views.outline
 select_window = views.select_window
 
-RESULT = r"Review of Anna, \w{6}"
+RESULT = "Review of Anna"
 
 
 def review():
@@ -57,8 +57,8 @@ def scenario(shot):
     shot("newer")
     print("The review holds what Anna had when it began", flush=True)
 
-    # Main's number stays. The note gets words that neither of them wrote.
-    click("Keep the Result")
+    # Ben takes Anna's number. The note gets words that neither of them wrote.
+    click("Use Anna")
     wait('"One question is open."', timeout=40)
     shot("answered")
     name = wait(f'"({RESULT})"').group(1)
@@ -73,9 +73,9 @@ def scenario(shot):
     select_window(garden, "My Garden")
     review()
     # The page opens the next question by itself.
-    wait('"Questions"[\\s\\S]*"and Anna"[\\s\\S]*"Keep the Result"', timeout=40)
+    wait('"Questions"[\\s\\S]*"and Anna"[\\s\\S]*"Keep Result"', timeout=40)
     shot("again")
-    click("Keep the Result")
+    click("Keep Result")
     wait('"Every question is answered[^"]*"', timeout=40)
     wait('"Finish Review"')
     shot("ready")
@@ -103,10 +103,11 @@ def scenario(shot):
     click("weather.g")
     wait('"Status"')
     click("Open")
-    tree = wait('"const SCALE int = 3"[\\s\\S]*"const POLL int = 15"[\\s\\S]*"fn trend -> int = 1"')
+    tree = wait('"const SCALE int = 4"[\\s\\S]*"const POLL int = 15"[\\s\\S]*"fn trend -> int = 1"')
     shot("main")
     print("Main has the result with what it became meanwhile. Anna's newer save is still outstanding", flush=True)
 
 
 if __name__ == "__main__":
-    views.run(__doc__, "home_review", scenario)
+    views.run(__doc__, "home_review", scenario,
+              ("programs/sys/home/review/worker.g.bin", "programs/sys/home/versions/worker.g.bin"))

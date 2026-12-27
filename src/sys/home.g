@@ -228,6 +228,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     } else clip.unavailable ()
     trial.advance ()
     review.advance ()
+    versions.advance ()
     sharing.advance ()
     devices.advance ()
     llm.pump ()
@@ -250,7 +251,10 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
         recv projects.events event => projects.take event
-        recv review.events event => review.take event
+        recv review.reports report => review.take report
+        recv relay.slots[0].asks question => relay.take 0 question
+        recv relay.slots[1].asks question => relay.take 1 question
+        recv versions.reports report => versions.take report
         recv clock.link.answers done => clock.answered done
         recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
         recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done

@@ -3,36 +3,31 @@
 -- computed again from them, on whichever computer opens it.
 
 const MAGIC str = "GRDNRVW1"
-const COMPARED str = "GRDNCMP1"
-
--- A target that moves adds a comparison and keeps the earlier ones, so
--- no question is lost. The candidate has to satisfy each of them.
-const ROUNDS int = 16
-
+const JOINS int = 16
 const DECISIONS int = 4096
-
--- Three joined revisions after a comparison's own fields.
-const COMPARISON int = 288
-
 const BYTES int = 393216
 
 -- A revision is its filesystem's name for it: eight bytes and one to three
 -- saves of 24. A review compares those bytes and never reads them.
 type Named = rec size int, bytes arr 80 byte
 
--- first compares the target with the source. A later one compares the
--- candidate with what the target became. planned means that its plan is
--- in the candidate.
-type Round = rec first bool, planned bool, sides arr 3 Named
+-- What the candidate was when it took in a revision. first is the join
+-- that makes the candidate from the target and the source.
+type Join = rec first bool, had Named, took Named
 
-type Record = rec target std.fs.FileRef, candidate std.fs.FileRef
+-- waiting means that the last join has a plan to write.
+type Record = rec
+  target std.fs.FileRef,
+  candidate std.fs.FileRef,
+  source Named,
+  waiting bool
 
 global current Record
-global rounds buffer ROUNDS Round
+global joins buffer JOINS Join
 
-fn start target std.fs.FileRef = {
-  current = Record { target = target }
-  trim rounds
+fn start target std.fs.FileRef, source str = {
+  current = Record { target = target, source = named source }
+  trim joins
   trim decisions
 }
 
@@ -44,37 +39,14 @@ fn named bytes str -> Named = {
   n
 }
 
--- One comparison is one file, so no copy of the record can lose it.
-fn comparison r Round -> buffer byte = {
-  var out = buffer byte
-  put (ref out) COMPARED
-  number (ref out) (if r.first then 1 else 0)
-  number (ref out) (if r.planned then 1 else 0)
-  for i in 0..3 {
-    number (ref out) r.sides[i].size
-    put (ref out) r.sides[i].bytes[0..r.sides[i].size]
-  }
+fn bytes n Named -> buffer 80 byte = {
+  var out = buffer 80 byte
+  for i in 0..n.size { push out n.bytes[i] }
   out
 }
 
-fn compared bytes str -> opt Round = {
-  if bytes.len < 24 || !same bytes[0..8] COMPARED then return None
-  let first = load int bytes 8
-  let planned = load int bytes 16
-  if first != 0 && first != 1 || planned != 0 && planned != 1 then return None
-  var r = Round { first = first == 1, planned = planned == 1 }
-  var pos = 24
-  for i in 0..3 {
-    if bytes.len - pos < 8 then return None
-    let n = load int bytes pos
-    pos = pos + 8
-    if n < 0 || n > bytes.len - pos || !revision bytes[pos..pos + n] then return None
-    r.sides[i] = named bytes[pos..pos + n]
-    pos = pos + n
-  }
-  if pos != bytes.len then return None
-  Some r
-}
+-- A named revision in a record, with the rest of its room zero.
+fn valid n Named -> bool = n.size >= 0 && n.size <= 80 && revision n.bytes[0..n.size]
 
 fn number out ref buffer byte, n int = {
   var bytes = arr 8 byte
@@ -87,7 +59,15 @@ fn write -> buffer byte = {
   put (ref out) MAGIC
   put (ref out) (encode current.target)
   put (ref out) (encode current.candidate)
+  put (ref out) (encode current.source)
+  number (ref out) (if current.waiting then 1 else 0)
+  number (ref out) joins.len
   number (ref out) decisions.len
+  for j in joins {
+    number (ref out) (if j.first then 1 else 0)
+    put (ref out) (encode j.had)
+    put (ref out) (encode j.took)
+  }
   for d in decisions {
     put (ref out) d.key
     put (ref out) d.holds
@@ -96,24 +76,37 @@ fn write -> buffer byte = {
   out
 }
 
-const FIXED int = 64
+const FIXED int = 168
+const JOIN int = 184
 
 -- False for anything this version did not write. Nothing is kept then.
 fn read bytes str -> bool = {
   let good = parse bytes
-  if !good then start { }
+  if !good then start { } ""
   good
 }
 
 fn parse bytes str -> bool = {
-  start { }
+  start { } ""
   if bytes.len < FIXED || bytes.len > BYTES || !same bytes[0..8] MAGIC then return false
   current.target = try decode std.fs.FileRef bytes[8..32]
   current.candidate = try decode std.fs.FileRef bytes[32..56]
-  let made = load int bytes 56
-  if made < 0 || made > DECISIONS || bytes.len - FIXED != made * 72 then return false
+  current.source = try decode Named bytes[56..144]
+  let waiting = load int bytes 144
+  let joined = load int bytes 152
+  let made = load int bytes 160
+  if !valid current.source || waiting != 0 && waiting != 1 || joined < waiting || joined > JOINS then return false
+  if made < 0 || made > DECISIONS || bytes.len - FIXED != joined * JOIN + made * 72 then return false
+  current.waiting = waiting == 1
+  for n in 0..joined {
+    let pos = FIXED + JOIN * n
+    let first = load int bytes pos
+    let j = Join { first == 1, try decode Named bytes[pos + 8..pos + 96], try decode Named bytes[pos + 96..pos + 184] }
+    if first != 0 && first != 1 || !valid j.had || !valid j.took then return false
+    push joins j
+  }
   for n in 0..made {
-    let pos = FIXED + 72 * n
+    let pos = FIXED + JOIN * joined + 72 * n
     var d = Decision { }
     std.blit d.key bytes[pos..pos + 32]
     std.blit d.holds bytes[pos + 32..pos + 64]

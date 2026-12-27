@@ -564,7 +564,10 @@ fn view pane ref files.Browser, w int = {
   if n.kind == File then return file pane id w
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12 } {
     ui.para (state n.view) look.colors.quiet
-    if n.kind == State then review.standing n.view
+    if n.kind == State then {
+      review.standing n.view
+      versions.runlist pane n.view
+    }
   }
   if n.state == data.Unasked then want id
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
@@ -654,6 +657,7 @@ fn footer pane ref files.Browser = {
     if !leaf id && n.kind != Project && n.state != data.Asked && (n.state == data.Refused || exact n.view || projects.find (filesystem n.view) < 0) then {
       if files.button 50 "Refresh" icons.Reload false then refresh id
     }
+    if n.kind == State then versions.button n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {

@@ -1,13 +1,15 @@
--- One review with what can go wrong in it: people who save meanwhile, an
+-- Reviews with what can go wrong in them: people who save meanwhile, an
 -- older copy of the record, lost power between two saves and inputs that
 -- cannot be compared. Every line of the story is one act.
 
 -- branch is a number for who, below. other is a second branch, a text, a
--- count or a choice. want is the status to expect. Older keeps the record
--- as another window has it, and with 1 saves it. Lost and Half are power
--- going before the record names the candidate, and before the candidate
--- follows a saved comparison. Twice and Other are another computer's work.
-type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Lost#14 | Half#15 | Hostile#16 | Many#17 | Twice#18 | Other#19
+-- count of questions or a choice. want is the status to expect. Settle asks
+-- for the plan first, with 1 not at all and with 2 only once. Older keeps
+-- the record as another window has it, and with 1 saves it. Regret asks for
+-- a side that the candidate lacks. Other is a candidate that another
+-- computer made. Rename gives the note the name of text 17. Every Start
+-- names a new review and Resume opens one by its number.
+type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21
 
 type Line = rec
   act Act,
@@ -17,17 +19,25 @@ type Line = rec
 
 const CANDIDATE int = 4
 
-fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else "Other"
+fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else if i == 7 then "Other" else if i == 8 then "Apart" else if i == 9 then "Nested" else if i == 10 then "Taken" else if i == 11 then "Named" else if i == 12 then "Called" else "Broken"
 
 fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
   if i == CANDIDATE then return sys.review.record.current.candidate
   review_restart.entry c (who i)
 }
 
--- Text 2 is a note and every other one is weather.g.
+-- Texts 2 and 16 are a note, 17 is a note renamed, and 14 and 15 belong
+-- inside one. 18 is a new sensor, 19 a caller below it, and 20 is no G.
+-- Every other one is weather.g.
+fn path i int -> str = if i == 2 || i == 16 then "notes.txt" else if i == 17 then "kept.txt" else if i == 14 || i == 15 then "notes.txt/more.txt" else if i == 18 then "weather/sensor.g" else if i == 19 then "weather/sensor/deep.g" else "weather.g"
+
 fn words i int -> buffer byte = {
   use sys.review
   if i == 2 then return review_restart.text "later\n"
+  if i == 18 then return review_restart.text "fn read -> int = 10\n\nfn trend -> int = 2\n"
+  if i == 19 then return review_restart.text "fn show -> int = trend ()\n"
+  if i == 20 then return review_restart.text "fn = (\n"
+  if i > 13 then return review_restart.text (if i == 14 then "more\n" else if i == 15 then "still more\n" else "much later\n")
   var out = if i == 1 then review_restart.settled () else if i >= 6 && i <= 8 then review_restart.ben () else review_restart.anna (if i == 3 then "6" else if i == 4 then "7" else if i == 9 || i == 5 then "5" else "8")
   if i < 6 || i > 8 then review.put (ref out) "\nfn extra -> int = 7\n"
   if i == 5 || i == 10 || i == 11 then review.put (ref out) "\nfn more -> int = 8\n"
@@ -37,7 +47,7 @@ fn words i int -> buffer byte = {
   out
 }
 
-fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else "fn first"
+fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 16 then "much later" else if i == 17 then "" else if i == 19 then "trend" else if i > 13 then "more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
 
 fn contains text str, part str -> bool = {
   for i in 0..text.len - part.len + 1 {
@@ -48,18 +58,27 @@ fn contains text str, part str -> bool = {
 
 fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, story view Line = {
   var older = buffer byte
-  var offered = buffer 80 byte
+  var reviews = 0
   for line in story {
-    use sys.review.branch sys.review sys.review.record std.fs sys.review.project
+    use sys.review sys.review.branch std.fs sys.review.project sys.review.record
     let act = line.act
     print "review: act " (int (byte act)) " " line.branch " " line.other "\n"
     var got = fs.Ok
-    if act == Seed then review_restart.seed root c else if act == Save || act == Holds || act == Lacks then {
+    var saving = false
+    if act == Seed then review_restart.seed root c else if act == Save || act == Holds || act == Lacks || act == Remove || act == Rename then {
       let status, grant = fs.branch root (place c line.branch).file
       assert status == fs.Ok
       var v = try grant
-      let path = if line.other == 2 then "notes.txt" else "weather.g"
-      if act == Save then review_restart.save v path (words line.other) else {
+      let path = path line.other
+      if act == Save then review_restart.save v path (words line.other) else if act == Remove then {
+        let old = fs.open v path fs.READ (fs.any ())
+        assert old.status == fs.Ok
+        got = (fs.delete v old.file (project.request ())).status
+      } else if act == Rename then {
+        let old = fs.open v path fs.READ (fs.any ())
+        let folder = fs.lookup v 1
+        got = (fs.move v old folder "kept.txt" fs.EXCLUSIVE (project.request ())).status
+      } else {
         var set = buffer byte
         got = project.alone v path (ref set)
         if got == fs.Ok then {
@@ -67,214 +86,336 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
           assert contains set[f.bytes.start..f.bytes.end] (sought line.other) == (act == Holds)
         }
       }
-    } else if act == Take || act == Fork || act == Start then {
+    } else if act == Take || act == Fork || act == Start || act == Empty then {
       let status, now = branch.showing root (place c line.other).file
       assert status == fs.Ok
-      if act == Fork then got = (project.saved c (who line.branch) (fs.any ()) now).status else if act == Take then {
+      if act == Fork || act == Empty then got = (project.saved c (who line.branch) (fs.any ()) (if act == Empty then now[0..8] else now[0..now.len])).status else if act == Take then {
         let entry = place c line.branch
         let there, was = branch.showing root entry.file
         assert there == fs.Ok
         got = branch.select_more c entry was (branch.joined was now)
       } else {
         let main = place c line.branch
-        got = branch.start c (if line.branch == 3 then "none" else if line.other == 1 then "third" else if line.other == 2 && record.rounds.len > 0 then "second" else "first") main
-        trim offered
-        for b in now { push offered b }
+        got = branch.start c "abcdefghijkl"[reviews..reviews + 1] main now
+        reviews = reviews + 1
       }
-    } else if act == Prepare then {
-      let before = record.rounds.len
-      got = branch.prepare c root offered
-      assert record.rounds.len == before + line.other
-    } else if act == Settle then {
-      if line.other == 0 then {
-        got = branch.load root (branch.pending ()) true
-        assert got == fs.Ok && source_review.ask state (source_review.none ()) == 0
+    } else if act == Prepare then got = branch.prepare c root else if act == Settle then {
+      let joining = branch.planning == branch.Joining
+      while line.other != 1 {
+        if !joining then got = branch.retake c root
+        if got != fs.Ok || joining && review.outcome == review.Planned then break
+        assert source_review.ask state branch.wanted == 0
+        if line.other == 2 then break
       }
-      got = branch.settle c root
-    } else if act == Judge || act == Answer then {
-      good (branch.look c root)
+      if got == fs.Ok || got == fs.End then got = branch.settle c root
+    } else if act == Judge || act == Answer || act == Choose then {
+      got = branch.look c root
       var opened = 0
       var all = false
-      for i in 0..record.rounds.len {
-        good (branch.load root i false)
-        assert source_review.ask state (source_review.none ()) == 0
+      for i in 0..branch.count () {
+        if got != fs.Ok then break
+        got = branch.load c root i
+        if got != fs.Ok then break
+        let answered = source_review.ask state (source_review.none ())
+        assert answered == 0 || act == Choose && review.outcome == review.Files
         opened = opened + review.open ()
         if act == Answer then for item in review.items {
-          if review.asks item.kind && !review.settled item then review.decide item review.Accepted
+          if review.asks item && !review.settled item then review.decide item review.Accepted
         }
         all = branch.judged ()
+        if act == Choose then {
+          for item in review.items {
+            let theirs = item.pieces[review.SOURCE]
+            let named = review.texts[item.name.start..item.name.end]
+            let wanted = if line.branch == 0 then item.kind == review.Conflict && contains review.texts[theirs.start..theirs.end] (sought 12) else item.kind == review.Whole && review.same named (path line.branch)
+            if wanted then got = branch.take item (if line.other == 1 then review.Source else review.Target)
+          }
+          break
+        }
       }
-      print "review: " opened " open\n"
-      assert opened > 0 == (line.other > 0) && all == (act == Answer || opened == 0)
-      good (branch.keep c)
+      if got == fs.Ok then {
+        print "review: " opened " open\n"
+        assert act != Judge || opened == line.other
+        assert act == Choose || all == (act == Answer || opened == 0)
+      }
+      saving = got == fs.Ok
     } else if act == Publish then got = branch.publish c root else if act == Resume then {
-      got = branch.resume c (if line.branch == 0 then "first" else if line.branch == 1 then "second" else "third")
-      assert got != fs.Ok || record.rounds.len == line.other
+      got = branch.resume c "abcdefghijkl"[line.other..line.other + 1]
     } else if act == Older then {
-      if line.other == 0 then older = record.write () else got = (branch.store c "/record" older).status
-    } else if act == Lost then {
-      record.rounds[0].planned = false
-      record.current.candidate = fs.FileRef { }
-    } else if act == Half then {
-      let here, mine = branch.showing root (place c CANDIDATE).file
-      let there, main = branch.showing root (place c 0).file
-      assert here == fs.Ok && there == fs.Ok
-      got = branch.compare c root (-1) mine main
-    } else if act == Twice then {
-      var theirs = record.rounds[0]
-      theirs.planned = false
-      got = (branch.store c "/comparisons/copy [conflict: Ben]" (record.comparison theirs)).status
+      if line.other == 0 then older = record.write () else {
+        assert record.read older
+        saving = true
+      }
+    } else if act == Regret then {
+      for item in review.items { if review.asks item then review.decide item review.Source }
     } else if act == Other then {
       record.current.candidate = place c line.other
-      got = branch.look c root
     } else if act == Hostile then {
-      var empty = record.rounds[0]
-      empty.sides[review.BASE].size = 0
-      let bytes = record.comparison empty
-      got = (branch.store c "/comparisons/hostile" bytes).status
+      record.current.source.size = 0
+      saving = true
     } else {
       for i in 0..record.DECISIONS + 1 {
         var d = review.Decision { }
         store d.key 0 (i + 1)
         push review.decisions d
       }
-      got = branch.keep c
+      saving = true
     }
+    if saving then got = branch.keep c
     if int (u32 got) != line.want then {
-      print "review: status " (int (u32 got)) " at " project.stopped "\n"
+      print "review: status " (int (u32 got)) " at " project.stopped " in " branch.stopped_in "\n"
       panic "the story went another way"
     }
   }
 }
 
-fn good status std.fs.Status = review_restart.good status
 fn add story ref buffer Line, act Act, branch int, other int, want int = push story Line { act, branch, other, want }
 
--- The record does not name the candidate yet when power goes, and somebody
--- has edited it. Settling without a plan writes nothing: having none is not
--- the same as an empty project.
+-- Power goes after the candidate was made and before the record names it, and
+-- somebody has edited it. Settling without a plan writes nothing: having
+-- none is not the same as an empty project.
 fn unnamed story ref buffer Line = {
   add story Seed 0 0 0
   add story Take 0 1 0
   add story Start 0 2 0
-  add story Prepare 0 1 0
-  add story Save 4 2 0
-  add story Lost 0 0 0
   add story Prepare 0 0 0
+  add story Older 0 0 0
   add story Settle 0 1 2
   add story Settle 0 0 0
+  add story Save 4 2 0
+  add story Older 0 1 0
+  add story Resume 0 0 0
+  add story Settle 0 1 2
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
   add story Holds 4 2 0
-  add story Answer 0 1 0
+  add story Judge 0 2 0
 }
 
--- Only what was judged is published. The next edit starts another
--- comparison of the same review.
+-- A person writes over what only Ben changed, which is a question too. They
+-- give the scale to Ben and then to Main, and their other edits stay. What
+-- was judged before a question went to a side is not what they get.
+fn chosen story ref buffer Line = {
+  add story Save 4 10 0
+  add story Judge 0 3 0
+  add story Choose 0 1 0
+  add story Settle 0 2 2
+  add story Settle 0 0 0
+  add story Publish 0 0 2
+  add story Holds 4 12 0
+  add story Holds 4 5 0
+  add story Choose 0 0 0
+  add story Settle 0 0 0
+  add story Holds 4 13 0
+  add story Holds 4 5 0
+  add story Answer 0 0 0
+  add story Choose 0 1 0
+  add story Publish 0 0 2
+}
+
+-- Only what was judged is published, and an answer can be taken back until
+-- then.
 fn published story ref buffer Line = {
+  add story Answer 0 0 0
+  add story Regret 0 0 0
+  add story Publish 0 0 2
+  add story Answer 0 0 0
   add story Save 4 1 0
   add story Publish 0 0 0
-  add story Lacks 0 1 0
-  add story Answer 0 1 0
-  add story Publish 0 0 3
-  add story Prepare 0 1 0
-  add story Settle 0 0 0
+  add story Holds 0 5 0
   add story Answer 0 0 0
   add story Publish 0 0 0
-  add story Holds 0 1 0
+  add story Prepare 0 0 12
 }
 
--- Main moves, and two people save on the candidate while its plan is made.
--- An older copy of the record cannot take that comparison away.
+-- Main moves. Power goes once the candidate follows it and before the plan
+-- is written. A person takes a note away, and two save the same file.
 fn meanwhile story ref buffer Line = {
   add story Older 0 0 0
   add story Save 0 3 0
   add story Save 4 9 0
+  add story Judge 0 0 11
   add story Fork 5 4 0
   add story Save 5 5 0
-  add story Prepare 0 1 0
+  add story Prepare 0 0 0
+  add story Take 4 0 0
+  add story Resume 0 0 0
+  add story Remove 4 2 0
   add story Take 4 5 0
+  add story Prepare 0 0 0
   add story Settle 0 0 3
   add story Save 4 5 0
+  add story Prepare 0 0 0
   add story Settle 0 0 0
   add story Holds 4 5 0
+  add story Holds 4 2 1
+}
+
+-- Another window saves a record that knows nothing of it. What Main changed
+-- is asked about all the same.
+fn forgotten story ref buffer Line = {
   add story Older 0 1 0
-  add story Resume 0 3 0
-  add story Judge 0 1 0
+  add story Resume 0 0 0
+  add story Prepare 0 0 12
+  add story Judge 0 2 0
   add story Publish 0 0 2
-  add story Answer 0 1 0
+  add story Answer 0 0 0
   add story Publish 0 0 0
   add story Holds 0 5 0
 }
 
--- The comparison is saved and power goes before the candidate follows both.
--- Then somebody edits, and the comparison is made again with that.
-fn half story ref buffer Line = {
-  add story Save 0 4 0
-  add story Save 4 10 0
-  add story Half 0 0 0
-  add story Save 4 11 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Holds 4 6 0
-  add story Answer 0 1 0
-  add story Publish 0 0 0
-  add story Resume 0 4 0
-}
-
--- Main takes exactly the revision under review some other way. Comparing
--- with it again leaves the first comparison in place.
-fn forward story ref buffer Line = {
-  add story Take 1 0 0
-  add story Save 1 2 0
-  add story Start 0 1 0
-  add story Prepare 0 1 0
-  add story Settle 0 0 0
-  add story Save 4 1 0
-  add story Judge 0 0 0
-  add story Take 0 1 0
-  add story Publish 0 0 3
-  add story Prepare 0 1 0
-  add story Resume 2 2 0
-}
-
--- Another computer made the same comparison and a candidate of its own.
--- What both made adds up.
-fn twice story ref buffer Line = {
+-- The record names a candidate that another computer made. It lacks what
+-- Main and Ben have, and takes both in.
+fn replaced story ref buffer Line = {
   add story Save 2 6 0
-  add story Fork 6 2 0
-  add story Save 2 7 0
+  add story Fork 7 1 0
   add story Start 0 2 0
-  add story Prepare 0 1 0
-  add story Settle 0 0 0
-  add story Answer 0 0 0
-  add story Twice 0 0 0
-  add story Resume 1 1 0
-  add story Judge 0 0 0
-  add story Fork 7 0 0
-  add story Other 0 7 11
   add story Prepare 0 0 0
   add story Settle 0 0 0
   add story Judge 0 0 0
+  add story Other 0 7 0
+  add story Judge 0 0 11
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Judge 0 0 11
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Prepare 0 0 12
+  add story Judge 0 0 0
+  add story Holds 4 6 0
 }
 
 -- Main and Ben each settle the same two versions their own way. What they
--- share cannot be read, so no comparison is made and earlier work goes on.
+-- share cannot be read, so a new review joins nothing and an older one whose
+-- candidate settled them too stops as well. Two branches with nothing in
+-- common cannot be compared either.
 fn ambiguous story ref buffer Line = {
+  add story Fork 6 2 0
+  add story Save 6 7 0
+  add story Save 2 8 0
   add story Take 0 6 0
+  add story Prepare 0 0 3
   add story Start 3 0 0
   add story Prepare 0 0 3
-  add story Resume 1 1 0
+  add story Resume 0 2 0
+  add story Judge 0 0 11
   add story Save 0 8 0
-  add story Judge 0 0 0
-  add story Publish 0 0 3
+  add story Resume 0 1 0
+  add story Judge 0 0 11
   add story Prepare 0 0 3
+  add story Empty 8 0 0
+  add story Start 0 8 2
+  add story Save 8 2 0
+  add story Start 0 8 0
+  add story Prepare 0 0 1
+  add story Resume 0 0 0
+  add story Judge 0 0 12
+}
+
+-- Ben removes a note and the one inside it, and Main edits both. A person
+-- gives only the outer one to Ben. It cannot go alone, so that stops. Once
+-- the person removes the inner one, it goes.
+fn nested story ref buffer Line = {
+  add story Save 0 2 0
+  add story Save 0 14 0
+  add story Fork 9 0 0
+  add story Remove 9 2 0
+  add story Save 0 16 0
+  add story Save 0 15 0
+  add story Start 0 9 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Judge 0 2 0
+  add story Choose 2 1 0
+  add story Settle 0 0 9
+  add story Holds 4 15 0
+  add story Remove 4 15 0
+  add story Judge 0 2 0
+  add story Choose 2 1 0
+  add story Settle 0 0 0
+  add story Holds 4 2 1
+}
+
+-- Main takes the reviewed revision itself while someone judges. The candidate
+-- has all of it, and still Main is not what they saw.
+fn taken story ref buffer Line = {
+  add story Fork 10 0 0
+  add story Save 10 2 0
+  add story Start 0 10 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Save 4 10 0
+  add story Answer 0 0 0
+  add story Take 0 10 0
+  add story Publish 0 0 3
+  add story Answer 0 0 0
+  add story Publish 0 0 0
+}
+
+-- A person renames a note before the plan is written, and saves another one
+-- in its place. Both stay.
+fn renamed story ref buffer Line = {
+  add story Fork 11 0 0
+  add story Save 11 16 0
+  add story Save 0 1 0
+  add story Start 0 11 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Rename 4 2 0
+  add story Save 4 2 0
+  add story Save 0 10 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Holds 4 17 0
+  add story Holds 4 2 0
+}
+
+-- Main gains a nearer trend than the one a person called. That is asked
+-- when the call came after the plan was read, by both comparisons, and when
+-- the record forgot that Main moved.
+fn called story ref buffer Line = {
+  add story Fork 12 0 0
+  add story Save 12 1 0
+  add story Start 0 12 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Answer 0 0 0
+  add story Older 0 0 0
+  add story Save 0 18 0
+  add story Prepare 0 0 0
+  add story Save 4 19 0
+  add story Settle 0 0 0
+  add story Judge 0 2 0
+  add story Older 0 1 0
+  add story Judge 0 1 0
+  add story Answer 0 0 0
   add story Judge 0 0 0
 }
 
--- Too many answers, and a comparison whose revision has no save in it.
+-- The candidate's file is no G, so nothing in it can go to a side. The rest
+-- of the review waits for the person who edits it.
+fn unreadable story ref buffer Line = {
+  add story Fork 13 0 0
+  add story Save 13 3 0
+  add story Save 0 4 0
+  add story Start 0 13 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Save 4 20 0
+  add story Choose 1 1 0
+  add story Settle 0 0 2
+  add story Publish 0 0 2
+  add story Save 4 1 0
+  add story Answer 0 0 0
+  add story Publish 0 0 0
+}
+
+-- Too many answers, and a record whose source has no save in it.
 fn damaged story ref buffer Line = {
   add story Many 0 0 4
+  add story Resume 0 1 0
   add story Hostile 0 0 0
-  add story Resume 1 0 7
+  add story Resume 0 1 7
 }
 
 fn check state ref sys.gateway.State = {
@@ -284,12 +425,17 @@ fn check state ref sys.gateway.State = {
   var c = fs_client.connected (ref root)
   var story = buffer Line
   unnamed (ref story)
+  chosen (ref story)
   published (ref story)
   meanwhile (ref story)
-  half (ref story)
-  forward (ref story)
-  twice (ref story)
+  forgotten (ref story)
+  replaced (ref story)
   ambiguous (ref story)
+  nested (ref story)
+  taken (ref story)
+  renamed (ref story)
+  called (ref story)
+  unreadable (ref story)
   damaged (ref story)
   tell state (ref root) (ref c) story
 }

@@ -404,7 +404,7 @@ fn arrive i int, e Event = {
     let source = views.find { filesystem = e.filesystem, branch = e.reviews }
     if source < 0 then return
     v = review.admit source e.name e.branch
-    name = review.called source e.name
+    name = review.called source v e.name
   } else if v < 0 || !views.granted v then if let root = lend i then v = views.admit s p.name e.name root
   if v < 0 then return
   views.saved v name e.revision e.apart
@@ -524,6 +524,18 @@ fn seek pane ref files.Browser, s views.Selector = {
   if !waits pane i then asks pane i { kind = Find, revision = s.revision }
 }
 
+-- The row for one revision, made when Home has not shown it yet.
+fn reveal i int, revision std.fs.Digest -> int = {
+  let s = views.Selector { filesystem = all[i].filesystem, revision = revision }
+  let v = views.find s
+  if v >= 0 && views.granted v then return v
+  let short = std.base58.encode revision
+  var name = look.words "Revision "
+  data.add (ref name) short[0..6]
+  let root = if let r = lend i then r else return -1
+  views.admit s all[i].name name root
+}
+
 -- The person may have cancelled or typed another link meanwhile.
 fn found e Event = {
   let p = ref all[e.project]
@@ -534,11 +546,7 @@ fn found e Event = {
   if !links.names pane s then return trim pane.note
   if e.status == std.fs.Missing then return tell pane NOTHING
   if e.status != std.fs.Ok then return tell pane "The project did not answer. Try the link again."
-  let short = std.base58.encode s.revision
-  var name = look.words "Revision "
-  data.add (ref name) short[0..6]
-  let root = if let r = lend e.project then r else return
-  if views.admit s p.name name root < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
+  if reveal e.project s.revision < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
   if files.busy then return tell pane "Home is busy. Try again."
   files.ask pane files.OpenLink
 }

@@ -1,7 +1,7 @@
 -- Reviewing one branch's saves into the project's first branch. The review
 -- is sys.review's, kept in the project, and a cell of its own runs it
--- (worker). Home passes that cell's questions on to Source, draws what it
--- found and sends what a person decides. Its result is a branch too, so
+-- (worker). Home passes that cell's questions on to Source (relay), draws
+-- what it found and sends what a person decides. Its result is a branch too, so
 -- its files open, run and save like any other version's.
 --
 -- One review is worked on at a time. Its page starts it, also after a
@@ -12,26 +12,15 @@ type Job = rec
   window int,
   child opt cell,
   orders opt wchan worker.Order,
-  answers opt wchan int,
-  memory opt cap Memory,
-  answer opt cap Memory,
   working bool,
-  size int,
-  digest arr 32 byte,
-  flags u32,
-  written int,
-  full bool,
   report worker.Report,
   tried arr 32 byte,
   picked int
 
 global job Job
-global events opt rchan worker.Event
+global reports opt rchan worker.Report
 global rows buffer worker.ROWS worker.Row
 global texts arr worker.TEXTS byte
-
--- A question for Source waits for room in Home's queue.
-global owed bool
 
 -- ---- Names ----
 
@@ -55,16 +44,21 @@ fn source name str -> int = {
   if i > 0 && name[0] != 48 && i < name.len && name[i] == 45 then n else 0
 }
 
--- Two reviews of a branch differ in the revision they are of.
-fn called source int, id str -> buffer 64 byte = {
-  var start = 0
-  while start < id.len && id[start] != 45 { start = start + 1 }
-  start = look.min id.len (start + 1)
+-- Two reviews of a branch differ in the revision they are of. own is the
+-- review's row if it has one, whose name is no other review's.
+fn called source int, own int, id str -> buffer 64 byte = {
   var out = look.words "Review of "
   let branch = views.all[source].name
   data.add (ref out) branch[0..look.fit branch 40]
-  data.add (ref out) ", "
-  data.add (ref out) id[start..look.min id.len (start + 6)]
+  for v in views.PERSONAL + 1..views.all.len {
+    if v == own || views.all[v].source != source || !data.same views.all[v].name out then continue
+    var start = 0
+    while start < id.len && id[start] != 45 { start = start + 1 }
+    start = look.min id.len (start + 1)
+    data.add (ref out) ", "
+    data.add (ref out) id[start..look.min id.len (start + 6)]
+    break
+  }
   out
 }
 
@@ -75,7 +69,7 @@ fn admit source int, id str, branch int -> int = {
   let i = projects.find s.filesystem
   if i < 0 then return -1
   let root = if let r = projects.lend i then r else return -1
-  let made = views.supply s projects.all[i].name (called source id) root source
+  let made = views.supply s projects.all[i].name (called source (views.find s) id) root source
   if made < 0 then return -1
   let w = ref views.all[made]
   trim w.review
@@ -112,21 +106,19 @@ fn begin v int, source int, window int -> bool = {
   let i = projects.find (views.filesystem source)
   if job.working || i < 0 then return false
   let root = if let r = projects.lend i then r else return false
-  let tx, rx = channel worker.Event 1
+  let line = if let l = relay.connect relay.REVIEW then l else return false
+  let tx, rx = channel worker.Report 1
   let ask, orders = channel worker.Order 1
-  let done, answers = channel int 1
-  let memory = if let m = memcreate worker.ANSWERED then m else return false
-  var start = worker.Start { root = root, answer = clone memory, orders = orders, answers = answers, events = tx }
+  var start = worker.Start { root = root, line = line, orders = orders, reports = tx }
   if v > 0 then start.id = views.all[v].review else {
     start.id = name views.all[source].selector.branch views.all[source].revision
     start.source = views.all[source].revision
     start.target = std.fs.FileRef { views.filesystem source, projects.all[i].first }
   }
-  events = Some rx
-  owed = false
+  reports = Some rx
   trim rows
   let child = spawn prog worker.main start
-  job = Job { view = v, source = source, window = window, child = child, orders = Some ask, answers = Some done, answer = Some memory, picked = -1 }
+  job = Job { view = v, source = source, window = window, child = child, orders = Some ask, picked = -1 }
   tell { }
 }
 
@@ -143,39 +135,26 @@ fn tell o worker.Order -> bool = {
   true
 }
 
-fn take event opt worker.Event = {
+fn take event opt worker.Report = {
   std.ui.again ()
-  var e = if let value = event then value else {
-    events = None
+  job.working = false
+  var r = if let report = event then report else {
+    reports = None
     job.orders = None
-    job.working = false
     job.report.status = std.fs.Unavailable
     return
   }
-  let r = e.report
-  let size = e.size
-  if e.asks then {
-    job.size = size
-    job.digest = e.digest
-    job.flags = e.flags
-    owed = true
-    return
-  }
-  let handed = e.memory
-  if let m = handed then {
-    job.memory = Some m
-    return
-  }
-  job.working = false
+  let whole = filled (ref r)
   job.report = r
-  if !filled r size then job.report.status = std.fs.Unavailable
+  if !whole then job.report.status = std.fs.Unavailable
   choose ()
-  if job.view == 0 && r.candidate.file != 0 then opened r
+  if job.view == 0 && job.report.candidate.file != 0 then opened ()
 }
 
 -- A new review has its result now. Go there if the person still waits.
-fn opened r worker.Report = {
+fn opened = {
   let p = ref job
+  let r = ref p.report
   let id = name views.all[p.source].selector.branch r.source
   p.view = admit p.source id r.candidate.file
   if p.view < 0 then {
@@ -189,72 +168,20 @@ fn opened r worker.Report = {
   if pane.place.id == views.top p.source && pane.editing == files.Browse then files.reveal pane (views.top p.view)
 }
 
--- Copy the report, since the cell uses the memory for its next question.
-fn filled r worker.Report, length int -> bool = {
+fn filled r ref worker.Report -> bool = {
   trim rows
+  if r.rows == 0 then return true
   let size = (encode worker.Row { }).len
   let start = r.rows * size
-  if r.rows > worker.ROWS || start > length || length - start > worker.TEXTS then return false
-  let m = if let held = lent () then held else return false
+  if r.rows > worker.ROWS || start > r.size || r.size - start > worker.TEXTS then return false
+  let held = r.memory
+  let m = if let memory = held then memory else return false
   var bytes = arr 1024 byte
   for i in 0..r.rows {
     if !memread m (i * size) bytes[0..size] then return false
     push rows (try decode worker.Row bytes[0..size])
   }
-  memread m start texts[0..length - start]
-}
-
-fn lent -> opt cap Memory = {
-  let p = ref job
-  let held = p.memory
-  if let m = held then {
-    p.memory = Some (clone m)
-    return Some m
-  }
-  None
-}
-
--- ---- Source ----
-
-fn sendone g ref std.gateway.Gateway -> bool = {
-  let m = if let held = lent () then held else return false
-  let bytes = map slice byte m
-  let size = job.size
-  if size > bytes.len then return false
-  let digest = job.digest
-  job.written = 0
-  job.full = false
-  std.gateway.sourceat g std.gateway.SourceReview job.flags "" "" "" "" bytes[0..size] 0 digest
-}
-
--- Keep room for the record that ends an answer.
-fn receive kind u32, bytes str = {
-  var head = arr 8 byte
-  store head 0 kind
-  store head 4 (u32 bytes.len)
-  if job.full || job.written + 16 + bytes.len > worker.ANSWERED || !write head || !write bytes then job.full = true
-}
-
--- A clone could only be read, so take the memory out and put it back.
-fn write bytes str -> bool = {
-  let p = ref job
-  let held = p.answer
-  if let m = held then {
-    let ok = memwrite m p.written bytes
-    p.answer = Some m
-    if ok then p.written = p.written + bytes.len
-    return ok
-  }
-  false
-}
-
-fn answered result int = {
-  if !write (arr 8 byte) then job.full = true
-  let status = if job.full then -1 else result
-  select {
-    send job.answers status _ => { }
-    default => { }
-  }
+  memread m start texts[0..r.size - start]
 }
 
 -- ---- On a branch's page ----
@@ -278,21 +205,26 @@ fn standing v int = {
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
   std.ui.para text look.colors.text
   if job.source != v || job.view != 0 then return
-  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble ()
+  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble views.all[main].name views.all[v].name
 }
 
-fn trouble = {
-  use std.fs
+fn trouble into str, branch str = {
+  use std.fs std.ui
   let r = ref job.report
   if r.status == fs.Ok then return
   var text = buffer 512 byte
   if r.stopped.len > 0 then {
     data.addtext (ref text) r.stopped
+    if r.there != worker.Unknown then {
+      data.addtext (ref text) " in "
+      data.addtext (ref text) (if r.there == worker.Main then into else if r.there == worker.Source then branch else "this result")
+    }
     data.addtext (ref text) ": "
   }
+  if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then compare again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => "This has two saved versions. Open the branch that has them, save the one to keep, and compare again."
+    fs.Conflict => "This file has two saved versions. Open it there, save the one to keep, and compare again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Compare again in a moment."
@@ -301,7 +233,7 @@ fn trouble = {
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Compare again to go on from where it was."
   })
-  std.ui.para text look.colors.text
+  ui.para text look.colors.text
 }
 
 -- ---- The review's page ----
@@ -361,7 +293,7 @@ fn page pane ref files.Browser, v int, w int = {
       ui.para "Comparing..." look.colors.quiet
       return
     }
-    trouble ()
+    trouble into branch
     status v into branch
     for pass in 0..2 {
       var any = false
@@ -413,7 +345,7 @@ fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   let k = row[0].kind
   let mine = if row[0].first then into else "This result"
   let theirs = if row[0].first then branch else into
-  if row[0].settled then {
+  if row[0].asks && row[0].settled then {
     data.add128 (ref out) "Answered"
     return out
   }
@@ -436,7 +368,10 @@ fn item i int, into str, branch str, w int = {
     use sys.review
     let p = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if open then look.colors.button else 0) } {
       look.icon (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) look.colors.text
-      ui.cuttitle (part row.name) look.colors.text ui.Start
+      var name = buffer 160 byte
+      for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
+      if row.header then for b in ", its comments" { push name b }
+      ui.cuttitle name look.colors.text ui.Start
       ui.label (says rows[i..i + 1] into branch) look.colors.quiet 11 false
     }
     if p.clicked then {
@@ -459,11 +394,27 @@ fn item i int, into str, branch str, w int = {
       } else side 1 "Before" row.pieces[review.BASE] (third * 3 / 2) look.colors.removed
       side 3 "Result" row.pieces[review.CANDIDATE] (if row.asks then third else third * 3 / 2) (if row.asks then look.colors.window else look.colors.added)
     }
-    if row.asks && !row.settled && current job.view then ui.box { row = true, w = ui.FILL, gap = 6, across = ui.Center } {
-      if files.button 4 "Keep the Result" ui.icons.Checkmark true then {
-        let _ = tell { step = worker.Accept, round = row.round, key = row.key, holds = row.holds }
+    if !row.asks || row.settled || !current job.view then return
+    ui.box { row = true, w = ui.FILL, gap = 8 } {
+      if row.first && (row.kind == u32 review.Conflict || row.kind == u32 review.Whole) then {
+        choice 5 "Use " into worker.Mine i
+        choice 6 "Use " branch worker.Theirs i
       }
-      ui.para "Or open the file below and change it." look.colors.quiet
+      choice 4 "Keep Result" "" worker.Accept i
+    }
+    ui.para "Or change the result in its file below." look.colors.quiet
+  }
+}
+
+-- Each answer stands under the text it is about.
+fn choice k int, text str, name str, step worker.Step, i int = {
+  use std.ui
+  var label = look.words text
+  data.add (ref label) name[0..look.fit name 16]
+  ui.key k
+  ui.box { w = ui.FILL } {
+    if files.button 1 label ui.icons.Checkmark (step == worker.Accept) then {
+      let _ = tell { step = step, key = rows[i].key, holds = rows[i].holds }
     }
   }
 }
@@ -484,11 +435,7 @@ fn footer pane ref files.Browser, v int = {
   if job.view != v || job.working || job.report.finished || views.all[v].merged then return
   let ok = job.report.status == std.fs.Ok
   if (!ok || stale v) && files.button 58 "Compare Again" std.ui.icons.Reload ok then {
-    if job.orders then {
-      let _ = tell { step = worker.Compare }
-    } else {
-      want v views.all[v].source pane.window
-    }
+    if job.orders then { let _ = tell { } } else { want v views.all[v].source pane.window }
   }
   if ok && job.report.ready && !stale v && files.button 59 "Finish Review" std.ui.icons.Checkmark true then {
     let _ = tell { step = worker.Publish }
