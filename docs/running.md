@@ -3118,7 +3118,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through mailbox discard](bedrock_plan.md#from-reachability-to-discard)
+[capability trials through mailbox unbinding](bedrock_plan.md#bounded-mailbox-unbinding)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3130,6 +3130,7 @@ _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0
 _build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/discard.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reach.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/unbind.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -3188,6 +3189,11 @@ and unchanged input against `reach_unreached`. Cases include a dormant
 receiver, a wrapped FIFO, repeated grants, full queues and malformed
 private inputs. Look for `cycle` and `rooted`, each timing one walk of
 the same 4,096 endpoints, then `reach comparison passed`.
+
+The eighth trial checks blob table refunds, hold release order, list
+reuse, the last SEND on a pager and malformed private inputs. Look for
+`single` and `full`, each timing 96 paid lists with one and 60 holds
+per list respectively, then `unbind comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the

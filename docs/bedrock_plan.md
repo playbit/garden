@@ -16,8 +16,9 @@ The starter already chooses a root's data.
 [drop and uncharging](#capability-drop-and-uncharging),
 [final object release](#final-object-release),
 [bounded mailbox discard](#bounded-mailbox-discard),
-[bounded mailbox reachability](#bounded-mailbox-reachability) and
-[the two together](#from-reachability-to-discard).
+[bounded mailbox reachability](#bounded-mailbox-reachability),
+[the two together](#from-reachability-to-discard) and
+[bounded mailbox unbinding](#bounded-mailbox-unbinding).
 
 ## Track A. The core under test
 
@@ -564,6 +565,48 @@ this comparison. Live Bedrock still uses C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-handoff.md)
+
+### Bounded mailbox unbinding
+
+The [eighth trial](../bedrock/test/unbind.c) starts after the queues
+drain. Freeing a blob table’s Memory left a one-based list number on
+the stack. Bedrock still holds each object on that list. The reference
+follows the second loop of [`mailbox_discard`](../bedrock/mailbox.c)
+with [`object_unbind`, `share_repay` and `object_release`](../bedrock/cap.c).
+
+```mermaid
+flowchart LR
+  A["Pending tables 1, 2"] --> B["Detach table 2"]
+  B --> C["Refund two objects"]
+  C --> D["Release Space READ"]
+  D --> E["Release pager SEND"]
+  E --> F["Detach unpaid table 1"]
+  F --> G["Release catalog READ"]
+```
+
+The shell passes [G](../bedrock/test/mailbox_unbind.g) a private
+64-byte record and an object kind. G takes the last pending list first.
+The shell copies its indices and clears the count and payer. If a share
+paid for the list, G checks that repaying the full count leaves room for
+its queues. The shell applies the refund once and checks the result
+before releasing any hold. A list still on loan from Bedrock has no
+share to repay.
+
+G visits the copy in binding order, choosing READ for a Space or
+unbound Memory and SEND for a pager. No hold grants RECV or names
+another bound table. At most 96 lists with 60 holds each take 5,857
+calls including one detach per list and the final stop. An invalid
+header stops before that detach. A bad hold stops before its release
+and leaves earlier effects in place.
+
+The fixture compares all lists, shares and object rows, including
+repeated holds and the order of refunds and releases. It records the
+last sender signal before peer delivery. Space and catalog have other
+holders. Store callbacks and final object and pair teardown are outside
+this trial. Live unbinding stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-unbind.md)
 
 ### C1. Lean from G
 
