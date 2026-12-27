@@ -4,14 +4,18 @@
 
 -- branch is a number for who, below. other is a second branch, a text, a
 -- count of questions or a choice. want is the status to expect. Settle asks
--- for the plan first, with 1 not at all and with 2 only once. Older keeps
--- the record as another window has it, and with 1 saves it. Regret asks for
--- a side that the candidate lacks. Other is a candidate that another
--- computer made. Rename gives the note the name of text 17. Every Start
--- names a new review and Resume opens one by its number. Where is the side
--- that has the file which stopped the last step. Racing settles while
--- somebody renames the note. Close is for the candidate's branch.
-type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23 | Close#24
+-- for the plan first, with 1 not at all, with 2 only once, with 3 for one
+-- that Source cannot make here, with 4 for one by file and with 5 for one
+-- by file since a side has none. Clear removes every file. Older keeps the
+-- record as another window has it, and with 1 saves it. Regret asks for a
+-- side that the candidate lacks. Hostile damages the record: 0 leaves its
+-- source without a save, and 1 makes Main the candidate. Other is a
+-- candidate that another computer made. Rename gives the note the name of
+-- text 17. Every Start names a new review and Resume opens one by its
+-- number. Where is the side that has the file which stopped the last step.
+-- Racing settles while somebody renames the note. Close is for the
+-- candidate's branch.
+type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23 | Close#24 | Clear#25
 
 type Line = rec
   act Act,
@@ -20,7 +24,7 @@ type Line = rec
   want int
 
 const CANDIDATE int = 4
-const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  "
+const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  Absent Repair Bare   Spoil  "
 
 fn who i int -> str = {
   if i <= CANDIDATE then return review_restart.who i
@@ -37,8 +41,9 @@ fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
 -- Texts 2 and 16 are a note, 17 is a note renamed, and 14 and 15 belong
 -- inside one. 18 is a new sensor, 19 a caller below it, and 20 is no G.
 -- 21 is 5 with another value of extra, and 22 to 24 are 5 without extra,
--- and alone, with more or with first. Every other one is weather.g.
-fn path i int -> str = if i == 2 || i == 16 then "notes.txt" else if i == 17 then "kept.txt" else if i == 14 || i == 15 then "notes.txt/more.txt" else if i == 18 then "weather/sensor.g" else if i == 19 then "weather/sensor/deep.g" else "weather.g"
+-- and alone, with more or with first. 25 binds a definition that is not
+-- here, and 26 binds none. Every other one is weather.g.
+fn path i int -> str = if i > 24 then "bindings" else if i == 2 || i == 16 then "notes.txt" else if i == 17 then "kept.txt" else if i == 14 || i == 15 then "notes.txt/more.txt" else if i == 18 then "weather/sensor.g" else if i == 19 then "weather/sensor/deep.g" else "weather.g"
 
 fn words i int -> buffer byte = {
   use sys.review
@@ -47,6 +52,8 @@ fn words i int -> buffer byte = {
   if i == 18 then return review_restart.text "fn read -> int = 10\n\nfn trend -> int = 2\n"
   if i == 19 then return review_restart.text "fn show -> int = trend ()\n"
   if i == 20 then return review_restart.text "fn = (\n"
+  if i == 25 then return review_restart.text "G1\nnext.lib 1111111111111111111111111111111111111111111111111111111111111111\n"
+  if i == 26 then return review_restart.text "G1\n"
   if i > 20 then {
     var some = review_restart.anna "5"
     review.put (ref some) (if i == 21 then "\nfn extra -> int = 8\n" else if i == 23 then "\nfn more -> int = 8\n" else if i == 24 then "\nfn first -> int = 9\n" else "")
@@ -87,12 +94,12 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
   var older = buffer byte
   var reviews = 0
   for line in story {
-    use sys.review.branch sys.review std.fs sys.review.project sys.review.record
+    use sys.review sys.review.branch std.fs sys.review.record sys.review.project
     let act = line.act
     print "review: act " (int (byte act)) " " line.branch " " line.other "\n"
     var got = fs.Ok
     var saving = false
-    if act == Seed then review_restart.seed root c else if act == Save || act == Holds || act == Lacks || act == Remove || act == Rename then {
+    if act == Seed then review_restart.seed root c else if act == Save || act == Holds || act == Lacks || act == Remove || act == Rename || act == Clear then {
       let status, grant = fs.branch root (place c line.branch).file
       assert status == fs.Ok
       var v = try grant
@@ -101,6 +108,12 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         let old = fs.open v path fs.READ (fs.any ())
         assert old.status == fs.Ok
         got = (fs.delete v old.file (project.request ())).status
+      } else if act == Clear then {
+        for i in 0..33 {
+          let old = fs.open v (if i < 6 then review_restart.path i else review_apart.path (i - 6)) fs.READ (fs.any ())
+          if old.status == fs.Ok then got = (fs.delete v old.file (project.request ())).status
+          assert got == fs.Ok
+        }
       } else if act == Rename then {
         let old = fs.open v path fs.READ (fs.any ())
         let folder = fs.lookup v 1
@@ -134,7 +147,8 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       while line.other != 1 {
         if !joining then got = branch.retake c root
         if got != fs.Ok || joining && review.outcome == review.Planned then break
-        assert source_review.ask state branch.wanted == 0
+        assert source_review.ask state branch.wanted == (if line.other == 3 then 2 else if line.other == 4 then review.UNLIKE else if line.other == 5 then -1 else 0)
+        if line.other == 3 then break
         if line.other == 2 then break
       }
       let other, grant = fs.branch root (place c CANDIDATE).file
@@ -157,7 +171,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         }
         if got != fs.Ok then break
         let answered = source_review.ask state (source_review.none ())
-        assert answered == 0 || act == Choose && review.outcome == review.Files
+        assert answered == 0 || review.outcome == review.Files
         opened = opened + review.open ()
         if act == Answer then for item in review.items {
           if review.asks item && !review.settled item then review.decide item review.Accepted
@@ -193,7 +207,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
     } else if act == Where then {
       assert branch.stopped_in == line.other
     } else if act == Hostile then {
-      record.current.source.size = 0
+      if line.other == 1 then record.current.candidate = record.current.target else record.current.source.size = 0
       saving = true
     } else {
       for i in 0..record.DECISIONS + 1 {
@@ -471,12 +485,18 @@ fn unreadable story ref buffer Line = {
   add story Publish 0 0 0
 }
 
--- Too many answers, and a record whose source has no save in it.
+-- Too many answers, a record whose source has no save in it, and one that
+-- would have the candidate's edits go to Main.
 fn damaged story ref buffer Line = {
   add story Many 0 0 4
   add story Resume 0 1 0
   add story Hostile 0 0 0
   add story Resume 0 1 7
+  add story Fork 26 0 0
+  add story Save 26 16 0
+  add story Start 0 26 0
+  add story Hostile 0 1 0
+  add story Resume 0 11 7
 }
 
 fn check state ref sys.gateway.State, story view Line = {

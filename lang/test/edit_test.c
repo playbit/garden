@@ -902,7 +902,6 @@ static void own_caller(void) {
     assert(check_review(same, own) && !asks());
 }
 
-/* A comment that is no definition's is a change like any other. */
 /* The same question where the name goes through a use, is a constructor or
  * a builtin, and where a constant now stands before what was a namespace. */
 static void own_names(void) {
@@ -948,6 +947,7 @@ static void own_names(void) {
     }
 }
 
+/* A comment that is no definition's is a change like any other. */
 static void file_comments(void) {
     struct fixture old[] = { { "w.g", "fn a = 1\n\n-- Old\n\nfn b = 2\n" }, { NULL, NULL } };
     struct fixture ours[] = {

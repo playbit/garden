@@ -73,6 +73,7 @@ type Handle = rec
 -- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
 -- the revision chain from the publication. A save on a branch keeps that
 -- branch's File ID with the descriptor and blob of its entry's new body.
+-- A small body stays here, since a store lookup takes milliseconds.
 type Saved = rec
   info std.fs.FileInfo,
   request std.fs.RequestId,
@@ -82,7 +83,8 @@ type Saved = rec
   session int,
   closed std.fs.Token,
   sync bool,
-  bodyoffset int,
+  small bool,
+  body arr compact.LIMIT byte,
   branch int,
   entry std.fs.BlobInfo,
   entryblob std.fs.Digest

@@ -1,5 +1,6 @@
 """Review Weather 100, A3 and B2 in Garden, then lose power and finish it."""
 from concurrent.futures import ThreadPoolExecutor
+import shutil
 import subprocess
 import tempfile
 import time
@@ -10,7 +11,18 @@ BUILD = ROOT / "_build"
 FILES = "prog0=/garden/_build/tests/review_files.g.bin "
 
 
-def boot(tmp, program, phase, power_cut=False, until="review: passed", project=""):
+def build_a_program(tmp, name):
+    """At the usual memory size, a review must leave the compiler room for a build of this tree."""
+    tree = tmp / "src"
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    for args in (["import", tree], ["build", "tests.hello.main"]):
+        done = subprocess.run([BUILD / "garden", "src", args[0], "-n", name, *args[1:]], cwd=ROOT,
+                              capture_output=True, text=True, timeout=150)
+        assert done.returncode == 0, (args, done.stdout, done.stderr)
+    print("review: built a program afterwards")
+
+
+def boot(tmp, program, phase, power_cut=False, until="review: passed", project="", then=None):
     # Short, since a socket path has 104 bytes, and different for each program.
     name = f"{tmp.name}{program[-4:]}{phase}"
     socket, disk, log = BUILD / (name + ".sock"), tmp / (program + ".disk"), tmp / name
@@ -21,7 +33,7 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
             f"{project}-- /garden/_build/tests/{program}.g.bin /apps/source.bin /apps/fs.g.bin /apps/init.bin")
     with log.open("wb") as out:
         vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                               line, "4096", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
+                               line, "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
                               cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 120
@@ -31,6 +43,8 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
             assert ": fault:" not in text, "a cell faulted"
             assert time.monotonic() < deadline, "no answer in two minutes"
             time.sleep(.1)
+        if then:
+            then(tmp, name)
         if not power_cut:
             subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, check=True, timeout=30,
                            stdout=subprocess.DEVNULL)
@@ -64,7 +78,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="review") as directory:
         tmp = Path(directory)
         with ThreadPoolExecutor() as pool:
-            for run in [pool.submit(boot, tmp, "source_review", 1), pool.submit(restart, tmp),
+            for run in [pool.submit(boot, tmp, "source_review", 1, then=build_a_program),
+                        pool.submit(restart, tmp),
                         pool.submit(boot, tmp, "review_apart", 1, project=FILES),
                         pool.submit(boot, tmp, "review_joins", 1, project=FILES),
                         pool.submit(boot, tmp, "review_long", 1, project=FILES)]:

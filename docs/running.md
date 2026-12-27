@@ -3040,7 +3040,9 @@ Run `python3 tests/source-review.py` to [compare two revisions](source.md#review
 A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
 plan, the question about the scale, a decision that lapses when the
 candidate changes, and candidates that do not check or parse. One project
-shows every kind of item a review can list.
+shows every kind of item a review can list. The machine has
+2,048 MiB. After the reviews the test imports `src/` and builds a program,
+which needs the memory that they used.
 
 Four more starts share a disk. Two computers hold the same project and
 meet through its records alone. The first plans a review of B2 on a
@@ -3065,8 +3067,9 @@ a save dropped, questions given to one side, an older copy of the record,
 power lost between two saves, a candidate from another computer and inputs
 that cannot be compared. It writes the other computer's files itself.
 [A second list](../src/tests/review_joins.g) has what only a join still
-knows and a file renamed while a plan is being written. [A third](../src/tests/review_long.g)
-has more joins than a review can keep.
+knows, a file renamed while a plan is being written and a Main that cannot
+be planned. [A third](../src/tests/review_long.g) has more joins than a
+review can keep, and goes on in a new review.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
