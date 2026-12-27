@@ -1,0 +1,141 @@
+-- One part of the story in tests/fs-replicas.py where a full disk gives up the
+-- contents of closed branches. The test builds a program from each part.
+const PART int = 0
+
+const SIZE int = 4 * std.fs.WINDOW
+
+-- The parts write to the same disks.
+fn request n u64 -> std.fs.RequestId = fs_client.id (u64 (1000 * PART) + n)
+
+-- Each page starts with its own number, so no two pages are equal.
+fn write s ref std.fs.Session, name str, salt int, n u64 = {
+  use std.fs
+  let f = fs_client.opened s name fs.WRITE (fs.any ())
+  let mem = try memcreate fs.WINDOW
+  let data = try map mem
+  for w in 0..SIZE / fs.WINDOW {
+    for p in 0..fs.WINDOW / 4096 { store data (p * 4096) (salt * SIZE + w * fs.WINDOW + p * 4096) }
+    let status, _ = fs.writememory s f (w * fs.WINDOW) (clone mem) fs.WINDOW
+    assert status == fs.Ok
+  }
+  let saved = fs.close s f fs.SYNC (request n)
+  assert saved.status == fs.Ok
+  fs_peer_left.author saved.info
+}
+
+fn whole s ref std.fs.Session, name str, salt int = {
+  use std.fs
+  let f = fs.open s name fs.READ (fs.any ())
+  assert f.status == fs.Ok && load int f.info.descriptor 8 == SIZE
+  for p in 0..SIZE / 4096 {
+    var word = arr 8 byte
+    let status, n = fs.read s f.file (p * 4096) word
+    if status != fs.Ok then print "replica: reading " name " gave " (int (u32 status)) "\n"
+    assert status == fs.Ok && n == 8 && load int word 0 == salt * SIZE + p * 4096
+  }
+  assert (fs.close s f.file 0 (fs_client.noid ())).status == fs.Ok
+}
+
+-- A branch by the name it has in the catalogue.
+fn entered root ref std.fs.Root, s ref std.fs.Session, name str -> std.fs.Session = {
+  use std.fs
+  let entry = fs.open s name fs.READ (fs.any ())
+  assert entry.status == fs.Ok
+  let id = entry.info.file
+  assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
+  replica_weather.branch root id
+}
+
+fn shut s ref std.fs.Session, name str, n u64 = {
+  use std.fs
+  let entry = fs.open s name fs.READ (fs.any ())
+  assert entry.status == fs.Ok && (fs.delete s entry.file (request n)).status == fs.Ok
+  assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
+}
+
+-- Alice starts two branches from Main. Each has a large file of its own.
+fn begin root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  var trunk = replica_weather.branch root fs.MAIN
+  write trunk "Forecast" 1 1
+  let status, start = fs.revision trunk
+  assert status == fs.Ok
+  for i in 0..2 {
+    let name = if i == 0 then "Notes" else "Ideas"
+    let made = replica_weather.store s name start (fs.any ()) fs.SYNC (request (u64 (2 + i)))
+    var files = replica_weather.branch root made.file
+    write files name (2 + i) (u64 (4 + i))
+  }
+}
+
+-- She closes both and goes on with one branch after another, until her disk
+-- has no room for what the first ones held.
+fn fill root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  var trunk = replica_weather.branch root fs.MAIN
+  let status, start = fs.revision trunk
+  assert status == fs.Ok
+  shut s "Notes" 1
+  shut s "Ideas" 2
+  for i in 0..36 {
+    let n = 10 + 4 * i
+    let made = replica_weather.store s "Scratch" start (fs.any ()) fs.SYNC (request (u64 n))
+    var scratch = replica_weather.branch root made.file
+    write scratch "Try" (10 + i) (u64 (n + 1))
+    drop scratch
+    shut s "Scratch" (u64 (n + 2))
+  }
+}
+
+-- Meanwhile Ben saves on Notes, and publishes Ideas to Main.
+fn away root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  var notes = entered root s "Notes"
+  fs_peer_left.author (fs_client.save (ref notes) "Late" "Saved while away" 2001)
+  var ideas = entered root s "Ideas"
+  let status, revision = fs.revision (ref ideas)
+  assert status == fs.Ok
+  let main = fs.open s "Main" fs.WRITE (fs.any ())
+  assert main.status == fs.Ok
+  fs_client.put s main.file 0 revision
+  assert (fs.close s main.file fs.SYNC (request 2)).status == fs.Ok
+}
+
+-- Alice hears of Ben's late save. She can't go on from it, since her disk no
+-- longer has the notes under it. Ben's has.
+fn recover root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  assert (fs.open s "Notes" fs.READ (fs.any ())).status == fs.Missing
+  let found, _, late = fs.late s 0
+  assert found == fs.Ok
+  let opened, grant = fs.exact root (sha256 late)
+  if PART == 3 then {
+    print "replica: opening the late save gave " (int (u32 opened)) "\n"
+    assert opened == fs.Missing
+    return
+  }
+  assert opened == fs.Ok
+  var view = try grant
+  whole (ref view) "Notes" 2
+  fs_peer_left.author (replica_weather.store s "Recovered" late (fs.any ()) fs.SYNC (request 3))
+}
+
+fn check root ref std.fs.Root, s ref std.fs.Session = {
+  var trunk = replica_weather.branch root std.fs.MAIN
+  whole (ref trunk) "Forecast" 1
+  whole (ref trunk) "Ideas" 3
+  var recovered = entered root s "Recovered"
+  whole (ref recovered) "Forecast" 1
+  whole (ref recovered) "Notes" 2
+  fs_client.body (ref recovered) "Late" "Saved while away"
+  let late, _, _ = std.fs.late s 0
+  assert late == std.fs.Missing
+  print "replica: everything open can be read\n"
+}
+
+fn main tx wchan std.fs.Attach = {
+  var root = std.fs.Root { tx }
+  var s = fs_client.connected (ref root)
+  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else check (ref root) (ref s)
+  print "replica: part " PART " done\n"
+}

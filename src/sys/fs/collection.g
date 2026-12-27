@@ -207,7 +207,7 @@ fn record c ref publication.Command, saved ref Saved, groups int, sync bool -> s
 }
 
 -- Does the store have what these new bodies select? A peer's record can name
--- saves that this device has swept, but no session here can bring them back.
+-- saves that this device has swept. The peer has them (peer.incomplete).
 fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
   var next = views.Groups { }
   for i in 0..changes.len {
@@ -216,6 +216,24 @@ fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
     if let tips = revision.named f.fields.body then retention.hold tips next
   }
   retention.intact next
+}
+
+-- The earlier saves that an edit newly brings into an open branch. What the
+-- branch had before is here, and so is all of Main, which never closes. A
+-- closed one has no heads left.
+fn joined heads view resolver.Head, changes view resolver.Fact, branch int, groups int -> views.Groups = {
+  var before = views.pending publication.groups.len
+  var after = views.pending publication.groups.len
+  let _ = revision.markentry projection.currentheads std.fs.MAIN before
+  for i in 0..(if branch != 0 then 1 else changes.len) {
+    let id = if branch != 0 then branch else changes[i].id
+    let _ = revision.markentry projection.currentheads id before
+    let _ = revision.markentry heads id after
+  }
+  for i in 0..after.len {
+    if i >= groups || before[i] == resolver.Ready then after[i] = resolver.Pending
+  }
+  views.packed after
 }
 
 -- Could these saves have more files than fit?
@@ -277,6 +295,10 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let nodes, links = tree.spare 1
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if own && c.link.branch == 0 && !selectable publication.facts[start..start + changes] publication.groups[groups].edit.stamp then return fs.Missing
+  if !own && writing then {
+    var next = joined heads publication.facts[start..start + changes] c.link.branch groups
+    if peer.incomplete next then return fs.Unavailable
+  }
   if writing then {
     let r = record c saved groups sync
     if r != fs.Ok then return r

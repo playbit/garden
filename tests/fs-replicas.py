@@ -301,6 +301,39 @@ def authority(tmp, programs, alice, ben, carol):
     print("replicas: an unnamed writer is neither offered nor admitted, a missing ancestor is withheld")
 
 
+def collected(tmp, programs):
+    """Alice's disk is full, and she gives up what her closed branches held.
+
+    Ben was away. He had saved on one of those branches and published another."""
+    tmp.mkdir()
+    alice = Person(tmp, "alice", 1080)
+    alice.range = SEED
+    alice.alone(programs[0], SEED)
+    alice.range = "1000-1099"
+    ben = Person(tmp, "ben", 2000)
+    link(alice, ben, None, None)
+    together((alice.alone, programs[1], "1000-1079"), (ben.alone, programs[2]))
+
+    # Someone new gets the project from the full disk.
+    carol = Person(tmp, "carol", 3000)
+    logs = link(alice, carol, None, None)
+    given = logs[1].count("comes without contents that were given up")
+    assert given > 0, logs[1][-3000:]
+
+    # Ben's work arrives. His own disk still has all of it, and what he
+    # published and recovered brings the old contents back to the others.
+    link(alice, ben, None, None)
+    alice.alone(programs[3])
+    ben.alone(programs[4])
+    link(alice, ben, None, None)
+    link(alice, carol, None, None)
+    ends = together(*[(snapshot, who, programs, 5) for who in (alice, ben, carol)])
+    assert ends[0] == ends[1] == ends[2], [count for _, count in ends]
+    assert "replica: everything open can be read" in ends[0][0], ends[0][0]
+    print(f"replicas: a full disk gave up closed branches, a new one took {given} records without their contents, "
+          f"and all three read what was published and recovered, in {ends[0][1]} records")
+
+
 # This owner has all of a branch save, the fourth it gets, and stops there.
 STOP = [
     ("sys/fs/peer.g", "type Stage = rec start", "global branched int\n\ntype Stage = rec start"),
@@ -357,21 +390,24 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="fsreplicas-") as path:
         tmp = Path(path)
 
-        def part(n):
-            tree = copy_source(tmp, f"src-{n}", [("tests/replica_weather.g", "const PART int = 0", f"const PART int = {n}")])
-            return compile_program(tmp, tree, f"weather-{n}", "tests.replica_weather.main")
+        def part(n, program="replica_weather"):
+            tree = copy_source(tmp, f"src-{program}-{n}", [(f"tests/{program}.g", "const PART int = 0", f"const PART int = {n}")])
+            return compile_program(tmp, tree, f"{program}-{n}", f"tests.{program}.main")
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)
         *programs, transport, owner, stops = together(*[(part, n) for n in range(12)],
+                                        *[(part, n, "replica_collected") for n in range(6)],
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
                                         (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"),
                                         (compile_program, tmp, stopping, "stopping", "sys.fs.peer.main"))
         print(f"replicas: built after {time.monotonic() - began:.0f} s")
-        plain, cut, shuffle = together(
+        programs, collecting = programs[:12], programs[12:]
+        plain, cut, shuffle, _ = together(
             (lambda: story(tmp / "story-plain", programs),),
             (lambda: story(tmp / "story-cuts", programs, stops=stops),),
-            (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),))
+            (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),),
+            (collected, tmp / "story-collected", collecting))
         for name, (rows, count) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
             print(f"replicas: {name}: three disks agree on {count} records and {len(rows)} rows")
         print(f"replicas: a boot named at most {max(named)} writers of the 8 that fit")

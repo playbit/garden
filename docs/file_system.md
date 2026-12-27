@@ -1483,7 +1483,9 @@ sequenceDiagram
   revision, give it an entry. A copied digest retains nothing. When the
   disk is full the service removes file bodies that no entry's revision
   contains and no open session shows. An entry or an exact view for a
-  revision that lost one returns `Missing`. Work that was published to
+  revision that lost one returns `Missing`. A device that still has the files
+  can make that entry, and [gives them back](kvts.md#paired-filesystem-link) to
+  the others with it. Work that was published to
   another branch stays, also after its own branch is closed. A project
   whose first record is from before projects had Main gives nothing back.
 - **What was saved together can be found again.** The record of each save

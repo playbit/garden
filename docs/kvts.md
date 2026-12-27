@@ -276,19 +276,38 @@ wakes the transport for each. Nothing polls.
 | 6 `IDLE` | 0 | Nothing left to offer. |
 | 7 `REFUSE` | slot u32 | The owner's checks refused the record. |
 | 8 `LATER` | slot u32 | The owner had no room or was busy. Nothing was stored. |
-| 9 `WANT` | slot u32, Blob ID 32 bytes | These contents, named by the record, are missing. |
+| 9 `WANT` | slot u32, Blob ID 32 bytes | These contents are missing. The record names them, or the branch it changes needs them. |
 | 10 `BODY` | 0, descriptor 64 bytes | Contents start. `PART`s follow, as for a record. |
 | 11 `SHOWN` | slot u32 | The record can be read here. `ACCEPT` follows once it is durable. |
+| 12 `GONE` | slot u32 | The contents just asked for were given up here with a closed branch. |
 
 **Contents first.** A save becomes visible only when all of it can be read. A
 record of that form carries its contents. For any other the receiving owner
 looks for each file's contents and asks for the first it lacks. The sender's
-owner reads them only if that record names them and its grant allows the
-record. The receiver checks them against their Blob ID and tries the record
+owner reads them only if its grant allows the record, and the record or a save it
+builds on names them. The receiver checks them against their Blob ID and tries the record
 again, or asks for its next contents. The sender holds back the records behind
 it until it can be read there. Contents whose record never lands stay on the
 receiver's disk, so an admitted writer can fill it. A receiver that already
 has contents does not ask, which tells a peer that knows a descriptor so.
+
+**Contents that a closed branch gave up.** Alice closes Notes, and her full
+disk [gives up](file_system.md#branches-of-a-project) its files. The saves on Notes
+stay, since other records can follow them.
+
+- Carol is new and gets the project from Alice. She asks for the files of the
+  first save on Notes, and Alice answers `GONE`. Carol takes the save without
+  them. She learns of the close a few records later. Until then a file of
+  Notes that she opens returns `Unavailable`.
+- Alice never says `GONE` about a file that an open branch needs. That is
+  damage, and she refuses to send the record. Somebody else may have it.
+- Ben was away. He still has the files, saved more on Notes, and goes on with
+  that on a new branch. When the new branch reaches Alice, her owner finds
+  that it needs files she gave up, and asks Ben for them with `WANT` before it
+  shows the branch. It does the same for a save that brings the work of a
+  closed branch to Main.
+- A small save does not hold back the ones behind it. If `WANT` answers one of
+  those, the sender offers it again and waits this time.
 
 A sender has at most 512 KiB of parts without credit. This keeps one large
 record from filling the 1 MiB port behind it. It offers a waiting record again
