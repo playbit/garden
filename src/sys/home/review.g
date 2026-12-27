@@ -79,8 +79,7 @@ fn admit source int, id str, branch int -> int = {
 
 -- The view of the branch that a review of v goes into.
 fn target v int -> int = {
-  let i = projects.find (views.filesystem v)
-  if i < 0 then -1 else views.find { filesystem = views.filesystem v, branch = projects.all[i].first }
+  if projects.find (views.filesystem v) < 0 then -1 else views.find { filesystem = views.filesystem v, branch = std.fs.MAIN }
 }
 
 -- ---- The cell ----
@@ -113,7 +112,7 @@ fn begin v int, source int, window int -> bool = {
   if v > 0 then start.id = views.all[v].review else {
     start.id = name views.all[source].selector.branch views.all[source].revision
     start.source = views.all[source].revision
-    start.target = std.fs.FileRef { views.filesystem source, projects.all[i].first }
+    start.target = std.fs.FileRef { views.filesystem source, std.fs.MAIN }
   }
   reports = Some rx
   trim rows

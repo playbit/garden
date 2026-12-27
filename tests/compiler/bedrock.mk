@@ -2,14 +2,19 @@
 # Bedrock's entry, memory and console routines. No cell objects or SDK.
 TRIAL := $(B)/native/bedrock
 TRIAL_FLAGS := $(BEDROCK_FLAGS) -ffunction-sections -fdata-sections -I$(TRIAL)
-TRIAL_SRC := bedrock/print.c bedrock/stdout.c tests/compiler/abi.S
-$(TRIAL)/clone.o: $(TRIAL)/clone.inc bedrock/cell.c
-$(TRIAL)/lookup.o: bedrock/cap.c
+TRIAL_SRC := bedrock/print.c tests/compiler/abi.S
+$(TRIAL)/clone.o $(TRIAL)/clone_check.o: $(TRIAL)/clone.inc bedrock/test/clone_trace.h
+$(TRIAL)/clone.o $(TRIAL)/clone_check.o $(TRIAL)/reserve.o: bedrock/cell.c
+$(TRIAL)/clone_check.o $(TRIAL)/reserve.o: bedrock/test/clone_check.h
+$(TRIAL)/lookup.o $(TRIAL)/clone_check.o $(TRIAL)/reserve.o: bedrock/test/lookup.h bedrock/cap.c
 $(TRIAL)/%.o: bedrock/test/%.c bedrock/test/trial.h $(BEDROCK_TEST_H) tests/compiler/bedrock.mk Makefile
 	$(CC) $(TRIAL_FLAGS) -fstack-usage -c $< -o $@
 
 $(TRIAL)/clone.cpio: $(TRIAL)/clone.o $(TRIAL)/clone_rights.o
 $(TRIAL)/lookup.cpio: $(TRIAL)/lookup.o $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o
+$(TRIAL)/clone_check.cpio $(TRIAL)/reserve.cpio: $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o $(TRIAL)/clone_rights.o
+$(TRIAL)/clone_check.cpio: $(TRIAL)/clone_check.o
+$(TRIAL)/reserve.cpio: $(TRIAL)/reserve.o $(TRIAL)/clone_reserve.o $(TRIAL)/clone_admit.o
 $(TRIAL)/%.cpio: $(TRIAL_SRC) $(addprefix $(B)/obj/bedrock/,start.o mem.o) \
     _build/linux/gen_init_cpio tests/compiler/bedrock.mk Makefile
 	$(CC) $(TRIAL_FLAGS) -static -fuse-ld=lld -Wl,--no-pie,--gc-sections \

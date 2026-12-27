@@ -1,3 +1,6 @@
+-- run: garden:1/branch/7/100/E1q2BhfCHU9MojrfvT7uZu
+-- run: garden:1/branch/12/100/E1q2BhfCHU9MojrfvT7uZu
+-- run: garden:1/revision/ELEP5yHwhGUtCdYZ9o3WocA3pUHMJciK6JCtckqu6ijS/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: home_links: ok
 
 -- One spelling for each link, and no way for a link to pick another
@@ -38,6 +41,31 @@ fn moved v int = {
   assert (views.node inner).listing == views.Unlisted && (views.node whole).state == sys.home.data.Unasked
   folder v whole 201
   assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner 0 == outer
+}
+
+-- A listing with more new files than the table has room for leaves the
+-- last complete one as it was.
+fn crowded v int = {
+  use sys.home.views sys.home
+  let whole = views.top v
+  views.reading = whole
+  trim views.staged
+  push views.staged home.files.Entry { view = v, id = 300 }
+  push views.staged home.files.Entry { view = v, id = 301 }
+  views.listed true
+  let first = views.place views.Target { v, 300 }
+  let second = views.place views.Target { v, 301 }
+  assert first != 0 && second != 0 && (views.node whole).state == home.data.Filled
+  while views.nodes.len < views.NODES - 1 {
+    push views.nodes views.Node { view = v, kind = views.File, listing = views.Gone }
+  }
+  views.reading = whole
+  trim views.staged
+  for id in 298..302 { push views.staged home.files.Entry { view = v, id = id } }
+  views.listed true
+  assert (views.node whole).state == home.data.Refused
+  assert (views.node first).listing == views.Listed && (views.node second).listing == views.Listed
+  assert views.place views.Target { v, 298 } == 0
 }
 
 -- Cut anywhere, it is no link or names a project Home does not have.
@@ -117,5 +145,6 @@ fn main = {
   around "garden:1/revision/11111111111111111111111111111111/100" end
   around whole "/"
   around whole "1"
+  crowded main
   print "home_links: ok\n"
 }

@@ -19,8 +19,7 @@ type Order = rec
 
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
--- that a Fork started. merged says that the first branch has every save from
--- here. reviews is the branch whose work a review's result takes in, and
+-- that a Fork started. merged says that Main has every save from here. reviews is the branch whose work a review's result takes in, and
 -- name is then the review's.
 type Event = rec
   project int,
@@ -135,9 +134,7 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
     }
   }
   var main = 0
-  for i in 0..listing.len {
-    if listing[i].e.reviews == 0 && listing[i].e.branch < listing[main].e.branch then main = i
-  }
+  for i in 0..listing.len { if listing[i].e.branch == fs.MAIN then main = i }
   var next = buffer 65 Compared
   for i in 0..listing.len {
     var e = listing[i].e
@@ -213,7 +210,6 @@ type Project = rec
   acting bool,
   looked MonoTime,
   open int,
-  first int,
   window int,
   ticket int,
   staged buffer 64 Event,
@@ -371,14 +367,9 @@ fn take event opt Event = {
 -- A list that did not fit does not say which branches closed.
 fn arrived i int = {
   let p = ref all[i]
-  p.open = 0
-  for e in p.staged {
-    p.filesystem = e.filesystem
-    if e.reviews != 0 then continue
-    p.open = p.open + 1
-    if p.first == 0 || e.branch < p.first then p.first = e.branch
-    arrive i e
-  }
+  p.open = p.staged.len
+  for e in p.staged { if e.branch == std.fs.MAIN then arrive i e }
+  for e in p.staged { if e.branch != std.fs.MAIN && e.reviews == 0 then arrive i e }
   for e in p.staged { if e.reviews != 0 then arrive i e }
   if p.more then return
   for v in views.PERSONAL + 1..views.all.len {
@@ -396,6 +387,7 @@ fn arrived i int = {
 -- The result of a finished review only gets a row if it had one.
 fn arrive i int, e Event = {
   let p = ref all[i]
+  p.filesystem = e.filesystem
   let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
   var v = views.find s
   var name = e.name
@@ -426,12 +418,6 @@ fn lend i int -> opt std.fs.Root = {
 fn busy v int -> bool = {
   let i = find (views.filesystem v)
   i < 0 || all[i].acting
-}
-
--- A project keeps one branch at least.
-fn last v int -> bool = {
-  let i = find (views.filesystem v)
-  i < 0 || all[i].open < 2
 }
 
 fn warning action files.Action, v int -> str = match action {
@@ -481,7 +467,6 @@ fn submit pane ref files.Browser, action files.Action = {
   var valid = text.len > 0 && text.len <= 64
   for b in text { if b == 47 || b < 32 then valid = false }
   if kind != Close && !valid then return tell pane (refusal std.fs.Invalid)
-  if kind == Close && last v then return tell pane "This is the last open branch, so it stays."
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
   data.add (ref o.name) text
   asks pane i o
