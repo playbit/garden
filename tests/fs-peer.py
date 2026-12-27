@@ -215,7 +215,7 @@ def check_projects(tmp):
         assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
-    assert b"GRDNFIL8" in wire and b"Fahrenheit" in wire
+    assert b"GRDNFIL9" in wire and b"Fahrenheit" in wire
     for allocation in (":300-399", ""):
         log = fs_local.boot(owner, project + allocation, program="fs_project_values")
         assert "mixed project values verified" in log, log[-3000:]

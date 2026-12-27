@@ -150,6 +150,7 @@ fn restore limit int -> std.fs.Status = {
       if result != fs.Ok then return result
       continue
     }
+    if project then return fs.Damaged
     if blobs.same wire[0..8] "GRDNFIL6" then {
       let copied = copy_wire.replay k n
       if copied != fs.Ok then return copied

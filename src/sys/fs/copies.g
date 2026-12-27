@@ -6,7 +6,7 @@ type Row = rec
   info std.fs.FileInfo,
   offset int
 
-global rows buffer tree.NODES Row
+global rows buffer tree.FILES Row
 
 type Reservation = rec request std.fs.RequestId, mode int, occupied int
 
@@ -22,7 +22,7 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
   if allowed != fs.Ok then return allowed
   push rows Row { parent = -1, info = tree.infoat node generation }
   if u64 mode & u64 fs.COPY_SHALLOW != 0 then return fs.Ok
-  var slots = buffer tree.NODES int
+  var slots = buffer tree.FILES int
   push slots node
   var index = 0
   while index < slots.len {
@@ -31,7 +31,7 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
       let b = ref tree.bindings[binding]
       let access = tree.access scope b.node
       if access != fs.Ok then return access
-      if slots.len == tree.NODES then return fs.Full
+      if slots.len == tree.FILES then return fs.Full
       push slots b.node
       push rows Row { parent = index, name = b.name, info = tree.infoat b.node generation }
       binding = tree.visible b.sibling generation

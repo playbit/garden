@@ -86,7 +86,7 @@ fn snapshot owner int, scope int, q ref std.fs.Request, gate ref membership.jour
 -- provider waits and rebuild the snapshot before serializing any rows.
 fn hydrate owner int, scope int, generation int, gate ref membership.journal.Gate -> std.fs.Status = {
   use std.fs
-  var missing = buffer tree.NODES int
+  var missing = buffer tree.FILES int
   for i in 0..copies.rows.len {
     if !firstblob i then continue
     let row = ref copies.rows[i].info
@@ -138,7 +138,7 @@ fn unpack bytes str, mode int -> std.fs.Status = {
   var sourcefs = arr 16 byte
   std.blit sourcefs bytes[8..24]
   let count = load int bytes 24
-  if count < 1 || count > tree.NODES || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Invalid
+  if count < 1 || count > tree.FILES || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Invalid
   if !copies.room nextid count lastid then return fs.Full
   trim copies.rows
   var pos = HEADER

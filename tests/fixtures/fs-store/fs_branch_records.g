@@ -3,9 +3,15 @@
 -- service goes on: an untrusted record never ends it.
 const AUTHOR u64 = 77
 
+-- Taken from AUTHOR for a writer whose name sorts before every mount's.
+global below u64
+
+-- The author may make files from 1000 to 1999, moved up by this.
+global above int
+
 fn token serial int -> std.fs.Token = {
   var t = std.fs.Token { serial = u64 serial }
-  t.epoch[0] = AUTHOR
+  t.epoch[0] = AUTHOR - below
   t.epoch[1] = 1
   t
 }
@@ -63,10 +69,10 @@ fn small serial int, file int, parent int, deps slice std.fs.Token, name str, bo
 
 fn deliver serial int, bytes str -> std.fs.Status = {
   var author = arr 2 u64
-  author[0] = AUTHOR
+  author[0] = AUTHOR - below
   author[1] = 1
   var grants = arr sys.fs.peer.GRANTS sys.fs.peer.Grant
-  grants[0] = sys.fs.peer.Grant { author, 1, 1000, 1999, 1 }
+  grants[0] = sys.fs.peer.Grant { author, 1, 1000 + above, 1999 + above, 1 }
   var start = sys.fs.peer.Frame { index = serial, size = bytes.len, digest = sha256 bytes }
   var slot = 0
   sys.fs.peer.publish grants (ref start) bytes slot

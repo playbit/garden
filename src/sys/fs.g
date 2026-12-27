@@ -1346,15 +1346,10 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
     if prepared != fs.Ok then return prepared
   }
   let limit = if branch.mode == branch.BASE then branch.selected.base else GENERATIONS
+  if project then collection.begin ()
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
-  if branch.mode == branch.FORK && collection.active then return fs.Denied
-  if project then {
-    let started = collection.begin ()
-    if started != fs.Ok then return started
-    if !projection.check () then return fs.Damaged
-  }
   if branch.mode == branch.FORK then return branch.create branch.id
   journal.replay ()
 }

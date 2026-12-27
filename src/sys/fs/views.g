@@ -179,8 +179,7 @@ fn drop view int = {
   if cached == view then cached = 0
 }
 
--- Mount view zero again after the journal has become a collection, or has
--- failed to. Sessions that are open on it see that as one more change.
+-- Mount view zero again, now as the catalogue.
 fn remount = {
   drop 0
   publication.rows = rootrow ()
