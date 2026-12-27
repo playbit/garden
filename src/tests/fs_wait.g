@@ -247,6 +247,146 @@ fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo, o
   print "fs: 112 abandoned waits returned their sessions\n"
 }
 
+fn listening grant std.fs.Session, l std.fs.Token, woke wchan std.fs.Status = {
+  var s = grant
+  try send woke (std.fs.waitlist (ref s) l)
+}
+
+fn listed s ref std.fs.Session, folder int -> std.fs.Token = {
+  use std.fs
+  let there = fs.lookup s folder
+  assert there.status == fs.Ok
+  let l = fs.list s there.file
+  assert l.status == fs.Ok
+  fs_namespace.release s there.file
+  l.file
+}
+
+fn renamed s ref std.fs.Session, old str, new str, n u64 = {
+  let top = std.fs.lookup s 1
+  let f = fs_moves.reader s old
+  assert (std.fs.move s f top new 0 (fs_client.id n)).status == std.fs.Ok
+  fs_namespace.release s top.file
+  fs_namespace.release s f.file
+}
+
+fn removed s ref std.fs.Session, name str, n u64 = {
+  let f = fs_moves.reader s name
+  assert (std.fs.delete s f.file (fs_client.id n)).status == std.fs.Ok
+  fs_namespace.release s f.file
+}
+
+-- A folder's wait ends when a file comes, leaves or has another name, in the
+-- folder itself. Edits, and what happens in or beside its files, end none.
+fn entries root ref std.fs.Root, s ref std.fs.Session = {
+  let folder = fs_client.save s "box" "folder" 300
+  fs_client.save s "box/a" "a" 301
+  fs_client.save s "box/b" "b" 302
+  for step in 0..5 {
+    let n = u64 (310 + 10 * step)
+    let woke, wakes = channel std.fs.Status 1
+    var reader = reading root folder.file
+    let l = listed (ref reader) folder.file
+    let task = spawn coro listening reader l woke
+    yield ()
+    fs_client.save s "box/a" "edited" n
+    fs_client.save s "box/b/deep" "deep" (n + 1)
+    fs_client.save s "beside" "beside" (n + 2)
+    removed s "box/b/deep" (n + 3)
+    select {
+      recv wakes _ => panic "woke without a change to the entries"
+      default => { }
+    }
+    if step == 0 then fs_client.save s "box/c" "c" (n + 4) else if step == 1 then removed s "box/c" (n + 4) else if step == 2 then renamed s "box/b" "bee" (n + 4) else if step == 3 then renamed s "box/b" "box/bee" (n + 4) else removed s "box" (n + 4)
+    assert try recv wakes == (if step == 4 then std.fs.Missing else std.fs.Ok)
+    try await task
+    if step == 3 then renamed s "box/bee" "box/b" (n + 5)
+    if step == 2 then renamed s "bee" "box/b" (n + 5)
+  }
+  print "fs: a folder's wait ended when a file came, left or moved out\n"
+  names root s
+}
+
+-- The wait compares the listing with what is there now, not with what
+-- happened in between.
+fn names root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  let one = fs_client.save s "one" "1" 250
+  fs_client.save s "two" "2" 251
+  var l = listed s 1
+  renamed s "one" "three" 252
+  renamed s "two" "one" 253
+  renamed s "three" "two" 254
+  assert fs.waitlist s l == fs.Ok
+  fs_namespace.release s l
+  l = listed s 1
+  removed s "one" 255
+  fs_client.save s "one" "another file" 256
+  assert fs.waitlist s l == fs.Ok
+  let entry = fs_moves.reader s "two"
+  assert entry.info.file == one.file
+  assert fs.waitlist s entry.file == fs.Invalid && fs.waitlist s (fs.any ()) == fs.Invalid
+  fs_namespace.release s entry.file
+  fs_namespace.release s l
+  assert fs.waitlist s l == fs.Invalid
+  l = listed s 1
+  let both = fs.call s { op = fs.WAIT, file = l, offset = one.file, filesystem = one.filesystem }
+  assert both.status == fs.Invalid
+  fs_namespace.release s l
+  shared = reading root 1
+  l = listed (ref shared) 1
+  assert fs.waitlist s l == fs.Invalid
+  renamed s "two" "gone" 257
+  renamed s "gone" "two" 258
+  let woke, wakes = channel fs.Status 1
+  let task = spawn coro sharinglist l woke
+  yield ()
+  fs_client.save s "beside" "again" 259
+  select {
+    recv wakes _ => panic "woke for a name that came back"
+    default => { }
+  }
+  removed s "two" 260
+  assert try recv wakes == fs.Ok
+  try await task
+  shared = fs.Session { }
+  print "fs: a folder's wait compared files and names\n"
+  leading root s
+}
+
+-- The folder was listed through an alias, which then leads to another. Last,
+-- an empty folder turns into an alias itself.
+fn leading root ref std.fs.Root, s ref std.fs.Session = {
+  let day = fs_client.save s "day" "" 270
+  fs_client.save s "day/noon" "noon" 271
+  let night = fs_client.save s "night" "" 272
+  let sky = fs_client.save s "sky" "" 273
+  for step in 0..3 {
+    use std.fs
+    fs_aliases.metadata s "sky" fs.EDIT_INFO (fs_aliases.target day) (u64 (274 + 10 * step))
+    let folder = if step == 2 then night else sky
+    let woke, wakes = channel fs.Status 1
+    var reader = reading root 1
+    let l = listed (ref reader) folder.file
+    let task = spawn coro listening reader l woke
+    yield ()
+    fs_client.save s "day/noon" "later" (u64 (275 + 10 * step))
+    select {
+      recv wakes _ => panic "woke while the alias led to the same folder"
+      default => { }
+    }
+    if step == 0 then fs_aliases.metadata s "sky" fs.EDIT_INFO (fs_aliases.target night) 276 else if step == 1 then removed s "sky" 286 else fs_aliases.metadata s "night" fs.EDIT_INFO (fs_aliases.target day) 296
+    assert try recv wakes == fs.Ok
+    try await task
+    if step == 1 then fs_client.save s "sky" "" 287
+  }
+  print "fs: a folder's wait ended when an alias led elsewhere\n"
+}
+
+fn sharinglist l std.fs.Token, woke wchan std.fs.Status = {
+  try send woke (std.fs.waitlist (ref shared) l)
+}
+
 const OTHERS int = sys.fs.SESSIONS - 1
 
 -- Fill every other session with a wait. One save wakes all of them.
@@ -276,6 +416,7 @@ fn main tx wchan std.fs.Attach = {
   leaving (ref root) (ref s) folder
   arriving (ref root) (ref s) folder
   aliased (ref root) (ref s)
+  entries (ref root) (ref s)
   let info = fs_client.save (ref s) "waited" "waited" 90
   abandoned (ref root) (ref s) info clock.revision
   full (ref root) (ref s) info

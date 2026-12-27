@@ -298,21 +298,24 @@ fn edittext mainlink slice byte, draftlink slice byte = {
   try await right
 }
 
-fn seed s ref std.fs.Session, r ref std.fs.Root = {
+fn seed s ref std.fs.Session, r ref std.fs.Root, view std.fs.Digest = {
   use std.fs std.session sketch.drawing
   let status, selected = session.create s "Cove" (sourceof sketch.open_file) (session.request ())
-  assert status == fs.Ok && selected.target.file == 2
-  let started, owner = sketch.file.start (fs_namespace.delegated r 2) selected
+  assert status == fs.Ok
+  let first = selected.target.file
+  let granted, grant = fs.connect r fs.Ordinary view first
+  assert granted == fs.Ok
+  let started, owner = sketch.file.start (try grant) selected
   assert started == fs.Ok
   var o = try owner
   try send o.book.edit drawing.Line { sketch_files.line 0 1 }
   let _ = sketch_files.lift (ref o) 1 fs.Ok
   sketch_files.close o
-  assert (fs_client.save s "Note" "seed" 1).file == 3
+  assert (fs_client.save s "Note" "seed" 1).file == first + 1
   for i in 0..2 {
     let path = if i == 0 then "First" else "Second"
     let alias = fs_aliases.metadata s path (fs.WRITE + fs.EXCLUSIVE) (fs.Alias { Some selected.target }) (u64 (2 + i))
-    assert alias.file == 4 + i
+    assert alias.file == first + 2 + i
   }
 }
 
@@ -544,7 +547,7 @@ fn trial named bool = {
   var r = root MAIN
   var s = fs_client.connected (ref r)
   if d.stage == 0 then {
-    seed (ref s) (ref r)
+    seed (ref s) (ref r) (arr 32 byte)
     let status, digest = fs.branch.prefix fs.history.len
     assert status == std.fs.Ok
     d.base = digest
