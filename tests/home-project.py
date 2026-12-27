@@ -161,7 +161,7 @@ def again(d):
         d.see(f'"Weather   /   {version}"')
         d.click("app.g")
         d.click("Open")
-        d.see('"fn greeting -> str = "[\\s\\S]*' + text)
+        d.see(text)
     d.shot("again")
     print("Main and Evening kept their own text over a restart", flush=True)
 

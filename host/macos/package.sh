@@ -74,8 +74,9 @@ rm -f "$part/src/.base"
 trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
 # Compare the interface with the release ELF and the full binary with a
 # second native build on a fresh disk, independent of the first cache.
+# Building Home takes more than the 2 GiB that a person's Garden has.
 for pass in first repeat; do
-  $garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
+  $garden boot -n package-check incognito=1 offscreen=1 service=0 mem=4096 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
   $garden src -n package-check import "$part/src" >/dev/null
   for pair in "sys.gateway.main apps/gateway.g" "sys.replicator.main apps/replicator.g" "sys.home.drawings.main programs/sys/home/drawings.g" "tests.counter.main tests/counter.g"; do
     set -- $pair
