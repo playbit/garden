@@ -80,8 +80,16 @@ fn recall = {
   if renamed then data.save ()
 }
 
+-- Rows keep the order they were added in. Every project has Main, so its
+-- row comes first, also before the project answers.
 fn show s Selector, project str, name str -> int = {
   if all.len == 0 then push all View { }
+  let main = Selector { filesystem = s.filesystem, branch = std.fs.MAIN }
+  if find main < 0 then { let _ = add main project "Main" }
+  add s project name
+}
+
+fn add s Selector, project str, name str -> int = {
   var v = find s
   if v < 0 then {
     if full () then return -1
@@ -94,7 +102,6 @@ fn show s Selector, project str, name str -> int = {
     if parent == 0 then {
       parent = key nodes.len
       push nodes Node { parent = files.SYSTEMS, kind = Project, view = v, state = data.Filled, listing = Listed }
-      for b in project { push (node parent).entry.name b }
     }
     push nodes Node { parent = parent, kind = State, view = v, listing = Listed }
     nodes[nodes.len - 1].entry.id = 1
@@ -137,7 +144,8 @@ fn saved v int, name str, revision std.fs.Digest, apart bool = {
 }
 
 -- A project's root opens any of its branches, so every session names the
--- view it is for. No program gets the root.
+-- view it is for. No window gets the root. Home's own cells do, the
+-- project's and the one that starts an editor.
 fn scope v int -> std.fs.Digest = if v == PERSONAL then arr 32 byte else if exact v then all[v].selector.revision else std.fs.branchview all[v].selector.branch
 
 fn granted v int -> bool = v == PERSONAL || (if roots[v] then true else false)
@@ -523,7 +531,7 @@ fn caption t Target -> buffer 64 byte = {
 
 fn state v int -> str = {
   if all[v].closed then return "This branch is closed. Its conversation can still be read."
-  if !granted v then return "You no longer have access to this version."
+  if !granted v then return if projects.heard (filesystem v) then "You do not have access to this version." else "This project has not answered yet."
   if exact v then return "This revision never changes."
   if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
   "Everyone who has this project can see what is saved here."

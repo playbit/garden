@@ -10,16 +10,18 @@
 type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5
 
 -- branch, or revision when that is not zero, is what the order is about.
+-- seen is the revision a branch showed the person who starts another from it.
 type Order = rec
   kind OrderKind,
   branch int,
   revision std.fs.Digest,
+  seen std.fs.Digest,
   name buffer 64 byte,
   request std.fs.RequestId
 
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
--- that a Fork started.
+-- that a Fork started or a Close ended.
 type Event = rec
   project int,
   kind OrderKind,
@@ -55,7 +57,7 @@ fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
     return found, 0
   }
   let status, grant = fs.session root
-  if status != fs.Ok then return status, 0
+  if status != fs.Ok then return (if status == fs.Full then fs.Busy else status), 0
   var s = try grant
   if order.kind == Fork then {
     let read, bytes = body root (ref s) order
@@ -68,21 +70,24 @@ fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
   }
   let f = fs.lookup (ref s) order.branch
   if f.status != fs.Ok then return f.status, 0
-  if order.kind == Close then return (fs.delete (ref s) f.file order.request).status, 0
+  if order.kind == Close then return (fs.delete (ref s) f.file order.request).status, order.branch
   let folder = fs.lookup (ref s) 1
   if folder.status != fs.Ok then return folder.status, 0
   (fs.move (ref s) f folder order.name fs.EXCLUSIVE order.request).status, 0
 }
 
--- The bytes that name what a version shows now.
+-- The bytes that name what a version shows. Conflict means that a branch
+-- shows something else than the person saw, or saves that need joining
+-- first, and End that the project gave a revision's contents back.
 fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status, std.fs.Revision = {
-  use std.fs
-  if std.ap.equal order.revision (arr 32 byte) then {
+  use std.fs std.ap
+  if ap.equal order.revision (arr 32 byte) then {
     let status, bytes = fs.selected s order.branch
-    return status, bytes
+    let same = status == fs.Ok && ap.equal (sha256 bytes) order.seen
+    return (if status == fs.Full || status == fs.Ok && !same then fs.Conflict else status), bytes
   }
   let status, view = fs.exact root order.revision
-  if status != fs.Ok then return status, buffer 80 byte
+  if status != fs.Ok then return (if status == fs.Missing then fs.End else status), buffer 80 byte
   var origin = try view
   let read, bytes = fs.revision (ref origin)
   read, bytes
@@ -92,7 +97,8 @@ const MAGIC str = "GRDNREV2"
 
 -- A folder or a note may lie beside the branches. A branch without a save
 -- names none, so its body is the magic alone.
--- Two devices that saved apart leave two saves, or two assignments.
+-- Two devices that saved apart leave two saves, or two assignments. Full
+-- means more than one revision can join, and says nothing about the others.
 fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status = {
   use std.fs
   let status, grant = fs.readonly root 1
@@ -113,9 +119,9 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
       std.blit e.revision info.descriptor[32..64]
       if more == fs.Ok then {
         let all, bytes = fs.selected (ref s) info.file
-        if all != fs.Ok then return all
-        e.revision = sha256 bytes
-        e.apart = bytes.len > 32
+        if all != fs.Ok && all != fs.Full then return all
+        if all == fs.Ok then e.revision = sha256 bytes
+        e.apart = all == fs.Full || bytes.len > 32
       }
       for b in row.data[0..look.fit row.data[0..row.count] 64] { push e.name b }
       if !send events e then return fs.Offline
@@ -128,7 +134,9 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
 -- ---- In Home ----
 
 -- A project Home was given. open counts its branches, 0 before the first
--- list. ticket names the prompt that waits for the order under way.
+-- list. ticket names the prompt that waits for the order under way. stale
+-- says that the last look failed, and partial that Home has no room for
+-- every branch.
 type Project = rec
   name buffer 64 byte,
   filesystem arr 16 byte,
@@ -142,7 +150,9 @@ type Project = rec
   window int,
   ticket int,
   staged buffer 64 Event,
-  more bool
+  more bool,
+  stale bool,
+  partial bool
 
 const LIMIT int = 4
 
@@ -227,6 +237,12 @@ fn advance = {
 
 fn waiting = {
   for i in 0..count {
+    if all[i].partial then {
+      var text = buffer 128 byte
+      data.add128 (ref text) all[i].name
+      data.add128 (ref text) " has more branches than Home can show."
+      std.ui.para text look.colors.quiet
+    }
     if all[i].open > 0 then continue
     var text = buffer 128 byte
     data.add128 (ref text) all[i].name
@@ -257,6 +273,11 @@ fn find filesystem arr 16 byte -> int = {
   -1
 }
 
+fn heard filesystem arr 16 byte -> bool = {
+  let i = find filesystem
+  i >= 0 && all[i].open > 0
+}
+
 -- A wait covers one file and there is none for a folder, so look again
 -- while a page of the project is on screen.
 const AGAIN int = 2
@@ -267,6 +288,9 @@ global due opt MonoTime
 fn shown v int = {
   let i = if v == views.PERSONAL then -1 else find (views.filesystem v)
   if i < 0 then return
+  if all[i].stale && all[i].open > 0 then std.ui.box { w = std.ui.FILL, padx = 20, pady = 8 } {
+    std.ui.para "Home could not look for newer saves and keeps trying. Closing a window of this project can help." look.colors.quiet
+  }
   let p = ref all[i]
   let next = p.looked + AGAIN * 1sec
   if !p.looking && monotime () >= next then { let _ = order i { } 0 0 }
@@ -281,12 +305,17 @@ fn take event opt Event = {
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
   if e.branch != 0 then {
-    if p.staged.len < 64 then push p.staged e else p.more = true
+    if p.staged.len < 64 then push p.staged e else {
+      if e.branch == std.fs.MAIN then p.staged[63] = e
+      p.more = true
+    }
     return
   }
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
+  p.stale = !e.listed
   if e.listed then arrived e.project
+  if e.kind == Close && e.status == std.fs.Ok then gone (views.find { filesystem = p.filesystem, branch = e.made })
   trim p.staged
   p.more = false
   if p.open == 0 then due = Some (monotime () + AGAIN * 1sec)
@@ -297,19 +326,22 @@ fn take event opt Event = {
 fn arrived i int = {
   let p = ref all[i]
   p.open = p.staged.len
-  for e in p.staged { if e.branch == std.fs.MAIN then arrive i e }
-  for e in p.staged { if e.branch != std.fs.MAIN then arrive i e }
+  p.partial = p.more
+  for e in p.staged { arrive i e }
   if p.more then return
   for v in views.PERSONAL + 1..views.all.len {
     let s = views.all[v].selector
     if views.exact v || !std.ap.equal s.filesystem p.filesystem then continue
     var open = false
     for e in p.staged { if e.branch == s.branch then open = true }
-    if !open && views.granted v then {
-      views.withdraw v
-      views.all[v].closed = true
-    }
+    if !open then gone v
   }
+}
+
+fn gone v int = {
+  if v < 0 || views.all[v].closed then return
+  views.withdraw v
+  views.all[v].closed = true
 }
 
 fn lend i int -> opt std.fs.Root = {
@@ -334,7 +366,7 @@ fn arrive i int, e Event = {
   let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
   var v = views.find s
   if v < 0 || !views.granted v then if let root = lend i then v = views.admit s all[i].name e.name root
-  if v >= 0 then views.saved v e.name e.revision e.apart
+  if v >= 0 then views.saved v e.name e.revision e.apart else all[i].partial = true
 }
 
 fn warning action files.Action, v int -> str = match action {
@@ -379,7 +411,7 @@ fn submit pane ref files.Browser, action files.Action = {
   if i < 0 || waits pane i then return
   let s = views.all[v].selector
   let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else Close
-  var o = Order { kind = kind, branch = s.branch, revision = s.revision, request = std.session.request () }
+  var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
   let text = pane.input[0..pane.field.len]
   var valid = text.len > 0 && text.len <= 64
   for b in text { if b == 47 || b < 32 then valid = false }
@@ -395,7 +427,9 @@ fn refusal status std.fs.Status -> str = {
     fs.Occupied => "That name is already taken."
     fs.Invalid => "Use one name of at most 64 bytes, without a slash."
     fs.Missing => "This branch was closed meanwhile."
-    fs.Busy => "This project is busy. Try again."
+    fs.Busy => "This project is busy. Try again, or close one of its windows first."
+    fs.Conflict => "Somebody saved here since. Look at what is here now, then try again."
+    fs.End => "The project no longer has the contents of this revision."
     fs.Full => "This project has no room for that."
     fs.Denied => "No permission to change this project."
     _ => "The project did not answer. Look whether the change is there before trying again."
@@ -409,7 +443,7 @@ fn answered i int, status std.fs.Status, made int = {
   std.ui.again ()
   if pane.ticket != p.ticket || pane.editing == files.Browse then return
   if status != std.fs.Ok then return tell pane (refusal status)
-  let v = if made == 0 then 0 else views.find { filesystem = p.filesystem, branch = made }
+  let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
   if v < 0 then return tell pane "The branch was made. Home will show it when it can."
   pane.editing = files.Browse
   if frame.front () == p.window then std.ui.letgo ()

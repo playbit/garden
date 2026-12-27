@@ -2013,8 +2013,10 @@ has its own files, though a file keeps its number in all of them, so Home
 names the version beside each file and in the title of each window.
 
 **New Branch...** on a version's page starts from exactly what that
-version shows: the last save of a branch, or the revision itself. Text
-not saved yet stays in its window, and the prompt says so. **Rename...**
+version shows: the last save of a branch, or the revision itself. If
+somebody saved since Home last looked, no branch is made and the prompt
+asks the person to look first. Text not saved yet stays in its window,
+and the prompt says so. **Rename...**
 and **Close...** act for everybody who has the project. Saves of a closed
 branch stay in the project's history. Every project has Main, listed
 first, and it cannot be closed. The page says who sees a save, which is
@@ -2029,7 +2031,8 @@ other waiting while Home lists it. While one of its pages is on screen
 Home looks again every two seconds, because a wait covers one file and
 there is none for a directory. A project that has not answered yet is
 asked as often, and File Systems names it. Home shows 64 branches of a
-project, four projects and 127 versions of all of them together. A closed
+project, always with Main, four projects and 127 versions of all of them
+together. File Systems says when a project has more. A closed
 branch and an opened revision count until Home starts again.
 
 Open Cove in Main, then its alias First in Draft. Two drawings run, since
