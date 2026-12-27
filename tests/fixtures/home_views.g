@@ -3,7 +3,7 @@
 -- a drawing, a note and two aliases of the drawing. Until one filesystem
 -- serves every branch each view needs a replica here. Home gets three
 -- roots and cannot tell how they are kept.
-type Supplied = rec branch int, revision arr 32 byte, root std.fs.Root
+type Supplied = rec name str, branch int, revision arr 32 byte, root std.fs.Root
 
 fn project out wchan Supplied = {
   use sys.fs tests.branch_identity
@@ -33,10 +33,11 @@ fn project out wchan Supplied = {
   }
   let desc, draft = branch_identity.replicate branch_identity.DRAFT d { }
   let _, pin = branch_identity.replicate branch_identity.PIN d desc
-  -- The third boot starts another branch and gives it the same name.
-  try send out Supplied { branch = 1, root = branch_identity.root branch_identity.MAIN }
-  try send out Supplied { branch = (if d.stage < 2 then 2 else 3), root = branch_identity.root branch_identity.DRAFT }
-  try send out Supplied { revision = d.base, root = branch_identity.root branch_identity.PIN }
+  -- The second boot has renamed the branch. The third starts another one
+  -- and gives it the first name.
+  try send out Supplied { name = "Main", branch = 1, root = branch_identity.root branch_identity.MAIN }
+  try send out Supplied { name = (if d.stage == 1 then "Harbour" else "Draft"), branch = (if d.stage < 2 then 2 else 3), root = branch_identity.root branch_identity.DRAFT }
+  try send out Supplied { name = "Before the edit", revision = d.base, root = branch_identity.root branch_identity.PIN }
   d.stage = d.stage + 1
   if d.stage == 2 then d.branch = branch_identity.replacement
   assert fs.membership.journal.write (sha256 (encode d.stage)) (encode d) true == std.fs.Ok
@@ -76,7 +77,6 @@ fn main boot rchan std.gateway.Boot = {
   var third = false
   for i in 0..3 {
     var v = try recv supplied
-    let name = if i == 0 then "Main" else if i == 1 then "Draft" else "Before the edit"
     var root = std.fs.Root { clone v.root.tx }
     if i == 1 then third = v.branch == 3
     if i == 1 || third && i == 2 then {
@@ -84,7 +84,7 @@ fn main boot rchan std.gateway.Boot = {
       try send hold Slow { rx, clone root.tx, i + 1, if third then 4 - i else 0 }
       root = std.fs.Root { tx }
     }
-    let n = views.admit views.Selector { branch_identity.project, v.branch, v.revision } "Cove" name root
+    let n = views.admit views.Selector { branch_identity.project, v.branch, v.revision } "Cove" v.name root
     assert n == i + 1
   }
   drawings.main boot

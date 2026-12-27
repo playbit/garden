@@ -469,8 +469,9 @@ object of its own, committed together after every change: the threads
 (a name of at most 63 bytes, a summary of at most 255, a state, where
 it came from), the messages (their thread, who wrote each, the author's
 name, and where its text is), the texts, and the threads that landed, in
-their order. Thread states use tags 0 (branch), 1 (open), 2 (landed) and
-3 (discarded). Message authors use 0 (person), 2 (agent), 3 (note) and
+their order. Thread states use tags 0 (branch), 1 (open), 2 (landed),
+3 (discarded) and 4 (project). A project thread also keeps its
+filesystem, its branch's ID and the project's name. Message authors use 0 (person), 2 (agent), 3 (note) and
 4 (card). Home reads its earlier integer fields through the store's checked
 enum upgrade. A thread's number is its place in the first, `main` 0 and
 `stable` 1, and the ref it names is that number's, `thread-<n>`: a ref's
@@ -2032,6 +2033,22 @@ until it finishes. Home checks its access again after each wait, before
 it joins an open window or starts a program. Losing access to a version
 stops new opens there. Windows already open keep the session they were
 granted.
+
+**Conversation** under a branch belongs to that branch's ID. Rename
+Draft to Harbour, or the conversation to Evening light, and the two stay
+together. Text not sent yet stays with its branch too. The conversation
+is stored like any [thread](#3-threads) but has no ref and no session in
+the source graph, so nothing is derived from its number. It stays
+readable when access to the branch ends. A new branch that takes the
+name starts an empty one. Agents can read it, and write to it while Home
+may open the branch. They
+cannot edit a project's files yet, so none is told that a message waits.
+
+```mermaid
+flowchart LR
+  T["Thread 2<br/>Evening light"] -->|"project and branch 12"| H["Harbour<br/>was Draft"]
+  N["Draft, branch 19"] -.->|"no thread yet"| E["Empty conversation"]
+```
 
 An installed desktop does not hand Home a project yet. The
 [scenario](running.md#two-versions-of-a-project-in-home) supplies three

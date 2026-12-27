@@ -304,17 +304,23 @@ global oweshash bool = false
 -- ---- Threads ----
 
 -- A thread's state: a branch that is no conversation (main, stable), open,
--- landed on main, or discarded.
-type ThreadState = enum#u32 Branch#0 | Open#1 | Landed#2 | Discarded#3
+-- landed on main, or discarded. A Project thread is the conversation of
+-- a project's branch. It has no ref and no session in the source graph.
+type ThreadState = enum#u32 Branch#0 | Open#1 | Landed#2 | Discarded#3 | Project#4
 
 -- A thread as Home keeps it: its name, its summary, its state and the
 -- branch it started from. Its number is its index, and the ref an agent
--- commits its changes to is named from it (refname).
+-- commits its changes to is named from it (refname). A Project thread
+-- belongs to the branch with this ID in this filesystem. Its origin and
+-- project are the names last seen, to show when access has ended.
 type Thread = rec
   name buffer 64 byte,
   summary buffer 256 byte,
   state ThreadState,
-  origin buffer 64 byte
+  origin buffer 64 byte,
+  filesystem arr 16 byte,
+  branch int,
+  project buffer 64 byte
 
 -- What the panel and the pages show of a thread beside what is kept,
 -- which only the sample knows: when it last moved, as text (for a landed
@@ -475,7 +481,42 @@ fn waiting t int -> int = {
 -- The ref thread t's changes are committed to: main and stable by their
 -- names, a thread by its number, "thread-2" (a ref's name is a to z, 0 to
 -- 9 and "-").
-fn refname t int -> buffer 64 byte = if t == MAIN then look.words "main" else if t == STABLE then look.words "stable" else look.num "thread-" t
+fn refname t int -> buffer 64 byte = {
+  assert t >= threads.len || threads[t].state != Project
+  if t == MAIN then look.words "main" else if t == STABLE then look.words "stable" else look.num "thread-" t
+}
+
+-- The conversation of a project's branch, or -1 before its first message.
+fn talk filesystem arr 16 byte, branch int -> int = {
+  for t in 0..threads.len {
+    if threads[t].state == Project && threads[t].branch == branch && std.ap.equal threads[t].filesystem filesystem then return t
+  }
+  -1
+}
+
+-- A person's message on a project's branch. The first one starts its
+-- conversation, which stays with the ID when the branch or title changes.
+fn discuss filesystem arr 16 byte, branch int, project str, name str, text str -> bool = {
+  refusal = buffer 128 byte
+  var t = talk filesystem branch
+  if !room 1 text.len then return false
+  if t < 0 then {
+    if threads.len >= THREADS_MAX then {
+      add128 (ref refusal) "Not kept: Home keeps 64 threads, and has them."
+      return false
+    }
+    t = start text name
+    let th = ref threads[t]
+    th.state = Project
+    th.filesystem = filesystem
+    th.branch = branch
+    add (ref th.project) project
+  }
+  if !post t Person 0 "Person" text then return false
+  shown[t].time = look.words "Just now"
+  save ()
+  true
+}
 
 -- The session an agent puts thread t's work into before it commits it to
 -- the ref, "thread-2-work", which Home reads while it is open, so that a
@@ -548,6 +589,7 @@ fn landable t int -> bool = !live || diffs[t] == Filled && (!hassession[t] || co
 fn touched where str = {
   sources.changed where
   for t in 0..threads.len {
+    if threads[t].state == Project then continue
     if where.len == 0 || same where (refname t) || same where (sessionname t) then {
       home.branch.changed t
       rediff t
@@ -579,7 +621,7 @@ fn settle t int -> bool = {
 -- Whether cell c runs thread t's source: it follows the thread by its
 -- name, as the sample's cells do, or was run at its ref or its session,
 -- which is what a run started from Home or by an agent follows.
-fn runs c int, t int -> bool = same cells[c].follows threads[t].name || same cells[c].follows (refname t) || t != MAIN && t != STABLE && same cells[c].follows (sessionname t)
+fn runs c int, t int -> bool = threads[t].state != Project && (same cells[c].follows threads[t].name || same cells[c].follows (refname t) || t != MAIN && t != STABLE && same cells[c].follows (sessionname t))
 
 -- How many changes thread t has.
 fn changecount t int -> int = {
