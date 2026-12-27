@@ -310,7 +310,8 @@ def upgrade(action):
                 and (dt / "tryboot").read_bytes() == bytes(4),
                 "Return from the trial to Pi OS by a normal reset first")
         if action == "inspect":
-            print(json.dumps([info["selection"], digest(receipt)]), flush=True)
+            command = (bank / "garden.txt").read_text().strip()
+            print(json.dumps([info["selection"], digest(receipt), command]), flush=True)
             snapshot(b)
         else:
             choice = json.loads(sys.stdin.buffer.readline(4096))

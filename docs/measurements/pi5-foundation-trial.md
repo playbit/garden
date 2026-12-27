@@ -20,6 +20,13 @@ the second profile path, using `PI5_STORE=installed PI5_DEBUG=1`.
 Run the [supervised upgrade](../running.md#trying-a-new-pi-foundation).
 Both profiles use 1 GiB files on the Pi OS ext4 partition.
 
+These hardware runs used the initial staging helper at 684a0c34f.
+Its temporary Mac disk name selected a volatile compiler key. The runs
+demonstrate display and local compilation, but do not establish that
+management privileges survived a cold start. The corrected helper
+uses the profile disk name, checks management from a new VM and
+requires a per-stage ID absent from these UART traces.
+
 ## Trial
 
 A prototype that updated the platform constants alone started Home

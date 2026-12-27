@@ -601,8 +601,10 @@ background=1 python3 host/pi5/upgrade.py stage debug
 Omit both `PI5_DEBUG=1` and `debug` for an unpaired image. Set
 `PI5_HOST` to override `rpi5.local`. The offscreen guest merges the
 checkout through Source's upstream history, stages the merged root,
-activates it and checks the restarted management gateway. Conflicts stop
-the upgrade. Only the private copy sees the new writers. The Pi checks
+activates it and checks the restarted management gateway. A new guest
+then boots the selection from the private disk and checks management
+with the saved profile key. Conflicts stop the upgrade. Only the private
+copy sees the new writers. The Pi checks
 A again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
 and `garden/pi-os.txt` stay in place.
 
@@ -621,7 +623,8 @@ and `garden/pi-os.txt` stay in place.
    settings. A hang may need a reset. After recovery, stay in Pi OS
    through review. A normal Garden boot can advance A and invalidate B.
 4. Run `background=1 python3 host/pi5/upgrade.py review trial.uart`.
-   This checks the observed firmware paths, running Bedrock, init, root,
+   This checks the firmware paths and exact command with its per-stage
+   trial ID, running Bedrock, init, root,
    G binary, first frames, sample build and the selected root on a fresh
    copy. The UART record is operator evidence, not authenticated attestation.
    Review prints a token covering the firmware receipt and post-trial store.
