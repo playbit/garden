@@ -116,7 +116,7 @@ class Desktop:
             return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
 
         # A window that just opened still moves into its place.
-        was = at()
+        was = None
         while (now := at()) != was:
             was = now
             time.sleep(.1)
