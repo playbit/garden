@@ -591,9 +591,11 @@ void            cell_stack_offer_free(void);
 /* The next value has a fixed part of size bytes. What the last one left
  * past that part and CELL_STACK_WARM more stays on offer, so a write that
  * could go farther claims its exclusive end first. A value whose writers do
- * not claim takes cell_stack_held, which unmaps those pages instead. One
- * that takes over a stack in use calls cell_stack_withdraw, which unmaps
- * what is on offer and keeps the rest. */
+ * not claim takes cell_stack_held, which unmaps those pages instead, but
+ * keeps CELL_STACK_WARM at the start of the stack's second half too, where
+ * a buffer has what its elements' slices hold. One that takes over a stack in
+ * use calls cell_stack_withdraw, which unmaps what is on offer and keeps the
+ * rest. */
 #define CELL_STACK_WARM (16 * SYS_PAGE_SIZE)
 void* cell_stack_activate(uint32_t k, uint64_t size);
 void* cell_stack_held(uint32_t k, uint64_t size);

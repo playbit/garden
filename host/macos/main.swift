@@ -1551,6 +1551,7 @@ func startVM() {
 func didStart(_ result: Result<Void, Error>) {
     let start = DispatchTime.now()
     unlinkClone() // the VM holds the file, or the start failed
+    compilerBoot?.stop() // and so for the boot files: a killed vzrun leaves none
     if case .failure(let error) = result {
         runLock.withLock { guestRuns = false }
         DispatchQueue.global().async { fail("cannot start the VM: \(error.localizedDescription)") }
