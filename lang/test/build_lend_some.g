@@ -16,6 +16,7 @@ fn tail rows opt ref buffer 4 byte = { if let r = rows then push r 65 }
 fn bounded rows ref buffer 4 byte = { tail (Some rows) }
 fn set rows opt ref arr 3 int = { if let r = rows then r[1] = 42 }
 fn fixed rows ref arr 3 int = { set (Some rows) }
+fn again rows opt ref buffer int = { fill (Some (try rows)) }
 fn main = {
   var b = buffer int
   wrap b
@@ -25,7 +26,8 @@ fn main = {
   choose b true
   choose b false
   hold Holder { Some (ref b) }
-  assert b.len == 5
+  again b
+  assert b.len == 6
   var c = buffer 4 byte
   bounded c
   assert c.len == 1 && c[0] == 65
