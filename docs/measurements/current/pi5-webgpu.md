@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+One physical cold start with the experimental merged tree and firmware
+keyboard wait disabled reached OS handoff at 6.137 s, the second flip
+at 8.780 s and a keyboard response at 8.814 s. Restoring the original
+EEPROM settings brought back the roughly 0.52 s USB wait.
+[Dec 26, cold boot](../pi5-cold-boot.md)
+
 Skipping the HDMI framebuffer with the KVM attached reduced the
 interval from reading Garden’s configuration to loading its archive
 from 461 to 295 ms in one pair. The firmware read the configuration
