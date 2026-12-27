@@ -197,6 +197,7 @@ fn child n int, done wchan int = {
 
 fn cells n int = {
   let done, finished = channel int
-  let _ = try spawn cell child n done
+  let running = try spawn cell child n done
   assert try recv finished == n
+  assert try await running == 0
 }
