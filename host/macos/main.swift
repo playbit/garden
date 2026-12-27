@@ -396,6 +396,34 @@ if let dir = shareDir {
     device.share = VZSingleDirectoryShare(directory: share)
     config.directorySharingDevices = [device]
 }
+// Virtualization.framework runs a VM in a helper process, which holds a lock
+// on the disk's file. A killed vzrun's helper ends after it, by milliseconds
+// or on a busy Mac by more, and until then a VM's start refuses the disk as an
+// invalid attachment. So the start waits for the lock, no longer than
+// diskSeconds: a VM that still runs keeps it. Of two starts that wait for one
+// disk, the one that comes second to the helper's lock is refused by VZ.
+let diskSeconds = 10.0
+func awaitDisk(_ path: String) {
+    let fd = open(path, O_RDWR | O_CLOEXEC)
+    if fd < 0 { fail("cannot open the disk \(path): \(String(cString: strerror(errno)))") }
+    defer { close(fd) } // and with it the lock, which the VM's helper takes next
+    let until = DispatchTime.now() + diskSeconds
+    var said = false
+    while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+        if errno != EWOULDBLOCK && errno != EINTR { fail("cannot lock the disk \(path): \(String(cString: strerror(errno)))") }
+        if DispatchTime.now() >= until {
+            fail("the disk \(path) is in use: another VM still holds it after \(Int(diskSeconds)) s")
+        }
+        if !said {
+            FileHandle.standardError.write("vzrun: waiting for another VM to let go of \(path)\n".data(using: .utf8)!)
+            said = true
+        }
+        // The main queue is served in the meantime: the end of a garden boot, or
+        // its SIGTERM, ends the wait too (bootParentWatch, preparationStop).
+        CFRunLoopRunInMode(.defaultMode, 0.01, false)
+    }
+}
+
 if let image = diskPath {
     var path = image
     if incognito {
@@ -409,6 +437,8 @@ if let image = diskPath {
             fail("incognito=1: cannot clone \(image): \(String(cString: strerror(errno)))")
         }
         runLock.withLock { clonePath = path }
+    } else {
+        awaitDisk(path)
     }
     // Synchronization .full: a flush from the guest (Bedrock's fsync) reaches the
     // drive, not only the Mac's page cache, which is what a commit with SYNC

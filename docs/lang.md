@@ -1137,10 +1137,11 @@ A sized value (`arr T`, `packed E` or an aggregate containing one) and a
 growable value (`buffer T` or an aggregate containing one) need storage sized
 at run time. Each live variable-size local, copied argument and temporary
 has one data stack. A destination built in place takes its stack before
-evaluation of its initializer. The caller copies a variable-size result off
-the callee’s stack. Fixed-size globals occupy static storage. Variable-size globals and globals owning
-slice elements have dedicated data stacks. Persistent roots occupy separate
-storage.
+evaluation of its initializer. The caller owns a variable-size result.
+The C path copies it out. Native G can [take over the returned stack](stacks.md#5-which-stack-a-value-takes)
+when the destination is empty. Fixed-size globals occupy static storage.
+Variable-size globals and globals owning slice elements have dedicated
+data stacks. Persistent roots occupy separate storage.
 
 A callee reads a variable-size argument where its caller has it, if nothing
 can change it while the call lasts. That holds for a new value, and for a

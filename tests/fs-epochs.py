@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -17,16 +16,8 @@ spec.loader.exec_module(fs_local)
 
 
 def boot_disk(disk, phase, marker, *, service, cut=False):
-    until = time.monotonic() + 10
-    while True:
-        try:
-            log = fs_local.boot(disk, f"fsids={phase}-{phase}", program="fs_epoch_read",
-                                service=service, cut=marker if cut else None)
-            break
-        except RuntimeError as error:
-            if "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
-                raise
-            time.sleep(.1)
+    log = fs_local.boot(disk, f"fsids={phase}-{phase}", program="fs_epoch_read",
+                        service=service, cut=marker if cut else None)
     assert marker in log, log[-5000:]
     subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
     print("\n".join(line for line in log.splitlines() if line.startswith("epoch:")), flush=True)
