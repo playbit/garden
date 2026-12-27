@@ -7,7 +7,7 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6
 
 -- branch, or revision when that is not zero, is what the order is about.
 -- seen is the revision a branch showed the person who starts another from it.
@@ -41,12 +41,14 @@ type Event = rec
 
 type Start = rec
   project int,
+  fresh bool,
   root std.fs.Root,
   orders rchan Order,
   events wchan Event
 
 fn main start Start = {
   var root = std.fs.Root { clone start.root.tx }
+  if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
   for order in start.orders {
     let status, made = perform (ref root) order
     let listed = order.kind != Find && list (ref root) start.project (clone start.events) == std.fs.Ok
@@ -205,10 +207,12 @@ fn result s ref std.fs.Session, events wchan Event, project int, folder std.fs.T
 -- A project Home was given. heard says that Home saw all of its branches
 -- once. ticket names the prompt that waits for the order under way. stale
 -- says that the last look failed, and partial that Home had no room for
--- every branch. more collects that during a look.
+-- every branch. more collects that during a look. bare says that a new
+-- project's first files could not be saved.
 type Project = rec
   name buffer 64 byte,
   filesystem arr 16 byte,
+  mine int,
   root opt std.fs.Root,
   orders opt wchan Order,
   running opt task int,
@@ -222,9 +226,10 @@ type Project = rec
   ticket int,
   more bool,
   stale bool,
-  partial bool
+  partial bool,
+  bare bool
 
-const LIMIT int = 4
+const LIMIT int = 8
 
 -- A counted buffer cannot hold channels, so count says how many there are.
 global all arr LIMIT Project
@@ -270,7 +275,8 @@ fn start i int = {
 -- The channels outlive the cell, so say when it is gone. The project
 -- keeps this task, as dropping it ends the cell.
 fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int = {
-  let child = spawn prog main Start { i, root, orders, clone events }
+  let fresh = all[i].mine > 0 && !kept[all[i].mine - 1].begun
+  let child = spawn prog main Start { i, fresh, root, orders, clone events }
   if let running = child then { let _ = await running }
   if send events Event { project = i, kind = Ended } then 1 else 0
 }
@@ -286,18 +292,25 @@ fn ended i int = {
   if p.acting then answered i std.fs.Offline 0
   p.acting = false
   p.looked = monotime ()
-  due = Some (p.looked + AGAIN * 1sec)
+  soon AGAIN
   std.ui.again ()
 }
 
 -- Ask again whoever has not listed a branch yet, or whose cell ended.
 fn advance = {
   due = None
+  while mounted < kept.len && count < LIMIT {
+    if !mount mounted then {
+      soon AGAIN
+      break
+    }
+    mounted = mounted + 1
+  }
   for i in 0..count {
     let lost = if all[i].orders then false else true
     if !lost && all[i].heard || all[i].looking then continue
     if monotime () < all[i].looked + AGAIN * 1sec then {
-      due = Some (all[i].looked + AGAIN * 1sec)
+      soon AGAIN
       continue
     }
     if lost then start i else { let _ = order i { } 0 0 }
@@ -313,12 +326,128 @@ fn waiting = {
       data.add128 (ref text) " has more branches than Home can show."
       std.ui.para text look.colors.quiet
     }
-    if all[i].heard then continue
-    var text = buffer 128 byte
-    data.add128 (ref text) all[i].name
-    data.add128 (ref text) " has not answered yet. Home keeps asking."
-    std.ui.para text look.colors.quiet
+    if !all[i].heard then asking all[i].name
   }
+  for i in mounted..kept.len { asking kept[i].name }
+}
+
+fn asking name str = {
+  var text = buffer 128 byte
+  data.add128 (ref text) name
+  data.add128 (ref text) " has not answered yet. Home keeps asking."
+  std.ui.para text look.colors.quiet
+}
+
+-- ---- Projects of this computer ----
+
+-- Home mounts these itself, as it mounts Personal: each is a program of its
+-- own name, so its saves are in a store that no other program can open.
+-- next is the first File ID that no mount was given. begun says that the
+-- first files are in place.
+type Kept = rec
+  id arr 16 byte,
+  next int,
+  name buffer 64 byte,
+  begun bool
+
+persist kept buffer Kept
+
+global volumes arr LIMIT opt cell
+
+-- How many of them were mounted. The main loop does that, as it waits.
+global mounted int
+
+-- The window whose page shows a new project once it is there.
+global maker int
+
+-- Whether nobody but the person at this computer has a version's project.
+fn local v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].mine > 0
+}
+
+fn bare v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].bare
+}
+
+-- False when it has to be asked again. Init starts no program while it
+-- waits for one to be built.
+-- A mount that ended may have used any ID it was given, so no other
+-- mount gets one of those.
+fn mount i int -> bool = {
+  var epoch = arr 16 byte
+  if !randombytes epoch then return false
+  let start = kept[i].next
+  if start > 9223372036854775807 - fs.tree.FILES then return false
+  kept[i].next = start + fs.tree.FILES
+  commit kept
+  let id = kept[i].id
+  let tx, rx = channel std.fs.Attach 1
+  let _, requests = channel drawings.volume.Request 1
+  if let child = serve i drawings.volume.Start { rx, id, start, try decode std.fs.Epoch epoch, true, requests } then {
+    volumes[i] = Some child
+    let _ = supply kept[i].name std.fs.Root { tx }
+    all[count - 1].mine = i + 1
+    return true
+  }
+  false
+}
+
+-- A program's store goes by its name, which the source has to spell out.
+-- Projects are never removed from the list, so each keeps its number.
+fn serve i int, start drawings.volume.Start -> opt cell = {
+  use drawings.volume
+  match i {
+    0 => spawn prog volume.main "project-1" start
+    1 => spawn prog volume.main "project-2" start
+    2 => spawn prog volume.main "project-3" start
+    3 => spawn prog volume.main "project-4" start
+    4 => spawn prog volume.main "project-5" start
+    5 => spawn prog volume.main "project-6" start
+    6 => spawn prog volume.main "project-7" start
+    7 => spawn prog volume.main "project-8" start
+    _ => None
+  }
+}
+
+fn create pane ref files.Browser = {
+  let text = pane.input[0..pane.field.len]
+  if !valid text then return tell pane "Use one name of at most 64 bytes, without a slash."
+  for i in 0..count {
+    if data.same all[i].name text then return tell pane "That name is already taken."
+  }
+  for k in kept { if data.same k.name text then return tell pane "That name is already taken." }
+  if count + kept.len - mounted >= LIMIT then return tell pane "Home holds as many projects as it can."
+  var k = Kept { next = 2 }
+  if !randombytes k.id then return tell pane "Could not make a project. Try again."
+  data.add (ref k.name) text
+  push kept k
+  commit kept
+  maker = pane.window
+  soon 0
+  pane.editing = files.Browse
+  if frame.front () == pane.window then std.ui.letgo ()
+  std.ui.again ()
+}
+
+-- The person who made a project may have gone elsewhere meanwhile.
+fn welcome p ref Project = {
+  let pane = files.bywindow maker
+  maker = 0
+  if pane.place.id != files.SYSTEMS || pane.editing != files.Browse then return
+  let v = views.find { filesystem = p.filesystem, branch = std.fs.MAIN }
+  if v > 0 then files.reveal pane (views.top v)
+}
+
+fn begun i int, status std.fs.Status = {
+  let p = ref all[i]
+  std.ui.again ()
+  if p.mine == 0 then return
+  p.bare = status != std.fs.Ok
+  if p.bare then return
+  kept[p.mine - 1].begun = true
+  commit kept
 }
 
 -- An action waits behind a look that is under way, and nothing else.
@@ -364,6 +493,9 @@ fn silent v int -> bool = {
   for j in 0..count {
     if !all[j].heard && data.same all[j].name (views.title (views.home v)) then return true
   }
+  for j in mounted..kept.len {
+    if data.same kept[j].name (views.title (views.home v)) then return true
+  }
   false
 }
 
@@ -374,6 +506,12 @@ const AGAIN int = 2
 -- When a page wants to be drawn again to look.
 global due opt MonoTime
 
+fn soon seconds int = {
+  let when = monotime () + seconds * 1sec
+  if let t = due then if t <= when then return
+  due = Some when
+}
+
 fn shown v int = {
   let i = if v == views.PERSONAL then -1 else find (views.filesystem v)
   if i < 0 then return
@@ -383,7 +521,7 @@ fn shown v int = {
   let p = ref all[i]
   let next = p.looked + AGAIN * 1sec
   if !p.looking && monotime () >= next then { let _ = order i { } 0 0 }
-  due = Some (monotime () + AGAIN * 1sec)
+  soon AGAIN
 }
 
 fn take event opt Event = {
@@ -393,6 +531,7 @@ fn take event opt Event = {
   }
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
+  if e.kind == Begin then return begun e.project e.status
   if e.branch != 0 then return arrive e.project e
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
@@ -401,7 +540,7 @@ fn take event opt Event = {
   p.stale = !e.listed
   settle e.project e.listed
   if e.kind == Close && e.status == std.fs.Ok then gone (views.find { filesystem = p.filesystem, branch = e.made })
-  if !p.heard then due = Some (monotime () + AGAIN * 1sec)
+  if !p.heard then soon AGAIN
   if e.kind != List then answered e.project e.status e.made
 }
 
@@ -411,6 +550,7 @@ fn settle i int, whole bool = {
   if whole then {
     p.heard = true
     p.partial = p.more
+    if p.mine == kept.len && maker != 0 then welcome p
   }
   p.more = false
   for v in views.PERSONAL + 1..views.all.len {
@@ -507,6 +647,11 @@ fn tell pane ref files.Browser, text str = {
 }
 
 -- A name is one part. With a slash the branch would land inside another.
+fn valid text str -> bool = {
+  for b in text { if b == 47 || b < 32 then return false }
+  text.len > 0 && text.len <= 64
+}
+
 fn submit pane ref files.Browser, action files.Action = {
   let v = (views.node pane.place.id).view
   let i = find (views.filesystem v)
@@ -515,9 +660,7 @@ fn submit pane ref files.Browser, action files.Action = {
   let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
   let text = pane.input[0..pane.field.len]
-  var valid = text.len > 0 && text.len <= 64
-  for b in text { if b == 47 || b < 32 then valid = false }
-  if kind != Close && !valid then return tell pane (refusal std.fs.Invalid)
+  if kind != Close && !valid text then return tell pane (refusal std.fs.Invalid)
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
   data.add (ref o.name) text
   asks pane i o

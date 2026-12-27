@@ -2030,7 +2030,7 @@ that directory and makes these changes. A slow project therefore keeps no
 other waiting while Home lists it. While one of its pages is on screen
 Home looks again every two seconds, because a wait covers one file and
 there is none for a directory. A project that has not answered yet is
-asked as often, and File Systems names it. Home shows four projects and
+asked as often, and File Systems names it. Home shows eight projects and
 127 versions of all of them together, and File Systems says when a
 project has more. A closed
 branch and an opened revision count until Home starts again.
@@ -2168,10 +2168,24 @@ review replaces no running program. Choosing one as the replacement for
 an installed program is a separate step that Home does not have yet.
 Home knows what it started until it starts again.
 
-An installed desktop does not hand Home a project yet. The
-scenarios for [versions](running.md#two-versions-of-a-project-in-home) and
-for [a review](running.md#reviewing-a-branch-in-home) supply the root of
-a real one. Opening a file and reading a folder still take Home's
+**New Project...** on File Systems' page takes a name and opens the
+project's Main. It starts with `app.g`, a window that says hello, and
+`bindings`, which names the [library](source.md) its files may use. That
+library stays as it was when the project was made, so an update of Garden
+changes nothing in the project. Home keeps the list of its projects in
+its own store and starts one filesystem cell for each. Every cell has a
+name of its own, so no program but that one can open its store. A stopped
+start is done again at the next one. Home keeps eight projects, on this
+computer only, and cannot delete or rename one or send it to anybody yet.
+The pages of such a project say that its saves stay on this computer.
+
+[One scenario](running.md#a-project-on-an-installed-garden) goes through
+all of this on an installed Garden, with a restart in the middle. Those
+for [versions](running.md#two-versions-of-a-project-in-home) and
+for [a review](running.md#reviewing-a-branch-in-home) give Home the root
+of a project that somebody else also uses.
+
+Opening a file and reading a folder still take Home's
 one file worker, so a project that is slow to open also holds up
 Personal.
 

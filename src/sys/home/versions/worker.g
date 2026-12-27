@@ -52,11 +52,19 @@ fn run start ref Start -> Report = {
     sent = std.gateway.next sent files.len
     if sent == files.len then {
       r.ran = answer >= 0
-      if r.ran then for b in program { push r.programs b } else note (ref r) sys.review.said
+      if r.ran then for b in program {
+        push r.programs b
+      } else note (ref r) (if sys.review.said.len > 0 then sys.review.said else refused answer)
       return r
     }
     if answer != std.gateway.SOURCE_CONTINUE then return Report { status = fs.Unavailable }
   }
+}
+
+-- The files were built and the program was not started. A desktop whose
+-- gateway cannot start programs answers INVALID.
+fn refused answer int -> str = {
+  if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and run again." else "This was built, but it could not be started. Run again to retry."
 }
 
 fn stopped status std.fs.Status -> Report = {

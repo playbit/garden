@@ -549,7 +549,9 @@ fn state v int -> str = {
   if all[v].closed then return "This branch is closed. Its conversation can still be read."
   if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
-  if all[v].source != PERSONAL then return "Everyone who has this project can open and edit this result."
+  if all[v].source != PERSONAL then return if projects.local v then "This result is only on this computer. You can open and edit it." else "Everyone who has this project can open and edit this result."
+  if projects.bare v then return "The first files of this project could not be saved. Home tries again the next time it starts."
+  if projects.local v then return "What is saved here is only on this computer."
   if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
   "Everyone who has this project can see what is saved here."
 }
