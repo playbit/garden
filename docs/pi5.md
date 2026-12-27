@@ -170,8 +170,11 @@ readback. See [commands and timings](running.md#paired-pi-5-development-image).
 ## Change boot modes deliberately
 
 On a configured standalone board, a cold start loads the saved Garden
-image. The development image uses a separate one-shot trial. Moving
-between them ends the running session. A RAM store loses its changes.
+image. Check `garden/garden.txt` in the boot partition. With
+`store=/sd/garden-dev/store` it boots the desktop selected on the Pi.
+The separate one-shot image may use that same store. Do not replace
+its profile or mix builds with a different Bedrock or compiler.
+Switching images ends the running session. A RAM store loses its changes.
 
 1. To return to Pi OS from paired Garden, run
    `python3 host/pi5/debug.py reboot`. If control is unavailable on
