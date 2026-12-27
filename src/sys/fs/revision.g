@@ -219,7 +219,7 @@ fn late after int -> int, Tips = {
       if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp || assigned f.id then continue
       if let tips = named f.fields.body then {
         if !latein f.id i tips then continue
-        if f.id != id then trim tokens
+        if f.id != id then tokens = buffer fs.Token
         id = f.id
         for t in tips {
           push tokens t
