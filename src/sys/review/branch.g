@@ -6,8 +6,9 @@
 -- What is asked comes from the target as it is now, the source and the
 -- candidate, so a change of either side that the candidate lacks is always
 -- a question. So is a person's own code when a name in it has a second
--- answer on any of them. The record adds the answers, and the joins, which
--- alone still know a meaning that is gone from all three.
+-- answer on any of them. The record adds the answers, and the joins. They
+-- alone still know a meaning that is gone from all three, and what the
+-- target took back.
 --
 -- start or resume. Then while prepare says Ok, ask Source with wanted and
 -- settle. To judge, look, then for each of count () load, ask Source and
@@ -43,7 +44,7 @@ global planning Planning
 global chosen Choice
 
 -- When project.stopped names a file, the side that has it: a person settles
--- two versions there.
+-- two versions there. BASE is what two revisions share, which nobody edits.
 global stopped_in int
 
 -- What the next request picks for the source.
@@ -133,6 +134,7 @@ fn unchecked = {
   trim checked
   trim main
   trim passed
+  afresh ()
   planning = Nothing
 }
 
@@ -182,8 +184,9 @@ fn has c ref std.fs.Session, all str, part str -> std.fs.Status, bool = {
 
 -- Give sys.review a target, a source and what they share, and checked too
 -- when judging. Everything is read here, so an input that is missing or has
--- two versions of a file stops a review before the candidate changes.
-fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, judging bool -> std.fs.Status = {
+-- two versions of a file stops a review before the candidate changes. In a
+-- join after the first, mine, the candidate is what takes something in.
+fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine bool, judging bool -> std.fs.Status = {
   use std.fs
   reset ()
   let known, base = fs.common c target source
@@ -191,7 +194,8 @@ fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, judg
   if base.len <= 8 then return stop "base" fs.Missing
   for i in 0..5 {
     if i > SOURCE && !judging then break
-    let what = if i == BASE then "base" else if i == TARGET then "target" else if i == SOURCE then "source" else "candidate"
+    let side = if i > CANDIDATE || i == TARGET && mine then CANDIDATE else if i == SOURCE && !same source (record.bytes record.current.source) then TARGET else i
+    let what = if side == BASE then "base" else if side == TARGET then "target" else if side == SOURCE then "source" else "candidate"
     var bytes = buffer byte
     if i == BASE then put (ref bytes) base else if i == TARGET then put (ref bytes) target else if i == SOURCE then put (ref bytes) source else put (ref bytes) checked
     let pinned = pin c bytes
@@ -201,7 +205,7 @@ fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, judg
     var s = try grant
     var set = buffer byte
     let read = project.read s (i > CANDIDATE) (ref set)
-    stopped_in = i
+    stopped_in = side
     if read != fs.Ok then return read
     if i <= CANDIDATE then give i set else {
       trim whole
@@ -262,7 +266,7 @@ fn prepare c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
     let kept = if j.first then keep c else fs.Ok
     if kept != fs.Ok then return kept
   }
-  let read = view c root (record.bytes j.had) (record.bytes j.took) false
+  let read = view c root (record.bytes j.had) (record.bytes j.took) (!j.first) false
   if read != fs.Ok then return read
   let fits = pin c (joined (record.bytes j.had) (record.bytes j.took))
   if fits != fs.Ok then return stop "candidate" fits
@@ -294,20 +298,21 @@ fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
 }
 
 -- The comparisons that a candidate is judged by. The first is of the target
--- and the source, and asks everything. The others are its joins, which only
--- ask about code that means something else since. Several can ask about one
+-- and the source, and asks everything. The others are its joins, newest
+-- first, and ask what sys.review.comparison says. Several can ask about one
 -- caller. The question then has one key, and one answer settles it.
 fn count -> int = 1 + record.joins.len
 
--- Give sys.review one comparison to ask about.
+-- Give sys.review one comparison to ask about. Each needs the answers of
+-- those before it, so the first time through they go in order.
 fn load c ref std.fs.Session, root ref std.fs.Root, i int -> std.fs.Status = {
-  if checked.len == 0 || i < 0 || i >= passed.len then return stop "candidate" std.fs.Invalid
+  if checked.len == 0 || i < 0 || i >= passed.len || i > answered then return stop "candidate" std.fs.Invalid
   planning = Nothing
   loaded = i
   var j = record.Join { had = record.named main, took = record.current.source }
-  if i > 0 then j = record.joins[i - 1]
-  let read = view c root (record.bytes j.had) (record.bytes j.took) true
-  earlier = i > 0
+  if i > 0 then j = record.joins[record.joins.len - i]
+  let read = view c root (record.bytes j.had) (record.bytes j.took) (i > 0 && !j.first) true
+  comparison = i
   read
 }
 
@@ -321,7 +326,8 @@ fn judged -> bool = {
 
 -- Give a question of the first comparison to the target or the source.
 -- Only a conflict has a side to take. The answer stands once the candidate
--- has that side's text, so look again before publish.
+-- has that side's text, so look again before publish. The caller keeps the
+-- record then, since settle only saves one for a join.
 fn take item Item, choice Choice -> std.fs.Status = {
   if planning != Nothing || checked.len == 0 || loaded != 0 || choice == Accepted || item.kind != Conflict && item.kind != Whole then return stop "choice" std.fs.Invalid
   decide item (if choice == Source then Target else Source)
@@ -357,7 +363,7 @@ fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
     if planning == This then half = plans.len
     if planning == This then wanted = later else wanted = Picks { }
   }
-  let read = view c root main (record.bytes record.current.source) (planning == Merge)
+  let read = view c root main (record.bytes record.current.source) false (planning == Merge)
   if read != fs.Ok then return read
   if planning == Merge then {
     var mine = buffer byte
@@ -377,7 +383,8 @@ fn select_more c ref std.fs.Session, entry std.fs.FileRef, was str, bytes str ->
 
 -- Write the plan that Source just made, for a join or for the side that
 -- take gave a question to. What a person saved since then stays, and what
--- it lacks is asked about.
+-- it lacks is asked about. Conflict means that a person saved or renamed a
+-- file during this, or has two versions of it. Prepare again after either.
 fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
   let joining = planning == Joining
@@ -408,6 +415,7 @@ fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   var plan = buffer byte
   put (ref plan) planned
   let written = project.write work plan both target source
+  stopped_in = CANDIDATE
   unchecked ()
   forget ()
   if written != fs.Ok || !joining then return written
