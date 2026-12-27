@@ -1,5 +1,9 @@
 -- The caller supplies two sessions rooted at the selected file. Closing a
--- window is a request so the editor can keep an unsaved draft alive.
+-- window is a request so the editor can keep an unsaved draft alive. A file
+-- with several saved versions needs one to begin from, and the same goes
+-- while the editor is open. A draft stays until the person decides.
+type Ask = rec close bool, begin document.Version
+
 type Open = rec
   grant std.fs.Session,
   watch std.fs.Session,
@@ -7,7 +11,7 @@ type Open = rec
   name buffer 255 byte,
   out wchan std.scene.Msg,
   inbox rchan std.scene.Msg,
-  close rchan bool
+  asks rchan Ask
 
 global name buffer 255 byte
 global status std.fs.Status
@@ -39,6 +43,10 @@ fn main request Open = {
   let _ = spawn coro observe watch requests reply
   var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
+  select {
+    recv q.asks what => asked (try what)
+    default => { }
+  }
   status = document.refresh (ref s)
   loop {
     if !sleeping && !check then if let seen = document.seen then {
@@ -73,13 +81,18 @@ fn main request Open = {
           ui.again ()
         }
       }
-      recv q.close message => {
-        let _ = try message
-        closing = true
-        ui.again ()
-      }
+      recv q.asks what => asked (try what)
     }
   }
+}
+
+fn asked what Ask = {
+  var ask = what
+  if ask.close then closing = true else {
+    status = document.take (ref ask.begin)
+    part = 0
+  }
+  std.ui.again ()
 }
 
 const INK u64 = 0x3C00000000000000
@@ -98,7 +111,7 @@ fn message -> str = {
   use std.fs
   match status {
     fs.Missing | fs.Denied => "File removed or access lost. Reopen from the owner."
-    fs.Conflict => "Conflicting versions. Check the file again."
+    fs.Conflict => "People saved this file apart. Its page in Home shows every version."
     fs.Invalid => "Expected UTF-8 text with LF line endings."
     fs.Full => "Out of space or file exceeds 4096 bytes."
     fs.Offline => "Disconnected. Reopen to verify the saved version."
@@ -165,7 +178,7 @@ fn screen = {
         if button 7 "Discard" false then quit = true
       }
     } else if document.loaded then {
-      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.joined then "Not saved yet. Saving replaces the versions that Home showed." else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
     }
   }
 }
@@ -188,7 +201,7 @@ fn compare = {
   ui.key (100 + document.offer)
   ui.box { w = ui.FILL, gap = 8 } {
     ui.box { row = true, gap = 8, across = ui.Center } {
-      ui.text "Newer file" INK
+      ui.text (if document.joins then "The version you chose in Home" else "Newer file") INK
       if start > 0 && button 9 "Previous" false then {
         part = part - 1
         ui.again ()

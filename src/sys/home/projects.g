@@ -7,11 +7,14 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6 | Files#7 | Piece#8
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6 | Files#7 | Piece#8 | Versions#9 | Keep#10
 
 -- branch, or revision when that is not zero, is what the order is about.
 -- seen is the revision a branch showed the person who starts another from it.
 -- ask and text are an agent's request about the branch's files (edit).
+-- To keep one version of a file seen is that version's bytes, and expected
+-- the file's revision with every version that the person saw. window asks for
+-- a page's versions.
 type Order = rec
   kind OrderKind,
   branch int,
@@ -20,16 +23,23 @@ type Order = rec
   name buffer 64 byte,
   request std.fs.RequestId,
   ask std.gateway.ThreadFiles,
-  text str
+  text str,
+  file int,
+  expected std.fs.Token,
+  window int
 
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
 -- that a Fork started, a Close ended, or that a Fork could not start from
--- because its saves made apart cannot be joined. merged says that Main has every
+-- because its saves made apart cannot be joined, which crowded says of a
+-- branch. merged says that Main has every
 -- save from here. reviews is the branch whose work a review's result takes
 -- in, and name is then the review's. After Files, made is how many entries
 -- or bytes there were, or why not. A Piece has one entry's name or some of
--- a file's bytes as text, with its size and the file's token.
+-- a file's bytes as text, with its size and the file's token. answer has a
+-- file's versions. late says that branch was closed, and that revision has
+-- the saves that came to it afterwards. A str here would take one of the
+-- cell's 64 data stacks for each Event that a task holds.
 type Event = rec
   project int,
   kind OrderKind,
@@ -38,6 +48,7 @@ type Event = rec
   filesystem arr 16 byte,
   revision std.fs.Digest,
   apart bool,
+  crowded bool,
   merged bool,
   reviews int,
   status std.fs.Status,
@@ -46,7 +57,11 @@ type Event = rec
   token std.fs.Token,
   size int,
   folder bool,
-  text str
+  text buffer std.gateway.THREAD_PIECE_MAX byte,
+  file int,
+  window int,
+  answer apart.Answer,
+  late bool
 
 type Start = rec
   project int,
@@ -59,6 +74,10 @@ fn main start Start = {
   var root = std.fs.Root { clone start.root.tx }
   if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
   for order in start.orders {
+    if order.kind == Versions then {
+      if !send start.events Event { project = start.project, kind = Versions, branch = order.branch, revision = order.revision, file = order.file, window = order.window, answer = apart.read (ref root) order } then return
+      continue
+    }
     if order.kind == Files then {
       let made = edit.perform (ref root) order start.project (clone start.events)
       if !send start.events Event { project = start.project, kind = Files, made = made } then return
@@ -77,6 +96,7 @@ fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
     let found, _ = fs.exact root order.revision
     return crowded found, 0
   }
+  if order.kind == Keep then return apart.keep root order, 0
   let status, grant = fs.session root
   if status != fs.Ok then return crowded status, 0
   var s = try grant
@@ -136,7 +156,8 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
   let status, grant = fs.readonly root 1
   if status != fs.Ok then return status
   var s = try grant
-  let _, main = fs.selected (ref s) fs.MAIN
+  let known, main = whole (ref s)
+  if known != fs.Ok then return known
   if !std.ap.equal main base then {
     trim compared
     base = main
@@ -162,7 +183,29 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
       if closed.status != fs.Ok then return closed.status
     }
   }
-  fs.Ok
+  var last = 0
+  loop {
+    let more, id, bytes = fs.late (ref s) last
+    if more == fs.Missing then return fs.Ok
+    if more != fs.Ok then return more
+    if !send events Event { project = project, branch = id, revision = sha256 bytes, late = true } then return fs.Offline
+    last = id
+  }
+}
+
+-- What Main has. When its saves cannot be joined this is one of them. Main
+-- has all that this one has, and may have more.
+fn whole s ref std.fs.Session -> std.fs.Status, std.fs.Revision = {
+  use std.fs
+  let status, joined = fs.selected s fs.MAIN
+  if status == fs.Ok then return status, joined
+  var bytes = buffer 80 byte
+  let f = fs.lookup s fs.MAIN
+  if f.status != fs.Ok then return f.status, bytes
+  var head = arr 80 byte
+  let read, n = fs.read s f.file 0 head
+  for b in head[0..n] { push bytes b }
+  return read, bytes
 }
 
 fn has s ref std.fs.Session, bytes str -> bool = {
@@ -180,7 +223,8 @@ fn has s ref std.fs.Session, bytes str -> bool = {
 -- Two devices that saved apart leave two saves, or two assignments. Full
 -- means more than one revision can join, and Invalid that something other
 -- than a branch was saved there too (docs/store.md). Neither says anything
--- about the others.
+-- about the others. Then e.revision is of the entry with all its saves. It
+-- names nothing to open, and changes with every save.
 fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Token, info std.fs.FileInfo, name str, reviews int -> std.fs.Status = {
   use std.fs
   if !fs.hasblob info then return fs.Ok
@@ -191,14 +235,17 @@ fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Tok
   var bytes = buffer 80 byte
   for b in head[0..n] { push bytes b }
   let more, _ = fs.head s file 1
+  var one = true
   if more == fs.Ok then {
     let all, joined = fs.selected s info.file
     if all != fs.Ok && all != fs.Full && all != fs.Invalid then return all
-    if all == fs.Ok then bytes = joined
-    e.apart = all != fs.Ok || bytes.len > 32
+    one = all == fs.Ok
+    if one then bytes = joined
+    e.apart = !one || bytes.len > 32
   }
-  e.revision = sha256 bytes
-  e.merged = has s bytes
+  e.revision = if one then sha256 bytes else sha256 (encode info.revision)
+  e.crowded = !one
+  e.merged = one && has s bytes
   for b in name { push e.name b }
   if send events e then fs.Ok else fs.Offline
 }
@@ -233,6 +280,7 @@ type Project = rec
   running opt task int,
   looking bool,
   acting bool,
+  reading bool,
   editing bool,
   looked MonoTime,
   sent int,
@@ -243,8 +291,16 @@ type Project = rec
   more bool,
   stale bool,
   partial bool,
-  bare bool
+  bare bool,
+  late buffer LATES Late,
+  later buffer LATES Late
 
+-- Saves that reached a closed branch and that no close of it had seen. No
+-- branch has them until somebody starts one from revision. A look collects
+-- them in later, and its end shows them.
+type Late = rec branch int, revision std.fs.Digest
+
+const LATES int = 8
 const LIMIT int = 8
 
 -- A counted buffer cannot hold channels, so count says how many there are.
@@ -305,6 +361,8 @@ fn ended i int = {
   settle i false
   p.done = p.sent
   p.looking = false
+  p.reading = false
+  apart.lost i
   p.editing = false
   if p.acting then answered i std.fs.Offline 0
   p.acting = false
@@ -326,8 +384,9 @@ fn advance = {
   for i in 0..count {
     let lost = if all[i].orders then false else true
     if !lost && all[i].heard || all[i].looking then continue
-    if monotime () < all[i].looked + AGAIN * 1sec then {
-      soon AGAIN
+    let next = all[i].looked + AGAIN * 1sec
+    if monotime () < next then {
+      by next
       continue
     }
     if lost then start i else { let _ = order i { } 0 0 }
@@ -467,11 +526,11 @@ fn begun i int, status std.fs.Status = {
   commit kept
 }
 
--- One look, one action of a person's and one request of an agent's can be
--- under way, and the channel has room for all three.
+-- One look or page's read, one action of a person's and one request of an
+-- agent's can be under way, and the channel has room for all three.
 fn order i int, o Order, window int, ticket int -> bool = {
   let p = ref all[i]
-  if if o.kind == Files then p.editing else p.acting || o.kind == List && p.looking then return false
+  if if o.kind == Files then p.editing else p.acting || o.kind == List && (p.looking || p.reading) then return false
   select {
     send p.orders o ok => if !ok then return false
     default => return false
@@ -488,6 +547,18 @@ fn order i int, o Order, window int, ticket int -> bool = {
   }
   p.looked = monotime ()
   true
+}
+
+-- A page's read starts when no look and nothing that a person asked for is
+-- under way, so that what a person asks for always finds room behind it.
+fn fetch i int, o Order -> bool = {
+  if i < 0 || all[i].acting || all[i].looking || all[i].reading then return false
+  let p = ref all[i]
+  select {
+    send p.orders o ok => p.reading = ok
+    default => { }
+  }
+  p.reading
 }
 
 -- A look says what was saved before it began. What a person asks for has to
@@ -528,8 +599,9 @@ const AGAIN int = 2
 -- When a page wants to be drawn again to look.
 global due opt MonoTime
 
-fn soon seconds int = {
-  let when = monotime () + seconds * 1sec
+fn soon seconds int = by (monotime () + seconds * 1sec)
+
+fn by when MonoTime = {
   if let t = due then if t <= when then return
   due = Some when
 }
@@ -542,24 +614,27 @@ fn shown v int = {
   }
   let p = ref all[i]
   let next = p.looked + AGAIN * 1sec
-  if !p.looking && monotime () >= next then { let _ = order i { } 0 0 }
+  if !p.looking && monotime () < next then return by next
+  if !p.looking then { let _ = order i { } 0 0 }
   soon AGAIN
 }
 
-fn take event opt Event = {
-  let e = if let value = event then value else {
-    events = None
-    return
-  }
+-- A project that is slow to look leaves time for a page's read too.
+fn take e ref Event = {
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
   if e.kind == Begin then return begun e.project e.status
   if e.kind == Files then p.editing = false
   if e.kind == Files || e.kind == Piece then return
+  if e.kind == Versions then {
+    p.reading = false
+    return apart.take e
+  }
   if e.branch != 0 then return arrive e.project e
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
   p.done = p.done + 1
+  p.looked = monotime ()
   std.ui.again ()
   p.stale = !e.listed
   settle e.project e.listed
@@ -574,9 +649,11 @@ fn settle i int, whole bool = {
   if whole then {
     p.heard = true
     p.partial = p.more
+    p.late = p.later
     if p.mine == kept.len && maker != 0 then welcome p
   }
   p.more = false
+  trim p.later
   for v in views.PERSONAL + 1..views.all.len {
     if views.exact v || !std.ap.equal views.all[v].selector.filesystem p.filesystem then continue
     if whole && !views.all[v].arrived then gone v
@@ -587,8 +664,12 @@ fn settle i int, whole bool = {
 
 -- The result of a finished review only gets a row if it had one. Branches
 -- come first, so an unfinished review without one is of a closed branch.
-fn arrive i int, e Event = {
+fn arrive i int, e ref Event = {
   let p = ref all[i]
+  if e.late then {
+    if p.later.len < LATES then push p.later Late { e.branch, e.revision }
+    return
+  }
   p.filesystem = e.filesystem
   let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
   var v = views.find s
@@ -596,7 +677,7 @@ fn arrive i int, e Event = {
   if e.reviews != 0 then {
     if v < 0 && e.merged then return
     var source = views.find { filesystem = e.filesystem, branch = e.reviews }
-    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name "Closed branch" views.PERSONAL
+    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name (nameless e.reviews) views.PERSONAL
     if source < 0 then {
       p.more = true
       return
@@ -609,9 +690,14 @@ fn arrive i int, e Event = {
     return
   }
   views.saved v name e.revision e.apart
+  views.all[v].crowded = e.crowded
   views.all[v].merged = e.merged
   views.all[v].arrived = true
 }
+
+-- A closed branch whose name Home never saw. Its number stays its own, on
+-- every computer that has the project.
+fn nameless branch int -> buffer 64 byte = look.num "Closed branch " branch
 
 fn gone v int = {
   if v < 0 || views.all[v].closed then return
@@ -638,6 +724,7 @@ fn busy v int -> bool = {
 
 fn warning action files.Action, v int -> str = match action {
   files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
+  files.KeepVersion => if local v then "It becomes this file's text. The other versions stay in the project's history." else "It becomes this file for everyone who has this project. The other versions stay in the project's history."
   files.CloseBranch => "Its saves stay in the project's history and its conversation can still be read. Windows open on it can no longer save."
   _ => "Links to it and its conversation keep working."
 }
@@ -682,8 +769,15 @@ fn submit pane ref files.Browser, action files.Action = {
   let i = find (views.filesystem v)
   if i < 0 || waits pane i then return
   let s = views.all[v].selector
-  let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else Close
+  let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else if action == files.KeepVersion then Keep else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
+  if kind == Keep then {
+    let p = apart.page pane (views.node pane.place.id).entry.id
+    o.file = p.file
+    o.seen = p.chosen
+    o.expected = p.expected
+    return asks pane i o
+  }
   let text = pane.input[0..pane.field.len]
   if kind != Close && !valid text then return tell pane (refusal std.fs.Invalid)
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
@@ -706,18 +800,27 @@ fn refusal status std.fs.Status -> str = {
   }
 }
 
--- Home stays where it is while a prompt is open.
+-- Home stays where it is while a prompt is open. A refused choice between
+-- versions was between others than the page shows now, so its prompt ends.
 fn answered i int, status std.fs.Status, made int = {
+  use std.fs std.ui
   let p = ref all[i]
   let pane = files.bywindow p.window
-  std.ui.again ()
+  ui.again ()
   if pane.ticket != p.ticket || pane.editing == files.Browse then return
-  if status == std.fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
-  if status != std.fs.Ok then return tell pane (refusal status)
+  if status == fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
+  if status == fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
+  let chose = pane.editing == files.KeepVersion
+  if status == fs.Conflict && chose then {
+    pane.editing = files.Browse
+    return launch.note pane.window "Another save of this file arrived first, so nothing changed. This page shows what is here now."
+  }
+  if status != fs.Ok then return tell pane (refusal status)
+  if chose then launch.note pane.window ""
   let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
   if v < 0 then return tell pane "The branch was made. Home will show it when it can."
   pane.editing = files.Browse
-  if frame.front () == p.window then std.ui.letgo ()
+  if frame.front () == p.window then ui.letgo ()
   if v > 0 then files.reveal pane (views.top v)
 }
 
@@ -730,6 +833,8 @@ fn seek pane ref files.Browser, s views.Selector = {
   if i < 0 then return tell pane NOTHING
   if !waits pane i then asks pane i { kind = Find, revision = s.revision }
 }
+
+const CROWDED str = "Home shows as many versions as it can. It can open this after a restart."
 
 -- The row for one revision, made when Home has not shown it yet.
 fn reveal i int, revision std.fs.Digest -> int = {
@@ -744,7 +849,7 @@ fn reveal i int, revision std.fs.Digest -> int = {
 }
 
 -- The person may have cancelled or typed another link meanwhile.
-fn found e Event = {
+fn found e ref Event = {
   let p = ref all[e.project]
   let pane = files.bywindow p.window
   std.ui.again ()
@@ -754,7 +859,46 @@ fn found e Event = {
   if e.status == std.fs.Missing then return tell pane NOTHING
   if e.status == std.fs.Busy then return tell pane (refusal e.status)
   if e.status != std.fs.Ok then return tell pane "The project did not answer. Try the link again."
-  if reveal e.project s.revision < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
+  if reveal e.project s.revision < 0 then return tell pane CROWDED
   if files.busy then return tell pane "Home is busy. Try again."
   files.ask pane files.OpenLink
+}
+
+-- ---- Saves that came after a close ----
+
+fn late v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].late.len > 0
+}
+
+-- On the project's page. Home knows a closed branch's name only when it
+-- showed the branch before it was closed or keeps its conversation.
+fn lates pane ref files.Browser, v int = {
+  let i = find (views.filesystem v)
+  if i < 0 then return
+  for k in 0..all[i].late.len {
+    use std.ui
+    let one = all[i].late[k]
+    let known = views.find { filesystem = all[i].filesystem, branch = one.branch }
+    let named = known >= 0 && !data.same views.all[known].name (nameless one.branch)
+    var text = buffer 512 byte
+    data.addtext (ref text) (if named then views.all[known].name else "A branch")
+    data.addtext (ref text) " was closed, and saves made in it while apart arrived afterwards. They are in no branch. Start one from them to go on with that work."
+    if !named then {
+      data.addtext (ref text) " Home does not know the closed branch's name, only its number, "
+      data.addtext (ref text) (look.num2 one.branch ".")
+    }
+    ui.key (200 + k)
+    ui.box (apart.card false) {
+      ui.para text look.colors.text
+      if files.button 1 "New Branch..." ui.icons.Branch false && pane.editing == files.Browse then {
+        let made = reveal i one.revision
+        if made < 0 then launch.note pane.window CROWDED else {
+          files.reveal pane (views.top made)
+          files.edit pane files.NewBranch ""
+        }
+      }
+    }
+  }
+  if all[i].late.len > 0 then launch.refusal pane.window
 }

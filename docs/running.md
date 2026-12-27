@@ -2644,6 +2644,20 @@ newer save must still be outstanding.
 `./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
 on for the cells that review and run. Expect `home_relay: ok`.
 
+### Settling saves made apart in Home
+
+After `gmake`, run `python3 tests/home-apart.py --out /tmp/apart` for
+[files with several versions](home.md#several-versions-of-one-project) and
+for saves that reach a closed branch. [The fixture](../tests/fixtures/home_apart.g)
+writes the saves of four computers into journals of their own and brings
+their records together while Home runs, which no peer connection does here.
+Two texts, a file in a folder, a file that is no text and a drawing are each
+settled by keeping one version or by a save in the text editor. A third
+version arrives after the person chose, and that older choice must not
+replace it. The branch must then be read for a run and reviewed. After a
+restart the late saves must still be reported, and no more once a branch has
+them.
+
 ### A project on an installed Garden
 
 After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
@@ -2696,7 +2710,7 @@ and paste stay within this window.
 
 The [supplier](../src/tests/text_editor/window.g) creates the file and passes
 two sessions rooted there, its filesystem and file IDs, a display name, the
-scene connection and a close channel to
+scene connection and a channel for what it asks of the editor to
 [`sys.text_editor.main`](../src/sys/text_editor.g). The filesystem grant
 also covers descendants. Only supply a file whose subtree may be shared.
 One session handles reads and conditional writes. A second, read-only
@@ -2707,9 +2721,11 @@ the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
 
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
-tabs and LF. It refuses aliases, concurrent content heads, binary data,
-CRLF and oversized files. A successful save means the synchronous close
-succeeded. After disconnection reopen to check the outcome.
+tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
+file with several saved versions opens with the one that its supplier
+passes, and a save replaces the versions that were there then. A successful
+save means the synchronous close succeeded. After disconnection reopen to
+check the outcome.
 
 Run the [two-program test](../src/tests/text_editor.g) without a display.
 

@@ -2166,9 +2166,11 @@ that on. The page has room for at most 48 rows. Open questions come first,
 and answering some shows the next.
 
 Two things stop a review: an alias among the project's files, and a file
-with two unmerged saves in one version. The page names the file and the
-version that has it. A review cannot be discarded yet. After Anna's
-branch was closed its unfinished reviews are under **Closed branch**.
+with several versions in one branch. The page names the file and the
+version that has it. **Show File** leads to such a file's page. A review
+cannot be discarded yet. After Anna's branch was closed its unfinished
+reviews stay under its row. A Home that never saw the branch open calls it
+**Closed branch 12**, by the number that it has on every computer.
 
 **Run** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in
@@ -2195,6 +2197,58 @@ Home gave that one file, and only the review writes to Main. Finishing a
 review replaces no running program. Choosing one as the replacement for
 an installed program is a separate step that Home does not have yet.
 Home knows what it started until it starts again.
+
+Ann and Ben change `notes.txt` on one branch while they cannot reach each
+other. Once they meet again the project has both saves and the file has no
+text of its own. The branch's page lists every such file, also one in a
+folder, and **Run** and a review stop at it. The file's page shows each
+version with its time and size, in the same room and with the same buttons.
+Home does not say which is newer or better. Their order comes from their
+bytes, so it is the same for everybody.
+
+```mermaid
+sequenceDiagram
+  participant H as Home
+  participant P as Project's cell
+  participant F as Project
+  H->>P: the versions of notes.txt on Anna
+  P->>F: every current save of the file
+  P-->>H: Ann's text, Ben's text, and revision R that has both
+  Note over F: Cleo's save arrives
+  H->>P: keep Ben's, if the file still is at R
+  F-->>P: it is not
+  P-->>H: somebody saved since
+  H->>P: the versions of notes.txt
+  P-->>H: three texts, and revision S
+```
+
+- **Keep This...** saves that version again, whatever kind of file it is.
+- **Edit This...** opens the text editor with that text. Saving there
+  settles the file even if the text is unchanged. When the file is already
+  open there, the editor asks whether to keep the draft.
+
+Either is one save that names the versions it was shown, so it replaces
+those and no others. The rest stay in the project's history. A drawing can
+be looked at first as the one save that it was. Of any other file that is
+no text the page says so, and shows its time, size and the beginning of its
+hash. People who saved the same bytes made one version. Home shows up to
+four versions. Of a file with more it shows four of them in no set order,
+and it settles none.
+
+A branch can also be apart when nobody changed the same file. Then the
+next save in any of its files joins what was saved apart. Until then it
+cannot run. When more than three were made apart, it cannot be reviewed
+either, and in Main no branch can. The page then says which branch needs
+that save.
+
+A laptop that was offline can bring saves for a branch that was closed
+meanwhile. No branch has them, so the project's page says so and File
+Systems notes **Late saves**. **New Branch...** there opens the revision
+that holds them and starts a branch from it. After that the notice is
+gone. Nothing else ends it. Home names the closed branch if it showed it
+since it started, or if the branch has a conversation, and otherwise gives
+only its number. It shows eight such branches of a project
+at a time.
 
 ##### Agents in a project's branch
 
@@ -2249,10 +2303,10 @@ refuse the whole project for is refused here, and so is the 61st file
 that is not G, since nobody could take the file away again. It arrives
 in pieces, is held in memory and replaces the file at once after the
 last piece, so one that is cut off changes nothing. A file is at most
-256 KiB. A file that people saved while apart has two versions, and an
-agent cannot read it until they are joined. An agent cannot build or run
-these files, delete one, or make, close or review a branch. The person
-presses **Run** and **Review...** for that.
+256 KiB. An agent cannot read a file with several versions until a person
+settles it on its page. An agent cannot build or run these files, delete
+one, or make, close or review a branch. The person presses **Run** and
+**Review...** for that.
 
 An agent that the service starts for such a conversation has these three
 tools, the conversation's own and `garden_src`, which only reads

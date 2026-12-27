@@ -124,9 +124,14 @@ def scenario(shot):
     wait('"This branch is closed')
     yield
 
-    outline("File Systems", "Weather", "Closed branch")
+    outline("File Systems", "Weather")
+    # Home never saw this branch open, so it only has the branch's number.
+    name = wait('"(Closed branch \\d+)"').group(1)
+    outline(name)
     wait('"This branch is closed')
-    click("Review of Closed branch")
+    assert "onversation" not in garden("tree") and "Could not read this folder" not in garden("tree")
+    shot("closed-branch")
+    click("Review of " + name)
     wait('"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=60)
     click("weather.trend")
     wait('"Before"[\\s\\S]*"fn trend -> int = 1"[\\s\\S]*"fn trend -> int = 2"')

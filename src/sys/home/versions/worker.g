@@ -8,12 +8,13 @@ type Start = rec
   line relay.Line,
   reports wchan Report
 
--- status is of reading the files, and stopped names the one that stopped
--- it. programs has the program that ran, or a full name a line when a
+-- status is of reading the files, stopped names the one that stopped it and
+-- file is its ID. programs has the program that ran, or a full name a line when a
 -- person has to choose.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
+  file int,
   ran bool,
   programs buffer 1024 byte,
   said buffer 1024 byte
@@ -71,6 +72,7 @@ fn stopped status std.fs.Status -> Report = {
   var r = Report { status = status }
   let name = sys.review.project.stopped[0..sys.review.project.stopped.len]
   for b in name[0..look.fit name 128] { push r.stopped b }
+  r.file = apart.stopper name
   r
 }
 
