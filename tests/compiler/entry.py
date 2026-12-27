@@ -2225,8 +2225,8 @@ def qualify(model_dir, scanners):
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             call = site.split(":")[0]
-            block = " { r => trim r }" if f"fn {call} rows ref buffer C, f " in text else ""
-            (tree / "probe.g").write_text(f"{text}fn main = {{ var b = buffer C; push b C {{ 1 }}; {call} b{block} }}\n")
+            call = {"found": "finds", "part": "sliced"}.get(call, call)
+            (tree / "probe.g").write_text(f"{text}fn main = {{ var b = buffer C; push b C {{ 1 }}; {call} b }}\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E022 probe.{site} "))
 

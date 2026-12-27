@@ -22,6 +22,11 @@
 -- expect: E022 lends:4 Shrunk p under c
 -- expect: E022 inside:3 Shrunk r.items under c
 -- expect: E022 found:2 Shrunk rows under c
+-- expect: E022 wrapped:3 Shrunk z under c
+-- expect: E022 caller:2 Shrunk rows under c
+-- expect: E022 placed:5 Shrunk bags[] under c
+-- expect: E022 part:3 Shrunk s[] under c
+-- expect: E022 unseen:1 Shrunk pool in a block, which the function it is given to does not see
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -33,6 +38,7 @@ type Nest = rec k int, pool Pool
 type Lent = rec rows ref buffer C
 type Held = rec c ref C
 global bag Bag
+global pool Pool
 fn direct rows ref buffer C = {
   let c = ref rows[0]
   trim rows
@@ -207,3 +213,42 @@ fn found rows ref buffer C, f (fn ref buffer C) = {
   c.a = 1
 }
 fn finds rows ref buffer C = found rows { r => trim r }
+fn wipe p opt ref buffer C = { if let r = p then trim r }
+fn wrapped rows ref buffer C = {
+  let c = ref rows[0]
+  let z = Some rows
+  wipe z
+  c.a = 1
+}
+fn later rows ref buffer C = {
+  let z = Some rows
+  wipe z
+}
+fn caller rows ref buffer C = {
+  let c = ref rows[0]
+  later rows
+  c.a = 1
+}
+fn drain p ref Bag = trim p.items
+fn placed rows ref buffer C = {
+  var bags = buffer Bag
+  push bags Bag { n = rows.len }
+  push bags[0].items C { 1 }
+  let c = ref bags[0].items[0]
+  drain bags[0]
+  c.a = 1
+}
+fn part bags ref buffer Bag = {
+  let s = bags[0..1]
+  let c = ref bags[0].items[0]
+  drain s[0]
+  c.a = 1
+}
+fn sliced rows ref buffer C = {
+  var bags = buffer Bag
+  push bags Bag { n = rows.len }
+  part bags
+}
+fn clear p ref buffer C = trim p
+fn once n int, f (fn int) = f n
+fn unseen rows ref buffer C = once rows.len { _ => clear pool.items }

@@ -180,6 +180,13 @@ fn picked o ref Rows = {
   }
   assert o.n == 4 && o.bags[0].items.len == 0
 }
+-- An option of a reference to one buffer, beside a borrow of another.
+fn apart b ref buffer C = {
+  let z = Some (ref shared)
+  let c = ref b[0]
+  maybe z
+  c.a = c.a + 1
+}
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -239,6 +246,11 @@ fn main = {
   chosen ()
   var o = Rows { n = 1 }
   picked o
+  shared = buffer C
+  push shared C { 1 }
+  push b C { 14 }
+  apart b
+  assert b[0].a == 15 && shared.len == 1
   print "trim ok\n"
   exit 0
 }

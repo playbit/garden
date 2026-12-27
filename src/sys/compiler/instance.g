@@ -4127,9 +4127,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
         let trimmed = frame.local_call && (contains t tree formal.a VariableSize || contains t tree formal.a Mapping)
         if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
           input.receiver = receiver tree tree.nodes[int frame.arg] access
-          if access.loan != 0 && input.receiver == 0 then {
-            input.field = t.loans[int access.loan - 1].field
-            if input.field != 0 then input.receiver = borrow_root t value access & PARTIAL - 1
+          if input.receiver == 0 then {
+            if access.loan != 0 then input.field = t.loans[int access.loan - 1].field
+            if access.loan == 0 || input.field != 0 then input.receiver = borrow_root t value access & PARTIAL - 1
           }
           let base = reference_base t tree locals tree.nodes[int frame.arg]
           if base != 0 then input.receiver = base
@@ -5031,6 +5031,12 @@ fn late_shrink t ref types.Table, tree ref types.Source, locals view Local, sour
   push t.uses Use { site, 0, LoanCheck, false, token, 0, 0 }
 }
 
+-- The one parameter a loan is of. Zero is none or several.
+fn parameter_root source Loan -> int = {
+  for i in 0..32 { if source.sources == u32 1 << u32 i then return i + 1 }
+  0
+}
+
 -- The receiver itself is exempt. Other live references and
 -- earlier operands stay live through the call. Check only
 -- after the callee's parameter effects are known.
@@ -5049,15 +5055,15 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
   let binding = locals[slot - 1]
   let passed = binding.binding == BlockParam
   if !passed && !binding.parameter && (outer t binding.ty).kind == types.View && binding.loan != 0 then {
-    let base = holds.root t binding.loan
+    var base = holds.root t binding.loan
+    if base == 0 then base = parameter_root t.loans[int binding.loan - 1]
     if base != 0 && base < slot then root = base
-  } else if !passed && ((outer t binding.ty).kind == types.Ref || borrows t binding.ty && binding.parameter) then {
+  } else if !passed && borrows t binding.ty then {
     root = int (binding.target & PARTIAL - 1)
     if root == 0 && binding.loan != 0 then {
       let source = t.loans[int binding.loan - 1]
-      if source.sources != 0 then {
-        for i in 0..32 { if source.sources == u32 1 << u32 i then root = i + 1 }
-      } else if source.callback && !source.far then root = int source.local
+      root = parameter_root source
+      if root == 0 && source.sources == 0 && source.callback && !source.far then root = int source.local
     }
     if root == 0 && binding.loan != 0 && !binding.parameter then late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
     if root == 0 || root > slot then return
