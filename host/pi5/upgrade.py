@@ -45,7 +45,7 @@ def machine(profile, installed=False):
     # Own the child directly. Even a candidate without a working gateway
     # cannot leave a detached Mac VM holding the private profile open.
     name = "piupdate" + uuid.uuid4().hex[:10]
-    env = dict(os.environ, GARDEN_PROFILE=str(profile))
+    env = dict(os.environ, GARDEN_PROFILE=str(profile), TMPDIR=str(profile))
     env.pop("GARDEN_BUILD_PORT", None)
     console = profile / "console"
     socket = build.resolve() / (name + ".sock")
@@ -81,13 +81,28 @@ def machine(profile, installed=False):
             socket.unlink(missing_ok=True)
 
 
-def inspect(profile, expected):
+def inspect(profile, expected, probe=False):
     # Cold boot the actual selection. The bootstrap gateway used during
     # migration could mask a desktop that lost management after a restart.
-    with machine(profile, installed=True) as (garden, _):
+    with machine(profile, installed=True) as (garden, console):
         root = garden("src", "hash", "main", "sys.garden.main").split()[0]
         require(selection(garden("roots"), root, True) == expected, "Unexpected running desktop")
-        return garden("src", "hash", "main", "sys.home.frame.main").split()[1]
+        frame = garden("src", "hash", "main", "sys.home.frame.main").split()[1]
+        if probe:
+            garden("run", "sys.home.frame.main", "main", "client")
+            require(f"native: build {frame} " in console.read_text(errors="replace"),
+                    "Frame sample already cached. A fresh build is required before staging.")
+        return frame
+
+
+def preflight(profile, selected):
+    # A warm cache cannot demonstrate local compilation. Test a throwaway
+    # copy so the probe itself never warms the candidate's cache.
+    with tempfile.TemporaryDirectory(dir=profile) as tmp:
+        probe = Path(tmp)
+        for name in ("disk.img", "build-cache.key"):
+            shutil.copyfile(profile / name, probe / name)
+        inspect(probe, selected, probe=True)
 
 
 def migrate(profile):
@@ -179,7 +194,7 @@ def stage(profile, image):
     original = digest(profile / "disk.img")
     key = digest(profile / "build-cache.key")
     selected = migrate(profile)
-    inspect(profile, selected)
+    preflight(profile, selected)
     check_image(image)
     require(digest(profile / "build-cache.key") == key, "Profile key changed")
     print("Candidate", selected["root"], flush=True)

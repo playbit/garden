@@ -601,11 +601,14 @@ background=1 python3 host/pi5/upgrade.py stage debug
 Omit both `PI5_DEBUG=1` and `debug` for an unpaired image. Set
 `PI5_HOST` to override `rpi5.local`. The offscreen guest merges the
 checkout through Source's upstream history, stages the merged root,
-activates it and checks the restarted management gateway. A new guest
-then boots the selection from the private disk and checks management
-with the saved profile key. Conflicts stop the upgrade. Only the private
-copy sees the new writers. The Pi checks
-A again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
+activates it and checks the restarted management gateway. Budget space
+for two temporary 1 GiB disks on the Mac. A fresh guest starts a
+disposable copy with the saved profile key, checks management and
+runs the frame sample. If the compiler reuses an existing binary,
+staging stops before upload. Use a checkout with a new frame code
+hash or toolchain for that trial. The check leaves the candidate's
+cache untouched. Conflicts also stop the upgrade. The Pi checks A
+again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
 and `garden/pi-os.txt` stay in place.
 
 1. Start a [Debug Probe capture](pi5.md#debug-probe-and-kvm). Include

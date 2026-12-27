@@ -28,8 +28,11 @@ def require(ok, reason):
 
 
 def digest(path):
+    result = hashlib.sha256()
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        while chunk := f.read(1 << 20):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def publish(path, data):
