@@ -3482,8 +3482,8 @@ must then show the same after a restart, and hold the same records but for one
 that Carol has yet to get. Writers the operator did not name are neither
 offered nor admitted.
 
-In another story Alice's disk is full and gives up the files of two branches she
-closed. Carol is new and still gets the project from her. Ben was away, had saved
+In another story Alice's disk is full and gives up the files of branches she
+closed, one of them renamed by Ben while she saved on it. Carol is new and still gets the project from her. Ben was away, had saved
 on one of the branches and published the other. Once he is back, Alice and Carol
 can read all that Main and Recovered show. Dora gets the project from Alice too,
 but the link ends before the closes, and Erin's peer wrongly says that Main's files

@@ -166,6 +166,7 @@ fn stay root ref std.fs.Root, s ref std.fs.Session = {
     var files = entered root s name
     let f = fs.open (ref files) (if i == 0 then "Early" else "Notes") fs.READ (fs.any ())
     assert f.status == fs.Unavailable
+    if i == 0 then assert (fs.open (ref files) "More" fs.READ (fs.any ())).status == fs.Unavailable
     let status, revision = fs.revision (ref files)
     assert status == fs.Ok
     for main in 0..2 {
