@@ -50,6 +50,13 @@ fn part h ref Pool = {
   trim x
   c.a = 9
 }
+fn clear rows ref buffer C = trim rows
+fn passed h ref Pool = {
+  let v = h.more[0..1]
+  let x = ref h.items
+  clear x
+  assert v.len == 1
+}
 fn row bags ref buffer Bag = {
   let x = ref bags[0].items
   if x.len == 2 then {
@@ -97,6 +104,9 @@ fn main = {
   push h.items C { 2 }
   part h
   assert h.more[0].a == 9 && h.items.len == 0
+  push h.items C { 3 }
+  passed h
+  assert h.items.len == 0
   var bags = buffer Bag
   push bags Bag { n = 1 }
   push bags[0].items C { 1 }

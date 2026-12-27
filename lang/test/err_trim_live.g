@@ -7,7 +7,9 @@
 -- expect: E022 implicit:2 Shrunk rows under c
 -- expect: E022 explicit:2 Shrunk rows under c
 -- expect: E022 field:5 Shrunk x under c
+-- expect: E022 passed:5 Shrunk x under c
 -- expect: E022 element:6 Shrunk x under c
+-- expect: E022 inner:5 Shrunk p.items under c
 -- expect: E022 lent:3 Shrunk z.rows is read out of z
 -- expect: E022 stored:5 Shrunk own under a reference into it held elsewhere
 -- A trim under a live borrow (lang.md 2), through each way a function
@@ -17,6 +19,7 @@
 type C = rec a int
 type Pool = rec more buffer 4 C, items buffer C
 type Bag = rec n int, items buffer 4 C
+type Nest = rec k int, pool Pool
 type Lent = rec rows ref buffer C
 type Held = rec c ref C
 fn direct rows ref buffer C = {
@@ -77,6 +80,14 @@ fn field rows ref buffer C = {
   trim x
   c.a = 1
 }
+fn passed rows ref buffer C = {
+  var h = Pool { }
+  push h.items C { rows.len }
+  let c = ref h.items[0]
+  let x = ref h.items
+  empty x
+  c.a = 1
+}
 fn element rows ref buffer C = {
   var bags = buffer Bag
   push bags Bag { n = rows.len }
@@ -84,6 +95,14 @@ fn element rows ref buffer C = {
   let c = ref bags[0].items[0]
   let x = ref bags[0].items
   trim x
+  c.a = 1
+}
+fn inner rows ref buffer C = {
+  var n = Nest { }
+  push n.pool.items C { rows.len }
+  let c = ref n.pool.items[0]
+  let p = ref n.pool
+  trim p.items
   c.a = 1
 }
 fn lent rows ref buffer C = {

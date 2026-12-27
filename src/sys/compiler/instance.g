@@ -4980,9 +4980,8 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
     let owner_type = through t locals[root - 1].ty
     let sequence = through t binding.ty
     if binding.loan != 0 && t.loans[int binding.loan - 1].far then return
-    if (owner_type.kind != sequence.kind || owner_type.a != sequence.a) && !(borrows t locals[root - 1].ty && locals[root - 1].parameter) then {
-      if binding.loan == 0 then return
-      part = t.loans[int binding.loan - 1].field
+    if owner_type.kind != sequence.kind || owner_type.a != sequence.a then {
+      if binding.loan != 0 then part = t.loans[int binding.loan - 1].field else if !(borrows t locals[root - 1].ty && locals[root - 1].parameter) then return
     }
     wide = binding.binding == Var
   }
