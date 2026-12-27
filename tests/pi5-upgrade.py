@@ -133,7 +133,10 @@ paired = challenge + " " + base.replace("garden-dev-b", "garden-shared") + f" de
 trace = log.replace("garden-b/", "garden-shared-b/").replace("/garden.txt", "/trial.txt")
 trace = trace.replace(command, paired).replace("arg1 47", "arg1 48")
 trace = trace.replace("bedrock: boot: the root", f"bedrock: shared desktop {binding} B\nbedrock: boot: the root")
+trace = trace.replace("home: on screen", f"bedrock: boot: desktop binding {binding}\nhome: on screen", 1)
+trace += "compositor: client cell 2147483648, \n"
 check_boot(trace, selected, frame, paired, "b", 72)
+refused(check_boot, trace, dict(selected, binding=code), frame, paired, "b", 72)
 check_boot(trace.replace(paired + "'", paired[:-32]), selected, frame, paired, "b", 72)
 refused(check_boot, trace.replace(paired, paired[:-32] + "0"), selected, frame, paired, "b", 72)
 refused(check_boot, trace, selected, frame, paired, "a", 72)
@@ -145,4 +148,6 @@ unnamed += "compositor: client cell 2147483648, "
 check_boot(unnamed, selected, frame, paired, "b", 72, "balloons")
 refused(check_boot, unnamed.replace("987 bytes", "42 bytes"), selected, frame, paired, "b", 72, "balloons")
 refused(check_boot, unnamed, selected, frame, paired.replace(challenge, "garden_trial=" + "0"*32), "b", 72, "balloons")
+for bad in ("2147483648 refused: every tile has a client", "2147483648 is gone", "2147483649, "):
+    refused(check_boot, unnamed.replace("2147483648, ", bad), selected, frame, paired, "b", 72, "balloons")
 print("Pi upgrade selection, reset paths and boot evidence passed")

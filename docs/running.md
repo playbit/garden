@@ -713,8 +713,8 @@ a bank gives it a new trial ID. Keep the capture private.
 1. From Pi OS run `python3 host/pi5/shared.py a`, then
    `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired trial
    within three minutes. Check Home, touch and your edits.
-2. In Sources, open Garden → Refs → main. Choose a program that has
-   not been compiled here yet and use **Run Snapshot**. Check its window.
+2. In Sources, open Garden → Refs → main. Choose an uncompiled program.
+   Use **Run Snapshot** as the first window launched in this boot. Check its window.
    For example, try balloons. Save this single boot through
    the sample launch as `a.uart`. A cache hit will not pass review.
 3. Return directly to Pi OS with the power button or paired reboot.

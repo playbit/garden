@@ -253,6 +253,10 @@ def check_boot(log, selected, code, command, shared=None, reset=71, sample="fram
         f"the root {selected['root']} in slot current, declared good",
         f"its Bedrock {selected['bedrock']},", f"its init {selected['init']},",
         f"G root code {selected['code']}, binary {selected['binary']}",
+    ]
+    if shared:
+        steps.append(f"bedrock: boot: desktop binding {selected['binding']}")
+    steps += [
         "home: on screen", "panel: KMS frame 1,", "panel: KMS frame 2,",
         f"native: build {code} ", "native us parse ",
     ]
@@ -278,8 +282,15 @@ def check_boot(log, selected, code, command, shared=None, reset=71, sample="fram
     if sample == "frame":
         shown = log.find("home: no gateway on the line: the sample's data", start)
         require(shown >= 0 and "home: on screen" in log[shown:], "Missing frame sample")
-    else:
-        require("compositor: client cell " in log[start:], "Missing sample window")
+    if shared:
+        # Home assigns scene IDs separately from Bedrock process IDs.
+        # Require the first launch (drawings.sceneid), with a successful
+        # attach, before another application can reuse the evidence.
+        first = "compositor: client cell 2147483648"
+        window = log[start:].split(".starter,", 1)[0]
+        require(first not in log[:start] and window.partition(first)[2].startswith(", ")
+                and ".starter," not in before,
+                "Run the sample as the first Home window")
 
 
 def review(profile, capture, approval):
