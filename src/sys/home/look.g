@@ -275,12 +275,11 @@ fn link k int, s str, color u64 -> bool = {
   p.clicked
 }
 
+fn button k int, s str, filled bool -> bool = (pushed k s filled).clicked
+
 -- Primary and secondary actions share the same hit rectangle.
-fn button k int, s str, filled bool -> bool = {
-  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then colors.accent else colors.button), radius = 6, hover = (if filled then colors.strong else colors.selected), pressed = (if filled then colors.strong else colors.titlebar) } {
-    std.ui.label s (ink filled) 11 false
-  }
-  p.clicked
+fn pushed k int, s str, filled bool -> std.ui.Press = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then colors.accent else colors.button), radius = 6, hover = (if filled then colors.strong else colors.selected), pressed = (if filled then colors.strong else colors.titlebar) } {
+  std.ui.label s (ink filled) 11 false
 }
 
 -- A bubble of the conversation, at most widest wide: a person's (mine)

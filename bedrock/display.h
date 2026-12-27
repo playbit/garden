@@ -20,6 +20,8 @@ struct display_mode {
 
 /* Activate the Pi panel before the store opens. The desktop boot has a logo. */
 void display_panel_open(int logo);
+/* Before launching any cells, show the boot choices or restore the logo. */
+void display_recovery(bool show);
 
 /* Opens the display at 60 Hz, 1280 x 800 in memory or 1280 x 720 on the panel.
  * With frames nonzero, that many presented frames are written as PNG files and

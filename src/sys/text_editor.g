@@ -4,6 +4,9 @@
 -- while the editor is open. A draft stays until the person decides.
 type Ask = rec close bool, begin document.Version
 
+-- With check this is a G file, whose numbers get controls (controls.g). The
+-- check gets the text and the file's path in its project, since a G file
+-- can name what it holds as size.WIDTH. It gets no session.
 type Open = rec
   grant std.fs.Session,
   watch std.fs.Session,
@@ -11,11 +14,14 @@ type Open = rec
   name buffer 255 byte,
   out wchan std.scene.Msg,
   inbox rchan std.scene.Msg,
-  asks rchan Ask
+  asks rchan Ask,
+  check opt cap prog compiler.constants.Start,
+  path buffer 255 byte
 
 global name buffer 255 byte
 global status std.fs.Status
 global focus bool = true
+global code bool
 global closing bool
 global quit bool
 global check bool
@@ -32,6 +38,12 @@ fn observe supplied std.fs.Session, requests rchan std.fs.Token, replies wchan s
 -- A key for the old field can follow the frame acknowledgement
 -- or arrive during the read. Give it the old selection.
 fn main request Open = {
+  var q = request
+  let program = q.check
+  run q program
+}
+
+fn run request Open, compiler opt P = {
   use std.ui std.fs
   var q = request
   name = q.name
@@ -41,6 +53,12 @@ fn main request Open = {
   let reply, updates = channel fs.Status 1
   let watch = fs.Session { q.watch.tx, q.watch.rx, false }
   let _ = spawn coro observe watch requests reply
+  let want, wanted = channel bool 1
+  let done, finished = channel bool 1
+  let checking = if let program = compiler then Some (spawn coro controls.checker program q.path wanted done) else None
+  code = if checking then true else false
+  controls.source = code
+  var taken = 0
   var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
   select {
@@ -49,6 +67,13 @@ fn main request Open = {
   }
   status = document.refresh (ref s)
   loop {
+    if code then {
+      if taken != document.taken then {
+        taken = document.taken
+        controls.reopen ()
+      }
+      if controls.ask () then try send want true
+    }
     if !sleeping && !check then if let seen = document.seen then {
       try send ask seen
       sleeping = true
@@ -80,6 +105,11 @@ fn main request Open = {
           status = wake
           ui.again ()
         }
+      }
+      recv finished answered => {
+        let _ = try answered
+        controls.take ()
+        ui.again ()
       }
       recv q.asks what => asked (try what)
     }
@@ -162,7 +192,10 @@ fn screen = {
     }
     if document.loaded then {
       let before = document.dirty ()
-      edit ()
+      if code then {
+        controls.controls ()
+        controls.code ()
+      } else edit ()
       if shortcut && document.dirty () && !document.changed then write = true
       if before != document.dirty () then ui.again ()
     }

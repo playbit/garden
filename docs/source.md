@@ -488,9 +488,10 @@ serves the next request.
 A program's `int` and `u32` constants can be its preferences. A control
 and the source change the same draft, and there is no second store. The
 [controls](../src/sys/text_editor/controls.g) add a line for each constant
-to the [text editor](../src/sys/text_editor.g). An
+to the [text editor](../src/sys/text_editor.g) when Home
+[opens a G file](home.md#several-versions-of-one-project) of a project. An
 [example](running.md#changing-a-programs-constants) puts them beside a
-running reader.
+running reader, with **Try** and updates in the same window.
 
 ```mermaid
 sequenceDiagram
@@ -518,7 +519,9 @@ sequenceDiagram
   alone. Undo takes it back. An expression shows its value and stays until
   the person chooses **Replace**, and so does a number in another notation.
   **Restore** puts back what the project's source has there, also when
-  that is an expression.
+  that is an expression. In Home that is the file as it was opened, or as
+  the editor last read it from somebody else, also under a kept draft. For
+  a file with several versions it is the one that the person began from.
 - A definition that the original has and the draft does not keeps a line
   that says so. Nothing writes it back.
 - A constant that fails its check says why beside its name. The others
@@ -530,6 +533,15 @@ sequenceDiagram
 
 The editor holds a session on the file that it may change. The program that
 it edits gets no such grant. Its constants are compiled in as usual.
+
+In Home the check is built the first time a G file opens. Home has Source
+keep its source, asks the preparation service for the program and
+hands that to the editor with the file and its path in the project. The
+editor has no gateway and cannot ask for another program. While this goes
+on, the file's page says so and has **Cancel**. When any of it fails, or
+Home has not read the file's folder, the file opens as text. The desktop's
+root does not include the check, for which it has [no
+room](measurements/constant-controls.md#in-home).
 
 ### Sharing source by hash
 

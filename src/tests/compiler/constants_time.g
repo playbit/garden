@@ -11,7 +11,7 @@ fn time source str, want int = {
     use sys.compiler.constants
     let begin = monotime ()
     let out, rows = channel constants.Constant 4
-    let child = try constants.start "example/reader.g" source out
+    let child = try spawn prog constants.main (try constants.request "example/reader.g" source out)
     var n = 0
     for c in rows {
       assert c.form == constants.Literal

@@ -517,6 +517,12 @@ retains its own Bedrock and root build inputs. It covers reset after a
 Bedrock or compiler failure. Kernel replacement, a watchdog, installed
 desktop roots and their collection still need the design below.
 
+The [supervised Pi 5 upgrade](running.md#trying-a-new-pi-foundation)
+tests an installed desktop with its kernel on an isolated profile copy.
+The copy preserves the edits at staging time. Returning to A does not
+carry later edits back. Sharing live data still requires the common
+readers and retention rules below.
+
 **Design.** I update the display driver on RPi5-a. If the new kernel
 fails before init, the next reset starts the working map offline.
 If I discover a problem after confirmation, I can return to the earlier

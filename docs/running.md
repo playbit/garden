@@ -365,6 +365,8 @@ A keyboard power key or an injected key cannot do this. The paired
 client's `reboot` takes the same shutdown path. In Pi OS, `sudo reboot`
 starts Garden again.
 
+On an installed editable image you can also [start from the touchscreen](#touch-only-recovery).
+
 ```mermaid
 flowchart LR
   A["Start with boot_arg1 = 0"] -->|set next argument to 71| G["Garden on SD"]
@@ -524,7 +526,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
-    P[Cold start] -->|read selection| S
+    P[Cold start] -->|ordinary boot| S
+    P -->|hold top corners| M[Startup menu]
+    M -->|Start Garden or timeout| S
+    M -->|Previous desktop| V[Confirmed owner checks retained build]
+    V -->|valid and committed| S
+    M -->|Recovery| OS[Raspberry Pi OS]
     S -->|changed current| A[Start desktop]
     A -->|first frame and ready| D[Confirm current]
     A -->|first exit or timeout| A
@@ -536,6 +543,109 @@ The unpaired image has no Ethernet operator. The optional
 [paired image](#paired-pi-5-development-image) accepts the same limited
 debug commands as before. Injected input cannot approve a build or
 invoke the restart chord.
+
+### Touch-only recovery
+
+On an editable Pi 5, hold both **top** corners of the built-in screen
+before the Garden logo appears and keep holding until the menu opens.
+Lift both fingers and tap one row. The menu runs before Home, the GPU
+service and the network operator start. The KVM and injected contacts
+cannot select a row.
+
+* **Start Garden** continues the ordinary boot. Waiting ten seconds
+  does the same. Opening the menu spends no boot attempt.
+* **Return to the previous desktop** uses the [previous confirmed
+  build](source.md#updating-garden). The current desktop must have
+  been confirmed. Init checks the retained build and its dependencies
+  before changing the selection. If the return is unavailable, the
+  board restarts into Pi OS. Files and source drafts keep their latest
+  contents. A build that cannot read newer data may still fail.
+* **Start Raspberry Pi OS** uses the existing recovery boot. Reboot
+  there to return to Garden.
+
+Only a fresh Linux boot offers the menu. A local desktop restart skips
+it, including the automatic retries of an unconfirmed selection.
+
+### Trying a new Pi foundation
+
+Use this supervised procedure to test a matching kernel, Bedrock, init,
+compiler and desktop on an **installed editable** Pi 5. A is the working
+installation. B has its own copy of A's store and profile key. A reboot
+into A cannot see later writes to B, or vice versa. Keep a card backup.
+Use a trusted Mac, checkout and SSH connection. The Mac temporarily holds
+a complete private profile, including the compiler key.
+
+```mermaid
+flowchart TD
+  A["Default A · garden / garden-dev"] -->|reboot| OS[Raspberry Pi OS]
+  OS -->|copy halted profile over SSH| VM[Private Mac guest]
+  VM -->|merge upstream into main and confirm| B["Staged B · garden-b / garden-dev-b"]
+  B -->|tryboot| T[Test Home and compile on Pi]
+  T -->|reset with marker 71| OS
+  OS -->|normal start before adoption| A
+  OS -->|review trace and adopt exact copy| D[Default B]
+  D -->|reboot| OS
+```
+
+Start from [standalone Garden](#standalone-pi-5-and-recovery) with a
+confirmed `main`, no different prepared trial and the original development
+`tryboot.txt`. Save work and return to Pi OS. Keep at least 2 GiB free
+on the Pi OS partition. On the Mac, review the checkout including local
+edits. Stop other writers and builds. For a paired board run
+
+```sh
+gmake -j12 build pi5-kms PI5_STORE=installed PI5_DEBUG=1
+background=1 python3 host/pi5/upgrade.py stage debug
+```
+
+Omit both `PI5_DEBUG=1` and `debug` for an unpaired image. Set
+`PI5_HOST` to override `rpi5.local`. The offscreen guest merges the
+checkout through Source's upstream history, stages the merged root,
+activates it and checks the restarted management gateway. Budget space
+for two temporary 1 GiB disks on the Mac. A fresh guest starts a
+disposable copy with the saved profile key, checks management and
+runs the frame sample. If the compiler reuses an existing binary,
+staging stops before upload. Use a checkout with a new frame code
+hash or toolchain for that trial. The check leaves the candidate's
+cache untouched. Conflicts also stop the upgrade. The Pi checks A
+again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
+and `garden/pi-os.txt` stay in place.
+
+1. Start a [Debug Probe capture](pi5.md#debug-probe-and-kvm). Include
+   exactly one firmware start, from before the following command until
+   the sample Home opens. The firmware must log file loads on UART.
+   Run `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired
+   trial within three minutes.
+2. Check the actual desktop, personal edits and input. In **Sources →
+   Garden → Refs → main → sys → home → frame**, choose **Run Snapshot**.
+   Check that the sample opens inside a window. Keep the first trace
+   with a fresh native compile. A subsequent run may reuse its binary.
+   Stop capture before restarting. Save it privately as `trial.uart`.
+3. Briefly press the board button or use paired `debug.py reboot`.
+   The marker from B selects Pi OS through A's unchanged recovery
+   settings. A hang may need a reset. After recovery, stay in Pi OS
+   through review. A normal Garden boot can advance A and invalidate B.
+4. Run `background=1 python3 host/pi5/upgrade.py review trial.uart`.
+   This checks the firmware paths and exact command with its per-stage
+   trial ID, running Bedrock, init, root,
+   G binary, first frames, sample build and the selected root on a fresh
+   copy. The UART record is operator evidence, not authenticated attestation.
+   Review prints a token covering the firmware receipt and post-trial store.
+   Only to make B the default, run
+   `background=1 python3 host/pi5/upgrade.py adopt trial.uart TOKEN` with
+   that exact token. Adoption repeats the checks, restores the development
+   trial, then publishes B's configuration. Reboot normally.
+
+From Pi OS, `python3 host/pi5/upgrade.py cancel` clears a pending upgrade
+or switches back to A after adoption. Both profiles stay on disk.
+The [permanent Pi OS restore command](#standalone-pi-5-and-recovery)
+also works if B is damaged. If the firmware partition itself is damaged,
+restore `garden/pi-os.txt` as `config.txt` from another machine.
+
+This procedure reserves one candidate. It refuses to replace an existing
+`/garden-dev-b` or `/boot/firmware/garden-b`, including a partial upload.
+Back up and inspect both before moving them aside. A paired B contains
+debug access just like a paired A. Keep the development board private.
 
 ### Pi 5 serial console
 
@@ -2707,7 +2817,8 @@ them.
 After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
 installs Garden on a disk of its own and then only presses and types in
 Home. It makes a project, starts a branch, edits a function in it and in
-Main, and runs both versions side by side. It opens a review with one
+Main, makes the branch's text larger with a control, and runs both versions
+side by side. It opens a review with one
 question, restarts Garden, answers, runs the result, finishes the review
 and runs Main. The run is offscreen and stops at any fault.
 
@@ -2724,7 +2835,11 @@ After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
 installs Garden as above, makes a project and a branch, and acts as the
 [agent](home.md#agents-in-a-projects-branch) through `garden mcp project`,
 the tools that the agent service gives one. No model runs. Before the
-grant every request must be refused. After Let Agents Edit the test reads
+grant every request must be refused. Home must ignore Let Agents Edit when
+the test presses it as an agent, with `garden input`, and when the agent
+holds another button that leads a person's press there. The person's press
+comes from an `input=` script. Garden starts again for it, and the page has
+25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
 an open Text Editor, and moves files of one piece and of 256 KiB. The
 grant must outlive a rename and a restart, and end with Stop Agents and
@@ -2798,6 +2913,16 @@ The supplier checks the bytes before and after closing.
   prog1=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
 ```
+
+### Constants in the text editor
+
+After `gmake`, `python3 -B tests/editor-controls.py` opens a G file in the
+text editor with a [supplier](../src/tests/text_editor/source.g) in Home's
+place. It changes a number with a control and in the text, saves, and gets
+another person's version right after. At the end it begins from a version
+that a person chose. `--out` keeps screenshots.
+[A project on an installed Garden](#a-project-on-an-installed-garden) does
+the same through Home, where the check is built on demand.
 
 ### Changing a program's constants
 
@@ -2935,7 +3060,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through object release](bedrock_plan.md#final-object-release)
+[capability trials through mailbox discard](bedrock_plan.md#bounded-mailbox-discard)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2945,6 +3070,7 @@ _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/discard.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2988,6 +3114,12 @@ Memory clearing and a deferred unmap request. A short reservation on
 the second endpoint must leave both entries intact. Look for `space`
 (16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
 `release comparison passed`.
+
+The sixth trial compares the order of mailbox effects and the resulting
+queues, records, holds and charges. It checks wraparound, previously
+listed cycles, pending sends, loan return requests and rejected steps.
+Look for `buffered` and `cascade` (8,192 messages each), then
+`discard comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -3618,6 +3750,18 @@ attachment on both roots at once, with every session waiting for a held
 transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
 Add `--measure` for [close and wake times](measurements/fs-wait.md).
+
+### Record lookups and a project's mount
+
+```sh
+gmake
+python3 -B tests/record-lookup.py
+```
+
+A small program owns an archive as the filesystem does and
+[times lookups](measurements/record-lookup.md) as its index grows. After a
+cold start the test counts the blocks Bedrock loaded. It fails if a lookup
+loads the index again. A second disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 

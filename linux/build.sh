@@ -211,7 +211,7 @@ if [ "${1-}" = pi5 ]; then
       devices="panel=1 compositor=0 first=1"
       ;;
     kms)
-      xcrun swift "$REPO/host/pi5/logo.swift" "$REPO/host/macos/Garden.icon/Assets/garden.svg" "$OUT/logo.xrgb"
+      xcrun swift "$REPO/host/pi5/logo.swift" "$REPO/host/macos/Garden.icon/Assets/garden.svg" "$OUT/logo.xrgb" "$OUT/recovery.xrgb"
       need /opt/homebrew/bin/zstd "brew install zstd"
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
       devices="panel=2 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
@@ -224,6 +224,7 @@ if [ "${1-}" = pi5 ]; then
           compiler=cc-files
           bins=
           devices="panel=2 buildworker=1"
+          echo "file /recovery.xrgb $OUT/recovery.xrgb 0400 0 0" >> "$OUT/root.list"
           echo "dir /review 0750 65534 65533" >> "$OUT/root.list"
           echo "file /review/type $REPO/_build/kms/type 0444 0 0" >> "$OUT/root.list"
           if [ "${PI5_DEBUG-}" != 1 ]; then

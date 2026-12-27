@@ -181,7 +181,7 @@ fn update g ref std.gateway.Gateway, draft str = {
 -- Source compares files whole when it cannot read one. Then there is no
 -- choice by definition to offer, and a plan would take one side of it all.
 fn settle g ref std.gateway.Gateway, draft str = {
-  use sys.review
+  use sys.review sys.compiler.constants
   update g draft
   var read = review.outcome == review.Planned
   for item in review.items {
@@ -213,7 +213,9 @@ fn settle g ref std.gateway.Gateway, draft str = {
   }
   var text = buffer LIMIT byte
   for b in review.planned[f.bytes.start..f.bytes.end] { push text b }
-  plan = Some Plan { text, sys.text_editor.controls.check "reader.g" upstream }
+  let out, answers = channel constants.Constant 4
+  let child = spawn prog constants.main (try constants.request "reader.g" upstream out)
+  plan = Some Plan { text, sys.text_editor.controls.collect child answers }
 }
 
 -- The planned text is a draft like any other until it is saved. A person
@@ -407,7 +409,7 @@ fn swapped text str, old str, new str -> buffer LIMIT byte = {
 fn fixed -> buffer LIMIT byte = swapped (swapped PROGRAM "gardn" "garden") "= 14 " "= 16 "
 
 fn main startup rchan std.gateway.Boot = {
-  use sys.text_editor.document sys.text_editor.controls std.ui std.fs
+  use sys.text_editor.controls sys.text_editor.document std.ui std.fs
   let opened = std.gateway.open startup
   var home = try opened
   let link = home.gateway
@@ -424,6 +426,7 @@ fn main startup rchan std.gateway.Boot = {
   document.target = fs.FileRef { file.filesystem, file.file }
   sys.text_editor.status = document.refresh (ref s)
   assert sys.text_editor.status == fs.Ok
+  controls.reopen ()
   let tx, work = channel Job 1
   let done, finished = channel bool 2
   let asks, checks = channel bool 1
@@ -431,7 +434,7 @@ fn main startup rchan std.gateway.Boot = {
   var path = buffer 255 byte
   for b in "reader.g" { push path b }
   let _ = spawn coro runner g work (clone done)
-  let _ = spawn coro controls.checker path checks done
+  let _ = spawn coro controls.checker (prog sys.compiler.constants.main) path checks done
   var w = ui.windowon (clone home.out) (clone home.inbox)
   var other = false
   var asked = monotime ()

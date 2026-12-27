@@ -169,6 +169,21 @@ fn project start Served = {
   }
 }
 
+-- A person lets agents edit Anna. Home does not take that press from
+-- garden input, which is an agent's.
+fn allow -> int = {
+  use sys.home.views sys.home.agents
+  loop {
+    for v in 0..views.all.len {
+      if std.ui.latin.identical views.all[v].name "Anna" && agents.offered v then {
+        agents.allow v
+        return 0
+      }
+    }
+    std.time.sleep 100ms
+  }
+}
+
 fn main boot rchan std.gateway.Boot = {
   let tx, rx = channel std.fs.Attach 1
   let done, ready = channel bool 1
@@ -178,6 +193,7 @@ fn main boot rchan std.gateway.Boot = {
     service = try spawn prog project "project" Served { clone rx, clone tx, clone done }
   }
   assert sys.home.projects.supply "Harbour" std.fs.Root { tx }
+  let _ = spawn coro allow ()
   sys.home.drawings.main boot
   drop service
 }
