@@ -5,8 +5,9 @@
 -- The files and folders of a filesystem or of one branch, with its root.
 const FILES int = 4096
 
--- A project's catalogue holds its root, Main and an entry for each record.
--- Its part of the pool is its own, so an open view never competes with it.
+-- A project's catalogue holds its root, Main and as many other entries as
+-- there can be records, closed ones included. An open branch takes no node of
+-- that part.
 const CATALOGUE int = GENERATIONS + 2
 
 const NODES int = FILES + CATALOGUE

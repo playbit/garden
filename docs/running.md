@@ -3537,6 +3537,17 @@ on one disk. It exercises simultaneous tips, an alias, separate births,
 orphan suffix and damaged prefix checks, and cold reads of the branch
 and its shared base after both histories advance.
 
+`tests/fs-replica-timing.py` times an edit on one Garden until a program on
+another has read and checked it, in both directions. It runs both guests on
+one Mac. For two Macs, build the same commit on each and name one address of
+the first. The relay between them is a plain TCP connection, so use a private
+network.
+
+```sh
+python3 -B tests/fs-replica-timing.py --listen 169.254.173.3:47200
+python3 -B tests/fs-replica-timing.py --join 169.254.173.3:47200
+```
+
 For the [branch identity comparison](measurements/branch-identity.md),
 run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
 The disposable launcher opens Main, a draft and a fixed base together.
