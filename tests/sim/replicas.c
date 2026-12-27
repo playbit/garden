@@ -1423,13 +1423,19 @@ static void check_files(
             (int)(r - replica),
             shape[o->kind].word,
             (long long)branch);
-    if (unlisted(old, a, path) || unlisted(old, a, to))
-        return;
     if (replaced == source)
         replaced = 0;
+    bool part = unlisted(old, a, path) || unlisted(old, a, to); /* of it is out of sight */
     for (const char* at = old; !wrong && entry_next(&at, old + a, &e);) {
         bool here = entry_of(now, b, e.id, &f);
-        if ((o->kind == REMOVE && under(old, a, e.id, source))
+        if (part) {
+            if ((o->kind != MOVE || !under(old, a, e.id, source)) && !under(old, a, e.id, replaced))
+                wrong = !here ? "is gone"
+                      : same_place(&e, &f) && same_state(&e, &f)
+                          ? NULL
+                          : "changed";
+        } else if (
+            (o->kind == REMOVE && under(old, a, e.id, source))
             || (replaced && under(old, a, e.id, replaced)))
             wrong = here ? "is still there" : NULL;
         else if (!here)
@@ -1450,12 +1456,15 @@ static void check_files(
             wrong = "lost its kind";
     }
     char mine[128], theirs[128];
-    if (!wrong && o->kind != REMOVE && (!path_in(now, b, file, 1, mine) || strcmp(mine + 1, to))) {
+    if (!wrong && !part && o->kind != REMOVE
+        && (!path_in(now, b, file, 1, mine) || strcmp(mine + 1, to)))
+    {
         e.id = file;
         wrong = "is not at the path it was given";
     }
     /* A copy has all that is in its source, with the contents and kind it showed. */
-    for (const char* at = old; !wrong && o->kind == COPY && entry_next(&at, old + a, &e);) {
+    for (const char* at = old; !wrong && !part && o->kind == COPY && entry_next(&at, old + a, &e);)
+    {
         bool copied = !path_in(old, a, e.id, source, mine);
         for (const char* in = now; !copied && entry_next(&in, now + b, &f);)
             copied = path_in(now, b, f.id, file, theirs) && !strcmp(mine, theirs)
@@ -1463,7 +1472,7 @@ static void check_files(
                   && same_bytes(e.kind, e.kind_size, f.kind, f.kind_size);
         wrong = copied ? NULL : "was not copied";
     }
-    for (const char* at = now; !wrong && entry_next(&at, now + b, &e);)
+    for (const char* at = now; !wrong && !part && entry_next(&at, now + b, &e);)
         if (!entry_of(old, a, e.id, &f) && e.id != file && !under(now, b, file, e.id)
             && !(o->kind == COPY && under(now, b, e.id, file)))
             wrong = "came from nowhere";
@@ -1535,14 +1544,15 @@ static int64_t check_receipt(struct replica* r, const struct op* o, int64_t numb
     return file;
 }
 
-/* Does an open branch keep all that a revision holds? Then it can be opened. */
+/* Does an open branch keep all that a revision holds? Then it can be opened.
+ * Main has its contents always, another branch if nothing came without. */
 static bool vouched(const struct replica* r, const struct set* holds) {
     struct set missing = without(r);
     for (int64_t id = 0; (id = next_branch(r->shown, id)) != 0;) {
         size_t      n = 0;
         const char* s = section(r->shown, id, &n);
         struct set  covers = covers_of(s, n);
-        if ((id == INT64_MAX || !set_meets(&missing, holds)) && set_within(holds, &covers))
+        if ((id == INT64_MAX || !set_meets(&missing, &missing)) && set_within(holds, &covers))
             return true;
     }
     return false;
@@ -1673,6 +1683,8 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
         int64_t onto = file_at(s, n, paths[a[2]]);
         if (o->kind == COPY && onto == file)
             return OCCUPIED;
+        if (onto != file && forgone(s, n, onto))
+            return OK | OCCUPIED; /* by what is in it, and that isn't listed */
         for (const char* at = s; onto && onto != file && entry_next(&at, s + n, &e);)
             if (e.parent == onto)
                 return OCCUPIED;
@@ -2152,6 +2164,10 @@ static void check_kept(void) {
         size_t      size = 0;
         const char* s = section(text, branches[i].id, &size);
         covers = covers_of(s, size);
+        /* With more saves than a revision names it can't say what it has. It
+         * can when all agree again, after the next one. */
+        struct revision unused;
+        whole &= !s || revision_of(s, size, &unused);
         set_join(&kept, &covers);
         set_join(&kept, &branches[i].let_go);
     }
@@ -2190,7 +2206,10 @@ static void check_late(void) {
             if (set_has(&some, save))
                 continue;
             struct set gone = without(&replica[word_at(saves[save].stamp) - 1]);
-            if (exploring && set_meets(&covers, &gone)) {
+            bool       known = set_meets(&covers, &gone);
+            for (int i = 0; i < save_count; i++) /* or what the branch started from */
+                known |= set_has(&gone, i) && !saves[i].branch && saves[i].file == id;
+            if (exploring && known) {
                 totals->excused++;
                 continue;
             }
