@@ -112,7 +112,15 @@ class Desktop:
     def replace(self, line, word, text):
         """Double-click a word in the front editor and type over it. A line is
         drawn in pieces side by side."""
-        x, y, w, h = map(float, self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups())
+        def at():
+            return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
+
+        # A window that just opened still moves into its place.
+        was = at()
+        while (now := at()) != was:
+            was = now
+            time.sleep(.1)
+        x, y, w, h = map(float, was)
         end = x + w
         for a, b, c, _ in sorted(tuple(map(float, p)) for p in re.findall(BOX, self("tree"))):
             if b == y and abs(a - end) <= 2:

@@ -37,7 +37,8 @@ type Order = rec
 -- or bytes there were, or why not. A Piece has one entry's name or some of
 -- a file's bytes as text, with its size and the file's token. answer has a
 -- file's versions. late says that branch was closed, and that revision has
--- the saves that came to it afterwards.
+-- the saves that came to it afterwards. A str here would give every task
+-- that sends one data stacks, two for each project, and a cell has 64.
 type Event = rec
   project int,
   kind OrderKind,
@@ -54,7 +55,7 @@ type Event = rec
   token std.fs.Token,
   size int,
   folder bool,
-  text str,
+  text buffer std.gateway.THREAD_PIECE_MAX byte,
   file int,
   window int,
   answer apart.Answer,
