@@ -320,10 +320,13 @@ stay, since other records can follow them.
   that on a new branch. When the new branch reaches Alice, her owner finds
   that it needs files she gave up, and asks Ben for them with `WANT` before it
   shows the branch. It does the same for a save that brings the work of a
-  closed branch to Main. Both their grants have to name who wrote those files,
-  even if Alice has that writer's records already. Without it Ben refuses, and
-  the record and all that follows it stay with him until a later link names
-  the writer. The same holds for a `GONE`, and for files that Alice wrote
+  closed branch to Main. Ben's grant has to name who wrote those files, even if
+  Alice has that writer's records already. Without it Ben refuses, and the
+  record and all that follows it stay with him until a later link names the
+  writer. Alice's grant has to name the writer too, or she refuses the records
+  that Ben then offers again. It doesn't decide about the files. She asks only
+  for contents that a record she has taken names, and checks them against its
+  Blob ID. The same holds for a `GONE`, and for files that Alice wrote
   herself on an earlier mount.
 - A small save does not hold back the ones behind it. If `WANT` answers one of
   those, the sender offers it again and waits this time.

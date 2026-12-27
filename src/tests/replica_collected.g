@@ -186,15 +186,16 @@ fn stay root ref std.fs.Root, s ref std.fs.Session = {
   whole (ref trunk) "Forecast" 1
 }
 
--- Ben, still away, adds an empty file with a type to Draft, and gives the
--- large one there a type. That says nothing about its contents, which somebody
--- else wrote. Then he puts Draft in the place of Notes. He has the files, so
+-- Ben, still away, gives the large file on Ideas a type. That says nothing
+-- about its contents, which somebody else wrote. It isn't on Draft, since Dora
+-- would then have what the last step is about. On Draft he adds an empty file
+-- with a type. Then he puts Draft in the place of Notes. He has the files, so
 -- Dora can read the new Notes, though she never could read either of the two.
 fn replace root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
-  var files = entered root s "Draft"
   for i in 0..2 {
-    let info = fs_aliases.metadata (ref files) (if i == 0 then "Blank" else "Notes") (if i == 0 then fs.WRITE else fs.EDIT_INFO) (fs_aliases.kind "text/plain") (u64 (9002 + i))
+    var files = entered root s (if i == 0 then "Draft" else "Ideas")
+    let info = fs_aliases.metadata (ref files) (if i == 0 then "Blank" else "Ideas") (if i == 0 then fs.WRITE else fs.EDIT_INFO) (fs_aliases.kind "text/plain") (u64 (9002 + i))
     assert load int info.descriptor 8 == (if i == 0 then 0 else SIZE)
     fs_peer_left.author info
   }
