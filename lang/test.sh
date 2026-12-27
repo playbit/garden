@@ -22,9 +22,8 @@
 #                        lines, in order; without the marker it is ignored
 #     -- suspends: <name>  the suspension report after it (lang.md 4, 5), one
 #                        "suspends fn f" or "suspends block f:n" line per
-#                        instance or block that suspends, a root spawn coro starts
-#                        ending in its stack need ("suspends fn f need 2";
-#                        "coro fn f need 1" when it never suspends), names
+#                        instance or block that suspends and one "coro fn f"
+#                        line per root spawn coro starts that never does, names
 #                        exactly these without the first word, in order;
 #                        without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly

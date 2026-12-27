@@ -145,10 +145,9 @@ void emit_runtime_cells(struct emitter* em) {
  * capabilities counted, then the fields into the root's frame and the
  * capabilities made their handles. Decision: the parent is this binary, so a
  * first message that is not the entry's arguments is a bug and ends the
- * cell with a message. The root runs as the cell's first coroutine on
- * stacks from the free list, as a root spawn coro starts does, once CELL_READY has
- * told the spawner that the start is done, and its return ends the cell
- * with 0. */
+ * cell with a message. The root runs as the cell's first coroutine once
+ * CELL_READY has told the spawner that the start is done, and its return
+ * ends the cell with 0. */
 void emit_runtime_enter(struct emitter* em) {
     struct checker* ck = em->ck;
     struct ebuf*    b = &em->decls;

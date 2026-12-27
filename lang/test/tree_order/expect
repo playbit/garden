@@ -1,6 +1,5 @@
 $ check main
 = 0
-stacks 0
 fn lib.pick none
 fn lib.pick2 none
 $ fmt

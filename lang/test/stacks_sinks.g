@@ -1,10 +1,9 @@
 -- expect: ok
--- stacks: stacks 7
--- stacks: fn items 5..5 b=5
--- stacks: fn show 5..6 o=5 g=6
--- stacks: fn user 5..6 tmp=6 tmp=5
--- stacks: fn named 5..5 u=5
--- stacks: fn main 0..4 t=1 tmp=0 t=2 u=3 a=0 b=1 t=3 tmp=2 t=2 tmp=3 x=4 w=2 tmp=4 p=3
+-- stacks: fn items 1 b=0
+-- stacks: fn show 2 o=0 g=1
+-- stacks: fn user 2 tmp=1 tmp=0
+-- stacks: fn named 1 u=0
+-- stacks: fn main 5 t=1 tmp=0 t=2 u=3 a=0 b=1 t=3 tmp=2 t=2 tmp=3 x=4 w=2 tmp=4 p=3
 -- run: some 100 2 0 1
 -- run: two 2 1
 -- run: holder a name longer than fifteen bytes 30

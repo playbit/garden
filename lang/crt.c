@@ -15,10 +15,9 @@
  *    spawn coro
  *    and freed when its task is awaited or, if the task was dropped, when
  *    the coroutine ends; a generation in the task handle tells a stale
- *    handle from a reused slot. The header keeps the root's data stacks:
- *    spawn coro takes its need of consecutive stacks from the free list above the
- *    static count. At release they become available for reuse or quota
- *    reclamation (lang.md 3, "Stacks are a coroutine's").
+ *    handle from a reused slot. The frame holds the masks of the data
+ *    stacks its values have claimed, and a finished one those of its
+ *    result (lang/cstack.c).
  *  - The channels. One table of G_CHANNELS_MAX records and two arenas of
  *    G_CHANNEL_BYTES_MAX, one for ordinary storage and one for whole
  *    variable slots when needed. A channel counts its senders
@@ -316,7 +315,7 @@ static void rt_tables(struct emitter* em) {
         "\n");
 }
 
-/* The console helpers, the stacks' free list, the frames: slots, handles,
+/* The console helpers, the frames: slots, handles,
  * the run queue. */
 static void rt_frames(struct emitter* em) {
     dput(

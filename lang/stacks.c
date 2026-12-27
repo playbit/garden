@@ -5,10 +5,11 @@
  *  - Stacks. A value is fixed-size, sized (arr, packed: sized at
  *    construction, then frozen) or growable (buffer). Every variable-size
  *    local, parameter copied in and temporary has a data stack of its own
- *    while it is live, so the growable one on it is always on top. An
- *    instance's stacks are numbered from its base, its callees' bases
- *    start above everything it uses, and the program's count is computed
- *    over the call graph. At most 64 (STACKS_MAX).
+ *    while it is live, so the growable one on it is always on top. The
+ *    program takes it from the cell's 64 (STACKS_MAX) as it runs
+ *    (lang/cstack.c). Here the values that one instance holds at once are
+ *    numbered from 0, which says what each owns, and an instance that
+ *    needs more than 64 is refused.
  *  - Roots. Every reference has a root: the binding or definition that
  *    bounds its target's lifetime. A reference may not be returned past
  *    its root, bound or stored where it would outlive it, or kept across
@@ -23,8 +24,8 @@
  *    value, and no two roots of a program are kept under one key.
  *
  * This file holds the shape of each type, the message types and their
- * descriptors, the definitions, the order and bases over the call graph
- * and the report; lang/roots.c walks one instance for its stacks, roots
+ * descriptors, the definitions, the order over the call graph and the
+ * report; lang/roots.c walks one instance for its stacks, roots
  * and links. Diagnostics are lang.md section 5's, E021 to E026, in the
  * format of check_error. Decisions where lang.md leaves a rule open are
  * marked "Decision:". */
@@ -1004,9 +1005,8 @@ static void persist_keys(struct stacks* st) {
 /* ---- the graph ------------------------------------------------------------------- */
 
 /* The graph nodes in post-order: every callee before its callers, so a
- * callee's result roots are known when a call is walked, and the reverse
- * is a topological order for the bases. An explicit stack, as the cycle
- * search of lang/check.c. */
+ * callee's result roots are known when a call is walked. An explicit
+ * stack, as the cycle search of lang/check.c. */
 static void graph_order(struct stacks* st) {
     struct checker* ck = st->ck;
     uint32_t*       stack = st->gstack;
@@ -1041,137 +1041,20 @@ static void graph_order(struct stacks* st) {
     }
 }
 
-static void raise_base(struct ginfo* gi, uint32_t base) {
-    if (gi->base < base)
-        gi->base = base;
-}
-
-/* Which stacks each instance runs on: static, a coroutine's own, or both
- * when main's calls and a coroutine reach it. Every caller comes first.
- * What spawn cell starts has stacks of its own cell, where no main waits,
- * so only a coroutine that main's cell starts counts as a task. */
-static void graph_marks(struct stacks* st) {
-    struct checker* ck = st->ck;
-    for (uint32_t i = st->order_count; i > 0; i--) {
-        uint32_t      g = st->order[i - 1];
-        struct ginfo* gi = &st->ginfo[g];
-        /* A block runs where its callers do, and nowhere if never called. */
-        if (!gi->dynamic && ck->gnodes[g].kind == G_FN)
-            gi->fixed = 1;
-        for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
-            struct ginfo* to = &st->ginfo[ck->edges[e].to];
-            if (gi->home)
-                to->home = 1;
-            if (ck->edges[e].go) {
-                if (gi->home)
-                    to->task = 1;
-                continue;
-            }
-            int inlined = co_inlined(st->co, ck->edges[e].to);
-            if (gi->dynamic && inlined)
-                to->dynamic = 1;
-            if (gi->task && inlined)
-                to->task = 1;
-            if (gi->fixed || !inlined)
-                to->fixed = 1;
-        }
-    }
-}
-
-/* The end of the static stacks that can hold values across a wait: those
- * of main and of the suspending calls inlined into it. Only a suspending
- * instance calls one. Without a root there is no main to wait. */
-static uint32_t held_stacks(struct stacks* st) {
-    struct checker* ck = st->ck;
-    uint32_t        held = st->globals;
-    if (!ck->root)
-        return held;
-    for (uint32_t i = st->order_count; i > 0; i--) {
-        uint32_t            g = st->order[i - 1];
-        const struct ginfo* gi = &st->ginfo[g];
-        if (!gi->fixed || !st->co->suspends[g])
-            continue;
-        uint32_t top = gi->base + gi->need;
-        if (top > held)
-            held = top;
-        for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
-            uint32_t to = ck->edges[e].to;
-            if (!ck->edges[e].go && st->co->suspends[to])
-                raise_base(&st->ginfo[to], top);
-        }
-    }
-    return held;
-}
-
-/* Each callee's base is above everything its callers use at once; the
- * program's count is the highest static base plus need. A spawned root
- * and its inlined calls run on their own stacks (co.c root_needs).
- * Count those statically only if a static call also reaches them.
- *
- * The ordinary functions a coroutine calls still run on static stacks,
- * and can run whenever main waits, wherever in its calls that is. They
- * begin above everything main can hold then. Two of them never overlap in
- * time, since neither waits. */
-static void graph_bases(struct stacks* st) {
-    struct checker* ck = st->ck;
-    /* The entry parameter is already live when initializers call into
-     * the graph. Their calls have no edge from main to protect its stack. */
-    uint32_t entry = 0;
-    if (ck->root && ck->defs[ck->root].kind == D_FN) {
-        uint32_t arg = program_arg(ck, ck->root);
-        entry = arg != TY_ERR && is_varsize(st, arg);
-    }
-    for (uint32_t i = 1; i < ck->gnode_count; i++) {
-        /* Only ordinary initializer calls run on these static stacks. */
-        int main = ck->gnodes[i].kind == G_FN && ck->gnodes[i].def == ck->root;
-        st->ginfo[i].dynamic = st->co->root[i];
-        st->ginfo[i].home = main || ck->gnodes[i].init_call || ck->gnodes[i].init_coro;
-        st->ginfo[i].task = ck->gnodes[i].init_coro;
-        st->ginfo[i].fixed = ck->gnodes[i].init_call || (main && !st->co->root[i]);
-        if (main && st->co->root[i])
-            entry = 0; /* even the first invocation has its own stacks */
-    }
-    graph_marks(st);
-    for (uint32_t i = 1; i < ck->gnode_count; i++) {
-        st->ginfo[i].base = st->globals + (ck->gnodes[i].init ? entry : 0);
-    }
-    uint32_t held_end = held_stacks(st);
-    st->count = st->globals;
-    st->count_at = 0;
-    for (uint32_t i = st->order_count; i > 0; i--) {
-        uint32_t      g = st->order[i - 1];
-        struct ginfo* gi = &st->ginfo[g];
-        if (gi->task && !gi->fixed)
-            raise_base(gi, held_end);
-        int      dynamic = gi->dynamic && !gi->fixed;
-        uint32_t top = gi->base + (dynamic ? 0 : gi->need);
-        for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
-            struct ginfo* to = &st->ginfo[ck->edges[e].to];
-            int           inlined = ck->edges[e].go || co_inlined(st->co, ck->edges[e].to);
-            /* What starts or runs on a coroutine's stacks leaves the bases
-             * that the same function has under main alone. */
-            if (inlined && to->fixed && (ck->edges[e].go || dynamic))
-                continue;
-            raise_base(to, top);
-            if (gi->task && !inlined)
-                raise_base(to, held_end);
-        }
-        if (top > st->count) {
-            st->count = top;
-            st->count_at = g;
-        }
-    }
-    if (st->globals > STACKS_MAX) {
-        ck->def = 0;
-        ck->stmt = 0;
-        check_error(
-            ck,
-            E_STACKS,
-            "Stacks",
-            "%u globals on stacks, the limit is %u",
-            st->globals,
-            STACKS_MAX);
-    }
+/* Values take their stacks as the program runs. Only the globals, which hold
+ * theirs from the start, are counted for the whole program. */
+static void check_globals(struct stacks* st) {
+    if (st->globals <= STACKS_MAX)
+        return;
+    st->ck->def = 0;
+    st->ck->stmt = 0;
+    check_error(
+        st->ck,
+        E_STACKS,
+        "Stacks",
+        "%u globals on stacks, the limit is %u",
+        st->globals,
+        STACKS_MAX);
 }
 
 /* ---- the report -------------------------------------------------------------------- */
@@ -1209,14 +1092,13 @@ void report_name(struct stacks* st, struct out* out, uint32_t g) {
     }
 }
 
-/* One line per item: the count, each global on a stack, each
- * instance and block with its stacks and what is on them (lang.md 5).
+/* One line per item: each global on a stack, each instance and block with
+ * how many values it holds at once and the place of each (lang.md 5).
  * Decision: an instance is named by its function, each type variable's
  * binding and the definition and statement each of its blocks is written
  * in; a block by that place; the items in the order the walk met them. */
 static void report(struct stacks* st, struct out* out) {
     struct checker* ck = st->ck;
-    out_printf(out, "stacks %u\n", st->count);
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
         if (st->global_stack[d] != NO_STACK && !def_is_prelude(ck, d)) {
@@ -1238,7 +1120,7 @@ static void report(struct stacks* st, struct out* out) {
             out_put(out, " none\n");
             continue;
         }
-        out_printf(out, " %u..%u", gi->base, gi->base + gi->need - 1);
+        out_printf(out, " %u", gi->need);
         for (uint32_t i = gi->items; i != 0; i = st->items[i].next) {
             const struct item* it = &st->items[i];
             uint64_t           slots = it->parts;
@@ -1246,7 +1128,7 @@ static void report(struct stacks* st, struct out* out) {
                 slots |= 1ull << it->stack;
             }
             while (slots) {
-                uint32_t k = gi->base + (uint32_t)__builtin_ctzll(slots);
+                uint32_t k = (uint32_t)__builtin_ctzll(slots);
                 slots &= slots - 1;
                 if (it->tok) {
                     out_printf(out, " %.*s=%u", tok_len(ck, it->tok), tok_text(ck, it->tok), k);
@@ -1332,7 +1214,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
             place_export(st, param);
     }
     place_finish(st);
-    graph_bases(st);
+    check_globals(st);
     if (ck->errors == errors && out != NULL) {
         report(st, out);
     }

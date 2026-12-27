@@ -4655,9 +4655,8 @@ static void xwalk_form(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
     }
     inplace_check(st, n, pos, out);
     /* A new variable-size value that is not built where it goes: a
-     * temporary with a stack of its own until the statement ends, so that
-     * a callee's locals cannot overwrite it, since every callee's stacks
-     * begin above everything live here. A new fixed-size value is rooted
+     * temporary with a stack of its own until the statement ends, which no
+     * callee's local can claim before then. A new fixed-size value is rooted
      * in the statement too (Decision: a reference read out of a call's
      * result dies with the statement; bind the result first). */
     if (out->is_place || propagates(e->kind, st, n) || is_ref_type(st, out->type)

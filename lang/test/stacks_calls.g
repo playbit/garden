@@ -1,23 +1,20 @@
 -- expect: ok
--- stacks: stacks 8
 -- stacks: global log 0
--- stacks: fn fill 6..6 tmp=6
+-- stacks: fn fill 1 tmp=0
 -- stacks: fn count none
--- stacks: fn fetch 6..6 tmp=6
--- stacks: fn twice 6..7 a=6 b=7
--- stacks: fn main 1..5 xs=1 _=2 tmp=3 name=3 tmp=4 tmp=5
+-- stacks: fn fetch 1 tmp=0
+-- stacks: fn twice 2 a=0 b=1
+-- stacks: fn main 5 xs=0 _=1 tmp=2 name=2 tmp=3 tmp=4
 -- stacks: block main:6 none
--- stacks: fn each xs=buffer int {main:6} 6..6 xs=6
--- Stacks over the call graph (lang.md 3): a variable-size global takes a
--- stack of its own first, and a persistent root none, since it is an
--- object of its own in the high half (lang.md 3, "Persistent roots"); every
--- variable-size local, parameter copied in and temporary has a stack of
--- its own while it is live, assigned lowest-free in order and given back
--- at the end of its scope or statement; a callee's stacks begin above
--- everything its callers hold, so sibling callees share numbers; a
--- variable-size result is a temporary of the callee that the caller
--- copies into its own binding, and an argument that is a new value is a
--- temporary of the caller until the statement ends.
+-- stacks: fn each xs=buffer int {main:6} 1 xs=0
+-- What each function holds at once (lang.md 5, "The stack report"): a
+-- variable-size global has a stack of its own from the start, and a
+-- persistent root none, since it is an object of its own in the high half
+-- (lang.md 3, "Persistent roots"); every variable-size local, parameter
+-- copied in and temporary has one while it is live, given back at the end
+-- of its scope or statement; a variable-size result is a temporary of the
+-- callee that the caller copies into its own binding, and an argument that
+-- is a new value is a temporary of the caller until the statement ends.
 type Todo = rec done bool, text buffer 64 byte
 type Doc = rec items buffer Todo
 persist doc Doc

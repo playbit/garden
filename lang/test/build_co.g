@@ -1,8 +1,8 @@
 -- expect: ok
--- suspends: fn square need 0
--- suspends: fn double need 0
--- suspends: fn relay need 0
--- suspends: fn waiter need 0
+-- suspends: fn square
+-- suspends: fn double
+-- suspends: fn relay
+-- suspends: fn waiter
 -- suspends: fn main
 -- run: co: 6 9
 -- run: co: 30

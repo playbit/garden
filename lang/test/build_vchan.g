@@ -1,6 +1,6 @@
 -- expect: ok
--- suspends: fn shout need 3
--- suspends: fn upper need 3
+-- suspends: fn shout
+-- suspends: fn upper
 -- suspends: fn main
 -- run: vchan: hey!
 -- run: vchan: one three

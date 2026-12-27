@@ -1,7 +1,8 @@
 /* lang/cstack.c: the variable-size values of the Garden app language on
  * their data stacks (docs/lang.md 3, docs/stacks.md; docs/lang_plan.md A5).
- * lang/stacks.c gave every variable-size local, parameter copied in and
- * temporary a stack of its own while it is live, so the one value on a
+ * Each variable-size local, parameter copied in and temporary claims a free
+ * stack before its value is made (g_slot, lang/emit.c) and gives it back at
+ * the end of its scope or statement, so the one value on a
  * stack is at the stack's base and is always on top: its C variable is a
  * pointer to the base, a growable value grows by writing past its length
  * and adding one. The runtime maps a missing page on first touch. The next

@@ -18,13 +18,12 @@
  * its variable-size result is copied in the same run. There are no
  * function pointers: the scheduler dispatches on the frame's tag.
  *
- * A root spawn coro starts has data stacks of its own (lang.md 3, "Stacks are a
- * coroutine's"): spawn coro takes its need from the free list and the frame keeps
- * the base, every stack address in its body is the base plus a number
- * (stack_expr, lang/emit.c), spawn coro copies a variable-size argument onto the
- * root's stacks and await copies a variable-size result off them before
- * the frame is released and the stacks go back. main's stacks are the
- * static ones, so its C is what it was. Any flat value crosses a channel:
+ * The masks of the data stacks that a coroutine's values have claimed live
+ * in its frame, so another coroutine cannot claim one while it waits
+ * (lang/cstack.c). spawn coro claims one for each variable-size argument
+ * and copies it there. A coroutine that ends keeps only its result's, and
+ * await copies the result off them before the frame is released and they
+ * go back. Any flat value crosses a channel:
  * a variable-size one is copied straight into the receiver's binding at a
  * rendezvous, or into the channel's byte queue (lang/crt.c).
  *

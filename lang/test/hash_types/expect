@@ -1,11 +1,9 @@
 $ check p.get
 = 0
-stacks 0
 fn p.get none
 fn t.first T=R1 none
 $ check q.get
 = 0
-stacks 0
 fn q.get none
 fn t.first T=R2 none
 $ hash t.A

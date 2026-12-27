@@ -602,7 +602,7 @@ static uint16_t checked16(const uint8_t* p) {
 static bool outline(struct writer* w) {
     uint8_t* records = w->bytes + 8;
     uint32_t original = w->count, next = w->nentry;
-    uint32_t out = 0, stop = 0, last = 0, name = 0, words = 0;
+    uint32_t out = 0, stop = 0, last = 0, name = 0, words = 0, places = 0;
     bool     large = false;
     for (uint32_t i = 0; i < original; i++) {
         uint8_t* p = records + i * 16;
@@ -613,8 +613,10 @@ static bool outline(struct writer* w) {
             stop = i + 1;
             while (stop < original && records[stop * 16] != END_FN)
                 stop++;
-            /* Leave private-stack and scrub plans intact. */
-            large = stop - i > 4096 && !checked16(p + 8);
+            /* A scrub fn stays whole. A body split off has places of its
+             * own under the same numbers, since it holds no value outside. */
+            places = checked16(p + 8);
+            large = stop - i > 4096 && !(places & 1);
         }
         if (*p == PARAM || *p == LET || *p == FOR)
             last = checked16(p + 4);
@@ -650,7 +652,7 @@ static bool outline(struct writer* w) {
             if (!depth && end - i >= 96) {
                 uint32_t line = checked16(p + 2);
                 if (next == CALLEES || w->count + words + args + end - i + 3 > RECORDS
-                    || !put(w, line, FN, UNIT, ++next, 0))
+                    || !put(w, line, FN, UNIT, ++next, places))
                     return false;
                 memcpy(records + 16 * w->count, records + 16 * name, 16 * words);
                 w->count += words;
