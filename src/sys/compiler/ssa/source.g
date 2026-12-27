@@ -1674,6 +1674,11 @@ fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table,
   pending
 }
 
+-- A record constructed for a global is built in it, unless the record's
+-- size varies or it owns something. That one is built apart, as its parts
+-- can read the global, and copied.
+fn built_there tree ref types.Source, t ref types.Table, assign parse.Node, item types.Type -> bool = tree.nodes[int assign.b].kind == parse.Construct && t.layouts[int item.plain].shape < placement.SIZED && !owns_fields t item
+
 -- Remember the destination of an assignment to a local or global
 -- before visiting the expression which initializes its storage.
 fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, initializer ref u32, n parse.Node, place parse.Node, rhs_type types.Type -> str = {
@@ -1682,7 +1687,7 @@ fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, w
   if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
     let slot = tree.refs[int place.token]
     if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
-    if slot > ADDRESS || t.layouts[int rhs_type.plain].shape < placement.SIZED && !owns_fields t rhs_type then initializer = n.b
+    if slot > ADDRESS || built_there tree t n rhs_type then initializer = n.b
     if through_ref then push writes Write { n.b, slot }
   }
   if stack_record t rhs_type && !owns_fields t rhs_type && t.layouts[int rhs_type.plain].shape < placement.SIZED && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
@@ -6698,7 +6703,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
           let previous, _ = global_place f s g false
           if !release_value f s imports tree t lhs (aggregate.read f s previous PTR) then return "global release capacity"
         }
-        if (owned || tree.nodes[int n.b].kind != parse.Construct) && !place_record f s imports lhs (0 - int g.stack) (take s) then return "global record copy capacity"
+        if !built_there tree t n lhs && !place_record f s imports lhs (0 - int g.stack) (take s) then return "global record copy capacity"
         let base, _ = global_place f s g false
         aggregate.store_value f s base (take s)
       }
