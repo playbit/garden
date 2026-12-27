@@ -52,8 +52,10 @@ def exercise(tmp):
         # The result twice, although its candidate was edited between. The
         # edit, alone and in a selection of two pieces. Main.
         assert ran == ["22 12", "22 12", "25 12", "25 12", "12 7"], ran
+        # A temporary store cannot own a durable child, but its program is ready.
+        assert re.findall(r"pair: (\w+)", text) == ["alone"], text[-3000:]
         cells = re.findall(r"^cell (\d+): (preview-\w+),", garden("cells"), re.M)
-        assert len(cells) == len(set(label for _, label in cells)) == 5, cells
+        assert len(cells) == len(set(label for _, label in cells)) == 6, cells
         # An ordinary start would have taken an application pin.
         assert "app/" not in garden("binaries"), garden("binaries")
         for slot, _ in cells:
@@ -63,7 +65,7 @@ def exercise(tmp):
             assert held and all(k in ("Space", "Channel") or (k, r) == ("Memory", "READ") for k, r in held), caps
         garden("halt")
         assert vm.wait(timeout=15) == 0
-        print("\n".join(re.findall(r"(?:review|app): .*", text)))
+        print("\n".join(re.findall(r"(?:review|app|pair): .*", text)))
     except Exception:
         print(log.read_text(errors="replace")[-6000:])
         raise

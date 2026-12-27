@@ -52,6 +52,7 @@ fn main = {
   let kept = work.composer a
   assert data.same kept.text[0..kept.field.len] "Keep UTC"
   editing ()
+  overtaken ()
   preview ()
   print "home_source: branch drafts and late comparisons stay separate\n"
   promotion ()
@@ -156,6 +157,31 @@ fn sourcebrowser = {
 -- The editor writes only what was read. A reviewed merge is addressed
 -- by commit, and a new draft after the merge keeps the thread open.
 -- Another session committed the same tree from a different base.
+-- A new branch waits in the queue while another conversation takes its
+-- number. The request still goes out, and its answer starts nothing.
+fn overtaken = {
+  use sys.home.branch sys.home sys.home.data
+  let a = home.files.bywindow home.frame.FILES
+  let p = branch.page a.window
+  p.window = a.window
+  p.action = branch.New
+  p.step = branch.Naming
+  let _ = std.ui.set (ref p.field) p.input "West Pier"
+  branch.confirm p
+  let t = p.thread
+  assert p.step == branch.Probe && data.discuss (arr 16 byte) 2 "Cove" "Draft" "make the sky grey"
+  assert data.threads[t].state == data.Project
+  let tx, sent = channel std.scene.Msg 2
+  let other, rx = channel std.scene.Msg 2
+  var g = std.gateway.Gateway { out = tx, inbox = rx }
+  assert branch.sendone (ref g) a.window
+  branch.answer a.window 1 "" ""
+  assert p.step == branch.Failed && data.threads.len == t + 1
+  p.step = branch.Idle
+  drop sent
+  drop other
+}
+
 fn editing = {
   use sys.home.branch sys.home sys.home.data std.gateway sys.home.real
   let a = home.files.bywindow home.frame.FILES

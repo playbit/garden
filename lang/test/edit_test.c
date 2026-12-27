@@ -894,6 +894,8 @@ static void own_caller(void) {
     assert(check_review(pins, own) && !asks());
     own[2].text = "fn show -> int = read ()\n";
     assert(check_review(pins, own) && !asks());
+    own[2].text = "fn show -> int = @w.s.trend () + @w.trend ()\n";
+    assert(check_review(pins, own) && !asks());
     /* Both were there all along. */
     struct edit_snapshot same[3] = { pins[1], pins[1], pins[1] };
     own[2].text = "fn show -> int = trend ()\n";
@@ -901,6 +903,51 @@ static void own_caller(void) {
 }
 
 /* A comment that is no definition's is a change like any other. */
+/* The same question where the name goes through a use, is a constructor or
+ * a builtin, and where a constant now stands before what was a namespace. */
+static void own_names(void) {
+    static const struct {
+        const char *added, *text;
+        uint32_t    asks;
+    } c[] = {
+        { "fn other -> int = 1\n", "fn show -> int = { use lib.m; m.sum () }\n", 0 },
+        { "fn other -> int = 1\n", "fn show = print (monotime ())\n", 0 },
+        { "fn sum -> int = 2\n", "fn show -> int = { use lib.m; m.sum () }\n", 1 },
+        { "fn sum -> int = 2\n", "fn show -> int = { use lib lib.m; m.sum () }\n", 1 },
+        { "fn sum -> int = 2\n", "fn show -> int = { use @lib.m; m.sum () }\n", 0 },
+        { "fn sum -> int = 2\n", "fn show -> int = lib.m.sum ()\n", 1 },
+        { "fn sum -> int = 2\n", "fn show -> int = @lib.m.sum ()\n", 0 },
+    };
+    struct fixture old[] = {
+        { "lib/m.g", "fn sum -> int = 1\n" },
+        { "w.g", "type Tone = enum Red | Blue\n" },
+        { NULL, NULL }
+    };
+    for (uint32_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        struct fixture ours[] = { old[0], old[1], { "w/lib/m.g", c[i].added }, { NULL, NULL } };
+        struct fixture own[] = { old[0], old[1], ours[2], { "w/x.g", c[i].text }, { NULL, NULL } };
+        struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, ours), pin(2, 3, old) };
+        assert(check_review(pins, own) && asks() == c[i].asks);
+        assert(!c[i].asks || item_of(EDIT_KIND_REBOUND, "w.x.show"));
+    }
+    static const struct {
+        const char *path, *added, *text;
+    } n[] = {
+        { "w/s.g", "type Alarm = enum Red | Off\n", "fn show -> Tone = Red\n" },
+        { "w/s.g", "fn monotime -> int = 1\n", "fn show = print (monotime ())\n" },
+        { "w/s.g", "type Lib = rec m int\nconst lib int = 1\n", "fn show -> int = lib.m.sum ()\n" },
+    };
+    for (uint32_t i = 0; i < sizeof n / sizeof n[0]; i++) {
+        struct fixture ours[] = { old[0], old[1], { n[i].path, n[i].added }, { NULL, NULL } };
+        struct fixture own[] = {
+            old[0], old[1], ours[2], { "w/s/x.g", n[i].text }, { NULL, NULL }
+        };
+        struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, ours), pin(2, 3, old) };
+        /* The last does not check, and its name still stands for something. */
+        assert(check_review(pins, own) && item_of(EDIT_KIND_REBOUND, "w.s.x.show"));
+    }
+}
+
 static void file_comments(void) {
     struct fixture old[] = { { "w.g", "fn a = 1\n\n-- Old\n\nfn b = 2\n" }, { NULL, NULL } };
     struct fixture ours[] = {
@@ -1132,6 +1179,7 @@ void edit_test(struct graph* g, struct out* err) {
     respaced();
     deleted();
     own_caller();
+    own_names();
     file_comments();
     bound();
     consequences();

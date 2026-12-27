@@ -1,6 +1,7 @@
 /* List what a merge did and what it asks, against the candidate a person
  * may have edited since. Every comparison is of one definition's written
  * bytes and its resolved full form, never of what it reaches. */
+#include <stdio.h>
 #include <string.h>
 #include "lang/edit_review.h"
 #include "lib/sha256.h"
@@ -406,63 +407,142 @@ static bool same_words(const struct review* r, uint32_t a, uint32_t x, uint32_t 
     }
 }
 
+/* A definition, a constructor or a builtin, which is there for everyone. */
+static bool stands(const struct review* r, uint32_t side, const char* name) {
+    return names_any(r->ck[side], name) || sys_lookup(name, (uint32_t)strlen(name));
+}
+
 static bool everywhere(const struct review* r, const char* name) {
     for (uint32_t s = 0; s < 3; s++)
-        if (!names_full(r->ck[s], name))
+        if (!stands(r, s, name))
             return false;
     return true;
 }
 
-/* The name that ends at token i, as written. */
-static struct edit_piece path_at(const struct unit* u, uint32_t i, uint32_t first) {
-    uint32_t start = i, end = u->toks[i].off + u->toks[i].len;
-    while (
-        start >= first + 2 && u->toks[start - 1].len == 1 && u->src[u->toks[start - 1].off] == '.'
-        && u->toks[start - 2].off + u->toks[start - 2].len == u->toks[start - 1].off)
-        start -= 2;
-    return (struct edit_piece){ u->src + u->toks[start].off, end - u->toks[start].off };
+static bool is_word(const struct unit* u, uint32_t i) {
+    return u->toks[i].kind == T_LOWER || u->toks[i].kind == T_UPPER;
+}
+
+/* Token b goes on with the name that token a is in: no space between. */
+static bool goes_on(const struct unit* u, uint32_t a, uint32_t b) {
+    return (u->toks[a].kind == T_DOT) != (u->toks[b].kind == T_DOT)
+        && u->toks[a].off + u->toks[a].len == u->toks[b].off
+        && (u->toks[a].kind == T_DOT ? is_word(u, b) : is_word(u, a));
+}
+
+struct tok_span {
+    uint32_t first, last;
+};
+
+/* The first and last token of the dotted name with token i. */
+static struct tok_span dotted(const struct unit* u, uint32_t i, uint32_t first, uint32_t end) {
+    struct tok_span s = { i, i };
+    while (s.first > first && goes_on(u, s.first - 1, s.first))
+        s.first--;
+    while (s.last + 1 < end && goes_on(u, s.last, s.last + 1))
+        s.last++;
+    if (u->toks[s.last].kind == T_DOT)
+        s.last--;
+    return s;
+}
+
+/* Whether some side has another answer for a name than what it means, in a
+ * namespace or one around it, and one of the two is not in every revision.
+ * The name can go on with fields, so each beginning of it counts. */
+static bool answered(
+    const struct review* r, uint32_t ns, const char* name, const char* meant, bool known) {
+    const struct unit* u = r->ck[EDIT_CANDIDATE]->u;
+    char               scope[DEF_STR_MAX], full[2 * DEF_STR_MAX];
+    ns_str(u, ns, scope, sizeof scope);
+    for (;;) {
+        int n = snprintf(full, sizeof full, "%s%s%s", scope, scope[0] ? "." : "", name);
+        for (char* end = full + n; end; end = strrchr(full + (size_t)n - strlen(name), '.')) {
+            *end = 0;
+            if (!strcmp(full, meant))
+                continue;
+            for (uint32_t s = EDIT_OURS; s <= EDIT_CANDIDATE; s++)
+                if (stands(r, s, full) && !(known && everywhere(r, full)))
+                    return true;
+        }
+        if (!scope[0])
+            return false;
+        char* dot = strrchr(scope, '.');
+        *(dot ? dot : scope) = 0;
+    }
+}
+
+/* Put the namespace that a use before token i binds to the first word of
+ * name in its place. *at is where that use stands, and the next search
+ * goes on before it, since a use can name an earlier one. */
+static bool used(const struct unit* u, uint32_t first, uint32_t* at, char* name, uint32_t max) {
+    uint32_t    found = 0, words = 0;
+    const char* dot = strchr(name, '.');
+    size_t      head = dot ? (size_t)(dot - name) : strlen(name);
+    for (uint32_t i = first; i < *at; i++) {
+        if (u->toks[i].kind == T_USE)
+            words = 1;
+        else if (
+            words && u->toks[i].kind != T_LOWER && u->toks[i].kind != T_DOT
+            && u->toks[i].kind != T_FULL)
+            words = 0;
+        if (!words || u->toks[i].kind != T_LOWER || u->toks[i].len != head
+            || memcmp(u->src + u->toks[i].off, name, head) || goes_on(u, i, i + 1))
+            continue;
+        found = i;
+    }
+    if (!found)
+        return false;
+    struct tok_span s = dotted(u, found, first, found + 1);
+    char            rest[DEF_STR_MAX];
+    uint32_t        start = u->toks[s.first].off;
+    snprintf(rest, sizeof rest, "%s", name + head);
+    int n = snprintf(
+        name,
+        max,
+        "%.*s%s",
+        (int)(u->toks[found].off + u->toks[found].len - start),
+        u->src + start,
+        rest);
+    *at = s.first;
+    return n > 0 && (uint32_t)n < max && !u->toks[s.first].full;
 }
 
 /* A person's own text says which definition it meant only by a name. Ask
- * when a wider or another side's scope has a second answer, and one of the
- * two is not in every revision, so that the name may have meant the other
- * when it was written. */
+ * when the name has a second answer, which it may have meant when it was
+ * written. A full name has none. */
 static bool ambiguous(const struct review* r, uint32_t d) {
     struct checker*    ck = r->ck[EDIT_CANDIDATE];
     const struct unit* u = ck->u;
     struct edit_piece  p = written(r, EDIT_CANDIDATE, d);
-    uint32_t           end = (uint32_t)(p.bytes - u->src) + p.len;
-    uint32_t           first = u->nodes[ck->defs[d].node].tok;
-    char               scope[DEF_STR_MAX], full[2 * DEF_STR_MAX], meant[DEF_STR_MAX];
-    for (uint32_t i = first + 1; i < u->tok_count && u->toks[i].off < end; i++) {
-        uint32_t x = u->tok_def[i];
-        if (!x || x >= ck->def_count || u->tok_local[i] || ck->defs[x].kind == D_VARIANT)
+    uint32_t           stop = (uint32_t)(p.bytes - u->src) + p.len;
+    uint32_t           first = u->nodes[ck->defs[d].node].tok, end = first;
+    while (end < u->tok_count && u->toks[end].off < stop)
+        end++;
+    for (uint32_t i = first + 1; i < end; i++) {
+        const struct tok* t = &u->toks[i];
+        uint32_t          x = u->tok_def[i];
+        struct tok_span   s = dotted(u, i, first + 1, end);
+        char              name[DEF_STR_MAX], meant[DEF_STR_MAX];
+        if (x >= ck->def_count || u->tok_local[i] || u->toks[s.first].full)
             continue;
-        struct edit_piece path = path_at(u, i, first);
-        def_str(ck, x, meant);
-        if (path.len >= DEF_STR_MAX)
+        if (!x && (t->kind != T_LOWER || s.first != s.last || !sys_lookup(u->src + t->off, t->len)))
             continue;
-        bool known = everywhere(r, meant), reached = false, second = false;
-        ns_str(u, ck->defs[d].ns, scope, sizeof scope);
-        for (;;) {
-            size_t n = strlen(scope);
-            memcpy(full, scope, n);
-            if (n)
-                full[n++] = '.';
-            memcpy(full + n, path.bytes, path.len);
-            full[n + path.len] = 0;
-            if (!strcmp(full, meant))
-                reached = true;
-            else
-                for (uint32_t s = EDIT_OURS; s <= EDIT_CANDIDATE; s++)
-                    second |= names_full(r->ck[s], full) && !(known && everywhere(r, full));
-            char* dot = strrchr(scope, '.');
-            if (!scope[0])
-                break;
-            *(dot ? dot : scope) = 0;
-        }
-        if (reached && second)
-            return true;
+        uint32_t start = u->toks[s.first].off,
+                 len = u->toks[s.last].off + u->toks[s.last].len - start;
+        if (len >= sizeof name)
+            continue;
+        memcpy(name, u->src + start, len);
+        name[len] = 0;
+        if (x)
+            def_str(ck, x, meant);
+        else
+            strcpy(meant, name);
+        bool     known = everywhere(r, meant);
+        uint32_t at = i;
+        do {
+            if (answered(r, ck->defs[d].ns, name, meant, known))
+                return true;
+        } while (used(u, first, &at, name, sizeof name));
     }
     return false;
 }

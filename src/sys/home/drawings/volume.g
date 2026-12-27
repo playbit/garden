@@ -8,7 +8,7 @@ type Start = rec
   requests rchan Request
 
 fn main start Start = {
-  var m = fs.Mount { root = clone start.root, filesystem = start.id, first = start.first, last = start.first + fs.tree.NODES - 1, epoch = start.epoch }
+  var m = fs.Mount { root = clone start.root, filesystem = start.id, first = start.first, last = start.first + fs.tree.FILES - 1, epoch = start.epoch }
   let status = fs.restore (ref m) std.fs.Ok
   let requests = clone start.requests
   let _ = spawn coro serve requests

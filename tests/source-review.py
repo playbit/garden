@@ -24,12 +24,12 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
                                line, "4096", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
                               cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     try:
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 120
         while until not in (text := log.read_text(errors="replace")):
             assert vm.poll() is None, f"the instance ended with {vm.poll()}"
             # The kernel prints "default:" when its console replays the early log.
             assert ": fault:" not in text, "a cell faulted"
-            assert time.monotonic() < deadline, "no answer in a minute"
+            assert time.monotonic() < deadline, "no answer in two minutes"
             time.sleep(.1)
         if not power_cut:
             subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, check=True, timeout=30,
@@ -65,5 +65,7 @@ if __name__ == "__main__":
         tmp = Path(directory)
         with ThreadPoolExecutor() as pool:
             for run in [pool.submit(boot, tmp, "source_review", 1), pool.submit(restart, tmp),
-                        pool.submit(boot, tmp, "review_apart", 1, project=FILES)]:
+                        pool.submit(boot, tmp, "review_apart", 1, project=FILES),
+                        pool.submit(boot, tmp, "review_joins", 1, project=FILES),
+                        pool.submit(boot, tmp, "review_long", 1, project=FILES)]:
                 print(run.result(), end="")

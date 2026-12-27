@@ -67,9 +67,18 @@ global sets arr 4 Span
 -- What the last comparison found. Names and pieces are in texts.
 global outcome Outcome
 
--- Whether only changed meanings are asked about, as in a comparison that a
--- later one replaces.
-global earlier bool
+-- Which comparison this is. The first is of the inputs as they are now, and
+-- the others are of what a candidate took in before, newest first. One of
+-- those only asks what no comparison before it speaks for: a change it took
+-- in that the candidate lacks, two names it has for one, and a caller that
+-- means something else since.
+global comparison int
+
+-- What each comparison speaks for, once Source answered it.
+type Spoken = rec comparison int, name Hash
+
+global spoken buffer Spoken
+global answered int
 
 -- The request that may still be answered, and none once an input changes.
 global asked opt Hash
@@ -110,7 +119,13 @@ fn reset = {
   forget ()
   trim revisions
   sets = arr 4 Span
-  earlier = false
+  comparison = 0
+}
+
+-- Start with the first comparison again.
+fn afresh = {
+  trim spoken
+  answered = 0
 }
 
 fn forget = {
@@ -425,12 +440,85 @@ fn compared digest Hash, status int = {
     sets[CANDIDATE] = piece (ref revisions) planned
     trim planned
   }
+  let files = items.len
   others (outcome == Files) planning
   if outcome != Compared then unread planning
+  if !planning then narrow files
   if planning then {
     drop CANDIDATE
     outcome = Planned
   }
+}
+
+-- A definition, another file, a file's leading comment or one of its other
+-- comments, or names that compete. Source names a comment by its file, and
+-- each side that has a comment inside the file has the same text.
+fn subject item Item, file bool -> Hash = {
+  var out = buffer byte
+  push out (if item.kind == Competing then 3 else if item.header then 2 else if file then 1 else 0)
+  if item.header then {
+    var first = -1
+    var alone = true
+    for i in 0..4 {
+      if !item.pieces[i].present then continue
+      if first < 0 then first = i else if !alike item first i then alone = false
+    }
+    if alone && first >= 0 then {
+      let s = item.pieces[first]
+      put (ref out) (sha256 texts[s.start..s.end])
+    }
+  }
+  put (ref out) texts[item.name.start..item.name.end]
+  sha256 out
+}
+
+-- Whether the candidate has a name that this side added. Names are lines.
+fn added item Item, side int -> bool = {
+  let theirs = item.pieces[side]
+  let mine = item.pieces[CANDIDATE]
+  if !theirs.present || !mine.present then return false
+  var a = theirs.start
+  for i in theirs.start..theirs.end {
+    if texts[i] != 10 then continue
+    var b = mine.start
+    for j in mine.start..mine.end {
+      if texts[j] != 10 then continue
+      if same texts[a..i] texts[b..j] then return true
+      b = j + 1
+    }
+    a = i + 1
+  }
+  false
+}
+
+-- Note what this comparison speaks for, and leave a later one only what
+-- it has to ask. files is where the items of other files start.
+-- A file of definitions that a side cannot read is no one change.
+fn narrow files int = {
+  let new = answered == comparison
+  if comparison == 0 && !new then return
+  var kept = buffer Item
+  var n = 0
+  for item in items {
+    let file = n >= files
+    n = n + 1
+    let kind = item.kind
+    if kind == Rebound then push kept item
+    if kind == Rebound || kind == Move || kind == Unread || comparison > 0 && kind == FromTarget then continue
+    if comparison > 0 && file && text texts[item.name.start..item.name.end] then continue
+    let name = subject item file
+    var before = false
+    for s in spoken { if s.comparison < comparison && same s.name name then before = true }
+    if new then push spoken Spoken { comparison, name }
+    if before then continue
+    if kind == Competing then {
+      if added item TARGET && added item SOURCE then push kept item
+    } else if !alike item SOURCE CANDIDATE then push kept item
+  }
+  if new then answered = answered + 1
+  if comparison == 0 then return
+  trim items
+  for item in kept { push items item }
 }
 
 -- One question stands for a candidate nobody could check. Accepting it
@@ -450,11 +538,9 @@ fn unread planning bool = {
 
 fn asks item Item -> bool = {
   let kind = item.kind
-  if kind == Rebound then return true
-  if earlier then return false
   if kind == FromTarget || kind == OnBoth then return !alike item TARGET CANDIDATE
   if kind == FromSource then return !alike item SOURCE CANDIDATE
-  kind == Conflict || kind == Competing || kind == Whole || kind == Unread
+  kind == Conflict || kind == Competing || kind == Rebound || kind == Whole || kind == Unread
 }
 
 -- Only the same question with the same answer in place is settled. An

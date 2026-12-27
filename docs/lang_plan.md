@@ -74,6 +74,93 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
+### Data stacks for live values
+
+**A5/A6b proposal.** A watcher waits for a change, constructs a buffer,
+reads a file and goes back to sleep. Fifty watchers waiting before that
+declaration should need zero slots for those buffers. Three processing
+changes together should need three. Charge each independently owned
+piece of variable-size storage from construction through its last
+protected use. Apply the same rule in main, a helper and a coroutine.
+
+Today the [compiler and runtime](lang.md#data-stacks) place ordinary
+calls statically and reserve consecutive ranges at spawn. Even a chain
+of 65 functions that construct their buffers only **after** the next
+call returns can exceed 64. See the [compiler probes](measurements/data-stack-demand.md).
+Keep today's checks until the replacement passes on both paths.
+
+```mermaid
+sequenceDiagram
+    participant W as Watcher
+    participant P as Cell's free slots
+    participant H as Helper
+    W->>P: Construct buffer
+    P-->>W: Slot 0
+    Note over W: Suspend with buffer live
+    H->>P: Construct temporary
+    P-->>H: Slot 1
+    H->>P: Return slot 1
+    Note over W: Resume and read slot 0
+    W->>P: Return slot 0
+```
+
+The compiler determines lifetimes. The single-threaded cell chooses
+addresses. Bedrock continues to account for [backing pages](stacks.md).
+
+- Keep one 64-bit free mask per cell. Exclude dedicated globals for
+  their lifetime. Take the lowest free bit for each owner, including a
+  copied argument or temporary. Claim an in-place destination before
+  evaluating its initializer. Store its stable address in the ordinary
+  frame. Spawning pays for actual arguments. Calling, waiting and
+  resuming require no data slots of their own.
+- Start with scope and statement exits, including early returns and
+  loop exits. A borrow needs no new slot and keeps its source live.
+  Preserve possible sources through joins, options and tuple fields.
+  A pending send keeps its storage until accepted or withdrawn. Finish
+  cleanup for losing select cases. [Cooperative cancellation](lang.md#coroutines)
+  alone ends no lifetime. Return each slot once. Never restore a saved
+  cell-wide mask after a wait.
+- Keep today's copies first. Protect every result field until copied.
+  A finished task retains only what its pending result needs through
+  await or disposal. Investigate ownership transfer separately.
+- Giving back a bit allows immediate reuse, even in a fragmented pool.
+  Preserve initialization, page offers, warm reuse, explicit `trim`,
+  guards and share limits. No unmap per release or lookup per append.
+  Keep persistent roots, scheduler slots and native execution stacks
+  separate. Defer lazy empty buffers and execution stack resizing.
+
+**The trade-off is when failure occurs.** If no bit is free, end the
+cell at the claim. Identify the function and source site. This can
+happen after visible effects, even if spawn succeeded. Exercise that
+case explicitly before changing the language contract. Retain cheap
+diagnostics for provably impossible demand, such as too many globals.
+Retire conservative `E026` refusals based on adding unrelated peaks.
+
+**Decide with three independent trials.**
+
+1. Compare C and [native G](native_compiler_plan.md#n84-place-values-and-check-ownership-and-suspension).
+   The chain must use one slot. Park 65 workers before they construct
+   buffers, then let them proceed one at a time. Check reuse with
+   scattered free slots. For exhaustion, keep 64 owners live and run
+   the 65th to its claim. The unbounded spawn loop in
+   [stacks_out](../src/tests/stacks_out.g) could exhaust task slots first.
+   Run [held_stacks](../src/tests/held_stacks.g) from source. Check
+   delayed await and disposal, cancellation, child cells,
+   [warm reuse and sibling quota](running.md#tests-by-subsystem).
+2. Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change)
+   independently. Less reservation can still leave needless copying.
+3. Compare [Home's document workers](home.md#document-workers-in-home)
+   with the same workload inside Home.
+
+Record peak occupied slots separately from reserved ranges, frame bytes
+and mapped pages. Compare generated size, build cost, hot loops and user
+latency. If the trials support adoption, delete whole-graph slot placement,
+held-across-wait offsets, bodies duplicated solely for placement,
+per-root needs, consecutive-run searches and relative stack bases together.
+Replace placement reports and tests that sum them with lifetime and
+exhaustion checks. Keep borrow, move, suspension and layout checks.
+Update [the specification](lang.md#data-stacks) with that change.
+
 ### Zero initialization
 
 Start with the [scene globals](scene.md#node-payloads) in ordinary G.
@@ -152,67 +239,29 @@ to building my own filesystem, database, network protocol or editor.
 
 #### Reading checked constants as data
 
-**A9 proposal.** I edit the clock offset in G. The clock control shows
-the result and can take me to the expression that produced it. I can
-send a palette to a friend who can inspect and try it without running
-anything I wrote. Try this with [Home](home.md#trying-g-constants-in-home)
-before choosing a library interface or changing a stored format.
+**A9 decision.** Let an editor show what a constant means using the
+same frontend that checks the program. Use ordinary G functions to
+compute values and [typed arguments](system.md#what-a-program-needs)
+to deliver them. In the [frontend comparison](measurements/checked-scalars.md)
+the smaller reader saved code but introduced a second expression walk.
+A shared checker saved memory with two callers but added a round trip.
+Keep checking with the editor that already needs it.
 
-```text
-const OFFSET_MINUTES int = -8 * 60
-```
-
-```mermaid
-flowchart LR
-  F["Clock.g at revision 12"] -->|"Pinned bytes"| G["G frontend"]
-  G -->|"OFFSET_MINUTES, int, −480 and source range"| H["Home checks name, type and range"]
-  H -->|"Valid offset"| S["Skyview"]
-  G -->|"Diagnostic and location"| E["Editor"]
-  H -->|"Unusable offset"| E
-  E -->|"Control rechecks and saves against 12"| N["Clock.g at revision 13"]
-```
-
-Try an ordinary G library over one immutable, self-contained file.
-Reuse the compiler's lexer, parser, name resolution, type checker and
-[constant folding](lang.md#definitions). No new syntax, intrinsic,
-program entry, code generation or execution. The caller supplies the
-bytes. Reading needs neither a Source graph nor a running compiler service.
-
-1. **Check the whole file.** Start with only `int` and `u32` constants.
-   Allow references within the file, including forward references.
-   Reject every other declaration and dependency, including functions,
-   globals, programs and external blobs. A duplicate, cycle, unresolved
-   name, overflow or bad unused expression fails the entire read.
-   Bound input and work. Return located diagnostics, never partial values.
-2. **Expose what was checked.** Let the caller enumerate definitions or
-   look one up by name. Keep the resolved type, folded value, declaration
-   and initializer byte ranges and whether the initializer is a literal.
-   Keep the exact input alive while [using its ranges](source_plan.md#editing-a-constant-in-one-file).
-   Neither a printed type name nor the size of a value establishes its type.
-3. **Interpret in the application.** The consumer decides which names
-   are required, optional or allowed as helpers. Reject typos and wrong
-   types. Validate ranges, defaults and combinations before switching
-   the complete value. A valid `u32` can still be an invalid RGB color.
-   Pass the result as an [ordinary argument](system.md#what-a-program-needs).
-
-Run three trials independently with the same Clock and Appearance inputs.
-Keep today's readers during the trials. The potential saving is in
-per-format parsing, diagnostics, rewriting and merge code. Keep domain
-validation in each application. Count any readers still required by the
-[stored data contract](store.md) when deciding whether this simplifies Garden.
-
-| Trial | Decision |
-|---|---|
-| [Frontend](native_compiler_plan.md#n83-check-types-specialize-and-derive-requirements) | Compare the whole-file checker, a smaller shared library and a supplied checking cell. Require diagnostic and value parity on supported inputs. Measure linked bytes, peak memory, cold start and warm edits. |
-| [Home](home.md#trying-g-constants-in-home) | Compare the existing text controls and equivalent G documents through editing, merge, repair and restart. Count the parsers, writers and tests that could actually disappear. |
-| Typed values | Compare assembling a record from scalars, reading a checked flat record and receiving the record directly, including live replacement over a Channel. Measure what a fixed display must carry. |
-
-Keep the record trial separate. Use only handle-free scalar fields.
-Require the consumer's expected field names and types before constructing
-the value. Exercise missing, reordered and same-size wrong fields.
-`encode` and `decode` alone cannot establish that agreement. Leave
-record emission, reflection and general serialization out of the trial.
-Prefer the smallest option that serves the callers and preserves editing.
+- With the [first control](source_plan.md#editing-a-constant-in-one-file),
+  expose only the checked facts it uses. Keep the resolved type, folded
+  value, declaration and initializer ranges and literal form tied to
+  the exact input. Start with `int` and `u32`. A printed type name or
+  matching byte size cannot establish agreement.
+- Inspect a selected definition and its dependencies without generating
+  or running code. Report a located diagnostic if checking fails. For a
+  preview of a whole document, bound the work and check every declaration,
+  even an unused one, before returning a usable result. Unrelated
+  broken work can still be saved and reviewed.
+- Keep compiler tables private. Avoid a general `std.constants` reader,
+  reflection, a checker service or an extra language subset. The
+  [record trial](measurements/typed-palette.md) showed a dynamic entry
+  can accept two swapped `u32` fields. Construct records using the shared G type.
+  Applications still validate their own values.
 
 #### Development milestones
 

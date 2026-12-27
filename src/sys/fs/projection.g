@@ -37,6 +37,12 @@ fn dropversions node int = {
 }
 
 global currentheads buffer resolver.Head
+
+-- The other projection a filesystem keeps: an archive's while it is staged,
+-- or that of the branch view a project used last. A project has no archive.
+global otherrows buffer resolver.Row
+
+global otherheads buffer resolver.Head
 global pinned arr HANDLES buffer GENERATIONS Body
 
 fn alternatives heads view resolver.Head, id int -> buffer Body = {
@@ -144,7 +150,7 @@ fn bindingchanged node int, r ref resolver.Row -> bool = {
 
 fn room rows view resolver.Row -> bool = {
   let births, bindings = need 0 rows
-  let nodes, links = tree.spare ()
+  let nodes, links = tree.spare 0
   births <= nodes && bindings <= links
 }
 

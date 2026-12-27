@@ -680,15 +680,15 @@ session connection. These are examples of library protocols. Each
 desktop chooses which ones to support. Avoid a universal service port
 and a record of every optional capability a desktop might offer.
 
-Apply this to [settings](spaces.md#settings-as-documents) too. A caller
-can [check a document](lang_plan.md#reading-checked-constants-as-data),
-construct a typed palette and pass it by value. For live updates it can
-send complete replacements over an ordinary Channel. A fixed display
-can use the same palette with no file service or compiler on the device.
-Give a reader that needs the document a scoped read-only session and
-an editor write access only where needed. Two desktops can use different
-palettes on the same machine. No extra slot in every desktop launch,
-compositor protocol or implicit lookup by program name is needed.
+Give each program the simplest [input](spaces.md#settings-as-documents)
+it needs. A fixed display can compile in its palette. When a caller
+chooses, construct a `Palette` in G and pass it by value. For live
+changes supply a Channel of complete replacements. Validate before
+switching. Keep the last usable palette on a bad update or closure.
+The [same display](measurements/typed-palette.md) can run offline
+without a file service or compiler regardless of how the sender chose
+the colors. Only a program that needs the document gets a scoped
+session. Keep palette policy out of the compositor and launch protocol.
 
 ### Supply an unfamiliar resource
 

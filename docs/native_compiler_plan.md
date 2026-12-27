@@ -429,14 +429,13 @@ remaining linked objects. Generated C for app bodies must be zero.
 
 The [restart tests](../tests/compiler/suite.py) qualify ordinary starts.
 After `user_old` commits, `user_bad` must refuse the incompatible
-schema and leave the old value intact. The native test runtime also
-refuses that change on a [development start](running.md#choose-a-run)
-with `discard=0`. Before enabling that mode, match the [persistence
-contract](lang.md#a-type-that-changed) for recognized incompatible roots.
-Warn and provide a zero value or private empty object. Verify that an
-exit without a commit leaves the original readable, a commit retires
-eligible objects atomically, and damage or owned fields still prevent
-discard.
+schema and leave the old value intact. The [discard
+test](../tests/compiler/discard.py) qualifies a [development
+start](running.md#choose-a-run) against the [persistence
+contract](lang.md#a-type-that-changed), with programs from both compilers
+in either order. An exit without a commit leaves the original readable, a
+commit retires the objects it replaces, and damage or owned fields still
+end startup.
 
 ### What ordinary preparation can reuse
 
@@ -556,7 +555,8 @@ flowchart LR
 
 - The [exporter](../tests/compiler/export.c) maps body ID `i` to the
   definition and concrete graph instance at `entry[i-1]` and `graph[i-1]`.
-  Keep the stack plan and relative stack base with that association.
+  Today's lowering keeps the stack plan and relative base there.
+  Retire both with [allocation by lifetime](lang_plan.md#data-stacks-for-live-values).
   [G emission](../src/sys/compiler/program.g) uses the same ID for
   the checked function and its body symbol. `cell_main`, `g2`, `g3`
   and so on identify bodies only within this job. When a compiler-side
@@ -720,18 +720,23 @@ adds one direct requirement. A received Program adds none. Deduplicate
 by kind and digest, preserving the distinction between code P and
 pinned content B even when their bytes coincide.
 
-For the separate [constant reader trial](lang_plan.md#reading-checked-constants-as-data),
-use the [standalone whole-file check](../src/sys/compiler/unit.g) as
-the control. Inspect folded values and resolved types after diagnostics,
-before reporting or lowering. Compare arithmetic boundaries, sites and
-forward references. A file with a function may pass the general checker
-and must fail the reader. Measure what can be left out without copying
-language rules. Keep application policy out of compiler qualification.
+For [editor inspection](lang_plan.md#reading-checked-constants-as-data),
+reuse the successful [frontend check](../src/sys/compiler/unit.g) before
+reporting or lowering. Project folded values and resolved types with
+ranges into the original bytes. Keep the ordinary diagnostics for cycles,
+overflow and bad references. Test forward references, signed limits and
+multiline sites against the compiler. The [placement comparison](measurements/checked-scalars.md)
+is complete. Add no second expression walk or stack allowance for Home.
 
 #### N8.4. Place values and check ownership and suspension
 
-Move stack placement, borrow and move checks, cleanup and coroutine
-analysis into G. Include the [late validation](../tests/compiler/late.c)
+Move storage lifetime, borrow and move checks, cleanup and coroutine
+analysis into G. Compare [slots for live values](lang_plan.md#data-stacks-for-live-values)
+with today's placement. Test compilation from source as well as exported
+input so a shared C placement cannot hide a disagreement. Keep the
+current contract on both paths until they change together. During the
+trial count bodies that differ only by stack placement.
+Include the [late validation](../tests/compiler/late.c)
 that currently uses C emitter state. Feed the existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback
 test before extending the path to applications.

@@ -614,6 +614,10 @@ static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_
     return !graph_tree_read(g, root, 0)
         && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
 }
+static int find_root(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
+    return share_walk(g, root, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
+        && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
+}
 static uint8_t job_source[32];
 /* A named prog may be several edges below the root. The union check
  * already hashed those targets. The final named flags cover just one
@@ -632,6 +636,9 @@ static int find_member(struct graph* g, char name[DEF_STR_MAX], bool kept) {
     return 2;
 }
 
+/* The selection that a START linked last (apps/source_directory.h). */
+static uint8_t previewed[32];
+
 static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
     static const uint8_t zero[32];
     if (!memcmp(job.identity.program, zero, 32))
@@ -649,8 +656,7 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
         if (lookup_expired())
             return 2;
         if ((roots.flags[i] & (SHARE_INSTALLED | SHARE_ON_DEMAND))
-            && share_walk(g, roots.id[i], &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
-            && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
+            && find_root(g, roots.id[i], name))
             return graph_read_loaded(g, 1);
     }
     if (lookup_expired())
@@ -676,6 +682,10 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
             && find_tree(g, session.root, name))
             return graph_tree_read(g, session.root, 1);
     }
+    /* A preview's definitions are only a cache, which COLLECT can have
+     * emptied. Init asks for its child programs before it starts it. */
+    if (memcmp(previewed, zero, 32) && find_root(g, previewed, name))
+        return graph_read_loaded(g, 1);
     struct kvt_cursor c;
     prefix = KEY_OBJECT;
     for (int64_t r = kvt_seek(&g->t, g->r0, &c, &prefix, 1); !r && c.key[0] == prefix;

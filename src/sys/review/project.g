@@ -6,7 +6,8 @@ type Entry = rec
   file int,
   start int,
   end int,
-  body bool
+  body bool,
+  revision std.fs.Token
 
 -- Every entry of the last walk and its path, and the bodies by path.
 global entries buffer Entry
@@ -46,7 +47,7 @@ fn enter parent int, row ref std.fs.Reply -> std.fs.Status = {
   }
   put (ref names) row.data[0..row.count]
   let body = fs.hasblob row.info
-  push entries Entry { row.info.file, start, names.len, body }
+  push entries Entry { row.info.file, start, names.len, body, row.info.revision }
   let n = entries.len - 1
   if names.len - start > PATHS then return stop n fs.Invalid
   if let _ = row.info.alias then return stop n fs.Invalid
@@ -110,15 +111,21 @@ fn identity info std.fs.FileInfo -> std.fs.Digest = {
   id
 }
 
--- Add one file. Two unmerged versions have no single text, so a person
--- resolves that file before the project can be compared.
+-- Add one file. Unmerged versions with different bytes have no single text,
+-- so a person resolves that file before the project can be compared.
 fn body s ref std.fs.Session, i int, whole bool, out ref buffer byte -> std.fs.Status = {
   use std.fs
   let e = entries[i]
   let held = fs.lookup s e.file
   if held.status != fs.Ok then return stop i held.status
-  let second, _ = fs.head s held.file 1
-  var status = if second == fs.End then fs.Ok else if second == fs.Ok then fs.Conflict else second
+  var status = fs.Ok
+  var other = 0
+  while status == fs.Ok {
+    let more, h = fs.head s held.file other
+    if more == fs.End then break
+    status = if more != fs.Ok then more else if same h.descriptor[32..64] (identity held.info) then fs.Ok else fs.Conflict
+    other = other + 1
+  }
   if status == fs.Ok then {
     if !whole && !text names[e.start..e.end] then {
       add out names[e.start..e.end] (identity held.info)
@@ -272,7 +279,8 @@ fn named s ref std.fs.Session, path str -> int = {
 -- each in both. The plan has one of them, and the other goes.
 --
 -- Files go last to first, so a file's own children go before it. Occupied
--- means that one stays, and deleting its parent would take it along.
+-- means that one stays, and deleting its parent would take it along. A
+-- file that someone saves or renames during this stops it with Conflict.
 fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   use std.fs
   let status = walk s
@@ -282,6 +290,7 @@ fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std
   loop {
     var path = buffer byte
     var id = 0
+    var seen = fs.any ()
     var want = Span { }
     if pos < plan.len then {
       let f = try file plan pos
@@ -298,6 +307,7 @@ fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std
       put (ref path) names[e.start..e.end]
       if let _ = find plan path then continue
       id = e.file
+      seen = e.revision
     } else break
     if named both path != id then continue
     var have = Mark { status = fs.Missing }
@@ -321,24 +331,13 @@ fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std
       let old = fs.lookup s id
       made = old.status
       if made == fs.Ok then {
-        made = childless s old.file
-        if made == fs.Ok then made = (fs.delete s old.file (request ())).status
+        made = (fs.delete_exact s old.file seen (request ())).status
         let _ = fs.close s old.file 0 { }
       }
     }
     if made != fs.Ok then return refuse path made
   }
   fs.Ok
-}
-
-fn childless s ref std.fs.Session, file std.fs.Token -> std.fs.Status = {
-  use std.fs
-  let list = fs.list s file
-  if list.status != fs.Ok then return list.status
-  let row = fs.next s list.file
-  if row.status == fs.Ok then { let _ = fs.close s row.file 0 { } }
-  let _ = fs.close s list.file 0 { }
-  if row.status == fs.End then fs.Ok else if row.status == fs.Ok then fs.Occupied else row.status
 }
 
 -- A plan has a G file's bytes, and only the identity of any other.
