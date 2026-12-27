@@ -896,6 +896,9 @@ def qualify(model_dir, scanners):
                          'fn sendone tx wchan int -> int = { var b = buffer byte; push b 42; try send tx (int b[0]); 0 }\n'
                          'fn main = { var q = Queue { }; let tx, rx = channel int; '
                          'for _ in 0..96 { q.worker = Some (spawn coro sendone (clone tx)); assert try recv rx == 42 } }'),
+        ("option_retire", 'type R = rec n int, reply opt wchan int\nglobal x opt R\n'
+                          'fn main = { let tx, rx = channel int; x = Some R { 1, Some tx }; x = Some R { 2, None }; '
+                          'if let _ = recv rx then panic "open" }'),
         ("record_retire", 'type R = rec reply opt wchan int\n'
                           'type State = rec r R\n'
                           'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
@@ -2259,6 +2262,76 @@ fn main = {
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
         source_cases.update(scalars)
+    # Each turn replaces a waiting task, more often than a cell has
+    # coroutines. The old one must be canceled and the new one must run.
+    tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
+              'fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+              'if let v = recv port then try send out (v + b[0]); 0 }\n'
+              'fn main = { let gate, port = channel int 1; let out, input = channel int 1; ' + first +
+              'for i in 0..300 { let old = spawn coro work (clone port) (clone out) 1000; ' + store.replace("NEW", "old") +
+              ' yield (); let new = spawn coro work (clone port) (clone out) i; ' + store.replace("NEW", "new") +
+              ' try send gate 1; assert try recv input == i + 1 }' + last + ' }')
+             for name, before, first, store, last in (
+                 ("global", "global x opt task int\n", "", "x = Some NEW;", "; x = None"),
+                 ("local", "", "var x = Some (spawn coro work (clone port) (clone out) 0); ", "x = Some NEW;",
+                  "; assert if x then true else false"),
+                 ("ref", "global x opt task int\nfn put p ref opt task int, t opt task int = { p = t }\n", "",
+                  "put (ref x) (Some NEW);", ""),
+                 ("record", "global x opt R\n", "", "x = Some R { i, Some NEW };", "; x = None"))]
+    # A task that moved out of a name must not be canceled there.
+    work = ('fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+            'if let v = recv port then try send out (v + b[0]); 0 }\n')
+    tasks.append(("task_moves", work +
+                  'global x opt task int\nfn same v opt task int -> opt task int = v\n'
+                  'fn pair v opt task int, n int -> opt task int, int = v, n\n'
+                  'fn put p ref opt task int, t opt task int = { p = t }\n'
+                  'fn late port rchan int, out wchan int, n int -> opt task int = { '
+                  'let t = Some (spawn coro work port out n); yield (); t }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..300 { var a = late (clone port) (clone out) i; a = same a; a = a; let b, n = pair a i; '
+                  'a = None; var c = b; if let t = c then put (ref x) (Some t); c = None; yield (); '
+                  'try send gate 1; assert try recv input == n + 1; assert if a then false else true }; x = None }'))
+    # A record that holds a ref to an option does not take what the option owns.
+    tasks.append(("option_borrow", work + 'type One = rec p ref opt task int\n'
+                  'type Two = rec n int, p ref opt task int\ntype C = rec n int, tx wchan int, s str\n'
+                  'type Three = rec n int, p ref opt C\nfn look p ref opt task int = { }\nfn see p ref opt C = { }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; for i in 0..150 { '
+                  'var x = Some (spawn coro work (clone port) (clone out) i); yield (); let a = One { ref x }; '
+                  'look a.p; let b = Two { i, ref x }; look b.p; yield (); try send gate 1; '
+                  'assert try recv input == i + 1; assert if x then true else false; '
+                  'let tx, rx = channel int 1; var y = Some C { i, tx, "abc" }; let c = Three { i, ref y }; see c.p; '
+                  'assert if y then true else false; y = None; if let _ = recv rx then panic "open" } }'))
+    # A ref writes to the name itself. Match and a field give up a task.
+    tasks.append(("task_places", work + 'type R = rec n int, worker opt task int\n'
+                  'fn none -> opt task int = None\n'
+                  'fn put p ref opt task int, t opt task int = { p = t }\n'
+                  'fn look p ref opt task int -> bool = true\n'
+                  'fn take r ref R -> opt task int, int = r.worker, r.n\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..300 { var x = none (); put (ref x) (Some (spawn coro work (clone port) (clone out) 1000)); '
+                  'yield (); assert look (ref x); assert if x then true else false; put (ref x) None; assert if x then false else true; '
+                  'let p = ref x; p = Some (spawn coro work (clone port) (clone out) i); yield (); '
+                  'var y = none (); match x { Some t => y = Some t; None => panic "lost" }; '
+                  'var r = R { i, y }; y = None; match r.worker { None => panic "lost"; _ => { } }; let z, n = take (ref r); r.worker = None; yield (); '
+                  'try send gate 1; assert try recv input == n + 1; assert if z then true else false } }'))
+    # An optional record with a string keeps its value in a data stack.
+    tasks.append(("task_replace_text", work + 'type R = rec n int, worker opt task int, text str\n'
+                  'global x opt R\nfn make port rchan int, out wchan int, n int -> opt R = '
+                  'Some R { n, Some (spawn coro work port out n), "abc" }\n'
+                  'fn put p ref opt R, port rchan int, out wchan int, n int = { p = make port out n }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..150 { x = make (clone port) (clone out) 1000; yield (); '
+                  'put (ref x) (clone port) (clone out) 1000; yield (); '
+                  'var y = make (clone port) (clone out) 1000; yield (); y = None; x = None; '
+                  'y = make (clone port) (clone out) i; yield (); try send gate 1; '
+                  'assert try recv input == i + 1; if y then { }; '
+                  'let t = Some (spawn coro work (clone port) (clone out) i); let q = R { i, t, "abc" }; yield (); '
+                  'try send gate 1; assert try recv input == q.n + 1 } }'))
+    # The record is built apart from the option that it goes into.
+    tasks.append(("option_wraps", 'type C = rec n int, text str\nfn make n int -> opt C = Some C { n, "abc" }\n'
+                  'global g opt C\nfn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; g = C { i, "wxyz" }; '
+                  'if let c = x then assert c.n == i && c.text.len == 4 else panic "none"; '
+                  'if let c = g then assert c.n == i && c.text.len == 4 else panic "none" } }'))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
@@ -2275,6 +2348,7 @@ fn main = {
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
+        *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
