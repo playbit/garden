@@ -192,11 +192,12 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   checked
 }
 
--- Store the record, once this instance can read all that it names. Only a
--- close can be written without the reserve. A refused write sweeps,
+-- Store the record, once this instance can read all that it names. A save that
+-- changed nothing adds no group and shows nothing, so it needs no contents.
+-- Only a close can be written without the reserve. A refused write sweeps,
 -- which leaves the groups from this one on.
 fn record c ref publication.Command, saved ref Saved, groups int, sync bool -> std.fs.Status = {
-  if peer.lacking c then return std.fs.Unavailable
+  if publication.groups.len > groups && peer.lacking c then return std.fs.Unavailable
   retention.writing = groups + 1
   retention.closing = c.link.branch == 0 && saved.op == std.fs.DELETE
   let room = if retention.closing then 0 else retention.reserve ()
@@ -207,7 +208,7 @@ fn record c ref publication.Command, saved ref Saved, groups int, sync bool -> s
 }
 
 -- Does the store have what these new bodies select? A peer's record can name
--- saves that this device has swept, but no session here can bring them back.
+-- saves that this device has swept. The peer has them (peer.incomplete).
 fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
   var next = views.Groups { }
   for i in 0..changes.len {
@@ -216,6 +217,35 @@ fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
     if let tips = revision.named f.fields.body then retention.hold tips next
   }
   retention.intact next
+}
+
+-- The earlier saves that an edit newly brings into an open branch. What the
+-- branch had before is no news, and neither is anything on Main, which never
+-- closes. The rest includes what an entry had that this edit deletes, since
+-- another can take its place. A closed branch has no heads left.
+fn joined heads view resolver.Head, changes view resolver.Fact, branch int, groups int -> views.Groups = {
+  var before = views.pending publication.groups.len
+  var after = views.pending publication.groups.len
+  let _ = revision.markentry projection.currentheads std.fs.MAIN before
+  for i in 0..(if branch != 0 then 1 else changes.len) {
+    let id = if branch != 0 then branch else changes[i].id
+    if branch != 0 || changes[i].op != resolver.Delete then {
+      let _ = revision.markentry projection.currentheads id before
+    }
+    let _ = revision.markentry heads id after
+  }
+  for i in 0..after.len {
+    if i >= groups || before[i] == resolver.Ready then after[i] = resolver.Pending
+  }
+  views.packed after
+}
+
+-- Does this edit change what Main shows? Main never closes, so nobody can
+-- have given up what it needs.
+fn onmain changes view resolver.Fact, branch int -> bool = {
+  if branch != 0 then return branch == std.fs.MAIN
+  for i in 0..changes.len { if changes[i].id == std.fs.MAIN then return true }
+  false
 }
 
 -- Could these saves have more files than fit?
@@ -277,9 +307,15 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let nodes, links = tree.spare 1
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if own && c.link.branch == 0 && !selectable publication.facts[start..start + changes] publication.groups[groups].edit.stamp then return fs.Missing
+  if !own && writing then {
+    var next = joined heads publication.facts[start..start + changes] c.link.branch groups
+    if peer.incomplete next then return fs.Unavailable
+    if peer.forgone && onmain publication.facts[start..start + changes] c.link.branch then return fs.Damaged
+  }
   if writing then {
     let r = record c saved groups sync
     if r != fs.Ok then return r
+    retention.set retention.whole groups (own || !peer.forgone)
   }
   if !own then remember groups c saved.op viewrows viewheads else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
     assert last == c.view

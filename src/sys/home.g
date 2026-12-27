@@ -123,7 +123,10 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   if let held = h.gateway then {
     var g = held
     data.live = true
-    if files.available () then files.ask (files.bywindow frame.FILES) files.Browse
+    if files.available () then {
+      files.ask (files.bywindow frame.FILES) files.Browse
+      projects.soon 0
+    }
     data.begin ()
     views.recall ()
     members { }
@@ -233,6 +236,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       h.clipboard = Some port
     } else clip.unavailable ()
     trial.advance ()
+    review.advance ()
+    versions.advance ()
     sharing.advance ()
     devices.advance ()
     llm.pump ()
@@ -255,7 +260,14 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
         recv document.volume.answers done => settled (try done)
-        recv projects.events event => projects.take event
+        recv projects.events event => {
+          if let e = event then agents.take g e
+          projects.take event
+        }
+        recv review.reports report => review.take report
+        recv relay.slots[0].asks question => relay.take 0 question
+        recv relay.slots[1].asks question => relay.take 1 question
+        recv versions.reports report => versions.take report
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result

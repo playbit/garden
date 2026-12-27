@@ -33,10 +33,11 @@ and the last usable value with them.
 
 For the [data stack trial](lang_plan.md#data-stacks-for-live-values),
 trace `wait` through `call`, `exchange` and Channel packing in
-[std.fs](../src/std/fs.g). A wait supplies no path, yet the shared
-request owns a string. Count copies, bytes, frames and live slots before
-and during the wait. Compare borrowing or constructing directly in the
-destination with the same protocol. Keep the session exclusive across
+[std.fs](../src/std/fs.g). It takes
+[four slots](measurements/borrowed-arguments.md#one-pathless-wait) since
+arguments are read in place: the request, the unused path prefix and a packed
+message for each. Giving the prefix's request back once it is packed would
+save one more with the same protocol. Keep the session exclusive across
 both parts of a long path. Check [cancellation, lost replies and all
 ten sessions](running.md#waiting-for-a-file-to-change) under load.
 Replace the test's static stack sum only when actual peak demand and
@@ -56,6 +57,7 @@ it alone at `c2d905eb7` and adding up the report as `tests/fs-wait.py` does.
 | [`group_wire`](../src/sys/fs/group_wire.g) reads a trailer in two steps, `trailerof` and `link` | One function returns the trailer and its parents | 0, and 1 in the peer |
 | [`epochs.settle`](../src/sys/fs/epochs.g) is apart from `project` | It is part of `project` | 0 |
 | [`collection.remember`](../src/sys/fs/collection.g) fills buffers of `settle` | It has its own | 0 |
+| The peer's [`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that needs more is refused | It grows | 1 in the peer |
 | [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it | not counted |
 | A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits | not counted |
 

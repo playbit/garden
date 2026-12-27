@@ -379,6 +379,12 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
 }
 
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s { op = DELETE, file = file, request = request })
+
+-- Delete a file that still is at the revision that was read, by its bytes,
+-- place and name. Conflict means that it changed. A recursive delete would
+-- take what is inside along, so Occupied refuses that.
+fn delete_exact s ref Session, file Token, expected Token, request RequestId -> Result = if same expected (any ()) then Result { status = Invalid } else result (call s { op = DELETE, file = file, expected = expected, request = request })
+
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s { op = LOOKUP, offset = id })
 

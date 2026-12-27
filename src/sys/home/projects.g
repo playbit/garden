@@ -7,22 +7,29 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6 | Files#7 | Piece#8
 
 -- branch, or revision when that is not zero, is what the order is about.
 -- seen is the revision a branch showed the person who starts another from it.
+-- ask and text are an agent's request about the branch's files (edit).
 type Order = rec
   kind OrderKind,
   branch int,
   revision std.fs.Digest,
   seen std.fs.Digest,
   name buffer 64 byte,
-  request std.fs.RequestId
+  request std.fs.RequestId,
+  ask std.gateway.ThreadFiles,
+  text str
 
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
 -- that a Fork started, a Close ended, or that a Fork could not start from
--- because its saves made apart cannot be joined.
+-- because its saves made apart cannot be joined. merged says that Main has every
+-- save from here. reviews is the branch whose work a review's result takes
+-- in, and name is then the review's. After Files, made is how many entries
+-- or bytes there were, or why not. A Piece has one entry's name or some of
+-- a file's bytes as text, with its size and the file's token.
 type Event = rec
   project int,
   kind OrderKind,
@@ -31,19 +38,32 @@ type Event = rec
   filesystem arr 16 byte,
   revision std.fs.Digest,
   apart bool,
+  merged bool,
+  reviews int,
   status std.fs.Status,
   listed bool,
-  made int
+  made int,
+  token std.fs.Token,
+  size int,
+  folder bool,
+  text str
 
 type Start = rec
   project int,
+  fresh bool,
   root std.fs.Root,
   orders rchan Order,
   events wchan Event
 
 fn main start Start = {
   var root = std.fs.Root { clone start.root.tx }
+  if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
   for order in start.orders {
+    if order.kind == Files then {
+      let made = edit.perform (ref root) order start.project (clone start.events)
+      if !send start.events Event { project = start.project, kind = Files, made = made } then return
+      continue
+    }
     let status, made = perform (ref root) order
     let listed = order.kind != Find && list (ref root) start.project (clone start.events) == std.fs.Ok
     if !send start.events Event { project = start.project, kind = order.kind, revision = order.revision, status = (if order.kind == List && !listed then std.fs.Offline else status), listed = listed, made = made } then return
@@ -102,69 +122,130 @@ fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status
 
 const MAGIC str = "GRDNREV2"
 
--- A folder or a note may lie beside the branches. A branch without a save
--- names none, so its body is the magic alone.
--- Two devices that saved apart leave two saves, or two assignments. Full
--- means more than one revision can join, and Invalid that something other
--- than a branch was saved there too (docs/store.md). Neither says anything
--- about the others.
+-- Which revisions the Main of the last list has. An answer for two
+-- revisions never changes, but some of their saves may still be on the way.
+type Compared = rec revision std.fs.Digest, merged bool
+
+global base std.fs.Revision
+global compared buffer 128 Compared
+
+-- A folder or a note may lie beside the branches. The reviews' results are
+-- branches in a folder of their own.
 fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status = {
   use std.fs
   let status, grant = fs.readonly root 1
   if status != fs.Ok then return status
   var s = try grant
-  let it = fs.list (ref s) (fs.any ())
-  if it.status != fs.Ok then return it.status
-  loop {
-    let row = fs.next (ref s) it.file
-    if row.status == fs.End then return fs.Ok
-    if row.status != fs.Ok then return row.status
-    let info = row.info
-    var head = arr 80 byte
-    let read, n = if fs.hasblob info then fs.read (ref s) row.file 0 head else fs.End, 0
-    if read == fs.Ok && n >= 8 && std.ap.equal head[0..8] MAGIC then {
-      let more, _ = fs.head (ref s) row.file 1
-      var e = Event { project = project, branch = info.file, filesystem = info.filesystem, apart = n > 32 }
-      std.blit e.revision info.descriptor[32..64]
-      var all = fs.Ok
-      if more == fs.Ok then {
-        let joined, bytes = fs.selected (ref s) info.file
-        all = joined
-        if all == fs.Ok then e.revision = sha256 bytes
-        e.apart = all != fs.Ok || bytes.len > 32
-      }
-      if all != fs.Ok && all != fs.Full && all != fs.Invalid then return all
-      for b in row.data[0..look.fit row.data[0..row.count] 64] { push e.name b }
-      if !send events e then return fs.Offline
-    }
-    let closed = fs.close (ref s) row.file 0 { }
-    if closed.status != fs.Ok then return closed.status
+  let _, main = fs.selected (ref s) fs.MAIN
+  if !std.ap.equal main base then {
+    trim compared
+    base = main
   }
+  for pass in 0..2 {
+    var parent = fs.any ()
+    if pass == 1 then {
+      let folder = fs.open (ref s) "reviews" fs.READ (fs.any ())
+      if folder.status == fs.Missing then break
+      if folder.status != fs.Ok then return folder.status
+      parent = folder.file
+    }
+    let it = fs.list (ref s) parent
+    if it.status != fs.Ok then return it.status
+    loop {
+      let row = fs.next (ref s) it.file
+      if row.status == fs.End then break
+      if row.status != fs.Ok then return row.status
+      let name = look.words row.data[0..look.fit row.data[0..row.count] 64]
+      let read = if pass == 0 then branch (ref s) (clone events) project row.file row.info name 0 else result (ref s) (clone events) project row.file name
+      if read != fs.Ok then return read
+      let closed = fs.close (ref s) row.file 0 { }
+      if closed.status != fs.Ok then return closed.status
+    }
+  }
+  fs.Ok
+}
+
+fn has s ref std.fs.Session, bytes str -> bool = {
+  let revision = sha256 bytes
+  for c in compared { if std.ap.equal c.revision revision then return c.merged }
+  let status, both = std.fs.common s base bytes
+  if status != std.fs.Ok then return false
+  let merged = std.ap.equal both bytes
+  if compared.len == 128 then trim compared
+  push compared Compared { revision, merged }
+  merged
+}
+
+-- A branch without a save names none, so its body is the magic alone.
+-- Two devices that saved apart leave two saves, or two assignments. Full
+-- means more than one revision can join, and Invalid that something other
+-- than a branch was saved there too (docs/store.md). Neither says anything
+-- about the others.
+fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Token, info std.fs.FileInfo, name str, reviews int -> std.fs.Status = {
+  use std.fs
+  if !fs.hasblob info then return fs.Ok
+  var head = arr 80 byte
+  let read, n = fs.read s file 0 head
+  if read != fs.Ok || n < 8 || !std.ap.equal head[0..8] MAGIC then return fs.Ok
+  var e = Event { project = project, branch = info.file, filesystem = info.filesystem, reviews = reviews, apart = n > 32 }
+  var bytes = buffer 80 byte
+  for b in head[0..n] { push bytes b }
+  let more, _ = fs.head s file 1
+  if more == fs.Ok then {
+    let all, joined = fs.selected s info.file
+    if all != fs.Ok && all != fs.Full && all != fs.Invalid then return all
+    if all == fs.Ok then bytes = joined
+    e.apart = all != fs.Ok || bytes.len > 32
+  }
+  e.revision = sha256 bytes
+  e.merged = has s bytes
+  for b in name { push e.name b }
+  if send events e then fs.Ok else fs.Offline
+}
+
+-- A review's folder is named by the branch it takes work from (review.name).
+fn result s ref std.fs.Session, events wchan Event, project int, folder std.fs.Token, name str -> std.fs.Status = {
+  use std.fs
+  let source = review.source name
+  if source == 0 then return fs.Ok
+  let f = fs.openat s folder "candidate" fs.READ (fs.any ())
+  if f.status == fs.Missing then return fs.Ok
+  if f.status != fs.Ok then return f.status
+  let read = branch s events project f.file f.info name source
+  let closed = fs.close s f.file 0 { }
+  if read != fs.Ok then read else closed.status
 }
 
 -- ---- In Home ----
 
 -- A project Home was given. heard says that Home saw all of its branches
--- once. ticket names the prompt that waits for the order under way. stale
+-- once. acting says that an order of a person's is under way, for which the
+-- prompt with ticket waits, and editing that one of an agent's is. stale
 -- says that the last look failed, and partial that Home had no room for
--- every branch. more collects that during a look.
+-- every branch. more collects that during a look. bare says that a new
+-- project's first files could not be saved.
 type Project = rec
   name buffer 64 byte,
   filesystem arr 16 byte,
+  mine int,
   root opt std.fs.Root,
   orders opt wchan Order,
   running opt task int,
   looking bool,
   acting bool,
+  editing bool,
   looked MonoTime,
+  sent int,
+  done int,
   heard bool,
   window int,
   ticket int,
   more bool,
   stale bool,
-  partial bool
+  partial bool,
+  bare bool
 
-const LIMIT int = 4
+const LIMIT int = 8
 
 -- A counted buffer cannot hold channels, so count says how many there are.
 global all arr LIMIT Project
@@ -194,7 +275,7 @@ fn supply name str, root std.fs.Root -> bool = {
 }
 
 fn start i int = {
-  let ask, orders = channel Order 1
+  let ask, orders = channel Order 3
   let f = ref feed
   let held = f.tx
   if let tx = held then {
@@ -210,7 +291,8 @@ fn start i int = {
 -- The channels outlive the cell, so say when it is gone. The project
 -- keeps this task, as dropping it ends the cell.
 fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int = {
-  let child = spawn prog main Start { i, root, orders, clone events }
+  let fresh = all[i].mine > 0 && !kept[all[i].mine - 1].begun
+  let child = spawn prog main Start { i, fresh, root, orders, clone events }
   if let running = child then { let _ = await running }
   if send events Event { project = i, kind = Ended } then 1 else 0
 }
@@ -221,22 +303,31 @@ fn ended i int = {
   p.running = None
   p.orders = None
   settle i false
+  p.done = p.sent
   p.looking = false
+  p.editing = false
   if p.acting then answered i std.fs.Offline 0
   p.acting = false
   p.looked = monotime ()
-  due = Some (p.looked + AGAIN * 1sec)
+  soon AGAIN
   std.ui.again ()
 }
 
 -- Ask again whoever has not listed a branch yet, or whose cell ended.
 fn advance = {
   due = None
+  while mounted < kept.len && count < LIMIT {
+    if !mount mounted then {
+      soon AGAIN
+      break
+    }
+    mounted = mounted + 1
+  }
   for i in 0..count {
     let lost = if all[i].orders then false else true
     if !lost && all[i].heard || all[i].looking then continue
     if monotime () < all[i].looked + AGAIN * 1sec then {
-      due = Some (all[i].looked + AGAIN * 1sec)
+      soon AGAIN
       continue
     }
     if lost then start i else { let _ = order i { } 0 0 }
@@ -252,22 +343,144 @@ fn waiting = {
       data.add128 (ref text) " has more branches than Home can show."
       std.ui.para text look.colors.quiet
     }
-    if all[i].heard then continue
-    var text = buffer 128 byte
-    data.add128 (ref text) all[i].name
-    data.add128 (ref text) " has not answered yet. Home keeps asking."
-    std.ui.para text look.colors.quiet
+    if !all[i].heard then asking all[i].name
+  }
+  for i in mounted..kept.len { asking kept[i].name }
+}
+
+fn asking name str = {
+  var text = buffer 128 byte
+  data.add128 (ref text) name
+  data.add128 (ref text) " has not answered yet. Home keeps asking."
+  std.ui.para text look.colors.quiet
+}
+
+-- ---- Projects of this computer ----
+
+-- Home mounts these itself, as it mounts Personal: each is a program of its
+-- own name, so its saves are in a store that no other program can open.
+-- next is the first File ID that no mount was given. begun says that the
+-- first files are in place.
+type Kept = rec
+  id arr 16 byte,
+  next int,
+  name buffer 64 byte,
+  begun bool
+
+persist kept buffer Kept
+
+global volumes arr LIMIT opt cell
+
+-- How many of them were mounted. The main loop does that, as it waits.
+global mounted int
+
+-- The window whose page shows a new project once it is there.
+global maker int
+
+-- Whether nobody but the person at this computer has a version's project.
+fn local v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].mine > 0
+}
+
+fn bare v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].bare
+}
+
+-- False when it has to be asked again. Init starts no program while it
+-- waits for one to be built.
+-- A mount that ended may have used any ID it was given, so no other
+-- mount gets one of those.
+fn mount i int -> bool = {
+  var epoch = arr 16 byte
+  if !randombytes epoch then return false
+  let start = kept[i].next
+  if start > 9223372036854775807 - fs.tree.FILES then return false
+  kept[i].next = start + fs.tree.FILES
+  commit kept
+  let id = kept[i].id
+  let tx, rx = channel std.fs.Attach 1
+  let _, requests = channel drawings.volume.Request 1
+  if let child = serve i drawings.volume.Start { rx, id, start, try decode std.fs.Epoch epoch, true, requests } then {
+    volumes[i] = Some child
+    let _ = supply kept[i].name std.fs.Root { tx }
+    all[count - 1].mine = i + 1
+    return true
+  }
+  false
+}
+
+-- A program's store goes by its name, which the source has to spell out.
+-- Projects are never removed from the list, so each keeps its number.
+fn serve i int, start drawings.volume.Start -> opt cell = {
+  use drawings.volume
+  match i {
+    0 => spawn prog volume.main "project-1" start
+    1 => spawn prog volume.main "project-2" start
+    2 => spawn prog volume.main "project-3" start
+    3 => spawn prog volume.main "project-4" start
+    4 => spawn prog volume.main "project-5" start
+    5 => spawn prog volume.main "project-6" start
+    6 => spawn prog volume.main "project-7" start
+    7 => spawn prog volume.main "project-8" start
+    _ => None
   }
 }
 
--- An action waits behind a look that is under way, and nothing else.
+fn create pane ref files.Browser = {
+  let text = pane.input[0..pane.field.len]
+  if !valid text then return tell pane "Use one name of at most 64 bytes, without a slash."
+  for i in 0..count {
+    if data.same all[i].name text then return tell pane "That name is already taken."
+  }
+  for k in kept { if data.same k.name text then return tell pane "That name is already taken." }
+  if count + kept.len - mounted >= LIMIT then return tell pane "Home holds as many projects as it can."
+  var k = Kept { next = 2 }
+  if !randombytes k.id then return tell pane "Could not make a project. Try again."
+  data.add (ref k.name) text
+  push kept k
+  commit kept
+  maker = pane.window
+  soon 0
+  pane.editing = files.Browse
+  if frame.front () == pane.window then std.ui.letgo ()
+  std.ui.again ()
+}
+
+-- The person who made a project may have gone elsewhere meanwhile.
+fn welcome p ref Project = {
+  let pane = files.bywindow maker
+  maker = 0
+  if pane.place.id != files.SYSTEMS || pane.editing != files.Browse then return
+  let v = views.find { filesystem = p.filesystem, branch = std.fs.MAIN }
+  if v > 0 then files.reveal pane (views.top v)
+}
+
+fn begun i int, status std.fs.Status = {
+  let p = ref all[i]
+  std.ui.again ()
+  if p.mine == 0 then return
+  p.bare = status != std.fs.Ok
+  if p.bare then return
+  kept[p.mine - 1].begun = true
+  commit kept
+}
+
+-- One look, one action of a person's and one request of an agent's can be
+-- under way, and the channel has room for all three.
 fn order i int, o Order, window int, ticket int -> bool = {
   let p = ref all[i]
-  if p.acting || o.kind == List && p.looking then return false
+  if if o.kind == Files then p.editing else p.acting || o.kind == List && p.looking then return false
   select {
     send p.orders o ok => if !ok then return false
     default => return false
   }
+  if o.kind == Files then {
+    p.editing = true
+    return true
+  }
+  if o.kind != Find then p.sent = p.sent + 1
   if o.kind == List then p.looking = true else {
     p.acting = true
     p.window = window
@@ -275,6 +488,18 @@ fn order i int, o Order, window int, ticket int -> bool = {
   }
   p.looked = monotime ()
   true
+}
+
+-- A look says what was saved before it began. What a person asks for has to
+-- count a save they made a moment ago, so it waits for the look after those
+-- already under way. A project that cannot look makes nobody wait.
+fn next i int -> int = if i < 0 then 0 else all[i].sent + 1
+
+fn seen i int, look int -> bool = {
+  if i < 0 || all[i].done >= look then return true
+  let lost = if all[i].orders then false else true
+  if !lost then { let _ = order i { } 0 0 }
+  lost
 }
 
 fn find filesystem arr 16 byte -> int = {
@@ -290,6 +515,9 @@ fn silent v int -> bool = {
   for j in 0..count {
     if !all[j].heard && data.same all[j].name (views.title (views.home v)) then return true
   }
+  for j in mounted..kept.len {
+    if data.same kept[j].name (views.title (views.home v)) then return true
+  }
   false
 }
 
@@ -300,6 +528,12 @@ const AGAIN int = 2
 -- When a page wants to be drawn again to look.
 global due opt MonoTime
 
+fn soon seconds int = {
+  let when = monotime () + seconds * 1sec
+  if let t = due then if t <= when then return
+  due = Some when
+}
+
 fn shown v int = {
   let i = if v == views.PERSONAL then -1 else find (views.filesystem v)
   if i < 0 then return
@@ -309,7 +543,7 @@ fn shown v int = {
   let p = ref all[i]
   let next = p.looked + AGAIN * 1sec
   if !p.looking && monotime () >= next then { let _ = order i { } 0 0 }
-  due = Some (monotime () + AGAIN * 1sec)
+  soon AGAIN
 }
 
 fn take event opt Event = {
@@ -319,13 +553,18 @@ fn take event opt Event = {
   }
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
+  if e.kind == Begin then return begun e.project e.status
+  if e.kind == Files then p.editing = false
+  if e.kind == Files || e.kind == Piece then return
   if e.branch != 0 then return arrive e.project e
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
+  p.done = p.done + 1
+  std.ui.again ()
   p.stale = !e.listed
   settle e.project e.listed
   if e.kind == Close && e.status == std.fs.Ok then gone (views.find { filesystem = p.filesystem, branch = e.made })
-  if !p.heard then due = Some (monotime () + AGAIN * 1sec)
+  if !p.heard then soon AGAIN
   if e.kind != List then answered e.project e.status e.made
 }
 
@@ -335,6 +574,7 @@ fn settle i int, whole bool = {
   if whole then {
     p.heard = true
     p.partial = p.more
+    if p.mine == kept.len && maker != 0 then welcome p
   }
   p.more = false
   for v in views.PERSONAL + 1..views.all.len {
@@ -342,6 +582,35 @@ fn settle i int, whole bool = {
     if whole && !views.all[v].arrived then gone v
     views.all[v].arrived = false
   }
+  if whole && !p.partial then agents.keep { filesystem = p.filesystem } true
+}
+
+-- The result of a finished review only gets a row if it had one. Branches
+-- come first, so an unfinished review without one is of a closed branch.
+fn arrive i int, e Event = {
+  let p = ref all[i]
+  p.filesystem = e.filesystem
+  let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
+  var v = views.find s
+  var name = e.name
+  if e.reviews != 0 then {
+    if v < 0 && e.merged then return
+    var source = views.find { filesystem = e.filesystem, branch = e.reviews }
+    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name "Closed branch" views.PERSONAL
+    if source < 0 then {
+      p.more = true
+      return
+    }
+    v = review.admit source e.name e.branch
+    name = review.called source v e.name
+  } else if v < 0 || !views.granted v then if let root = lend i then v = views.admit s p.name e.name root
+  if v < 0 then {
+    p.more = true
+    return
+  }
+  views.saved v name e.revision e.apart
+  views.all[v].merged = e.merged
+  views.all[v].arrived = true
 }
 
 fn gone v int = {
@@ -365,19 +634,6 @@ fn lend i int -> opt std.fs.Root = {
 fn busy v int -> bool = {
   let i = find (views.filesystem v)
   i < 0 || all[i].acting
-}
-
-fn arrive i int, e Event = {
-  all[i].filesystem = e.filesystem
-  let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
-  var v = views.find s
-  if v < 0 || !views.granted v then if let root = lend i then v = views.admit s all[i].name e.name root
-  if v < 0 then {
-    all[i].more = true
-    return
-  }
-  views.saved v e.name e.revision e.apart
-  views.all[v].arrived = true
 }
 
 fn warning action files.Action, v int -> str = match action {
@@ -416,6 +672,11 @@ fn tell pane ref files.Browser, text str = {
 }
 
 -- A name is one part. With a slash the branch would land inside another.
+fn valid text str -> bool = {
+  for b in text { if b == 47 || b < 32 then return false }
+  text.len > 0 && text.len <= 64
+}
+
 fn submit pane ref files.Browser, action files.Action = {
   let v = (views.node pane.place.id).view
   let i = find (views.filesystem v)
@@ -424,9 +685,7 @@ fn submit pane ref files.Browser, action files.Action = {
   let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
   let text = pane.input[0..pane.field.len]
-  var valid = text.len > 0 && text.len <= 64
-  for b in text { if b == 47 || b < 32 then valid = false }
-  if kind != Close && !valid then return tell pane (refusal std.fs.Invalid)
+  if kind != Close && !valid text then return tell pane (refusal std.fs.Invalid)
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
   data.add (ref o.name) text
   asks pane i o
@@ -472,6 +731,18 @@ fn seek pane ref files.Browser, s views.Selector = {
   if !waits pane i then asks pane i { kind = Find, revision = s.revision }
 }
 
+-- The row for one revision, made when Home has not shown it yet.
+fn reveal i int, revision std.fs.Digest -> int = {
+  let s = views.Selector { filesystem = all[i].filesystem, revision = revision }
+  let v = views.find s
+  if v >= 0 && views.granted v then return v
+  let short = std.base58.encode revision
+  var name = look.words "Revision "
+  data.add (ref name) short[0..6]
+  let root = if let r = lend i then r else return -1
+  views.admit s all[i].name name root
+}
+
 -- The person may have cancelled or typed another link meanwhile.
 fn found e Event = {
   let p = ref all[e.project]
@@ -483,11 +754,7 @@ fn found e Event = {
   if e.status == std.fs.Missing then return tell pane NOTHING
   if e.status == std.fs.Busy then return tell pane (refusal e.status)
   if e.status != std.fs.Ok then return tell pane "The project did not answer. Try the link again."
-  let short = std.base58.encode s.revision
-  var name = look.words "Revision "
-  data.add (ref name) short[0..6]
-  let root = if let r = lend e.project then r else return
-  if views.admit s p.name name root < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
+  if reveal e.project s.revision < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
   if files.busy then return tell pane "Home is busy. Try again."
   files.ask pane files.OpenLink
 }

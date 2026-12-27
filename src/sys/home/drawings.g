@@ -49,7 +49,7 @@ fn mount -> opt std.fs.Root = {
   let tx, rx = channel std.fs.Attach 1
   let ask, requests = channel volume.Request 1
   history = Some ask
-  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, requests } then {
+  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, false, requests } then {
     service = Some child
     return Some std.fs.Root { tx }
   }
@@ -65,6 +65,7 @@ global service opt cell
 -- installed entry below only inspects. Leave other tools unchanged.
 fn main boot rchan std.gateway.Boot = {
   running.manage = true
+  data.management = true
   var first = try recv boot
   preparer.tx = first.gpusend
   let input = first.control

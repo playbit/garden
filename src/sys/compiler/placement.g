@@ -822,6 +822,14 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> u32 = {
   earliest
 }
 
+-- What encloses a block being placed: its stacks have their own numbers,
+-- and a temporary it holds to its end is none of the outer statement's.
+type Outside = rec
+  site int,
+  used u64,
+  peak int,
+  held int
+
 -- An initializer joins its global before entering statement one.
 -- Only a temporary stack already lasts through the statement.
 -- A named stack cannot be held for an indirect borrow.
@@ -834,7 +842,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   var depth = 0
   var pending = buffer u64
   var held = 0
-  var boundary = 0
+  var outside = arr 64 Outside
+  var nested = 0
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
@@ -843,20 +852,35 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     match site.kind {
       instance.Suspension => { }
       instance.EnterBlock => {
-        t.uses[i].stacks = used
-        t.uses[i].ordinal = u32 boundary
-        t.uses[i].ty = u16 (copy peak)
-        boundary = i + 1
+        outside[nested] = Outside { i, used, copy peak, held }
+        nested = nested + 1
         used = 0
         peak = 0
+        var name = tree.nodes[int site.ordinal].a
+        var list = t.items[int id].a
+        while list != 0 {
+          let part = t.items[int list]
+          let kept = lending.kept tree (if name != 0 then name else site.ordinal)
+          if kept && !instance.borrows t part.a then {
+            layout t tree fields values part.a
+            if t.error.len != 0 then return
+            if values[int part.a].shape != FIXED then {
+              used = used | u64 1 << u64 (copy peak)
+              peak = copy peak + 1
+            }
+          }
+          name = tree.nodes[int name].next
+          list = part.b
+        }
       }
       instance.LeaveBlock => {
-        if boundary != 0 then {
-          let saved = t.uses[boundary - 1]
-          t.uses[boundary - 1].stacks = u64 (copy peak)
-          used = saved.stacks
-          peak = int saved.ty
-          boundary = int saved.ordinal
+        if nested != 0 then {
+          nested = nested - 1
+          let outer = outside[nested]
+          t.uses[outer.site].stacks = u64 (copy peak)
+          for j in outer.held..held { pending[j] = 0 }
+          used = outer.used
+          peak = outer.peak
         }
       }
       instance.Inplace => types.detail t 13 "unbound temporary handle" 0 0 (u32 site.ty)
@@ -1239,10 +1263,14 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
+    let copies = instance.copies_parameters q f
     var peak = 0
+    var formal = tree.nodes[int tree.definitions[int f.member].node].a
     var param = signature.a
     while param != 0 {
       let item = t.items[int param]
+      let kept = copies || lending.kept tree formal
+      formal = tree.nodes[int formal].next
       layout t tree fields values item.a
       if t.error.len == 0 then channels t tree fields values seen item.a
       if t.error.len != 0 then {
@@ -1250,7 +1278,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
         param = item.b
         continue
       }
-      if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
+      if kept && values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
     if index == 0 then q.entry_stacks = peak
