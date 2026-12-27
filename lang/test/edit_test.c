@@ -2,6 +2,7 @@
  * Only the control reads a graph. The editor reads ordinary G files. */
 #include <assert.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include "lang/edit_review.h"
 #include "lang/graph_in.h"
@@ -995,6 +996,221 @@ static void bound(void) {
     assert(seen_count == 1 && item_of(EDIT_KIND_THEIRS, "x.f") && group.count == 1);
 }
 
+/* ---- edits and what follows from them ------------------------------------- */
+
+static void reviewed_values(const struct edit_snapshot pins[3], const struct fixture* candidate) {
+    struct edit_snapshot all[4] = { pins[0], pins[1], pins[2], pin(3, 9, candidate) };
+    assert(all[3].ck);
+    seen_count = 0;
+    edit_values(all, NULL, remember, NULL, &group);
+    for (uint32_t i = 0; i < seen_count; i++) {
+        static const uint8_t none[32];
+        assert(seen[i].item.kind == (i % 2 ? EDIT_KIND_VALUE : EDIT_KIND_WRITTEN));
+        assert(!memcmp(seen[i].item.key, none, 32) && !memcmp(seen[i].item.holds, none, 32));
+        assert(i % 2 == 0 || !strcmp(seen[i].item.name, seen[i - 1].item.name));
+    }
+}
+
+static void expect_values(const char* name, const char* const want[4]) {
+    const struct seen* v = item_of(EDIT_KIND_VALUE, name);
+    assert(v);
+    for (uint32_t s = 0; s < 4; s++)
+        assert(!strcmp(v->text[s], want[s]));
+}
+
+/* Only what the candidate writes otherwise is sent with its text. */
+static bool reads_alike(const char* name) {
+    const struct seen* w = item_of(EDIT_KIND_WRITTEN, name);
+    assert(w);
+    for (uint32_t s = 0; s < 3; s++)
+        if (strcmp(w->text[s], "absent"))
+            return false;
+    return true;
+}
+
+/* Ben changes ACCENT, and nobody HIGHLIGHT. Anna writes 14 another way. */
+static void consequences(void) {
+    struct fixture old[] = {
+        { "t.g",
+          "const ACCENT u32 = 0x2F6FD0\nconst HIGHLIGHT u32 = ACCENT\n"
+          "const GLOW u32 = HIGHLIGHT + 1\nconst FONT_SIZE int = 14\nconst GAP int = 8\n" },
+        { NULL, NULL }
+    };
+    struct fixture anna[] = {
+        { "t.g",
+          "const ACCENT u32 = 0x2F6FD0\nconst HIGHLIGHT u32 = ACCENT\n"
+          "const GLOW u32 = HIGHLIGHT + 1\nconst FONT_SIZE int = 7 * 2\nconst GAP int = 8\n" },
+        { NULL, NULL }
+    };
+    struct fixture ben[] = {
+        { "t.g",
+          "const ACCENT u32 = 0xFFD400\nconst HIGHLIGHT u32 = ACCENT\n"
+          "const GLOW u32 = HIGHLIGHT + 1\nconst FONT_SIZE int = 14\nconst GAP int = 8\n" },
+        { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, anna), pin(2, 3, ben) };
+    assert(plan_review(pins, anna, NULL, 0) && !asks());
+    assert(item_of(EDIT_KIND_THEIRS, "t.ACCENT") && item_of(EDIT_KIND_OURS, "t.FONT_SIZE"));
+    assert(seen_count == 2); /* the review itself has no word of HIGHLIGHT */
+    struct fixture merged[] = {
+        { "t.g",
+          "const ACCENT u32 = 0xFFD400\nconst HIGHLIGHT u32 = ACCENT\n"
+          "const GLOW u32 = HIGHLIGHT + 1\nconst FONT_SIZE int = 7 * 2\nconst GAP int = 8\n" },
+        { NULL, NULL }
+    };
+    expect_file("t.g", merged[0].text);
+    reviewed_values(pins, merged);
+    assert(seen_count == 8 && !asks());
+    const char* const accent[] = { "3108816", "3108816", "16765952", "16765952" };
+    const char* const glow[] = { "3108817", "3108817", "16765953", "16765953" };
+    const char* const size[] = { "14", "14", "14", "14" };
+    expect_values("t.ACCENT", accent);
+    expect_values("t.HIGHLIGHT", accent);
+    expect_values("t.GLOW", glow);
+    expect_values("t.FONT_SIZE", size);
+    assert(!reads_alike("t.ACCENT") && !reads_alike("t.FONT_SIZE"));
+    assert(reads_alike("t.HIGHLIGHT") && reads_alike("t.GLOW"));
+    assert(
+        !strcmp(item_of(EDIT_KIND_WRITTEN, "t.FONT_SIZE")->text[3], "const FONT_SIZE int = 7 * 2"));
+
+    /* A person's unfinished candidate. What stands is told, and the rest
+     * is unknown rather than what it was. */
+    struct fixture broken[] = {
+        { "t.g",
+          "const ACCENT u32 = true\nconst HIGHLIGHT u32 = ACCENT\n"
+          "const GLOW u32 = 9\nconst FONT_SIZE int = 15\nfn bad -> int = nowhere\n" },
+        { NULL, NULL }
+    };
+    pins[0] = pin(0, 1, old);
+    pins[1] = pin(1, 2, anna);
+    pins[2] = pin(2, 3, ben);
+    reviewed_values(pins, broken);
+    expect_values("t.ACCENT", (const char* const[]){ "3108816", "3108816", "16765952", "" });
+    expect_values("t.HIGHLIGHT", (const char* const[]){ "3108816", "3108816", "16765952", "" });
+    expect_values("t.GLOW", (const char* const[]){ "3108817", "3108817", "16765953", "9" });
+    expect_values("t.FONT_SIZE", (const char* const[]){ "14", "14", "14", "15" });
+    expect_values("t.GAP", (const char* const[]){ "8", "8", "8", "absent" });
+
+    /* So does a qualified name of nothing, which the resolver says, in a
+     * constant, what names it, a type and a function that one reaches. */
+    static const char* const wrong[] = {
+        "const LEFT int = t.nowhere\nconst NEXT int = LEFT\n",
+        "const LEFT lib.T = 1\nconst NEXT int = 2 * t.LEFT\n",
+        "type Run = rec run prog int, n int\nfn start n int = t.helper n\n"
+        "const LEFT int = t.nowhere\nconst NEXT int = LEFT\n"
+        "const RUN Run = Run { run = prog start, n = LEFT }\n",
+    };
+    for (uint32_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        char text[600];
+        snprintf(text, sizeof text, "%s%s", old[0].text, wrong[i]);
+        struct fixture typing[] = { { "t.g", text }, { NULL, NULL } };
+        for (uint32_t s = 0; s < 3; s++)
+            pins[s] = pin(s, (uint8_t)(s + 1), old);
+        reviewed_values(pins, typing);
+        assert(seen_count == (i == 2 ? 6 : 4));
+        const char* const unknown[] = { "absent", "absent", "absent", "" };
+        expect_values("t.LEFT", unknown);
+        expect_values("t.NEXT", unknown);
+        if (i == 2)
+            expect_values("t.RUN", unknown);
+    }
+    /* A program that does not check leaves the constant that names it. */
+    struct fixture running[] = {
+        { "t.g",
+          "type Run = rec run prog int, n int\nfn start n int = t.helper n\n"
+          "const RUN Run = Run { run = prog start, n = 1 }\nconst GAP int = 8\n" },
+        { NULL, NULL }
+    };
+    reviewed_values(pins, running);
+    expect_values(
+        "t.RUN",
+        (const char* const[]){ "absent", "absent", "absent", "{ run = prog t.start, n = 1 }" });
+    assert(!item_of(EDIT_KIND_VALUE, "t.GAP"));
+}
+
+/* A constant that names another one after a merge has its text and a new
+ * value. Every kind of value reads as what it is. */
+static void value_kinds(void) {
+#define KINDS(a, b, c, d, e, f, g)                                                           \
+    "type Size = rec w int, h f32, on bool, name buffer 8 byte, run prog int\n"              \
+    "fn start n int = {}\nfn other n int = {}\n"                                             \
+    "const N int = " a "\nconst F float = " b "\nconst B bool = N > 0\nconst S str = " c     \
+    "\nconst U u64 = " d "\nconst H f32 = " e "\nconst R Size = Size { w = N, h = H, on = B" \
+    ", name = " f ", run = prog " g " }\nconst Z Size = Size { w = 1 }\n"
+    struct fixture old[] = {
+        { "k.g", KINDS("-3", "0.1", "\"a\"", "1", "0.1", "\"x\"", "start") }, { NULL, NULL }
+    };
+    struct fixture new[] = {
+        { "k.g",
+          KINDS("4", "0.5 * 3.0", "\"b\\n\"", "18446744073709551615", "2.5", "\"y\"", "other") },
+        { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, old), pin(2, 3, new) };
+    reviewed_values(pins, new);
+    assert(seen_count == 14 && !item_of(EDIT_KIND_VALUE, "k.Z"));
+    expect_values("k.N", (const char* const[]){ "-3", "-3", "4", "4" });
+    expect_values("k.F", (const char* const[]){ "0.1", "0.1", "1.5", "1.5" });
+    expect_values("k.B", (const char* const[]){ "false", "false", "true", "true" });
+    expect_values("k.S", (const char* const[]){ "\"a\"", "\"a\"", "\"b\\n\"", "\"b\\n\"" });
+    expect_values(
+        "k.U", (const char* const[]){ "1", "1", "18446744073709551615", "18446744073709551615" });
+    expect_values("k.H", (const char* const[]){ "0.1", "0.1", "2.5", "2.5" });
+    const char* before = "{ w = -3, h = 0.1, on = false, name = \"x\", run = prog k.start }";
+    const char* after = "{ w = 4, h = 2.5, on = true, name = \"y\", run = prog k.other }";
+    expect_values("k.R", (const char* const[]){ before, before, after, after });
+    struct fixture one[] = {
+        { "k.g",
+          KINDS("-3", "0.1", "\"a\"", "1", "0.1", "\"x\"", "start") "const Y Size = Size { }\n" },
+        { NULL, NULL }
+    };
+    pins[0] = pin(0, 1, old);
+    pins[1] = pins[2] = pins[0];
+    reviewed_values(pins, one);
+    assert(seen_count == 2);
+    expect_values(
+        "k.Y",
+        (const char* const[]){
+            "absent",
+            "absent",
+            "absent",
+            "{ w = 0, h = 0, on = false, name = \"\", run = prog }" });
+}
+
+/* An f32 has one value however many digits were written. */
+static void narrow_value(void) {
+    struct fixture       old[] = { { "k.g", "const H f32 = 0.1\n" }, { NULL, NULL } };
+    struct fixture       new[] = { { "k.g", "const H f32 = 0.10000000001\n" }, { NULL, NULL } };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, old), pin(2, 3, new) };
+    reviewed_values(pins, new);
+    expect_values("k.H", (const char* const[]){ "0.1", "0.1", "0.1", "0.1" });
+    struct fixture third[] = { { "k.g", "const H f32 = 1.0 / 3.0\n" }, { NULL, NULL } };
+    struct fixture digits[] = { { "k.g", "const H f32 = 0.33333334\n" }, { NULL, NULL } };
+    struct fixture odd[] = { { "k.g", "const H f32 = 16777217.0\n" }, { NULL, NULL } };
+    pins[0] = pin(0, 1, third);
+    pins[1] = pin(1, 2, digits);
+    pins[2] = pin(2, 3, third);
+    reviewed_values(pins, odd);
+    expect_values(
+        "k.H", (const char* const[]){ "0.33333334", "0.33333334", "0.33333334", "16777216" });
+}
+
+/* The nearer name that Ben adds gives Anna's untouched line another value. */
+static void shadowed_value(void) {
+    struct fixture old[] = {
+        { "x.g", "const PAD int = 1\n" }, { "x/y.g", "const EDGE int = PAD\n" }, { NULL, NULL }
+    };
+    struct fixture near[] = {
+        { "x.g", "const PAD int = 1\n" },
+        { "x/y.g", "const EDGE int = PAD\n\nconst PAD int = 5\n" },
+        { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, old), pin(2, 3, near) };
+    reviewed_values(pins, near);
+    assert(seen_count == 4 && reads_alike("x.y.EDGE"));
+    expect_values("x.y.EDGE", (const char* const[]){ "1", "1", "5", "5" });
+    expect_values("x.y.PAD", (const char* const[]){ "absent", "absent", "5", "5" });
+}
+
 void edit_test(struct graph* g, struct out* err) {
     diagnostics = err;
     shadow(g);
@@ -1012,6 +1228,10 @@ void edit_test(struct graph* g, struct out* err) {
     own_names();
     file_comments();
     bound();
+    consequences();
+    value_kinds();
+    narrow_value();
+    shadowed_value();
     appearance();
     placement(
         "fn top = 1\n\n-- Section\n\nfn end = 0\n",
