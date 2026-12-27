@@ -463,7 +463,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0] == "select_recv: ok":
         starts = (2, 5, 6, 7, 8) if control else (16, 10, 8, 20, 21)
     if expected[0] == "live_lifetimes: exits":
-        starts = (6,) * 3 if control else (20,) * 3
+        starts = (6,) * 3 if control else (23,) * 3
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     lend = expected[0] == "lend: ok"

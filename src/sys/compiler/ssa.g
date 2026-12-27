@@ -16,6 +16,7 @@ type Func = rec
   storage int,
   name int,
   length int,
+  move int,
   reasons arr LABELS int,
   origins arr LABELS int,
   lengths arr LABELS int,
@@ -740,7 +741,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   }
   if entry < 1 || entry > p.count || p.functions[entry].imported then return "invalid function"
   let app = p.general || p.output != 0
-  f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result }
+  f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result, move = p.move }
   push f.values Value { }
   let n = input.count data
   var i = p.functions[entry].start
