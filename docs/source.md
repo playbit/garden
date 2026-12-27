@@ -520,7 +520,8 @@ sequenceDiagram
   the person chooses **Replace**, and so does a number in another notation.
   **Restore** puts back what the project's source has there, also when
   that is an expression. In Home that is the file as it was opened, or as
-  the editor last read it from somebody else, also under a kept draft.
+  the editor last read it from somebody else, also under a kept draft. For
+  a file with several versions it is the one that the person began from.
 - A definition that the original has and the draft does not keeps a line
   that says so. Nothing writes it back.
 - A constant that fails its check says why beside its name. The others

@@ -62,8 +62,8 @@ each after the first.
 | Home | 2,741,644 | 2,749,812 |
 
 **The check is not one of the desktop's own programs.** The native compiler
-checks a root and all programs it names as one unit of at most 4,096
-functions. The desktop has 4,002. With the check it had 4,682 and was
+checks a root and all programs it names as one unit, then of at most 4,096
+functions. The desktop had 4,002. With the check it had 4,682 and was
 refused, and with that limit doubled the installed root was refused for more
 than 16 entries. So Home has the check prepared by its source hash.
 

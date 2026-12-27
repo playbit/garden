@@ -2760,7 +2760,8 @@ The supplier checks the bytes before and after closing.
 After `gmake`, `python3 -B tests/editor-controls.py` opens a G file in the
 text editor with a [supplier](../src/tests/text_editor/source.g) in Home's
 place. It changes a number with a control and in the text, saves, and gets
-another person's version right after. `--out` keeps screenshots.
+another person's version right after. At the end it begins from a version
+that a person chose. `--out` keeps screenshots.
 [A project on an installed Garden](#a-project-on-an-installed-garden) does
 the same through Home, where the check is built on demand.
 
