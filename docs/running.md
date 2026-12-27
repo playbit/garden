@@ -2415,6 +2415,21 @@ three before running the same cases. Add `--project` to compare the
 reports for Home and the frontend driver and the whole-tree summary
 for `src`. This uses a 4 GiB VM to keep the full tree in one checker.
 
+[`sys.compiler.constants`](../src/sys/compiler/constants.g) answers an
+editor with a file's `int` and `u32` constants. After `gmake`, run the
+[test](../src/tests/compiler/constants.g) and the
+[timing](../src/tests/compiler/constants_time.g).
+
+```sh
+./run.sh incognito=1 _build/tests/compiler/constants.g.bin
+./run.sh incognito=1 _build/tests/compiler/constants_time.g.bin
+```
+
+The test checks values, types and exact bytes for literals, expressions,
+forward references and the limits of both types. It also checks what is
+said of a cycle, a missing name, a literal out of range, two definitions
+of one name and text that does not parse.
+
 The private checked input used to bootstrap the test compiler fits
 327,680 records of 16 bytes (5 MiB plus the eight-byte header).
 
