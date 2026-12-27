@@ -229,12 +229,13 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let room, _ = tree.spare 0
   if entries > room then return fs.Full
   var fits = views.Groups { }
-  for f in publication.facts[publication.groups[groups].start..publication.facts.len] {
-    let branch = if c.link.branch != 0 then c.link.branch else f.id
+  let start = publication.groups[groups].start
+  for i in start..publication.facts.len {
+    let branch = if c.link.branch != 0 then c.link.branch else publication.facts[i].id
     var selected = views.pending count
     if revision.markentry heads branch selected && crowded selected then {
-      let shown = views.packed selected
-      if blobs.same (encode shown) (encode fits) then continue
+      var shown = views.packed selected
+      if views.alike shown fits then continue
       fits = shown
       if !views.project count selected viewrows viewheads then return fs.Damaged
       if viewrows.len > tree.FILES then return fs.Full
@@ -259,24 +260,24 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     let r = record c saved sync
     if r != fs.Ok then return r
   }
-  let start = publication.groups[groups].start
-  if !own then remember groups c saved.op else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
+  if !own then remember groups c saved.op viewrows viewheads else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
     assert last == c.view
     projection.remember publication.facts[start..start + changes] viewrows viewheads c saved.op
   }
-  for f in publication.facts[start..start + changes] {
-    if f.op == resolver.Birth && nextid >= 2 && f.id >= nextid && f.id <= lastid then nextid = if f.id == 9223372036854775807 then 0 else f.id + 1
+  for i in start..start + changes {
+    let id = publication.facts[i].id
+    if publication.facts[i].op == resolver.Birth && nextid >= 2 && id >= nextid && id <= lastid then nextid = if id == 9223372036854775807 then 0 else id + 1
   }
   let gen = history.len + 1
   projection.installview 0 publication.rows projection.currentheads rows heads count gen
   for i in 0..last {
     let view = last - i
     if !views.moved view rows heads ready then continue
-    if i != 0 then assert views.project count ready viewrows viewheads
+    if i != 0 || !own then assert views.project count ready viewrows viewheads
     views.show view
-    projection.installview view views.rows views.heads viewrows viewheads count gen
-    views.rows = viewrows
-    views.heads = viewheads
+    projection.installview view projection.otherrows projection.otherheads viewrows viewheads count gen
+    projection.otherrows = viewrows
+    projection.otherheads = viewheads
     views.slots[view].shown = views.packed ready
   }
   publication.rows = rows
@@ -287,14 +288,12 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
 }
 
 -- A remote author's files keep the revisions that author was told.
-fn remember group int, c ref publication.Command, op int = {
-  let g = publication.groups[group]
+fn remember group int, c ref publication.Command, op int, rows ref buffer resolver.Row, heads ref buffer resolver.Head = {
+  let start = publication.groups[group].start
   var ready = views.pending publication.groups.len
   revision.mark group ready
-  var rows = buffer resolver.Row
-  var heads = buffer resolver.Head
   assert views.project publication.groups.len ready rows heads
-  projection.remember publication.facts[g.start..g.start + g.count] rows heads c op
+  projection.remember publication.facts[start..start + publication.groups[group].count] rows heads c op
 }
 
 fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, groups int, facts int, own bool, writing bool, sync bool -> std.fs.Status = {
@@ -349,12 +348,12 @@ fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status = {
   let ctx = contextof (views.selection c.view count)
   let i = resolver.rowof publication.rows (publication.file branch)
   if i >= 0 && plain publication.rows[i].fields then {
-    return accept views.rows views.heads publication.rows ctx entryctx c saved
+    return accept projection.otherrows projection.otherheads publication.rows ctx entryctx c saved
   }
   var entry = buffer resolver.Row
   var heads = buffer resolver.Head
   if !views.project count (admitted entryctx) entry heads then return std.fs.Damaged
-  return accept views.rows views.heads entry ctx entryctx c saved
+  return accept projection.otherrows projection.otherheads entry ctx entryctx c saved
 }
 
 -- A record from the journal or a peer. The branch must have selected what
