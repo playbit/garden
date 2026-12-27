@@ -247,6 +247,25 @@ def exercise(g):
     g.click("Restore", "FONT_SIZE")
     g.wait(value("FONT_SIZE", 16), value("LINE_HEIGHT", 24))
 
+    # A press ends on the line of the constant after it, whose own line is
+    # gone by then. Neither changes.
+    g.click("View Source", "MARGIN")
+    g.wait('"const MARGIN int = 32')
+    for line in ("const NEAR int = 1", "const FAR int = 5", "const MARGIN int = 32"):
+        g.write(line)
+        if "MARGIN" not in line:
+            g.garden("input", "key 28 down", "key 28 up")
+    g.wait(value("NEAR", 1), value("FAR", 5))
+    x, y = map(round, g.beside("+", "NEAR"))
+    g.click("View Source", "NEAR")
+    g.garden("input", f"move {x} {y}", "down left")
+    g.write("-- gone")
+    g.wait('"FAR"', absent=('"NEAR"',))
+    assert abs(g.beside("+", "FAR")[1] - y) < 12
+    g.garden("input", "up left")
+    time.sleep(1)
+    g.wait(value("FAR", 5), '"const FAR int = 5')
+
 
 def measure(g, rounds):
     """Press a control and try the draft, over and over."""

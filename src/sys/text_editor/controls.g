@@ -225,11 +225,19 @@ global show bool
 -- The constant whose expression a person may be about to give up.
 global giving buffer 64 byte
 
+-- A line keeps its key while others come and go before it, so a press that
+-- began on one constant cannot end on the next.
+fn key name str -> int = {
+  var h = u64 2166136261
+  for b in name { h = (h ^ u64 b) * 16777619 & 0xFFFFFFFF }
+  int h
+}
+
 fn controls = {
   use std.ui
   ui.box { w = ui.FILL, maxh = ui.winh / 2, scroll = true, gap = 16 } {
     for i in 0..names.len {
-      ui.key (1000 + i)
+      ui.key (key names[i])
       ui.box { w = ui.FILL, gap = 6 } { control names[i] }
     }
   }
