@@ -11,21 +11,23 @@ fn replay = {
   let slot = fs.receipt 100 (fs_client.id 11)
   if slot == 0 then return
   let saved = fs.history[slot - 1]
-  let grant = peer.Grant { saved.stamp.epoch, 100, 1000, 1099, 1 }
-  var header = peer.description (slot - 1) grant
+  var grants = arr peer.GRANTS peer.Grant
+  grants[0] = peer.Grant { saved.stamp.epoch, 100, 1000, 1099, 1 }
+  var installed = -1
+  var header = peer.description (slot - 1)
   var bytes = buffer byte
   for _ in 0..header.size { push bytes 0 }
   assert recordread (fs.key slot) 0 bytes == bytes.len
   let count = fs.history.len
-  assert peer.publish grant (ref header) bytes == std.fs.Ok
+  assert peer.publish grants (ref header) bytes installed == std.fs.Ok && installed == slot - 1
   bytes[16] = bytes[16] ^ 1
   header.digest = sha256 bytes
-  assert peer.publish grant (ref header) bytes == std.fs.Conflict
+  assert peer.publish grants (ref header) bytes installed == std.fs.Conflict
   header.index = 999
   store bytes 56 (u64 header.index)
   store bytes (fs.group_wire.HEADER + 16) (u64 999)
   header.digest = sha256 bytes
-  assert peer.publish grant (ref header) bytes == std.fs.Missing
+  assert peer.publish grants (ref header) bytes installed == std.fs.Missing
   assert fs.cache.stage bytes.len == 0 && fs.cache.write 0 bytes == 0 && fs.cache.finish header.digest >= 0
   assert fs.group_wire.replay header.digest bytes.len bytes[0..8] == std.fs.Damaged
   assert recorddrop header.digest >= 0
@@ -36,9 +38,7 @@ fn replay = {
 fn main boot rchan sys.fs.Mount = {
   use sys.fs
   var m = try recv boot
-  if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
-  fs.initialize (ref m)
-  assert fs.archive.restore fs.GENERATIONS == std.fs.Ok && fs.projection.check ()
+  assert fs.mount (ref m) == std.fs.Ok
   replay ()
   for row in fs.publication.rows {
     let id = row.file.id
@@ -64,6 +64,13 @@ fn main boot rchan sys.fs.Mount = {
   for h in fs.projection.currentheads {
     print "HEAD " h.id " " h.body.stamp.replica[0] " " h.body.stamp.replica[1] " " h.body.stamp.seq " "
     blobs.hex h.body.bytes
+    print "\n"
+  }
+  for i in 0..fs.history.len {
+    let record = fs.peer.description i
+    assert record.op == 0
+    print "RECORD "
+    blobs.hex record.digest
     print "\n"
   }
   print "fspeer: verified archive " fs.history.len " groups " fs.publication.groups.len "\n"

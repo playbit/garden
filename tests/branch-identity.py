@@ -40,5 +40,6 @@ if __name__ == "__main__":
         tree = Path(tmp) / "src"
         shutil.copytree(ROOT / "src", tree)
         shutil.copyfile(ROOT / "tests/fixtures/branch_identity.g", tree / "tests/branch_identity.g")
+        shutil.copyfile(ROOT / "tests/fixtures/fs-store/fs_prefix_fork.g", tree / "tests/fs_prefix_fork.g")
         for variant in ("explicit", "named"):
             run(tree, Path(tmp) / variant, variant)

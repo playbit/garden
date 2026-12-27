@@ -218,9 +218,12 @@ fn mounted phase int, link std.vault.Link = {
   assert epoch == vault.Ok
   var policy = membership.Record { load u64 "GRDNPOL1" 0, fsid, 1, arr 32 byte, sha256 "", sha256 initial, try decode arr 32 byte commitment }
   let head = sha256 (encode policy)
-  var invite = buffer byte
-  assert membership.invitelocal fsid head owner "owner" invite == vault.Ok
-  assert journal.bind account invite == std.fs.Ok
+  {
+    -- Give its data stack back: main's calls and the file client share 64.
+    var invite = buffer byte
+    assert membership.invitelocal fsid head owner "owner" invite == vault.Ok
+    assert journal.bind account invite == std.fs.Ok
+  }
   if phase == 0 then checkpaired ()
   var signed = buffer byte
   assert membership.signedpolicy policy owner "owner" signed == vault.Ok

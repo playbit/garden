@@ -164,7 +164,9 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       var v = try grant
       save v (if step == Edit then "weather.g" else "todo.txt") (if step == Edit then settled () else text "ask Ben\n")
     } else if step == Resume then {
-      assert branch.resume c "weather" == fs.Ok && !review.record.current.waiting
+      let opened = branch.resume c "weather"
+      good opened
+      assert !review.record.current.waiting
     } else if step == Judge || step == Answer then {
       good (branch.look c root)
       var opened = 0

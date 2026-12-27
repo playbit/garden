@@ -57,7 +57,7 @@ fn sharing target std.fs.FileRef, seen std.fs.Token, woke wchan std.fs.Status = 
 fn arming root ref std.fs.Root, s ref std.fs.Session, clock std.fs.FileInfo -> std.fs.FileInfo = {
   use std.fs
   let target = fs_aliases.reference clock
-  assert fs.wait s target (fs.any ()) == fs.Invalid
+  assert fs.wait s target (fs.any ()) == fs.Ok
   assert fs.wait s fs.FileRef { clock.filesystem, 0 } clock.revision == fs.Invalid
   assert fs.wait s fs.FileRef { arr 16 byte, clock.file } clock.revision == fs.CrossFilesystem
   assert fs.wait s fs.FileRef { clock.filesystem, 9223372036854775807 } clock.revision == fs.Missing
@@ -154,6 +154,34 @@ fn leaving root ref std.fs.Root, s ref std.fs.Session, folder std.fs.FileInfo = 
   fs_namespace.release s source.file
 }
 
+fn telling grant std.fs.Session, target std.fs.FileRef, woke wchan std.fs.Status = {
+  var s = grant
+  try send woke (std.fs.wait s target (std.fs.any ()))
+}
+
+-- A file outside the granted folder looks like one that has yet to arrive:
+-- its edits wake nobody. Moving it into the folder is its arrival.
+fn arriving root ref std.fs.Root, s ref std.fs.Session, folder std.fs.FileInfo = {
+  use std.fs
+  let file = fs_client.save s "arriving" "outside" 76
+  let woke, wakes = channel fs.Status 1
+  let task = spawn coro telling (reading root folder.file) (fs_aliases.reference file) woke
+  yield ()
+  fs_client.save s "arriving" "edited" 77
+  let dest = fs.lookup s folder.file
+  let source = fs_moves.reader s "arriving"
+  select {
+    recv wakes _ => panic "woke for a file outside the grant"
+    default => { }
+  }
+  assert (fs.move s source dest "arrived" 0 (fs_client.id 78)).status == fs.Ok
+  assert try recv wakes == fs.Ok
+  try await task
+  fs_namespace.release s dest.file
+  fs_namespace.release s source.file
+  print "fs: a wait for a file slept until it came into the grant\n"
+}
+
 -- A wait follows an alias as a lookup does, so turning a followed file into
 -- one is a change, and so are its target's edits and a new target.
 fn aliased root ref std.fs.Root, s ref std.fs.Session = {
@@ -246,6 +274,7 @@ fn main tx wchan std.fs.Attach = {
   let current = arming (ref root) (ref s) clock
   following (ref root) (ref s) current
   leaving (ref root) (ref s) folder
+  arriving (ref root) (ref s) folder
   aliased (ref root) (ref s)
   let info = fs_client.save (ref s) "waited" "waited" 90
   abandoned (ref root) (ref s) info clock.revision

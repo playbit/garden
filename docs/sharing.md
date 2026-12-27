@@ -301,7 +301,7 @@ The vault tree is its own inventory, with one leaf per row. Source packs
 inventory the objects reachable from a hash. The paired filesystem builds
 a temporary tree of granted edit records and transfers the missing records
 after comparison. Account sync can serve its leaves directly.
-[Paired filesystem inventory](kvts.md#paired-filesystem-inventory)
+[Paired filesystem link](kvts.md#paired-filesystem-link)
 
 KVTS serves one committed snapshot per pull, skips subtrees with equal
 hash and extent, and streams leaves to an empty replica. Each direction

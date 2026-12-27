@@ -280,11 +280,11 @@ fn commands which int, id int = {
         if command 5 "Keep as Copy..." then trial.keep ()
         if trial.canupdate () && command 6 (trial.updatecommand true) then trial.review ()
       } else if command 2 "Inspect" then {
-        files.reveal pane files.sheets[SHEET - id].original
+        files.reveal pane (files.rowof (SHEET - id))
         open FILES
       }
     }
-    if command 4 "Show Source" then revision.show files.sheets[SHEET - id].entry files.sheets[SHEET - id].original
+    if command 4 "Show Source" then revision.show files.sheets[SHEET - id].entry (if files.sheets[SHEET - id].view == views.PERSONAL then files.sheets[SHEET - id].original else 0)
     if command 3 "Close View" then close id
   } else if which == 3 then {
     if files.ready () && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""

@@ -248,7 +248,7 @@ fn insert window frame.Window = {
   if id <= frame.SHEET then {
     i = frame.index files.requester
     if trial.owns (frame.SHEET - id) then {
-      let source = files.attached trial.origin.id
+      let source = files.attached (files.personal trial.origin.id)
       if source >= 0 then i = frame.index (frame.SHEET - source)
     }
   }
@@ -279,7 +279,7 @@ fn sync = {
   }
   if trial.placing then {
     trial.placing = false
-    let i = files.attached trial.origin.id
+    let i = files.attached (files.personal trial.origin.id)
     if i >= 0 then frame.bring (frame.SHEET - i)
   }
   if std.ui.held == 0 && std.ui.dragin.owner == 0 then resizing = false

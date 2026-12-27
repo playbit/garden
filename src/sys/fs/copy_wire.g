@@ -87,7 +87,7 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   let first = load int header 88
   let mode = load int header 96
   if request.client == 0 || request.number == 0 || receipt grant request != 0 || stamp.serial != u64 (history.len + 1) then return fs.Damaged
-  let spare, _ = tree.spare ()
+  let spare, _ = tree.spare 0
   if count < 1 || count > spare || first < 2 || count - 1 > 9223372036854775807 - first then return fs.Damaged
   if scope < 0 || parent < 0 || !copies.modevalid mode || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Damaged
   let last = first + (count - 1)
@@ -101,7 +101,7 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
     copies.rows[i].info.revision = stamp
     pos = pos + n
   }
-  if pos != size || !copies.room first count 9223372036854775807 then return fs.Damaged
+  if pos != size || !copies.room 0 first count 9223372036854775807 then return fs.Damaged
   let occupied = tree.child parent copies.rows[0].name
   if copies.destcheck scope parent occupied mode != fs.Ok then return fs.Damaged
   var saved = Saved { grant = grant, op = fs.COPY, request = request }

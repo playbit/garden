@@ -1006,7 +1006,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `recordhash key off size` | `int, arr 32 byte` | SHA-256 of a checked range, with the same length/error result as `recordread`. Reads retained bytes through bounded committed snapshots. |
 | `recordhashstep slot key off size state` | `int` | Hash up to 2 MiB of the range per call. Use a private edit slot and empty key, or slot −1 and a retained key. Start with 40 zero bytes and keep the source and range fixed between calls. Returns cumulative bytes hashed or a negative error. At completion the first 32 state bytes hold the digest. |
 | `recordpublish key` | `int` | Publish the private stage and its index entry with an ordinary local commit. A 32-byte key selects the record. |
-| `recordfinish key` | `int` | Empty key discards the stage. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
+| `recordfinish key` | `int` | Empty key discards the stage. With no stage it waits until everything this cell published to its archive is durable. A new 32-byte key synchronously publishes the child and index entry, returning the generation. A duplicate or storage failure drops the stage and returns a negative error. |
 | `recordretry enable` | `int` | Return the previous mode. A nonzero mode preserves a refused stage or checkpoint and reports disk admission as −9. Restore the mode before yielding. Repeat with mode zero for ordinary terminal cleanup. |
 | `recorddrop key` | `int` | Synchronously retire the selected record owner and its extent tree. A live grant returns Busy. The key reads as missing after success and can be sealed again. |
 | `recordgrant key` | `int, opt cap Space` | A capability to the Space of the retained record with the 32-byte key, for another cell to map: READ and TRANSFER alone. With it, the record's size, negative for a record kept as extents. With `None`, a negative space/KV error. |
@@ -1156,6 +1156,9 @@ starts above everything its callers hold at once. Sibling calls can reuse
 numbers. Each `spawn coro` root has a computed stack need. Starting it takes that
 many consecutive stacks from the free list. Its frame holds the base used by
 its inlined code. Nonsuspending ordinary calls can use their static stacks.
+When a coroutine makes such a call, its stacks start above everything `main`
+and the suspending functions it calls can hold while they wait. No `main`
+waits in a cell that `spawn cell` starts, so there they can start at the first.
 A task keeps result storage through the copy by its awaiter or its disposal.
 Finishing or canceling releases the stacks when no longer needed.
 
@@ -1487,9 +1490,11 @@ inherited by spawned cells). An incompatible root starts at zero or with a
 new empty object. This includes an unreadable but recognized form, a missing
 local object, a value the program cannot represent and a conversion that
 exceeds combined schema, entry or mapping limits. The warning gives UTC
-time, source location, type, root and reason. The entry changes only when
-the root commits. Corrupt data, unrecognized versions or kinds, an unreadable
-table, and failure to open a present equal-schema object still end startup.
+time, source location, type, root and reason. The G compiler gives the
+root's full name as the location, which `lang show` finds, and the C path
+gives the file and line. The entry changes only when the root commits.
+Corrupt data, unrecognized versions or kinds, an unreadable table, and
+failure to open a present equal-schema object still end startup.
 [Start options](running.md#choose-a-run)
 
 An explicit G commit accepts at most 16 retirements, including the old
