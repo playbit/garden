@@ -300,7 +300,7 @@ static const char* const functions[] = {
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
 /* Match sys.compiler.input.MAX for the private checked stream. */
-enum { RECORDS = 5 * 65536, LOCALS = 1024, CALLEES = 4096, GLOBALS = 1024 };
+enum { RECORDS = 6 * 65536, LOCALS = 1024, CALLEES = 4096, GLOBALS = 1024 };
 /* A block captures the slot map where it is written. It never escapes
  * its enclosing call, and captures IDs, not copies of mutable locals. */
 struct closure {
