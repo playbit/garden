@@ -2,6 +2,7 @@
  * Only the control reads a graph. The editor reads ordinary G files. */
 #include <assert.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include "lang/edit_review.h"
 #include "lang/graph_in.h"
@@ -1089,6 +1090,42 @@ static void consequences(void) {
     expect_values("t.GLOW", (const char* const[]){ "3108817", "3108817", "16765953", "9" });
     expect_values("t.FONT_SIZE", (const char* const[]){ "14", "14", "14", "15" });
     expect_values("t.GAP", (const char* const[]){ "8", "8", "8", "absent" });
+
+    /* So does a qualified name of nothing, which the resolver says, in a
+     * constant, what names it, a type and a function that one reaches. */
+    static const char* const wrong[] = {
+        "const LEFT int = t.nowhere\nconst NEXT int = LEFT\n",
+        "const LEFT lib.T = 1\nconst NEXT int = 2 * t.LEFT\n",
+        "type Run = rec run prog int, n int\nfn start n int = t.helper n\n"
+        "const LEFT int = t.nowhere\nconst NEXT int = LEFT\n"
+        "const RUN Run = Run { run = prog start, n = LEFT }\n",
+    };
+    for (uint32_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        char text[600];
+        snprintf(text, sizeof text, "%s%s", old[0].text, wrong[i]);
+        struct fixture typing[] = { { "t.g", text }, { NULL, NULL } };
+        for (uint32_t s = 0; s < 3; s++)
+            pins[s] = pin(s, (uint8_t)(s + 1), old);
+        reviewed_values(pins, typing);
+        assert(seen_count == (i == 2 ? 6 : 4));
+        const char* const unknown[] = { "absent", "absent", "absent", "" };
+        expect_values("t.LEFT", unknown);
+        expect_values("t.NEXT", unknown);
+        if (i == 2)
+            expect_values("t.RUN", unknown);
+    }
+    /* A program that does not check leaves the constant that names it. */
+    struct fixture running[] = {
+        { "t.g",
+          "type Run = rec run prog int, n int\nfn start n int = t.helper n\n"
+          "const RUN Run = Run { run = prog start, n = 1 }\nconst GAP int = 8\n" },
+        { NULL, NULL }
+    };
+    reviewed_values(pins, running);
+    expect_values(
+        "t.RUN",
+        (const char* const[]){ "absent", "absent", "absent", "{ run = prog t.start, n = 1 }" });
+    assert(!item_of(EDIT_KIND_VALUE, "t.GAP"));
 }
 
 /* A constant that names another one after a merge has its text and a new
@@ -1146,6 +1183,15 @@ static void narrow_value(void) {
     struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, old), pin(2, 3, new) };
     reviewed_values(pins, new);
     expect_values("k.H", (const char* const[]){ "0.1", "0.1", "0.1", "0.1" });
+    struct fixture third[] = { { "k.g", "const H f32 = 1.0 / 3.0\n" }, { NULL, NULL } };
+    struct fixture digits[] = { { "k.g", "const H f32 = 0.33333334\n" }, { NULL, NULL } };
+    struct fixture odd[] = { { "k.g", "const H f32 = 16777217.0\n" }, { NULL, NULL } };
+    pins[0] = pin(0, 1, third);
+    pins[1] = pin(1, 2, digits);
+    pins[2] = pin(2, 3, third);
+    reviewed_values(pins, odd);
+    expect_values(
+        "k.H", (const char* const[]){ "0.33333334", "0.33333334", "0.33333334", "16777216" });
 }
 
 /* The nearer name that Ben adds gives Anna's untouched line another value. */

@@ -366,7 +366,10 @@ from an edit elsewhere.
 
 A constant that does not check has no value, and neither does one that
 names it. The others keep theirs, so an unfinished candidate still shows
-what it can. When the files are compared whole there are no values.
+what it can. When the files are compared whole there are no values. A
+comment on a constant is part of its text, so changing one is an edit.
+Artwork that a constant names by path is listed as a file, and the
+constant's value is that path.
 Functions are not listed, though they may do something else after an edit
 they reach. Values are the compiler's: numbers in decimal, strings as
 written, the fields of a record by name, and no type.

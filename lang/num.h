@@ -28,8 +28,9 @@ float num_parse32(const char* s, uint32_t len);
  * NaN is "nan", whatever its sign, as Apple's libc writes it. */
 uint32_t num_g17(double v, char* out);
 
-/* As num_g17 with the fewest digits that mean v, as a double or, when
- * single is not zero, as the nearest binary32. */
+/* As num_g17 with few digits that still mean v: the fewest whose nearest
+ * decimal reads back as it. When single is not zero, v is the nearest
+ * binary32, so every double that rounds to one has the same text. */
 uint32_t num_shortest(double v, int single, char* out);
 
 /* C's fmod: x - n*y for the integer n of x/y truncated toward zero, which

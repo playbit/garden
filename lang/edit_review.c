@@ -674,7 +674,8 @@ static void quiet(void* arg, const char* bytes, uint32_t len) {
     (void)len;
 }
 
-/* An error elsewhere in the project leaves these values standing. */
+/* An error elsewhere in the project leaves these values standing, also one
+ * that the resolver says and the checker then finds in its place. */
 static bool check_constants(const struct review* r, uint32_t side, char* passes) {
     struct checker* ck = r->ck[side];
     struct unit*    u = ck->u;
@@ -684,8 +685,10 @@ static bool check_constants(const struct review* r, uint32_t side, char* passes)
     for (uint32_t d = 1; begun && d < ck->def_count; d++)
         if (declared(r, side, d) && ck->defs[d].kind == D_CONST)
             program_add(ck, d);
-    if (begun && !program_reach(ck, passes))
+    if (begun) {
+        (void)program_reach(ck, passes);
         (void)check(ck);
+    }
     u->err = err;
     return begun;
 }

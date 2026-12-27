@@ -589,7 +589,8 @@ static void round_to(struct digits* g, uint32_t nd) {
     }
 }
 
-/* The fewest digits of v that read back as it, 17 at most. */
+/* The first count of digits whose nearest decimal reads back as v, 17 at
+ * most. */
 static uint32_t shortest(const struct digits* whole, uint64_t mag, int single) {
     uint64_t want = mag;
     if (single) {
@@ -613,7 +614,7 @@ static uint32_t shortest(const struct digits* whole, uint64_t mag, int single) {
     return 17;
 }
 
-/* v with 17 digits, or with the fewest. */
+/* v with 17 digits, or with as few as shortest finds. */
 static uint32_t put_double(double v, int fewest, int single, char* out) {
     uint64_t bits = to_bits(v);
     uint64_t mag = bits & ~SIGN;
@@ -641,7 +642,7 @@ uint32_t num_g17(double v, char* out) {
 }
 
 uint32_t num_shortest(double v, int single, char* out) {
-    return put_double(v, 1, single, out);
+    return put_double(single ? (double)(float)v : v, 1, single, out);
 }
 
 /* ---- fmod -------------------------------------------------------------- */

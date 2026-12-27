@@ -106,8 +106,10 @@ static void check_g17(double v) {
 static void check_shortest(double v, int single) {
     char     got[NUM_G17_MAX], less[64];
     uint32_t len = num_shortest(v, single, got);
-    double   back = single ? (double)strtof(got, NULL) : strtod(got, NULL);
-    int      digits = 0;
+    if (single)
+        v = (float)v;
+    double back = single ? (double)strtof(got, NULL) : strtod(got, NULL);
+    int    digits = 0;
     for (uint32_t i = 0; i < len && got[i] != 'e'; i++)
         digits += got[i] >= '0' && got[i] <= '9' && (digits || got[i] != '0');
     int end = (int)strcspn(got, "e");
@@ -496,7 +498,7 @@ static void random_doubles(void) {
         if (isfinite(v)) {
             check_shortest(v, 0);
             if (isfinite((float)v))
-                check_shortest((double)(float)v, 1);
+                check_shortest(v, 1);
             check_printed(v, "%.17g");
             check_printed(v, "%.20g");
             check_printed(v, "%.40g");

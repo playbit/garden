@@ -96,8 +96,8 @@ in all four revisions. Home does not show them yet.
 
 | Edit | What review shows |
 |---|---|
-| Change [`ACCENT`](home.md#trying-g-constants-in-home) from `0x2F6FD0` to `0xFFD400` | `HIGHLIGHT` changes value too. Its text hash stays the same. Show the consequence without creating an extra edit or conflict. |
-| Rewrite `14` as `7 * 2` | The expression changed. The checked value and code hash stayed the same. Preserve the expression. |
+| Change [`ACCENT`](home.md#trying-g-constants-in-home) from `0x2F6FD0` to `0xFFD400` | `HIGHLIGHT` changes value too, though its text stays the same. That is a consequence, and no extra edit or conflict. |
+| Rewrite `14` as `7 * 2` | The expression changed. The checked value stayed the same. The expression is kept. |
 
 Use the checked values for display. Keep text review available when
 a value cannot be checked.
