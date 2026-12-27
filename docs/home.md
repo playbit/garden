@@ -597,10 +597,11 @@ sequenceDiagram
   H-->>A: DONE#59; the message is in the panel
 ```
 
-- The gateway relays four requests from the port to the home and the
+- The gateway relays five requests from the port to the home and the
   home's answers back (docs/m6.md 3): the threads, a thread's messages
   from a cursor, a message appended (an agent's, or a note), and a
-  thread's name or summary set, or the agent or a thread's activity. `garden thread` and the `garden_thread`
+  thread's name or summary set, or the agent or a thread's activity, and
+  the [files of a project's branch](#agents-in-a-projects-branch). `garden thread` and the `garden_thread`
   tools of `garden mcp` are the Mac's side; `std.gateway` (src/std/gateway.g)
   the home's.
 - A person's message waits until an agent's message follows it in its
@@ -2081,8 +2082,8 @@ is stored like any [thread](#3-threads) but has no ref and no session in
 the source graph, so nothing is derived from its number. It stays
 readable when access to the branch ends. A new branch that takes the
 name starts an empty one. Agents can read it, and write to it while Home
-may open the branch. They cannot edit a project's files yet, so none is
-told that a message waits.
+may open the branch. A message waits for one only while
+[agents may edit the branch](#agents-in-a-projects-branch).
 
 ```mermaid
 flowchart LR
@@ -2219,6 +2220,75 @@ since it started, or if the branch has a conversation, and otherwise gives
 only its number. It shows eight such branches of a project
 at a time.
 
+##### Agents in a project's branch
+
+**Let Agents Edit** on a branch's page lets agents list, read and save the
+files of that one branch. Main and an exact revision do not offer it. The
+page says what follows from it. Garden's agent service runs Claude Code
+on this Mac, which sends what it reads to Anthropic, as another agent
+sends it to its own maker. Before the grant no file of a project leaves
+Garden this way, and neither do the name and the messages of its
+conversation.
+
+While the grant stands, a person's message in the branch's conversation
+waits, and the agent service starts the agent for it. The G model answers
+no project's conversation.
+
+```mermaid
+sequenceDiagram
+  participant B as Ben
+  participant H as Home
+  participant P as the project's cell
+  participant A as agent, on the Mac
+  B->>H: Let Agents Edit, on Evening
+  B->>H: "say Good night instead"
+  A->>H: threads
+  H-->>A: thread 2, 1 waiting
+  A->>H: read app.g, thread 2
+  Note over H: thread 2 belongs to Evening#59; is it still granted?
+  H->>P: read app.g in Evening
+  P-->>H: the text at revision r1
+  H-->>A: the text, r1
+  A->>H: save app.g over r1
+  Note over H: asked again
+  H->>P: save it if app.g is still at r1
+  P-->>H: r2, or a conflict
+  H-->>A: r2, or read it again
+  A->>H: say "It says Good night now"
+```
+
+An agent names only the conversation. Home looks up the project and the
+branch from it, and asks for the grant at every request, so **Stop
+Agents** works at the next one. During a read it also ends what has not
+gone out yet. A save that the project had already begun may still land. A
+grant is a project and a branch's ID, kept in Home's store. It
+survives a rename and a restart. It ends when Home sees that the branch
+was closed, and a new branch with the same name does not have it. Home
+keeps 64.
+
+The work runs in the project's own cell. Each path starts at the branch's
+root and cannot leave it. A save names the revision that the agent
+read, and with none it makes a new file. A new name that Source would
+refuse the whole project for is refused here, and so is the 61st file
+that is not G, since nobody could take the file away again. It arrives
+in pieces, is held in memory and replaces the file at once after the
+last piece, so one that is cut off changes nothing. A file is at most
+256 KiB. A file that people saved while apart has two versions, and an
+agent cannot read it until they are joined. An agent cannot build or run
+these files, delete one, or make, close or review a branch. The person
+presses **Run** and **Review...** for that.
+
+An agent that the service starts for such a conversation has these three
+tools, the conversation's own and `garden_src`, which only reads
+Garden's own source there (`garden mcp project`). It cannot press
+buttons or start programs. Without the grant the agent port says only
+that such a conversation exists and how many messages it has.
+
+**Debt:** in a conversation about Garden's own source the agent also has
+`garden_input`, with which it can press what a person can, **Let Agents
+Edit** included. So can any program on the Mac that may use the agent
+port. The grant does not hold against one that sets out to press it.
+
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
 `bindings`, which names the [library](source.md) its files may use. That
@@ -2228,7 +2298,7 @@ its own store and starts one filesystem cell for each. Every cell has a
 name of its own, so no program but that one can open its store. A stopped
 start is done again at the next one. Home keeps eight projects, on this
 computer only, and cannot delete or rename one or send it to anybody yet.
-The pages of such a project say that its saves stay on this computer.
+The pages of such a project say that it is not shared with anyone.
 
 [One scenario](running.md#a-project-on-an-installed-garden) goes through
 all of this on an installed Garden, with a restart in the middle. Those

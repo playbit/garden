@@ -65,8 +65,8 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    for name in ("home_views", "home_projects", "home_review", "home_apart", "fs-store/fs_prefix_fork",
-                 "fs-store/fs_branch_offline", "fs-store/fs_project_branches", "fs-store/fs_branch_merge"):
+    for name in ("home_views", "home_projects", "home_agents", "home_review", "home_apart", "fs-store/fs_prefix_fork",
+                  "fs-store/fs_branch_offline", "fs-store/fs_project_branches", "fs-store/fs_branch_merge"):
         shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
@@ -407,11 +407,12 @@ def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, (name + ".main", "home_projects.main", *cells))
+                built = pool.map(compile, (name + ".main", "home_projects.main", "home_agents.main", *cells))
                 prepare(Path(tmp))
-                launcher, lists, *others = built
-            log = subprocess.run(["./run.sh", "incognito=1", lists], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
-            assert "home_projects: ok" in log, log[-2000:]
+                launcher, projects, agents, *others = built
+            for check, program in (("home_projects", projects), ("home_agents", agents)):
+                log = subprocess.run(["./run.sh", "incognito=1", program], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
+                assert check + ": ok" in log, log[-2000:]
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", *(p.removeprefix("_build/") for p in others),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]

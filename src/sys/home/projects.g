@@ -7,13 +7,14 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6 | Versions#7 | Keep#8
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6 | Files#7 | Piece#8 | Versions#9 | Keep#10
 
 -- branch, or revision when that is not zero, is what the order is about.
 -- seen is the revision a branch showed the person who starts another from it.
--- To keep one version of a file it is that version's bytes, and expected the
--- file's revision with every version that the person saw. window asks for a
--- page's versions.
+-- ask and text are an agent's request about the branch's files (edit).
+-- To keep one version of a file seen is that version's bytes, and expected
+-- the file's revision with every version that the person saw. window asks for
+-- a page's versions.
 type Order = rec
   kind OrderKind,
   branch int,
@@ -21,6 +22,8 @@ type Order = rec
   seen std.fs.Digest,
   name buffer 64 byte,
   request std.fs.RequestId,
+  ask std.gateway.ThreadFiles,
+  text str,
   file int,
   expected std.fs.Token,
   window int
@@ -30,9 +33,11 @@ type Order = rec
 -- that a Fork started, a Close ended, or that a Fork could not start from
 -- because its saves made apart cannot be joined. merged says that Main has every
 -- save from here. reviews is the branch whose work a review's result takes
--- in, and name is then the review's. answer has a file's versions.
--- late says that branch was closed, and that revision has the saves that came
--- to it afterwards.
+-- in, and name is then the review's. After Files, made is how many entries
+-- or bytes there were, or why not. A Piece has one entry's name or some of
+-- a file's bytes as text, with its size and the file's token. answer has a
+-- file's versions. late says that branch was closed, and that revision has
+-- the saves that came to it afterwards.
 type Event = rec
   project int,
   kind OrderKind,
@@ -46,6 +51,10 @@ type Event = rec
   status std.fs.Status,
   listed bool,
   made int,
+  token std.fs.Token,
+  size int,
+  folder bool,
+  text str,
   file int,
   window int,
   answer apart.Answer,
@@ -64,6 +73,11 @@ fn main start Start = {
   for order in start.orders {
     if order.kind == Versions then {
       if !send start.events Event { project = start.project, kind = Versions, branch = order.branch, revision = order.revision, file = order.file, window = order.window, answer = apart.read (ref root) order } then return
+      continue
+    }
+    if order.kind == Files then {
+      let made = edit.perform (ref root) order start.project (clone start.events)
+      if !send start.events Event { project = start.project, kind = Files, made = made } then return
       continue
     }
     let status, made = perform (ref root) order
@@ -229,7 +243,8 @@ fn result s ref std.fs.Session, events wchan Event, project int, folder std.fs.T
 -- ---- In Home ----
 
 -- A project Home was given. heard says that Home saw all of its branches
--- once. ticket names the prompt that waits for the order under way. stale
+-- once. acting says that an order of a person's is under way, for which the
+-- prompt with ticket waits, and editing that one of an agent's is. stale
 -- says that the last look failed, and partial that Home had no room for
 -- every branch. more collects that during a look. bare says that a new
 -- project's first files could not be saved.
@@ -243,6 +258,7 @@ type Project = rec
   looking bool,
   acting bool,
   reading bool,
+  editing bool,
   looked MonoTime,
   sent int,
   done int,
@@ -292,7 +308,7 @@ fn supply name str, root std.fs.Root -> bool = {
 }
 
 fn start i int = {
-  let ask, orders = channel Order 1
+  let ask, orders = channel Order 3
   let f = ref feed
   let held = f.tx
   if let tx = held then {
@@ -324,6 +340,7 @@ fn ended i int = {
   p.looking = false
   p.reading = false
   apart.lost i
+  p.editing = false
   if p.acting then answered i std.fs.Offline 0
   p.acting = false
   p.looked = monotime ()
@@ -485,13 +502,18 @@ fn begun i int, status std.fs.Status = {
   commit kept
 }
 
--- An action waits behind a look that is under way, and nothing else.
+-- One look or page's read, one action of a person's and one request of an
+-- agent's can be under way, and the channel has room for all three.
 fn order i int, o Order, window int, ticket int -> bool = {
   let p = ref all[i]
-  if p.acting || o.kind == List && (p.looking || p.reading) then return false
+  if if o.kind == Files then p.editing else p.acting || o.kind == List && (p.looking || p.reading) then return false
   select {
     send p.orders o ok => if !ok then return false
     default => return false
+  }
+  if o.kind == Files then {
+    p.editing = true
+    return true
   }
   if o.kind != Find then p.sent = p.sent + 1
   if o.kind == List then p.looking = true else {
@@ -503,8 +525,8 @@ fn order i int, o Order, window int, ticket int -> bool = {
   true
 }
 
--- A page's read starts when the cell has nothing else to do, so that what a
--- person asks for always finds room behind it.
+-- A page's read starts when no look and nothing that a person asked for is
+-- under way, so that what a person asks for always finds room behind it.
 fn fetch i int, o Order -> bool = {
   if i < 0 || all[i].acting || all[i].looking || all[i].reading then return false
   let p = ref all[i]
@@ -579,6 +601,8 @@ fn take event opt Event = {
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
   if e.kind == Begin then return begun e.project e.status
+  if e.kind == Files then p.editing = false
+  if e.kind == Files || e.kind == Piece then return
   if e.kind == Versions then {
     p.reading = false
     return apart.take (ref e)
@@ -611,6 +635,7 @@ fn settle i int, whole bool = {
     if whole && !views.all[v].arrived then gone v
     views.all[v].arrived = false
   }
+  if whole && !p.partial then agents.keep { filesystem = p.filesystem } true
 }
 
 -- The result of a finished review only gets a row if it had one. Branches
