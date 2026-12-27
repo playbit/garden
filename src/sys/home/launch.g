@@ -12,7 +12,13 @@ type Window = rec
 
 global windows arr files.VIEWS Window
 global control opt wchan std.scene.host.Boot
-global job opt task bool
+
+-- What opens a program, until it is there or canceled. In a record, since a
+-- program that native G builds does not release the task that a global had
+-- when it gets another.
+type Job = rec task opt task bool
+
+global job Job
 global results opt rchan Prepared
 global started opt rchan starter.Started
 global hash arr 32 byte
@@ -51,7 +57,7 @@ fn start window int, entry arr 32 byte, label str, space int = {
     title = look.words label
     hash = entry
     results = Some rx
-    job = Some (spawn coro prepare service entry tx)
+    job.task = Some (spawn coro prepare service entry tx)
     std.ui.again ()
   } else note window "Preparation is unavailable in this Garden."
 }
@@ -107,7 +113,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     named = free ()
     let tx, rx = channel bool 1
     found = Some tx
-    job = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
+    job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
     if !code || kept then retained code else if !real.queue real.AskOnDemand (-2) "" (fs.shared.hex (sourceof compiler.constants.main)) "" then retained false
     note window ""
   } else note window "Windows are unavailable in this Garden."
@@ -130,7 +136,7 @@ fn retained has bool = {
 
 fn cancel = {
   found = None
-  job = None
+  job.task = None
   results = None
   started = None
   owner = 0
@@ -158,7 +164,7 @@ fn run source opt rchan bool, asked starter.Request -> bool = {
 fn ready answer opt Prepared = {
   let window = owner
   if window == 0 then return
-  job = None
+  job.task = None
   results = None
   if let value = answer then {
     var prepared = value
@@ -173,7 +179,7 @@ fn ready answer opt Prepared = {
       }
       let reply, result = channel starter.Started 1
       started = Some result
-      job = Some (spawn coro run None ({ program = Some program, reply = reply }))
+      job.task = Some (spawn coro run None ({ program = Some program, reply = reply }))
       return
     }
   }

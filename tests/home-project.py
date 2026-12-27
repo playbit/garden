@@ -224,6 +224,13 @@ def finish(d):
     d.click("Open")
     d.see('"const SIZE int = 40"')
     print("Main runs what the review decided", flush=True)
+    # Home has 64 data stacks, and an opening must give back what it takes.
+    for i in range(70):
+        d.click("Close")
+        wait(lambda: d("tree").count('"View Source"') == 0, "the editor to close")
+        d.click("Open")
+        d.see('"View Source"')
+    print("Opened a file 70 times more", flush=True)
 
 
 def exercise(profile, shots, package):
