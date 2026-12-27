@@ -200,19 +200,6 @@ static const char* native_build(
     }
     cell_msg_recv(rx, 1);
     const char* failure = native_reply(rx, child, deadline);
-    cancel_reply(rx);
-    cell_cap_drop(rx);
-    cell_cap_drop(child);
-    /* The child has ended or just been stopped. Remove its queued
-     * lifecycle events without consuming other clients' deliveries. */
-    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
-        const struct sys_event* e = cell_event_peek(i);
-        if (!e)
-            break;
-        if (e->endpoint == (uint64_t)child)
-            cell_event_remove(i);
-        else
-            i++;
-    }
+    child_done(rx, child);
     return failure;
 }
