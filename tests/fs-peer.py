@@ -147,7 +147,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             # The merge waits in the sender's port until the observer is about to wait.
             held = observer and "fspeer: waiting for a merge" not in logs[1]
             ready = [sock for sock in open_ports if not held or sock is not peers[0][1]]
-            for sock in select.select(ready, [], [], .04)[0]:
+            for sock in select.select(ready, [], [], .04 if cut is None else .001)[0]:
                 data = sock.recv(65536)
                 if data:
                     if wire is not None and sock is peers[0][1]:
@@ -426,8 +426,11 @@ def fault_service(tmp):
            "  if writing then tests.fspeerfault.projecting = true")
     insert(resolver, "names.assign out groups",
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
+    # Programs here can read the record, and the disk may not have it.
     insert(peer, "let result = publish grants (ref stage.start) stage.bytes slot",
-           "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
+           "    if result == std.fs.Ok then tests.fspeerfault.stop 5")
+    # The record is durable here, and the writer has yet to hear so.
+    insert(peer, "      until due => {\n        cache.settle ()", "        tests.fspeerfault.stop 3")
     # The contents are here, and the record that names them is not.
     insert(peer, "  if received != size then return false",
            "  if tests.fspeerfault.selected == 3004 then { assert seal size (load int d 16) (load int d 24); tests.fspeerfault.stop 4 }")
@@ -493,10 +496,26 @@ def main():
             scratch = tmp / f"cut-{point}.img"
             copy_disk(disks[1], scratch)
             recovered = pair(disks[0], scratch, epochs[0], grants[0], service=instrumented, cut=point)
-            assert recovered == (complete_copy if point == 3 else before), boundary
+            # One barrier covers every record that arrived before it.
+            if point == 3 and recovered != complete_copy:
+                assert before[1] + 1 < recovered[1] <= snapshots[0][1], boundary
+            else:
+                assert recovered == (complete_copy if point == 3 else before), boundary
             assert inspect(disks[0]) == left
             assert inspect(scratch) == snapshots[0]
             print(f"fspeer: {boundary}: reopened generation {recovered[1]}, replayed to {snapshots[0][1]}")
+
+        # Programs there have the record and the disk may not. Bedrock's own flush
+        # starts within 10 ms, so only a quick cut takes the record back. Both are right.
+        lost = 0
+        for i in range(6):
+            scratch = tmp / f"visible-{i}.img"
+            copy_disk(disks[1], scratch)
+            recovered = pair(disks[0], scratch, epochs[0], grants[0], service=instrumented, cut=5)
+            assert recovered == before or before[1] < recovered[1] <= snapshots[0][1]
+            assert inspect(scratch) == snapshots[0]
+            lost += recovered == before
+        print(f"fspeer: visible: {lost} of 6 cuts took the record back, all replayed to {snapshots[0][1]}")
 
         # In the return direction the restarted receiver was the original sender.
         replicas = [tmp / f"return-{i}.img" for i in range(2)]
@@ -504,7 +523,7 @@ def main():
             copy_disk(src, dst)
         recovered = pair(*replicas, epochs[0], grants[0], back=(epochs[1], grants[1]),
                          service=instrumented, cut=3, cut_side=0)
-        assert recovered[1] == left[1] + 1
+        assert left[1] < recovered[1] <= snapshots[0][1]
         assert inspect(replicas[0]) == snapshots[0] == inspect(replicas[1])
         print("fspeer: return-direction receiver rebooted before ACK and both disks converged")
 
