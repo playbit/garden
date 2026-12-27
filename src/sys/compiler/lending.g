@@ -68,7 +68,7 @@ fn lends t ref types.Table, tree ref types.Source, locals slice instance.Local, 
     let n = tree.nodes[int id]
     let token = tree.input.tokens[int n.token].kind
     match n.kind {
-      parse.Call | parse.Construct => return !part
+      parse.Call | parse.Construct | parse.Await => return !part
       parse.Field => part = true
       parse.Prefix => if token != lex.Try then return token == lex.Copy && !part
       parse.Name => {
