@@ -1,5 +1,6 @@
 -- Serialize the validated part of the layout used to walk slice fields
--- at run time. Only type IDs, offsets and element sizes enter the binary.
+-- at run time. Only type IDs, offsets and element sizes enter the binary,
+-- and of a record's fields only those that lead to a slice.
 fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> bool = {
   use arm64.object
   var count = layout.FIRST
@@ -42,7 +43,14 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
       if t.kind == layout.RECORD then {
         kind = 1
         first = count * 4 + t.first * 2
-        n = t.count
+        for j in t.first..t.first + t.count {
+          let ty, offset = leads p.table j
+          if ty == 0 then continue
+          let index = parts + (t.first + n) * 8
+          store pool.bytes index (u32 ty)
+          store pool.bytes (index + 4) (u32 offset)
+          n = n + 1
+        }
       } else {
         kind = 2
         first = p.table.fields[t.first].ty
@@ -76,12 +84,32 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
     store pool.bytes (pos + 8) (u32 n)
     store pool.bytes (pos + 12) (u32 kind)
   }
-  for i in 0..p.table.used {
-    let part = p.table.fields[i]
-    store pool.bytes (parts + i * 8) (u32 part.ty)
-    store pool.bytes (parts + i * 8 + 4) (u32 part.offset)
-  }
   true
+}
+
+-- Where a field leads to slices, or type zero if it holds none. Go straight
+-- to the only such field of a record in it, since the runtime walks this
+-- for every element that it copies.
+fn leads t ref layout.Table, field int -> int, int = {
+  var id = field
+  var offset = 0
+  loop {
+    let part = t.fields[id]
+    offset = offset + part.offset
+    if layout.slice t part.ty then return part.ty, offset
+    let item = t.types[part.ty]
+    if item.shape != 2 then return 0, 0
+    if item.kind != layout.RECORD then return part.ty, offset
+    var only = -1
+    for i in item.first..item.first + item.count {
+      let ty = t.fields[i].ty
+      if !layout.slice t ty && t.types[ty].shape != 2 then continue
+      if only >= 0 then return part.ty, offset
+      only = i
+    }
+    if only < 0 then return 0, 0
+    id = only
+  }
 }
 
 -- Source placement omits the inline size of a dynamic record.
