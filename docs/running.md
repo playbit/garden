@@ -374,8 +374,9 @@ flowchart LR
 
 Use a Pi 5 with [firmware support](https://www.raspberrypi.com/documentation/computers/config_txt.html)
 for `boot_arg1`, `set_reboot_arg1` and `kernel_watchdog_timeout`. First
-verify the [persistent KMS trial](#persistent-pi-5-store) from this
-revision. Keep a backup of the card. Leave the four trial files in
+verify the [editable desktop](#edit-and-restart-the-pi-desktop-locally)
+or the [fixed KMS desktop](#persistent-pi-5-store) from this revision.
+Keep a backup of the card. Leave the four matching trial files in
 `/boot/firmware` and start in Pi OS. From the Mac, run
 
 ```sh
@@ -399,8 +400,9 @@ ssh rpi5.local 'sudo -n reboot'
 Enable checks the recovery boot arguments and the saved files before
 replacing `config.txt`. The separate development `tryboot.txt` sets
 `set_reboot_arg1=71` so its next restart also selects Pi OS. Preserve
-that line when replacing the development files. Both desktops share
-`/garden.store` when built with `PI5_STORE=1`.
+that line when replacing the development files. Two images built with
+`PI5_STORE=1` share `/garden.store`. Two built with `PI5_STORE=installed`
+share the entire editable installation, including the boot selection.
 
 The firmware arms a 15-second watchdog for the Garden kernel handoff.
 Linux services it until the paired helper takes over, or indefinitely
@@ -422,25 +424,30 @@ private if paired. Archive it off the card before staging a replacement.
 
 ### Edit and restart the Pi desktop locally
 
-This is a separate development installation for the [standalone
-Pi](#standalone-pi-5-and-recovery). First set up and test recovery there.
-Keep its working `garden/`, `config.txt`, `tryboot.txt` and `/garden.store`.
-With the Pi running Raspberry Pi OS, prepare the development desktop once
-on the Mac.
+To boot your selected desktop at power-on, start in Pi OS with its
+original `config.txt`. Save any existing trial files first. For a board
+already using standalone Garden, [restore Pi OS](#standalone-pi-5-and-recovery)
+and archive the previous `garden/` directory before replacing its image.
+Preserve the stores. If an editable profile already exists, use the
+matching image and skip provisioning. Keep a separate backup of the
+whole private profile before installing a different foundation.
+
+On a fresh installation prepare the editable desktop once on the Mac.
 
 ```sh
 gmake pi5-kms PI5_STORE=installed
 sh host/pi5/provision.sh installed
-COPYFILE_DISABLE=1 tar -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt |
-  ssh rpi5.local 'cd /boot/firmware && grep -qx set_reboot_arg1=71 tryboot.txt && sudo -n tar -xf - && sync'
+COPYFILE_DISABLE=1 tar --no-xattrs -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt tryboot.txt |
+  ssh rpi5.local 'cd /boot/firmware && test ! -e garden && sudo -n tar --no-same-owner -xf - && sync'
 ssh rpi5.local "sudo -n reboot '0 tryboot'"
 ```
 
-The last two commands replace the three **trial** files and start the
-trial. Keep the firmware marker in the existing `tryboot.txt`. A short
-press of the board button or an ordinary restart returns to Pi OS. From
-Pi OS, `sudo reboot '0 tryboot'` reopens the installed development
-desktop. A cold power-on still starts the standalone image.
+For a paired board add `PI5_DEBUG=1` to the build and copy from
+`_build/linux-pi5/debug/boot`. Verify Home, open local review, then
+press the board button to return to Pi OS. Complete the [standalone
+stage, recovery trial and enable steps](#standalone-pi-5-and-recovery)
+with those four files. A cold power-on now uses the installed store.
+Pi OS stays available through the board button.
 
 The bootstrap imports a private copy of the checkout, commits
 `sys.garden.main` to current and confirms it. Provisioning refuses to
@@ -456,7 +463,7 @@ offscreen bootstrap uses 4 GiB so the root build fits in Source's share.
 The compiler reads the stored closure, emits AArch64 and links with
 the bundled support objects. The C frontend still checks admission and
 the service supplies the startup grant. There is no LLVM executable in
-this Pi image. The standalone and recovery images are unchanged.
+this Pi image.
 
 To [measure a full Home build](measurements/pi5-native-home.md), change
 a value that affects the output each time. On UART, match the two
@@ -487,6 +494,21 @@ program may already be present, in which case there is no compiler job.
    The normal boot checks and fallback to the last good root still apply.
    The power button and paired reboot command still return to Pi OS.
 
+Selection also survives a full shutdown. On the next start a changed
+desktop has two attempts to confirm a live display. If its init exits
+or it hangs for 20 seconds before confirmation, Bedrock restarts the
+local services and retries without restarting Linux. After two failures
+it boots the last good desktop. Once that desktop shows a frame, init
+restores it as current so you can prepare a repair. The failed source
+revision remains editable. If the store cannot commit the restoration,
+the fallback still runs but selection stays unavailable.
+
+Rollback changes which build runs. Both builds open the same data.
+A [one-way schema change](source.md#updating-garden) can leave the
+previous build unable to read that data even if the new desktop fails
+before its first frame. Test such changes on an isolated copy of the
+profile.
+
 ```mermaid
 flowchart LR
     H[Home] -->|commit| G[Gateway]
@@ -502,6 +524,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
+    P[Cold start] -->|read selection| S
+    S -->|changed current| A[Start desktop]
+    A -->|first frame and ready| D[Confirm current]
+    A -->|first exit or timeout| A
+    A -->|second exit or timeout| R[Start last good desktop]
+    R -->|first frame and ready| U[Restore current]
 ```
 
 The unpaired image has no Ethernet operator. The optional

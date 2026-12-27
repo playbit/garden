@@ -43,7 +43,7 @@ void port_boot_report(void);
 /* One-shot KMS debug image only. Give the gateway a local agent peer. */
 extern int port_debug;
 extern int port_review;
-/* Start one local service per port. Only a physical restart stops them. */
+/* Stop local service groups before a panel restart, including a failed trial. */
 bool     port_start_service(uint32_t which, void (*exec)(void*), void* arg);
 void     port_stop_services(void);
 bool     port_review_key(uint16_t key, uint64_t stamp);

@@ -17,7 +17,6 @@ saved_trial = slot / "tryboot.txt"
 candidate = slot / "standalone.txt"
 assets = ("garden8.img", "garden.cpio", "garden.txt")
 marker = 71  # G. See Raspberry Pi config.txt, boot_arg1 and set_reboot_arg1.
-store = Path("/garden.store")
 dt = Path("/proc/device-tree/chosen/bootloader")
 
 
@@ -77,16 +76,46 @@ auto_initramfs=0
 """.encode()
 
 
-def stage():
-    require(not slot.exists(), "A Garden installation already exists")
+def standalone_command(line):
+    # With no binary list, Bedrock starts the desktop selected in the
+    # store. Its compiler key stays beside the store on ext4.
+    require(len(line.splitlines()) == 1, "Expected one kernel command line")
+    words, sep, programs = line.partition(" -- ")
+    args = words.split()
+    stores = [s for s in args if s.startswith("store=")]
+    require("--" not in args and "panel=2" in args and "buildworker=1" in args,
+            "Expected a KMS desktop")
+    if stores == ["store=/sd/garden-dev/store"] and not sep:
+        # Explicit trials and Bedrock's internal handoff bypass automatic selection.
+        require('"' not in line and not any(s.startswith(("system=", "slot=", "restart=")) for s in args),
+                "Expected an automatic installed desktop boot")
+        directory = Path("/garden-dev")
+        st = directory.lstat()
+        require(st.st_mode == stat.S_IFDIR | 0o700 and st.st_uid == st.st_gid == 0,
+                "Expected a private installed profile")
+        key = (directory / "build-cache.key").lstat()
+        require(key.st_mode == stat.S_IFREG | 0o600 and key.st_uid == key.st_gid == 0
+                and key.st_size == 32 and key.st_nlink == 1 and key.st_blocks >= 1,
+                "Expected the installed compiler key")
+        store = directory / "store"
+    else:
+        require(stores == ["store=/sd/garden.store"] and programs.strip(),
+                "Build pi5-kms with PI5_STORE=installed or PI5_STORE=1")
+        store = Path("/garden.store")
     st = store.lstat()
     require(st.st_mode == stat.S_IFREG | 0o600 and st.st_uid == st.st_gid == 0
             and st.st_nlink == 1 and st.st_size == 1 << 30 and st.st_blocks >= 1 << 21,
-            "Provision /garden.store first")
+            f"Provision {store} first")
+    if "pi5debug=1" in args or "watchdog.open_timeout=0" in args:
+        return line
+    # Without the paired helper Linux keeps servicing the firmware watchdog.
+    return words.rstrip() + " watchdog.open_timeout=0" + sep + programs.rstrip() + "\n"
+
+
+def stage():
+    require(not slot.exists(), "A Garden installation already exists")
     line = (boot / "garden.txt").read_text()
-    args = line.split(" -- ", 1)[0].split()
-    require("panel=2" in args and "store=/sd/garden.store" in args and " -- " in line,
-            "Build pi5-kms with PI5_STORE=1")
+    command = standalone_command(line)
     data = firmware(config.read_bytes(), trial.read_text().splitlines())
     size = sum((boot / name).stat().st_size for name in assets)
     require(shutil.disk_usage(boot).free > size + (1 << 20), "Insufficient free space for Garden")
@@ -96,10 +125,8 @@ def stage():
     for name in assets:
         shutil.copyfile(boot / name, slot / name)
         require(digest(boot / name) == digest(slot / name), f"Copy failed for {name}")
-    if "pi5debug=1" not in args:
-        # Firmware supplies a finite watchdog.open_timeout. With no debug
-        # process the kernel keeps servicing the watchdog on its own.
-        (slot / "garden.txt").write_text(line.replace(" -- ", " watchdog.open_timeout=0 -- "))
+    if command != line:
+        (slot / "garden.txt").write_text(command)
     candidate.write_bytes(data)
     files = [original, saved_trial, candidate, *[slot / name for name in assets]]
     (slot / "checksums").write_text("".join(f"{digest(p)}  {p.name}\n" for p in files))
@@ -124,6 +151,8 @@ def switch(enable):
     if enable:
         require(config.read_bytes() == old and trial.read_bytes() in (new, development),
                 "Unexpected boot settings. Refusing to enable.")
+        line = (slot / "garden.txt").read_text()
+        require(standalone_command(line) == line, "Expected a standalone watchdog setting")
         # First tryboot runs Garden. A second uses the marker from
         # Garden's reboot to exercise the Pi OS side of the same file.
         require((dt / "arg1").read_bytes() == marker.to_bytes(4, "big")
