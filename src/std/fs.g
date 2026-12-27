@@ -387,8 +387,9 @@ fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file
 
 -- Sleep until list would give other entries than this open listing does: a
 -- file came, left, or has another name. An edit to a file here ends no wait,
--- and neither does anything deeper down. Ok means list again. Missing means
--- that the folder is gone. Otherwise the same as wait.
+-- and neither does anything deeper down. An alias that led to this folder and
+-- has another target now ends it too. Ok means list again. Missing means that
+-- the folder is gone. Otherwise the same as wait.
 fn waitlist s ref Session, iterator Token -> Status = {
   let r = call s { op = WAIT, file = iterator }
   r.status

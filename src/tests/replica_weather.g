@@ -254,14 +254,14 @@ fn meet s ref std.fs.Session = {
     let top = fs.lookup s 1
     assert top.status == fs.Ok
     let l = fs.list s top.file
-    assert l.status == fs.Ok
+    assert l.status == fs.Ok && (fs.close s top.file 0 (fs_client.noid ())).status == fs.Ok
     let entry = fs.open s "Recovered" fs.READ (fs.any ())
     if entry.status == fs.Ok then {
       print "replica: here is Recovered\n"
       return
     }
     assert entry.status == fs.Missing && fs.waitlist s l.file == fs.Ok
-    assert (fs.close s l.file 0 (fs_client.noid ())).status == fs.Ok && (fs.close s top.file 0 (fs_client.noid ())).status == fs.Ok
+    assert (fs.close s l.file 0 (fs_client.noid ())).status == fs.Ok
   }
 }
 

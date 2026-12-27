@@ -912,16 +912,23 @@ fn nextchange now ref Turn -> rchan bool = {
 
 -- What a session keeps of its request while it waits.
 -- The listing is a handle of its own when it waits for the entries of a folder.
-type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token, listing std.fs.Token
+type Wait = rec
+  filesystem arr 16 byte,
+  file int,
+  seen std.fs.Token,
+  listing std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
 -- With no revision seen, a missing file is one that has yet to arrive.
+-- A listing is looked up only after the access check, which can yield while a
+-- sweep releases the handles. Its wait also ends when an alias that led to the
+-- folder, or the folder itself, has another target.
 fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  let folder = if fs.same w.listing (fs.any ()) then -1 else slot owner w.listing
-  if w.file <= 0 && (folder < 0 || files[folder].mode != fs.LIST) then return Some fs.Invalid
-  if folder < 0 && !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
+  let entries = !fs.same w.listing (fs.any ())
+  if w.file < 0 || entries == (w.file > 0) then return Some fs.Invalid
+  if !entries && !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
   if access != fs.Ok then return Some access
@@ -932,9 +939,12 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
   }
   let branch = views.slots[view].branch
   if branch != 0 && !views.standing branch then return Some fs.Missing
-  if folder >= 0 then {
-    let f = ref files[folder]
+  if entries then {
+    let i = slot owner w.listing
+    if i < 0 || files[i].mode != fs.LIST then return Some fs.Invalid
+    let f = ref files[i]
     if tree.access (copy resolved) f.node != fs.Ok then return Some fs.Missing
+    if tree.checktrace (copy resolved) f.chain f.generation != fs.Ok || tree.nodes[f.node].aliasversion > f.generation then return Some fs.Ok
     return if tree.listsame f.node f.generation history.len then None else Some fs.Ok
   }
   let node = tree.byidin view w.file

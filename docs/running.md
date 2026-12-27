@@ -3422,6 +3422,8 @@ python3 -B tests/fs-wait.py
 A second cell with a read-only grant follows a file while the first saves
 it, saves a burst, renames it, deletes it and creates another at its name.
 Another wait follows an alias through an edit and a new target.
+Waits on folders end when an entry comes, leaves, gets another name or goes
+with its folder, and when an alias leads to another folder.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
 a wait in each of the other nine sessions. The test first adds up the

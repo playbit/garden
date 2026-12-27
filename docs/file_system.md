@@ -1286,10 +1286,13 @@ sequenceDiagram
 - **A folder has a wait of its own.** `waitlist s listing` takes a listing
   that is still open. Read it to its end, wait, close it and list again.
   `Ok` means that a file came, left or has another name since the listing was
-  opened, so nothing is missed in between. The files are compared by File ID and name.
+  opened, or that an alias on the way to the folder leads elsewhere, so
+  nothing is missed in between. The files are compared by File ID and name.
   An edit to a file ends no such wait, nor does a change deeper down. That is
   how a program learns of a branch it has never seen. `Missing` means that the
   folder is gone. A closed listing and any other handle are `Invalid`.
+  A listing takes one of the service's sixteen handles for as long as it is
+  open, which a plain `wait` doesn't. Close the folder's own handle first.
 - **A save on a closed branch ends no wait.** It changes no entry. Ask
   `late` for it, for example when the project opens.
 - **Handles stay pinned.** A reader opened before the wait keeps its bytes.
@@ -1307,7 +1310,7 @@ its own coroutine, which sends what it read on a Channel. The follower in
 [fs_wait.g](../src/tests/fs_wait.g) shows the whole loop.
 
 All waits share one Channel. A publication closes it, and each waiting
-session compares its own file. There is no queue, timer or event record.
+session compares its own file or folder. There is no queue, timer or event record.
 
 ### Copy
 
