@@ -353,12 +353,7 @@ fn standing pane ref files.Browser, v int = {
     for i in 0..p.rows.len {
       let row = p.rows[i]
       let path = text p row
-      let hit = ui.press (1 + i) { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = look.colors.button } {
-        look.icon ui.icons.File look.colors.text
-        ui.cuttitle path look.colors.text ui.Start
-        look.icon ui.icons.ChevronRight look.colors.text
-      }
-      if hit.clicked then show pane v row.file path
+      if review.line (1 + i) ui.icons.File path "" true then show pane v row.file path
     }
     if p.more > 0 then ui.para (look.num2 p.more " more are not shown here.") look.colors.quiet
     if !views.exact v then ui.para "Someone has to settle them before this branch can run or be reviewed." look.colors.quiet
@@ -412,13 +407,16 @@ fn view pane ref files.Browser, file int, w int = {
   }
 }
 
+-- An outlined box, stronger around the version that a person chose.
+fn card marked bool -> std.ui.Box = std.ui.Box { w = std.ui.FILL, gap = 8, pad = 8, radius = 6, border = (if marked then 2 else 0.5), bordercolor = (if marked then look.colors.accent else look.colors.outline) }
+
 fn side pane ref files.Browser, p ref Page, i int, w int, most int = {
   use std.ui
   let row = p.rows[i]
   let v = p.view
   let settles = p.more == 0 && !views.exact v && !p.asked && !p.failed && pane.editing == files.Browse
   let marked = pane.editing == files.KeepVersion && std.ap.equal row.digest p.chosen
-  ui.box { w = ui.FILL, gap = 8, pad = 8, radius = 6, border = (if marked then 2 else 0.5), bordercolor = (if marked then look.colors.accent else look.colors.outline) } {
+  ui.box (card marked) {
     var when = look.words "Saved "
     data.add (ref when) (settings.words (row.saved / int 1minute + clock.offset) false)
     ui.cuttitle when look.colors.text ui.Start

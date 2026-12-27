@@ -415,6 +415,17 @@ fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   out
 }
 
+-- A row to press. Without a note it leads to another page.
+fn line key int, icon std.ui.icons.Icon, name str, note str, filled bool -> bool = {
+  use std.ui
+  let p = ui.press key { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if filled then look.colors.button else 0) } {
+    look.icon icon look.colors.text
+    ui.cuttitle name look.colors.text ui.Start
+    if note.len > 0 then ui.label note look.colors.quiet 11 false else look.icon ui.icons.ChevronRight look.colors.text
+  }
+  p.clicked
+}
+
 fn item i int, into str, branch str, w int = {
   use std.ui
   let row = ref rows[i]
@@ -422,15 +433,10 @@ fn item i int, into str, branch str, w int = {
   ui.key i
   ui.box { w = ui.FILL, gap = 6 } {
     use sys.review
-    let p = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if open then look.colors.button else 0) } {
-      look.icon (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) look.colors.text
-      var name = buffer 160 byte
-      for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
-      if row.header then for b in ", its comments" { push name b }
-      ui.cuttitle name look.colors.text ui.Start
-      ui.label (says rows[i..i + 1] into branch) look.colors.quiet 11 false
-    }
-    if p.clicked then {
+    var name = buffer 160 byte
+    for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
+    if row.header then for b in ", its comments" { push name b }
+    if line 1 (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) name (says rows[i..i + 1] into branch) open then {
       job.picked = if open then -1 else i
       ui.again ()
     }

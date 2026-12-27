@@ -862,7 +862,7 @@ fn lates pane ref files.Browser, v int = {
       data.addtext (ref text) (look.num2 one.branch ".")
     }
     ui.key (200 + k)
-    ui.box { w = ui.FILL, pad = 12, gap = 8, radius = 6, border = 0.5, bordercolor = look.colors.outline } {
+    ui.box (apart.card false) {
       ui.para text look.colors.text
       if files.button 1 "New Branch..." ui.icons.Branch false && pane.editing == files.Browse then {
         let made = reveal i one.revision
