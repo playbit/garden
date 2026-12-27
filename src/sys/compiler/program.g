@@ -964,7 +964,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if templates[symbol_id].next != 0 then push ordered templates[symbol_id].next
   }
   push ordered 1
-  if message && paths[1].need == 0 then paths[1].need = 1
+  if message && paths[1].need == 0 && (payload == 0 || int payload < t.layouts.len && t.layouts[int payload].shape == placement.HELD) then paths[1].need = 1
   if q.globals > input.STACKS then return "data stack capacity"
   for path in paths { if path.need > input.STACKS then return "data stack capacity" }
   for call in callees[0..first_body_call] {

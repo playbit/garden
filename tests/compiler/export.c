@@ -351,7 +351,7 @@ struct writer {
     uint32_t                   nglobals;
     uint32_t                   globals[GLOBALS];
     uint32_t                   graph[CALLEES];
-    uint32_t                   base, homes; /* of this body's values, and how many it numbers */
+    uint32_t                   base, places; /* of this body's values, and how many it names */
     uint32_t                   ntypes;
     uint32_t                   types[UNSUPPORTED];
     uint32_t                   ntuples;
@@ -949,14 +949,19 @@ static bool layout(struct writer* w) {
 
 /* A nonzero destination is a place plus one. The globals have the first
  * places. A function numbers its own from there, and an inlined call
- * numbers above its caller, as in src/sys/compiler/ssa/source.g. */
+ * numbers above its caller, as in src/sys/compiler/ssa/source.g. A send's
+ * own stack is where C packs the message. Native G packs in the runtime. */
 static uint32_t destination(struct writer* w, uint32_t n) {
     if (!w->program)
         return 0;
     uint32_t i = stack_item(w->st, w->instance, n);
-    if (!i || w->st->items[i].stack == NO_STACK)
+    if (!i || w->st->items[i].stack == NO_STACK
+        || (w->ck->u->nodes[n].kind == N_CALL && w->ck->ntype[n] == TY_BOOL))
         return 0;
-    return w->st->globals + w->base + w->st->items[i].stack + 1;
+    uint32_t place = w->base + w->st->items[i].stack + 1;
+    if (w->places < place)
+        w->places = place;
+    return w->st->globals + place;
 }
 
 /* lang/roots.c colors tuple leaves separately. Its bit set is in
@@ -969,6 +974,9 @@ static uint64_t tuple_slots(struct writer* w, uint32_t n, bool binding) {
             uint32_t base = w->st->globals + w->base;
             if (base >= 64 || (base && it->parts >> (64 - base)))
                 return 0;
+            uint32_t end = w->base + 64 - (uint32_t)__builtin_clzll(it->parts);
+            if (w->places < end)
+                w->places = end;
             return it->parts << base;
         }
     }
@@ -1151,9 +1159,7 @@ static bool record_binding(struct writer* w, const struct node* e, enum op op, e
     w->declared[w->ids] = type;
     if (dest && e->kind == N_LET && nodes[e->b].kind == N_CALL) {
         uint32_t t = w->ck->ntype[e->b], b = builtin_of(w->ck, e->b);
-        if (b && sys_at(b)->special == SB_EMPTY && w->ck->types[t].kind == TY_VEC
-            && !is_holder(w->st, t))
-        {
+        if (b && sys_at(b)->special == SB_EMPTY && w->ck->types[t].kind == TY_VEC) {
             uint32_t           i = stack_item(w->st, w->instance, n);
             const struct item* item = &w->st->items[i];
             w->offer[w->ids] = i && !item->holds && !(w->st->stored_tuple && item->tuple_source);
@@ -1266,6 +1272,20 @@ static bool address(struct writer* w, uint32_t n, uint32_t ref) {
 
 static uint32_t temporary(struct writer* w, uint32_t n);
 static bool     checked_try(struct writer* w, const struct node* e, enum kind type, bool keep_tag);
+
+/* A unit scope carries no storage out. Offer only private buffers
+ * with no borrow hold or outstanding stored-tuple source. */
+static bool leave(struct writer* w, uint32_t n, uint32_t mark) {
+    if (w->ck->ntype[n] == TY_UNIT)
+        for (uint32_t k = mark + 1; k <= w->depth; k++) {
+            uint32_t id = w->local[k];
+            if (w->offer[id]
+                && !record(w, &w->ck->u->nodes[n], STACK_IDLE, UNIT, 0, w->destination[id]))
+                return false;
+        }
+    w->depth = mark;
+    return true;
+}
 
 static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest, bool callback);
 static bool conditional(struct writer* w, uint32_t n, uint32_t result, uint32_t dest);
@@ -2812,8 +2832,6 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         check_instance(ck, g);
     uint32_t base = w->base;
     w->base += w->st->ginfo[saved].need;
-    if (w->homes < w->base + w->st->ginfo[g].need)
-        w->homes = w->base + w->st->ginfo[g].need;
     w->instance = g;
     struct inline_frame frame = { w->caller, w->local, w->depth, w->inline_floor };
     w->caller = &frame;
@@ -3329,16 +3347,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest, 
         outgoing = 0;
     if (w->ck->ntype[n] != TY_NEVER && !release(w, &nodes[n], mark, dest || discard ? 0 : outgoing))
         return false;
-    /* A unit block carries no storage out. Offer only private buffers
-     * with no borrow hold or outstanding stored-tuple source. */
-    if (w->ck->ntype[n] == TY_UNIT)
-        for (uint32_t k = mark + 1; k <= w->depth; k++) {
-            uint32_t id = w->local[k];
-            if (w->offer[id] && !record(w, &nodes[n], STACK_IDLE, UNIT, 0, w->destination[id]))
-                return false;
-        }
-    w->depth = mark;
-    return true;
+    return leave(w, n, mark);
 }
 
 /* For a sized iterable remember the starting upper bound, but read
@@ -3516,7 +3525,8 @@ static bool loop(struct writer* w, const struct node* e) {
     }
     if (receive && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark, 0))
         return false;
-    w->depth = mark;
+    if (!leave(w, block, mark))
+        return false;
     w->loop_mark = saved;
     w->loop_prepared = prepared;
     return record(w, e, counted ? END_FOR : END_LOOP, UNIT, 0, 0)
@@ -3682,9 +3692,9 @@ static bool match(struct writer* w, const struct node* e, uint32_t result, uint3
             }
         }
         if (!arm_value(w, a->b, result, dest)
-            || (ck->ntype[a->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : result)))
+            || (ck->ntype[a->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : result))
+            || !leave(w, a->b, mark))
             return false;
-        w->depth = mark;
         if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
             return false;
     }
@@ -3939,9 +3949,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         }
         if (!arm_value(w, a->c, ck->ntype[e - nodes], dest)
             || (ck->ntype[a->c] != TY_NEVER
-                && !release(w, a, mark, dest ? 0 : ck->ntype[e - nodes])))
+                && !release(w, a, mark, dest ? 0 : ck->ntype[e - nodes]))
+            || !leave(w, a->c, mark))
             return false;
-        w->depth = mark;
         if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
             return false;
     }
@@ -4184,16 +4194,16 @@ static bool conditional(struct writer* w, uint32_t n, uint32_t result, uint32_t 
     } else if (!condition(w, e->a) || !record(w, e, IF, type, 0, 0))
         return false;
     if (!(dest ? place_value(w, e->b, dest) : branch_value(w, e->b, result))
-        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : result)))
+        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark, dest ? 0 : result))
+        || !leave(w, e->b, mark))
         return false;
-    w->depth = mark;
     if (!record(w, e, ELSE, UNIT, 0, 0))
         return false;
     if (e->c
         && (!(dest ? place_value(w, e->c, dest) : branch_value(w, e->c, result))
-            || (ck->ntype[e->c] != TY_NEVER && !release(w, e, mark, dest ? 0 : result))))
+            || (ck->ntype[e->c] != TY_NEVER && !release(w, e, mark, dest ? 0 : result))
+            || !leave(w, e->c, mark)))
         return false;
-    w->depth = mark;
     return record(w, e, END_IF, UNIT, 0, 0);
 }
 
@@ -4778,7 +4788,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     const struct type* sig = &ck->types[ck->defs[d].type];
     uint32_t           g = w->graph[id - 1];
     w->base = 0;
-    w->homes = w->st->ginfo[g].need;
+    w->places = 0;
     w->instance = g;
     if (ck->defs[d].nvars) {
         if (!g)
@@ -4853,7 +4863,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
         return false;
     /* The places are known only once every inlined call is written. */
-    uint32_t places = w->st->globals + w->homes;
+    uint32_t places = w->st->globals + w->places;
     if (places > SYS_DATA_STACKS_MAX)
         return false;
     if (w->program)

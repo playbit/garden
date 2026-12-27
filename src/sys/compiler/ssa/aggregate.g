@@ -34,7 +34,8 @@ fn places f ref Func, s ref Builder, count int = {
 
 -- The runtime takes a global's number, or the address of a local place.
 fn home f ref Func, s ref Builder, k int -> int = {
-  if k < s.globals then return literal f s k
+  s.local = k >= s.globals
+  if !s.local then return literal f s k
   let id = k - s.globals
   if id < 0 || id >= s.homes then {
     s.failed = 4
@@ -43,10 +44,11 @@ fn home f ref Func, s ref Builder, k int -> int = {
   address f s s.places id
 }
 
--- A value finds no data stack when all of them hold others.
+-- A value finds no data stack when all of them hold others. Globals
+-- take theirs first, before any other value.
 fn claim f ref Func, s ref Builder, symbol int, count int, ty int -> bool = {
   if !invoke f s symbol count ty || s.failed != 0 then return false
-  guard f s (emit f s { op = NE, ty = BOOL, a = s.stack[s.count - 1], b = emit f s { op = CONST, ty = PTR } }) true 105
+  if s.local then guard f s (emit f s { op = NE, ty = BOOL, a = s.stack[s.count - 1], b = emit f s { op = CONST, ty = PTR } }) true 105
   true
 }
 

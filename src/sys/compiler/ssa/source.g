@@ -1680,7 +1680,7 @@ fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table,
 -- A record constructed for a global is built in it, unless the record's
 -- size varies or it owns something. That one is built apart and copied, so
 -- its variable-size parts can read what the global had.
-fn built_there tree ref types.Source, t ref types.Table, value u32, item types.Type -> bool = tree.nodes[int value].kind == parse.Construct && t.layouts[int item.plain].shape < placement.SIZED && !owns_fields t item
+fn built_there tree ref types.Source, t ref types.Table, value u32, item types.Type -> bool = tree.nodes[int value].kind == parse.Construct && int item.plain < t.layouts.len && t.layouts[int item.plain].shape < placement.SIZED && !owns_fields t item
 
 -- Remember the destination of an assignment to a local or global
 -- before visiting the expression which initializes its storage.
@@ -5686,7 +5686,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var fields = buffer u32
   var open = 0
   let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
-  imports.parts = output_type != 0 && t.layouts[int (instance.outer t output_type).plain].parts != 0
+  let output = int (instance.outer t output_type).plain
+  imports.parts = output_type != 0 && output < t.layouts.len && t.layouts[output].parts != 0
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
   if ready != 0 then {

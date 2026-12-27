@@ -532,9 +532,9 @@ def scrub(compile):
     subprocess.run([BUILD / "export", "--program", "lang/test/scrub.g", path], check=True)
     data = path.read_bytes()
     funcs = [8 + i * 16 for i in range(struct.unpack_from("<I", data, 4)[0]) if data[8 + i * 16] == 1]
-    assert [data[i + 8] for i in funcs] == [0, 128, 128]
-    for offset, value, reason in ((funcs[0] + 8, 128, "bad scrub signature"),
-                                  (funcs[1] + 8, 2, "bad coroutine stacks"),
+    assert [data[i + 8] for i in funcs] == [0, 1, 1]
+    for offset, value, reason in ((funcs[0] + 8, 1, "bad scrub signature"),
+                                  (funcs[1] + 8, 65 * 2, "bad data stack count"),
                                   (funcs[1] + 54, 1, "bad scrub parameter")):
         bad = bytearray(data)
         bad[offset] = value

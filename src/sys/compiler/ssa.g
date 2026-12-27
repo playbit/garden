@@ -139,6 +139,7 @@ type Builder = rec
   globals int,
   places int,
   homes int,
+  local bool,
   path Path,
   site int,
   failed int,
@@ -1026,8 +1027,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         result = resultaddr
       }
       if layout.wide p.table op.ty then f.lengths[s.path.current] = s.extra[s.count]
-      let owner = if resultaddr != 0 || op.ty != input.UNIT && f.values[result].ty >= PTR then result else 0
-      if !aggregate.leave f s p.leave owner (if resultaddr != 0 then p.table.types[f.result].size / 8 else 0) then return "return capacity"
+      let owner = if resultaddr != 0 then p.table.types[op.ty].parts != 0 else op.ty != input.UNIT && f.values[result].ty >= PTR
+      if !aggregate.leave f s p.leave (if owner then result else 0) (if owner && resultaddr != 0 then p.table.types[op.ty].size / 8 else 0) then return "return capacity"
       finish f s RETURN result 0 0
       s.path.current = 0
     } else return "unsupported SSA operation"
