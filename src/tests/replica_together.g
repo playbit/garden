@@ -6,9 +6,6 @@
 -- the program once per PART.
 const PART int = 0
 
--- The seed births this entry after the four files on Main.
-const CALIBRATION int = 104
-
 type Edit = rec name str, text str
 type Text = buffer 128 byte
 
@@ -23,11 +20,10 @@ fn write s ref std.fs.Session, edit Edit, n int = {
 }
 
 -- Files that belong together change on a draft, and one publication makes all
--- of them current. Nobody ever sees half of it.
-fn change root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef, edits ref buffer Edit, n int = {
+-- of them current. Nobody ever sees half of it. `shown` is what the
+-- author has read, and the publication is refused if another has come since.
+fn change root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef, shown str, edits ref buffer Edit, n int = {
   use std.fs
-  let status, shown = fs.selected s target.file
-  assert status == fs.Ok
   let draft = replica_weather.store s "Draft" shown (fs.any ()) fs.SYNC (request n)
   var files = replica_weather.branch root draft.file
   for i in 0..edits.len { write (ref files) edits[i] (n + 1 + i) }
@@ -36,6 +32,19 @@ fn change root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef, edi
   assert (fs.publish s target (sha256 shown) next (request (n + 8))).status == fs.Ok
   let entry = fs.lookup s draft.file
   assert (fs.delete s entry.file (request (n + 9))).status == fs.Ok
+}
+
+fn entry s ref std.fs.Session, name str -> std.fs.FileRef = {
+  use std.fs
+  let r = fs.open s name fs.READ (fs.any ())
+  assert r.status == fs.Ok && (fs.close s r.file 0 (fs_client.noid ())).status == fs.Ok
+  fs.FileRef { r.info.filesystem, r.info.file }
+}
+
+fn now s ref std.fs.Session, target std.fs.FileRef -> std.fs.Revision = {
+  let status, shown = std.fs.selected s target.file
+  assert status == std.fs.Ok
+  shown
 }
 
 -- Every version of a file, in the order that all devices agree on.
@@ -108,15 +117,17 @@ fn current s ref std.fs.Session, name str -> std.fs.Digest = {
 fn report root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   var main = replica_weather.branch root fs.MAIN
-  let top = fs.lookup (ref main) 1
-  let l = fs.list (ref main) top.file
-  assert l.status == fs.Ok
-  loop {
-    let r = fs.next (ref main) l.file
-    if r.status == fs.End then break
-    assert r.status == fs.Ok
-    print "replica: Main " r.data[0..r.count] ": " (texts root (ref main) r.file) "\n"
-    assert (fs.close (ref main) r.file 0 (fs_client.noid ())).status == fs.Ok
+  for i in 0..2 {
+    let folder = if i == 0 then fs.lookup (ref main) 1 else fs.open (ref main) "rules" fs.READ (fs.any ())
+    let l = fs.list (ref main) folder.file
+    assert l.status == fs.Ok
+    loop {
+      let r = fs.next (ref main) l.file
+      if r.status == fs.End then break
+      assert r.status == fs.Ok
+      if fs.hasblob r.info then print "replica: Main " r.data[0..r.count] ": " (texts root (ref main) r.file) "\n"
+      assert (fs.close (ref main) r.file 0 (fs_client.noid ())).status == fs.Ok
+    }
   }
   var used = exact root (current s "Calibration")
   print "replica: in use: " (text root (ref used) "offset") " " (text root (ref used) "gain") "\n"
@@ -130,12 +141,14 @@ fn report root ref std.fs.Root, s ref std.fs.Session = {
       print "replica: calibration " i " replaced: " (text root (ref old) "offset") " " (text root (ref old) "gain") "\n"
     }
   }
-  var joined = replica_weather.branch root CALIBRATION
+  var joined = replica_weather.branch root (entry s "Calibration").file
   print "replica: file by file: " (text root (ref joined) "offset") " " (text root (ref joined) "gain") "\n"
 }
 
 -- Keep the calibration in use, and remember what it replaced.
-fn choose root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef = {
+fn choose root ref std.fs.Root, s ref std.fs.Session = {
+  let target = entry s "Calibration"
+  let reviewed = now s target
   let all = selections s "Calibration"
   if all.len == 1 then return
   var view = exact root (current s "Calibration")
@@ -147,22 +160,42 @@ fn choose root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef = {
   push edits Edit { "offset", offset }
   push edits Edit { "gain", gain }
   push edits Edit { "replaced", before }
-  change root s target (ref edits) 20
+  change root s target reviewed (ref edits) 20
   print "replica: chose among " all.len " calibrations\n"
 }
 
-fn rule i int -> str = if i == 0 then "frost" else if i == 1 then "heat" else "wind"
+-- Whatever rules there are. Others can have written some that this device
+-- has not seen before.
+fn rules files ref std.fs.Session -> buffer 8 Text = {
+  use std.fs
+  var names = buffer 8 Text
+  let folder = fs.open files "rules" fs.READ (fs.any ())
+  let l = fs.list files folder.file
+  assert l.status == fs.Ok
+  loop {
+    let r = fs.next files l.file
+    if r.status == fs.End then break
+    assert r.status == fs.Ok && (fs.close files r.file 0 (fs_client.noid ())).status == fs.Ok
+    var name = buffer 128 byte
+    for b in "rules/" { push name b }
+    for b in r.data[0..r.count] { push name b }
+    push names name
+  }
+  assert (fs.close files l.file 0 (fs_client.noid ())).status == fs.Ok && (fs.close files folder.file 0 (fs_client.noid ())).status == fs.Ok
+  names
+}
+
 fn starts line str, word str -> bool = line.len >= word.len && sys.fs.blobs.same line[0..word.len] word
 
 -- Somebody renamed the unit while others wrote rules that use the old name.
 -- No file conflicts, and the result is still wrong. The base shows which name
 -- is old. The candidate is checked before Main moves.
-fn rename root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef = {
+fn rename root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
+  let target = entry s "Main"
+  let reviewed = now s target
   let all = selections s "Main"
   if all.len == 1 then return
-  let status, reviewed = fs.selected s fs.MAIN
-  assert status == fs.Ok
   var base = reviewed
   for d in all {
     var side = exact root d
@@ -179,8 +212,8 @@ fn rename root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef = {
   var files = replica_weather.branch root made.file
   let new = text root (ref files) "unit"
   var fixed = 0
-  for i in 0..3 {
-    let name = rule i
+  let names = rules (ref files)
+  for name in names {
     let line = text root (ref files) name
     if !starts line old || sys.fs.blobs.same old new then continue
     var next = buffer 128 byte
@@ -189,11 +222,7 @@ fn rename root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef = {
     write (ref files) Edit { name, next } (42 + fixed)
     fixed = fixed + 1
   }
-  for i in 0..3 {
-    let name = rule i
-    let line = text root (ref files) name
-    assert line.len == 0 || starts line new
-  }
+  for name in names { assert starts (text root (ref files) name) new }
   let read, next = fs.revision (ref files)
   assert read == fs.Ok
   assert (fs.publish s target (sha256 reviewed) next (request 50)).status == fs.Ok
@@ -204,57 +233,58 @@ fn rename root ref std.fs.Root, s ref std.fs.Session, target std.fs.FileRef = {
   print "replica: merged Main and changed " fixed " rules\n"
 }
 
+fn publish root ref std.fs.Root, s ref std.fs.Session, name str, edits ref buffer Edit, n int = {
+  let target = entry s name
+  let shown = now s target
+  change root s target shown edits n
+}
+
 fn main tx wchan std.fs.Attach = {
   use std.fs
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
-  let top = fs.lookup (ref s) 1
-  assert top.status == fs.Ok
-  let calibration = fs.FileRef { top.info.filesystem, CALIBRATION }
-  let trunk = fs.FileRef { top.info.filesystem, fs.MAIN }
   var files = replica_weather.branch (ref root) fs.MAIN
   var edits = buffer Edit
   if PART == 0 then {
     write (ref files) Edit { "place", "40" } 1
     write (ref files) Edit { "color", "blue" } 2
     write (ref files) Edit { "unit", "temp" } 3
-    write (ref files) Edit { "frost", "temp < 0" } 4
+    write (ref files) Edit { "rules/frost", "temp < 0" } 4
     let status, shown = fs.revision (ref files)
     assert status == fs.Ok
-    assert (replica_weather.store (ref s) "Calibration" shown (fs.any ()) fs.SYNC (request 5)).file == CALIBRATION
+    replica_weather.store (ref s) "Calibration" shown (fs.any ()) fs.SYNC (request 5)
     push edits Edit { "offset", "1" }
     push edits Edit { "gain", "100" }
-    change (ref root) (ref s) calibration (ref edits) 10
+    publish (ref root) (ref s) "Calibration" (ref edits) 10
   }
   if PART == 1 then {
     write (ref files) Edit { "place", "52" } 1
     write (ref files) Edit { "color", "red" } 2
-    push edits Edit { "offset", "3" }
     push edits Edit { "gain", "110" }
-    change (ref root) (ref s) calibration (ref edits) 10
+    publish (ref root) (ref s) "Calibration" (ref edits) 10
     edits = buffer Edit
     push edits Edit { "unit", "degrees" }
-    push edits Edit { "frost", "degrees < 0" }
-    change (ref root) (ref s) trunk (ref edits) 20
+    push edits Edit { "rules/frost", "degrees < 0" }
+    publish (ref root) (ref s) "Main" (ref edits) 20
   }
   if PART == 2 then {
     write (ref files) Edit { "color", "green" } 1
-    write (ref files) Edit { "heat", "temp > 30" } 2
+    write (ref files) Edit { "rules/heat", "temp > 30" } 2
     push edits Edit { "offset", "5" }
-    change (ref root) (ref s) calibration (ref edits) 10
+    publish (ref root) (ref s) "Calibration" (ref edits) 10
   }
   if PART == 3 then {
     let place = fs.open (ref files) "place" fs.READ (fs.any ())
     let folder = fs.lookup (ref files) 1
     assert (fs.move (ref files) place folder "position" fs.EXCLUSIVE (request 1)).status == fs.Ok
     write (ref files) Edit { "color", "yellow" } 2
-    write (ref files) Edit { "wind", "temp < 5 and gusts" } 3
+    write (ref files) Edit { "rules/wind", "temp < 5 and gusts" } 3
     push edits Edit { "gain", "90" }
-    change (ref root) (ref s) calibration (ref edits) 10
+    publish (ref root) (ref s) "Calibration" (ref edits) 10
   }
   if PART == 4 || PART == 6 then {
-    choose (ref root) (ref s) calibration
-    rename (ref root) (ref s) trunk
+    choose (ref root) (ref s)
+    rename (ref root) (ref s)
   }
   if PART == 5 then report (ref root) (ref s)
   print "replica: part " PART " done\n"

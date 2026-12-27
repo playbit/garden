@@ -17,7 +17,7 @@ spec = importlib.util.spec_from_file_location("fs_replicas", ROOT / "tests/fs-re
 fs_replicas = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fs_replicas)
 Person, together = fs_replicas.Person, fs_replicas.together
-ALICE, BEN, CAROL, START = "3 110", "5 100", "1 90", "1 100"
+ALICE, BEN, CAROL = "1 110", "5 100", "1 90"
 
 
 def link(a, b, **options):
@@ -61,7 +61,7 @@ def story(tmp, programs, *, stops=None, **options):
     assert main["place"] == "52" and sorted(main["color"].split("|")) == ["green", "red"], main
     assert sorted(whole) == sorted([ALICE, BEN]), whole
     # The control: read file by file, Ben's offset meets Alice's gain.
-    assert sorted(mixed.split(" ")[0].split("|")) == ["3", "5"] and mixed.split(" ")[1] == "110", mixed
+    assert mixed == "5 110", mixed
     # Nothing conflicts here, and Ben's rule still uses the old name.
     assert (main["unit"], main["frost"], main["heat"]) == ("degrees", "degrees < 0", "temp > 30"), main
 
