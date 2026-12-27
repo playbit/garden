@@ -247,9 +247,8 @@ fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo, o
   print "fs: 112 abandoned waits returned their sessions\n"
 }
 
-fn listening grant std.fs.Session, folder int, woke wchan std.fs.Status = {
+fn listening grant std.fs.Session, l std.fs.Token, woke wchan std.fs.Status = {
   var s = grant
-  let l = listed (ref s) folder
   try send woke (std.fs.waitlist (ref s) l)
 }
 
@@ -280,13 +279,15 @@ fn removed s ref std.fs.Session, name str, n u64 = {
 -- A folder's wait ends when a file comes, leaves or has another name, in the
 -- folder itself. Edits, and what happens in or beside its files, end none.
 fn entries root ref std.fs.Root, s ref std.fs.Session = {
-  let folder = fs_client.save s "box" "folder" 200
-  fs_client.save s "box/a" "a" 201
-  fs_client.save s "box/b" "b" 202
+  let folder = fs_client.save s "box" "folder" 300
+  fs_client.save s "box/a" "a" 301
+  fs_client.save s "box/b" "b" 302
   for step in 0..5 {
-    let n = u64 (210 + 10 * step)
+    let n = u64 (310 + 10 * step)
     let woke, wakes = channel std.fs.Status 1
-    let task = spawn coro listening (reading root folder.file) folder.file woke
+    var reader = reading root folder.file
+    let l = listed (ref reader) folder.file
+    let task = spawn coro listening reader l woke
     yield ()
     fs_client.save s "box/a" "edited" n
     fs_client.save s "box/b/deep" "deep" (n + 1)
@@ -365,7 +366,9 @@ fn leading root ref std.fs.Root, s ref std.fs.Session = {
     fs_aliases.metadata s "sky" fs.EDIT_INFO (fs_aliases.target day) (u64 (274 + 10 * step))
     let folder = if step == 2 then night else sky
     let woke, wakes = channel fs.Status 1
-    let task = spawn coro listening (reading root 1) folder.file woke
+    var reader = reading root 1
+    let l = listed (ref reader) folder.file
+    let task = spawn coro listening reader l woke
     yield ()
     fs_client.save s "day/noon" "later" (u64 (275 + 10 * step))
     select {
