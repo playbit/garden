@@ -248,7 +248,11 @@ compute values and [typed arguments](system.md#what-a-program-needs)
 to deliver them. In the [frontend comparison](measurements/checked-scalars.md)
 the smaller reader saved code but introduced a second expression walk.
 A shared checker saved memory with two callers but added a round trip.
-Keep checking with the editor that already needs it.
+Keep checking with the editor that already needs it. The editor starts
+the check as a [program for each text](measurements/constant-check.md)
+that ends with its answer and serves nobody else. A fault or a long
+check then costs neither the draft nor the window. Compare it again in
+the editor's cell when [slots follow live values](#data-stacks-for-live-values).
 
 - With the [first control](source_plan.md#editing-a-constant-in-one-file),
   expose only the checked facts it uses. Keep the resolved type, folded
@@ -256,7 +260,9 @@ Keep checking with the editor that already needs it.
   the exact input. Start with `int` and `u32`. A printed type name or
   matching byte size cannot establish agreement.
 - Inspect a selected definition and its dependencies without generating
-  or running code. Report a located diagnostic if checking fails. For a
+  or running code. Report a located diagnostic if checking fails, beside
+  the constant that failed. Others keep their values, so a control still
+  works while a person is in the middle of an edit. For a
   preview of a whole document, bound the work and check every declaration,
   even an unused one, before returning a usable result. Unrelated
   broken work can still be saved and reviewed.

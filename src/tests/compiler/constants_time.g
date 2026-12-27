@@ -1,6 +1,6 @@
 -- How long an editor waits for a file's checked constants, from its bytes
 -- to the last row and the end of the program that checked them.
--- run: compiler constants: 200 checks of 1 constant
+-- docs/running.md says how to run it.
 const ROUNDS int = 200
 
 const SMALL str = "const FONT_SIZE int = 14\n"
