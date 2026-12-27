@@ -502,11 +502,12 @@ global buttonsheld u32 = 0
 -- whatever a second button took hold of meanwhile.
 global buttonstold u32 = 0
 
--- sys.BUTTON_WRITTEN once a program pressed or let go any button of this
--- grab. The grab gets every press until all buttons are up, wherever the
--- pointer is, so a program that holds one button can lead a person's press
--- here. The rest of the grab is then the program's too.
-global grabwritten u32 = 0
+-- sys.BUTTON_WRITTEN once a program pressed or let go any button since
+-- all of them were up. A grab lasts as long and gets every press, wherever
+-- the pointer is, so a program that holds one button can lead a person's
+-- press to a node. Until all are up again each press and release is the
+-- program's too.
+global heldwritten u32 = 0
 
 -- The display's scale: halves of a pixel to a unit, HALVES_MIN to
 -- HALVES_MAX, which Command with = or - steps (scalekey). It starts at
@@ -1614,6 +1615,7 @@ fn input c ref Caps, r InputRecord = {
     }
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
     if r.value != 0 then {
+      heldwritten = (if buttonsheld == 0 then 0 else heldwritten) | r.gesture
       let frame = ref host.snapshots[host.visible]
       if selection.anchor != selection.head then host.dirty = true
       if buttonsheld == 0 && grab.slot < 0 && r.code == scene.BUTTON_LEFT then {
@@ -1629,7 +1631,6 @@ fn input c ref Caps, r InputRecord = {
       let free = grab.slot < 0
       if free then {
         buttonstold = 0
-        grabwritten = 0
         grab = host.pick pointerx pointery (-1)
         if host.chain () && !grab.above then {
           grab = host.Hit { slot = -1 }
@@ -1643,8 +1644,7 @@ fn input c ref Caps, r InputRecord = {
         barpress ()
       }
       if grab.slot >= 0 then buttonstold = buttonstold | u32 1 << r.code
-      grabwritten = grabwritten | r.gesture
-      pointer c grab scene.PointerDown r.code 0 r.time grabwritten
+      pointer c grab scene.PointerDown r.code 0 r.time heldwritten
       restate ()
       rebar ()
     } else {
@@ -1657,8 +1657,8 @@ fn input c ref Caps, r InputRecord = {
         return
       }
       if r.code == scene.BUTTON_LEFT then barheld = false
-      grabwritten = grabwritten | r.gesture
-      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time grabwritten
+      heldwritten = heldwritten | r.gesture
+      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time heldwritten
       buttonstold = buttonstold & (0xFFFFFFFF ^ u32 1 << r.code)
       if buttonsheld == 0 then {
         grab = host.Hit { slot = -1 }

@@ -57,7 +57,7 @@ const BUTTON_LEFT u32 = 1
 -- The pointer over a node of the client's: x
 -- and y from the node's origin and a wheel's value, in units. flags is
 -- sys.BUTTON_WRITTEN on a button's down and up once an agent or another
--- program pressed or let go any button since the node took the pointer.
+-- program pressed or let go any button since all of them were up.
 type Pointer = rec
   kind MessageKind,
   what PointerAction,

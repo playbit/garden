@@ -2709,7 +2709,8 @@ installs Garden as above, makes a project and a branch, and acts as the
 [agent](home.md#agents-in-a-projects-branch) through `garden mcp project`,
 the tools that the agent service gives one. No model runs. Before the
 grant every request must be refused. Home must ignore Let Agents Edit when
-the test presses it as an agent, with `garden input`. The person's press
+the test presses it as an agent, with `garden input`, and when the agent
+holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in

@@ -2317,9 +2317,9 @@ that such a conversation exists and how many messages it has.
 In a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, except **Let
 Agents Edit**. Home ignores a click there if an agent, or another program
-that uses the agent port, pressed or let go any mouse button since the
-button took the pointer, and says so on its console. A click from the
-Mac's window, a mouse or a touch screen counts, and so does one in an
+that uses the agent port, pressed or let go any mouse button since all
+of them were up, and says so on its console. A click from the Mac's
+window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
