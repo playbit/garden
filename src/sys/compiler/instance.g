@@ -5381,7 +5381,20 @@ fn option_binding t ref types.Table, tree ref types.Source, n parse.Node, value 
   }
 }
 
+-- Whether a place is reached through an index or a reference. Any
+-- other field stays where it is, in the storage of its binding.
+fn lies_apart t ref types.Table, tree ref types.Source, locals slice Local, place parse.Node, access Access -> bool = {
+  var base = place
+  while base.kind == parse.Field && fold.declaration tree base < 0 { base = tree.nodes[int base.a] }
+  if base.kind != parse.Name && base.kind != parse.Field then return true
+  if fold.declaration tree base >= 0 then return false
+  let slot = local_slot tree locals base
+  slot < 0 || reference t locals[slot].ty || int (access.storage & PARTIAL - 1) != slot + 1
+}
+
 -- A receive loop tests an implicit option before binding the payload.
+-- A bounded buffer in its binding's storage is not held, since each
+-- element is checked against its length when the loop reaches it.
 fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int = {
   let mutable = n.flags != 0
   let origin = owner t tree value access.origin
@@ -5399,12 +5412,14 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   let kind = (outer t value).kind
   let bounded_ref = kind == types.Ref && (through t value).kind == types.Bound
   if t.recording_body then {
-    var place = access
-    if kind == types.View || kind == types.Slice then place.loan = movable t access.loan
-    let inline = tree.nodes[int n.a].kind == parse.Field && (kind == types.Fixed || kind == types.Bound)
-    if types.recovering t && (inline || kind == types.View || kind == types.Slice || bounded_ref) then {
-      frame.held = holds.keep t tree locals[0..count] frame.held n.a value place false
-    } else if inline || kind == types.Slice || kind == types.View || bounded_ref then frame.held = loan t { source = stored_loan t tree value place, live = frame.held }
+    let head = frame.held
+    let span = kind == types.View || kind == types.Slice
+    let place = tree.nodes[int n.a]
+    let inline = place.kind == parse.Field && (kind == types.Fixed || kind == types.Bound && lies_apart t tree locals place access)
+    if types.recovering t && (inline || span || bounded_ref) then {
+      frame.held = holds.keep t tree locals[0..count] head n.a value access false
+    } else if inline || span || bounded_ref then frame.held = loan t { source = stored_loan t tree value access, live = head }
+    if (inline || span) && frame.held != head then t.loans[int frame.held - 1].whole = true
   }
   if (outer t value).kind != types.Receive then {
     if t.recording_body && borrows t ty then {

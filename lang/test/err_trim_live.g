@@ -17,6 +17,7 @@
 -- expect: E022 returned:5 Shrunk p.items under c
 -- expect: E022 result:2 Shrunk rows under c
 -- expect: E022 handed:2 Shrunk rows under c
+-- expect: E022 walked:3 Shrunk r.items under a reference into it held elsewhere
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -162,4 +163,9 @@ fn handed rows ref buffer C = {
   let c = ref rows[0]
   empty (echo rows)
   c.a = 1
+}
+fn walked rows ref buffer C = {
+  var h = Bag { n = rows.len }
+  let r = ref h
+  for _ in r.items { trim r.items }
 }

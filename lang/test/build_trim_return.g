@@ -104,6 +104,16 @@ fn ends rows ref buffer C = {
   assert rows.len == 2
   trim x
 }
+fn walks = {
+  var h = Bag { n = 0 }
+  push h.items C { 1 }
+  push h.items C { 2 }
+  for _ in h.items {
+    trim h.items
+    h.n = h.n + 1
+  }
+  assert h.n == 1 && h.items.len == 0
+}
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -157,6 +167,7 @@ fn main = {
   push b C { 14 }
   ends b
   assert b.len == 0
+  walks ()
   print "trim ok\n"
   exit 0
 }
