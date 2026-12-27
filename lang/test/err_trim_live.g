@@ -18,6 +18,7 @@
 -- expect: E022 result:2 Shrunk rows under c
 -- expect: E022 handed:2 Shrunk rows under c
 -- expect: E022 walked:3 Shrunk r.items under a reference into it held elsewhere
+-- expect: E022 shared:3 Shrunk x under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -28,6 +29,7 @@ type Bag = rec n int, items buffer 4 C
 type Nest = rec k int, pool Pool
 type Lent = rec rows ref buffer C
 type Held = rec c ref C
+global bag Bag
 fn direct rows ref buffer C = {
   let c = ref rows[0]
   trim rows
@@ -168,4 +170,11 @@ fn walked rows ref buffer C = {
   var h = Bag { n = rows.len }
   let r = ref h
   for _ in r.items { trim r.items }
+}
+fn items p ref Bag -> ref buffer 4 C = ref p.items
+fn shared rows ref buffer C = {
+  let x = items bag
+  let c = ref bag.items[rows.len]
+  trim x
+  c.a = 1
 }

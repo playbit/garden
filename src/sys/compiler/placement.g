@@ -939,7 +939,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
             if shared then {
               let conflict = if live != 0 then live else held_id
               let def = if conflict == 0 then loan.definition else t.loans[int conflict - 1].definition
-              if def != 0 then token = tree.nodes[int tree.definitions[int def - 1].node].token
+              if def != 0 && site.token == 0 then token = tree.nodes[int tree.definitions[int def - 1].node].token
             }
             if live == 0 && held_id != 0 && t.loans[int held_id - 1].by_address && (t.loans[int held_id - 1].wide || t.loans[int held_id - 1].far) && !(t.loans[int held_id - 1].first_closed == 0 && t.loans[int held_id - 1].local == loan.shrink) then types.detail t 22 "shrink ambiguous hold" token 0 0 else if live == 0 && site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else if shared && loan.callback then types.detail t 22 "shrink in block" token 0 0 else if live != 0 && site.ordinal != 0 then types.detail t 22 "shrink through place" site.ordinal 0 t.loans[int live - 1].token else if live == 0 then {
               if held_id != 0 && loan.operation != 0 && t.loans[int held_id - 1].token == loan.operation then types.detail t 22 "shrink under argument" token loan.caller_name (u32 t.loans[int held_id - 1].argument + 1) else types.detail t 22 "shrink under held reference" token 0 0
@@ -1104,10 +1104,10 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         let callee = q.functions[int item.when_called - 1]
         if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then continue
       }
-      if mask != 0 || definition != 0 && (!types.recovering t || item.when_called == 0 && item.global_only) then {
+      if mask != 0 || definition != 0 && (!types.recovering t || item.when_called == 0) then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
         let live = global_overlap t tree mask definition item.live 0 item.receiver
-        let held = global_overlap t tree mask definition item.held item.source 0
+        let held = if mask == 0 then u32 0 else global_overlap t tree mask definition item.held item.source 0
         t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || live != 0 || held != 0
         t.loans[i].live = live
         t.loans[i].held = held

@@ -2088,7 +2088,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             }
           }
           pending = buffer_operand catalog tree t inferred targets writes arms pending n
-          if lex.same (types.spelling tree tree.nodes[int n.a]) "Some" && nullable t (instance.outer t inferred[id]) && (types.operand tree n.b).kind != parse.Prefix && sequence_ref t (instance.outer t inferred[int n.b]) then {
+          let lent = types.operand tree n.b
+          if lex.same (types.spelling tree tree.nodes[int n.a]) "Some" && nullable t (instance.outer t inferred[id]) && lent.kind != parse.Prefix && lent.kind != parse.Block && sequence_ref t (instance.outer t inferred[int n.b]) then {
             let why = address_use tree t inferred targets writes n.b
             if why.len != 0 then return why
           }

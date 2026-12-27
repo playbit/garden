@@ -5,6 +5,8 @@
 type C = rec a int
 type Pool = rec more buffer 4 C, items buffer C
 type Bag = rec n int, items buffer 4 C
+type Two = rec more buffer 4 C, items buffer 4 C
+type Outer = rec n int, pool Two
 global shared buffer C
 fn some rows ref buffer C = {
   if rows.len == 9 then {
@@ -114,6 +116,26 @@ fn walks = {
   }
   assert h.n == 1 && h.items.len == 0
 }
+fn nested h ref Outer = trim h.pool.items
+fn parts = {
+  var o = Outer { n = 1 }
+  push o.pool.items C { 1 }
+  let n = ref o.n
+  nested o
+  n = 2
+  assert o.n == 2 && o.pool.items.len == 0
+  var h = Two { }
+  push h.more C { 1 }
+  push h.items C { 1 }
+  match Some (ref h.more[0]) {
+    Some c => {
+      trim h.items
+      c.a = 2
+    }
+    None => {}
+  }
+  assert h.more[0].a == 2 && h.items.len == 0
+}
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -168,6 +190,7 @@ fn main = {
   ends b
   assert b.len == 0
   walks ()
+  parts ()
   print "trim ok\n"
   exit 0
 }
