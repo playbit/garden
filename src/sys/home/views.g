@@ -534,6 +534,23 @@ fn home v int -> int = {
 
 fn iscode name str -> bool = name.len > 2 && data.same name[name.len - 2..name.len] ".g"
 
+-- The file's place in its project, which gives a G file its namespace.
+-- Empty while Home has not read a folder above it.
+fn path t Target -> buffer 255 byte = {
+  var whole = buffer 255 byte
+  var id = place t
+  while id != 0 && inside id {
+    let n = node id
+    var longer = n.entry.name
+    if n.listing != Listed || longer.len + 1 + whole.len > 255 then return buffer 255 byte
+    if whole.len > 0 then push longer 47
+    for b in whole { push longer b }
+    whole = longer
+    id = n.parent
+  }
+  whole
+}
+
 -- A title holds 64 bytes. When the two do not fit, half goes to each.
 fn caption t Target -> buffer 64 byte = {
   let version = all[t.view].name
@@ -668,7 +685,7 @@ fn file pane ref files.Browser, id int, w int = {
     ui.box { w = ui.FILL, padx = 20, gap = 8 } {
       ui.para (state n.view) look.colors.quiet
       launch.refusal pane.window
-      if launch.owner == pane.window then ui.box { row = true, gap = 8, across = ui.Center } {
+      if launch.owner == pane.window && equal launch.edited (files.target n.entry) then ui.box { row = true, gap = 8, across = ui.Center } {
         ui.text "Preparing..." look.colors.quiet
         if files.button 62 "Cancel" ui.icons.Cross false then launch.cancel ()
       }

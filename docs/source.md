@@ -535,9 +535,11 @@ it edits gets no such grant. Its constants are compiled in as usual.
 
 In Home the check is built the first time a G file opens. Home has Source
 keep its source, asks the preparation service for the program and
-hands that to the editor with the file. The editor has no gateway and cannot
-ask for another program. When any of this fails the file opens as text. While
-it goes on, the file's page says so and has **Cancel**. The desktop's root does not include the check, for which it has [no
+hands that to the editor with the file and its path in the project. The
+editor has no gateway and cannot ask for another program. While this goes
+on, the file's page says so and has **Cancel**. When any of it fails, or
+Home has not read the file's folder, the file opens as text. The desktop's
+root does not include the check, for which it has [no
 room](measurements/constant-controls.md#in-home).
 
 ### Sharing source by hash

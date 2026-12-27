@@ -75,8 +75,8 @@ fn editing t views.Target -> int = {
 
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
--- With its name in its folder, a G file gets controls.
-fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, file str = {
+-- With its path in its project, a G file gets controls.
+fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, path str = {
   assert frame.isbrowser window
   let open = editing views.Target { view, target.file }
   if open >= 0 then return frame.open (frame.APP - open)
@@ -88,8 +88,8 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     var label = buffer 255 byte
     for b in name { push label b }
     var own = buffer 255 byte
-    for b in file { push own b }
-    let code = views.iscode file
+    for b in path { push own b }
+    let code = views.iscode path
     owner = window
     pending = 0
     edited = views.Target { view, target.file }
@@ -98,7 +98,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     let reply, result = channel starter.Started 1
     started = Some result
     named = free ()
-    waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, file = own, slot = named, reply = reply }
+    waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, reply = reply }
     if !code || kept then begin code else if !real.queue real.AskOnDemand 1 "" (fs.shared.hex (sourceof compiler.constants.main)) "" then begin false
     note window ""
   } else note window "Windows are unavailable in this Garden."

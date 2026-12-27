@@ -1,8 +1,8 @@
 -- The caller supplies two sessions rooted at the selected file. Closing a
 -- window is a request so the editor can keep an unsaved draft alive. With
 -- check this is a G file, whose numbers get controls (controls.g). The
--- check gets the text and the file's name in its folder, since a G file can
--- name what it holds as size.WIDTH. It gets no session.
+-- check gets the text and the file's path in its project, since a G file
+-- can name what it holds as size.WIDTH. It gets no session.
 type Open = rec
   grant std.fs.Session,
   watch std.fs.Session,
@@ -12,7 +12,7 @@ type Open = rec
   inbox rchan std.scene.Msg,
   close rchan bool,
   check opt cap prog compiler.constants.Start,
-  file buffer 255 byte
+  path buffer 255 byte
 
 global name buffer 255 byte
 global status std.fs.Status
@@ -51,7 +51,7 @@ fn run request Open, compiler opt P = {
   let _ = spawn coro observe watch requests reply
   let asks, checks = channel bool 1
   let done, finished = channel bool 1
-  let checking = if let program = compiler then Some (spawn coro controls.checker program q.file checks done) else None
+  let checking = if let program = compiler then Some (spawn coro controls.checker program q.path checks done) else None
   code = if checking then true else false
   controls.source = code
   var taken = 0

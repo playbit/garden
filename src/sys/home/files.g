@@ -424,7 +424,7 @@ fn done result opt std.fs.Status = {
         }
         if let t = views.text then {
           views.text = None
-          if let root = views.root t.view then launch.edit pane.window t.view root fs.FileRef { views.filesystem t.view, t.file } (views.caption views.Target { t.view, choice.id }) choice.name
+          if let root = views.root t.view then launch.edit pane.window t.view root fs.FileRef { views.filesystem t.view, t.file } (views.caption views.Target { t.view, choice.id }) (views.path views.Target { t.view, choice.id })
           return ui.again ()
         }
         if views.exact choice.view then {

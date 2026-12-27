@@ -38,12 +38,10 @@ fn line out ref buffer byte, c sys.compiler.constants.Constant, source str = {
   push out 10
 }
 
-fn check source str, expected str = checkat "example/reader.g" source expected
-
-fn checkat path str, source str, expected str = {
+fn check source str, expected str = {
   use sys.compiler.constants
   let out, rows = channel constants.Constant 4
-  let child = try spawn prog constants.main (try constants.request path source out)
+  let child = try spawn prog constants.main (try constants.request "example/reader.g" source out)
   var said = buffer byte
   for c in rows { line (ref said) c source }
   assert try await child == 0
@@ -72,9 +70,7 @@ fn main = {
   check "const A int = { 1; 2 } -- two\nconst B u32 = if true then 1\nelse 2\nconst C str = 5\nconst D int = 4KiB\n" "refused A int  [const A int = |{ 1; 2 }] E010 example.reader.A:1 Literal a constant is literals, constants and operators\nrefused B u32  [const B u32 = |if true then 1\nelse 2] E010 example.reader.B:1 Literal a constant is literals, constants and operators\nrefused D int  [const D int = |4KiB] E007 example.reader.D:1 Unresolved KiB (pending)\n"
   check "const A (int) = 5\nconst B ((u32)) = MISSING\nconst C int = 1\n" "literal A int 5 [const A (int) = |5] \nrefused B u32  [const B ((u32)) = |MISSING] E007 example.reader.B:1 Unresolved MISSING (pending)\nliteral C int 1 [const C int = |1] \n"
   check "const A int = `use`\nconst B int = 1 + `use` -- end\nconst `use` int = 4\nconst D int = `use` * 2\n" "refused A int  [const A int = |`use`] E007 example.reader.A:1 Unresolved use (pending)\nrefused B int  [const B int = |1 + `use`] E007 example.reader.B:1 Unresolved use (pending)\nliteral use int 4 [const `use` int = |4] \nrefused D int  [const D int = |`use` * 2] E007 example.reader.D:1 Unresolved use (pending)\n"
-  let own = "const A int = 1\nconst B int = reader.A\nconst C int = file.A\n"
-  checkat "reader.g" own "literal A int 1 [const A int = |1] \ncomputed B int 1 [const B int = |reader.A] \nrefused C int  [const C int = |file.A] E007 reader.C:1 Unresolved file.A (pending)\n"
-  check own "literal A int 1 [const A int = |1] \ncomputed B int 1 [const B int = |reader.A] \nrefused C int  [const C int = |file.A] E007 example.reader.C:1 Unresolved file.A (pending)\n"
+  check "const A int = 1\nconst B int = reader.A\nconst C int = file.A\nconst D int = @reader.A\n" "literal A int 1 [const A int = |1] \ncomputed B int 1 [const B int = |reader.A] \nrefused C int  [const C int = |file.A] E007 example.reader.C:1 Unresolved file.A (pending)\nrefused D int  [const D int = |@reader.A] E007 example.reader.D:1 Unresolved @reader.A (final)\n"
   var text = buffer byte
   put (ref text) "const A int = 5\nfn f = {\n"
   for i in 0..4200 {

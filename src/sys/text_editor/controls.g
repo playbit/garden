@@ -87,15 +87,16 @@ fn checker program P, path buffer 255 byte, asks rchan bool, done wchan bool = {
   }
 }
 
--- The file was read, so Restore puts back what it has now. An answer on
--- its way is about another text. A press that waits was for a draft that is
--- gone when the draft is the file's text.
+-- The file was read, so Restore puts back what it has now, once that is
+-- checked. An answer on its way is about another text. A press that waits
+-- was for a draft that is gone when the draft is the file's text.
 global stale bool
 
 fn reopen = {
   any = false
   stale = busy
   original = document.saved
+  first = Checked { }
   if same original (draft ()) then trim presses
 }
 
