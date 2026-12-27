@@ -234,6 +234,16 @@ fn mixed h ref Two, k int = {
 }
 fn strip p ref Two = trim p.items
 fn wipe rows ref buffer 4 C = trim rows
+-- The option's own name is no other borrow.
+fn inner v opt view buffer 4 C = {
+  if let s = v then {
+    trim s[0]
+    push s[0] C { 20 }
+  }
+  assert v
+  let s = v[0..1]
+  trim s[0]
+}
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -311,6 +321,11 @@ fn main = {
   push two.items C { 1 }
   mixed two 2
   assert two.items.len == 0 && two.more[0].a == 19
+  var bufs = buffer 2 buffer 4 C
+  push bufs (buffer 4 C)
+  push bufs[0] C { 19 }
+  inner bufs[0..1]
+  assert bufs[0].len == 0
   assert b[0].a == 15 && shared.len == 1
   print "trim ok\n"
   exit 0

@@ -952,6 +952,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           if loan.shrinking then types.detail t 21 (if loan.joining && types.recovering t then "stored call result" else "stored borrow of a shrinkable global") loan.definition loan.token loan.caller_name
         } else if loan.shrink != 0 then {
           let shared = loan.shrink == instance.STATIC
+          if !shared && loan.invalidated then types.detail t 22 "shrink read out" site.token 0 0
           var live = if shared then loan.live else overlaps t loan loan.live
           if live != 0 && (!shared || loan.invalidated) && t.loans[int live - 1].token == 0 && t.loans[int live - 1].by_address then {
             if site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else types.detail t 22 "shrink under held reference" site.token 0 0
@@ -1126,6 +1127,9 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
 -- Trimming an inline global checks live references in this
 -- function. Only a resizable global propagates a stack bit.
 -- Distinct return statements join the same way as expression arms.
+-- Whether a trim goes through a reference that was read out of a
+-- record is known only here. The frontend reports it at the
+-- argument (checked_place).
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
@@ -1171,6 +1175,11 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         if item.field == 0 || effect == 0 then mask = effect
       }
       if mask != 0 && item.wide then mask = 1
+      let through = if item.shrink_root == 0 then instance.Loan { } else t.loans[int item.shrink_root - 1]
+      if mask != 0 && (through.far || through.wide) then {
+        t.loans[i].invalidated = !types.recovering t
+        mask = 0
+      }
       t.loans[i].affected = mask
       if mask == 0 then {
         t.loans[i].live = 0
