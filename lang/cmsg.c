@@ -1421,7 +1421,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
     }
     out_check(em, t, src, "encode: a link in the value lands on no value of its type");
     eline(em, "%s->len = %s;", dst, sz);
-    eline(em, "memcpy(%s + 1, %s, (size_t)%s->len);", dst, src, dst);
+    eline(em, "g_copy(%s + 1, %s, %s->len);", dst, src, dst);
 }
 
 void xmemcopy(struct emitter* em, uint32_t n, char* out, const char* right) {

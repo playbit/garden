@@ -85,8 +85,9 @@ A new value takes a free stack with the last one's pages still mapped and
 needs no call to Bedrock. It keeps the pages under its fixed part and
 `CELL_STACK_WARM`, 16 pages, more. The rest stay mapped but on offer. A
 write that could go farther claims its end first, with compare-and-exchange.
-Only three can: an append into a new page, a copy of more than 64 KiB, and a
-channel's hand-over of one. A value that keeps slices behind it has writers
+Those writes are an append into a new page, `encode`, and any copy or received
+value that ends past the kept pages. Where it ends counts, since an option's
+tag comes before its value. A value that keeps slices behind it has writers
 that do not claim, so taking a stack for one unmaps those pages instead.
 Explicit `trim` revokes at once.
 
@@ -111,7 +112,7 @@ sequenceDiagram
     W-->>B: stack 1
     B-->>A: pointer into stack 1, which it keeps
     Note over A: copy into stack 0
-    A->>W: statement ends, give stack 1
+    A->>W: copied, give stack 1
     Note over A: ... reads xs, waits, reads xs ...
     A->>W: scope ends, give stack 0
 ```
@@ -128,7 +129,7 @@ The two compilers record ownership in different places.
 | Owner's record | A mask for each scope and statement | A byte for each value in the machine frame, 0 or the stack plus one |
 | Binding | Until its scope ends | A buffer until its scope ends, any other value until its function returns |
 | Temporary | Until its statement ends | Until its function returns or its byte is used again |
-| A call's result | Copied. The callee's stack goes with the statement | Taken over without a copy when the byte is empty |
+| A call's result | Copied, and the callee's stack given back. A tuple's go with the statement | Taken over without a copy when the byte is empty |
 | Coroutine | Masks in its frame | Bytes on its own machine stack |
 
 So native G can hold more stacks at once than the C path for the same source.
@@ -153,6 +154,10 @@ f64:1 all 64 data stacks hold a value
   value must first call `cell_stack_activate(k, size)`, or
   `cell_stack_held(k, size)` when its writers do not claim.
 - `cell_stack_claim(end)` keeps the pages below `end` from being reclaimed.
+- `cell_stack_claim_write(start, size)` claims the end of a write that goes
+  past the pages every value keeps.
+- `cell_stack_withdraw(k)` unmaps what stack `k` has on offer and keeps the
+  rest, for a value without claims that takes over a stack in use.
 - `cell_stack_offer_free()` offers the pages of every free stack.
 - `cell_pool_free()` counts pages the allocator can hand out, including
   RAM for which Bedrock will still have to grant room.

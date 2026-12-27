@@ -12,6 +12,9 @@
 -- run: live_tails: a parameter
 -- run: live_tails: a task's argument and result
 -- run: live_tails: received
+-- run: live_tails: encoded
+-- run: live_tails: slices in a place a buffer had
+-- run: live_tails: options around the kept pages
 -- run: live_tails: ok
 const BLOCK int = 2097152
 
@@ -19,6 +22,7 @@ const LARGE int = 3 * 1024 * 1024
 const COUNT int = 32768
 
 type Bag = rec mark int, items buffer int
+type Note = rec name str, marks slice int
 
 fn make seed int -> buffer int = {
   var xs = buffer int
@@ -138,6 +142,71 @@ fn received room int, xs buffer int = {
   assert try await job == COUNT
 }
 
+fn encoded room int = {
+  let made = numbers 100 COUNT
+  let xs = copy made[0..COUNT]
+  large ()
+  let bytes = encode xs
+  take room
+  let again = encode xs
+  assert bytes.len == 8 * COUNT + 8 && again.len == bytes.len
+  for i in 0..bytes.len { assert bytes[i] == again[i] }
+}
+
+-- A block's value gives its place in the frame to the next block's.
+fn sibling room int, xs buffer int = {
+  large ()
+  if xs.len > 0 then {
+    let ys = numbers 100 10
+    assert ys.len == 10
+  }
+  if xs.len > 1 then {
+    let note = Note { "a name too long to be kept inline", xs[0..COUNT] }
+    take room
+    assert note.marks.len == COUNT
+    for i in 0..COUNT { assert note.marks[i] == 100 + i }
+  }
+}
+
+fn numbers seed int, n int -> buffer int = {
+  var xs = buffer int
+  for i in 0..n { push xs (seed + i) }
+  xs
+}
+
+fn same xs view int, seed int, n int -> bool = {
+  if xs.len != n then return false
+  for i in 0..n { if xs[i] != seed + i then return false }
+  true
+}
+
+fn maybe room int, input rchan buffer int, n int -> int = {
+  large ()
+  let got = recv input
+  take room
+  assert same (try got) 5 n
+  0
+}
+
+fn listed n int -> arr int = {
+  let xs = numbers 5 n
+  copy xs[0..n]
+}
+
+-- An option's tag comes before its value. A value of nearly the 16 pages
+-- that a stack keeps then ends just past them.
+fn edge room int, n int = {
+  let out, input = channel buffer int
+  let job = spawn coro maybe room input n
+  try send out (numbers 5 n)
+  let _ = try await job
+  let list = spawn coro listed n
+  large ()
+  let got = await list
+  take room
+  assert same (try got) 5 n
+}
+
 fn main = {
   let room = measure ()
   let xs = make 100
@@ -157,5 +226,11 @@ fn main = {
   print "live_tails: a task's argument and result\n"
   received room xs
   print "live_tails: received\n"
+  encoded room
+  print "live_tails: encoded\n"
+  sibling room xs
+  print "live_tails: slices in a place a buffer had\n"
+  for n in 8189..8194 { edge room n }
+  print "live_tails: options around the kept pages\n"
   print "live_tails: ok\n"
 }

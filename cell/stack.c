@@ -346,10 +346,7 @@ int64_t cell_stack_fault(uint64_t far) {
     /* Withdraw the old offer before a new range grant. Otherwise a stop
      * between the grant and recording its pages could revoke the old suffix
      * and leave new aliases at addresses the runtime is about to recycle. */
-    uint32_t offer = stack_offer(k);
-    if (offer) {
-        trim_pages(k, keep_pages(offer), 1);
-    }
+    cell_stack_withdraw(k);
     enum map_result r = map_page(k, page);
     if (r != MAPPED) {
         say_refused(k, in, r);
@@ -513,6 +510,14 @@ void* cell_stack_held(uint32_t k, uint64_t size) {
     cell_assert(k < cell_stack_count && size <= SYS_DATA_STACK_SIZE);
     trim_pages(k, warm_pages(size), 1);
     return cell_stack_base(k);
+}
+
+void cell_stack_withdraw(uint32_t k) {
+    cell_assert(k < cell_stack_count);
+    uint32_t offer = stack_offer(k);
+    if (offer) {
+        trim_pages(k, keep_pages(offer), 1);
+    }
 }
 
 void cell_stack_claim(const void* end) {

@@ -850,9 +850,6 @@ static bool buffer_sized(struct channel* ch, const struct sized* msg) {
     return true;
 }
 
-/* A receiver's data stack keeps the pages for any value of a queue. */
-_Static_assert(CO_CHANNEL_BYTES_MAX <= CELL_STACK_WARM, "a queued value needs no claim");
-
 static void pop_sized(struct channel* ch, void* dst) {
     const uint8_t* base = arena + ch->start;
     uint32_t       room = ch->capacity * CO_CHANNEL_VBYTES;
@@ -864,6 +861,7 @@ static void pop_sized(struct channel* ch, void* dst) {
         memcpy(&n, base, 8);
     }
     cell_assert(room - ch->head >= 8 && n <= room - ch->head - 8);
+    cell_stack_claim_write(dst, 8 + n);
     if (ch->size == PACKED_SIZE) {
         cell_assert(n <= SYS_MSG_MAX);
         memcpy(dst, base + ch->head, 8 + n);
@@ -896,8 +894,7 @@ static void copy_value(void* dst, const void* src, uint32_t size) {
     if (size == SIZED_SIZE) {
         const struct sized* msg = src;
         /* Straight from the sender, so of any size. */
-        if (msg->len > CELL_STACK_WARM)
-            cell_stack_claim((const uint8_t*)dst + msg->len);
+        cell_stack_claim_write(dst, msg->len);
         memcpy(dst, msg->data, msg->len);
         return;
     }

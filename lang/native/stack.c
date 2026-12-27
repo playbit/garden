@@ -53,8 +53,13 @@ void app_failure(
  * plus the name's length. The cell ends there when all stacks hold a value. */
 static void* take_stack(uint64_t place, bool held, const uint8_t* name, uint64_t where) {
     uint8_t* own = place_of(place);
-    if (*own)
+    if (*own) {
+        /* A buffer could have had this place before the holder. The new
+         * value can be a copy of what lies here, so claimed pages stay. */
+        if (held)
+            cell_stack_withdraw(*own - 1u);
         return cell_stack_base(*own - 1u);
+    }
     uint64_t free = ~cell_stack_used;
     if (!free) {
         app_failure(name, (int64_t)(where % 256), (int64_t)(where / 256), 105, NULL);
@@ -70,12 +75,6 @@ static void* take_stack(uint64_t place, bool held, const uint8_t* name, uint64_t
 
 void* app_stack(uint64_t place, const uint8_t* name, uint64_t where) {
     return take_stack(place, false, name, where);
-}
-
-/* A write that can go past what a new value keeps of the last one's pages. */
-static void claim_end(const void* start, uint64_t size) {
-    if (size > CELL_STACK_WARM)
-        cell_stack_claim((const uint8_t*)start + size);
 }
 
 /* A sibling cell may need the pages that a large value leaves. Those of
@@ -121,7 +120,7 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
         && (uint64_t)n <= (SYS_DATA_STACK_SIZE - sizeof *dst) / (uint64_t)stride);
     /* The selected runtime sees the complete array assignment, including
      * its length. A slice or a fixed array supplies only elements. */
-    claim_end(dst, 8 + (uint64_t)n * (uint64_t)stride);
+    cell_stack_claim_write(dst, 8 + (uint64_t)n * (uint64_t)stride);
     if (header) {
         if (dst != src)
             memmove(dst, src, sizeof *dst + (size_t)n * (size_t)stride);
@@ -174,7 +173,7 @@ void* app_tuple_part(
     memcpy(&n, (const uint8_t*)src + prefix, 8);
     cell_assert(n <= (SYS_DATA_STACK_SIZE - 8 - prefix) / (uint64_t)stride);
     uint64_t size = prefix + 8 + n * (uint64_t)stride;
-    claim_end(prior, size);
+    cell_stack_claim_write(prior, size);
     return memmove(prior, src, size);
 }
 
@@ -425,6 +424,7 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
         cell_assert(stride && n <= room && count <= (room - n) / stride);
         n += 8 + count * stride;
     }
+    cell_stack_claim_write(dst, n);
     memmove(dst, src, n);
     if (t.shape != TAIL && t.shape != CHOICE)
         keep_fields(table, type, dst, src, NULL);

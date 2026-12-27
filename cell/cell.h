@@ -591,11 +591,24 @@ void            cell_stack_offer_free(void);
 /* The next value has a fixed part of size bytes. What the last one left
  * past that part and CELL_STACK_WARM more stays on offer, so a write that
  * could go farther claims its exclusive end first. A value whose writers do
- * not claim takes cell_stack_held, which unmaps those pages instead. */
+ * not claim takes cell_stack_held, which unmaps those pages instead. One
+ * that takes over a stack in use calls cell_stack_withdraw, which unmaps
+ * what is on offer and keeps the rest. */
 #define CELL_STACK_WARM (16 * SYS_PAGE_SIZE)
-void*    cell_stack_activate(uint32_t k, uint64_t size);
-void*    cell_stack_held(uint32_t k, uint64_t size);
-void     cell_stack_claim(const void* end);
+void* cell_stack_activate(uint32_t k, uint64_t size);
+void* cell_stack_held(uint32_t k, uint64_t size);
+void  cell_stack_withdraw(uint32_t k);
+void  cell_stack_claim(const void* end);
+
+/* For a write of size bytes at start, which need not be the stack's first
+ * byte: claim its end unless that is in the pages that every value keeps. */
+static inline void cell_stack_claim_write(const void* start, uint64_t size) {
+    uint64_t end = (uintptr_t)start + size;
+    if ((end - 1) % SYS_DATA_STACK_STRIDE >= CELL_STACK_WARM) {
+        cell_stack_claim((const void*)(uintptr_t)end);
+    }
+}
+
 uint64_t cell_pool_free(void);
 /* pages contiguous pages of the pool, zero and committed, which the cell
  * keeps for its life and never gives back: the coroutine frames lang
