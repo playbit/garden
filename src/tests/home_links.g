@@ -19,18 +19,20 @@ fn around start str, end str = {
 -- Retire Draft, then let another branch take its name. The old link
 -- stays closed. The same ID coming back opens the same view again.
 -- Two moves can leave an old listing that holds its own folder. The rows
--- must still lead up to the project, or finding a file never ends.
+-- must still lead up to the project, or finding a file never ends. A path
+-- is known when every folder on the way is.
 fn folder v int, parent int, id int = {
   use sys.home.views
   views.reading = parent
   trim views.staged
-  let row = sys.home.files.Entry { view = v, id = id, folder = true }
+  var row = sys.home.files.Entry { view = v, id = id, folder = true }
+  for b in if id == 200 then "in" else "out" { push row.name b }
   push views.staged row
   views.listed true
 }
 
 fn moved v int = {
-  use sys.home.views
+  use sys.home.views sys.home sys.home.data
   let whole = views.top v
   folder v whole 200
   let outer = views.place views.Target { v, 200 }
@@ -38,9 +40,11 @@ fn moved v int = {
   let inner = views.place views.Target { v, 201 }
   folder v inner 200
   assert (views.node outer).parent == inner && (views.node inner).parent == whole
-  assert (views.node inner).listing == views.Unlisted && (views.node whole).state == sys.home.data.Unasked
+  assert (views.node inner).listing == views.Unlisted && (views.node whole).state == data.Unasked
+  assert data.same (views.path views.Target { v, 200 }) ""
   folder v whole 201
   assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner 0 == outer
+  assert data.same (views.path views.Target { v, 200 }) "out/in" && data.same (views.path views.Target { v, 201 }) "out"
 }
 
 -- A listing with more new files than the table has room for leaves the

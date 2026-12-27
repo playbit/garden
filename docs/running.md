@@ -2707,7 +2707,8 @@ them.
 After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
 installs Garden on a disk of its own and then only presses and types in
 Home. It makes a project, starts a branch, edits a function in it and in
-Main, and runs both versions side by side. It opens a review with one
+Main, makes the branch's text larger with a control, and runs both versions
+side by side. It opens a review with one
 question, restarts Garden, answers, runs the result, finishes the review
 and runs Main. The run is offscreen and stops at any fault.
 
@@ -2798,6 +2799,16 @@ The supplier checks the bytes before and after closing.
   prog1=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
 ```
+
+### Constants in the text editor
+
+After `gmake`, `python3 -B tests/editor-controls.py` opens a G file in the
+text editor with a [supplier](../src/tests/text_editor/source.g) in Home's
+place. It changes a number with a control and in the text, saves, and gets
+another person's version right after. At the end it begins from a version
+that a person chose. `--out` keeps screenshots.
+[A project on an installed Garden](#a-project-on-an-installed-garden) does
+the same through Home, where the check is built on demand.
 
 ### Changing a program's constants
 

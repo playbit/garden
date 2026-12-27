@@ -178,7 +178,7 @@ fn unsettled now ref State -> bool = now.file.file == 0 && now.request.client !=
 
 -- Open the document in the text editor. The page follows its saves.
 fn edit l ref Link, window int, title str = {
-  if let root = lend (ref volume) then launch.edit window views.PERSONAL root l.now.file title { }
+  if let root = lend (ref volume) then launch.edit window views.PERSONAL root l.now.file title "" { }
 }
 
 fn lend held ref Volume -> opt std.fs.Root = {

@@ -105,20 +105,22 @@ const LIMIT int = 65536
 
 type Start = rec request cap Memory, len int, out wchan Constant
 
--- Start one check of source, the text of the file at path. The channel
+-- What starts main on source, the text of the file at path. The channel
 -- closes after the last constant. The program's status is then 0, or the
 -- check did not finish. None for a text over LIMIT, or a path that is
--- too short to end in .g or over 1,024 bytes.
-fn start path str, source str, out wchan Constant -> opt cell = {
+-- too short to end in .g or over 1,024 bytes. Give the file's path in its
+-- project. By another the check could take what the text has of another
+-- file for something in this one.
+fn request path str, source str, out wchan Constant -> opt Start = {
   if path.len <= 2 || path.len > 1024 || source.len > LIMIT then return None
   let len = 12 + 2 * path.len - 1 + source.len
-  let request = try memcreate ((len + 4095) / 4096 * 4096)
-  let bytes = try map request
+  let memory = try memcreate ((len + 4095) / 4096 * 4096)
+  let bytes = try map memory
   var end = field bytes 0 path[0..path.len - 1]
   bytes[end - 1] = 47
   end = field bytes end path
   let _ = field bytes end source
-  spawn prog main Start { clone request, len, out }
+  Some Start { clone memory, len, out }
 }
 
 fn field bytes view byte, start int, text str -> int = {

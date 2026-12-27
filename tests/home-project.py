@@ -95,6 +95,18 @@ class Desktop:
         press(self, lambda tree: self.place(tree, label, first), label)
         time.sleep(.2)
 
+    def beside(self, label, name):
+        """Press label on the line of name."""
+        def place(tree):
+            at = self.place(tree, name)
+            hits = [(float(x) + float(w) / 2, float(y) + float(h) / 2)
+                    for x, y, w, h in re.findall(BOX + '"' + re.escape(label) + '"', tree)]
+            return next((p for p in hits if at and abs(p[1] - at[1]) < 12), None)
+        press(self, place, label)
+
+    def height(self, label):
+        return float(self.see(BOX + '"' + re.escape(label) + '"')[4])
+
     def outline(self, *names):
         """Follow names down the browser's list on the left."""
         select_window(self, "My Garden")
@@ -115,7 +127,8 @@ class Desktop:
         def at():
             return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
 
-        # A window that just opened still moves into its place.
+        # A window that just opened still moves into its place, and controls
+        # come above the text.
         was = None
         while (now := at()) != was:
             was = now
@@ -130,6 +143,9 @@ class Desktop:
         time.sleep(.2)
         self.keys(text)
         self.see(re.escape(text))
+        self.save()
+
+    def save(self):
         # Another editor may say Saved already.
         saved = self("tree").count('"Saved"')
         self("input", "key 125 down", "key 31 down", "key 31 up", "key 125 up")
@@ -164,10 +180,17 @@ def begin(d):
     d.run("Evening", "Hello")
     d.edit("Evening", "Good evening")
     d.shot("edited")
+    for _ in range(8):
+        d.beside("+", "SIZE")
+    d.see('"const SIZE int = 40"')
+    d.shot("control")
+    d.save()
     d.edit("Main", "Good day")
     d.run("Main", "Good day")
     d.run("Evening", "Good evening")
     d.see('"Weather   ·   Evening, earlier save"')
+    # Evening's text went from 32 to 40 with a control. Main's is 32.
+    assert abs(d.height("Good evening") / d.height("Good day") - 1.25) < .05
     d.shot("both")
     print("Main and Evening ran side by side, beside an earlier save of Evening", flush=True)
     d.outline("Evening")
@@ -195,7 +218,19 @@ def finish(d):
     d.see('"Weather   /   Main"')
     d.run("Main", "Good evening")
     d.shot("main")
+    # Only Evening changed the size, so nobody was asked and Main has it.
+    d.outline("Main")
+    d.click("app.g")
+    d.click("Open")
+    d.see('"const SIZE int = 40"')
     print("Main runs what the review decided", flush=True)
+    # Home has 64 data stacks, and an opening must give back what it takes.
+    for i in range(70):
+        d.click("Close")
+        wait(lambda: d("tree").count('"View Source"') == 0, "the editor to close")
+        d.click("Open")
+        d.see('"View Source"')
+    print("Opened a file 70 times more", flush=True)
 
 
 def exercise(profile, shots, package):
