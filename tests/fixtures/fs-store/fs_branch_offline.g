@@ -120,6 +120,20 @@ fn near = {
 -- revision. Two different saves on Both are two revisions, and it shows
 -- their join. The closed branch stays closed on both, and the work that its
 -- close had not seen is kept.
+-- The contents of the forecast in the one save that this token names.
+fn alternative token str -> std.fs.Digest = {
+  use std.fs
+  var bytes = buffer 80 byte
+  for b in "GRDNREV2" { push bytes b }
+  for b in token { push bytes b }
+  let status, view = fs.exact (ref fs_project_branches.root) (sha256 bytes)
+  assert status == fs.Ok
+  var one = try view
+  let saves, contents = fs_branch_merge.heads one "forecast"
+  assert saves == 1 && contents == 1
+  (fs_project_branches.entry one "forecast").blob
+}
+
 fn met = {
   use std.fs
   var s = fs_project_branches.catalogue ()
@@ -147,6 +161,12 @@ fn met = {
   assert (fs_project_branches.selected both).len == 56
   let saved, contents = fs_branch_merge.heads both "forecast"
   assert saved == 2 && contents == 2
+
+  -- Each of the two is also a revision of its own, as its author left it.
+  let sides = fs_project_branches.selected both
+  let first = alternative sides[8..32]
+  let second = alternative sides[32..56]
+  assert !sys.fs.blobs.same first second
 
   -- The entry's own digest names one of the two saves. A review of only
   -- that one cannot publish over the other.
