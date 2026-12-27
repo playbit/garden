@@ -305,7 +305,8 @@ missing. The owner waits for the disk 25 ms later, when Bedrock's own flush
 has usually ended, or finds that a local synchronous save has already done
 so. It then tells the transport, which sends `ACCEPT` for every record that
 is now durable. `SHOWN` goes out at once, so a run of larger saves waits for
-one flush and not for one each. A sender's record leaves only once it is durable there.
+one flush and not for one each. A sender's record leaves only once it is
+durable there.
 
 After a cut both ends compare again. A record the receiver made durable before
 its `ACCEPT` was lost is then in both inventories. A record offered twice is
