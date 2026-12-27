@@ -1918,7 +1918,12 @@ static void perform(struct replica* r, const struct op* o) {
         if (o->kind == CLOSE && fresh >= 0) { /* also one whose answer the power took */
             struct branch* b = branch_of(saves[fresh].file);
             size_t         size = 0;
-            struct set     covers = covers_of(section(before, b->id, &size), size);
+            const char*    s = section(before, b->id, &size);
+            struct set     covers = covers_of(s, size);
+            /* With more saves than a revision names it can't list them. */
+            struct revision unused;
+            for (int i = 0; !revision_of(s, size, &unused) && i < SETS; i++)
+                covers.bits[i] = had.bits[i] & b->covers.bits[i];
             b->closed = true;
             set_join(&b->let_go, &covers);
             set_add(&b->closes, fresh);
