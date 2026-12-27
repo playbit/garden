@@ -3547,7 +3547,8 @@ the contents that the record names. The trusted host chooses both ports and
 grants. When both ends have nothing left to send, each transport prints
 `fspeer: in step` with the records that wait and those refused. A record that
 keeps waiting follows a save whose writer no grant names, usually an earlier
-mount.
+mount. A refused one can need contents of such a save, after a full disk
+[gave them up](kvts.md#paired-filesystem-link). Name the writer on both ends then.
 
 `tests/fs-peer.py` boots both disks again with the ordinary filesystem
 protocol. It compares every visible row, conditional token, body head and index entry,

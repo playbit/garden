@@ -594,7 +594,7 @@ fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   if found.op != 0 then {
     states[slot] = Refused
     l.refused = l.refused + 1
-    print "fspeer: the record in slot " (slot + 1) " names contents that are not here\n"
+    print "fspeer: the record in slot " (slot + 1) " needs contents that are not here or not granted\n"
     return true
   }
   var head = arr 69 byte

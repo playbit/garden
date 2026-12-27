@@ -111,30 +111,31 @@ class Person:
         return log
 
 
-def grants(me, peer, only=None, running=(), again=()):
+def grants(me, peer, only=None, running=(), giving=(), getting=()):
     """The operator names each author that one side has and the other lacks.
 
     only={role: authors}: leave every other earlier writer of that role unnamed.
-    again: writers both sides know, of files that one of them gave up.
+    giving, getting: writers both sides know, of files that one of them gave up.
     running: the peer's mount, if it is up and gets cut later. That can come
     after a save and before it announces itself to this boot."""
-    def side(role, person, other, *live):
+    def side(role, person, other, again, *live):
         ranges = {person.range: [*live]}
         for author, ids in person.authors.items():
-            if author not in other.authors and author in (only or {}).get(role, person.authors) or role == "send" and author in again:
+            if author not in other.authors and author in (only or {}).get(role, person.authors) or author in again:
                 ranges.setdefault(ids, []).append(author)
         return [f"{role},1,{ids},{'/'.join(authors)}" for ids, authors in ranges.items()]
-    words = "+".join(side("send", me, peer, "self") + side("pull", peer, me, "peer", *running))
+    words = "+".join(side("send", me, peer, giving, "self") + side("pull", peer, me, getting, "peer", *running))
     named.append(len(re.findall(r"self|peer|[0-9a-f]{32}", words)))
     return words
 
 
-def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), again=(), left=CLEAN):
+def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), again=((), ()), left=CLEAN):
     """Join two people until both programs end and the link is in step.
 
     cuts=[(side, text)]: kill that guest when its log shows the text, and boot
     it again on the same disk with the same program and a new author. One after
     the other. stops is the owner that the second person starts with.
+    again: the writers of files that each side gives back to the other.
     left: the records each side cannot deliver, waiting and refused.
     The link stays for a second after its last byte. A program can read a save
     before its disk has it, and nothing waits for the last one."""
@@ -147,7 +148,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             running = MOUNT.findall(peers[1 - i][2].read_text(errors="replace")) if peers and any(k != i for k, _ in ahead) else ()
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
-                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running, again)} -- "
+                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running, again[i], again[1 - i])} -- "
                     f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
                     f"{(parts[i] or '') + ' '}/apps/init.bin")
             boots[i] += 1
@@ -350,9 +351,8 @@ def halfway(tmp, alice, ben, first, programs, unclosed):
     dora.authors = dict(source.authors)
     unnamed = ({"send": ()}, {"pull": ()})
     logs = link(dora, away, None, None, only=unnamed, left=None)
-    assert int(STEP.findall(logs[1])[-1][1]) > 0, logs[1][-3000:]
-    away.authors = {author: ids for author, ids in away.authors.items() if author not in dora.authors} | first
-    link(dora, away, None, None, only=unnamed, again=first, left=None)
+    assert "needs contents that are not here or not granted" in logs[1], logs[1][-3000:]
+    link(dora, away, None, None, only=unnamed, again=((), first))
     dora.alone(programs[10])
 
 
@@ -393,11 +393,11 @@ def collected(tmp, programs, unclosed, wrong):
     # Ben's work arrives. His own disk still has all of it, and what he
     # published and recovered brings the old contents back to the others. Their
     # writer has to be named for that, though everyone has those records.
-    link(alice, ben, None, None, again=first)
+    link(alice, ben, None, None, again=((), first))
     alice.alone(programs[3])
     ben.alone(programs[4])
-    link(alice, ben, None, None, again=first)
-    link(alice, carol, None, None, again=first)
+    link(alice, ben, None, None, again=((), first))
+    link(alice, carol, None, None, again=(first, ()))
     ends = together(*[(snapshot, who, programs, 5) for who in (alice, ben, carol)])
     assert ends[0] == ends[1] == ends[2], ends
     assert "replica: everything open can be read" in ends[0][0], ends[0][0]

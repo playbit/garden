@@ -175,23 +175,32 @@ fn incomplete shown ref views.Groups -> bool = {
   if let id = retention.gap shown answered then missing id else false
 }
 
--- The record that brought this group.
-fn recordof i int -> int = {
+-- Who wrote the record that brought this group.
+fn authorof i int -> std.fs.Token = {
   let g = ref publication.groups[i]
   var author = publication.token g.edit.stamp
   if collection.catalogued g.edit.stamp then author.serial = author.serial ^ collection.CATALOG
-  for slot in 0..history.len { if std.fs.same history[slot].stamp author then return slot }
-  -1
+  author
+}
+
+-- May the peer have the contents that this group brought?
+fn given grants ref arr GRANTS Grant, i int -> bool = {
+  let author = authorof i
+  for slot in 0..history.len {
+    if std.fs.same history[slot].stamp author then return allowed grants 0 slot
+  }
+  false
 }
 
 -- The descriptor of these contents, if the record in this slot brought them
 -- or builds on a save that did, for a branch to be complete. The peer needs
--- that save before this record, and a grant for it too. The record's own are
--- the likely question.
+-- that save before this record, and a grant for it too. A rename repeats a
+-- descriptor that another save brought. The record's own are the likely
+-- question.
 fn named grants ref arr GRANTS Grant, slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
   var needs = views.Groups { }
   for i in 0..publication.groups.len {
-    if recordof i != slot then continue
+    if !std.fs.same (authorof i) history[slot].stamp then continue
     let g = ref publication.groups[i]
     let listing = collection.catalogued g.edit.stamp
     if !listing && collection.active then retention.keep needs i else retention.set needs i true
@@ -207,10 +216,7 @@ fn named grants ref arr GRANTS Grant, slot int, id std.fs.Digest -> opt std.fs.B
     let g = ref publication.groups[j]
     for f in publication.facts[g.start..g.start + g.count] {
       let bytes = f.fields.body.bytes
-      if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then {
-        let source = recordof j
-        if source >= 0 && allowed grants 0 source then return decode std.fs.BlobInfo bytes
-      }
+      if f.op != resolver.Move && bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id && given grants j then return decode std.fs.BlobInfo bytes
     }
   }
   None

@@ -239,8 +239,7 @@ A record is one `GRDNFIL7`. In a project a new record is a
 A v8 payload carries the contents of its file. Records from before projects had
 branches travel unchanged, as `GRDNFIL7` or
 [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8). A send grant hands
-over the contents of every file its records name, and in a project those of the
-saves they build on, whoever wrote them.
+over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,
@@ -320,8 +319,11 @@ stay, since other records can follow them.
   that on a new branch. When the new branch reaches Alice, her owner finds
   that it needs files she gave up, and asks Ben for them with `WANT` before it
   shows the branch. It does the same for a save that brings the work of a
-  closed branch to Main. Ben's grant has to name who wrote those files, even
-  if Alice has that writer's records already.
+  closed branch to Main. Both their grants have to name who wrote those files,
+  even if Alice has that writer's records already. Without it Ben refuses, and
+  the record and all that follows it stay with him until a later link names
+  the writer. The same holds for a `GONE`, and for files that Alice wrote
+  herself on an earlier mount.
 - A small save does not hold back the ones behind it. If `WANT` answers one of
   those, the sender offers it again and waits this time.
 
