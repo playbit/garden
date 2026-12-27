@@ -31,6 +31,15 @@ fn start target std.fs.FileRef, source str = {
   trim decisions
 }
 
+-- Forget the join that has a plan to write.
+fn drop_last = {
+  var kept = buffer JOINS Join
+  for i in 0..joins.len - 1 { push kept joins[i] }
+  trim joins
+  for j in kept { push joins j }
+  current.waiting = false
+}
+
 fn revision bytes str -> bool = bytes.len > 8 && bytes.len <= 80 && bytes.len % 24 == 8 && same bytes[0..8] "GRDNREV2"
 
 fn named bytes str -> Named = {
@@ -95,6 +104,7 @@ fn parse bytes str -> bool = {
   let waiting = load int bytes 144
   let joined = load int bytes 152
   let made = load int bytes 160
+  if current.candidate.file == current.target.file then return false
   if !valid current.source || waiting != 0 && waiting != 1 || joined < waiting || joined > JOINS then return false
   if made < 0 || made > DECISIONS || bytes.len - FIXED != joined * JOIN + made * 72 then return false
   current.waiting = waiting == 1

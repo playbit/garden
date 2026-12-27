@@ -55,6 +55,11 @@ static struct edit_piece trimmed(const struct unit* u, uint32_t start, uint32_t 
     return (struct edit_piece){ u->src + start, end - start };
 }
 
+/* What a file has from an entry to the next. */
+static struct edit_piece entry_text(const struct unit* u, const struct file* f, uint32_t n) {
+    return trimmed(u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
+}
+
 /* The same bytes edit_merge moves, with the attached comments. */
 static struct edit_piece written(const struct review* r, uint32_t side, uint32_t d) {
     if (!d)
@@ -62,8 +67,7 @@ static struct edit_piece written(const struct review* r, uint32_t side, uint32_t
     const struct checker* ck = r->ck[side];
     const struct unit*    u = ck->u;
     const struct file*    f = &u->files[ck->defs[d].file];
-    uint32_t              n = ck->defs[d].node;
-    return trimmed(u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
+    return entry_text(u, f, ck->defs[d].node);
 }
 
 static const struct file* file_at(const struct review* r, uint32_t side, const char* path) {
@@ -110,7 +114,7 @@ static struct edit_piece heading(
     for (uint32_t n = entry(u, f); n; n = u->nodes[n].next) {
         if (u->nodes[n].kind != N_FREE)
             continue;
-        struct edit_piece p = trimmed(u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
+        struct edit_piece p = entry_text(u, f, n);
         if (same_piece(p, text) && !--copy)
             return p;
     }
@@ -618,11 +622,10 @@ static void comments(struct review* r) {
             for (uint32_t n = entry(u, f); n; n = u->nodes[n].next) {
                 if (u->nodes[n].kind != N_FREE)
                     continue;
-                struct edit_piece text = trimmed(
-                    u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
-                uint32_t copy = 1;
-                while (heading(r, side, path, text, copy).bytes != text.bytes)
-                    copy++;
+                struct edit_piece text = entry_text(u, f, n);
+                uint32_t          copy = 1;
+                for (uint32_t k = entry(u, f); k != n; k = u->nodes[k].next)
+                    copy += u->nodes[k].kind == N_FREE && same_piece(entry_text(u, f, k), text);
                 seen = false;
                 for (uint32_t s = 0; s < 4; s++) {
                     piece[s] = heading(r, s, path, text, copy);

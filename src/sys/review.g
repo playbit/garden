@@ -494,8 +494,8 @@ fn added item Item, side int -> bool = {
 }
 
 -- Note what this comparison speaks for, and leave a later one only what
--- it has to ask. files is where the items of other files start.
--- A file of definitions that a side cannot read is no one change.
+-- it has to ask. files is where the items of whole files start. A join made
+-- while a file could not be read by definition asks about all of the file.
 fn narrow files int = {
   let new = answered == comparison
   if comparison == 0 && !new then return
@@ -507,7 +507,6 @@ fn narrow files int = {
     let kind = item.kind
     if kind == Rebound then push kept item
     if kind == Rebound || kind == Move || kind == Unread || comparison > 0 && kind == FromTarget then continue
-    if comparison > 0 && file && text texts[item.name.start..item.name.end] then continue
     let name = subject item file
     var before = false
     for s in spoken { if s.comparison < comparison && same s.name name then before = true }
