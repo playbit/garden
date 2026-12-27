@@ -86,6 +86,9 @@ def standalone_command(line):
     require("--" not in args and "panel=2" in args and "buildworker=1" in args,
             "Expected a KMS desktop")
     if stores == ["store=/sd/garden-dev/store"] and not sep:
+        # Explicit trials and Bedrock's internal handoff bypass automatic selection.
+        require('"' not in line and not any(s.startswith(("system=", "slot=", "restart=")) for s in args),
+                "Expected an automatic installed desktop boot")
         directory = Path("/garden-dev")
         st = directory.lstat()
         require(st.st_mode == stat.S_IFDIR | 0o700 and st.st_uid == st.st_gid == 0,

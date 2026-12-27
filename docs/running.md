@@ -503,6 +503,12 @@ restores it as current so you can prepare a repair. The failed source
 revision remains editable. If the store cannot commit the restoration,
 the fallback still runs but selection stays unavailable.
 
+Rollback changes which build runs. Both builds open the same data.
+A [one-way schema change](source.md#updating-garden) can leave the
+previous build unable to read that data even if the new desktop fails
+before its first frame. Test such changes on an isolated copy of the
+profile.
+
 ```mermaid
 flowchart LR
     H[Home] -->|commit| G[Gateway]
