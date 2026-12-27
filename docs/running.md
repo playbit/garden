@@ -2725,7 +2725,7 @@ Weather and Ben opens it, and the other way round with Clock. Diary, which
 she does not share, must not be named at his end. Each edits a branch of the
 other's project and runs what the other wrote. Both lose power after working
 apart, and must have each other's work when they meet again. Nothing may
-arrive while she has stopped sharing. At last Ben's disk is replaced by an
+pass either way while she has stopped sharing. At last Ben's disk is replaced by an
 empty one. He opens Weather again and finds his own old saves. The options
 are those of the scenario above.
 
