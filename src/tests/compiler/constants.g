@@ -1,5 +1,5 @@
 -- The constants of one file, asked for as an editor does.
--- run: compiler constants: ok
+-- Prints "compiler constants: ok". docs/running.md says how to run it.
 fn put out ref buffer byte, text str = { for b in text { push out b } }
 
 fn number out ref buffer byte, value int = {

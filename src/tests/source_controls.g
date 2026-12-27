@@ -2,11 +2,14 @@
 -- source, tries the exact draft, takes a fix from its original and
 -- restores what it had. tests/source-controls.py boots this in Home's
 -- place, with the gateway, Source and init that Garden ships.
-type Job = enum Try text buffer LIMIT byte | Update text buffer LIMIT byte
+type Job = enum Try | Update
 
 const LIMIT int = 4096
 
 global jobs opt wchan Job
+
+-- The draft that the job is for. It stays while working.
+global given buffer LIMIT byte
 
 -- What Source needs besides the project's own files: the library
 -- definitions that the program names.
@@ -236,24 +239,26 @@ fn runner connected std.gateway.Gateway, work rchan Job, done wchan bool = {
   var g = connected
   for job in work {
     match job {
-      Try text => trial (ref g) text
-      Update text => settle (ref g) text
+      Try => trial (ref g) given
+      Update => settle (ref g) given
     }
     working = false
     if !send done false then return
   }
 }
 
-fn ask job Job = {
+fn ask job Job, draft str = {
   if working then return
   working = true
+  trim given
+  for b in draft { push given b }
   select { send jobs job sent => assert sent }
 }
 
 fn compare = {
   trim reviewed
   for b in sys.text_editor.controls.draft () { push reviewed b }
-  ask Update { reviewed }
+  ask Update reviewed
 }
 
 -- ---- The window ----
@@ -312,7 +317,7 @@ fn left = {
       var text = buffer LIMIT byte
       for b in controls.draft () { push text b }
       say "Building..." text
-      ask Try { text }
+      ask Try text
     }
   }
   controls.controls ()

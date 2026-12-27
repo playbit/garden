@@ -728,6 +728,15 @@ overflow and bad references. Test forward references, signed limits and
 multiline sites against the compiler. The [placement comparison](measurements/checked-scalars.md)
 is complete. Add no second expression walk or stack allowance for Home.
 
+[`check_unit`](../src/sys/compiler/unit.g) does this when it is given a
+list to fill. It checks each constant of the first file as a named root,
+so one that fails leaves the others their values. The rest of the file
+has to parse, but a mistake inside a function hides no constant, unless
+the function binds more names than the compiler allows. It sees the one file. A constant that uses another namespace or
+a unit of the prelude is refused with that name.
+[`sys.compiler.constants`](../src/sys/compiler/constants.g) runs one such
+check in a program that ends with it.
+
 #### N8.4. Place values and check ownership and suspension
 
 Move storage lifetime, borrow and move checks, cleanup and coroutine
