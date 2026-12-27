@@ -1494,7 +1494,8 @@ sequenceDiagram
   show one file from each author. An assignment made with knowledge of the
   others comes after them. A concurrent one that arrives later can still
   take its place, so a reader that must not switch keeps the digest it
-  chose.
+  chose. Main has no assignment before its first save, and `exact` returns
+  `Missing` for it.
 - **An entry retains everything its revision contains.** To pin a
   revision, give it an entry. A copied digest retains nothing. When the
   disk is full the service removes file bodies that no entry's revision
