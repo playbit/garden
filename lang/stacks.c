@@ -1041,10 +1041,67 @@ static void graph_order(struct stacks* st) {
     }
 }
 
+static void raise_base(struct ginfo* gi, uint32_t base) {
+    if (gi->base < base)
+        gi->base = base;
+}
+
+/* Which stacks each instance runs on: static, a coroutine's own, or both
+ * when main's calls and a coroutine reach it. Every caller comes first. */
+static void graph_marks(struct stacks* st) {
+    struct checker* ck = st->ck;
+    for (uint32_t i = st->order_count; i > 0; i--) {
+        uint32_t      g = st->order[i - 1];
+        struct ginfo* gi = &st->ginfo[g];
+        if (!gi->dynamic)
+            gi->fixed = 1;
+        for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
+            struct ginfo* to = &st->ginfo[ck->edges[e].to];
+            if (ck->edges[e].go)
+                continue;
+            int inlined = co_inlined(st->co, ck->edges[e].to);
+            if (gi->dynamic && inlined)
+                to->dynamic = 1;
+            if (gi->fixed || !inlined)
+                to->fixed = 1;
+        }
+    }
+}
+
+/* The end of the static stacks that can hold values across a wait: those
+ * of main and of the suspending calls inlined into it. Only a suspending
+ * instance calls one. Without a root there is no main to wait. */
+static uint32_t held_stacks(struct stacks* st) {
+    struct checker* ck = st->ck;
+    uint32_t        held = st->globals;
+    if (!ck->root)
+        return held;
+    for (uint32_t i = st->order_count; i > 0; i--) {
+        uint32_t            g = st->order[i - 1];
+        const struct ginfo* gi = &st->ginfo[g];
+        if (!gi->fixed || !st->co->suspends[g])
+            continue;
+        uint32_t top = gi->base + gi->need;
+        if (top > held)
+            held = top;
+        for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
+            uint32_t to = ck->edges[e].to;
+            if (!ck->edges[e].go && st->co->suspends[to])
+                raise_base(&st->ginfo[to], top);
+        }
+    }
+    return held;
+}
+
 /* Each callee's base is above everything its callers use at once; the
  * program's count is the highest static base plus need. A spawned root
  * and its inlined calls run on their own stacks (co.c root_needs).
- * Count those statically only if a static call also reaches them. */
+ * Count those statically only if a static call also reaches them.
+ *
+ * The ordinary functions a coroutine calls still run on static stacks,
+ * and can run whenever main waits, wherever in its calls that is. They
+ * begin above everything main can hold then. Two of them never overlap in
+ * time, since neither waits. */
 static void graph_bases(struct stacks* st) {
     struct checker* ck = st->ck;
     /* The entry parameter is already live when initializers call into
@@ -1062,30 +1119,32 @@ static void graph_bases(struct stacks* st) {
         if (main && st->co->root[i])
             entry = 0; /* even the first invocation has its own stacks */
     }
+    graph_marks(st);
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
         st->ginfo[i].base = st->globals + (ck->gnodes[i].init ? entry : 0);
     }
+    uint32_t held_end = held_stacks(st);
     st->count = st->globals;
     st->count_at = 0;
     for (uint32_t i = st->order_count; i > 0; i--) {
-        uint32_t            g = st->order[i - 1];
-        const struct ginfo* gi = &st->ginfo[g];
-        int                 dynamic = gi->dynamic && !gi->fixed;
-        uint32_t            held = dynamic ? 0 : gi->need;
+        uint32_t      g = st->order[i - 1];
+        struct ginfo* gi = &st->ginfo[g];
+        if (!gi->fixed)
+            raise_base(gi, held_end);
+        uint32_t top = gi->base + (gi->fixed ? gi->need : 0);
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
-            uint32_t to = ck->edges[e].to;
-            if (!ck->edges[e].go) {
-                if (dynamic && co_inlined(st->co, to))
-                    st->ginfo[to].dynamic = 1;
-                else
-                    st->ginfo[to].fixed = 1;
-            }
-            if (gi->base + held > st->ginfo[to].base) {
-                st->ginfo[to].base = gi->base + held;
-            }
+            struct ginfo* to = &st->ginfo[ck->edges[e].to];
+            int           inlined = ck->edges[e].go || co_inlined(st->co, ck->edges[e].to);
+            /* What starts or runs on a coroutine's stacks leaves the bases
+             * that the same function has under main alone. */
+            if (inlined && to->fixed && (ck->edges[e].go || !gi->fixed))
+                continue;
+            raise_base(to, top);
+            if (gi->dynamic && !inlined)
+                raise_base(to, held_end);
         }
-        if (gi->base + held > st->count) {
-            st->count = gi->base + held;
+        if (top > st->count) {
+            st->count = top;
             st->count_at = g;
         }
     }

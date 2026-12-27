@@ -405,6 +405,7 @@ type Usage = rec
   cursor int,
   peak int,
   task bool,
+  on_task bool,
   child bool,
   named bool,
   original int,
@@ -728,8 +729,28 @@ fn bodies functions slice instance.Function, original slice int, templates view 
   ""
 }
 
+-- The end of the static stacks that main and its suspending calls can
+-- hold while they wait. Only a suspending body calls another.
+fn held_stacks functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int = {
+  var held = 0
+  for i in 0..ordered.len {
+    let id = ordered[ordered.len - 1 - i]
+    if paths[id].height != 0 || !functions[order[id - 1]].suspends then continue
+    let end = paths[id].base + paths[id].need
+    if held < end then held = end
+    let start = if id == 1 then first_body_call else paths[id].cursor
+    for edge in callees[start..paths[id + 1].cursor] {
+      let child = int edge.target
+      if child >= ssa.source.SPAWNED || !functions[order[child - 1]].suspends then continue
+      if paths[child].base < end then paths[child].base = end
+    }
+  }
+  held
+}
+
 -- Static callers run below every private allocation. A task
 -- still needs room for the static helpers it calls synchronously.
+-- They can run whenever main waits, so they begin above all it can hold.
 -- A spawned cell gets its own set of static stacks.
 fn stack_ranges globals int, message bool, functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int, str = {
   var count = globals
@@ -737,10 +758,13 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
     if int call.target >= ssa.source.SPAWNED then return 0, "spawn in initializer"
     if message then paths[int call.target].base = 1
   }
+  let held = held_stacks functions order ordered paths callees first_body_call
   for i in 0..ordered.len {
     let id = ordered[ordered.len - 1 - i]
     let f = functions[order[id - 1]]
     if paths[id].base < f.base then paths[id].base = f.base
+    let on_task = paths[id].task || paths[id].on_task
+    if on_task && paths[id].base < held then paths[id].base = held
     let end = paths[id].base + (if paths[id].height == 0 then paths[id].need else 0)
     if globals + end > input.STACKS then return 0, "data stack capacity"
     if count < globals + end then count = globals + end
@@ -749,6 +773,7 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
       if int edge.target >= ssa.source.CHILD then continue
       let child = int edge.target % ssa.source.SPAWNED
       if paths[child].base < end then paths[child].base = end
+      if on_task && int edge.target < ssa.source.SPAWNED && functions[order[child - 1]].suspends then paths[child].on_task = true
     }
   }
   count, ""
