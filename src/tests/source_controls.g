@@ -364,7 +364,8 @@ fn mounted -> std.fs.Root = {
   assert randombytes id && randombytes epoch
   let tx, rx = channel fs.Attach 1
   let _, requests = channel volume.Request 1
-  service = spawn prog volume.main "files" volume.Start { rx, id, 2, try decode fs.Epoch epoch, false, requests }
+  let _, links = channel sys.fs.peer.Ends 1
+  service = spawn prog volume.main "files" volume.Start { rx, id, 2, try decode fs.Epoch epoch, false, requests, links }
   fs.Root { tx }
 }
 
