@@ -2,10 +2,13 @@
 -- is the mounted filesystem: a whole plain project, or a collection's
 -- catalogue. The others show one branch's or one exact revision's files.
 -- Sessions on the same view share it, and the last to leave gives it back.
+-- Files that were opened earlier can read what a branch showed then, so
+-- `seen` keeps it when a branch comes back with fewer saves.
 type View = rec
   branch int,
   digest std.fs.Digest,
   shown Groups,
+  seen Groups,
   root int,
   sessions int
 
@@ -142,6 +145,8 @@ fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
     } else return fs.Missing, -1
   }
   next.shown = packed ready
+  next.seen = next.shown
+  if next.branch == 0 && !retention.intact next.shown then return fs.Missing, -1
   var slot = -1
   for i in 1..VIEWS {
     if slots[i].sessions == 0 then slot = i else if blobs.same slots[i].digest name then {

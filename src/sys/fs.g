@@ -520,6 +520,10 @@ fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int,
     }
     epoch_archive.install saved true
   } else publication.local command saved true sync
+  if result != fs.Ok && collection.active && f.fields & archive.BODY != 0 && !inlinebody then {
+    copies.rows[copies.rows.len - 1].fresh = true
+    retention.forget ()
+  }
   if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }
@@ -994,11 +998,9 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if found.status == blobs.Unavailable then {
       found = blobs.descriptor (blobs.cachekey port.blob) port.blob
       cached = found.status == blobs.Ok
-      if cached then {
-        leases[slot].payload = Some port.blob
-        cache.touch port.blob
-      }
+      if cached then cache.touch port.blob
     }
+    if found.status == blobs.Ok then leases[slot].payload = Some port.blob
     ready = status found.status
     info = fs.FileInfo { blob = port.blob, descriptor = found.pin.descriptor }
   }
@@ -1369,7 +1371,7 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
-  if branch.mode == branch.FORK then return if collection.older then branch.create branch.id else fs.Denied
+  if project then { let _ = retention.reserve () }
   journal.replay ()
 }
 

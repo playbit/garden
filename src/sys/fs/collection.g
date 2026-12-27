@@ -192,10 +192,30 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   checked
 }
 
--- Store the record, once this instance can read all that it names.
-fn record c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status = {
+-- Store the record, once this instance can read all that it names. Only a
+-- close can be written without the reserve. A refused write sweeps,
+-- which leaves the groups from this one on.
+fn record c ref publication.Command, saved ref Saved, groups int, sync bool -> std.fs.Status = {
   if peer.lacking c then return std.fs.Unavailable
-  group_wire.install c saved (buffer resolver.Stamp) sync
+  retention.writing = groups + 1
+  retention.closing = c.link.branch == 0 && saved.op == std.fs.DELETE
+  let room = if retention.closing then 0 else retention.reserve ()
+  let r = if room < 0 then status (blobs.failure room) else group_wire.install c saved (buffer resolver.Stamp) sync
+  retention.writing = 0
+  retention.closing = false
+  r
+}
+
+-- Does the store have what these new bodies select? A peer's record can name
+-- saves that this device has swept, but no session here can bring them back.
+fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
+  var next = views.Groups { }
+  for i in 0..changes.len {
+    let f = ref changes[i]
+    if !resolver.same f.fields.body.stamp stamp then continue
+    if let tips = revision.named f.fields.body then retention.hold tips next
+  }
+  retention.intact next
 }
 
 -- Could these saves have more files than fit?
@@ -256,8 +276,9 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   }
   let nodes, links = tree.spare 1
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
+  if own && c.link.branch == 0 && !selectable publication.facts[start..start + changes] publication.groups[groups].edit.stamp then return fs.Missing
   if writing then {
-    let r = record c saved sync
+    let r = record c saved groups sync
     if r != fs.Ok then return r
   }
   if !own then remember groups c saved.op viewrows viewheads else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
@@ -278,7 +299,9 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     projection.installview view projection.otherrows projection.otherheads viewrows viewheads count gen
     projection.otherrows = viewrows
     projection.otherheads = viewheads
-    views.slots[view].shown = views.packed ready
+    let slot = ref views.slots[view]
+    slot.shown = views.packed ready
+    for j in 0..slot.seen.bits.len { slot.seen.bits[j] = slot.seen.bits[j] | slot.shown.bits[j] }
   }
   publication.rows = rows
   projection.currentheads = heads
@@ -302,7 +325,7 @@ fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, grou
   if history.len == 0 then older = c.link.plain
   if publication.groups.len == groups then {
     if writing then {
-      let r = record c saved sync
+      let r = record c saved groups sync
       if r != fs.Ok then return r
     }
     push history (copy saved)
@@ -321,6 +344,7 @@ fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status 
   let status = acceptlocal c saved
   let result = commit status c saved groups facts true true sync
   revision.recent = None
+  if result == std.fs.Ok && c.link.branch == 0 then { let _ = retention.reserve () }
   result
 }
 
