@@ -13,17 +13,23 @@ global jobs opt wchan Job
 global bindings buffer byte
 
 global note buffer 512 byte
+
+-- The draft that note is about. An edit makes it untrue.
+global about buffer LIMIT byte
 global working bool
 
 -- The program on screen, from a draft that Source checked.
 type Running = rec cell u32, incarnation u64
 
 global running Running
-global tried u64
+global tried buffer LIMIT byte
 
 fn say text str = {
   trim note
   for b in text { if note.len < 512 then push note b }
+  trim about
+  for b in sys.text_editor.controls.draft () { push about b }
+  std.ui.again ()
 }
 
 -- ---- The gateway ----
@@ -57,6 +63,11 @@ fn bind g ref std.gateway.Gateway, name str = {
   loop {
     assert std.gateway.source g std.gateway.SourceHash 0 "" "main" name "" ""
     if (answer g).status == 0 then break
+    -- Once one name is there the Mac has imported them all.
+    if bindings.len > 3 then {
+      print "controls: no definition " name "\n"
+      panic "bindings"
+    }
     std.time.sleep 200000000
   }
   sys.review.put (ref bindings) name
@@ -93,6 +104,8 @@ fn trial g ref std.gateway.Gateway, text str = {
     if sent < set.len then continue
     let old = running
     running = Running { r.cell, r.incarnation }
+    trim tried
+    for b in text { push tried b }
     if old.incarnation != 0 then {
       assert std.gateway.stop g old.cell old.incarnation
       let _ = answer g
@@ -173,6 +186,7 @@ fn settle g ref std.gateway.Gateway = {
   var text = buffer LIMIT byte
   for b in review.planned[f.bytes.start..f.bytes.end] { push text b }
   controls.replace 0 document.field.len text
+  controls.mark 0 0
   controls.rebase "reader.g" upstream
   arrived = false
   trim answers
@@ -203,6 +217,9 @@ fn ask job Job = {
 global save bool
 global publish bool
 
+-- Another program saves its own change to the same file.
+global elsewhere bool
+
 const FOG u64 = 0x3C003B1A3B1A3B1A
 
 fn shown s sys.review.Span -> str = if s.present then sys.review.texts[s.start..s.end] else "(removed)"
@@ -215,7 +232,7 @@ fn choices = {
       use std.ui sys.text_editor
       if item.kind != review.Conflict || !review.same item.key answers[i].key then continue
       ui.key (2000 + i)
-      ui.box { w = ui.FILL, pad = 10, gap = 6, radius = 6, color = text_editor.PAPER } {
+      ui.box { w = ui.FILL, gap = 6 } {
         ui.text "Both you and the original changed this." text_editor.INK
         ui.para (shown item.pieces[review.SOURCE]) text_editor.INK
         ui.para (shown item.pieces[review.TARGET]) text_editor.INK
@@ -247,7 +264,6 @@ fn left = {
     if text_editor.button 3 "Try" true && !working then {
       var text = buffer LIMIT byte
       for b in controls.draft () { push text b }
-      tried = document.field.version
       say "Building..."
       ask Try { text }
     }
@@ -260,7 +276,7 @@ fn left = {
   choices ()
   controls.code ()
   if document.changed then text_editor.compare ()
-  if note.len > 0 then ui.para note text_editor.INK
+  if note.len > 0 && controls.same about (controls.draft ()) && !controls.same note controls.now.fault then ui.para note text_editor.INK
   ui.text (if document.dirty () then "Unsaved changes" else "Saved") text_editor.DIM
 }
 
@@ -269,9 +285,10 @@ fn right = {
   ui.box { w = ui.FILL, h = ui.FILL, gap = 8 } {
     ui.box { row = true, w = ui.FILL, gap = 8, h = 28, across = ui.Center } {
       ui.box { w = ui.FILL } {
-        ui.text (if running.incarnation == 0 then "Not running" else if tried == sys.text_editor.document.field.version then "Running this draft" else "Running an earlier draft") sys.text_editor.INK
+        ui.text (if running.incarnation == 0 then "Not running" else if sys.text_editor.controls.same tried (sys.text_editor.controls.draft ()) then "Running this draft" else "Running an earlier draft") sys.text_editor.INK
       }
       if !publish && sys.text_editor.button 9 "Publish a Fix" false then publish = true
+      if !elsewhere && sys.text_editor.button 10 "Edit Elsewhere" false then elsewhere = true
     }
     if running.incarnation != 0 then ui.show running.cell false { w = ui.FILL, h = ui.FILL }
   }
@@ -304,8 +321,12 @@ fn write s ref std.fs.Session, path str, text str -> std.fs.FileInfo = {
   use std.fs
   let f = fs.open s path fs.WRITE (fs.any ())
   assert f.status == fs.Ok
-  let status, n = fs.write s f.file 0 text
-  assert status == fs.Ok && n == text.len
+  var offset = 0
+  while offset < text.len {
+    let status, n = fs.write s f.file offset text[offset..text.len]
+    assert status == fs.Ok && n > 0
+    offset = offset + n
+  }
   let closed = fs.close s f.file fs.SYNC (std.session.request ())
   assert closed.status == fs.Ok
   closed.info
@@ -314,26 +335,24 @@ fn write s ref std.fs.Session, path str, text str -> std.fs.FileInfo = {
 -- An ordinary program. Its size is a number and its line height follows.
 const PROGRAM str = "-- A page to read. Its look is these constants and nothing else.\n\n-- The text's size, in points.\nconst FONT_SIZE int = 14 -- try 20\n\nconst LINE_HEIGHT int = FONT_SIZE * 3 / 2\n\nconst MARGIN int = 32\n\nconst INK u64 = 0x3C00000000000000\nconst PAPER u64 = 0x3C003C003C003C00\n\nfn line text str = {\n  use std.ui\n  ui.box { w = ui.FILL, h = LINE_HEIGHT, along = ui.Center } { ui.label text INK FONT_SIZE false }\n}\n\nfn page = {\n  use std.ui\n  ui.box { w = ui.FILL, h = ui.FILL, pad = MARGIN, color = PAPER } {\n    line \"In the gardn\"\n    line \"\"\n    line \"The rain had stopped before dawn.\"\n    line \"Water still ran along the stones.\"\n    line \"She set the kettle down and went\"\n    line \"out to see what had come up.\"\n  }\n}\n\nfn main startup std.start.Grants = {\n  use std.ui\n  var grants = startup\n  var w = ui.window (ref grants)\n  loop {\n    if ui.due () then ui.frame (ref w) { page () } else ui.handle (try recv w.inbox)\n  }\n}\n"
 
--- The author's next version corrects a word and draws larger text.
-fn fixed -> buffer LIMIT byte = {
+fn swapped text str, old str, new str -> buffer LIMIT byte = {
   var out = buffer LIMIT byte
   var i = 0
-  while i < PROGRAM.len {
-    if PROGRAM.len - i >= 5 && std.ap.equal PROGRAM[i..i + 5] "gardn" then {
-      for b in "garden" { push out b }
-      i = i + 5
-    } else if PROGRAM.len - i >= 5 && std.ap.equal PROGRAM[i..i + 5] "= 14 " then {
-      for b in "= 16 " { push out b }
-      i = i + 5
+  while i < text.len {
+    if text.len - i >= old.len && std.ap.equal text[i..i + old.len] old then {
+      for b in new { push out b }
+      i = i + old.len
     } else {
-      push out PROGRAM[i]
+      push out text[i]
       i = i + 1
     }
   }
   out
 }
 
--- From here on the editor's session reaches this one file.
+-- The author's next version corrects a word and draws larger text.
+fn fixed -> buffer LIMIT byte = swapped (swapped PROGRAM "gardn" "garden") "= 14 " "= 16 "
+
 fn main startup rchan std.gateway.Boot = {
   use sys.text_editor.document sys.text_editor sys.text_editor.controls std.ui std.fs
   let opened = std.gateway.open startup
@@ -341,7 +360,7 @@ fn main startup rchan std.gateway.Boot = {
   let link = home.gateway
   var g = try link
   sys.review.put (ref bindings) "G1\n"
-  for i in 0..13 { bind (ref g) (needs i) }
+  for i in 0..10 { bind (ref g) (needs i) }
   var root = mounted ()
   let _, all = fs.session (ref root)
   var owner = try all
@@ -361,6 +380,7 @@ fn main startup rchan std.gateway.Boot = {
   let _ = spawn coro runner g work (clone done)
   let _ = spawn coro controls.checker path checks done
   var w = ui.windowon (clone home.out) (clone home.inbox)
+  var other = false
   loop {
     if controls.stale () then {
       controls.busy = true
@@ -378,6 +398,12 @@ fn main startup rchan std.gateway.Boot = {
       arrived = true
       ui.again ()
     }
+    if elsewhere && !other then {
+      other = true
+      write (ref owner) "Reader/reader.g" (swapped PROGRAM "= 32" "= 48")
+      print "controls: edited elsewhere\n"
+      ui.again ()
+    }
     if ui.due () then ui.frame (ref w) {
       screen ()
     } else select {
@@ -392,16 +418,13 @@ fn main startup rchan std.gateway.Boot = {
 
 fn needs i int -> str = match i {
   0 => "std.start.Grants"
-  1 => "std.ui.window"
-  2 => "std.ui.due"
-  3 => "std.ui.frame"
-  4 => "std.ui.handle"
-  5 => "std.ui.box"
-  6 => "std.ui.label"
-  7 => "std.ui.FILL"
-  8 => "std.ui.Box"
-  9 => "std.ui.Center"
-  10 => "std.scene.Msg"
-  11 => "std.ui.Alignment"
-  _ => "std.ui.Window"
+  1 => "std.ui.Alignment"
+  2 => "std.ui.Box"
+  3 => "std.ui.FILL"
+  4 => "std.ui.box"
+  5 => "std.ui.due"
+  6 => "std.ui.frame"
+  7 => "std.ui.handle"
+  8 => "std.ui.label"
+  _ => "std.ui.window"
 }

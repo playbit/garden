@@ -2111,7 +2111,7 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       s.root = i
       unmark s
       var why = buffer byte
-      if check_root s p input b scope names args sites Named covered programs (Some rows) why != 0 then constants.refuse rows input s.definitions[i] why[0..why.len]
+      if check_root s p input b scope names args sites Named covered programs rows why != 0 then constants.refuse rows input s.definitions[i] why[0..why.len]
     }
     return 0
   }

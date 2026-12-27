@@ -12,11 +12,11 @@ type Rows = buffer ROWS compiler.constants.Constant
 -- What the compiler said of one text. Fault says why there are no rows.
 type Checked = rec rows Rows, fault buffer 256 byte, more bool
 
--- The last check, of the field's text at this version. Offsets hold for
--- that text alone, so an older check shows values and changes nothing.
+-- The last check and the text it was of. Offsets hold for that text
+-- alone, so once the draft is another it shows values and changes nothing.
 global now Checked
 
-global version u64
+global seen buffer document.LIMIT byte
 global any bool
 global busy bool
 
@@ -31,7 +31,7 @@ global names buffer ROWS buffer 64 byte
 
 fn same a str, b str -> bool = std.ap.equal a b
 fn draft -> str = document.text[0..document.field.len]
-fn current -> bool = any && !busy && version == document.field.version && now.fault.len == 0
+fn current -> bool = any && !busy && same seen (draft ()) && now.fault.len == 0
 
 fn find c ref Checked, name str -> int = {
   for i in 0..c.rows.len { if same c.rows[i].name name then return i }
@@ -60,12 +60,12 @@ fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
   for _ in asks {
     var text = buffer document.LIMIT byte
     for b in draft () { push text b }
-    let was = document.field.version
     let c = check path text
     if !any then for b in text { push original b }
     if !any then first = c
     now = c
-    version = was
+    trim seen
+    for b in text { push seen b }
     any = true
     busy = false
     for row in c.rows {
@@ -78,7 +78,7 @@ fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
   }
 }
 
-fn stale -> bool = document.loaded && !busy && !(any && version == document.field.version)
+fn stale -> bool = document.loaded && !busy && !(any && same seen (draft ()))
 
 -- The project's source is another text from now on.
 fn rebase path str, text str = {
@@ -157,16 +157,19 @@ global giving buffer 64 byte
 
 fn controls = {
   use std.ui
-  ui.box { w = ui.FILL, gap = 6 } {
+  ui.box { w = ui.FILL, gap = 16 } {
     for i in 0..names.len {
       ui.key (1000 + i)
-      ui.box { w = ui.FILL, pad = 10, gap = 6, radius = 6, color = PAPER } { control names[i] }
+      ui.box { w = ui.FILL, gap = 6 } { control names[i] }
     }
     if now.fault.len > 0 then ui.para now.fault INK
     if now.more then ui.text "This file has more constants than fit here." DIM
   }
 }
 
+-- A check takes a few milliseconds. The line stays as the last one left
+-- it, so it does not blink with every key. A press changes the draft only
+-- while the check is of the draft.
 fn control name buffer 64 byte = {
   use std.ui compiler.constants
   let i = find (ref now) name
@@ -178,31 +181,30 @@ fn control name buffer 64 byte = {
     return
   }
   let c = now.rows[i]
-  let able = current ()
   ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
     ui.box { w = 150 } { ui.cut name INK ui.Start }
-    if c.form == constants.Literal && now.fault.len == 0 && button 1 "-" false then press name (-1)
+    if c.form == constants.Literal && button 1 "-" false then press name (-1)
     var value = buffer 20 byte
     if c.form != constants.Refused then decimal (ref value) c.value
-    ui.box { w = 60, across = ui.Center } { ui.text value (if able then INK else DIM) }
-    if c.form == constants.Literal && now.fault.len == 0 && button 2 "+" false then press name 1
-    if c.form == constants.Computed && able && button 3 "Replace..." false then {
+    ui.box { w = 60, across = ui.Center } { ui.text value INK }
+    if c.form == constants.Literal && button 2 "+" false then press name 1
+    if c.form == constants.Computed && button 3 "Replace..." false then {
       giving = name
       ui.again ()
     }
     ui.box { w = ui.FILL } { }
-    restore c able
-    if able && button 5 "View Source" false then {
+    restore c
+    if button 5 "View Source" false && current () then {
       source = true
       show = true
       mark c.start c.end
     }
   }
   if c.form == constants.Refused then ui.para c.why DIM
-  if c.form == constants.Computed && able then {
+  if c.form == constants.Computed then {
     ui.box { row = true, gap = 6 } {
       ui.text "Worked out from" DIM
-      ui.text (draft ())[c.first..c.end] INK
+      ui.text seen[c.first..c.end] INK
     }
     if same giving name then give c
   }
@@ -216,7 +218,7 @@ fn give c compiler.constants.Constant = {
   ui.box { row = true, gap = 8, across = ui.Center } {
     ui.text "Replace the expression with the number" INK
     ui.text value INK
-    if button 6 "Replace" false then {
+    if button 6 "Replace" false && current () then {
       trim giving
       replace c.first c.end value
     }
@@ -227,13 +229,13 @@ fn give c compiler.constants.Constant = {
   }
 }
 
-fn restore c compiler.constants.Constant, able bool = {
+fn restore c compiler.constants.Constant = {
   let i = find (ref first) c.name
-  if i < 0 || !able then return
+  if i < 0 then return
   let old = first.rows[i]
   let text = original[old.first..old.end]
-  if same text (draft ())[c.first..c.end] then return
-  if button 4 "Restore" false then replace c.first c.end text
+  if same text seen[c.first..c.end] then return
+  if button 4 "Restore" false && current () then replace c.first c.end text
 }
 
 -- The definition is selected when the text appears, and has the keys.

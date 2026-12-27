@@ -21,7 +21,9 @@ class Instance:
         return subprocess.check_output([BUILD / "garden", op, "-n", self.name, *args], cwd=ROOT, text=True, timeout=120)
 
     def boot(self, tree):
-        self.garden("boot", "offscreen=1", "incognito=1", "network=0", "service=0",
+        # Source keeps 561 MiB after a review, and by default a program
+        # that draws has too little left to be built (docs/source.md).
+        self.garden("boot", "mem=4096", "offscreen=1", "incognito=1", "network=0", "service=0",
                     "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4", "fs=5",
                     "_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                     EDITOR, "_build/apps/gpu.g.bin", "_build/apps/fs.g.bin")
@@ -32,20 +34,20 @@ class Instance:
         assert ": fault:" not in text and "panic" not in text, text[-3000:]
         return text
 
-    def said(self, marker, count, timeout=60):
+    def said(self, marker, count, timeout=25):
         until = time.monotonic() + timeout
         while self.log().count(marker) < count:
-            assert time.monotonic() < until, (marker, self.log()[-3000:])
+            assert time.monotonic() < until, (marker, self.log()[-700:])
             time.sleep(.02)
 
-    def wait(self, *patterns, absent=(), timeout=20):
+    def wait(self, *patterns, absent=(), timeout=10):
         """Return the tree once it has every pattern and none of absent."""
         until = time.monotonic() + timeout
         while True:
             tree = self.garden("tree")
             if all(re.search(p, tree) for p in patterns) and not any(re.search(p, tree) for p in absent):
                 return tree
-            assert time.monotonic() < until, (patterns, absent, re.findall(r'"([^"]*)"', tree), self.log()[-1500:])
+            assert time.monotonic() < until, (patterns, absent, re.findall(r'"([^"]*)"', tree), self.log()[-300:])
             time.sleep(.05)
 
     def places(self, label):
@@ -75,9 +77,18 @@ class Instance:
         for c in text:
             self.garden("input", f"key 30 down {ord(c)} {c.encode().hex()}", f"key 30 up {ord(c)}")
 
+    def undo(self, pattern):
+        """Take steps back until the source has pattern again."""
+        for _ in range(60):
+            if re.search(pattern, self.garden("tree")):
+                return
+            self.garden("input", "key 125 down", f"key 44 down {ord('z')}", f"key 44 up {ord('z')}", "key 125 up")
+            time.sleep(.05)
+        raise AssertionError(pattern)
+
     def shot(self, name):
         if self.out:
-            self.garden("screenshot", str(self.out / (name + ".png")))
+            self.garden("shot", "-f", str(self.out / (name + ".png")))
 
 
 def value(name, number):
@@ -95,7 +106,7 @@ def exercise(g):
         g.said("controls: started a draft", drafts)
         g.wait('"Running this draft"', '"In the gard')
 
-    g.wait('"FONT_SIZE"', '"LINE_HEIGHT"', '"MARGIN"', value("FONT_SIZE", 14), value("LINE_HEIGHT", 21), '"Saved"', timeout=90)
+    g.wait('"FONT_SIZE"', '"LINE_HEIGHT"', '"MARGIN"', value("FONT_SIZE", 14), value("LINE_HEIGHT", 21), '"Saved"', timeout=45)
     run()
     g.shot("1-original")
 
@@ -116,6 +127,75 @@ def exercise(g):
     g.wait(value("FONT_SIZE", 24), value("LINE_HEIGHT", 36), '"const FONT_SIZE int = 24 -- try 20')
     run()
     g.shot("3-typed")
+    g.click("Save")
+    g.said("controls: saved 0", 1)
+    g.wait('"Saved"')
+
+    # Restore puts back what the project's source has, and nothing else.
+    g.click("Restore", "FONT_SIZE")
+    g.wait(value("FONT_SIZE", 14), value("LINE_HEIGHT", 21), '"const FONT_SIZE int = 14 -- try 20')
+
+    # An expression stays until a person gives it up.
+    g.click("Replace...", "LINE_HEIGHT")
+    g.wait('"Replace the expression with the number"', r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2')
+    g.shot("4-computed")
+    g.click("Keep")
+    g.wait(r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2', absent=('"Replace the expression',))
+    g.click("Replace...", "LINE_HEIGHT")
+    g.click("Replace")
+    g.wait('"const LINE_HEIGHT int = 21')
+    g.click("+", "FONT_SIZE")
+    g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 21))
+    g.click("Restore", "LINE_HEIGHT")
+    g.wait(r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2', value("LINE_HEIGHT", 22))
+
+    # Text that is no G leaves no control. The program that runs stays.
+    g.click("View Source", "MARGIN")
+    g.wait('"const MARGIN int = 32')
+    g.write("const MARGIN int = = 3")
+    g.wait('"E001 reader.MARGIN:1', absent=(r'"\+"',))
+    g.click("Try")
+    g.said("controls: refused", 1)
+    g.wait('"In the gardn"', '"Running an earlier draft"')
+    g.shot("5-invalid")
+    g.undo('"const MARGIN int = 32')
+    g.click("View Source", "MARGIN")
+    g.write("const MARGIN int = LOST")
+    g.wait('"E007 reader.MARGIN:1 Unresolved LOST', value("FONT_SIZE", 15), r'"\+"')
+    g.undo('"const MARGIN int = 32')
+
+    # A definition that its author took away does not come back by itself.
+    g.click("View Source", "MARGIN")
+    g.write("-- none")
+    g.wait('"No longer in this file"')
+    g.shot("6-removed")
+    g.undo('"const MARGIN int = 32')
+
+    # Another program saved first. The draft survives and nothing is lost
+    # until a person has compared the two.
+    g.click("Edit Elsewhere")
+    g.said("controls: edited elsewhere", 1)
+    g.click("Save")
+    g.wait('"Newer file"')
+    g.shot("7-newer")
+    g.click("Keep draft")
+    g.click("Save")
+    g.said("controls: saved 0", 2)
+    g.wait('"Saved"', value("FONT_SIZE", 15))
+
+    # The original corrects a word and changes the same number.
+    g.click("Publish a Fix")
+    g.click("Review Update")
+    g.wait('"Both you and the original changed this."')
+    g.shot("8-update")
+    g.click("Keep Mine")
+    g.said("controls: took the update", 1)
+    g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 22))
+    run()
+    g.wait('"In the garden"')
+    g.shot("9-updated")
+    g.click("Restore", "FONT_SIZE")
+    g.wait(value("FONT_SIZE", 16), value("LINE_HEIGHT", 24))
 
 
 def main():
@@ -130,12 +210,22 @@ def main():
         tree.mkdir()
         for file in ("prelude.g", "sys.g", "std.g"):
             shutil.copy(ROOT / "src" / file, tree)
-        shutil.copytree(ROOT / "src/std", tree / "std")
+        # A draft and the two programs the editor starts are built from here.
+        for name in ("std", "sys/compiler", "sys/fs", "sys/fs.g", "sys/home/drawings/volume.g"):
+            source, target = ROOT / "src" / name, tree / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target, ignore=shutil.ignore_patterns("*.binary.g"))
+            else:
+                shutil.copy(source, target)
         g = Instance(Path(directory).name, args.out)
         try:
             g.boot(tree)
             exercise(g)
             print("\n".join(re.findall(r"controls: .*", g.log())))
+        except Exception:
+            print(g.console.read_text(errors="replace")[-4000:])
+            raise
         finally:
             subprocess.run([BUILD / "garden", "halt", "-n", g.name], cwd=ROOT, capture_output=True, timeout=60)
 
