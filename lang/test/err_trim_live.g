@@ -12,6 +12,11 @@
 -- expect: E022 inner:5 Shrunk p.items under c
 -- expect: E022 lent:3 Shrunk z.rows is read out of z
 -- expect: E022 stored:5 Shrunk own under a reference into it held elsewhere
+-- expect: E022 whole:6 Shrunk x under a reference into it held elsewhere
+-- expect: E022 moved:7 Shrunk x under c
+-- expect: E022 returned:5 Shrunk p.items under c
+-- expect: E022 result:2 Shrunk rows under c
+-- expect: E022 handed:2 Shrunk rows under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -118,4 +123,43 @@ fn stored rows ref buffer C = {
   h.c = if rows.len == 1 then ref rows[0] else ref own[0]
   trim own
   h.c.a = 1
+}
+fn whole rows ref buffer C = {
+  var h = Held { ref rows[0] }
+  var own = buffer C
+  push own C { 1 }
+  h = Held { ref own[0] }
+  let x = ref own
+  trim x
+  h.c.a = 1
+}
+fn moved rows ref buffer C = {
+  var h = Pool { }
+  push h.more C { rows.len }
+  push h.items C { 1 }
+  var c = ref h.more[0]
+  c = ref h.items[0]
+  let x = ref h.items
+  trim x
+  c.a = 1
+}
+fn same h ref Pool -> ref Pool = h
+fn returned rows ref buffer C = {
+  var h = Pool { }
+  push h.items C { rows.len }
+  let p = same h
+  let c = ref h.items[0]
+  trim p.items
+  c.a = 1
+}
+fn echo rows ref buffer C -> ref buffer C = rows
+fn result rows ref buffer C = {
+  let c = ref rows[0]
+  trim (echo rows)
+  c.a = 1
+}
+fn handed rows ref buffer C = {
+  let c = ref rows[0]
+  empty (echo rows)
+  c.a = 1
 }

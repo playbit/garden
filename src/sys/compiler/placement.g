@@ -929,13 +929,13 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.shrink != 0 then {
           let shared = loan.shrink == instance.STATIC
           var live = if shared then loan.live else overlaps t loan loan.live
-          if live != 0 && t.loans[int live - 1].token == 0 && t.loans[int live - 1].by_address then {
+          if live != 0 && (!shared || loan.invalidated) && t.loans[int live - 1].token == 0 && t.loans[int live - 1].by_address then {
             if site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else types.detail t 22 "shrink under held reference" site.token 0 0
             live = 0
           }
           let held_id = if shared then loan.held else overlaps t loan loan.held
           if if shared then loan.invalidated else live != 0 || held_id != 0 then {
-            var token = site.token
+            var token = if site.token == 0 then loan.root_name else site.token
             if shared then {
               let conflict = if live != 0 then live else held_id
               let def = if conflict == 0 then loan.definition else t.loans[int conflict - 1].definition
@@ -1011,6 +1011,43 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   }
 }
 
+-- A trim through a returned reference has its root only now. A
+-- global has its own check. Without a single root, refuse the trim
+-- if another reference is live. The callee's fields may be those of
+-- a nested record, so its trim counts for the whole root.
+fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, item ref instance.Loan = {
+  let root = t.loans[int item.shrink_root - 1]
+  item.shrink_root = 0
+  item.root_name = root.root_name
+  item.field = root.field
+  item.wide = item.when_called != 0
+  if !root.wide && !root.far && root.local != 0 && root.local != instance.PARTIAL && root.sources == 0 then {
+    item.shrink = root.local
+    item.outer_count = root.local - 1
+    return
+  }
+  if !root.wide && !root.far && root.local == 0 && root.sources != 0 && root.sources & root.sources - 1 == 0 then {
+    var slot = u16 1
+    while root.sources != u32 1 << u32 (slot - 1) { slot = slot + 1 }
+    item.shrink = slot
+    item.through_parameter = true
+    return
+  }
+  if item.when_called != 0 then {
+    let start = q.functions[int item.when_called - 1].shrinks
+    if start == 0 || effects[int start - 1 + int item.argument] == 0 then item.live = 0
+  }
+  while !root.wide && !root.far && root.definition == 0 && !root.static_data && item.live != 0 {
+    let live = t.loans[int item.live - 1]
+    if live.receiver == 0 || live.receiver != item.receiver then q.unchecked_trim = true
+    item.live = live.live
+  }
+  item.shrink = instance.STATIC
+  item.when_called = 0
+  item.live = 0
+  item.held = 0
+}
+
 -- Each source precedes the use that depends on it. Only an
 -- argument that can reach the result contributes to its lifetime.
 -- A single result with distinct possible roots is wide.
@@ -1052,11 +1089,15 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       }
       continue
     }
+    if item.shrink == instance.PARTIAL then {
+      late_root q t effects item
+      t.loans[i] = item
+    }
     if item.shrink == instance.STATIC then {
       let definition = if item.shrink_root == 0 then u32 0 else t.loans[int item.shrink_root - 1].definition
       if item.global_only then {
         let root = t.loans[int item.shrink_root - 1]
-        if root.wide || root.far then t.loans[i].invalidated = true else if definition == 0 then q.unchecked_trim = true
+        if root.wide || root.far then t.loans[i].invalidated = item.receiver == 0 else if definition == 0 && item.receiver == 0 then q.unchecked_trim = true
       }
       var mask = global_bit t tree definition
       if item.when_called != 0 then {
@@ -1132,7 +1173,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       if source.block_result != 0 then item.block_result = source.block_result
       item.far = item.far || source.far
       item.sources = source.sources
-      if item.field == 0 && !item.far then item.field = source.field
+      if item.field == 0 && !item.far && !item.whole then item.field = source.field
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict

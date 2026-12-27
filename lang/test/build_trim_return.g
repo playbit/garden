@@ -74,6 +74,27 @@ fn fresh rows ref buffer C = {
   let c = ref rows[0]
   c.a = 11
 }
+-- An option around the record keeps its fields apart too.
+fn option p opt ref Pool = {
+  let h = try p
+  let c = ref h.more[0]
+  trim h.items
+  c.a = 12
+}
+-- A returned reference has the root of the argument it came from.
+fn find bags ref buffer Bag, i int -> ref Bag = ref bags[i]
+fn count bags view Bag -> int = bags.len
+fn found bags ref buffer Bag = {
+  assert count bags[0..1] == 1
+  let r = find bags 0
+  trim r.items
+}
+fn lent h ref Pool = {
+  let r = ref h
+  let c = ref r.more[0]
+  clear r.items
+  c.a = 13
+}
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -115,6 +136,15 @@ fn main = {
   push bags[0].items C { 2 }
   row bags
   assert bags[0].items.len == 0
+  push h.items C { 4 }
+  option h
+  assert h.items.len == 0 && h.more[0].a == 12
+  push bags[0].items C { 5 }
+  found bags
+  assert bags[0].items.len == 0
+  push h.items C { 6 }
+  lent h
+  assert h.items.len == 0 && h.more[0].a == 13
   print "trim ok\n"
   exit 0
 }
