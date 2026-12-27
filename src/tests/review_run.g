@@ -109,7 +109,7 @@ fn revisions bindings str = {
 
 -- What Home may not ask for, and a selection that is not what it says.
 fn refusals g ref std.gateway.Gateway, set str, large str = {
-  use std.gateway
+  use std.gateway sys.review
   assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive 0 "app.main" set (sha256 set) 0))).status == REFUSED
   assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" set (sha256 set) 0))).status == REFUSED
   let last = gateway.next 0 large.len
@@ -123,16 +123,18 @@ fn refusals g ref std.gateway.Gateway, set str, large str = {
   other[other.len - 9] = other[other.len - 9] ^ 1
   let changed = tell g other
   let named = tell g (gateway.preview "weather" set (sha256 set) 0)
-  assert named.status < 0 && named.incarnation == 0 && sys.review.said.len > 0
+  assert named.status < 0 && named.incarnation == 0 && review.same review.said[0..review.said.len] "source: weather is not a program\n"
   assert changed.status < 0 && changed.incarnation == 0
   print "review: refused what Home may not ask for\n"
 }
 
--- The refs, sessions and installed roots that Source has.
+-- The head of main, the sessions and the installed roots that Source has.
 fn kept g ref std.gateway.Gateway -> buffer byte = {
   var out = buffer byte
-  for i in 0..2 {
-    assert std.gateway.source g (if i == 0 then std.gateway.SourceSessions else std.gateway.SourceInstalled) 0 "" "" "" "" ""
+  for i in 0..3 {
+    use std.gateway
+    let sent = if i == 0 then gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" "main" "" "" "" else gateway.source g (if i == 1 then gateway.SourceSessions else gateway.SourceInstalled) 0 "" "" "" "" ""
+    assert sent
     assert (answer g).status == 0
     sys.review.put (ref out) sys.review.answer
   }
@@ -154,8 +156,8 @@ fn alone bindings str = {
 -- Once the Mac imported the libraries, plan a candidate, check it and run
 -- it. A person edits it, and what was reviewed stays what runs. The edit
 -- runs too once it is checked, and so does Main as it is, with nothing
--- published. One that does not check cannot run. Source gets no ref,
--- session or installed root from any of them.
+-- published. A program that does not check cannot run. Source gets no
+-- commit, session or installed root from any of them.
 fn main startup rchan std.gateway.Boot = {
   use sys.review
   let opened = std.gateway.open startup
@@ -212,7 +214,7 @@ fn main startup rchan std.gateway.Boot = {
   var bad = buffer byte
   review.put (ref bad) review.revisions[broken.start..broken.end]
   let r = run g bad
-  assert r.status < 0 && r.incarnation == 0 && review.said.len > 0
+  assert r.status < 0 && r.incarnation == 0 && lines review.said == 1
   weather review.CANDIDATE bindings "10\n\nfn odd a Lost = {}" "5" LARGE
   ask g (review.request (source_review.none ()))
   assert review.outcome == review.Unchecked && lines review.said == 1
