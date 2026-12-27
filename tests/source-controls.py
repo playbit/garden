@@ -57,20 +57,22 @@ class Instance:
 
     def click(self, label, beside=None):
         """Press label, on the line of beside when several have it."""
+        self.press(self.beside(label, beside))
+
+    def beside(self, label, name=None):
+        """Where label is, once two frames agree."""
         until = time.monotonic() + 20
         before = None
         while True:
             at = self.places(label)
-            if beside:
-                line = self.places(beside)[0][1]
+            if name:
+                line = self.places(name)[0][1]
                 at = [p for p in at if abs(p[1] - line) < 12]
-            # Press once two frames agree where it is.
             if at and at == before:
-                break
-            assert time.monotonic() < until, (label, beside, at)
+                return at[0]
+            assert time.monotonic() < until, (label, name, at)
             before = at
             time.sleep(.05)
-        self.press(at[0])
 
     def press(self, *places):
         """Press each place in turn, in one go."""
@@ -117,9 +119,8 @@ def exercise(g):
     # The control changes the number, and what is worked out from it.
     g.click("+", "FONT_SIZE")
     g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 22), '"Unsaved changes"', '"Running an earlier draft"')
-    # A second and a third press can arrive before a check is done.
-    for _ in range(5):
-        g.click("+", "FONT_SIZE")
+    # Presses that arrive together do not wait for a check each.
+    g.press(*[g.beside("+", "FONT_SIZE")] * 5)
     g.wait(value("FONT_SIZE", 20), value("LINE_HEIGHT", 30))
     g.click("View Source", "FONT_SIZE")
     g.wait('"const FONT_SIZE int = 20 -- try 20')
@@ -192,7 +193,9 @@ def exercise(g):
     # A definition that its author took away does not come back by itself.
     g.click("View Source", "MARGIN")
     g.write("-- none")
-    g.wait('"No longer in this file"')
+    g.wait('"No longer in this file"', '"-- none')
+    # The names that it had while it was written have no line.
+    assert g.garden("tree").count('"No longer in this file"') == 1
     g.shot("6-removed")
     g.undo('"const MARGIN int = 32')
 
@@ -210,16 +213,24 @@ def exercise(g):
 
     # The original corrects a word and changes the same number.
     g.click("Publish a Fix")
+    # A draft that is no G has no definitions to compare, and stays.
+    g.click("View Source", "MARGIN")
+    g.write("const MARGIN int = = 3")
+    g.wait('"E001 reader.MARGIN:1')
+    g.click("Review Update")
+    g.wait('"This draft cannot be compared', '"const MARGIN int = = 3', '"const FONT_SIZE int = 15', '"Review Update"')
+    g.undo('"const MARGIN int = 32')
     g.click("Review Update")
     g.wait('"Both you and the original changed this."')
     g.shot("8-update")
     # An edit made while Source plans the update is not in that plan.
-    line = g.places("MARGIN")[0][1]
-    more = next(p for p in g.places("+") if abs(p[1] - line) < 12)
-    g.press(g.places("Keep Mine")[0], more)
+    g.press(g.beside("Keep Mine"), g.beside("+", "MARGIN"))
     g.wait('"Your draft changed meanwhile', value("MARGIN", 33), '"const FONT_SIZE int = 15')
     g.click("Review Update")
+    # The choice waits while the program that runs is another's.
+    g.click("Try")
     g.click("Keep Mine")
+    drafts += 1
     g.said("controls: took the update", 1)
     g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 22), value("MARGIN", 33))
     g.click("Restore", "MARGIN")

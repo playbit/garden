@@ -2,7 +2,7 @@
 -- source, tries the exact draft, takes a fix from its original and
 -- restores what it had. tests/source-controls.py boots this in Home's
 -- place, with the gateway, Source and init that Garden ships.
-type Job = enum Try text buffer LIMIT byte | Update
+type Job = enum Try text buffer LIMIT byte | Update text buffer LIMIT byte
 
 const LIMIT int = 4096
 
@@ -14,7 +14,7 @@ global bindings buffer byte
 
 global note buffer 512 byte
 
--- The draft that note is about. An edit makes it untrue.
+-- The draft that note is about. It says nothing of any other.
 global about buffer LIMIT byte
 
 global working bool
@@ -25,11 +25,11 @@ type Running = rec cell u32, incarnation u64
 global running Running
 global tried buffer LIMIT byte
 
-fn say text str = {
+fn say text str, draft str = {
   trim note
   for b in text { if note.len < 512 && b != 10 then push note b }
   trim about
-  for b in sys.text_editor.controls.draft () { push about b }
+  for b in draft { push about b }
   std.ui.again ()
 }
 
@@ -97,8 +97,7 @@ fn trial g ref std.gateway.Gateway, text str = {
     let r = answer g
     sent = std.gateway.next sent set.len
     if r.status < 0 || sent == set.len && r.incarnation == 0 then {
-      say sys.review.said
-      if note.len == 0 then say "The draft did not start."
+      say (if sys.review.said.len == 0 then "The draft did not start." else sys.review.said) text
       print "controls: refused " sys.review.said "\n"
       return
     }
@@ -127,7 +126,20 @@ global arrived bool
 
 type Mine = rec key arr 32 byte, chosen bool, mine bool
 
+-- What a person chose about reviewed, the draft that Source was given.
+-- Another draft has other questions.
 global answers buffer 8 Mine
+
+global reviewed buffer LIMIT byte
+
+fn asking -> bool = answers.len > 0 && sys.text_editor.controls.same reviewed (sys.text_editor.controls.draft ())
+
+-- A plan with nothing left to ask, until the window takes it.
+type Plan = rec text buffer LIMIT byte, original sys.text_editor.controls.Checked
+
+global plan opt Plan
+
+fn planned -> bool = if let _ = plan then true else false
 
 -- Compare the text this draft came from, the new original and the draft
 -- by definition. A conflict waits for a person's choice.
@@ -160,20 +172,20 @@ fn update g ref std.gateway.Gateway, draft str = {
   }
 }
 
--- The planned text is a draft like any other until it is saved. Its new
--- original is the text it now comes from.
--- A person can type while Source answers. The plan is of this text.
-fn settle g ref std.gateway.Gateway = {
-  use sys.text_editor.controls sys.review sys.text_editor.document
-  var draft = buffer LIMIT byte
-  for b in controls.draft () { push draft b }
+-- Source compares files whole when it cannot read one. Then there is no
+-- choice by definition to offer, and a plan would take one side of it all.
+fn settle g ref std.gateway.Gateway, draft str = {
+  use sys.review
   update g draft
-  if review.outcome != review.Planned then {
-    say "Your draft or the original could not be read as source. Finish the edit, then try again."
-    review.reset ()
+  var read = review.outcome == review.Planned
+  for item in review.items {
+    if item.kind == review.Competing || item.kind == review.Rebound || item.kind == review.Whole || item.kind == review.Unread then read = false
+  }
+  if !read then {
+    trim answers
+    say "This draft cannot be compared with the update by definition. Finish the edit, then review it again." draft
     return
   }
-  var waiting = 0
   for item in review.items {
     if item.kind != review.Conflict then continue
     var known = false
@@ -181,31 +193,36 @@ fn settle g ref std.gateway.Gateway = {
     if known then continue
     if answers.len == 8 then {
       trim answers
-      say "The update and your draft disagree in more places than this example can show."
+      say "The update and this draft disagree in more places than this example can show." draft
       return
     }
     push answers Mine { key = item.key }
   }
-  for a in answers { if !a.chosen then waiting = waiting + 1 }
-  if waiting > 0 then return
-  if !controls.same draft (controls.draft ()) then {
-    trim answers
-    say "Your draft changed meanwhile. Review the update again."
-    return
-  }
+  for a in answers { if !a.chosen then return }
   let f = try review.find review.planned "reader.g"
-  if f.bytes.end - f.bytes.start > document.LIMIT then {
-    say "The updated file is larger than this editor's limit."
+  if f.bytes.end - f.bytes.start > sys.text_editor.document.LIMIT then {
+    trim answers
+    say "The updated file is larger than this editor's limit." draft
     return
   }
   var text = buffer LIMIT byte
   for b in review.planned[f.bytes.start..f.bytes.end] { push text b }
-  if !controls.replace 0 document.field.len text then return
-  controls.mark 0 0
-  controls.rebase "reader.g" upstream
-  arrived = false
+  plan = Some Plan { text, sys.text_editor.controls.check "reader.g" upstream }
+}
+
+-- The planned text is a draft like any other until it is saved. A person
+-- can type while Source answers, and the plan is not of that draft.
+fn land = {
+  use sys.text_editor.controls
+  let p = try plan
+  plan = None
   trim answers
-  say "Took the update. Try it, then save."
+  if !controls.same reviewed (controls.draft ()) || !controls.rebase p.text upstream p.original then {
+    say "Your draft changed meanwhile. Review the update again." (controls.draft ())
+    return
+  }
+  arrived = false
+  say "Took the update. Try it, then save." (controls.draft ())
   print "controls: took the update\n"
 }
 
@@ -215,7 +232,7 @@ fn runner connected std.gateway.Gateway, work rchan Job, done wchan bool = {
   for job in work {
     match job {
       Try text => trial (ref g) text
-      Update => settle (ref g)
+      Update text => settle (ref g) text
     }
     working = false
     if !send done false then return
@@ -226,6 +243,12 @@ fn ask job Job = {
   if working then return
   working = true
   select { send jobs job sent => assert sent }
+}
+
+fn compare = {
+  trim reviewed
+  for b in sys.text_editor.controls.draft () { push reviewed b }
+  ask Update { reviewed }
 }
 
 -- ---- The window ----
@@ -241,6 +264,7 @@ const FOG u64 = 0x3C003B1A3B1A3B1A
 fn shown s sys.review.Span -> str = if s.present then sys.review.texts[s.start..s.end] else "(removed)"
 
 fn choices = {
+  if working || !asking () then return
   for i in 0..answers.len {
     use sys.review
     if answers[i].chosen then continue
@@ -255,8 +279,8 @@ fn choices = {
         ui.text "The original's" sys.text_editor.DIM
         ui.para (shown item.pieces[review.TARGET]) sys.text_editor.INK
         ui.box { row = true, gap = 8 } {
-          if !working && sys.text_editor.button 1 "Keep Mine" false then choose i true
-          if !working && sys.text_editor.button 2 "Use the Original's" false then choose i false
+          if sys.text_editor.button 1 "Keep Mine" false then choose i true
+          if sys.text_editor.button 2 "Use the Original's" false then choose i false
         }
       }
     }
@@ -267,7 +291,7 @@ fn choose i int, mine bool = {
   answers[i].chosen = true
   answers[i].mine = mine
   for a in answers { if !a.chosen then return }
-  ask Update
+  compare ()
 }
 
 fn left = {
@@ -282,14 +306,17 @@ fn left = {
     if text_editor.button 3 "Try" true && !working then {
       var text = buffer LIMIT byte
       for b in controls.draft () { push text b }
-      say "Building..."
+      say "Building..." text
       ask Try { text }
     }
   }
   controls.controls ()
   if arrived then ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
     ui.box { w = ui.FILL } { ui.text "The original has an update." text_editor.INK }
-    if answers.len == 0 && !working && text_editor.button 4 "Review Update" false then ask Update
+    if controls.any && !working && !asking () && text_editor.button 4 "Review Update" false then {
+      trim answers
+      compare ()
+    }
   }
   choices ()
   controls.code ()
@@ -372,7 +399,7 @@ fn swapped text str, old str, new str -> buffer LIMIT byte = {
 fn fixed -> buffer LIMIT byte = swapped (swapped PROGRAM "gardn" "garden") "= 14 " "= 16 "
 
 fn main startup rchan std.gateway.Boot = {
-  use sys.text_editor.document sys.text_editor sys.text_editor.controls std.ui std.fs
+  use sys.text_editor.document sys.text_editor.controls std.ui std.fs
   let opened = std.gateway.open startup
   var home = try opened
   let link = home.gateway
@@ -387,8 +414,8 @@ fn main startup rchan std.gateway.Boot = {
   assert status == fs.Ok
   var s = try grant
   document.target = fs.FileRef { file.filesystem, file.file }
-  text_editor.status = document.refresh (ref s)
-  assert text_editor.status == fs.Ok
+  sys.text_editor.status = document.refresh (ref s)
+  assert sys.text_editor.status == fs.Ok
   let tx, work = channel Job 1
   let done, finished = channel bool 2
   let asks, checks = channel bool 1
@@ -401,16 +428,16 @@ fn main startup rchan std.gateway.Boot = {
   var other = false
   var asked = monotime ()
   loop {
-    if controls.stale () then {
+    if controls.ask () then {
       asked = monotime ()
-      controls.busy = true
       try send asks true
     }
     if save && !ui.inflight then {
       save = false
-      text_editor.status = document.save (ref s)
-      if text_editor.status == fs.Conflict then text_editor.status = document.refresh (ref s)
-      print "controls: saved " (u32 text_editor.status) "\n"
+      let wrote = document.save (ref s)
+      sys.text_editor.status = if wrote == fs.Ok || wrote == fs.Conflict then document.refresh (ref s) else wrote
+      if wrote == fs.Ok && !document.changed then assert controls.same document.incoming (controls.draft ())
+      print "controls: saved " (u32 wrote) "\n"
       ui.again ()
     }
     if publish && !arrived && upstream.len == 0 then {
@@ -426,10 +453,16 @@ fn main startup rchan std.gateway.Boot = {
     }
     if ui.due () then ui.frame (ref w) {
       screen ()
+    } else if !ui.inflight && planned () then select {
+      recv w.inbox m => ui.handle (try m)
+      default => land ()
     } else select {
       recv w.inbox m => ui.handle (try m)
       recv finished more => {
-        if try more then print "controls: checked in " ((monotime () - asked) / 1us) " us\n"
+        if try more then {
+          controls.take ()
+          print "controls: checked in " ((monotime () - asked) / 1us) " us\n"
+        }
         ui.again ()
       }
     }

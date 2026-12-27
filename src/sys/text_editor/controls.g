@@ -5,6 +5,8 @@
 --
 -- The caller opens the document with a session on the project that a
 -- person let this program change. It runs drafts and brings updates.
+-- Only its window changes the draft or what is kept about it here. The
+-- checker leaves an answer, and the window takes it (take).
 const ROWS int = 24
 
 type Rows = buffer ROWS compiler.constants.Constant
@@ -18,30 +20,32 @@ global now Checked
 
 global seen buffer document.LIMIT byte
 global any bool
-global busy bool
 
 -- The file as the project's source has it, which Restore puts back.
 global original buffer document.LIMIT byte
 
 global first Checked
 
--- The names that have had a control. One that is gone from the file keeps
--- its line, and nothing puts the definition back but its author.
-global names buffer ROWS buffer 64 byte
+-- The lines, by name. The original's constants keep theirs when they
+-- are gone from the file, and nothing puts a definition back but its
+-- author. The rest are the draft's.
+global names buffer 48 buffer 64 byte
 
 fn same a str, b str -> bool = std.ap.equal a b
 
--- Whether a press can step what is written here: decimal digits, with or
--- without a sign. Another notation, or a comment after the sign, is the
--- author's to give up, like an expression.
+-- Whether a press can step what is written here: a decimal number, with
+-- or without a sign. Another notation, such as 0x20 or 007, or a comment
+-- after the sign, is the author's to give up, like an expression.
 fn plain text str -> bool = {
   let start = if text.len > 1 && text[0] == 45 then 1 else 0
+  if text.len > start + 1 && text[start] == 48 then return false
   for b in text[start..text.len] { if b < 48 || b > 57 then return false }
   true
 }
 
 fn draft -> str = document.text[0..document.field.len]
-fn current -> bool = any && !busy && same seen (draft ()) && now.fault.len == 0
+fn checked -> bool = any && same seen (draft ())
+fn current -> bool = checked () && now.fault.len == 0
 
 fn find c ref Checked, name str -> int = {
   for i in 0..c.rows.len { if same c.rows[i].name name then return i }
@@ -65,48 +69,63 @@ fn check path str, source str -> Checked = {
   c
 }
 
--- A name keeps its line after its definition is gone, until a new one
--- needs the room. There are no more rows than lines, so one is free.
-fn keep name buffer 64 byte = {
-  for known in names { if same known name then return }
-  if names.len < ROWS then {
-    push names name
-    return
-  }
-  for i in 0..names.len {
-    if find (ref now) names[i] < 0 then {
-      names[i] = name
-      return
-    }
-  }
-}
+-- The text being checked, and its answer until the window takes it.
+global asked buffer document.LIMIT byte
 
--- One check at a time. The draft can change while it runs.
+global busy bool
+global answer opt Checked
+
 fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
   for _ in asks {
-    var text = buffer document.LIMIT byte
-    for b in draft () { push text b }
-    let c = check path text
-    if !any then for b in text { push original b }
-    if !any then first = c
-    now = c
-    trim seen
-    for b in text { push seen b }
-    any = true
-    busy = false
-    for row in c.rows { keep row.name }
-    step ()
+    answer = Some (check path asked)
     if !send done true then return
   }
 }
 
-fn stale -> bool = document.loaded && !busy && !(any && same seen (draft ()))
+-- Whether the draft needs a check. One runs at a time, and the draft can
+-- change meanwhile. The caller then sends asks, or drops the answer.
+fn ask -> bool = {
+  if !document.loaded || busy || checked () then return false
+  trim asked
+  for b in draft () { push asked b }
+  busy = true
+  true
+}
 
--- The project's source is another text from now on.
-fn rebase path str, text str = {
+-- The first text is the original until the caller brings another.
+fn take = {
+  let c = try answer
+  answer = None
+  busy = false
+  now = c
+  seen = asked
+  if !any then {
+    original = asked
+    first = c
+  }
+  any = true
+  if c.fault.len == 0 then name ()
+  step ()
+}
+
+-- A text that does not parse has no rows, and the lines stay.
+fn name = {
+  trim names
+  for row in first.rows { push names row.name }
+  for row in now.rows { if find (ref first) row.name < 0 then push names row.name }
+}
+
+-- The draft is another text, which comes from another original. Both and
+-- the original's check change together.
+fn rebase text str, source str, checked Checked -> bool = {
+  if !replace 0 document.field.len text then return false
+  mark 0 0
   trim original
-  for b in text { push original b }
-  first = check path text
+  for b in source { push original b }
+  first = checked
+  by = 0
+  std.ui.again ()
+  true
 }
 
 -- ---- Changing the draft ----
@@ -119,10 +138,10 @@ global by int
 
 fn step = {
   use compiler.constants
-  if by == 0 || !current () then return
-  let i = find (ref now) waiting
+  if by == 0 || !checked () then return
   let n = by
   by = 0
+  let i = find (ref now) waiting
   if i < 0 then return
   let c = now.rows[i]
   if c.form != constants.Literal || !plain seen[c.first..c.end] then return
@@ -141,11 +160,16 @@ fn press name buffer 64 byte, n int = {
   step ()
 }
 
+-- The draft had no room for the last change, until another is made.
+global full bool
+
 -- The field's own edit, so undo takes it back. The new bytes stay
--- selected, which shows the place in the source.
--- False, and the draft as it was, when the text would be too long.
+-- selected, which shows the place in the source. False, with the draft as
+-- it was, when the text would be too long.
 fn replace start int, end int, text str -> bool = {
-  if document.field.len - (end - start) + text.len > document.LIMIT then return false
+  full = document.field.len - (end - start) + text.len > document.LIMIT
+  std.ui.again ()
+  if full then return false
   mark start end
   if !std.ui.paste (ref document.field) document.text text then return false
   mark start (start + text.len)
@@ -183,13 +207,14 @@ global giving buffer 64 byte
 
 fn controls = {
   use std.ui
-  ui.box { w = ui.FILL, gap = 16 } {
+  ui.box { w = ui.FILL, maxh = ui.winh / 2, scroll = true, gap = 16 } {
     for i in 0..names.len {
       ui.key (1000 + i)
       ui.box { w = ui.FILL, gap = 6 } { control names[i] }
     }
     if now.fault.len > 0 then ui.para now.fault INK
     if now.more then ui.text "This file has more constants than fit here." DIM
+    if full then ui.text "4096 byte limit reached" DIM
   }
 }
 
@@ -202,7 +227,7 @@ fn control name buffer 64 byte = {
   if i < 0 then {
     ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       ui.box { w = 150 } { ui.cut name DIM ui.Start }
-      if now.fault.len == 0 then ui.text "No longer in this file" DIM
+      if now.fault.len == 0 && !now.more then ui.text "No longer in this file" DIM
     }
     return
   }
