@@ -20,7 +20,7 @@ STOPPED = "the person does not let agents edit this branch"
 
 class Agent:
     def __init__(self, d):
-        self.p = subprocess.Popen([BUILD / "garden", "mcp", "graph", "-n", d.name], cwd=ROOT, text=True,
+        self.p = subprocess.Popen([BUILD / "garden", "mcp", "project", "-n", d.name], cwd=ROOT, text=True,
                                   env=dict(os.environ, GARDEN_PROFILE=str(d.profile)),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.count = 0
@@ -97,11 +97,11 @@ def first(d):
 
     page(d, "Evening")
     d.click("Let Agents Edit")
-    d.see('"What is saved here is only on this computer, except what agents read."[\\s\\S]*"Stop Agents"')
+    d.see('"This project is not shared with anyone."[\\s\\S]*"Stop Agents"')
     d.shot("granted")
     assert agent.waiting(thread) == 1
     d.click("Conversation")
-    d.see('"Saved here. Waiting for an agent to connect."')
+    d.see('"Saved here. Waiting for an agent."')
     d.shot("waiting")
 
     names = {f["name"]: f for f in agent("thread_files", thread=thread)["files"]}
@@ -142,18 +142,27 @@ def first(d):
     for path in "../app.g", "/app.g", "notes//long.txt", "notes/../app.g", "./app.g":
         agent.refused("", "thread_file", thread=thread, path=path)
         agent.refused("", "thread_save", thread=thread, path=path, text="out")
+    agent.refused("folder", "thread_save", thread=thread, path="app.g/more.g", text="fn more -> int = 1\n")
+    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", ".hidden", "notes/.hidden":
+        agent.refused("Garden cannot build", "thread_save", thread=thread, path=path, text="fn more -> int = 1\n")
+    agent.refused("only reads it", "src", operation="open", args=["main", "mine"])
+    agent("src", operation="list", args=["main", "std.session"])
     names = {f["name"] for f in agent("thread_files", thread=thread)["files"]}
     assert names == {"app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
     assert agent("thread_file", thread=thread, path="app.g")["revision"] == saved["revision"]
     for other in 0, 1, 60:
         agent.refused("not a project's conversation", "thread_files", thread=other)
-    print("Files of one piece, of many and of the largest size came back whole, and bad paths did not", flush=True)
+    print("Files of one piece, of many and of the largest size came back whole, and bad paths and names were refused", flush=True)
 
     agent("thread_say", thread=thread, author="Claude", text="It says Good night now. I have not run it.")
     assert agent.waiting(thread) == 0
     page(d, "Evening")
     d.see('"notes"')
     d.shot("saved")
+    d.click("Run")
+    d.see('"Good night"')
+    d.shot("ran")
+    page(d, "Evening")
     d.click("Conversation")
     d.see('"It says Good night now.')
     d.shot("answered")

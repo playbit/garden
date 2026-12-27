@@ -137,7 +137,4 @@ fn view v int = {
 }
 
 -- Under the composer: who gets what is written there.
-fn reader v int -> str = {
-  if !allowed v then return "Kept on this computer"
-  if data.agent.len == 0 then "No agent connected" else "An agent can answer here"
-}
+fn reader v int -> str = if allowed v then "Agents can read and answer this" else "Kept on this computer"

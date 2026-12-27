@@ -27,9 +27,9 @@ type Order = rec
 -- that a Fork started, a Close ended, or that a Fork could not start from
 -- because its saves made apart cannot be joined. merged says that Main has every
 -- save from here. reviews is the branch whose work a review's result takes
--- in, and name is then the review's. For Files made is the
--- count, the size or why not. Each Piece before it has a file's token and
--- size, and a name or bytes as text.
+-- in, and name is then the review's. After Files, made is how many entries
+-- or bytes there were, or why not. A Piece has one entry's name or some of
+-- a file's bytes as text, with its size and the file's token.
 type Event = rec
   project int,
   kind OrderKind,

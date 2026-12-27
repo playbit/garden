@@ -2217,7 +2217,9 @@ keeps 64.
 
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
-read, and with none it makes a new file. It arrives in pieces, is held
+read, and with none it makes a new file. A new name that Source would
+refuse the whole project for is refused here, since nobody could take the
+file away again. It arrives in pieces, is held
 in memory and replaces the file at once after the last piece, so one that
 is cut off changes nothing. A file is at most 256 KiB. A file that people
 saved while apart has two versions, and an agent cannot read it until
@@ -2226,8 +2228,9 @@ or make, close or review a branch. The person presses **Run** and
 **Review...** for that.
 
 An agent that the service starts for such a conversation has these three
-tools, the conversation's own and `garden_src`. It cannot press buttons
-or start programs.
+tools, the conversation's own and `garden_src`, which only reads Garden's
+own source there (`garden mcp project`). It cannot press buttons or start
+programs. Agents can read such a conversation only while the grant stands.
 
 **Debt:** in a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, **Let Agents
@@ -2243,8 +2246,7 @@ its own store and starts one filesystem cell for each. Every cell has a
 name of its own, so no program but that one can open its store. A stopped
 start is done again at the next one. Home keeps eight projects, on this
 computer only, and cannot delete or rename one or send it to anybody yet.
-The pages of such a project say that its saves stay on this computer, and
-where agents may edit, that what they read does not.
+The pages of such a project say that it is not shared with anyone.
 
 [One scenario](running.md#a-project-on-an-installed-garden) goes through
 all of this on an installed Garden, with a restart in the middle. Those

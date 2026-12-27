@@ -121,11 +121,38 @@ fn take order Order, path str, piece str -> int = {
   if std.ap.equal (sha256 d.bytes) q.digest then q.size else std.gateway.FILES_INVALID
 }
 
+-- Whether Source takes a file of this name (apps/source_directory.h and
+-- is_ns_word in lang/tree.c). One that it does not take would stop every Run
+-- and Review of the branch, and nothing here deletes files.
+fn buildable path str -> bool = {
+  let g = path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g"
+  let end = if g then path.len - 2 else path.len
+  var first = true
+  for i in 0..end {
+    let c = path[i]
+    if first && c == 46 then return false
+    if g && c != 47 && !(c >= 97 && c <= 122) && (first || !(c >= 48 && c <= 57 || c == 95)) then return false
+    first = c == 47
+  }
+  true
+}
+
 -- The whole file at once, and only over the revision that the agent read. A
 -- save that is cut off leaves the file as it was.
 fn save s ref std.fs.Session, path str, q std.gateway.ThreadFiles, project int, events wchan Event -> int = {
   use std.fs
-  let mode = if fs.same q.revision (fs.any ()) then fs.WRITE + fs.EXCLUSIVE else fs.WRITE
+  let new = fs.same q.revision (fs.any ())
+  if new then {
+    if !buildable path then return std.gateway.FILES_NAME
+    for i in 0..path.len {
+      if path[i] == 47 then {
+        let above = fs.open s path[0..i] fs.READ (fs.any ())
+        if above.status == fs.Ok && fs.hasblob above.info then return std.gateway.FILES_KIND
+        if above.status == fs.Ok then { let _ = fs.close s above.file 0 { } }
+      }
+    }
+  }
+  let mode = if new then fs.WRITE + fs.EXCLUSIVE else fs.WRITE
   let f = fs.open s path mode q.revision
   if f.status != fs.Ok then return refused f.status
   var offset = 0

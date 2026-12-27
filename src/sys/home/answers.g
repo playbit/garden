@@ -86,7 +86,7 @@ fn who w data.MessageAuthor -> std.gateway.Author = match w {
 -- thread's end, so that a reader who asked too far finds what comes.
 fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
   let t = int q.thread
-  if t >= data.threads.len then {
+  if t >= data.threads.len || data.threads[t].state == data.Project && agents.gate t != 0 then {
     done g std.gateway.MsgThreadRead (-1)
     return
   }

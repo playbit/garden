@@ -431,7 +431,8 @@ struct agent_thread_file {
     (-310) /* the project does something else, or another save came between \
             */
 #define AGENT_FILES_OFFLINE \
-    (-311) /* no answer from the project. A last piece may have been saved */
+    (-311)                      /* no answer from the project. A last piece may have been saved */
+#define AGENT_FILES_NAME (-312) /* a new file that Source would refuse the project for */
 
 /* A text of a thread, whichever way it goes, at most what one message of
  * the home's Channel holds beside a THREAD_MESSAGE's header and fields,

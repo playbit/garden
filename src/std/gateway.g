@@ -520,6 +520,7 @@ const FILES_LARGE int = -308
 const FILES_FULL int = -309
 const FILES_BUSY int = -310
 const FILES_OFFLINE int = -311
+const FILES_NAME int = -312
 
 -- A thread request, decoded, with what follows its fields beside it.
 type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte | Files q ThreadFiles, text arr byte

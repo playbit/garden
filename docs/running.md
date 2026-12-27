@@ -2663,7 +2663,7 @@ key, and Garden then starts no program that it built.
 
 After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
 installs Garden as above, makes a project and a branch, and acts as the
-[agent](home.md#agents-in-a-projects-branch) through `garden mcp graph`,
+[agent](home.md#agents-in-a-projects-branch) through `garden mcp project`,
 the tools that the agent service gives one. No model runs. Before the
 grant every request must be refused. After Let Agents Edit the test reads
 `app.g`, has a stale save refused, saves over the person's newer one in

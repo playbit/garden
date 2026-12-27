@@ -254,7 +254,9 @@ fn conversation pane ref files.Browser, w int, t int = {
         ui.again ()
       }
     } else {
-      if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if (if bound then agents.gate t == 0 else !data.concluded t) && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+      if if bound then agents.gate t == 0 else true then {
+        if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+      }
       if !bound && data.diffs[t] == data.Filled && data.changecount t > 0 then {
         let total = data.changecount t
         files.link pane (roots[t] - 2) "Review against main" (look.num "" total)

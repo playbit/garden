@@ -73,9 +73,6 @@ let agentEffort = "high"
 let allowedTools = ["threads", "thread_read", "thread_say", "thread_set", "src", "apps", "cells", "caps", "spaces", "tree",
                     "console", "binaries", "roots", "instances", "start", "stop", "pause", "resume", "screenshot", "pixels", "input",
                     "build", "run"]
-// The tools for the conversation of a project's branch. Input would let the
-// agent press Let Agents Edit itself, and nothing here starts a program.
-let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "src"]
 let refusedTools = ["boot", "halt", "stage", "try", "activate", "good", "pin", "unpin", "collect", "push", "load",
                     "thread_agent", "thread_activity"]
 
@@ -266,7 +263,7 @@ func projectPrompt(_ t: ThreadInfo) -> String {
 
         - The branch is a version of the project's files with saves of its own. The person lets agents edit this one branch and can stop that at any time. Three tools reach its files, all with thread \(n): garden_thread_files lists a folder, garden_thread_file reads a file and its revision, garden_thread_save saves a whole file with the revision you read, or a new one without. Nothing else reaches them. garden_src is another tree, Garden's own source.
         - A save shows on the person's page at once, and they may be editing the same file. If a save is refused as a conflict, read the file again, make your change in what it says now, and save that. Never put an older text back.
-        - Change only what was asked for and keep the rest of each file as it is. A file that ends in .g is written in G, Garden's language. garden_src shows Garden's own source as an example.
+        - Change only what was asked for and keep the rest of each file as it is. A file that ends in .g is written in G, Garden's language. garden_src shows Garden's own source as an example. It only reads here.
         - You cannot build or run these files, so do not say that you did. Say what you changed and that you have not run it. The person can press Run on the branch's page to try it, and Review... to put it into Main.
         - Home shows the person what you are doing as you go, from the tools you use. Keep what you say in the thread short and plain: a few sentences. Name the files you saved.
         - If a tool says that the person does not let agents edit, or that the branch is closed, stop, and say in the thread what you did and did not do.
@@ -469,7 +466,7 @@ final class AgentService {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: harness.path!)
         p.arguments = ["-p", project ? projectPrompt(t) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
-                       "--mcp-config", state + "/mcp.json", "--strict-mcp-config",
+                       "--mcp-config", state + (project ? "/mcp-project.json" : "/mcp.json"), "--strict-mcp-config",
                        "--tools", "", "--allowedTools", (project ? projectTools : allowedTools).map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--disallowedTools", refusedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--output-format", "stream-json", "--verbose"] + sessionFlag
@@ -609,7 +606,13 @@ final class AgentService {
         firstSeen[r.thread] = nil
         let list = try threads(c)
         guard let t = list.first(where: { $0.number == r.thread }) else { return }
-        let added = try threadRead(c, thread: t.number, first: r.startMessages, max: UInt32.max).messages
+        let added: [ThreadMessage]
+        do { added = try threadRead(c, thread: t.number, first: r.startMessages, max: UInt32.max).messages } catch let e as Failure where !e.lost {
+            // The person stopped agents on this branch while it ran. The
+            // thread waits again once they allow it and nobody answered.
+            agentSay("thread \(r.thread): done; it cannot be read any more: \(e.message)")
+            return
+        }
         let answered = added.contains { $0.who == WHO_AGENT }
         // A run that resumed the thread's session and failed: the session
         // may be one the harness can no longer resume, so it is forgotten,
@@ -717,10 +720,12 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     agentSay(harness.path.map { "the harness is \($0)" } ?? "no harness: \(harness.why)")
     // garden mcp graph as the harness starts it: this garden, on the profile
     // this service has, when it has one, serving this instance alone.
-    var server: [String: Any] = ["command": bundle + "/Contents/MacOS/garden", "args": ["mcp", "graph", "-n", instance.name]]
-    if let p = profile { server["env"] = ["GARDEN_PROFILE": p] }
-    if let json = try? JSONSerialization.data(withJSONObject: ["mcpServers": ["garden": server]], options: [.withoutEscapingSlashes, .sortedKeys]) {
-        FileManager.default.createFile(atPath: state + "/mcp.json", contents: json)
+    for (mode, name) in [("graph", "/mcp.json"), ("project", "/mcp-project.json")] {
+        var server: [String: Any] = ["command": bundle + "/Contents/MacOS/garden", "args": ["mcp", mode, "-n", instance.name]]
+        if let p = profile { server["env"] = ["GARDEN_PROFILE": p] }
+        if let json = try? JSONSerialization.data(withJSONObject: ["mcpServers": ["garden": server]], options: [.withoutEscapingSlashes, .sortedKeys]) {
+            FileManager.default.createFile(atPath: state + name, contents: json)
+        }
     }
     // The instance's gateway, once it answers: the guest boots meanwhile.
     guard let first = attach(instance, again: false) else {
