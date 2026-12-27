@@ -355,39 +355,42 @@ fn unsaved v int -> bool = {
   false
 }
 
--- Each prompt that asks a project has a ticket, so that an answer finds the
--- prompt it is for and no later one.
+-- Each order from a prompt has a ticket, so that its answer finds that
+-- prompt and no later one.
 global tickets int
 
-fn waits pane ref files.Browser -> int = {
+fn asks pane ref files.Browser, i int, o Order = {
+  if !order i o pane.window (tickets + 1) then return tell pane (refusal std.fs.Busy)
   tickets = tickets + 1
   pane.ticket = tickets
-  trim pane.note
-  std.ui.again ()
-  tickets
+  tell pane "Waiting for the project..."
 }
+
+-- A second press while the answer is on its way asks nothing more.
+fn waits pane ref files.Browser, i int -> bool = all[i].acting && pane.ticket != 0 && pane.ticket == all[i].ticket
 
 fn tell pane ref files.Browser, text str = {
   trim pane.note
   data.add128 (ref pane.note) text
+  std.ui.again ()
 }
 
 -- A name is one part. With a slash the branch would land inside another.
 fn submit pane ref files.Browser, action files.Action = {
   let v = (views.node pane.place.id).view
   let i = find (views.filesystem v)
-  if i < 0 then return
+  if i < 0 || waits pane i then return
   let s = views.all[v].selector
   let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, request = std.session.request () }
   let text = pane.input[0..pane.field.len]
-  let ticket = waits pane
   var valid = text.len > 0 && text.len <= 64
   for b in text { if b == 47 || b < 32 then valid = false }
   if kind != Close && !valid then return tell pane (refusal std.fs.Invalid)
+  if kind == Close && last v then return tell pane "This is the last open branch, so it stays."
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
   data.add (ref o.name) text
-  if !order i o pane.window ticket then tell pane (refusal std.fs.Busy)
+  asks pane i o
 }
 
 fn refusal status std.fs.Status -> str = {
@@ -423,9 +426,8 @@ const NOTHING str = "This link leads to nothing you can open. The branch may be 
 -- project first, so that a link to nothing leaves no row behind.
 fn seek pane ref files.Browser, s views.Selector = {
   let i = find s.filesystem
-  let ticket = waits pane
   if i < 0 then return tell pane NOTHING
-  if !order i { kind = Find, revision = s.revision } pane.window ticket then tell pane (refusal std.fs.Busy)
+  if !waits pane i then asks pane i { kind = Find, revision = s.revision }
 }
 
 -- The person may have cancelled or typed another link meanwhile.
@@ -434,8 +436,10 @@ fn found e Event = {
   let pane = files.bywindow p.window
   std.ui.again ()
   let s = views.Selector { filesystem = p.filesystem, revision = e.revision }
-  if pane.ticket != p.ticket || pane.editing != files.OpenLink || !links.names pane s then return
-  if e.status != std.fs.Ok then return tell pane (if e.status == std.fs.Missing then NOTHING else refusal e.status)
+  if pane.ticket != p.ticket || pane.editing != files.OpenLink then return
+  if !links.names pane s then return trim pane.note
+  if e.status == std.fs.Missing then return tell pane NOTHING
+  if e.status != std.fs.Ok then return tell pane "The project did not answer. Try the link again."
   let short = std.base58.encode s.revision
   var name = look.words "Revision "
   data.add (ref name) short[0..6]

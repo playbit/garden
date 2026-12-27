@@ -45,7 +45,7 @@ fn on root ref std.fs.Root, file int -> std.fs.Session = {
   try s
 }
 
--- A project nobody saved in yet, whose first answer is that it is full.
+-- A project nobody saved in yet, which gives its first look no session.
 fn refuse requests rchan std.fs.Attach, out wchan std.fs.Attach = {
   let gone = try recv requests
   drop gone

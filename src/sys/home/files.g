@@ -260,6 +260,7 @@ fn ask pane ref Browser, action Action = {
     began = monotime ()
     updateclock ()
   }
+  if branching action then return projects.submit pane action
   requester = pane.window
   offer = None
   if action != Close then working = if action == CheckDrawings || action == UpdateDrawings then -1 else current pane
@@ -282,8 +283,8 @@ fn ask pane ref Browser, action Action = {
     if working < 0 || i < 0 then return
     choice = rows[i]
   }
-  if branching action then return projects.submit pane action
   if action == OpenLink then {
+    status = std.fs.Ok
     if let s = links.unseen pane then return projects.seek pane s
     trim pane.note
     status = links.open pane

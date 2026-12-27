@@ -187,7 +187,7 @@ def first(shot):
     # The last answer is Draft's, so a name that is taken says so.
     outline("Main")
     click("New Branch...")
-    keys("Draft\n")
+    keys("Draft\n\n")
     wait('"That name is already taken."')
     click("Cancel")
     click("New Branch...")
