@@ -37,9 +37,10 @@ first.
 Memory is what `garden cells` charges a cell's share. Lines leave out
 comments and blank ones.
 
-After a review 100 MiB of Source's share is left in a 2 GiB VM. The
-compiler then found no memory for the next draft of this reader. The
-example has a VM of 4 GiB for that reason.
+These runs had a VM of 4 GiB. After a review 100 MiB of Source's share
+was left in one of 2 GiB, too little to compile the next draft. Reviews
+have [given that memory back](project-review-memory.md) since, and the
+test has passed in 2 GiB.
 
 ## What else could change a preference
 

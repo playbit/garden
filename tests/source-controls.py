@@ -21,9 +21,7 @@ class Instance:
         return subprocess.check_output([BUILD / "garden", op, "-n", self.name, *args], cwd=ROOT, text=True, timeout=120)
 
     def boot(self, tree):
-        # Source keeps 561 MiB after a review, and by default a program
-        # that draws has too little left to be built (docs/source.md).
-        self.garden("boot", "mem=4096", "offscreen=1", "incognito=1", "network=0", "service=0",
+        self.garden("boot", "offscreen=1", "incognito=1", "network=0", "service=0",
                     "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4", "fs=5",
                     "_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                     EDITOR, "_build/apps/gpu.g.bin", "_build/apps/fs.g.bin")

@@ -145,6 +145,120 @@ fn crowded story ref buffer review_apart.Line = {
   review_apart.add story review_apart.Judge 0 0 0
 }
 
+-- Main binds a definition that is not here, so nothing can be planned from
+-- it, in the first join or a later one. Once Main is good again the review
+-- goes on. The plan that could not be made is not in its way.
+fn absent story ref buffer review_apart.Line = {
+  review_apart.add story review_apart.Fork 25 0 0
+  review_apart.add story review_apart.Save 25 2 0
+  review_apart.add story review_apart.Save 0 25 0
+  review_apart.add story review_apart.Start 0 25 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 3 2
+  review_apart.add story review_apart.Save 0 26 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Save 0 25 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 3 2
+  review_apart.add story review_apart.Judge 0 0 11
+  review_apart.add story review_apart.Save 0 26 0
+  review_apart.add story review_apart.Judge 0 0 11
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Publish 0 0 0
+}
+
+-- Main has a definition back while the candidate's file does not parse, so
+-- that join cannot say which definition it took. It asks about the file. With
+-- Main's text the join before it asks, which had the definition removed.
+fn repaired story ref buffer review_apart.Line = {
+  review_apart.add story review_apart.Save 0 9 0
+  review_apart.add story review_apart.Fork 26 0 0
+  review_apart.add story review_apart.Save 26 16 0
+  review_apart.add story review_apart.Start 0 26 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Save 0 22 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Save 4 20 0
+  review_apart.add story review_apart.Save 0 9 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 4 0
+  review_apart.add story review_apart.Save 4 22 0
+  review_apart.add story review_apart.Judge 0 1 0
+  review_apart.add story review_apart.Publish 0 0 2
+  review_apart.add story review_apart.Save 4 9 0
+  review_apart.add story review_apart.Judge 0 1 0
+  review_apart.add story review_apart.Save 4 22 0
+  review_apart.add story review_apart.Answer 0 0 0
+  review_apart.add story review_apart.Publish 0 0 0
+}
+
+-- Main cannot be planned while the candidate does not parse, which waits for
+-- Main all the same. An emptied candidate goes by file and takes that Main
+-- in. It is then what the next join starts from, which goes by file too. The
+-- review ends there, since Main needs its other files in the next one.
+fn spoiled story ref buffer review_apart.Line = {
+  review_apart.add story review_apart.Save 0 9 0
+  review_apart.add story review_apart.Fork 28 0 0
+  review_apart.add story review_apart.Save 28 16 0
+  review_apart.add story review_apart.Start 0 28 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Save 4 20 0
+  review_apart.add story review_apart.Save 0 25 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 3 2
+  review_apart.add story review_apart.Save 4 22 0
+  review_apart.add story review_apart.Save 0 26 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Clear 4 0 0
+  review_apart.add story review_apart.Save 0 25 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 5 0
+  review_apart.add story review_apart.Save 4 22 0
+  review_apart.add story review_apart.Save 4 16 0
+  review_apart.add story review_apart.Save 0 26 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 4 0
+  review_apart.add story review_apart.Judge 0 2 0
+  review_apart.add story review_apart.Publish 0 0 2
+}
+
+-- Somebody removes every file from the candidate, and then from Main.
+fn emptied story ref buffer review_apart.Line = {
+  review_apart.add story review_apart.Save 0 9 0
+  review_apart.add story review_apart.Save 0 2 0
+  review_apart.add story review_apart.Fork 27 0 0
+  review_apart.add story review_apart.Save 27 22 0
+  review_apart.add story review_apart.Save 27 16 0
+  review_apart.add story review_apart.Start 0 27 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Clear 4 0 0
+  review_apart.add story review_apart.Judge 0 3 0
+  review_apart.add story review_apart.Publish 0 0 2
+  review_apart.add story review_apart.Save 4 22 0
+  review_apart.add story review_apart.Save 4 16 0
+  review_apart.add story review_apart.Judge 0 1 0
+  review_apart.add story review_apart.Clear 0 0 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 5 0
+  review_apart.add story review_apart.Judge 0 3 0
+  review_apart.add story review_apart.Publish 0 0 2
+  review_apart.add story review_apart.Answer 0 0 0
+  review_apart.add story review_apart.Publish 0 0 0
+}
+
 fn main boots rchan sys.gateway.Boot = {
   var story = buffer review_apart.Line
   review_apart.add (ref story) review_apart.Seed 0 0 0
@@ -155,5 +269,9 @@ fn main boots rchan sys.gateway.Boot = {
   twice (ref story)
   raced (ref story)
   crowded (ref story)
+  absent (ref story)
+  repaired (ref story)
+  spoiled (ref story)
+  emptied (ref story)
   review_apart.stage boots story
 }

@@ -6,9 +6,16 @@ struct review_slot {
     _Alignas(16) char unit[];
 };
 
-/* The readings, the planned files and their frames, made at the first
- * review and kept: a cell cannot use a window's addresses again. The
- * object is promised whole, and backed only where a review writes. */
+/* A review runs in a cell of its own (review_main), whose memory all goes
+ * back when it ends. These are its data stacks, backed where it writes. */
+enum { REVIEW_GRAPH, REVIEW_WORK, REVIEW_ANSWER, REVIEW_STACKS };
+#ifdef LLVM_CONTROL
+/* The G compiler's driver declares Source's data stacks (lang/emit.c), and
+ * this build leaves it out. */
+const uint32_t cell_stack_count = REVIEW_STACKS;
+#endif
+
+/* The readings, the planned files and their frames. */
 static struct {
     char*              slots;
     struct edit_group* group;
@@ -34,23 +41,15 @@ static size_t review_slot_bytes(void) {
     return (sizeof(struct review_slot) + run_unit_bytes() + 15) & ~(size_t)15;
 }
 
-static bool review_room(void) {
-    if (review_work.slots)
-        return true;
-    size_t  group = (sizeof(struct edit_group) + 15) & ~(size_t)15;
-    size_t  size = 3 * review_slot_bytes() + group + SOURCE_IMPORT_MAX + REVIEW_BOUND_MAX;
-    int64_t mem = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
-    char*   at = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    if (!at) {
-        if (mem > 0 && cell_cap_drop(mem))
-            fail("drop the review's memory");
-        out_put(&sink_err, "source: no room to compare revisions\n");
-        return false;
-    }
+static void review_room(void) {
+    size_t group = (sizeof(struct edit_group) + 15) & ~(size_t)15;
+    char*  at = cell_stack_base(REVIEW_WORK);
+    cell_assert(
+        3 * review_slot_bytes() + group + SOURCE_IMPORT_MAX + REVIEW_BOUND_MAX
+        <= SYS_DATA_STACK_SIZE);
     review_work.slots = at;
     review_work.group = (void*)(at + 3 * review_slot_bytes());
     review_work.frames = (uint8_t*)review_work.group + group;
-    return true;
 }
 
 /* ---- readings ------------------------------------------------------------ */
@@ -60,10 +59,8 @@ static int review_pin(struct graph* g, struct files f, uint32_t slot, struct edi
     struct review_slot* s = (void*)(review_work.slots + slot * review_slot_bytes());
     struct checker*     ck = g->ck;
     char*               unit = g->unit_mem;
-    void (*grow)(uintptr_t) = g->grow;
     g->ck = &s->ck;
     g->unit_mem = s->unit;
-    g->grow = NULL;
     struct directory* d = &review_dirs[slot];
     int               status =
         !directory_read(g, f, d)
@@ -76,7 +73,6 @@ static int review_pin(struct graph* g, struct files f, uint32_t slot, struct edi
     sha256(f.at, f.len, pin->revision);
     g->ck = ck;
     g->unit_mem = unit;
-    g->grow = grow;
     return status;
 }
 
@@ -417,18 +413,27 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     }
     if (h.reserved || f.len != 32 * h.picks || (h.sets[SOURCE_REVIEW_CANDIDATE] && h.picks))
         return SYS_E_INVALID;
-    if (!review_room())
-        return SYS_E_FULL;
+    review_room();
     if (!graph_begin(g))
         return graph_end(g, 2);
     static const char* const sides[] = { "base", "target", "source", "candidate" };
-    for (uint32_t i = 0; i < 3; i++) {
-        int status = review_pin(g, p.sets[i], i, &pins[i]);
-        if (status) {
-            out_printf(g->err, "source: the %s cannot be read by definition\n", sides[i]);
-            return graph_end(g, status == 2 || dependency_missing ? 2 : SOURCE_UNLIKE);
-        }
+    /* A side waits for what it names, also when another cannot be read.
+     * The base is history, which nobody can repair, so without it the files
+     * are compared whole. */
+    static const uint8_t order[] = { EDIT_OURS, EDIT_THEIRS, EDIT_BASE };
+    bool                 unlike = false;
+    for (uint32_t n = 0; n < 3; n++) {
+        uint32_t i = order[n];
+        int      status = review_pin(g, p.sets[i], i, &pins[i]);
+        if (!status)
+            continue;
+        out_printf(g->err, "source: the %s cannot be read by definition\n", sides[i]);
+        if (i != EDIT_BASE && (status == 2 || dependency_missing))
+            return graph_end(g, 2);
+        unlike = true;
     }
+    if (unlike)
+        return graph_end(g, SOURCE_UNLIKE);
     bool planned = !p.sets[SOURCE_REVIEW_CANDIDATE].len;
     p.candidate = p.sets[SOURCE_REVIEW_CANDIDATE];
     if (planned) {
@@ -470,15 +475,260 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     return graph_end(g, 0);
 }
 
+/* ---- the review's own cell ----------------------------------------------- */
+
+#define REVIEW_ENTRY 2 /* cell_main's, beside the compiler's */
+/* A plan is made again for each of up to 256 conflicts. */
+#define REVIEW_SECONDS 600
+
+struct review_ask {
+    uint8_t  digest[32]; /* of the text, as the request names it */
+    uint32_t text;
+};
+struct review_done {
+    int64_t  status;
+    uint32_t records; /* bytes of agent records in the answer's Memory */
+};
+
+/* The child holds the reply Channel, the text and the source objects that
+ * the text's bindings reach, both read-only. */
+static void review_main(void) {
+    const struct sys_event* e = cell_event_wait();
+    struct review_ask       ask;
+    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof ask || e->ncaps != 3)
+        fail("a review with no request");
+    memcpy(&ask, e->payload, sizeof ask);
+    int64_t reply = (int64_t)e->caps[0];
+    void*   text = cell_mem_map((int64_t)e->caps[1], NULL);
+    void*   objects = cell_mem_map((int64_t)e->caps[2], NULL);
+    cell_event_done();
+    cell_ready();
+    if (!text || !objects)
+        fail("a review's request does not map");
+    graph_attach(&graph, NULL, cell_stack_base(REVIEW_GRAPH), 0, &sink_out, &sink_err);
+    graph.objects = objects;
+    answers = cell_stack_base(REVIEW_ANSWER);
+    answers_size = (uint32_t)SYS_DATA_STACK_SIZE;
+    serving = 1;
+    struct source_request q = { 0 };
+    memcpy(q.base, ask.digest, sizeof q.base);
+    struct review_done done = { .status = review(&graph, &q, (struct files){ text, ask.text }) };
+    serving = 0;
+    done.records = answered;
+    int64_t mem = cell_mem_create((answered + SYS_PAGE_SIZE) & ~(uint64_t)(SYS_PAGE_SIZE - 1));
+    void*   at = mem > 0 ? cell_mem_map(mem, NULL) : NULL;
+    if (!at)
+        fail("no room for a review's answer");
+    memcpy(at, answers, answered);
+    struct sys_attachment cap = { (uint64_t)mem, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    if (cell_msg_send_attached(reply, &done, sizeof done, &cap, 1, 0) < 0)
+        fail("a review's answer");
+}
+
+/* The hashes of the objects a set's bindings reach, after the count at
+ * hashes. The child reports what is wrong with a set. */
+static uint32_t review_reach(
+    struct graph* g, struct files f, uint8_t (*hashes)[SHA256_SIZE], uint32_t count) {
+    char               path[SOURCE_PATH_MAX + 1];
+    struct source_file h;
+    const char*        bytes;
+    closure.entries = NULL;
+    closure.count = 0;
+    while (f.len && next_file(&f, &h, path, &bytes)) {
+        if (strcmp(path, "bindings"))
+            continue;
+        graph_model_clear(g->m);
+        (void)bindings(g, bytes, h.len);
+        break;
+    }
+    /* With the entry past the count, which a full closure stopped at. */
+    for (uint32_t i = 0; closure.entries && i <= closure.count && i < SHARE_OBJECTS; i++)
+        memcpy(hashes[count++], closure.entries[i].hash, SHA256_SIZE);
+    return count;
+}
+
+static int review_hash_order(const void* a, const void* b) {
+    return memcmp(a, b, SHA256_SIZE);
+}
+
+/* What the text's bindings reach, as a share_table: a Memory, or an error. */
+static int64_t review_objects(struct graph* g, struct files f) {
+    static uint8_t       hashes[4 * SHARE_OBJECTS][SHA256_SIZE];
+    struct source_review h = { 0 };
+    uint32_t             count = 0, kept = 0;
+    uint64_t             size = 0;
+    const uint8_t*       bytes;
+    if (f.len >= sizeof h) {
+        memcpy(&h, f.at, sizeof h);
+        f.at += sizeof h;
+        f.len -= sizeof h;
+    }
+    for (uint32_t i = 0; i < 4 && h.sets[i] <= f.len; i++) {
+        count = review_reach(g, (struct files){ f.at, h.sets[i] }, hashes, count);
+        f.at += h.sets[i];
+        f.len -= h.sets[i];
+    }
+    qsort(hashes, count, sizeof hashes[0], review_hash_order);
+    for (uint32_t i = 0; i < count; i++) {
+        int n = kept && !memcmp(hashes[kept - 1], hashes[i], SHA256_SIZE)
+                  ? 0
+                  : share_lookup(g, hashes[i], &bytes);
+        if (n <= 0)
+            continue;
+        memmove(hashes[kept++], hashes[i], SHA256_SIZE);
+        size += (uint32_t)n;
+    }
+    struct share_table* t = NULL;
+    uint64_t            at = sizeof *t + kept * sizeof t->entries[0];
+    int64_t mem = cell_mem_create((at + size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    t = mem > 0 ? cell_mem_map(mem, NULL) : NULL;
+    if (!t) {
+        cell_cap_drop(mem);
+        return SYS_E_FULL;
+    }
+    t->count = kept;
+    for (uint32_t i = 0; i < kept; i++) {
+        uint32_t n = (uint32_t)share_lookup(g, hashes[i], &bytes);
+        memcpy(t->entries[i].hash, hashes[i], SHA256_SIZE);
+        t->entries[i].at = (uint32_t)at;
+        t->entries[i].size = n;
+        memcpy((uint8_t*)t + at, bytes, n);
+        at += n;
+    }
+    return mem;
+}
+
+/* The child's answer, off the queue once the child has ended well: its
+ * Memory, or 0. */
+static int64_t review_reply(
+    int64_t rx, int64_t child, uint64_t deadline, struct review_done* done) {
+    while (build_now() < deadline) {
+        uint32_t head = cell_event_head(), at = SYS_CQ_ENTRIES;
+        bool     ended = false;
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint == (uint64_t)rx)
+                at = i;
+            if (e->endpoint == (uint64_t)child && e->kind == SYS_EVENT_ENDED) {
+                struct sys_ended s;
+                memcpy(&s, e->payload, sizeof s);
+                if (s.code)
+                    return 0;
+                ended = true;
+            }
+        }
+        if (ended && at < SYS_CQ_ENTRIES) {
+            const struct sys_event* e = cell_event_peek(at);
+            if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof *done || e->ncaps != 1)
+                return 0;
+            int64_t mem = (int64_t)e->caps[0];
+            memcpy(done, e->payload, sizeof *done);
+            cell_event_remove(at);
+            return mem;
+        }
+        if (cell_wait_after(head, deadline) == SYS_E_FULL)
+            return 0;
+    }
+    return 0;
+}
+
+/* The child's records as this request's answer, once they are all whole. */
+static bool review_answer(const uint8_t* records, uint32_t size) {
+    struct agent_header h;
+    for (uint32_t send = 0; send < 2; send++) {
+        for (uint32_t at = 0; at < size; at += (uint32_t)sizeof h + h.size) {
+            if (size - at < sizeof h)
+                return false;
+            memcpy(&h, records + at, sizeof h);
+            if (h.size > size - at - sizeof h
+                || (h.type != AGENT_SOURCE_OUT && h.type != AGENT_SOURCE_ERR))
+                return false;
+            if (send)
+                answer_bytes(h.type, (const char*)records + at + sizeof h, h.size);
+        }
+    }
+    return true;
+}
+
+/* The text in a Memory of its own, which the child takes. */
+static int64_t review_run(const uint8_t digest[32], int64_t text, struct files f) {
+    struct out  quiet = { review_quiet, NULL };
+    struct out* err = graph.err;
+    graph.err = &quiet;
+    int64_t objects = graph_begin(&graph) ? review_objects(&graph, f) : SYS_E_FULL;
+    graph_end(&graph, 0);
+    graph.err = err;
+    int64_t tx = 0;
+    int64_t rx = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &tx);
+    struct review_ask     ask = { .text = f.len };
+    struct sys_attachment caps[3] = {
+        { (uint64_t)tx, SYS_RIGHT_SEND, SYS_CAP_MOVE },
+        { (uint64_t)text, SYS_RIGHT_READ, SYS_CAP_MOVE },
+        { (uint64_t)objects, SYS_RIGHT_READ, SYS_CAP_MOVE },
+    };
+    memcpy(ask.digest, digest, sizeof ask.digest);
+    int64_t child =
+        objects > 0 && rx > 0
+            ? cell_fork_attached(REVIEW_ENTRY, &ask, sizeof ask, caps, 3, NULL)
+            : 0;
+    if (child <= 0) {
+        cell_cap_drop(text);
+        cell_cap_drop(objects);
+        cell_cap_drop(tx);
+        cell_cap_drop(rx);
+        out_put(&sink_err, "source: no room to compare revisions\n");
+        return SYS_E_FULL;
+    }
+    cell_msg_recv(rx, 1);
+    struct review_done done;
+    int64_t            mem = review_reply(
+        rx, child, build_now() + REVIEW_SECONDS * UINT64_C(1000000000), &done);
+    cancel_reply(rx);
+    cell_cap_drop(rx);
+    cell_cap_drop(child);
+    /* The child has ended or just been stopped. Remove its queued
+     * lifecycle events without consuming other clients' deliveries. */
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
+        const struct sys_event* e = cell_event_peek(i);
+        if (!e)
+            break;
+        if (e->endpoint == (uint64_t)child)
+            cell_event_remove(i);
+        else
+            i++;
+    }
+    struct sys_mem_info info;
+    const uint8_t*      records = mem ? cell_mem_map(mem, &info) : NULL;
+    if (!records || done.records > info.size || !review_answer(records, done.records)) {
+        out_put(&sink_err, "source: the revisions could not be compared here\n");
+        done.status = SYS_E_FULL;
+    }
+    if (mem)
+        cell_cap_drop(mem);
+    return done.status;
+}
+
 static int64_t review_files(const struct source_request* q) {
     if (!q->text)
         return SYS_E_INVALID;
-    if (!(q->flags & SOURCE_CHUNK))
-        return review(&graph, q, (struct files){ (const uint8_t*)transfer, q->text });
-    int64_t status = chunk_text(q, 4 * SOURCE_IMPORT_MAX);
-    if (status)
-        return status;
-    status = review(&graph, q, (struct files){ incoming.data, incoming.used });
-    drop_import();
-    return status;
+    if (q->flags & SOURCE_CHUNK) {
+        int64_t status = chunk_text(q, 4 * SOURCE_IMPORT_MAX);
+        if (status)
+            return status;
+        struct files f = { incoming.data, incoming.used };
+        int64_t      text = incoming.mem;
+        memset(&incoming, 0, sizeof incoming);
+        return review_run(q->base, text, f);
+    }
+    int64_t text = cell_mem_create((q->text + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    void*   at = text > 0 ? cell_mem_map(text, NULL) : NULL;
+    if (!at) {
+        cell_cap_drop(text);
+        out_put(&sink_err, "source: no room to compare revisions\n");
+        return SYS_E_FULL;
+    }
+    memcpy(at, transfer, q->text);
+    return review_run(q->base, text, (struct files){ at, q->text });
 }

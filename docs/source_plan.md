@@ -89,6 +89,13 @@ flowchart LR
    second preference store or a settings merge path. If the update
    removed the definition, show that change instead of recreating it.
 
+An [example outside Home](source.md#changing-constants-with-controls)
+does this for one file: the control and the text are one draft, the
+frontend gives the checked value and exact range, and a draft can be
+tried, saved against its base or merged with an update. Left are a
+project on a personal branch, using the kept revision in place of the
+running one, reopening after a restart, and Home.
+
 The [host test](../lang/test/edit_test.c) already replaces a checked
 range in a pinned palette. Extend [project review](source.md#reviewing-two-revisions)
 to show [folded values](lang_plan.md#reading-checked-constants-as-data)

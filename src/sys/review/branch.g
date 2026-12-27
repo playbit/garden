@@ -251,17 +251,39 @@ fn wants c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, record.Joi
   return fs.Ok, record.Join { false, record.named mine, record.named (if current then source else now) }
 }
 
+-- Whether the candidate has what the last join takes in, which it follows
+-- before the plan is written.
+fn begun c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, bool = {
+  use std.fs
+  if record.current.candidate.file == 0 then {
+    let entry = fs.open c (inside "/candidate") fs.READ (fs.any ())
+    if entry.status == fs.Missing then return fs.Ok, false
+    if entry.status == fs.Ok then { let _ = fs.close c entry.file 0 { } }
+    return entry.status, true
+  }
+  let status, now = showing root record.current.candidate.file
+  if status != fs.Ok then return status, false
+  return has c now (record.bytes record.joins[record.joins.len - 1].took)
+}
+
 -- Load the next join for a plan, in which a conflict keeps the person's
 -- bytes. End means that nothing is left to take in.
 --
 -- The join is saved before the candidate has it, and only once everything
--- it needs could be read. After a loss of power this loads the same one.
+-- it needs could be read. After a loss of power this loads the same one if
+-- the candidate follows it. If not, nothing was written, and the target may
+-- have moved because this one could not be planned.
 -- Saving the record makes the folder that the inputs go in.
 -- Together they can have more saves than a branch can name.
 fn prepare c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
   unchecked ()
   var j = record.Join { }
+  if record.current.waiting then {
+    let status, there = begun c root
+    if status != fs.Ok then return stop "candidate" status
+    if !there then record.drop_last ()
+  }
   if record.current.waiting then j = record.joins[record.joins.len - 1] else {
     let status, next = wants c root
     unchecked ()
@@ -285,18 +307,25 @@ fn prepare c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
 
 -- Take the candidate and the target as they are now, for load and publish.
 -- Busy means that prepare has something to do first, and End that the
--- target has everything.
+-- target has everything. Once the record has no room for a join, this takes
+-- the target as the last one did, so that every question can be settled
+-- before a new review goes on. publish then answers Conflict.
 fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
   forget ()
   unchecked ()
   if record.current.waiting || record.current.candidate.file == 0 then return stop "candidate" fs.Busy
   let status, _ = wants c root
-  if status == fs.Ok then {
+  if status == fs.Ok && record.joins.len < record.JOINS then {
     unchecked ()
     return stop "candidate" fs.Busy
   }
-  if status != fs.End || checked.len == 0 then return status
+  if status == fs.Ok then {
+    let known, had = fs.common c main checked
+    if known != fs.Ok then return stop "target" known
+    trim main
+    for b in had { push main b }
+  } else if status != fs.End || checked.len == 0 then return status
   for _ in 0..count () { push passed false }
   loaded = -1
   fs.Ok
