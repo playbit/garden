@@ -2295,6 +2295,14 @@ The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
 
+Run `python3 -Bu tests/compiler/discard.py` after `gmake` for a
+[development start](lang.md#a-type-that-changed) on roots of another form.
+It builds each program with the G compiler and the C path, and boots all
+four pairs of old and new program on disposable disks. It checks every
+warning, the values after an exit with and without a commit, and the
+objects left in the store. [rootseed](../tests/rootseed.c) puts entries
+and objects into a version 1 form and damages one entry between boots.
+
 Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without

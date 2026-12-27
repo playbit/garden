@@ -26,6 +26,7 @@ fn main = {
   let y = try recv rrx
   let z = try await b
   assert y + z == 21
+  assert try recv srx == 8
   print "ride_share: ok\n"
 }
 
@@ -45,4 +46,5 @@ fn peer s wchan int, q wchan int, r wchan int, w rchan int = {
   try send r 11
   assert try recv w == 1
   assert try recv w == 2
+  try send s 8
 }
