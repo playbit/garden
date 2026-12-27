@@ -191,7 +191,7 @@ fn proofs owner ref std.vault.Link, ordinary ref std.vault.Link = {
   wire[48] = 5
   store wire 49 floor
   var context = std.fs_wrap.Context { }
-  let refused, result = std.vault.fscall owner std.vault.AttestFs std.vault.OwnerKey "" "" context wire ""
+  let refused, result = std.vault.fsreply (std.vault.fscall owner std.vault.AttestFs std.vault.OwnerKey "" "" context wire "")
   assert refused == std.vault.Invalid && result.len == 0
   var other = account
   other.id[0] = other.id[0] ^ 1
