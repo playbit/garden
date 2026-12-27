@@ -163,7 +163,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   var e = publication.event c.stamp ctx
   var base = publication.rows
   if ctx.len != publication.groups.len && !authored (ref c) ctx base then return fs.Damaged
-  publication.apply base e (ref c) (ref saved) receiving receiving
+  publication.apply base e (ref c) (ref saved) receiving false
 }
 
 fn replay k std.fs.Digest, size int, magic str -> std.fs.Status = {
