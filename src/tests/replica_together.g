@@ -2,8 +2,8 @@
 -- tests/fs-together.py. A weather station's project has settings that people
 -- change independently, a calibration that is only right as a whole, and
 -- alert rules that use a name another file defines. The filesystem knows
--- nothing of this. `merge` is an ordinary program that does. The test builds
--- the program once per PART.
+-- nothing of this. `choose` and `rename` belong to an ordinary program that
+-- does. The test builds the program once per PART.
 const PART int = 0
 
 type Edit = rec name str, text str
@@ -101,8 +101,9 @@ fn exact root ref std.fs.Root, digest std.fs.Digest -> std.fs.Session = {
 }
 
 -- The selection that an ordinary read of the entry shows, the last in event
--- order. One that arrives later takes its place only with a higher clock, and
--- Carol's is lower. A reader that must never switch keeps the digest it chose.
+-- order. One that arrives later takes over only if it also comes later in that
+-- order, and Carol's comes before Ben's choice. A reader that must never switch
+-- keeps the digest it chose.
 fn current s ref std.fs.Session, name str -> std.fs.Digest = {
   use std.fs
   let r = fs.open s name fs.READ (fs.any ())

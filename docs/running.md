@@ -3490,7 +3490,7 @@ own program beside it. The program runs later, on one device at a time.
 | Case | What every disk must show |
 |---|---|
 | Alice moves the station, Carol renames the file with its position, and all three pick a color | The move and the rename both hold. The colors compete, in the same order everywhere. |
-| Each publishes a calibration of two files | A reader takes the selection that the entry shows, whole. Carol's late one has the lower clock and doesn't replace it. The others can still be read, also after one was chosen. Joined file by file they would make a calibration that nobody measured, and the test shows that too. |
+| Each publishes a calibration of two files | A reader takes the selection that the entry shows, whole. Carol's late one has a lower clock than Ben's choice and doesn't replace it. The others can still be read, also after one was chosen. Joined file by file they would make a calibration that nobody measured, and the test shows that too. |
 | Alice renames a unit, and the others add rules with its old name | No file conflicts and the rules are wrong until the program compares the revisions, corrects the rules and publishes. |
 
 Carol's work arrives late, before the merge on Alice's disk and after it on
