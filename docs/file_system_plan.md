@@ -39,13 +39,15 @@ dedicated to that wait. The [earlier four-slot count](measurements/borrowed-argu
 included an unused prefix. Today only executed paths take stacks.
 
 Use these calls to separate [argument forwarding](lang_plan.md#passing-and-returning-values)
-from packing. Making `call` delegate to `exchange` with an empty prefix
-[overflows the C emitter for Home](measurements/private-arguments.md#filesystem-calls).
-Look for a common send and reply that includes prefix handling only at
-path call sites. Compare generated code and stacks in both compilers
-before deleting either body. Keep the session exclusive across both
-parts of a long path. A blocked send retains its message until acceptance
-or withdrawal. Check [cancellation, lost replies and all ten sessions](running.md#waiting-for-a-file-to-change)
+from packing. Use `exchange s q ""` as the body of `call` to test
+the [native image build](native_compiler_plan.md#building-the-image-in-garden).
+It [shrinks all three native programs measured](measurements/suspending-calls.md#one-filesystem-request-path)
+but [overflows the C emitter for Home](measurements/private-arguments.md#filesystem-calls).
+Delete the duplicate request path when consumers can build the shared
+implementation. Keep `follow` for the separate receive in a select.
+Keep the session exclusive across both parts of a long path. A blocked
+send retains its message until acceptance or withdrawal.
+Check [cancellation, lost replies and all ten sessions](running.md#waiting-for-a-file-to-change)
 under load.
 
 Keep packing as the authority for message layout and size. Consider
