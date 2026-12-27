@@ -199,6 +199,14 @@ def exercise(g):
     g.shot("6-removed")
     g.undo('"const MARGIN int = 32')
 
+    # Presses on two controls keep their order and are all made.
+    margin, size = g.beside("+", "MARGIN"), g.beside("+", "FONT_SIZE")
+    g.press(margin, size, margin, size)
+    g.wait(value("MARGIN", 34), value("FONT_SIZE", 17))
+    margin, size = g.beside("-", "MARGIN"), g.beside("-", "FONT_SIZE")
+    g.press(size, margin, size, margin)
+    g.wait(value("MARGIN", 32), value("FONT_SIZE", 15))
+
     # Another program saved first. The draft survives and nothing is lost
     # until a person has compared the two.
     g.click("Edit Elsewhere")
@@ -218,7 +226,7 @@ def exercise(g):
     g.write("const MARGIN int = = 3")
     g.wait('"E001 reader.MARGIN:1')
     g.click("Review Update")
-    g.wait('"This draft cannot be compared', '"const MARGIN int = = 3', '"const FONT_SIZE int = 15', '"Review Update"')
+    g.wait('"This draft and the update cannot be compared', '"const MARGIN int = = 3', '"const FONT_SIZE int = 15', '"Review Update"')
     g.undo('"const MARGIN int = 32')
     g.click("Review Update")
     g.wait('"Both you and the original changed this."')

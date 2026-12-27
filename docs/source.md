@@ -449,8 +449,7 @@ sequenceDiagram
   runs in a program that gets the text and a channel to answer on. The
   editor keeps the text that was checked, and changes nothing by offset
   unless the draft is still those bytes. Presses that arrive during a
-  check wait for it and add up. A press ends there if the text then has
-  an error.
+  check wait for it, in order, and end there if the text has an error.
 - Only the window changes the draft, between a frame and the next input.
   Answers wait for it, so none lands while a save is under way.
 - A press replaces the digits of a number and leaves the rest of the file

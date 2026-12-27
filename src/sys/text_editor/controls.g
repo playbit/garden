@@ -123,25 +123,36 @@ fn rebase text str, source str, checked Checked -> bool = {
   trim original
   for b in source { push original b }
   first = checked
-  by = 0
+  trim presses
   std.ui.again ()
   true
 }
 
 -- ---- Changing the draft ----
 
--- A press on a control before the last change is checked waits for the
--- check, and applies to the value found then.
-global waiting buffer 64 byte
+-- Presses made before the last change is checked wait for the check, in
+-- order, and apply to the value found then. Those on one control add up.
+type Press = rec name buffer 64 byte, by int
 
-global by int
+global presses buffer 48 Press
 
+-- One change makes the next press wait for another check. An error in
+-- the draft ends them all.
 fn step = {
+  if checked () && now.fault.len > 0 then trim presses
+  while presses.len > 0 && checked () {
+    let next = presses[0]
+    var rest = buffer 48 Press
+    for p in presses[1..presses.len] { push rest p }
+    presses = rest
+    apply next
+  }
+}
+
+fn apply p Press = {
   use compiler.constants
-  if by == 0 || !checked () then return
-  let n = by
-  by = 0
-  let i = find (ref now) waiting
+  let n = p.by
+  let i = find (ref now) p.name
   if i < 0 then return
   let c = now.rows[i]
   if c.form != constants.Literal || !plain seen[c.first..c.end] then return
@@ -154,22 +165,28 @@ fn step = {
 }
 
 fn press name buffer 64 byte, n int = {
-  if by != 0 && !same waiting name then return
-  waiting = name
-  by = by + n
+  for i in 0..presses.len {
+    if same presses[i].name name then {
+      presses[i].by = presses[i].by + n
+      return
+    }
+  }
+  push presses Press { name, n }
   step ()
 }
 
--- The draft had no room for the last change, until another is made.
-global full bool
+-- How long the draft was when it had no room for a change.
+global full int
 
 -- The field's own edit, so undo takes it back. The new bytes stay
 -- selected, which shows the place in the source. False, with the draft as
 -- it was, when the text would be too long.
 fn replace start int, end int, text str -> bool = {
-  full = document.field.len - (end - start) + text.len > document.LIMIT
-  std.ui.again ()
-  if full then return false
+  if document.field.len - (end - start) + text.len > document.LIMIT then {
+    full = document.field.len
+    std.ui.again ()
+    return false
+  }
   mark start end
   if !std.ui.paste (ref document.field) document.text text then return false
   mark start (start + text.len)
@@ -212,10 +229,10 @@ fn controls = {
       ui.key (1000 + i)
       ui.box { w = ui.FILL, gap = 6 } { control names[i] }
     }
-    if now.fault.len > 0 then ui.para now.fault INK
-    if now.more then ui.text "This file has more constants than fit here." DIM
-    if full then ui.text "4096 byte limit reached" DIM
   }
+  if now.fault.len > 0 then ui.para now.fault INK
+  if now.more then ui.text "This file has more constants than fit here." DIM
+  if full > 0 && full == document.field.len then ui.text "4096 byte limit reached" DIM
 }
 
 -- A check takes a few milliseconds. The line stays as the last one left

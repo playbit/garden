@@ -141,6 +141,9 @@ global plan opt Plan
 
 fn planned -> bool = if let _ = plan then true else false
 
+-- A plan that waits is of reviewed, so nothing else is reviewed then.
+fn idle -> bool = !working && !planned ()
+
 -- Compare the text this draft came from, the new original and the draft
 -- by definition. A conflict waits for a person's choice.
 fn update g ref std.gateway.Gateway, draft str = {
@@ -183,7 +186,7 @@ fn settle g ref std.gateway.Gateway, draft str = {
   }
   if !read then {
     trim answers
-    say "This draft cannot be compared with the update by definition. Finish the edit, then review it again." draft
+    say "This draft and the update cannot be compared by definition. If the draft has an error, correct it and review the update again." draft
     return
   }
   for item in review.items {
@@ -264,7 +267,7 @@ const FOG u64 = 0x3C003B1A3B1A3B1A
 fn shown s sys.review.Span -> str = if s.present then sys.review.texts[s.start..s.end] else "(removed)"
 
 fn choices = {
-  if working || !asking () then return
+  if !idle () || !asking () then return
   for i in 0..answers.len {
     use sys.review
     if answers[i].chosen then continue
@@ -313,7 +316,7 @@ fn left = {
   controls.controls ()
   if arrived then ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
     ui.box { w = ui.FILL } { ui.text "The original has an update." text_editor.INK }
-    if controls.any && !working && !asking () && text_editor.button 4 "Review Update" false then {
+    if controls.any && idle () && !asking () && text_editor.button 4 "Review Update" false then {
       trim answers
       compare ()
     }
@@ -436,7 +439,7 @@ fn main startup rchan std.gateway.Boot = {
       save = false
       let wrote = document.save (ref s)
       sys.text_editor.status = if wrote == fs.Ok || wrote == fs.Conflict then document.refresh (ref s) else wrote
-      if wrote == fs.Ok && !document.changed then assert controls.same document.incoming (controls.draft ())
+      if wrote == fs.Ok && sys.text_editor.status == fs.Ok && !document.changed then assert controls.same document.incoming (controls.draft ())
       print "controls: saved " (u32 wrote) "\n"
       ui.again ()
     }
@@ -453,7 +456,7 @@ fn main startup rchan std.gateway.Boot = {
     }
     if ui.due () then ui.frame (ref w) {
       screen ()
-    } else if !ui.inflight && planned () then select {
+    } else if !ui.inflight && !controls.busy && planned () then select {
       recv w.inbox m => ui.handle (try m)
       default => land ()
     } else select {
