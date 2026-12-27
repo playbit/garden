@@ -14,6 +14,7 @@
 -- run: live_tails: received
 -- run: live_tails: encoded
 -- run: live_tails: slices in a place a buffer had
+-- run: live_tails: records with slices, one buffer after another
 -- run: live_tails: options around the kept pages
 -- run: live_tails: ok
 const BLOCK int = 2097152
@@ -168,6 +169,40 @@ fn sibling room int, xs buffer int = {
   }
 }
 
+fn notes seed int, n int -> buffer Note = {
+  var xs = buffer Note
+  for i in 0..n {
+    let marks = numbers (seed + i) 20
+    push xs Note { "a name too long to be kept inline", marks[0..20] }
+  }
+  xs
+}
+
+fn kept xs view Note, seed int, n int -> bool = {
+  if xs.len != n then return false
+  for i in 0..n {
+    let note = ref xs[i]
+    if note.name.len != 33 || note.name[32] != 101 || note.marks.len != 20 then return false
+    for j in 0..20 { if note.marks[j] != seed + i + j then return false }
+  }
+  true
+}
+
+-- The records are in one half of the stack and their slices in the other.
+-- 60,000 fill 469 and 2,930 pages, more than the share has room for. The next
+-- buffer takes the stack with what is left of them, or finds that Bedrock
+-- has them back.
+fn again room int, n int = {
+  for evict in 0..2 {
+    let old = (notes 7 60000).len
+    if old == 60000 && evict == 1 then take room
+    let xs = notes 100 n
+    let ys = notes 300 n
+    take room
+    assert kept xs 100 n && kept ys 300 n
+  }
+}
+
 fn numbers seed int, n int -> buffer int = {
   var xs = buffer int
   for i in 0..n { push xs (seed + i) }
@@ -230,6 +265,11 @@ fn main = {
   print "live_tails: encoded\n"
   sibling room xs
   print "live_tails: slices in a place a buffer had\n"
+  again room 0
+  again room 1
+  again room 200
+  again room 4000
+  print "live_tails: records with slices, one buffer after another\n"
   for n in 8189..8194 { edge room n }
   print "live_tails: options around the kept pages\n"
   print "live_tails: ok\n"

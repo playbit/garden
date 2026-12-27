@@ -87,8 +87,14 @@ needs no call to Bedrock. It keeps the pages under its fixed part and
 write that could go farther claims its end first, with compare-and-exchange.
 Those writes are an append into a new page, `encode`, and any copy or received
 value that ends past the kept pages. Where it ends counts, since an option's
-tag comes before its value. A value that keeps slices behind it has writers
-that do not claim, so taking a stack for one unmaps those pages instead.
+tag comes before its value.
+
+A value that keeps slices behind it has writers that do not claim. Taking a
+stack for one withdraws the offer, which needs no call to Bedrock, and unmaps
+only the pages past the ones it keeps. A buffer of such values has its
+elements at the start of the stack and what their slices hold from the
+middle, 1 GiB further up. The runtime tracks where the pages of each half
+end, and such a buffer keeps up to 8 of the 16 pages in the second.
 Explicit `trim` revokes at once.
 
 ## 5) Which stack a value takes

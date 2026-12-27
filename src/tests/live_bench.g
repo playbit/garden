@@ -6,8 +6,8 @@ type Note = rec name str, marks slice int
 const ROUNDS int = 15
 
 fn main = {
-  var least = arr 7 int
-  for i in 0..7 { least[i] = 1000000000000 }
+  var least = arr 8 int
+  for i in 0..8 { least[i] = 1000000000000 }
   for _ in 0..ROUNDS {
     var sum = 0
     let a = monotime ()
@@ -29,6 +29,8 @@ fn main = {
     let g = monotime ()
     sum = sum + large 200
     let h = monotime ()
+    for i in 0..20000 { sum = sum + rows i }
+    let j = monotime ()
     assert sum != 0
     keep least 0 (b - a) 200000
     keep least 1 (c - b) 200000
@@ -37,6 +39,7 @@ fn main = {
     keep least 4 (f - e) 20000
     keep least 5 (g - f) 200000
     keep least 6 (h - g) 200
+    keep least 7 (j - h) 20000
   }
   print "call without a stack " least[0] "\n"
   print "buffer local " least[1] "\n"
@@ -45,9 +48,10 @@ fn main = {
   print "spawn and await with a buffer " least[4] "\n"
   print "buffer result copied in a coroutine " least[5] "\n"
   print "64 KiB buffer, then a small one " least[6] "\n"
+  print "buffer of records with slices " least[7] "\n"
 }
 
-fn keep least ref arr 7 int, i int, t Duration, n int = {
+fn keep least ref arr 8 int, i int, t Duration, n int = {
   let ps = t / 1ns * 1000 / n
   if ps < least[i] then least[i] = ps
 }
@@ -79,6 +83,15 @@ fn note n int -> Note = {
 }
 
 fn record n int -> int = (note n).marks[0]
+
+-- The records lie in the first half of a data stack, and what their slices
+-- hold in the second.
+fn rows n int -> int = {
+  var b = buffer Note
+  let marks = arr 3 int
+  push b Note { "a name too long to be kept inline", marks }
+  b.len + b[0].marks.len + n
+}
 
 fn worker n int -> int = {
   let b = make n
