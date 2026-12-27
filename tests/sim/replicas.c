@@ -1,0 +1,2681 @@
+/* tests/sim/replicas.c: explore what replicas of one project do with
+ * concurrent saves, publications, closes and copies of branches, records
+ * that arrive late, twice or in another order, and power that goes in the
+ * middle of a write (docs/sim.md, "Replicas").
+ *
+ *   replicas run|orders|stops <scenario>
+ *   replicas explore <first seed> <seeds>
+ *   replicas check <scenario>...
+ *
+ * Each device is a process that runs the filesystem as it ships
+ * (tests/sim/replica.g) over a store of its own (tests/sim/replica_cell.c).
+ * A scenario is a list of operations, one a line. After each one the device
+ * says all that a person could see, and the checks below compare that with
+ * what it said before, with what other devices say and with the records in
+ * its store. There is no second model of the filesystem here. */
+#include "tests/sim/replicas.h"
+
+#include <errno.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "cell/sys.h"
+#include "lib/sha256.h"
+
+#define DEVICES   3
+#define OPS_MAX   96
+#define SAVES_MAX 512 /* the records of a scenario */
+#define SETS      (SAVES_MAX / 64)
+#define BRANCHES  64
+#define REGISTERS 4
+#define SLOTS     2
+#define MAIN      INT64_MAX /* std.fs.MAIN */
+#define PARTS_MAX 8         /* processes that share the work */
+#define BAD_MAX   5         /* failures after which a process stops */
+#define FACTS_MAX 4096      /* the revisions seen in a scenario */
+#define LACKS_MAX 64        /* contents that a device heard were given up */
+#define ADDED     720       /* a stop from here on is explore_stops', at write 0 to 23 */
+
+/* ---- scenarios ---- */
+
+enum kind {
+    SAVE,
+    FORK,
+    PUBLISH,
+    CLOSE,
+    RENAME,
+    REMOVE,
+    MOVE,
+    COPY,
+    KIND,
+    LOOK,
+    LATE,
+    JOIN,
+    HOLD,
+    PIN,
+    WRITE,
+    RELEASE,
+    COLLECT,
+    SEND,
+    SYNC,
+    RESTART,
+    CUT,
+    REFUSE,
+    KINDS
+};
+
+/* What each argument is: a branch, a new branch's name, a path, a value, a
+ * register that keeps a revision, a slot that keeps a session, a device or
+ * a plain number. */
+static const struct {
+    const char* word;
+    const char* args;
+    uint32_t    weight;
+} shape[KINDS] = {
+    [SAVE] = { "save", "bpv", 30 },       [FORK] = { "fork", "nr", 14 },
+    [PUBLISH] = { "publish", "brr", 10 }, [CLOSE] = { "close", "b", 8 },
+    [RENAME] = { "rename", "bn", 4 },     [REMOVE] = { "remove", "bp", 3 },
+    [MOVE] = { "move", "bpp", 4 },        [COPY] = { "copy", "bpp", 4 },
+    [KIND] = { "kind", "bpv", 3 },        [LOOK] = { "look", "br", 16 },
+    [LATE] = { "late", "r", 4 },          [JOIN] = { "join", "rr", 3 },
+    [HOLD] = { "hold", "sb", 3 },         [PIN] = { "pin", "sr", 3 },
+    [WRITE] = { "write", "spv", 4 },      [RELEASE] = { "release", "s", 1 },
+    [COLLECT] = { "collect", "", 3 },     [SEND] = { "send", "di", 24 },
+    [SYNC] = { "sync", "di", 8 },         [RESTART] = { "restart", "", 4 },
+    [CUT] = { "cut", "ii", 12 },          [REFUSE] = { "refuse", "ii", 6 },
+};
+
+static const char* const names[] = { "Main", "Anna", "Ben", "Cleo", "Dee" };
+static const char* const paths[] = { "a", "b", "c", "d/a", "d/b", "e/a", "d", "e" };
+#define NAMES 5
+#define PATHS 8
+
+struct op {
+    int32_t kind, dev;
+    int32_t arg[3];
+};
+struct scenario {
+    int       count;
+    struct op op[OPS_MAX];
+};
+
+static int32_t limit(char type) {
+    switch (type) {
+        case 'b': return 2 * NAMES; /* the second half: one that had its name changed by a clash */
+        case 'n': return NAMES;
+        case 'p': return PATHS;
+        case 'r': return REGISTERS;
+        case 's': return SLOTS;
+        case 'd': return DEVICES;
+        default:  return 1000;
+    }
+}
+
+static void op_text(const struct op* o, char* out, size_t size) {
+    int n = snprintf(out, size, "%d %s", o->dev, shape[o->kind].word);
+    for (int i = 0; shape[o->kind].args[i]; i++) {
+        int32_t v = o->arg[i];
+        char    word[32];
+        switch (shape[o->kind].args[i]) {
+            case 'b':
+            case 'n':
+                snprintf(word, sizeof word, "%s%s", v < NAMES ? "" : "~", names[v % NAMES]);
+                break;
+            case 'p': snprintf(word, sizeof word, "%s", paths[v]); break;
+            case 'r': snprintf(word, sizeof word, "r%d", v); break;
+            case 's': snprintf(word, sizeof word, "s%d", v); break;
+            default:  snprintf(word, sizeof word, "%d", v); break;
+        }
+        n += snprintf(out + n, size - (size_t)n, " %s", word);
+    }
+}
+
+static int32_t word_value(char type, const char* word) {
+    if (type == 'b' || type == 'n')
+        for (int i = 0; i < NAMES; i++)
+            if (!strcmp(word + (*word == '~'), names[i]))
+                return i + (*word == '~' ? NAMES : 0);
+    if (type == 'p')
+        for (int i = 0; i < PATHS; i++)
+            if (!strcmp(word, paths[i]))
+                return i;
+    if (type == 'r' || type == 's')
+        word += *word == type;
+    char* end;
+    long  v = strtol(word, &end, 10);
+    return *word && !*end && v >= 0 && v < limit(type) && !strchr("bnp", type) ? (int32_t)v : -1;
+}
+
+static bool op_parse(char* line, struct op* o) {
+    char* at = NULL;
+    char* word = strtok_r(line, " \n", &at);
+    *o = (struct op){ .kind = -1, .dev = word ? word_value('d', word) : -1 };
+    word = strtok_r(NULL, " \n", &at);
+    for (int k = 0; word && k < KINDS; k++)
+        if (!strcmp(word, shape[k].word))
+            o->kind = k;
+    if (o->dev < 0 || o->kind < 0)
+        return false;
+    for (int i = 0; shape[o->kind].args[i]; i++) {
+        word = strtok_r(NULL, " \n", &at);
+        if (!word || (o->arg[i] = word_value(shape[o->kind].args[i], word)) < 0)
+            return false;
+    }
+    return !strtok_r(NULL, " \n", &at);
+}
+
+/* ---- failure ---- */
+
+static jmp_buf failed;
+static char    failure[ANSWER_MAX];
+static bool    talk;      /* say each operation and its answer */
+static bool    exploring; /* count a known fault and go on */
+
+/* The message up to its first colon names the check. Reduction keeps it. */
+static _Noreturn __attribute__((format(printf, 1, 2))) void fail(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    vsnprintf(failure, sizeof failure, format, args);
+    va_end(args);
+    longjmp(failed, 1);
+}
+
+/* ---- records ---- */
+
+/* A record that some device wrote, known by its stamp. */
+struct save {
+    uint8_t stamp[24];
+    int64_t branch, file; /* branch 0 for an event of the catalogue */
+};
+static struct save saves[SAVES_MAX];
+static int         save_count;
+
+struct set {
+    uint64_t bits[SETS];
+};
+static bool set_has(const struct set* s, int i) {
+    return s->bits[i / 64] >> (i % 64) & 1;
+}
+static void set_add(struct set* s, int i) {
+    s->bits[i / 64] |= UINT64_C(1) << (i % 64);
+}
+static void set_join(struct set* s, const struct set* t) {
+    for (int i = 0; i < SETS; i++)
+        s->bits[i] |= t->bits[i];
+}
+static bool set_within(const struct set* s, const struct set* t) {
+    for (int i = 0; i < SETS; i++)
+        if (s->bits[i] & ~t->bits[i])
+            return false;
+    return true;
+}
+static bool set_any(const struct set* s) {
+    static const struct set none;
+    return memcmp(s, &none, sizeof none) != 0;
+}
+static bool set_meets(const struct set* s, const struct set* t) {
+    for (int i = 0; i < SETS; i++)
+        if (s->bits[i] & t->bits[i])
+            return true;
+    return false;
+}
+static bool set_equal(const struct set* s, const struct set* t) {
+    return !memcmp(s, t, sizeof *s);
+}
+
+static int64_t word_at(const uint8_t* p) {
+    int64_t v;
+    memcpy(&v, p, sizeof v);
+    return v;
+}
+
+static int save_find(const uint8_t stamp[24]) {
+    for (int i = 0; i < save_count; i++)
+        if (!memcmp(saves[i].stamp, stamp, 24))
+            return i;
+    return -1;
+}
+
+static int save_known(const uint8_t* bytes, uint32_t size) {
+    int i = save_find(bytes + 40);
+    if (i >= 0)
+        return i;
+    if (save_count == SAVES_MAX)
+        fail("limit: too many records");
+    uint32_t form;
+    memcpy(&form, bytes + size - 4, 4);
+    struct save* s = &saves[save_count];
+    memcpy(s->stamp, bytes + 40, 24);
+    s->branch = word_at(bytes + size - 24);
+    s->file = word_at(bytes + (form == 8 ? 72 : 80));
+    return save_count++;
+}
+
+/* The record's name, as the devices print it. */
+static const char* save_name(int i) {
+    static char out[4][64];
+    static int  next;
+    char*       s = out[next++ % 4];
+    int64_t     serial = word_at(saves[i].stamp + 16);
+    snprintf(
+        s,
+        64,
+        "%s%lld.%lld.%lld",
+        serial >> 62 & 1 ? "c" : "",
+        (long long)word_at(saves[i].stamp),
+        (long long)word_at(saves[i].stamp + 8),
+        (long long)(serial & 0xFFFFFFFF));
+    return s;
+}
+
+static int save_named(const char* word, size_t n) {
+    for (int i = 0; i < save_count; i++) {
+        const char* s = save_name(i);
+        if (strlen(s) == n && !memcmp(s, word, n))
+            return i;
+    }
+    return -1;
+}
+
+/* ---- devices ---- */
+
+struct revision {
+    uint32_t len;
+    uint8_t  bytes[80];
+};
+
+/* What the explorer knows of a device, beside the store itself. */
+struct replica {
+    struct device* d;
+    pid_t          pid;
+    int            asked, answered;
+    int            boots, number;
+    uint32_t       scanned; /* commits whose records are in have and journal */
+    struct set     have;
+    uint32_t       journal[SAVES_MAX]; /* the commit of record i of have */
+    char*          shown;              /* the last answer to show */
+    struct set     lost;               /* what the last power cut took */
+    struct set     whole;              /* late saves that it could open, with all they follow */
+    struct lack {                      /* records that came without contents, given up elsewhere */
+        int     save;
+        uint8_t digest[32];
+    } lack[LACKS_MAX];
+    int        lacks;
+    struct set unsent; /* saves whose contents the last sender could not give */
+    uint32_t   cut, keep, refuse, refusal;
+    int        added; /* CUT or REFUSE if explore_stops put that in, else -1 */
+};
+static struct replica replica[DEVICES];
+
+static struct revision registers[REGISTERS];
+static struct set      contained[REGISTERS]; /* every save in each */
+
+struct branch {
+    int64_t    id;
+    struct set covers; /* every save that some device showed on it */
+    bool       closed;
+    struct set let_go; /* every save that a closer saw on it when it closed it */
+    struct set closes; /* the closes */
+};
+static struct branch branches[BRANCHES];
+static int           branch_count;
+
+/* The one text that every device must show for a revision, for good. */
+static struct fact {
+    char* revision;
+    char* text;
+} facts[FACTS_MAX];
+static int fact_count;
+
+static void* memory(size_t n) {
+    void* p = malloc(n);
+    if (!p)
+        abort();
+    return p;
+}
+
+static char* text_copy(const char* s, size_t n) {
+    char* p = memory(n + 1);
+    memcpy(p, s, n);
+    p[n] = 0;
+    return p;
+}
+
+static void scan(struct replica* r) {
+    struct disk* disk = &r->d->disk;
+    for (; r->scanned < disk->count; r->scanned++) {
+        const struct commit* c = &disk->commit[r->scanned];
+        if (c->size < 72 || memcmp(disk->arena + c->at, "GRDNFIL", 7))
+            continue;
+        int i = save_known(disk->arena + c->at, c->size);
+        set_add(&r->have, i);
+        r->journal[i] = r->scanned;
+    }
+}
+
+static void halt(struct replica* r) {
+    if (r->pid <= 0)
+        return;
+    close(r->asked);
+    close(r->answered);
+    kill(r->pid, SIGKILL); /* it waits for a command, so it writes nothing more */
+    r->pid = 0;
+}
+
+/* The device's end after its answer pipe closed: true for a planned cut. */
+static bool ended(struct replica* r) {
+    int status = 0;
+    close(r->asked);
+    close(r->answered);
+    waitpid(r->pid, &status, 0);
+    r->pid = 0;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == EXIT_CUT)
+        return true;
+    uint32_t n = r->d->answer_size < 2000 ? r->d->answer_size : 2000;
+    fail(
+        "fault: device %d ended with status %x: %.*s",
+        (int)(r - replica),
+        status,
+        (int)n,
+        r->d->answer + r->d->answer_size - n);
+}
+
+static bool answered(struct replica* r) {
+    char byte;
+    if (read(r->answered, &byte, 1) != 1)
+        return false;
+    r->d->answer[r->d->answer_size] = 0;
+    return true;
+}
+
+static int by_word(const void* a, const void* b) {
+    return strcmp(*(char* const*)a, *(char* const*)b);
+}
+
+/* A device lists the saves of a revision in the order they came to it. */
+static void sort_covers(char* text) {
+    for (char* at = text; (at = strstr(at, "\ncovers ")) != NULL;) {
+        char* words[SAVES_MAX];
+        char  line[SAVES_MAX * 24];
+        int   n = 0;
+        char* end = strchr(at += 8, '\n');
+        if ((size_t)(end - at) >= sizeof line)
+            fail("limit: too many saves in a revision");
+        memcpy(line, at, (size_t)(end - at));
+        line[end - at] = 0;
+        char* next = NULL;
+        for (char* w = strtok_r(line, " ", &next); w; w = strtok_r(NULL, " ", &next))
+            words[n++] = w;
+        qsort(words, (size_t)n, sizeof words[0], by_word);
+        for (int i = 0; i < n; i++) {
+            size_t size = strlen(words[i]);
+            memcpy(at, words[i], size);
+            at += size;
+            *at++ = i + 1 < n ? ' ' : '\n';
+        }
+    }
+}
+
+static uint64_t digest; /* of this scenario's answers, in order */
+
+/* One command. False when the power went before its answer. */
+static bool ask(struct replica* r, struct command c) {
+    r->d->command = c;
+    char byte = 0;
+    if (write(r->asked, &byte, 1) != 1)
+        fail("fault: device %d is gone", (int)(r - replica));
+    if (!answered(r))
+        return !ended(r);
+    char* said = r->d->answer; /* what the service says on its console comes first */
+    while (!strncmp(said, "fspeer: ", 8))
+        said = strchr(said, '\n') + 1;
+    r->d->answer_size -= (uint32_t)(said - r->d->answer);
+    memmove(r->d->answer, said, r->d->answer_size + 1);
+    sort_covers(r->d->answer);
+    uint8_t sum[32];
+    sha256(r->d->answer, strlen(r->d->answer), sum);
+    digest = (digest ^ (uint64_t)word_at(sum)) * UINT64_C(0x100000001B3);
+    return true;
+}
+
+static int status_of(const struct replica* r) {
+    int v = -1;
+    sscanf(r->d->answer, "%d", &v);
+    return v;
+}
+static int64_t file_of(const struct replica* r) {
+    int       v = 0;
+    long long f = 0;
+    sscanf(r->d->answer, "%d %lld", &v, &f);
+    return f;
+}
+
+#define BOOT_IDS     100
+#define DEVICE_BOOTS 40
+static int64_t first_id(int64_t author, int64_t boot) {
+    return 2 + BOOT_IDS * ((author - 1) * DEVICE_BOOTS + boot - 1);
+}
+
+static bool boot(struct replica* r) {
+    int asked[2], answers[2], n = (int)(r - replica);
+    if (++r->boots > DEVICE_BOOTS)
+        fail("limit: too many boots");
+    if (pipe(asked) || pipe(answers))
+        fail("limit: no pipes: %s", strerror(errno));
+    r->d->answer_size = 0;
+    for (int i = 0; i < DEVICES; i++) /* halted ones; a live one stays */
+        waitpid(-1, NULL, WNOHANG);
+    r->pid = fork();
+    if (r->pid < 0)
+        fail("limit: no process: %s", strerror(errno));
+    if (r->pid == 0) {
+        close(asked[1]);
+        close(answers[0]);
+        for (int i = 0; i < DEVICES; i++)
+            if (replica[i].pid > 0 && i != n)
+                close(replica[i].asked), close(replica[i].answered);
+        device_run(r->d, asked[0], answers[1]);
+    }
+    close(asked[0]);
+    close(answers[1]);
+    r->asked = asked[1];
+    r->answered = answers[0];
+    if (!answered(r))
+        return !ended(r);
+    struct command c = {
+        .op = 0, .a = n, .b = first_id(n + 1, r->boots), .c = 2, .number = r->boots
+    };
+    if (!ask(r, c))
+        return false;
+    if (status_of(r) != 0)
+        fail("mount: device %d: status %d", n, status_of(r));
+    return true;
+}
+
+/* ---- what a device shows ---- */
+
+/* The part of an answer about one branch, or the catalogue for 0: its bytes
+ * after the heading, or NULL. */
+static const char* section(const char* text, int64_t id, size_t* n) {
+    char        heading[32];
+    int         h = id ? snprintf(heading, sizeof heading, "\n@%lld\n", (long long)id)
+                       : snprintf(heading, sizeof heading, "\n@catalogue\n");
+    const char* at = text ? strstr(text, heading) : NULL;
+    if (!at)
+        return NULL;
+    at += h;
+    const char* end = strstr(at - 1, "\n@");
+    *n = end ? (size_t)(end + 1 - at) : strlen(at);
+    return at;
+}
+
+/* The next branch in the text after id, or 0. */
+static int64_t next_branch(const char* text, int64_t id) {
+    int64_t best = 0;
+    for (const char* at = text; at && (at = strstr(at, "\n@")); at += 2) {
+        long long v = 0;
+        if (sscanf(at, "\n@%lld\n", &v) == 1 && v > id && (!best || v < best))
+            best = v;
+    }
+    return best;
+}
+
+/* The words of the section's covers line. */
+static struct set covers_of(const char* s, size_t n) {
+    struct set  covers = { 0 };
+    const char* at = s ? memmem(s, n, "\ncovers", 7) : NULL;
+    if (!at)
+        return covers;
+    for (at += 7; *at == ' ';) {
+        const char* word = ++at;
+        while (*at != ' ' && *at != '\n')
+            at++;
+        int i = save_named(word, (size_t)(at - word));
+        if (i < 0)
+            fail("covers: a save that no store has: %.*s", (int)(at - word), word);
+        set_add(&covers, i);
+    }
+    return covers;
+}
+
+/* The revision that a section starts with. False if it says a status. */
+static bool revision_of(const char* s, size_t n, struct revision* out) {
+    *out = (struct revision){ 0 };
+    if (n < 11 || memcmp(s, "revision 0 ", 11))
+        return false;
+    for (const char* at = s + 11; at[0] != '\n' && at[0] != '-'; at += 2) {
+        unsigned v;
+        if (sscanf(at, "%2x", &v) != 1 || out->len == sizeof out->bytes)
+            fail("answer: no revision in %.60s", s);
+        out->bytes[out->len++] = (uint8_t)v;
+    }
+    return true;
+}
+
+/* A line of a listing: parent/name#id, then a revision, contents, their
+ * alternatives and a kind. */
+struct entry {
+    int64_t     parent, id;
+    const char* name;
+    size_t      name_size;  /* without what tells two of one name apart */
+    size_t      label_size; /* with it */
+    const char* rest;       /* from the revision on */
+    size_t      rest_size;
+    const char* body; /* after the revision */
+    size_t      body_size;
+    size_t      value_size; /* of the body, without alternatives and kind */
+    const char* kind;       /* the kind, or the end */
+    size_t      kind_size;
+};
+
+static bool entry_next(const char** at, const char* end, struct entry* e) {
+    while (*at && *at < end) {
+        const char* line = *at;
+        const char* stop = memchr(line, '\n', (size_t)(end - line));
+        stop = stop ? stop : end;
+        *at = stop < end ? stop + 1 : end;
+        const char* slash = memchr(line, '/', (size_t)(stop - line));
+        const char* hash = memchr(line, '#', (size_t)(stop - line));
+        if (line[0] != ' ' || line[1] < '0' || line[1] > '9' || !slash || !hash || hash < slash)
+            continue;
+        const char* rest = memchr(hash, ' ', (size_t)(stop - hash));
+        const char* twin = memmem(slash, (size_t)(hash - slash), " [", 2);
+        if (!rest)
+            continue;
+        const char* body = memchr(rest + 1, ' ', (size_t)(stop - rest - 1));
+        body = body ? body : stop;
+        const char* heads = memmem(body, (size_t)(stop - body), " <", 2);
+        const char* kind = memmem(body, (size_t)(stop - body), " kind ", 6);
+        kind = kind ? kind : stop;
+        heads = heads && heads < kind ? heads : kind;
+        *e = (struct entry){
+            .parent = atoll(line + 1),
+            .id = atoll(hash + 1),
+            .name = slash + 1,
+            .name_size = (size_t)((twin ? twin : hash) - slash - 1),
+            .label_size = (size_t)(hash - slash - 1),
+            .rest = rest,
+            .rest_size = (size_t)(stop - rest),
+            .body = body,
+            .body_size = (size_t)(stop - body),
+            .value_size = (size_t)(heads - body),
+            .kind = kind,
+            .kind_size = (size_t)(stop - kind)
+        };
+        return true;
+    }
+    return false;
+}
+
+static bool entry_of(const char* s, size_t n, int64_t id, struct entry* e) {
+    for (const char* at = s; entry_next(&at, s + n, e);)
+        if (e->id == id)
+            return true;
+    return false;
+}
+
+/* The file at a path, or 0. */
+static int64_t file_at(const char* s, size_t n, const char* path) {
+    int64_t parent = 1;
+    while (s && parent) {
+        size_t       size = strcspn(path, "/");
+        struct entry e;
+        int64_t      found = 0;
+        for (const char* at = s; !found && entry_next(&at, s + n, &e);)
+            if (e.parent == parent && e.name[size] == '#' && e.name_size == size
+                && !memcmp(e.name, path, size))
+                found = e.id;
+        if (!path[size] || !found)
+            return found;
+        parent = found;
+        path += size + 1;
+    }
+    return 0;
+}
+
+/* The path of a file from a folder that has it: /name/name, or nothing for the
+ * folder itself. It is without the marks of names that others share. */
+static bool path_in(const char* s, size_t n, int64_t id, int64_t folder, char out[128]) {
+    char         longer[128];
+    struct entry e;
+    out[0] = 0;
+    for (int depth = 0; id != folder; depth++, id = e.parent) {
+        if (depth == 16 || !entry_of(s, n, id, &e))
+            return false;
+        snprintf(longer, sizeof longer, "/%.*s%s", (int)e.name_size, e.name, out);
+        memcpy(out, longer, sizeof longer);
+    }
+    return true;
+}
+
+/* Is the file in this folder, at any depth, or the folder itself? */
+static bool under(const char* s, size_t n, int64_t id, int64_t folder) {
+    char path[128];
+    return path_in(s, n, id, folder, path);
+}
+
+static bool same_bytes(const char* a, size_t n, const char* b, size_t m) {
+    return n == m && !memcmp(a, b, n);
+}
+/* Of two that share a name one is shown under another, with a revision that
+ * says so. Both go once it has the name alone. */
+static bool same_state(const struct entry* a, const struct entry* b) {
+    return same_bytes(a->name, a->label_size, b->name, b->label_size)
+             ? same_bytes(a->rest, a->rest_size, b->rest, b->rest_size)
+             : same_bytes(a->body, a->body_size, b->body, b->body_size);
+}
+static bool same_place(const struct entry* a, const struct entry* b) {
+    return a->parent == b->parent && same_bytes(a->name, a->name_size, b->name, b->name_size);
+}
+
+/* The next closed branch with late saves in a text, after id. */
+static int64_t next_late(const char* text, int64_t id, struct revision* out, struct set* covers) {
+    for (const char* at = text; (at = strstr(at, "\n@late ")); at++) {
+        int64_t file = atoll(at + 7);
+        if (file <= id)
+            continue;
+        const char* s = strchr(at + 1, '\n') + 1;
+        const char* end = strstr(s, "\n@");
+        size_t      n = end ? (size_t)(end + 1 - s) : strlen(s);
+        if (!revision_of(s, n, out))
+            fail("answer: late work: %.*s", (int)n, s);
+        *covers = covers_of(s, n);
+        return file;
+    }
+    return 0;
+}
+
+static struct branch* branch_of(int64_t id) {
+    for (int i = 0; i < branch_count; i++)
+        if (branches[i].id == id)
+            return &branches[i];
+    if (branch_count == BRANCHES)
+        fail("limit: too many branches");
+    branches[branch_count] = (struct branch){ .id = id };
+    return &branches[branch_count++];
+}
+
+/* The records here that came without contents which have not come since. */
+static struct set without(const struct replica* r) {
+    const struct disk* disk = &r->d->disk;
+    struct set         out = { 0 };
+    for (int i = 0; i < r->lacks; i++) {
+        uint32_t at = disk->count;
+        while (at && memcmp(disk->commit[at - 1].key, r->lack[i].digest, 32))
+            at--;
+        if (set_has(&r->have, r->lack[i].save) && (!at || !disk->commit[at - 1].size))
+            set_add(&out, r->lack[i].save);
+    }
+    return out;
+}
+
+static bool gave_up(const struct replica* r) {
+    struct set some = without(r);
+    if (set_meets(&some, &some))
+        return true;
+    for (uint32_t i = 0; i < r->d->disk.count; i++)
+        if (!r->d->disk.commit[i].size)
+            return true;
+    return false;
+}
+
+/* Does this file show that its contents were given up? */
+static bool forgone(const char* s, size_t n, int64_t file) {
+    struct entry e;
+    return file && entry_of(s, n, file, &e) && memmem(e.rest, e.rest_size, " unread 10", 10);
+}
+
+/* Is this path in a folder whose own contents were given up? What is there
+ * can't be listed, and yet be worked on. */
+static bool unlisted(const char* s, size_t n, const char* path) {
+    char folder[64];
+    snprintf(folder, sizeof folder, "%s", path);
+    for (char* last; (last = strrchr(folder, '/'));) {
+        *last = 0;
+        if (forgone(s, n, file_at(s, n, folder)))
+            return true;
+    }
+    return false;
+}
+
+/* Is all that a shows in b too? Only contents that one of them gave up may
+ * differ, and what is in a folder whose own contents b gave up, as b cannot
+ * list that. */
+static bool shown_in(const char* a, size_t n, const char* b, size_t m) {
+    for (size_t i = 0, k; i < n; i += k) {
+        const char* line = a + i;
+        const char* at = line;
+        const char* end = memchr(line, '\n', n - i);
+        k = end ? (size_t)(end + 1 - line) : n - i;
+        struct entry e, f;
+        if (entry_next(&at, line + k, &e)) {
+            if (!entry_of(b, m, e.id, &f)) {
+                if (!entry_of(a, n, e.parent, &f)
+                    || (entry_of(b, m, e.parent, &f) && !forgone(b, m, e.parent)))
+                    return false;
+                continue;
+            }
+            const char *x = e.body + e.value_size, *y = f.body + f.value_size;
+            if (!same_place(&e, &f)
+                || !same_bytes(e.rest, e.rest_size - e.body_size, f.rest, f.rest_size - f.body_size)
+                || !same_bytes(x, e.body_size - e.value_size, y, f.body_size - f.value_size)
+                || (!forgone(a, n, e.id) && !forgone(b, m, e.id)
+                    && !same_bytes(e.body, e.value_size, f.body, f.value_size)))
+                return false;
+        } else if (k < 6 || memcmp(line, " list ", 6)) {
+            at = b;
+            while ((at = memmem(at, (size_t)(b + m - at), line, k)) && at != b && at[-1] != '\n')
+                at++;
+            if (!at)
+                return false;
+        }
+    }
+    return true;
+}
+
+/* Two texts of one branch or revision that say the same, apart from what a
+ * device that gave up contents cannot show. */
+static bool same_text(const char* a, size_t n, const char* b, size_t m) {
+    if (n == m && !memcmp(a, b, n))
+        return true;
+    if (!memmem(a, n, " unread 10", 10) && !memmem(b, m, " unread 10", 10))
+        return false;
+    return shown_in(a, n, b, m) && shown_in(b, m, a, n);
+}
+
+/* The same for all that two devices show, a branch at a time. */
+static bool same_shown(const char* a, const char* b) {
+    while (a && b) {
+        const char *x = strstr(a + 1, "\n@"), *y = strstr(b + 1, "\n@");
+        if (!same_text(a, x ? (size_t)(x - a) : strlen(a), b, y ? (size_t)(y - b) : strlen(b)))
+            return false;
+        a = x;
+        b = y;
+    }
+    return !a && !b;
+}
+
+/* A revision holds one state of the files for good, on every device and
+ * after every restart and collection. A file whose body the device gave up
+ * while nothing named it opens Unavailable when another device's record
+ * names it again. One that the device showed before must stay readable. */
+static void check_contents(
+    const struct replica* r,
+    const char*           s,
+    size_t                n,
+    const char*           old,
+    size_t                old_size,
+    const char*           where) {
+    bool wrong = memmem(s, n, " next ", 6) != NULL;
+    for (const char* line = s; line < s + n;) {
+        size_t      size = strcspn(line, "\n") + 1;
+        const char* unread = memmem(line, size, " unread ", 8);
+        if (!memcmp(line, " list ", 6))
+            wrong |= memcmp(line, " list 10\n", 9) != 0;
+        if (unread) {
+            char had[128];
+            snprintf(had, sizeof had, "%.*s v", (int)(unread - line), line);
+            wrong |= memcmp(unread, " unread 10", 10) || !gave_up(r)
+                  || (old && memmem(old, old_size, had, strlen(had)));
+        }
+        line += size;
+    }
+    if (wrong)
+        fail("unreadable: device %d, %s:\n%.*s", (int)(r - replica), where, (int)n, s);
+    struct revision revision;
+    if (!revision_of(s, n, &revision))
+        return;
+    const char* line = memchr(s, '\n', n);
+    size_t      head = (size_t)(line + 1 - s);
+    for (int i = 0; i < fact_count; i++) {
+        if (strlen(facts[i].revision) != head || memcmp(facts[i].revision, s, head))
+            continue;
+        if (!same_text(facts[i].text, strlen(facts[i].text), s + head, n - head))
+            fail(
+                "changed revision: device %d, %s: %.*sshowed before:\n%sand now:\n%.*s",
+                (int)(r - replica),
+                where,
+                (int)head,
+                s,
+                facts[i].text,
+                (int)(n - head),
+                s + head);
+        return;
+    }
+    if (memmem(s, n, " unread 10", 10))
+        return;
+    if (fact_count == FACTS_MAX)
+        fail("limit: too many revisions");
+    facts[fact_count++] = (struct fact){ text_copy(s, head), text_copy(s + head, n - head) };
+}
+
+/* Ask for everything and check what must hold of any one answer. */
+static bool show(struct replica* r) {
+    if (!ask(r, (struct command){ .op = 19 }))
+        return false;
+    int n = (int)(r - replica), status = -1, records = -1;
+    sscanf(r->d->answer, "%d %d", &status, &records);
+    if (status == 7)
+        fail(
+            "projection: device %d shows rows that a fresh projection does not:\n%s",
+            n,
+            r->d->answer);
+    if (status != 0)
+        fail("answer: device %d cannot show: %.200s", n, r->d->answer);
+    int held = 0;
+    for (int i = 0; i < save_count; i++)
+        held += set_has(&r->have, i);
+    if (records != held)
+        fail("journal: device %d counts %d records and its store has %d", n, records, held);
+    char*  before = r->shown;
+    char*  now = text_copy(r->d->answer, r->d->answer_size);
+    size_t size, old_size;
+    r->shown = now;
+    const char* s = section(now, 0, &size);
+    if (!s)
+        fail("answer: no catalogue: %.200s", now);
+    for (int64_t id = 0; (id = next_branch(now, id)) != 0;) {
+        s = section(now, id, &size);
+        char where[32];
+        snprintf(where, sizeof where, "branch %lld", (long long)id);
+        if (size >= 5 && !memcmp(s, "view ", 5))
+            fail("unreadable: device %d, %s does not open: %.*s", n, where, (int)size, s);
+        struct branch* b = branch_of(id);
+        const char*    old = section(before, id, &old_size);
+        if (id == INT64_MAX && memmem(s, size, " unread ", 8))
+            fail("unreadable: device %d, Main never closes:\n%.*s", n, (int)size, s);
+        check_contents(r, s, size, old, old_size, where);
+        struct set covers = covers_of(s, size);
+        for (int i = 0; i < SETS; i++)
+            if (r->have.bits[i] & b->closes.bits[i])
+                fail(
+                    "not closed: device %d has a close of branch %lld and shows it:\n%.*s",
+                    n,
+                    (long long)id,
+                    (int)size,
+                    s);
+        bool undone = false; /* the power took what gave the branch its saves */
+        for (int i = 0; i < save_count; i++)
+            undone |= set_has(&r->lost, i) && !saves[i].branch && saves[i].file == id;
+        if (old && !undone) {
+            struct set      prior = covers_of(old, old_size), kept = covers;
+            struct revision unused;
+            set_join(&kept, &b->let_go);
+            set_join(&kept, &r->lost);
+            if (revision_of(s, size, &unused) && !set_within(&prior, &kept))
+                fail(
+                    "lost save: device %d, branch %lld no longer has a save that it had:\n%.*sand "
+                    "now:\n%.*s",
+                    n,
+                    (long long)id,
+                    (int)old_size,
+                    old,
+                    (int)size,
+                    s);
+        }
+        set_join(&b->covers, &covers);
+    }
+    free(before);
+    return true;
+}
+
+/* Only the branches that the new records are about may look different, and
+ * with no new record nothing may. */
+static void check_rest(
+    const struct replica* r, const char* before, const struct set* had, const char* what) {
+    int  n = (int)(r - replica), fresh = 0;
+    bool about[BRANCHES + 1] = { false };
+    for (int i = 0; i < save_count; i++) {
+        if ((!set_has(&r->have, i) || set_has(had, i)) && !set_has(&r->lost, i))
+            continue;
+        fresh++;
+        about[branch_of(saves[i].branch ? saves[i].branch : saves[i].file) - branches] = true;
+    }
+    size_t      a = 0, b = 0;
+    const char* old = section(before, 0, &a);
+    const char* now = section(r->shown, 0, &b);
+    if (!fresh && !same_text(old, a, now, b))
+        fail(
+            "changed without a record: device %d, %s: the catalogue was\n%.*sand is\n%.*s",
+            n,
+            what,
+            (int)a,
+            old,
+            (int)b,
+            now);
+    struct entry e, f;
+    for (int back = 0; back < 2; back++) /* what was there, then what is */
+        for (const char* at = back ? now : old; entry_next(&at, back ? now + b : old + a, &e);) {
+            if (about[branch_of(e.id) - branches])
+                continue;
+            if (!entry_of(back ? old : now, back ? a : b, e.id, &f) || !same_place(&e, &f)
+                || !same_state(&e, &f))
+                fail(
+                    "another entry changed: device %d, %s: branch %lld in\n%.*sand in\n%.*s",
+                    n,
+                    what,
+                    (long long)e.id,
+                    (int)a,
+                    old,
+                    (int)b,
+                    now);
+        }
+    for (int i = 0; i < branch_count; i++) {
+        a = b = 0;
+        old = section(before, branches[i].id, &a);
+        now = section(r->shown, branches[i].id, &b);
+        if (about[i] || (!old && !now))
+            continue;
+        if (!old || !now || !same_text(old, a, now, b))
+            fail(
+                "another branch changed: device %d, %s: branch %lld was\n%.*sand is\n%.*s",
+                n,
+                what,
+                (long long)branches[i].id,
+                (int)a,
+                old ? old : "",
+                (int)b,
+                now ? now : "");
+    }
+}
+
+/* Devices that hold the same records show the same. */
+static void check_same(const struct replica* r) {
+    for (int i = 0; i < DEVICES; i++) {
+        const struct replica* o = &replica[i];
+        if (o == r || !o->shown || !set_equal(&o->have, &r->have))
+            continue;
+        const char *a = strchr(r->shown, '\n'), *b = strchr(o->shown, '\n');
+        if (!same_shown(a, b))
+            fail(
+                "diverged: devices %d and %d hold the same records and show\n%sand\n%s",
+                (int)(r - replica),
+                i,
+                r->shown,
+                o->shown);
+    }
+}
+
+/* ---- held sessions ---- */
+
+static char*   held[DEVICES][SLOTS];   /* what an open session showed last */
+static bool    pinned[DEVICES][SLOTS]; /* it is of one revision, not of a branch */
+static int64_t held_branch[DEVICES][SLOTS];
+
+static void check_held(struct replica* r) {
+    int n = (int)(r - replica);
+    for (int i = 0; i < SLOTS; i++) {
+        if (!held[n][i])
+            continue;
+        if (!ask(r, (struct command){ .op = 14, .a = i }))
+            fail("fault: a look met a planned cut");
+        char where[32];
+        snprintf(where, sizeof where, "slot s%d", i);
+        struct revision unused;
+        bool            shows = revision_of(r->d->answer, r->d->answer_size, &unused);
+        if (!shows && (pinned[n][i] || strncmp(r->d->answer, "revision 4 ", 11)))
+            fail("closed view: device %d, slot s%d now answers\n%s", n, i, r->d->answer);
+        if (shows)
+            check_contents(
+                r, r->d->answer, r->d->answer_size, held[n][i], strlen(held[n][i]), where);
+        /* A branch moves on, a pin does not. The same revision reads as before,
+         * except that contents which were given up can come back. */
+        size_t line = strcspn(held[n][i], "\n");
+        bool   same = !strncmp(held[n][i], r->d->answer, line + 1);
+        if (*held[n][i] && (same || pinned[n][i])
+            && !same_text(held[n][i], strlen(held[n][i]), r->d->answer, r->d->answer_size))
+            fail(
+                "moved view: device %d, slot s%d showed\n%sand now\n%s",
+                n,
+                i,
+                held[n][i],
+                r->d->answer);
+        free(held[n][i]);
+        held[n][i] = text_copy(r->d->answer, r->d->answer_size);
+    }
+}
+
+static void let_go(struct replica* r) {
+    for (int i = 0; i < SLOTS; i++) {
+        free(held[r - replica][i]);
+        held[r - replica][i] = NULL;
+    }
+}
+
+/* ---- power ---- */
+
+/* The device's process is gone. Its store keeps the durable commits and,
+ * by keep, some of those after them. A received record can go. */
+static void lose_power(struct replica* r) {
+    struct disk* disk = &r->d->disk;
+    disk->count = disk->durable + r->keep % (disk->count - disk->durable + 1);
+    disk->durable = disk->count;
+    for (int i = 0; i < save_count; i++)
+        if (set_has(&r->have, i) && r->journal[i] >= disk->count) {
+            if (word_at(saves[i].stamp) == r - replica + 1
+                && word_at(saves[i].stamp + 8) != r->boots)
+                fail(
+                    "lost save: device %d lost %s, which it had said was saved",
+                    (int)(r - replica),
+                    save_name(i));
+            r->have.bits[i / 64] ^= UINT64_C(1) << (i % 64);
+            set_add(&r->lost, i);
+        }
+    if (r->scanned > disk->count)
+        r->scanned = disk->count;
+    let_go(r);
+    r->whole = (struct set){ 0 };
+    r->d->cut = r->d->refuse = 0;
+    r->cut = r->refuse = 0;
+}
+
+static void start(struct replica* r) {
+    while (!boot(r))
+        lose_power(r);
+    scan(r);
+}
+
+/* ---- operations ---- */
+
+static int64_t branch_shown(const struct replica* r, const char* name, bool twin) {
+    size_t      n = 0;
+    const char* s = section(r->shown, 0, &n);
+    char        word[32];
+    int         w = snprintf(word, sizeof word, twin ? "/%s [" : "/%s#", name);
+    const char* at = s ? memmem(s, n, word, (size_t)w) : NULL;
+    at = at ? strchr(at, '#') : NULL;
+    return at ? atoll(at + 1) : 0;
+}
+
+static int stops; /* cuts and refusals that struck in this scenario */
+
+/* Of every process. */
+static struct {
+    _Atomic uint64_t scenarios, ops, deliveries, shows, boots, cuts, answers[KINDS][20];
+    _Atomic uint64_t excused; /* late saves that met the known fault */
+    _Atomic uint64_t digest;  /* of every answer, so that two runs can be compared */
+}* totals;
+
+/* Give the device far bytes and ask it to take them. */
+static bool pass_on(
+    struct replica* r, int op, const uint8_t* record, const uint8_t* bytes, uint32_t size) {
+    if (size > INCOMING_MAX)
+        fail("limit: %u bytes are too long to carry", size);
+    memcpy(r->d->incoming, bytes, size);
+    r->d->incoming_size = size;
+    int64_t        first = first_id(word_at(record + 40), word_at(record + 48));
+    struct command c = {
+        .op = op,
+        .a = size,
+        .b = first,
+        .c = first + BOOT_IDS - 1,
+        .number = word_at(record + 64),
+        .len = 16
+    };
+    memcpy(c.data, record + 40, 16);
+    return ask(r, c);
+}
+
+/* What the peer's frames answer (sys.fs.peer). */
+enum { TAKEN = 0, WITHHELD = 2, REFUSED = 3, BLOCKED = 4, LACKING = 5, GONE = 7 };
+
+/* One record goes from one device to another by the frames of a paired link,
+ * with the contents that the receiver asks for. False when the power went at
+ * the receiver. A sender that has no such contents ends the offer. */
+static bool deliver(struct replica* r, struct replica* from, int i, int* status) {
+    const struct disk* disk = &from->d->disk;
+    int                slot = 0;
+    for (int k = 0; k < save_count; k++)
+        slot += set_has(&from->have, k) && from->journal[k] < from->journal[i];
+    totals->deliveries++;
+    if (!ask(from, (struct command){ .op = 18, .a = slot }))
+        fail("fault: an offer met a planned cut");
+    if (status_of(from) != 0 || file_of(from) != slot)
+        fail(
+            "offer: device %d does not offer %s in slot %d: %s",
+            (int)(from - replica),
+            save_name(i),
+            slot,
+            from->d->answer);
+    if (disk->durable <= from->journal[i])
+        fail("not durable: device %d sends %s before it is", (int)(from - replica), save_name(i));
+    uint8_t  record[INCOMING_MAX], body[INCOMING_MAX];
+    uint32_t size = disk->commit[from->journal[i]].size, n = 0;
+    bool     had = set_has(&r->have, i);
+    if (size > sizeof record)
+        fail("limit: a record too long to carry");
+    memcpy(record, disk->arena + disk->commit[from->journal[i]].at, size);
+    if (!pass_on(r, 23, record, record, size))
+        return false;
+    while ((*status = status_of(r)) == LACKING) {
+        struct command c = { .op = 22, .a = slot, .len = 32 };
+        for (int k = 0; k < 32; k++)
+            sscanf(r->d->answer + 4 + 2 * k, "%2hhx", &c.data[k]);
+        if (!ask(from, c))
+            fail("fault: an offer met a planned cut");
+        if (status_of(from) != 0) {
+            if (!gave_up(from))
+                fail(
+                    "contents refused: device %d has all contents and answers %d for those of %s",
+                    (int)(from - replica),
+                    status_of(from),
+                    save_name(i));
+            if (status_of(from) != GONE) { /* an open branch needs them there */
+                set_add(&r->unsent, i);
+                break;
+            }
+            for (int64_t id = 0; (id = next_branch(from->shown, id)) != 0;) {
+                size_t      n = 0;
+                const char* shown = section(from->shown, id, &n);
+                struct set  covers = covers_of(shown, n);
+                if (set_has(&covers, i) || (!saves[i].branch && saves[i].file == id))
+                    fail(
+                        "given up in use: device %d says so of contents of %s, which branch %lld "
+                        "has there",
+                        (int)(from - replica),
+                        save_name(i),
+                        (long long)id);
+            }
+            if (r->lacks == LACKS_MAX)
+                fail("limit: too many contents given up");
+            r->lack[r->lacks].save = i;
+            memcpy(r->lack[r->lacks++].digest, c.data, 32);
+            if (!pass_on(r, 25, record, record, 0))
+                return false;
+            continue;
+        }
+        n = 0;
+        for (const char* hex = from->d->answer + 4; *hex != '\n'; hex += 2)
+            if (n == sizeof body || sscanf(hex, "%2hhx", &body[n++]) != 1)
+                fail("answer: no contents: %.80s", hex);
+        if (!pass_on(r, 24, record, body, n))
+            return false;
+    }
+    scan(r);
+    bool refused = r->refuse && r->d->writes >= r->d->refuse;
+    if ((*status == REFUSED || *status == BLOCKED) && !refused)
+        fail(
+            "refused record: device %d answers %d to %s of device %d",
+            (int)(r - replica),
+            *status,
+            save_name(i),
+            (int)(from - replica));
+    if (*status == TAKEN && !set_has(&r->have, i))
+        fail("journal: device %d took %s and does not have it", (int)(r - replica), save_name(i));
+    if (*status != TAKEN && set_has(&r->have, i) != had)
+        fail(
+            "journal: device %d answers %d to %s and has it",
+            (int)(r - replica),
+            *status,
+            save_name(i));
+    return true;
+}
+
+/* Everything that one device has and another lacks, over and over until
+ * nothing more goes in: oldest first, newest first, or shuffled. */
+static bool sync_from(struct replica* r, struct replica* from, uint32_t order) {
+    int      list[SAVES_MAX], n = 0;
+    uint32_t mix = order * 2654435761u + 1;
+    for (int i = 0; i < save_count; i++)
+        if (set_has(&from->have, i) && !set_has(&r->have, i))
+            list[n++] = i;
+    for (int i = n - 1; i > 0; i--) {
+        int j = order % 3 == 2 ? (int)((mix = mix * 1103515245u + 12345u) >> 16) % (i + 1)
+              : order % 3 == 1
+                  ? (n - 1 - i < i ? n - 1 - i : i)
+                  : i;
+        int t = list[i];
+        list[i] = list[j];
+        list[j] = t;
+    }
+    r->unsent = (struct set){ 0 };
+    for (bool more = true; more;) {
+        more = false;
+        for (int k = 0; k < n; k++) {
+            int status;
+            if (set_has(&r->have, list[k]))
+                continue;
+            if (!deliver(r, from, list[k], &status))
+                return false;
+            more |= status == 0;
+        }
+    }
+    for (int k = 0; k < n; k++)
+        if (!set_has(&r->have, list[k]) && !r->refuse && !set_any(&r->unsent))
+            fail(
+                "missing for good: device %d has all that device %d has but %s, and still answers "
+                "Missing",
+                (int)(r - replica),
+                (int)(from - replica),
+                save_name(list[k]));
+    return true;
+}
+
+static void digest_of(const struct revision* v, uint8_t out[32]) {
+    sha256(v->bytes, v->len, out);
+}
+
+static void put_revision(struct command* c, const struct revision* v) {
+    memcpy(c->data + c->len, v->bytes, v->len);
+    c->len += v->len;
+}
+
+/* The one record that an operation wrote, or -1. */
+static int fresh_of(const struct replica* r, const struct set* had) {
+    int fresh = -1;
+    for (int i = 0; i < save_count; i++) {
+        if (!set_has(&r->have, i) || set_has(had, i))
+            continue;
+        if (fresh >= 0)
+            fail("journal: one operation on device %d wrote two records", (int)(r - replica));
+        fresh = i;
+    }
+    return fresh;
+}
+
+/* A branch given this revision selects those of its saves that no other of
+ * them follows, and so has them all. */
+static bool selects(const char* s, size_t n, const struct revision* given) {
+    struct revision now;
+    if (!s || !revision_of(s, n, &now))
+        return false;
+    struct set covers = covers_of(s, n);
+    for (uint32_t at = 8; at < now.len; at += 24)
+        if (!memmem(given->bytes + 8, given->len - 8, now.bytes + at, 24))
+            return false;
+    for (uint32_t at = 8; at < given->len; at += 24)
+        if (!set_has(&covers, save_find(given->bytes + at)))
+            return false;
+    return true;
+}
+
+/* After an acknowledged change: what it promised is there. */
+static void check_done(
+    const struct replica* r,
+    const struct op*      o,
+    const char*           before,
+    int                   fresh,
+    int64_t               file,
+    int64_t               target) {
+    int            n = (int)(r - replica);
+    const int32_t* a = o->arg;
+    if (r->d->disk.durable != r->d->disk.count)
+        fail("not durable: device %d acknowledged %s before it was", n, save_name(fresh));
+    int64_t id = saves[fresh].branch ? saves[fresh].branch : saves[fresh].file;
+    if (o->kind != FORK && id != target)
+        fail(
+            "wrong branch: device %d, %s of branch %lld wrote %s of branch %lld",
+            n,
+            shape[o->kind].word,
+            (long long)target,
+            save_name(fresh),
+            (long long)id);
+    size_t      size = 0;
+    const char* s = section(r->shown, id, &size);
+    char        want[128];
+    if ((o->kind == SAVE || o->kind == WRITE) && !unlisted(s, size, paths[a[1]])) {
+        const char* name = save_name(fresh);
+        snprintf(want, sizeof want, "#%lld ", (long long)file);
+        const char* line = s ? memmem(s, size, want, strlen(want)) : NULL;
+        char        value[32], heads[80];
+        snprintf(value, sizeof value, " v%d", a[2]);
+        snprintf(heads, sizeof heads, " <%s>", name);
+        size_t len = line ? strcspn(line, "\n") : 0;
+        if (!line || !memmem(line, len, value, strlen(value))
+            || !memmem(line, len, heads, strlen(heads)))
+            fail(
+                "save not shown: device %d, branch %lld, %s of v%d in file %lld:\n%.*s",
+                n,
+                (long long)id,
+                name,
+                a[2],
+                (long long)file,
+                (int)size,
+                s ? s : "");
+        struct revision now;
+        if (!revision_of(s, size, &now) || now.len != 32)
+            fail(
+                "save not shown: device %d, branch %lld does not select %s alone:\n%.*s",
+                n,
+                (long long)id,
+                name,
+                (int)size,
+                s);
+    }
+    if (o->kind == PUBLISH || o->kind == FORK) {
+        const struct revision* next = &registers[a[o->kind == FORK ? 1 : 2]];
+        struct revision        was;
+        struct revision        late;
+        struct set             covers;
+        for (int64_t at = 0;
+             o->kind == FORK && (at = next_late(r->shown, at, &late, &covers)) != 0;)
+            if (late.len == next->len && !memcmp(late.bytes, next->bytes, late.len))
+                fail(
+                    "still late: device %d has a branch with the late saves of %lld and offers "
+                    "them again",
+                    n,
+                    (long long)at);
+        if (!selects(s, size, next))
+            fail(
+                "publication not shown: device %d, branch %lld:\n%.*s",
+                n,
+                (long long)id,
+                (int)size,
+                s ? s : "");
+        if (o->kind == PUBLISH) {
+            const struct revision* reviewed = &registers[a[1]];
+            s = section(before, id, &size);
+            if (!s || !revision_of(s, size, &was) || was.len != reviewed->len
+                || memcmp(was.bytes, reviewed->bytes, was.len))
+                fail(
+                    "stale publication: device %d, branch %lld showed %.*s",
+                    n,
+                    (long long)id,
+                    (int)(s ? strcspn(s, "\n") : 0),
+                    s ? s : "");
+        }
+    }
+    if (o->kind == CLOSE && s)
+        fail("close not shown: device %d still has branch %lld", n, (long long)id);
+    if (o->kind == RENAME) {
+        snprintf(want, sizeof want, "/%s#%lld ", names[a[1]], (long long)target);
+        s = section(r->shown, 0, &size);
+        if (!memmem(s, size, want, strlen(want)))
+            fail(
+                "rename not shown: device %d, branch %lld:\n%.*s",
+                n,
+                (long long)target,
+                (int)size,
+                s);
+    }
+}
+
+/* A folder that one removed while another worked in it is there for as long as
+ * something is in it. No record wrote the revision it has then. */
+static bool restored(const struct entry* e) {
+    return save_named(e->rest + 1, e->rest_size - e->body_size - 1) < 0;
+}
+
+/* An operation on a file did that and nothing else: the others on the branch
+ * keep their place, contents and every alternative, resolved or not. */
+static void check_files(
+    const struct replica* r, const struct op* o, const char* before, int64_t branch, int64_t file) {
+    size_t       a = 0, b = 0;
+    const char*  old = section(before, branch, &a);
+    const char*  now = section(r->shown, branch, &b);
+    const char*  path = paths[o->arg[1]];
+    bool         carries = o->kind == MOVE || o->kind == COPY;
+    const char*  to = carries ? paths[o->arg[2]] : path;
+    int64_t      source = file_at(old, a, path);
+    int64_t      replaced = carries ? file_at(old, a, to) : 0;
+    const char*  wrong = NULL;
+    struct entry e, f = { 0 };
+    if (!old || !now)
+        fail(
+            "lost branch: device %d, %s: no branch %lld",
+            (int)(r - replica),
+            shape[o->kind].word,
+            (long long)branch);
+    if (replaced == source)
+        replaced = 0;
+    bool part = unlisted(old, a, path) || unlisted(old, a, to); /* of it is out of sight */
+    for (const char* at = old; !wrong && entry_next(&at, old + a, &e);) {
+        bool here = entry_of(now, b, e.id, &f);
+        if (part) {
+            if ((o->kind != MOVE || !under(old, a, e.id, source)) && !under(old, a, e.id, replaced))
+                wrong = !here ? "is gone"
+                      : same_place(&e, &f) && same_state(&e, &f)
+                          ? NULL
+                          : "changed";
+        } else if (
+            (o->kind == REMOVE && under(old, a, e.id, source))
+            || (replaced && under(old, a, e.id, replaced)))
+            wrong = here ? "is still there" : NULL;
+        else if (!here)
+            wrong = restored(&e) && source && under(old, a, source, e.id) ? NULL : "is gone";
+        else if (e.id == source && o->kind == MOVE)
+            wrong = same_bytes(e.body, e.body_size, f.body, f.body_size) ? NULL : "changed";
+        else if (!same_place(&e, &f))
+            wrong = "is elsewhere";
+        else if (e.id == source && o->kind == KIND) {
+            char   kind[32];
+            size_t w = (size_t)snprintf(kind, sizeof kind, " kind v%d", 2 * o->arg[2]);
+            if (!same_bytes(e.body, e.body_size - e.kind_size, f.body, f.body_size - f.kind_size)
+                || !same_bytes(f.kind, f.kind_size, kind, w))
+                wrong = "changed more or less than its kind";
+        } else if (e.id != file || o->kind == COPY)
+            wrong = same_state(&e, &f) ? NULL : "changed";
+        else if (!same_bytes(e.kind, e.kind_size, f.kind, f.kind_size))
+            wrong = "lost its kind";
+    }
+    char mine[128], theirs[128];
+    if (!wrong && o->kind != REMOVE
+        && (unlisted(old, a, to) ? entry_of(now, b, file, &f)
+                                 : !path_in(now, b, file, 1, mine) || strcmp(mine + 1, to)))
+    {
+        e.id = file;
+        wrong = "is not at the path it was given";
+    }
+    /* A copy has all that is in its source, with the contents and kind it showed. */
+    for (const char* at = old; !wrong && !part && o->kind == COPY && entry_next(&at, old + a, &e);)
+    {
+        bool copied = !path_in(old, a, e.id, source, mine);
+        for (const char* in = now; !copied && entry_next(&in, now + b, &f);)
+            copied = path_in(now, b, f.id, file, theirs) && !strcmp(mine, theirs)
+                  && same_bytes(e.body, e.value_size, f.body, f.value_size)
+                  && same_bytes(e.kind, e.kind_size, f.kind, f.kind_size);
+        wrong = copied ? NULL : "was not copied";
+    }
+    for (const char* at = now; !wrong && !part && entry_next(&at, now + b, &e);)
+        if (!entry_of(old, a, e.id, &f) && e.id != file && !under(now, b, file, e.id)
+            && !(o->kind == COPY && under(now, b, e.id, file)))
+            wrong = "came from nowhere";
+    if (wrong)
+        fail(
+            "wrong file: device %d, %s, branch %lld: file %lld %s. It had\n%.*sand has\n%.*s",
+            (int)(r - replica),
+            shape[o->kind].word,
+            (long long)branch,
+            (long long)e.id,
+            wrong,
+            (int)a,
+            old,
+            (int)b,
+            now);
+}
+
+static bool changes(int kind) {
+    return kind <= KIND || kind == WRITE;
+}
+
+/* The command for a local operation. */
+static struct command command_of(struct replica* r, const struct op* o) {
+    static const int code[KINDS] = {
+        [SAVE] = 1, [FORK] = 2,   [PUBLISH] = 3,  [CLOSE] = 4,   [RENAME] = 5, [REMOVE] = 6,
+        [MOVE] = 7, [COPY] = 8,   [KIND] = 9,     [LOOK] = 10,   [LATE] = 20,  [HOLD] = 11,
+        [PIN] = 12, [WRITE] = 13, [RELEASE] = 15, [COLLECT] = 17
+    };
+    struct command c = {
+        .op = code[o->kind],
+        .a = o->arg[0],
+        .b = o->arg[1],
+        .c = o->arg[2],
+        .number = 1000 * (r - replica + 1) + ++r->number
+    }; /* no two devices choose one request ID */
+    if (o->kind == FORK || o->kind == PIN)
+        put_revision(&c, &registers[o->arg[1]]);
+    if (o->kind == PUBLISH) {
+        digest_of(&registers[o->arg[1]], c.data);
+        c.len = 32;
+        put_revision(&c, &registers[o->arg[2]]);
+    }
+    return c;
+}
+
+/* A receipt answers for the operation, after a lost reply or a restart too,
+ * on the branch of the request and on no other. The file it names, or 0. */
+static int64_t check_receipt(struct replica* r, const struct op* o, int64_t number, int fresh) {
+    if (o->kind == WRITE)
+        return 0;
+    bool    entry = o->kind == FORK || o->kind == PUBLISH || o->kind == CLOSE || o->kind == RENAME;
+    int64_t where = entry ? -1 : o->arg[0], file = 0;
+    for (int64_t at = -1; at < 2 * NAMES; at++) {
+        if (at >= 0 && !branch_shown(r, names[at % NAMES], at >= NAMES))
+            continue;
+        if (!ask(r, (struct command){ .op = 16, .a = at, .number = number }))
+            fail("fault: a look met a planned cut");
+        bool here = at == where && fresh >= 0;
+        if (here)
+            file = file_of(r);
+        if (status_of(r) != (here ? 0 : 1))
+            fail(
+                "receipt: device %d answers %d %s for a request that %s",
+                (int)(r - replica),
+                status_of(r),
+                at == where ? "on its branch" : "on another branch",
+                fresh >= 0 ? "was written" : "was not");
+    }
+    return file;
+}
+
+/* Does an open branch keep all that a revision holds? Then it can be opened.
+ * Main has its contents always, another branch if nothing came without. */
+static bool vouched(const struct replica* r, const struct set* holds) {
+    struct set missing = without(r);
+    for (int64_t id = 0; (id = next_branch(r->shown, id)) != 0;) {
+        size_t      n = 0;
+        const char* s = section(r->shown, id, &n);
+        struct set  covers = covers_of(s, n);
+        if ((id == INT64_MAX || !set_meets(&missing, &missing)) && set_within(holds, &covers))
+            return true;
+    }
+    return false;
+}
+
+/* The answers that an operation may have when the store refuses nothing, a
+ * bit each. All that stands in its way is in what the device shows. */
+static uint32_t answers_of(const struct replica* r, const struct op* o) {
+    enum {
+        OK = 1,
+        MISSING = 1 << 1,
+        INVALID = 1 << 2,
+        CONFLICT = 1 << 3,
+        FULL = 1 << 4,
+        DENIED = 1 << 6,
+        OFFLINE = 1 << 8,
+        OCCUPIED = 1 << 9,
+        UNAVAILABLE = 1 << 10,
+        CYCLE = 1 << 13
+    };
+    const uint32_t unknown = OK | MISSING | OCCUPIED | UNAVAILABLE | CYCLE;
+    const int32_t* a = o->arg;
+    size_t         n = 0;
+    const char*    s = section(r->shown, 0, &n);
+    int            named = o->kind == HOLD ? a[1] : a[0];
+    int64_t id = named < 2 * NAMES ? branch_shown(r, names[named % NAMES], named >= NAMES) : 0;
+    switch (o->kind) {
+        case SEND:
+        case SYNC:
+        case RESTART: return ~0u;
+        case COLLECT:
+        case RELEASE: return OK;
+        case FORK:
+        case PIN:     {
+            const struct revision* v = &registers[a[1]];
+            bool                   here = true;
+            for (uint32_t at = 8; at < v->len; at += 24)
+                here &= set_has(&r->have, save_find(v->bytes + at));
+            if (o->kind == FORK)
+                return file_at(s, n, names[a[0]]) ? OCCUPIED
+                     : !here                      ? MISSING
+                     : !gave_up(r) || vouched(r, &contained[a[1]])
+                         ? OK
+                         : OK | MISSING;
+            /* What an entry names can be opened. What only a branch or a join
+             * selected may have no record that says so. */
+            uint8_t digest_now[32];
+            char    hex[65];
+            digest_of(v, digest_now);
+            for (int i = 0; i < 32; i++)
+                snprintf(hex + 2 * i, 3, "%02x", digest_now[i]);
+            bool named_here = v->len > 8 && memmem(s, n, hex, 64);
+            return !here ? MISSING
+                 : named_here && (!gave_up(r) || vouched(r, &contained[a[1]]))
+                     ? OK
+                     : OK | MISSING;
+        }
+        case LATE: {
+            struct revision unused;
+            struct set      covers;
+            return next_late(r->shown, 0, &unused, &covers) ? OK : MISSING;
+        }
+        case WRITE: {
+            int d = (int)(r - replica);
+            if (!held[d][a[0]])
+                return OFFLINE;
+            if (pinned[d][a[0]])
+                return DENIED;
+            s = section(r->shown, held_branch[d][a[0]], &n);
+            return !s                          ? MISSING
+                 : unlisted(s, n, paths[a[1]]) ? unknown
+                 : forgone(s, n, file_at(s, n, paths[a[1]]))
+                     ? UNAVAILABLE
+                     : OK;
+        }
+        default: break;
+    }
+    if (!id)
+        return MISSING;
+    if (o->kind == HOLD)
+        return OK;
+    if (o->kind == CLOSE)
+        return id == INT64_MAX ? INVALID : OK; /* Main stays */
+    if (o->kind == RENAME)
+        return file_at(s, n, names[a[1]]) ? OCCUPIED : OK;
+    /* A branch with more saves to join than a revision names has none until
+     * somebody saves there. */
+    struct revision now;
+    s = section(r->shown, id, &n);
+    bool full = !revision_of(s, n, &now);
+    if (o->kind == LOOK)
+        return full ? FULL : OK;
+    if (o->kind == PUBLISH) {
+        const struct revision* next = &registers[a[2]];
+        struct set             covers = covers_of(s, n);
+        uint32_t               may = full ? FULL : 0;
+        for (uint32_t at = 8; at < next->len; at += 24)
+            if (!set_has(&r->have, save_find(next->bytes + at)))
+                may |= MISSING;
+        if (full || now.len != registers[a[1]].len
+            || memcmp(now.bytes, registers[a[1]].bytes, now.len)
+            || !set_within(&covers, &contained[a[2]]))
+            may |= CONFLICT;
+        return may ? may : !gave_up(r) || vouched(r, &contained[a[2]]) ? OK : OK | MISSING;
+    }
+    if (unlisted(s, n, paths[a[1]])
+        || ((o->kind == MOVE || o->kind == COPY) && unlisted(s, n, paths[a[2]])))
+        return unknown;
+    int64_t      file = file_at(s, n, paths[a[1]]);
+    struct entry e;
+    if (!file)
+        return o->kind == SAVE ? OK : MISSING;
+    if (forgone(s, n, file))
+        return UNAVAILABLE;
+    if (o->kind == SAVE)
+        return OK;
+    if (o->kind == MOVE || o->kind == COPY) {
+        char folder[64];
+        snprintf(folder, sizeof folder, "%s", paths[a[2]]);
+        char* last = strrchr(folder, '/');
+        if (last)
+            *last = 0;
+        int64_t parent = last ? file_at(s, n, folder) : 1;
+        if (!parent)
+            return MISSING;
+        if (o->kind == MOVE && under(s, n, parent, file))
+            return CYCLE;
+        int64_t onto = file_at(s, n, paths[a[2]]);
+        if (o->kind == COPY && onto == file)
+            return OCCUPIED;
+        if (onto != file && forgone(s, n, onto))
+            return OK | OCCUPIED; /* by what is in it, and that isn't listed */
+        for (const char* at = s; onto && onto != file && entry_next(&at, s + n, &e);)
+            if (e.parent == onto)
+                return OCCUPIED;
+    }
+    return OK;
+}
+
+static void join_registers(const struct op* o) {
+    struct revision a = registers[o->arg[0]], b = registers[o->arg[1]];
+    if (a.len < 32 || b.len < 32 || a.len + b.len - 8 > 80)
+        return;
+    /* Tokens are ordered as three numbers. */
+    uint8_t tips[3][24];
+    int     n = 0;
+    for (int k = 0; k < 2; k++) {
+        const struct revision* v = k ? &b : &a;
+        for (uint32_t at = 8; at < v->len; at += 24) {
+            int i = 0;
+            while (i < n && memcmp(tips[i], v->bytes + at, 24))
+                i++;
+            if (i == n)
+                memcpy(tips[n++], v->bytes + at, 24);
+        }
+    }
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0; j--) {
+            uint64_t x[3], y[3];
+            uint8_t  t[24];
+            memcpy(x, tips[j - 1], 24);
+            memcpy(y, tips[j], 24);
+            if (x[0] < y[0] || (x[0] == y[0] && (x[1] < y[1] || (x[1] == y[1] && x[2] < y[2]))))
+                break;
+            memcpy(t, tips[j], 24);
+            memcpy(tips[j], tips[j - 1], 24);
+            memcpy(tips[j - 1], t, 24);
+        }
+    memcpy(registers[o->arg[0]].bytes + 8, tips, (size_t)n * 24);
+    registers[o->arg[0]].len = 8 + 24 * (uint32_t)n;
+    set_join(&contained[o->arg[0]], &contained[o->arg[1]]);
+}
+
+/* The saves on a branch, or those late for a closed one, as last shown. */
+static struct set shown_covers(const struct replica* r, int64_t id) {
+    size_t      n = 0;
+    const char* s = section(r->shown, id, &n);
+    return covers_of(s, n);
+}
+static struct set late_covers(const struct replica* r, int64_t id) {
+    struct set      covers = { 0 };
+    struct revision unused;
+    for (int64_t at = 0; at != id && (at = next_late(r->shown, at, &unused, &covers)) != 0;)
+        continue;
+    return covers;
+}
+
+/* Run what the operation asks of the device. False when the power went. */
+static bool act(struct replica* r, const struct op* o, int64_t* number) {
+    struct replica* from = &replica[o->arg[0] % DEVICES];
+    if (o->kind == SYNC)
+        return from == r || sync_from(r, from, (uint32_t)o->arg[1]);
+    if (o->kind == SEND) {
+        /* One of the records that the device lacks, or, from 900 on, any. */
+        int list[SAVES_MAX], n = 0, status;
+        for (int i = 0; i < save_count; i++)
+            if (set_has(&from->have, i) && (o->arg[1] >= 900 || !set_has(&r->have, i)))
+                list[n++] = i;
+        return from == r || n == 0 || deliver(r, from, list[o->arg[1] % n], &status);
+    }
+    if (o->kind == RESTART) {
+        halt(r); /* the machine stays on, and flushes nothing for it */
+        let_go(r);
+        r->d->cut = r->d->refuse = 0;
+        start(r);
+        return true;
+    }
+    struct command c = command_of(r, o);
+    *number = c.number;
+    return ask(r, c);
+}
+
+/* A device that could open a late save with all it follows still can while
+ * the save is late, however full its disk. */
+static void keep_late(struct replica* r) {
+    struct set      whole = { 0 }, covers;
+    struct revision late;
+    for (int64_t id = 0; (id = next_late(r->shown, id, &late, &covers)) != 0;)
+        for (uint32_t at = 8; at < late.len; at += 24) {
+            struct revision one = { .len = 32 };
+            memcpy(one.bytes, late.bytes, 8);
+            memcpy(one.bytes + 8, late.bytes + at, 24);
+            struct command c = { .op = 21, .len = 32 };
+            digest_of(&one, c.data);
+            if (!ask(r, c))
+                fail("fault: a look met a planned cut");
+            int save = save_find(one.bytes + 8);
+            if (r->d->answer[0] == 'r' && !memmem(r->d->answer, r->d->answer_size, " unread ", 8))
+                set_add(&whole, save);
+            else if (set_has(&r->whole, save))
+                fail(
+                    "late work dropped: device %d could open %s, which is still late",
+                    (int)(r - replica),
+                    save_name(save));
+        }
+    r->whole = whole;
+}
+
+static void perform(struct replica* r, const struct op* o) {
+    char what[128];
+    op_text(o, what, sizeof what);
+    int n = (int)(r - replica);
+    if (o->kind == JOIN) {
+        join_registers(o);
+        return;
+    }
+    /* A revision of no bytes is an ordinary file's body in the catalogue. */
+    if ((o->kind == FORK || o->kind == PIN || o->kind == PUBLISH)
+        && !registers[o->arg[o->kind == PUBLISH ? 2 : 1]].len)
+        return;
+    if ((o->kind == CUT || o->kind == REFUSE) && (o->arg[0] >= ADDED || r->added == (int)o->kind))
+        r->added = o->arg[0] >= ADDED ? (int)o->kind : -1;
+    if (o->kind == CUT) { /* a save makes about four writes */
+        r->cut = 1 + (uint32_t)o->arg[0] % (o->arg[0] < ADDED ? 5 : 24);
+        r->keep = (uint32_t)o->arg[1];
+        return;
+    }
+    if (o->kind == REFUSE) {
+        static const int32_t codes[] = { SYS_E_DISK_FULL, SYS_E_IO, SYS_E_FULL };
+        r->refuse = 1 + (uint32_t)o->arg[0] % (o->arg[0] < ADDED ? 5 : 24);
+        r->refusal = o->arg[1] % 3;
+        r->d->refusal = codes[r->refusal];
+        return;
+    }
+    if (r->cut)
+        r->d->cut = r->d->writes + r->cut;
+    if (r->refuse)
+        r->d->refuse = r->d->writes + r->refuse;
+    struct set had = r->have;
+    char*      before = text_copy(r->shown, strlen(r->shown));
+    int64_t    number = 0, file = 0, target = 0;
+    if (o->kind == WRITE)
+        target = held_branch[n][o->arg[0]];
+    else if (changes(o->kind) && o->kind != FORK)
+        target = branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES);
+    uint32_t may = answers_of(r, o);
+    if (o->kind == HOLD)
+        target = branch_shown(r, names[o->arg[1] % NAMES], o->arg[1] >= NAMES);
+    bool alive = act(r, o, &number);
+    int  status = -1;
+    if (alive) {
+        status = status_of(r);
+        file = file_of(r);
+        if (talk && o->kind != SYNC && o->kind != SEND && o->kind != RESTART)
+            printf("  answers %.*s\n", (int)strcspn(r->d->answer, "\n"), r->d->answer);
+        if (status >= 0 && status < 20)
+            totals->answers[o->kind][status]++;
+        for (int i = 0; o->kind == FORK && status == 0 && i < branch_count; i++)
+            if (branches[i].id == file)
+                fail(
+                    "used ID: device %d gives a new branch the ID %lld, which a branch had",
+                    n,
+                    (long long)file);
+        if ((o->kind == LOOK || o->kind == LATE) && status == 0) {
+            const char* at = strchr(strchr(r->d->answer, ' ') + 1, ' ');
+            char        line[256];
+            snprintf(line, sizeof line, "revision 0 %.200s", at + 1);
+            int to = o->arg[o->kind == LOOK];
+            revision_of(line, strlen(line), &registers[to]);
+            contained[to] = o->kind == LOOK ? shown_covers(r, file) : late_covers(r, file);
+        }
+        if (o->kind == HOLD || o->kind == PIN || o->kind == RELEASE) {
+            free(held[n][o->arg[0]]);
+            held[n][o->arg[0]] = NULL;
+            if (status == 0 && o->kind != RELEASE) {
+                held[n][o->arg[0]] = text_copy("", 0); /* until check_held */
+                pinned[n][o->arg[0]] = o->kind == PIN;
+                held_branch[n][o->arg[0]] = target;
+            }
+        }
+    }
+    bool refused = r->d->refuse && r->d->writes >= r->d->refuse;
+    r->d->cut = r->d->refuse = 0;
+    r->cut = r->refuse = 0;
+    stops += (r->added == REFUSE && refused) || (r->added == CUT && !alive);
+    r->added = -1;
+    if (!alive) {
+        totals->cuts++;
+        if (talk)
+            printf("  the power went\n");
+        lose_power(r);
+        start(r);
+    }
+    scan(r);
+    if (!show(r))
+        fail("fault: a look met a planned cut");
+    totals->shows++;
+    if (alive && status == 7 && !refused && o->kind != SEND && o->kind != SYNC)
+        fail("damaged: device %d answers Damaged to %s", n, what);
+    /* A refusal of the store says that there is no room, or that it failed. */
+    if (refused && changes(o->kind))
+        may |= 1 << 4 | 1 << 7;
+    if (alive && !(may >> (status & 31) & 1))
+        fail("wrong answer: device %d answers %d to %s", n, status, what);
+    check_rest(r, before, &had, what);
+    if (changes(o->kind)) {
+        int fresh = fresh_of(r, &had);
+        if (alive && (status == 0) != (fresh >= 0))
+            fail(
+                "acknowledged: device %d answers %d to %s and %s a record",
+                n,
+                status,
+                what,
+                fresh >= 0 ? "wrote" : "did not write");
+        int64_t named = check_receipt(r, o, number, fresh);
+        if (alive && fresh >= 0 && o->kind != WRITE && named != file)
+            fail(
+                "receipt: device %d answered file %lld to %s and its receipt says %lld",
+                n,
+                (long long)file,
+                what,
+                (long long)named);
+        if (fresh >= 0 && (alive || (o->kind != WRITE && !set_any(&r->lost)))) {
+            if (!alive) /* it happened whole, and only its answer went */
+                file = named;
+            check_done(r, o, before, fresh, file, target);
+            if (saves[fresh].branch)
+                check_files(r, o, before, saves[fresh].branch, file);
+        }
+        if (o->kind == CLOSE && fresh >= 0) { /* also one whose answer the power took */
+            struct branch* b = branch_of(saves[fresh].file);
+            size_t         size = 0;
+            const char*    s = section(before, b->id, &size);
+            struct set     covers = covers_of(s, size);
+            /* With more saves than a revision names it can't list them. */
+            struct revision unused;
+            for (int i = 0; !revision_of(s, size, &unused) && i < SETS; i++)
+                covers.bits[i] = had.bits[i] & b->covers.bits[i];
+            b->closed = true;
+            set_join(&b->let_go, &covers);
+            set_add(&b->closes, fresh);
+        }
+    }
+    r->lost = (struct set){ 0 };
+    check_held(r);
+    check_same(r);
+    keep_late(r);
+    free(before);
+}
+
+/* ---- making scenarios ---- */
+
+static uint64_t dice;
+static uint32_t roll(uint32_t n) {
+    dice += UINT64_C(0x9E3779B97F4A7C15); /* splitmix64 */
+    uint64_t z = dice;
+    z = (z ^ z >> 30) * UINT64_C(0xBF58476D1CE4E5B9);
+    z = (z ^ z >> 27) * UINT64_C(0x94D049BB133111EB);
+    return (uint32_t)((z ^ z >> 31) % n);
+}
+
+/* What a seed decides once. It leaves out some kinds of operation, so that
+ * the others meet more often, and uses few names and paths. */
+struct maker {
+    int      count;
+    uint32_t weight[KINDS], sum, branch_max, path_max;
+    /* What a person does next, one after another, with other things in between. */
+    struct op plan[8];
+    int       planned;
+};
+
+static struct maker maker_of(uint64_t seed) {
+    struct maker m = { 0 };
+    dice = seed;
+    for (int k = 0; k < KINDS; k++)
+        m.sum += m.weight[k] = k == SAVE || k == LOOK || k == SEND || roll(3) ? shape[k].weight : 0;
+    m.branch_max = 2 + roll(NAMES - 1);
+    m.path_max = 1 + roll(PATHS);
+    m.count = 8 + (int)roll(40);
+    return m;
+}
+
+/* A branch that the device shows, nearly always. */
+static int32_t pick_branch(const struct maker* m, const struct replica* r) {
+    int32_t list[2 * NAMES], n = 0;
+    for (int32_t i = 0; i < 2 * NAMES; i++)
+        if (branch_shown(r, names[i % NAMES], i >= NAMES))
+            list[n++] = i;
+    return n && roll(20) ? list[roll((uint32_t)n)] : (int32_t)roll(m->branch_max);
+}
+
+/* A name for a new branch, mostly one that the device doesn't show. */
+static int32_t pick_name(const struct maker* m, const struct replica* r) {
+    int32_t name = (int32_t)roll(m->branch_max);
+    for (int tries = 0; tries < 3 && branch_shown(r, names[name], false); tries++)
+        name = (int32_t)roll(NAMES);
+    return name;
+}
+
+static bool shows_late(const struct replica* r) {
+    struct revision late;
+    struct set      covers;
+    return next_late(r->shown, 0, &late, &covers) != 0;
+}
+
+/* A path that the branch has, mostly. */
+static int32_t pick_path(const struct maker* m, const struct replica* r, int32_t branch) {
+    int32_t     list[PATHS], n = 0;
+    size_t      size = 0;
+    const char* s = section(
+        r->shown, branch_shown(r, names[branch % NAMES], branch >= NAMES), &size);
+    for (int32_t i = 0; s && i < PATHS; i++) {
+        char        word[16];
+        const char* leaf = strrchr(paths[i], '/');
+        snprintf(word, sizeof word, "/%s#", leaf ? leaf + 1 : paths[i]);
+        if (memmem(s, size, word, strlen(word)))
+            list[n++] = i;
+    }
+    return n && roll(8) ? list[roll((uint32_t)n)] : (int32_t)roll(m->path_max);
+}
+
+/* Look at a branch and at one that holds all its saves, then publish the
+ * second over the first. Or fork what a branch shows. */
+static void plan(struct maker* m, const struct replica* r, struct op o) {
+    size_t      n = 0, k = 0;
+    int32_t     target = pick_branch(m, r), next = target;
+    const char* s = section(r->shown, branch_shown(r, names[target % NAMES], target >= NAMES), &n);
+    if (!s)
+        return;
+    struct set covers = covers_of(s, n);
+    for (int tries = 0; tries < 8 && next == target; tries++) {
+        int32_t     i = pick_branch(m, r);
+        const char* t = section(r->shown, branch_shown(r, names[i % NAMES], i >= NAMES), &k);
+        struct set  other = t ? covers_of(t, k) : (struct set){ 0 };
+        if (t && set_within(&covers, &other))
+            next = i;
+    }
+    int32_t a = (int32_t)roll(REGISTERS), b = (a + 1) % REGISTERS;
+    m->plan[m->planned++] = (struct op){ LOOK, o.dev, { target, a } };
+    if (o.kind == FORK) {
+        m->plan[m->planned++] = (struct op){ FORK, o.dev, { pick_name(m, r), a } };
+        return;
+    }
+    m->plan[m->planned++] = (struct op){ LOOK, o.dev, { next, b } };
+    m->plan[m->planned++] = (struct op){ PUBLISH, o.dev, { target, a, b } };
+}
+
+/* Close a branch. Another device can have it and not hear of the close, and
+ * its work there then comes late. A sweep gives back what nothing needs, or
+ * so it seems. */
+static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
+    int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES,
+            kept = (int32_t)roll(REGISTERS);
+    bool    late = roll(3);
+    if (late)
+        m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
+    if (roll(3) == 0) /* it stays open here meanwhile */
+        m->plan[m->planned++] = (struct op){ HOLD, dev, { (int32_t)roll(SLOTS), branch } };
+    m->plan[m->planned++] = (struct op){ CLOSE, dev, { branch } };
+    if (late)
+        m->plan[m->planned++] = (struct op){
+            SAVE, other, { branch, (int32_t)roll(m->path_max), 2 * step + 60 + (int32_t)roll(2) }
+        };
+    if (roll(2))
+        m->plan[m->planned++] = (struct op){ COLLECT, dev, { 0 } };
+    if (late && roll(4)) {
+        m->plan[m->planned++] = (struct op){ SYNC, dev, { other, (int32_t)roll(900) } };
+        m->plan[m->planned++] = (struct op){ LATE, dev, { kept } };
+        m->plan[m->planned++] = (struct op){ FORK, dev, { pick_name(m, &replica[dev]), kept } };
+    }
+}
+
+/* The next operation, by the seed and what the devices show. Its text is
+ * all that a replay needs. */
+static struct op pick(struct maker* m, int step) {
+    if (m->planned && roll(3)) {
+        struct op first = m->plan[0];
+        memmove(&m->plan[0], &m->plan[1], sizeof m->plan - sizeof m->plan[0]);
+        m->planned--;
+        return first;
+    }
+    struct op             o = { .dev = (int32_t)roll(DEVICES) };
+    const struct replica* r = &replica[o.dev];
+    uint32_t              at = roll(m->sum);
+    while (at >= m->weight[o.kind])
+        at -= m->weight[o.kind++];
+    if (o.kind == CLOSE && !m->planned && roll(6)) {
+        int32_t branch = pick_branch(m, r);
+        for (int tries = 0;
+             tries < 8 && branch_shown(r, names[branch % NAMES], branch >= NAMES) == MAIN;
+             tries++)
+            branch = pick_branch(m, r);
+        if (branch_shown(r, names[branch % NAMES], branch >= NAMES) == MAIN)
+            o.kind = FORK; /* only Main is here, and it refuses */
+        else
+            plan_close(m, o.dev, branch, step);
+    }
+    if ((o.kind == FORK || o.kind == PUBLISH) && !m->planned && roll(6)) {
+        plan(m, r, o);
+        o.kind = SAVE;
+    }
+    if (o.kind == CLOSE && m->planned)
+        o.kind = SAVE;
+    /* Go on from late work once there is some, also after a sweep. */
+    if (!m->planned && m->weight[LATE] && shows_late(r) && roll(3)) {
+        int32_t kept = (int32_t)roll(REGISTERS);
+        if (roll(2))
+            m->plan[m->planned++] = (struct op){ COLLECT, o.dev, { 0 } };
+        m->plan[m->planned++] = (struct op){ FORK, o.dev, { pick_name(m, r), kept } };
+        return (struct op){ LATE, o.dev, { kept } };
+    }
+    if (o.kind == LATE && !shows_late(r) && roll(20))
+        o.kind = SAVE;
+    for (int i = 0; shape[o.kind].args[i]; i++) {
+        char type = shape[o.kind].args[i];
+        switch (type) {
+            case 'b': o.arg[i] = pick_branch(m, r); break;
+            case 'n': o.arg[i] = pick_name(m, r); break;
+            case 'p':
+                o.arg[i] = i == 1 && o.kind != SAVE && o.kind != WRITE
+                             ? pick_path(m, r, o.arg[0])
+                             : (int32_t)roll(m->path_max);
+                break;
+            case 'v': o.arg[i] = 2 * (step + 1) + (int32_t)roll(2); break;
+            case 'd': o.arg[i] = (o.dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES; break;
+            default:  o.arg[i] = (int32_t)roll((uint32_t)limit(type)); break;
+        }
+    }
+    if (o.kind == WRITE && !held[o.dev][o.arg[0]])
+        o.arg[0] = 1 - o.arg[0];
+    /* A publication reviewed what the branch shows, mostly. */
+    if (o.kind == PUBLISH && roll(5)) {
+        size_t      size = 0;
+        const char* s = section(
+            r->shown, branch_shown(r, names[o.arg[0] % NAMES], o.arg[0] >= NAMES), &size);
+        struct revision now;
+        for (int32_t i = 0; s && revision_of(s, size, &now) && i < REGISTERS; i++)
+            if (registers[i].len == now.len && !memcmp(registers[i].bytes, now.bytes, now.len))
+                o.arg[1] = i;
+    }
+    return o;
+}
+
+/* ---- a whole scenario ---- */
+
+static void reset(void) {
+    for (int i = 0; i < DEVICES; i++) {
+        struct replica* r = &replica[i];
+        halt(r);
+        let_go(r);
+        free(r->shown);
+        struct device* d = r->d;
+        *r = (struct replica){ .d = d, .added = -1 };
+        d->disk.count = d->disk.durable = d->disk.used = 0;
+        d->answer_size = 0;
+        d->writes = d->cut = d->refuse = 0;
+        d->random = 88172645463325252u + (uint64_t)i;
+        d->time = INT64_C(1800000000000000000)
+                + (i - 1) * INT64_C(3600000000000); /* clocks an hour apart */
+    }
+    for (int i = 0; i < fact_count; i++) {
+        free(facts[i].revision);
+        free(facts[i].text);
+    }
+    fact_count = save_count = branch_count = 0;
+    digest = 0;
+    memset(registers, 0, sizeof registers);
+    memset(contained, 0, sizeof contained);
+}
+
+/* Once everyone agrees, a save that a device showed on a branch is on it.
+ * After a close it is one that a closer saw there, or one that is offered
+ * as late, or one that somebody took to another branch. */
+static void check_kept(void) {
+    const char*     text = replica[0].shown;
+    struct set      kept = { 0 }, covers;
+    struct revision late;
+    bool            whole = true;
+    for (int64_t id = 0; (id = next_late(text, id, &late, &covers)) != 0;) {
+        set_join(&kept, &covers);
+        whole &= late.len < 80; /* the others come once these have a branch */
+    }
+    for (int i = 0; i < branch_count; i++) {
+        size_t      size = 0;
+        const char* s = section(text, branches[i].id, &size);
+        covers = covers_of(s, size);
+        /* With more saves than a revision names it can't say what it has. It
+         * can when all agree again, after the next one. */
+        struct revision unused;
+        whole &= !s || revision_of(s, size, &unused);
+        set_join(&kept, &covers);
+        set_join(&kept, &branches[i].let_go);
+    }
+    for (int i = 0; i < branch_count; i++) {
+        const struct branch* b = &branches[i];
+        size_t               size = 0;
+        const char*          s = section(text, b->id, &size);
+        struct revision      unused;
+        if (!s && !b->closed)
+            fail("lost branch: nobody closed branch %lld and it is gone", (long long)b->id);
+        if (s && !revision_of(s, size, &unused))
+            continue; /* more saves than a revision names, until the next one */
+        covers = covers_of(s, size);
+        if (s ? !set_within(&b->covers, &covers) : whole && !set_within(&b->covers, &kept))
+            fail(
+                "lost save: all devices agree, and a save of branch %lld is nowhere:\n%s",
+                (long long)b->id,
+                text);
+    }
+}
+
+/* Every late save can be opened whole on some device, to go on from it. One
+ * whose author had taken what it follows without its contents can't
+ * (replicas/late_without.txt). Seeds that meet this known fault are counted. */
+static void check_late(void) {
+    struct set some = { 0 };
+    for (int i = 0; i < DEVICES; i++) {
+        keep_late(&replica[i]);
+        set_join(&some, &replica[i].whole);
+    }
+    struct revision late;
+    struct set      covers;
+    for (int64_t id = 0; (id = next_late(replica[0].shown, id, &late, &covers)) != 0;)
+        for (uint32_t at = 8; at < late.len; at += 24) {
+            int save = save_find(late.bytes + at);
+            if (set_has(&some, save))
+                continue;
+            struct set gone = without(&replica[word_at(saves[save].stamp) - 1]);
+            bool       known = set_meets(&covers, &gone);
+            for (int i = 0; i < save_count; i++) /* or what the branch started from */
+                known |= set_has(&gone, i) && !saves[i].branch && saves[i].file == id;
+            if (exploring && known) {
+                totals->excused++;
+                continue;
+            }
+            fail(
+                "late work gone: %s is late on branch %lld and no device can open it",
+                save_name(save),
+                (long long)id);
+        }
+}
+
+/* The assignment that an entry's own info names is one author's revision,
+ * whole: never some files of one publication with some of another. */
+static void check_chosen(struct replica* r) {
+    char* text = text_copy(r->shown, strlen(r->shown));
+    for (const char* at = text; (at = strstr(at, " GRDNREV2 "));) {
+        struct command c = { .op = 21, .len = 32 };
+        at += 10;
+        for (int i = 0; i < 32; i++) {
+            unsigned v;
+            if (sscanf(at + 2 * i, "%2x", &v) != 1)
+                fail("answer: no digest in %.80s", at);
+            c.data[i] = (uint8_t)v;
+        }
+        /* Main before its first save: only a branch from it has it recorded. */
+        uint8_t none[32];
+        sha256((const uint8_t*)"GRDNREV2", 8, none);
+        if (!ask(r, c))
+            fail("fault: a look met a planned cut");
+        struct revision v;
+        uint8_t         digest_now[32];
+        bool            shows = revision_of(r->d->answer, r->d->answer_size, &v);
+        if (shows)
+            digest_of(&v, digest_now);
+        if (shows ? memcmp(digest_now, c.data, 32) != 0
+                  : status_of(r) != 1 || (memcmp(c.data, none, 32) && !gave_up(r)))
+            fail("not whole: device %d opens %.64s as\n%s", (int)(r - replica), at, r->d->answer);
+        if (shows)
+            check_contents(r, r->d->answer, r->d->answer_size, NULL, 0, "an entry's own revision");
+    }
+    free(text);
+}
+
+/* Everyone hears everything, and then all agree and nothing is lost. */
+static void agree(uint32_t order) {
+    for (int round = 0; round < 2; round++)
+        for (int i = 0; i < DEVICES; i++)
+            for (int j = 0; j < DEVICES; j++)
+                if (i != j)
+                    perform(
+                        &replica[i],
+                        &(struct op){ SYNC, i, { j, (int32_t)(order + (uint32_t)(i + j)) % 900 } });
+    for (int i = 1; i < DEVICES; i++)
+        if (!set_equal(&replica[i].have, &replica[0].have))
+            fail(
+                "missing for good: devices 0 and %d end with different records:\n%s\n%s",
+                i,
+                replica[0].shown,
+                replica[i].shown);
+    check_kept();
+    check_late();
+    /* Only a closed branch loses contents, and every close has arrived. */
+    for (int i = 0; i < DEVICES; i++)
+        if (strstr(replica[i].shown, " unread "))
+            fail("unreadable: device %d has heard every close and shows\n%s", i, replica[i].shown);
+}
+
+/* Everyone agrees, restarts, and goes on working. */
+static void settle(uint32_t order) {
+    agree(order);
+    for (int i = 0; i < DEVICES; i++) {
+        perform(&replica[i], &(struct op){ RESTART, i, { 0 } });
+        check_chosen(&replica[i]);
+    }
+    for (int b = 0; b < 2 * NAMES; b++) {
+        struct replica* r = &replica[b % DEVICES];
+        if (branch_shown(r, names[b % NAMES], b >= NAMES))
+            perform(r, &(struct op){ SAVE, b % DEVICES, { b, 0, 200 + 2 * b } });
+    }
+    agree(order + 1);
+}
+
+static void prologue(void) {
+    for (int i = 0; i < DEVICES; i++) {
+        start(&replica[i]);
+        if (!show(&replica[i]))
+            fail("fault: a look met a planned cut");
+    }
+}
+
+/* With a maker the scenario is empty, and is made as it runs. */
+static bool execute(struct scenario* s, struct maker* m) {
+    failure[0] = 0;
+    reset();
+    if (setjmp(failed)) {
+        for (int i = 0; i < DEVICES; i++)
+            halt(&replica[i]);
+        return false;
+    }
+    prologue();
+    for (volatile int i = 0; i < (m ? m->count : s->count); i++) {
+        if (m)
+            s->op[s->count++] = pick(m, i);
+        if (talk) {
+            char line[128];
+            op_text(&s->op[i], line, sizeof line);
+            printf("%s\n", line);
+        }
+        perform(&replica[s->op[i].dev], &s->op[i]);
+        totals->ops++;
+    }
+    if (talk)
+        printf("everyone hears everything\n");
+    settle((uint32_t)s->count);
+    totals->scenarios++;
+    totals->digest += digest;
+    for (int i = 0; i < DEVICES; i++) {
+        totals->boots += (uint64_t)replica[i].boots;
+        halt(&replica[i]);
+    }
+    return true;
+}
+
+/* ---- making them smaller ---- */
+
+static bool same_failure(const char* a, const char* b) {
+    size_t n = strcspn(a, ":");
+    return n == strcspn(b, ":") && !memcmp(a, b, n);
+}
+
+/* Drop operations, then shrink what is left, as long as the same check
+ * fails. The result is minimal for one step of either. */
+static void reduce(struct scenario* s, const char* first) {
+    bool again = true;
+    while (again) {
+        again = false;
+        for (int size = s->count / 2 > 0 ? s->count / 2 : 1; size > 0; size /= 2)
+            for (int at = 0; at + size <= s->count;) {
+                struct scenario t = *s;
+                memmove(
+                    &t.op[at], &t.op[at + size], (size_t)(t.count - at - size) * sizeof t.op[0]);
+                t.count -= size;
+                if (execute(&t, NULL) || !same_failure(first, failure)) {
+                    at += size;
+                    continue;
+                }
+                *s = t;
+                again = true;
+            }
+        for (int i = 0; i < s->count; i++)
+            for (int k = 0; shape[s->op[i].kind].args[k]; k++)
+                for (int32_t v = 0; v < s->op[i].arg[k] && v < 24; v++) {
+                    struct scenario t = *s;
+                    t.op[i].arg[k] = v;
+                    if (execute(&t, NULL) || !same_failure(first, failure))
+                        continue;
+                    *s = t;
+                    again = true;
+                    break;
+                }
+    }
+}
+
+static void write_scenario(FILE* f, const struct scenario* s) {
+    char line[128];
+    for (int i = 0; i < s->count; i++) {
+        op_text(&s->op[i], line, sizeof line);
+        fprintf(f, "%s\n", line);
+    }
+}
+
+/* A first line "# fails: <check>" says that this one shows a known fault. */
+static bool read_scenario(const char* path, struct scenario* out, char known[64]) {
+    struct scenario s = { .count = 0 };
+    char            line[256];
+    FILE*           f = fopen(path, "r");
+    if (!f) {
+        perror(path);
+        return false;
+    }
+    known[0] = 0;
+    while (fgets(line, sizeof line, f)) {
+        sscanf(line, "# fails: %63[^\n]", known);
+        if (*line == '#' || *line == '\n')
+            continue;
+        char copy[256];
+        strcpy(copy, line);
+        if (s.count == OPS_MAX - 1 || !op_parse(copy, &s.op[s.count++])) {
+            fprintf(
+                stderr,
+                "%s: %s: %s",
+                path,
+                s.count == OPS_MAX - 1 ? "one operation too many" : "not an operation",
+                line);
+            return false;
+        }
+    }
+    fclose(f);
+    *out = s;
+    return true;
+}
+
+static int run(struct scenario s) {
+    talk = true;
+    if (execute(&s, NULL)) {
+        puts("passed");
+        return 0;
+    }
+    printf("FAILED: %s\n", failure);
+    return 1;
+}
+
+/* ---- every scenario of a family ---- */
+
+/* What one of the processes does: its share of the scenarios. */
+struct share {
+    const char*     how; /* explore, orders or stops, and the start of a file's name */
+    const char*     of;  /* the scenario's name, with a hyphen before it */
+    const char*     out;
+    uint64_t        first, count;
+    struct scenario base;
+    int             part, parts;
+    uint64_t        at; /* scenarios counted so far, of every part */
+    int             bad;
+};
+
+/* A scenario has just failed: make it small and keep it. */
+static void report(struct share* w, struct scenario s, uint64_t number) {
+    char* why = text_copy(failure, strlen(failure));
+    int   before = s.count;
+    w->bad++;
+    reduce(&s, why);
+    execute(&s, NULL);
+    char path[1024];
+    snprintf(
+        path,
+        sizeof path,
+        "%s/replicas%s-%s-%llu.txt",
+        w->out,
+        w->of,
+        w->how,
+        (unsigned long long)number);
+    FILE* f = fopen(path, "w");
+    if (!f)
+        perror(path);
+    if (f) {
+        fprintf(
+            f,
+            "# %s %llu, %d operations of %d. %.*s\n",
+            w->how,
+            (unsigned long long)number,
+            s.count,
+            before,
+            (int)strcspn(failure, "\n"),
+            failure);
+        write_scenario(f, &s);
+        fclose(f);
+    }
+    printf(
+        "%s %llu: %.*s\n  %s\n",
+        w->how,
+        (unsigned long long)number,
+        (int)strcspn(why, "\n"),
+        why,
+        path);
+    fflush(stdout);
+    free(why);
+}
+
+static void explore_seeds(struct share* w) {
+    for (uint64_t seed = w->first + (uint64_t)w->part;
+         seed < w->first + w->count && w->bad < BAD_MAX;
+         seed += (uint64_t)w->parts)
+    {
+        struct maker    m = maker_of(seed);
+        struct scenario s = { .count = 0 };
+        if (!execute(&s, &m))
+            report(w, s, seed);
+    }
+}
+
+/* Every order in which the devices can take their turns. Each device's own
+ * operations stay in order. The recursion is as deep as the scenario. */
+static void explore_orders(struct share* w, struct scenario* s, const int used[DEVICES]) {
+    if (w->bad == BAD_MAX)
+        return;
+    if (s->count == w->base.count) {
+        uint64_t        number = w->at++;
+        struct scenario copy = *s;
+        if (number % (uint64_t)w->parts == (uint64_t)w->part && !execute(&copy, NULL))
+            report(w, *s, number);
+        return;
+    }
+    for (int d = 0; d < DEVICES; d++)
+        for (int i = 0, k = 0; i < w->base.count; i++) {
+            if (w->base.op[i].dev != d || k++ != used[d])
+                continue;
+            int next[DEVICES];
+            memcpy(next, used, sizeof next);
+            next[d]++;
+            s->op[s->count++] = w->base.op[i];
+            explore_orders(w, s, next);
+            s->count--;
+        }
+}
+
+/* The power goes, or the store refuses, at every write of every operation.
+ * After a cut the drive has none, one or two of the writes that it had not
+ * said were durable. */
+static void explore_stops(struct share* w) {
+    for (int i = 0; i < w->base.count; i++)
+        for (int how = 0; how < 6; how++) {
+            uint64_t number = w->at++;
+            if (number % (uint64_t)w->parts != (uint64_t)w->part)
+                continue;
+            for (int write = 0, struck = 1; struck && write < 24 && w->bad < BAD_MAX; write++) {
+                struct scenario s = w->base;
+                memmove(&s.op[i + 1], &s.op[i], (size_t)(s.count++ - i) * sizeof s.op[0]);
+                s.op[i] =
+                    (struct op){ how < 3 ? CUT : REFUSE, s.op[i].dev, { ADDED + write, how % 3 } };
+                stops = 0;
+                bool passed = execute(&s, NULL);
+                struck = stops != 0;
+                if (!passed)
+                    report(w, s, number * 100 + (uint64_t)write);
+            }
+        }
+}
+
+static int explore(struct share w) {
+    struct timespec a, b;
+    memset(totals, 0, sizeof *totals);
+    mkdir(w.out, 0777);
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    fflush(NULL); /* or each process says it again */
+    exploring = true;
+    pid_t part[PARTS_MAX];
+    for (w.part = 0; w.part < w.parts; w.part++)
+        if ((part[w.part] = fork()) == 0) {
+            for (int i = 0; i < DEVICES; i++) /* stores of its own */
+                replica[i].d = mmap(
+                    NULL,
+                    sizeof(struct device),
+                    PROT_READ | PROT_WRITE,
+                    MAP_ANON | MAP_SHARED,
+                    -1,
+                    0);
+            struct scenario s = { .count = 0 };
+            if (!strcmp(w.how, "explore"))
+                explore_seeds(&w);
+            else if (!strcmp(w.how, "orders"))
+                explore_orders(&w, &s, (int[DEVICES]){ 0 });
+            else
+                explore_stops(&w);
+            exit(w.bad != 0);
+        }
+    int bad = 0;
+    for (int i = 0; i < w.parts; i++) {
+        int status = 0;
+        if (waitpid(part[i], &status, 0) != part[i] || !WIFEXITED(status)) {
+            printf("replicas: FAILED: process %d of %s ended with status %x\n", i, w.how, status);
+            bad = 1;
+        } else
+            bad |= WEXITSTATUS(status) != 0;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    exploring = false;
+    double seconds = (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9;
+    printf(
+        "  %s: %llu scenarios passed, %llu operations, %llu deliveries, %llu looks, %llu starts, "
+        "%llu power cuts, %llu excused in %.1f s, answers %016llx\n",
+        w.how,
+        (unsigned long long)totals->scenarios,
+        (unsigned long long)totals->ops,
+        (unsigned long long)totals->deliveries,
+        (unsigned long long)totals->shows,
+        (unsigned long long)totals->boots,
+        (unsigned long long)totals->cuts,
+        (unsigned long long)totals->excused,
+        seconds,
+        (unsigned long long)totals->digest);
+    for (int k = 0; k < KINDS && !strcmp(w.how, "explore"); k++) {
+        printf("  %-8s", shape[k].word);
+        for (int i = 0; i < 20; i++)
+            if (totals->answers[k][i])
+                printf(" %d:%llu", i, (unsigned long long)totals->answers[k][i]);
+        printf("\n");
+    }
+    return bad;
+}
+
+/* Each kept scenario passes in every order of its devices and with a stop at
+ * every write. One with a known fault still shows it, until the fix that
+ * takes its line out. */
+static int check(int count, char** paths, int parts, const char* out) {
+    int bad = 0;
+    for (int i = 0; i < count; i++) {
+        const char*  name = strrchr(paths[i], '/');
+        char         known[64], of[64];
+        struct share w = { .of = of, .parts = parts, .out = out };
+        name = name ? name + 1 : paths[i];
+        snprintf(of, sizeof of, "-%.*s", (int)strcspn(name, "."), name);
+        if (!read_scenario(paths[i], &w.base, known))
+            return 2;
+        printf("%s%s%s\n", paths[i], *known ? ", which fails: " : "", known);
+        fflush(stdout);
+        struct scenario s = w.base;
+        bool            passed = execute(&s, NULL);
+        if (*known) {
+            if (passed || !same_failure(failure, known)) {
+                printf(
+                    "replicas: FAILED: %s: %s\n",
+                    paths[i],
+                    passed ? "passes now: take out its line \"# fails:\"" : failure);
+                bad = 1;
+            }
+            continue;
+        }
+        if (!passed) {
+            printf("replicas: FAILED: %s: %s\n", paths[i], failure);
+            bad = 1;
+            continue;
+        }
+        w.how = "orders";
+        bad |= explore(w);
+        w.how = "stops";
+        bad |= explore(w);
+    }
+    return bad;
+}
+
+int main(int argc, char** argv) {
+    signal(SIGPIPE, SIG_IGN);
+    totals = mmap(NULL, sizeof *totals, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    for (int i = 0; i < DEVICES; i++)
+        replica[i].d = mmap(
+            NULL, sizeof(struct device), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    const char* how = argc > 1 ? argv[1] : "";
+    const char* out = "_build/sim";
+    int         parts = (int)sysconf(_SC_NPROCESSORS_ONLN) / 2;
+    char        known[64];
+    parts = parts < 1 ? 1 : parts > PARTS_MAX ? PARTS_MAX : parts;
+    struct share w = { .how = how, .of = "", .parts = parts, .out = out };
+    if (argc >= 3 && !strcmp(how, "check"))
+        return check(argc - 2, argv + 2, parts, out);
+    if (argc == 4 && !strcmp(how, "explore")) {
+        w.first = strtoull(argv[2], NULL, 10);
+        w.count = strtoull(argv[3], NULL, 10);
+        return explore(w);
+    }
+    if (argc == 3 && (!strcmp(how, "run") || !strcmp(how, "orders") || !strcmp(how, "stops"))) {
+        if (!read_scenario(argv[2], &w.base, known))
+            return 2;
+        return strcmp(how, "run") ? explore(w) : run(w.base);
+    }
+    fprintf(
+        stderr,
+        "usage: replicas run|orders|stops <scenario>\n"
+        "       replicas explore <first seed> <seeds>\n"
+        "       replicas check <scenario>...\n");
+    return 2;
+}

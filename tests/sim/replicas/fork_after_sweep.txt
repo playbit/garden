@@ -1,0 +1,12 @@
+# Device 0 closes Anna and gives back the file saved there. It has all that
+# Main holds, so a branch can still start from Main, and be published.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+0 close Anna
+0 collect
+0 look Main r1
+0 fork Ben r1
+0 save Ben b 3
+0 look Ben r2
+0 publish Main r1 r2

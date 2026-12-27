@@ -1935,6 +1935,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
 | The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
+| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
 | Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after a build boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
 | Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
@@ -2415,8 +2416,23 @@ three before running the same cases. Add `--project` to compare the
 reports for Home and the frontend driver and the whole-tree summary
 for `src`. This uses a 4 GiB VM to keep the full tree in one checker.
 
+[`sys.compiler.constants`](../src/sys/compiler/constants.g) answers an
+editor with a file's `int` and `u32` constants. After `gmake`, run the
+[test](../src/tests/compiler/constants.g) and the
+[timing](../src/tests/compiler/constants_time.g).
+
+```sh
+./run.sh incognito=1 _build/tests/compiler/constants.g.bin
+./run.sh incognito=1 _build/tests/compiler/constants_time.g.bin
+```
+
+The test checks values, types and exact bytes for literals, expressions,
+forward references and the limits of both types. It also checks what is
+said of a cycle, a missing name, a literal out of range, two definitions
+of one name and text that does not parse.
+
 The private checked input used to bootstrap the test compiler fits
-327,680 records of 16 bytes (5 MiB plus the eight-byte header).
+393,216 records of 16 bytes (6 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
@@ -2787,6 +2803,27 @@ The supplier checks the bytes before and after closing.
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
 ```
 
+### Changing a program's constants
+
+[An example](../src/tests/source_controls.g) edits a small reader's font
+size, line height and margin [with controls](source.md#changing-constants-with-controls)
+and as text, and runs the result beside them. After `gmake`:
+
+```sh
+python3 -B tests/source-controls.py --out _build/source-controls
+python3 -B tests/source-controls.py --time 40
+```
+
+The first command drives the window through the agent port. It presses
+**+**, types over the definition, restores it, replaces an expression,
+and leaves source that does not parse, a name that does not resolve and a
+removed definition. Then it saves over a newer file and takes an update
+that changes the same constant. `--out` keeps a screenshot of each state.
+`--time` measures a press and a draft instead.
+
+The test imports the parts of `src` that it needs, so Source also builds
+the constant check with Garden's own compiler.
+
 ### Sketch with two local views
 
 Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw
@@ -2902,7 +2939,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through drop](bedrock_plan.md#capability-drop-and-uncharging)
+[capability trials through object release](bedrock_plan.md#final-object-release)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2911,6 +2948,7 @@ _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 q
 _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2941,12 +2979,19 @@ generation wrap, Channel counts and the receiver record, a Space READ
 charge, refusal after two charges and a checked counter overflow in the
 private G record.
 
-The final groups, `drop_snapshot` and `drop_memory`, drop 32,766 clones
-in index order. The fixture checks the reversed free list, remaining
-source and share counts. Directed cases also cover dropping a stale
+The last two groups in this trial, `drop_snapshot` and `drop_memory`,
+drop 32,766 clones in index order. The fixture checks the reversed free
+list, remaining source and share counts. Directed cases cover a stale
 handle before and after reuse, dormant reservations, last writers and
 Channel close signals. Look for `reserve comparison passed` after all
 ten groups.
+
+The fifth trial compares final object release, including a held peer,
+two endpoints in one bitmap word or across words, entry reuse, pooled
+Memory clearing and a deferred unmap request. A short reservation on
+the second endpoint must leave both entries intact. Look for `space`
+(16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
+`release comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
