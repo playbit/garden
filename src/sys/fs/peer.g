@@ -119,12 +119,19 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
 
 -- Contents travel only for a record that names them. The receiver takes only
 -- those its last Finish asked for, and keeps no more than one of them open.
+-- It keeps none that would take the room for closing a branch.
 global lacks std.fs.Digest
 
 global unstored bool
 global incoming blobs.Pin
 global received int
 global outgoing opt blobs.Pin
+
+-- A sweep must not take what is going out.
+fn using id std.fs.Digest -> bool = {
+  if let open = outgoing then return blobs.same open.id id
+  false
+}
 
 -- The first file whose contents are not here. A save becomes visible only
 -- when all of it can be read.
@@ -175,7 +182,7 @@ fn expect d std.fs.BlobInfo -> bool = {
   if blobs.same lacks (arr 32 byte) || !blobs.same id lacks || !blobs.same d[0..8] "GRDNBLB1" then return false
   incoming = blobs.Pin { id, d, false }
   received = 0
-  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0
+  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0
   true
 }
 
@@ -209,11 +216,12 @@ fn seal size int, created int, modified int -> bool = {
 
 -- The barrier after the record's own commit covers these bytes. If they
 -- cannot be kept, the record's next offer finds no room.
+-- A close can have spent the reserve while the parts came.
 fn keep -> bool = {
   let d = incoming.descriptor
   let size = load int d 8
   if received != size then return false
-  if !unstored && !seal size (load int d 16) (load int d 24) then abandon ()
+  if !unstored && (collection.active && retention.reserve () < 0 || !seal size (load int d 16) (load int d 24)) then abandon ()
   incoming = blobs.Pin { }
   received = 0
   true
@@ -293,6 +301,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
       r.size = if size - q.offset < PART then size - q.offset else PART
       if blobs.read pin q.offset r.data[0..r.size] != blobs.Ok then return Frame { op = -1 }
+      if q.offset + r.size == size then outgoing = None
     } else return Frame { op = -1 }
     9 => if stage.start.size == 0 || !expect (try decode fs.BlobInfo q.data[0..64]) then r.op = REFUSED
     10 => if q.size < 1 || q.size > PART || !add q.offset q.data[0..q.size] then return Frame { op = -1 }
@@ -356,6 +365,7 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
       cache.settle ()
       due = None
       stage = Stage { }
+      outgoing = None
       abandon ()
       unstored = false
     }
