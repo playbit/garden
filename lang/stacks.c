@@ -956,10 +956,11 @@ static void walk_defs(struct stacks* st) {
  * said at the later root and names both. */
 static void persist_keys(struct stacks* st) {
     struct checker* ck = st->ck;
-    uint32_t        taken = 0;
     char            key[DEF_STR_MAX];
     char            other[DEF_STR_MAX];
     char            name[DEF_STR_MAX];
+    /* A reused compiler arena can hold what another pass left here. */
+    memset(st->root_slot, 0, sizeof st->root_slot);
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
         if (ck->defs[d].kind != D_PERSIST || ck->defs[d].state != DS_DONE) {
@@ -987,7 +988,6 @@ static void persist_keys(struct stacks* st) {
             uint32_t* slot = &st->root_slot[(h + probe) & (ROOT_SLOTS - 1)];
             if (*slot == 0) {
                 *slot = d;
-                st->root_taken[taken++] = (h + probe) & (ROOT_SLOTS - 1);
                 break;
             }
             uint32_t ns = ck->u->nodes[ck->defs[d].node].b;
@@ -1006,9 +1006,6 @@ static void persist_keys(struct stacks* st) {
                 break;
             }
         }
-    }
-    for (uint32_t i = 0; i < taken; i++) {
-        st->root_slot[st->root_taken[i]] = 0;
     }
     ck->def = 0;
 }
@@ -1185,16 +1182,18 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     memset(&st->placement, 0, sizeof st->placement);
     st->stored_tuple = 0;
     st->tuple_part = 0;
-    memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);
+    /* The pass makes types too, past ck->type_count as it is here. */
+    memset(st->tinfo, 0, sizeof st->tinfo);
     memset(st->ginfo, 0, sizeof(struct ginfo) * ck->gnode_count);
-    memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);
+    memset(st->msg_seen, 0, sizeof st->msg_seen);
     /* A reused compiler arena can hold marks for a different syntax tree. */
     size_t node_bytes = (ck->u->node_count + 7u) / 8u;
     memset(st->take, 0, node_bytes);
     memset(st->lend, 0, node_bytes);
     st->bind_stack = NO_STACK; /* lang/roots.c walk_let */
     st->pre_node = 0;
-    st->item_count = 1; /* index 0 ends a list */
+    st->rebuilt_cons = 0; /* and no rebuilt_bind, which goes with it */
+    st->item_count = 1;   /* index 0 ends a list */
     st->hold_count = 1;
     st->msg_count = 0;
     st->shrink_count = 0;

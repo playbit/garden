@@ -45,6 +45,7 @@
 #include "lang/graph_in.h"
 #include "lang/mirror.h"
 #include "lang/mirror_format.h"
+#include "lang/run.h"
 #include "lang/share.h"
 
 #define CAPACITY  64u /* blocks of each store: 128 MiB */
@@ -3176,6 +3177,33 @@ static void clock_source_case(void) {
     expect(graph_commit(&ga, "clock", "Clock", ""), 0, "save a partial prelude");
 }
 
+/* A program's checks in memory that another pass wrote, as when the source
+ * cell hashes a program and then checks it in the same arena. One program
+ * has saved values, and the stacks pass makes types for the other. */
+static void reused_memory_case(void) {
+    static const char* const files[] = {
+        "lang/test/build_persist_shapes.g", "lang/test/comments.g"
+    };
+    size_t unit = run_unit_bytes(), pass = run_pass_bytes(RUN_BUILD);
+    char*  arena = malloc(unit + sizeof(struct checker) + pass);
+    need(arena != NULL, "memory for the compiler");
+    struct checker* ck = (void*)(arena + unit);
+    for (uint32_t i = 0; i < 4; i++) {
+        const char* file = files[i / 2];
+        int         fill = i % 2 ? 0xAA : 1;
+        struct unit u;
+        run_unit(&u, arena, 1, &log_err);
+        need(tree_text(&u, file) && tree_load(&u, "src", 1) && !parse(&u), "%s parses", file);
+        memset(ck + 1, fill, pass);
+        need(
+            !check_begin(ck, &u) && !run_program(ck, (char*)(ck + 1), NULL, 1, &log_out),
+            "%s builds in memory filled with %d",
+            file,
+            fill);
+    }
+    free(arena);
+}
+
 /* Two independent text-only heads with fixed clocks. Their automatic merge
  * must keep the commit identity of a writer that knows only kinds 1 to 3. */
 static void legacy_merge_case(void) {
@@ -3366,6 +3394,7 @@ int main(void) {
     declaration_case();
     nearer_name_case();
     clock_source_case();
+    reused_memory_case();
     import_base_case();
     blob_case();
     legacy_merge_case();
