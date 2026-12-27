@@ -115,18 +115,12 @@ fn describe tips Tips, created int, modified int -> std.fs.BlobInfo = {
 -- hold any bytes, so none of theirs is a revision.
 -- Everybody knows the empty revision by its digest.
 fn named v ref resolver.Value -> opt Tips = {
-  let _, tips = recall v
-  tips
-}
-
--- False with nothing: the store could not read the body.
-fn recall v ref resolver.Value -> bool, opt Tips = {
   let d = v.bytes
-  if d.len != 64 || load int d 8 > SIZE then return true, None
-  if let r = recent then if resolver.same v.stamp r.stamp then return true, Some r.tips
-  if blobs.same d[32..64] (sha256 "GRDNREV2") then return true, Some (buffer TIPS std.fs.Token)
+  if d.len != 64 || load int d 8 > SIZE then return None
+  if let r = recent then if resolver.same v.stamp r.stamp then return Some r.tips
+  if blobs.same d[32..64] (sha256 "GRDNREV2") then return Some (buffer TIPS std.fs.Token)
   let own = resolver.groupof publication.groups v.stamp
-  if own < 0 then return true, None
+  if own < 0 then return None
   for j in 0..history.len {
     let i = history.len - 1 - j
     let h = ref history[i]
@@ -137,14 +131,11 @@ fn recall v ref resolver.Value -> bool, opt Tips = {
     if advance then {
       var tips = buffer TIPS std.fs.Token
       push tips h.stamp
-      return true, Some tips
+      return Some tips
     }
-    var bytes = arr SIZE byte
-    let n = load int d 8
-    if compact.read i 0 bytes[0..n] != blobs.Ok then return false, None
-    return true, parse bytes[0..n]
+    return parse h.body[0..load int d 8]
   }
-  return true, None
+  None
 }
 
 -- The saves that two revisions share. Both are closed, so what they share
@@ -321,9 +312,7 @@ fn find digest std.fs.Digest -> opt Tips = {
   for i in 0..history.len {
     let h = ref history[i]
     if h.branch != 0 || !h.small || !blobs.same h.info.descriptor[32..64] digest || load int h.info.descriptor 8 > SIZE then continue
-    var bytes = arr SIZE byte
-    let n = load int h.info.descriptor 8
-    if compact.read i 0 bytes[0..n] == blobs.Ok then return parse bytes[0..n]
+    return parse h.body[0..load int h.info.descriptor 8]
   }
   var after = 0
   loop {

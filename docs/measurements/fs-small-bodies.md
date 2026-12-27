@@ -43,8 +43,9 @@ The ranges of the last two overlap, so they show no change.
 
 ## Method and limits
 
-An Apple M4 Pro, macOS 27.2, Garden Linux 7.3.3 with EL0 cells, four vCPUs
-and 2,048 MiB, or 4,096 MiB for the story. Other work ran on the Mac, with
+An Apple M4 Pro, macOS 27.2, Garden Linux 7.3.3 with EL0 cells and no
+nesting. Mac pages are 16 KiB and Linux pages 4 KiB. The guest has four
+vCPUs and 2,048 MiB, or 4,096 MiB for the story. Other work ran on the Mac, with
 a one-minute load of 22 to 95 on 14 CPUs, so compare the times only within
 a table. The story's times come from `cpuTicks` around `views.open`, which
 is not in the tree.

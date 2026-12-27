@@ -181,13 +181,6 @@ fn read i int, offset int, dest view byte -> blobs.Status = {
   blobs.Ok
 }
 
-fn checked i int -> blobs.Result = {
-  var empty = arr 1 byte
-  let loaded = read i 0 empty[0..0]
-  if loaded != blobs.Ok then return blobs.Result { status = loaded }
-  blobs.Result { blobs.Ok, pinof i }
-}
-
 -- A whole MAP grants a Space. Give only the descriptor and body, never
 -- the record that contains a grant, a filename and causal history.
 fn materialize id std.fs.Digest -> blobs.Status = {

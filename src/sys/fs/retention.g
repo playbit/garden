@@ -92,9 +92,7 @@ fn held -> views.Groups = {
   }
   for i in 0..projection.currentheads.len {
     let h = ref projection.currentheads[i]
-    let read, named = revision.recall h.body
-    if let tips = named then hold tips kept
-    if !read then return all ()
+    if let tips = revision.named h.body then hold tips kept
   }
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
@@ -102,9 +100,7 @@ fn held -> views.Groups = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || !written i && revision.assigned f.id then continue
-      let read, named = revision.recall f.fields.body
-      if let tips = named then if written i || revision.latein f.id i tips then hold tips kept
-      if !read then return all ()
+      if let tips = revision.named f.fields.body then if written i || revision.latein f.id i tips then hold tips kept
     }
   }
   for i in 0..views.VIEWS {
@@ -113,13 +109,6 @@ fn held -> views.Groups = {
       kept.bits[j] = kept.bits[j] | v.seen.bits[j]
     }
   }
-  kept
-}
-
--- A catalogue body that the store can't read could select anything.
-fn all -> views.Groups = {
-  var kept = views.Groups { }
-  for i in 0..publication.groups.len { keep kept i }
   kept
 }
 
