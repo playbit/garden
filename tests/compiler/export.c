@@ -2956,10 +2956,10 @@ static bool direct(
         if (w->last_child < id)
             w->last_child = id;
     }
-    uint32_t list = ck->types[ck->defs[d].type].a;
-    uint32_t args[FN_PARAMS_MAX], count = 0;
+    uint32_t  list = ck->types[ck->defs[d].type].a;
+    uint32_t  args[FN_PARAMS_MAX], count = 0;
     enum kind types[FN_PARAMS_MAX];
-    uint64_t kinds = shape;
+    uint64_t  kinds = shape;
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next, kinds >>= 4) {
         if (!list || count == FN_PARAMS_MAX)
             return false;

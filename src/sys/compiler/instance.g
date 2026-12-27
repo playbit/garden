@@ -4338,7 +4338,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
             if !belongs name "std.mailbox." && !belongs name "std.replica." && !belongs name "std.kvts." then return wrapped, Read
           }
           let moved = param != 0 && !borrows t t.items[int param].a
-          return wrapped || stack[depth].copied, if moved then Move else Read
+          return wrapped, if moved then Move else Read
         }
         let name = types.spelling tree head
         if lex.same name "Some" then wrapped = true else {
@@ -5325,14 +5325,11 @@ fn hold_temporary t ref types.Table, tree ref types.Source, frames ref buffer Fr
         total = total + 1
       }
     }
-    if frame.copied && parent.kind == parse.Call then {
-      temporary_stack t value (if depth < frames.len && frames[depth].node == node then int frames[depth].use_start else t.uses.len)
-      return total + 1
-    }
     let send = parent.kind == parse.Call && parent.b != node && lex.same (types.spelling tree tree.nodes[int parent.a]) "send"
     let arm = parent.kind == parse.Select && tree.nodes[int frame.arg].b == node
     let place = n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index
-    if arm && place || (send || arm) && (outer t value).kind == types.Named && contains t tree value InlineSlice then {
+    let copied = frame.copied && parent.kind == parse.Call
+    if copied || arm && place || (send || arm) && (outer t value).kind == types.Named && contains t tree value InlineSlice then {
       temporary_stack t value t.uses.len
       total = total + 1
     }
