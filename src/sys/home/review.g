@@ -260,7 +260,8 @@ fn refresh pane ref files.Browser, v int = {
   }
 }
 
--- Show the first open question until a person picks something else.
+-- Show the first open question, or the first change if nothing is open,
+-- until a person picks something else.
 fn choose = {
   if job.picked >= 0 && job.picked < rows.len && !(rows[job.picked].asks && rows[job.picked].settled) then return
   job.picked = -1
@@ -270,6 +271,13 @@ fn choose = {
       return
     }
   }
+  if job.report.open == 0 && rows.len > 0 then job.picked = 0
+}
+
+-- Whether anything in this review was ever a question.
+fn asks -> bool = {
+  for row in rows { if row.asks then return true }
+  false
 }
 
 fn page pane ref files.Browser, v int, w int = {
@@ -322,7 +330,8 @@ fn status v int, into str, branch str = {
     if r.open == 1 then data.addtext (ref text) "One question is open." else if r.open > 1 then {
       data.addtext (ref text) (look.num2 r.open " questions are open.")
     } else {
-      data.addtext (ref text) "Every question is answered. Try the result below, then finish to put it into "
+      data.addtext (ref text) (if asks () then "Every question is answered." else "Nothing here needs an answer.")
+      data.addtext (ref text) " Run the result to try it, then finish to put it into "
       data.addtext (ref text) into
       data.addtext (ref text) "."
     }
@@ -432,12 +441,21 @@ fn side k int, title str, p worker.Piece, w int, color u64 = {
 }
 
 fn footer pane ref files.Browser, v int = {
-  if job.view != v || job.working || job.report.finished || views.all[v].merged then return
+  use std.ui.icons
+  if job.view != v || job.working then return
+  if job.report.finished || views.all[v].merged then {
+    let main = target v
+    if main < 0 then return
+    var label = look.words "Open "
+    data.add (ref label) views.all[main].name[0..look.fit views.all[main].name 32]
+    if files.button 61 label icons.Branch true then files.reveal pane (views.top main)
+    return
+  }
   let ok = job.report.status == std.fs.Ok
-  if (!ok || stale v) && files.button 58 "Compare Again" std.ui.icons.Reload ok then {
+  if (!ok || stale v) && files.button 58 "Compare Again" icons.Reload ok then {
     if job.orders then { let _ = tell { } } else { want v views.all[v].source pane.window }
   }
-  if ok && job.report.ready && !stale v && files.button 59 "Finish Review" std.ui.icons.Checkmark true then {
+  if ok && job.report.ready && !stale v && files.button 59 "Finish Review" icons.Checkmark true then {
     let _ = tell { step = worker.Publish }
   }
 }

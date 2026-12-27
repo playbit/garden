@@ -93,10 +93,11 @@ fn label row ref data.Cell = {
   let v = running[i].view
   trim row.label
   let project = views.title (views.home v)
-  data.add (ref row.label) project[0..look.fit project 32]
+  data.add (ref row.label) project[0..look.fit project 22]
   data.add (ref row.label) "   ·   "
   let name = views.all[v].name
-  data.add (ref row.label) name[0..look.fit name 24]
+  data.add (ref row.label) name[0..look.fit name 20]
+  if !std.ap.equal running[i].revision (revision v) then data.add (ref row.label) ", earlier save"
 }
 
 -- After Home has a new list of the cells.

@@ -562,7 +562,7 @@ fn view pane ref files.Browser, w int = {
   projects.shown n.view
   if n.kind == Talk then return work.conversation pane w (thread n.view)
   if n.kind == File then return file pane id w
-  if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12 } {
+  if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
       review.standing n.view
