@@ -53,10 +53,16 @@ fn shut s ref std.fs.Session, name str, n u64 = {
   assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
 }
 
--- Alice starts two branches from Main. Each has a large file of its own.
+-- Alice starts a branch before Main has anything, and two from Main. Each
+-- has a large file of its own. Draft goes on from Notes and adds nothing.
 fn begin root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   var trunk = replica_weather.branch root fs.MAIN
+  let none, empty = fs.revision trunk
+  assert none == fs.Ok
+  let early = replica_weather.store s "Early" empty (fs.any ()) fs.SYNC (request 6)
+  var first = replica_weather.branch root early.file
+  write first "Early" 4 7
   write trunk "Forecast" 1 1
   let status, start = fs.revision trunk
   assert status == fs.Ok
@@ -65,6 +71,10 @@ fn begin root ref std.fs.Root, s ref std.fs.Session = {
     let made = replica_weather.store s name start (fs.any ()) fs.SYNC (request (u64 (2 + i)))
     var files = replica_weather.branch root made.file
     write files name (2 + i) (u64 (4 + i))
+    if i == 0 then {
+      let _, notes = fs.revision (ref files)
+      replica_weather.store s "Draft" notes (fs.any ()) fs.SYNC (request 8)
+    }
   }
 }
 
@@ -77,7 +87,7 @@ fn ballast s ref std.fs.Session = {
   }
 }
 
--- She closes both and goes on with one branch after another, until her disk
+-- She closes them and goes on with one branch after another, until her disk
 -- has no room for what the first ones held.
 fn fill root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
@@ -86,6 +96,8 @@ fn fill root ref std.fs.Root, s ref std.fs.Session = {
   assert status == fs.Ok
   shut s "Notes" 1
   shut s "Ideas" 2
+  shut s "Early" 3
+  shut s "Draft" 4
   for i in 0..8 {
     let n = 10 + 4 * i
     let made = replica_weather.store s "Scratch" start (fs.any ()) fs.SYNC (request (u64 n))
@@ -129,6 +141,31 @@ fn recover root ref std.fs.Root, s ref std.fs.Session = {
   fs_peer_left.author (replica_weather.store s "Recovered" late (fs.any ()) fs.SYNC (request 3))
 }
 
+-- Dora has these branches open and lacks what is on them. Main has to stay
+-- readable, so none of that gets there, nor on a new branch.
+fn stay root ref std.fs.Root, s ref std.fs.Session = {
+  use std.fs
+  for i in 0..3 {
+    let name = if i == 0 then "Early" else if i == 1 then "Notes" else "Draft"
+    var files = entered root s name
+    let f = fs.open (ref files) (if i == 2 then "Notes" else name) fs.READ (fs.any ())
+    assert f.status == fs.Unavailable
+    let status, revision = fs.revision (ref files)
+    assert status == fs.Ok
+    for main in 0..2 {
+      if main == 1 && i == 0 then break
+      let next = fs.open s (if main == 1 then "Main" else "Copy") fs.WRITE (fs.any ())
+      assert next.status == fs.Ok
+      fs_client.put s next.file 0 revision
+      let done = fs.close s next.file fs.SYNC (request (u64 (1 + 2 * i + main)))
+      if done.status != fs.Missing then print "replica: going on from " name " gave " (int (u32 done.status)) "\n"
+      assert done.status == fs.Missing
+    }
+  }
+  var trunk = replica_weather.branch root fs.MAIN
+  whole (ref trunk) "Forecast" 1
+}
+
 fn check root ref std.fs.Root, s ref std.fs.Session = {
   var trunk = replica_weather.branch root std.fs.MAIN
   whole (ref trunk) "Forecast" 1
@@ -145,6 +182,9 @@ fn check root ref std.fs.Root, s ref std.fs.Session = {
 fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var s = fs_client.connected (ref root)
-  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else ballast (ref s)
+  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else if PART == 6 then ballast (ref s) else if PART == 7 then stay (ref root) (ref s) else {
+    var trunk = replica_weather.branch (ref root) std.fs.MAIN
+    whole (ref trunk) "Forecast" 1
+  }
   print "replica: part " PART " done\n"
 }

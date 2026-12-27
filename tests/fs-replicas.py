@@ -326,7 +326,32 @@ def authority(tmp, programs, alice, ben, carol):
     print("replicas: an unnamed writer is neither offered nor admitted, a missing ancestor is withheld")
 
 
-def collected(tmp, programs):
+# Someone else gets the project from a full disk. These owners of that disk
+# keep the closes back, as if the link had ended before them, and say of
+# everything that it was given up.
+UNCLOSED = [("sys/fs/peer.g", "!allowed grants (if pass == PULL then 1 else 0) i {", "(!allowed grants (if pass == PULL then 1 else 0) i || history[i].branch == 0 && history[i].op == std.fs.DELETE) {")]
+WRONG = [("sys/fs/peer.g", "  if found.status != blobs.Ok then return\n", "  if true then {\n    r.op = GONE\n    return\n  }\n")]
+
+
+def halfway(tmp, alice, programs, unclosed):
+    """Dora doesn't know yet that branches are closed. She can't go on from one whose files she lacks."""
+    dora = Person(tmp, "dora", 5000)
+    logs = link(dora, Person(tmp, "alice-unclosed", 6000, copy=alice), None, None, stops=unclosed, left=None)
+    assert "comes without contents that were given up" in logs[0], logs[0][-3000:]
+    dora.alone(programs[7])
+
+
+def damaged(tmp, alice, programs, wrong):
+    """Main never closes, so Erin doesn't take a save on it without its files. Another device can still give it to her."""
+    erin = Person(tmp, "erin", 7000)
+    source = Person(tmp, "alice-wrong", 8000, copy=alice)
+    logs = link(erin, source, None, None, stops=wrong, left=None)
+    assert "refused group" in logs[0], logs[0][-3000:]
+    link(erin, source, None, None)
+    erin.alone(programs[8])
+
+
+def collected(tmp, programs, unclosed, wrong):
     """Alice's disk is full, and she gives up what her closed branches held.
 
     Ben was away. He had saved on one of those branches and published another."""
@@ -343,7 +368,7 @@ def collected(tmp, programs):
 
     # Someone new gets the project from the full disk.
     carol = Person(tmp, "carol", 3000)
-    logs = link(alice, carol, None, None)
+    logs, _, _ = together((link, alice, carol, None, None), (halfway, tmp, alice, programs, unclosed), (damaged, tmp, alice, programs, wrong))
     given = logs[1].count("comes without contents that were given up")
     assert given > 0, logs[1][-3000:]
 
@@ -386,7 +411,7 @@ SHUFFLE = [
       } else break
     }
 """),
-    ("sys/fs/transport.g", "    l.next = l.next + (if l.item.contents then 0 else 1)\n", "    l.next = 0\n"),
+    ("sys/fs/transport.g", "    if l.item.contents then awaited l l.item.slot\n", "    if l.item.contents then awaited l l.item.slot\n    l.next = 0\n"),
     ("sys/fs/transport.g", "const RETRY Duration = 30sec\n", "const RETRY Duration = 200ms\n"),
     ("sys/fs/transport.g", "global states arr GENERATIONS State\n",
      "global states arr GENERATIONS State\nglobal repeated arr GENERATIONS bool\n"),
@@ -425,8 +450,10 @@ def main():
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)
-        *programs, transport, owner, stops = together(*[(part, n) for n in range(12)],
-                                        *[(part, n, "replica_collected") for n in range(7)],
+        *programs, unclosed, wrong, transport, owner, stops = together(*[(part, n) for n in range(12)],
+                                        *[(part, n, "replica_collected") for n in range(9)],
+                                        *[(compile_program, tmp, copy_source(tmp, f"src-{name}", edits), name, "sys.fs.peer.main")
+                                          for name, edits in (("unclosed", UNCLOSED), ("wrong", WRONG))],
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
                                         (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"),
                                         (compile_program, tmp, stopping, "stopping", "sys.fs.peer.main"))
@@ -436,7 +463,7 @@ def main():
             (lambda: story(tmp / "story-plain", programs),),
             (lambda: story(tmp / "story-cuts", programs, stops=stops),),
             (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),),
-            (collected, tmp / "story-collected", collecting))
+            (collected, tmp / "story-collected", collecting, unclosed, wrong))
         for name, (rows, records) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
             print(f"replicas: {name}: three disks agree on {len(rows)} rows, two of them on {len(records)} records")
         print(f"replicas: a boot named at most {max(named)} writers")
