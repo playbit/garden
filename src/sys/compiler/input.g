@@ -1173,7 +1173,7 @@ fn validate data str, p ref Program -> str = {
     } else if s.entry == 0 then return "expected function" else if s.params < p.functions[s.entry].n then {
       let want = p.functions[s.entry].params[s.params]
       if op != PARAM || id != s.params + 1 || x.ty != want then return "bad parameter"
-      if p.general && (if layout.dynamic p.table x.ty then x.imm < 1 || x.imm > STACKS else x.imm != 0) then return "bad parameter slot"
+      if p.general && (if layout.dynamic p.table x.ty then x.imm < 0 || x.imm > STACKS else x.imm != 0) then return "bad parameter slot"
       s.params = id
       s.locals[id] = x.ty
       s.last = id

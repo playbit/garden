@@ -1,13 +1,15 @@
 // host/macos/cli/thread.swift: garden thread and the garden_thread tools,
 // Home's threads from the Mac (docs/home.md 3): the conversations a person
-// has in Garden Home with an agent, which Home keeps. The four requests of
+// has in Garden Home with an agent, which Home keeps. The five requests of
 // cell/agent.h go to the gateway, which sends each on to the root's home
 // and relays the home's answer (src/sys/gateway/home.g); with no
 // home on the line it refuses them with AGENT_E_NOHOME.
+import CryptoKit
 import Foundation
 
 let AGENT_THREADS: UInt32 = 23, AGENT_THREAD_READ: UInt32 = 24, AGENT_THREAD_SAY: UInt32 = 25, AGENT_THREAD_SET: UInt32 = 26
-let AGENT_THREAD: UInt32 = 119, AGENT_THREAD_MESSAGE: UInt32 = 120
+let AGENT_THREAD_FILES: UInt32 = 40
+let AGENT_THREAD: UInt32 = 119, AGENT_THREAD_MESSAGE: UInt32 = 120, AGENT_THREAD_FILE: UInt32 = 130
 let AGENT_E_NOHOME: UInt32 = 4
 let THREAD_TEXT_MAX = 3944 // AGENT_THREAD_TEXT_MAX: what one message of the home's Channel holds beside a THREAD_MESSAGE's fields
 let THREAD_AUTHOR_MAX = 31 // the author's field of 32 bytes, NUL-terminated
@@ -75,7 +77,7 @@ func threadRequest(_ c: Connection, _ type: UInt32, _ payload: [UInt8], thread: 
     let r = try request(c, type, payload, wholeMs: 10000)
     if r.result < 0 {
         let which = thread.map { "no thread \($0) in Home's table, " } ?? ""
-        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a field it does not take, or its store of threads is full")
+        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a conversation whose person does not let agents in, a field it does not take, or a full store of threads")
     }
     return r
 }
@@ -144,6 +146,82 @@ func threadTell(_ c: Connection, which: UInt32, thread: UInt32, text: String, wh
     if t.count > max { throw Failure("\(what) is \(t.count) bytes: at most \(max)") }
     if t.contains(where: { $0 < 32 || $0 == 127 }) { throw Failure("\(what) is one line: no control character") }
     _ = try threadRequest(c, AGENT_THREAD_SET, le32(thread) + le32(which) + t, thread: which == THREAD_ACTIVITY ? thread : nil)
+}
+
+// The files of the branch that a project's conversation belongs to
+// (struct agent_thread_files). Home finds the branch from the thread and
+// asks at each request whether the person lets agents edit it.
+let THREAD_FILE_MAX = 0x40000, THREAD_PATH_MAX = 512, THREAD_PIECE_MAX = 3072
+let FILES_LIST: UInt32 = 1, FILES_READ: UInt32 = 2, FILES_SAVE: UInt32 = 3
+
+// AGENT_FILES_*, in words that say what an agent can do about it.
+let filesRefusals: [Int64: String] = [
+    -1: "not a project's conversation, or not a path inside its branch",
+    -301: "the person does not let agents edit this branch, or stopped it. They can allow it with Let Agents Edit on the branch's page. Say so in the conversation and stop",
+    -302: "the branch is closed. Nothing can be read or saved there",
+    -303: "there is no such file or folder",
+    -304: "conflict: the file changed after you read it, and nothing was saved. Read it again and save with its new revision",
+    -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",
+    -306: "people saved this file while they were apart, so it has several versions. A person has to settle it first: the file's page in Home shows every version, to keep one or edit one. Say so in the conversation, and read the file again after that",
+    -307: "that is a folder where a file is needed, or a file where a folder is",
+    -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than 1024 entries",
+    -309: "the project has no room for it, and nothing was saved. A project also holds at most 60 files that are not .g files",
+    -310: "the project is busy with another request. Try again",
+    -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
+    -312: "Garden cannot build a project with a file of that name, and nothing was saved. No part of a path starts with a dot. A .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
+]
+
+func threadFilesRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, path: String, offset: Int = 0, size: Int = 0,
+                        revision: [UInt8] = [UInt8](repeating: 0, count: 24), digest: [UInt8] = [UInt8](repeating: 0, count: 32),
+                        piece: ArraySlice<UInt8> = []) throws -> (files: [[UInt8]], result: Int64) {
+    let p = Array(path.utf8)
+    if p.count > THREAD_PATH_MAX { throw Failure("the path is \(p.count) bytes: at most \(THREAD_PATH_MAX)") }
+    let fields = le32(thread) + le32(op) + le64(UInt64(offset)) + le64(UInt64(size)) + revision + digest + le32(UInt32(p.count)) + le32(0)
+    let r = try request(c, AGENT_THREAD_FILES, fields + p + piece, wholeMs: 10000)
+    if r.result < 0 { throw Failure("thread \(thread)\(path.isEmpty ? "" : ", \(oneLine(path))"): " + (filesRefusals[r.result] ?? "refused (\(r.result))")) }
+    return (r.records.filter { $0.type == AGENT_THREAD_FILE && $0.payload.count >= 40 }.map { $0.payload }, r.result)
+}
+
+// A folder's entries, the branch's own with an empty path.
+func threadFiles(_ c: Connection, thread: UInt32, folder: String) throws -> [(name: String, size: Int, folder: Bool)] {
+    try threadFilesRequest(c, thread, FILES_LIST, path: folder).files.map {
+        (String(decoding: $0[40...], as: UTF8.self), Int(u64($0[24..<32])), u32($0[32..<36]) == 1)
+    }
+}
+
+// A file's bytes and its revision, as text for the save that replaces it.
+func threadFile(_ c: Connection, thread: UInt32, path: String) throws -> (bytes: [UInt8], revision: String) {
+    let (files, size) = try threadFilesRequest(c, thread, FILES_READ, path: path)
+    let bytes = files.flatMap { $0[40...] }
+    guard let first = files.first, Int64(bytes.count) == size else { throw Failure("\(oneLine(path)): the file did not arrive whole. Read it again") }
+    return (bytes, revisionText(first))
+}
+
+func revisionText(_ file: [UInt8]) -> String { file[0..<24].map { String(format: "%02x", $0) }.joined() }
+
+// The whole file saved over revision, or a new file with none: its new
+// revision. The last request saves. One that ends sooner changes nothing.
+func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], revision: String?) throws -> String {
+    if bytes.count > THREAD_FILE_MAX { throw Failure("the text is \(bytes.count) bytes: at most \(THREAD_FILE_MAX)") }
+    var base = [UInt8](repeating: 0, count: 24)
+    if let revision {
+        let digits = Array(revision.utf8)
+        let b = digits.count == 48 ? stride(from: 0, to: 48, by: 2).compactMap { UInt8(String(decoding: digits[$0..<$0 + 2], as: UTF8.self), radix: 16) } : []
+        guard b.count == 24, b.contains(where: { $0 != 0 }) else { throw Failure("\(oneLine(revision)): not a revision that a read gave") }
+        base = b
+    }
+    let digest = Array(SHA256.hash(data: bytes))
+    var offset = 0
+    while true { // Bound: the pieces of THREAD_FILE_MAX
+        let end = min(offset + THREAD_PIECE_MAX, bytes.count)
+        let r = try threadFilesRequest(c, thread, FILES_SAVE, path: path, offset: offset, size: bytes.count, revision: base, digest: digest,
+                                       piece: bytes[offset..<end])
+        if end == bytes.count {
+            guard let saved = r.files.first else { throw Failure("\(oneLine(path)): saved, but Home did not say its revision. Read it before you save again") }
+            return revisionText(saved)
+        }
+        offset = end
+    }
 }
 
 let threadUsage = "usage: garden thread [-n <name>] [--] list | read <thread> [<from>] | say [-a <author>] <thread> <text> | "
