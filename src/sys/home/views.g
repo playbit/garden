@@ -17,6 +17,7 @@ type View = rec
   name buffer 64 byte,
   revision arr 32 byte,
   apart bool,
+  crowded bool,
   closed bool,
   arrived bool,
   merged bool,
@@ -472,8 +473,11 @@ fn opens id int -> bool = {
 
 -- ---- The outline ----
 
+-- Nobody can begin a conversation on a closed branch.
 fn child id int, first int -> int = {
   for i in first..nodes.len {
+    let v = nodes[i].view
+    if nodes[i].kind == Talk && all[v].closed && spoken v == 0 then continue
     if nodes[i].parent == id && nodes[i].listing == Listed then return key i
   }
   0
@@ -565,13 +569,13 @@ fn caption t Target -> buffer 64 byte = {
 }
 
 fn state v int -> str = {
-  if all[v].closed then return "This branch is closed. Its conversation can still be read."
+  if all[v].closed then return if spoken v > 0 then "This branch is closed. Its conversation can still be read." else "This branch is closed."
   if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
-  if all[v].source != PERSONAL then return if projects.local v then "This result is only on this computer. You can open and edit it." else "Everyone who has this project can open and edit this result."
+  if all[v].source != PERSONAL then return if projects.local v then "This project is not shared with anyone. You can open and edit this result." else "Everyone who has this project can open and edit this result."
   if projects.bare v then return "The first files of this project could not be saved. Home tries again the next time it starts."
-  if projects.local v then return "What is saved here is only on this computer."
-  if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
+  if projects.local v then return "This project is not shared with anyone."
+  if all[v].apart then return "People saved here while apart. Everything they saved is kept, and everyone who has this project can see it."
   "Everyone who has this project can see what is saved here."
 }
 
@@ -579,7 +583,7 @@ fn info id int -> str = {
   let n = node id
   if n.listing == Gone then return "No longer in this version"
   if !granted n.view then return "No access"
-  if n.entry.conflict then return "Two saved versions"
+  if n.entry.conflict then return "Several versions"
   if exact n.view then return "Read only"
   let i = files.attached (files.target n.entry)
   if i >= 0 then return if files.sheets[i].unsaved then "Unsaved" else if files.sheets[i].scene != 0 then "Open" else "Running"
@@ -601,12 +605,16 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
-      review.standing n.view
+      review.standing pane n.view
       versions.runlist pane n.view
     }
   }
+  if n.kind == State then agents.view n.view
   if n.state == data.Unasked then want id
+  let closed = n.kind != Project && all[n.view].closed
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
+    if n.kind == Project then projects.lates pane n.view
+    if n.kind == State && granted n.view then apart.standing pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
     var found = 0
     var row = child id 0
@@ -614,7 +622,7 @@ fn view pane ref files.Browser, w int = {
       if n.kind == Project || inside row then found = found + 1
       row = child id (index row + 1)
     }
-    if found > 0 && n.state == data.Refused then ui.box { pad = 8 } {
+    if found > 0 && n.state == data.Refused && !closed then ui.box { pad = 8 } {
       ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
     row = child id 0
@@ -622,10 +630,15 @@ fn view pane ref files.Browser, w int = {
       files.link pane row (note row) ""
       row = child id (index row + 1)
     }
-    if found == 0 then ui.box { pad = 8 } {
+    if found == 0 && !closed then ui.box { pad = 8 } {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
+}
+
+fn spoken v int -> int = {
+  let t = thread v
+  if t < 0 then 0 else data.count t
 }
 
 fn note id int -> buffer 64 byte = {
@@ -633,12 +646,11 @@ fn note id int -> buffer 64 byte = {
   if n.kind == Folder then return buffer 64 byte
   if n.kind == File then return look.words (if n.entry.desktop then "Alias" else info id)
   if n.kind == Talk then {
-    let t = thread n.view
-    let count = if t < 0 then 0 else data.count t
+    let count = spoken n.view
     if count > 1 then return look.num2 count " messages"
     return look.words (if count == 0 then "No messages yet" else "1 message")
   }
-  look.words (if !granted n.view then "No access" else if exact n.view then "Fixed revision" else if all[n.view].source == PERSONAL then "Branch" else if all[n.view].merged then "Finished" else "Review")
+  look.words (if all[n.view].closed then "Closed" else if !granted n.view then "No access" else if exact n.view then "Fixed revision" else if all[n.view].source == PERSONAL then "Branch" else if all[n.view].merged then "Finished" else "Review")
 }
 
 fn looked id int -> bool = {
@@ -657,8 +669,13 @@ fn previewing -> bool = {
 fn file pane ref files.Browser, id int, w int = {
   use std.ui
   let n = node id
+  if !n.entry.desktop then apart.check pane n.view n.entry.id
+  let several = apart.several pane n.view n.entry.id
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
-    if looked id then {
+    if several then {
+      apart.view pane n.entry.id w
+      files.rule ()
+    } else if looked id then {
       if !seen.drawing then ui.box { w = ui.FILL, pad = 20, gap = 12 } {
         ui.para seen.text[0..seen.shown] look.colors.text
         if seen.size > seen.shown then ui.para "Only the beginning is shown here." look.colors.quiet
@@ -684,7 +701,7 @@ fn file pane ref files.Browser, id int, w int = {
     }
     ui.box { w = ui.FILL, padx = 20, gap = 8 } {
       ui.para (state n.view) look.colors.quiet
-      launch.refusal pane.window
+      if !several then launch.refusal pane.window
       if launch.owner == pane.window && equal launch.edited (files.target n.entry) then ui.box { row = true, gap = 8, across = ui.Center } {
         ui.text "Preparing..." look.colors.quiet
         if files.button 62 "Cancel" ui.icons.Cross false then launch.cancel ()

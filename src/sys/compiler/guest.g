@@ -88,7 +88,7 @@ fn fail errors ref buffer byte, why str -> Image = {
   Image { }
 }
 
-fn compile request ref Request, dst view byte, errors ref buffer byte -> Image = {
+fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var s = snapshot.create ()
   var u = lex.Unit { }
   var parser = parse.Parser { }
@@ -201,11 +201,8 @@ fn compile_job job Job = {
     try send job.reply (copy "invalid request")
     return
   }
-  var request = Request { root = b[104..136], additional = b[136..start], records = b[start..end], target = descriptor b, runtime = runtime, writer = Some (b[35] == 1), objects = b[limit..size], page = b[end..limit] }
-  if b[34] == 2 then {
-    request.addresses = b[48..72]
-    request.digest = b[72..104]
-  }
+  let supplied = b[34] == 2
+  let request = Request { root = b[104..136], additional = b[136..start], records = b[start..end], target = descriptor b, runtime = runtime, writer = Some (b[35] == 1), objects = b[limit..size], page = b[end..limit], addresses = (if supplied then b[48..72] else ""), digest = (if supplied then b[72..104] else "") }
   var output = try memcreate (if runtime then 8192 else linker.PROGRAM_MAX)
   var errors = buffer byte
   let result = compile request (try map output) errors

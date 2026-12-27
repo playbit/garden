@@ -1,6 +1,10 @@
 -- The caller supplies two sessions rooted at the selected file. Closing a
--- window is a request so the editor can keep an unsaved draft alive. With
--- check this is a G file, whose numbers get controls (controls.g). The
+-- window is a request so the editor can keep an unsaved draft alive. A file
+-- with several saved versions needs one to begin from, and the same goes
+-- while the editor is open. A draft stays until the person decides.
+type Ask = rec close bool, begin document.Version
+
+-- With check this is a G file, whose numbers get controls (controls.g). The
 -- check gets the text and the file's path in its project, since a G file
 -- can name what it holds as size.WIDTH. It gets no session.
 type Open = rec
@@ -10,7 +14,7 @@ type Open = rec
   name buffer 255 byte,
   out wchan std.scene.Msg,
   inbox rchan std.scene.Msg,
-  close rchan bool,
+  asks rchan Ask,
   check opt cap prog compiler.constants.Start,
   path buffer 255 byte
 
@@ -49,14 +53,18 @@ fn run request Open, compiler opt P = {
   let reply, updates = channel fs.Status 1
   let watch = fs.Session { q.watch.tx, q.watch.rx, false }
   let _ = spawn coro observe watch requests reply
-  let asks, checks = channel bool 1
+  let want, wanted = channel bool 1
   let done, finished = channel bool 1
-  let checking = if let program = compiler then Some (spawn coro controls.checker program q.path checks done) else None
+  let checking = if let program = compiler then Some (spawn coro controls.checker program q.path wanted done) else None
   code = if checking then true else false
   controls.source = code
   var taken = 0
   var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
+  select {
+    recv q.asks what => asked (try what)
+    default => { }
+  }
   status = document.refresh (ref s)
   loop {
     if code then {
@@ -64,7 +72,7 @@ fn run request Open, compiler opt P = {
         taken = document.taken
         controls.reopen ()
       }
-      if controls.ask () then try send asks true
+      if controls.ask () then try send want true
     }
     if !sleeping && !check then if let seen = document.seen then {
       try send ask seen
@@ -103,13 +111,18 @@ fn run request Open, compiler opt P = {
         controls.take ()
         ui.again ()
       }
-      recv q.close message => {
-        let _ = try message
-        closing = true
-        ui.again ()
-      }
+      recv q.asks what => asked (try what)
     }
   }
+}
+
+fn asked what Ask = {
+  var ask = what
+  if ask.close then closing = true else {
+    status = document.take (ref ask.begin)
+    part = 0
+  }
+  std.ui.again ()
 }
 
 const INK u64 = 0x3C00000000000000
@@ -128,7 +141,7 @@ fn message -> str = {
   use std.fs
   match status {
     fs.Missing | fs.Denied => "File removed or access lost. Reopen from the owner."
-    fs.Conflict => "Conflicting versions. Check the file again."
+    fs.Conflict => "People saved this file apart. Its page in Home shows every version."
     fs.Invalid => "Expected UTF-8 text with LF line endings."
     fs.Full => "Out of space or file exceeds 4096 bytes."
     fs.Offline => "Disconnected. Reopen to verify the saved version."
@@ -198,7 +211,7 @@ fn screen = {
         if button 7 "Discard" false then quit = true
       }
     } else if document.loaded then {
-      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.joined then "Not saved yet. Saving replaces the versions that Home showed." else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
     }
   }
 }
@@ -221,7 +234,7 @@ fn compare = {
   ui.key (100 + document.offer)
   ui.box { w = ui.FILL, gap = 8 } {
     ui.box { row = true, gap = 8, across = ui.Center } {
-      ui.text "Newer file" INK
+      ui.text (if document.joins then "The version you chose in Home" else "Newer file") INK
       if start > 0 && button 9 "Previous" false then {
         part = part - 1
         ui.again ()

@@ -8,7 +8,7 @@ type Window = rec
   file views.Target,
   hash arr 32 byte,
   child opt cell,
-  request opt wchan bool
+  asks opt wchan text_editor.Ask
 
 global windows arr files.VIEWS Window
 global control opt wchan std.scene.host.Boot
@@ -75,12 +75,19 @@ fn editing t views.Target -> int = {
 
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
--- With its path in its project, a G file gets controls.
-fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, path str = {
+-- With its path in its project, a G file gets controls. begin is one of
+-- the file's versions when it has several.
+fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, path str, begin text_editor.document.Version = {
+  var version = begin
   assert frame.isbrowser window
   let open = editing views.Target { view, target.file }
-  if open >= 0 then return frame.open (frame.APP - open)
-  if owner == window && edited.view == view && edited.file == target.file then return
+  if open >= 0 then {
+    if std.fs.same version.revision (std.fs.any ()) then return frame.open (frame.APP - open)
+    let sent = ask open { begin = text_editor.document.Version { version.revision, version.size, version.text } }
+    note window (if sent then "" else "This file's window is busy. Try again.")
+    return if sent then frame.open (frame.APP - open)
+  }
+  if owner == window && edited.view == view && edited.file == target.file && std.fs.same version.revision (std.fs.any ()) then return
   if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
   if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."
   if !drawings.room () then return note window "Close a window to make room, then try again."
@@ -98,40 +105,31 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     let reply, result = channel starter.Started 1
     started = Some result
     named = free ()
-    waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, reply = reply }
-    if !code || kept then begin code else if !real.queue real.AskOnDemand (-2) "" (fs.shared.hex (sourceof compiler.constants.main)) "" then begin false
+    let tx, rx = channel bool 1
+    found = Some tx
+    job = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
+    if !code || kept then retained code else if !real.queue real.AskOnDemand (-2) "" (fs.shared.hex (sourceof compiler.constants.main)) "" then retained false
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
 
--- The editor's request, while Source finds the check's source. Without the
--- check the file opens as text.
-type Waiting = rec request opt starter.Request
+-- An editor being opened waits here for whether Source has the check's
+-- source. Without the check the file opens as text.
+global found opt wchan bool
 
-global waiting Waiting
-
--- Source has the check's source. A preparation that fails asks it again.
+-- Source has it. A preparation that fails asks again.
 global kept bool
 
-fn next w ref Waiting -> opt starter.Request = {
-  let request = w.request
-  w.request = None
-  request
-}
-
-fn retained found bool = {
-  kept = found
-  begin found
-}
-
-fn begin check bool = {
-  if let request = next (ref waiting) then {
-    job = Some (spawn coro run (if check then drawings.writer (ref drawings.preparer) else None) request)
+-- The answer to one that was canceled can come during the next.
+fn retained has bool = {
+  if found then select {
+    send found has _ => { }
+    default => { }
   }
 }
 
 fn cancel = {
-  waiting.request = None
+  found = None
   job = None
   results = None
   started = None
@@ -143,11 +141,11 @@ fn cancel = {
 
 -- Resolving the starter itself can suspend, too. Cancellation drops
 -- this task's Cell handle and closes the private reply in Home.
-fn run service opt wchan arr byte, asked starter.Request -> bool = {
+fn run source opt rchan bool, asked starter.Request -> bool = {
   var request = asked
-  if let build = service then {
-    let status, check = checker build
-    if status != 0 then kept = false
+  if let answer = source then if let has = recv answer then if has then if let service = drawings.writer (ref drawings.preparer) then {
+    let status, check = checker service
+    kept = status == 0
     request.check = check
   }
   if let worker = spawn prog starter.main request then {
@@ -228,7 +226,7 @@ fn open answer opt starter.Started = {
       data.add (ref label) "   ·   Trial   /   "
       data.add (ref label) (programs.pretty branch)
     }
-    windows[slot] = Window { id, space, label, branch, file, hash, app.child, app.request }
+    windows[slot] = Window { id, space, label, branch, file, hash, app.child, app.asks }
     select {
       send control std.scene.host.Boot { kind = u32 BootClient, cell = id, send = app.down, recv = app.up } ok => if !ok then {
         windows[slot] = Window { }
@@ -251,13 +249,15 @@ fn open answer opt starter.Started = {
 -- Multiple clicks can share one outstanding request. Keep the scene
 -- and Cell handle until the editor accepts and actually exits.
 fn requestclose i int = {
-  if windows[i].request then {
-    select {
-      send windows[i].request true _ => { }
-      default => { }
-    }
+  if windows[i].asks then {
+    let _ = ask i { close = true }
     frame.open (frame.APP - i)
   } else close i
+}
+
+fn ask i int, what text_editor.Ask -> bool = select {
+  send windows[i].asks what ok => ok
+  default => false
 }
 
 fn close i int = {

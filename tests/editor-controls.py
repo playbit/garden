@@ -70,6 +70,23 @@ def exercise(g):
     g.click("Restore", "MARGIN")
     g.wait('"const MARGIN int = 50', '"Saved"', absent=('"Restore"',))
 
+    # A version that a person chose in Home is what the controls show and what
+    # Restore puts back. It stays a draft until it is saved.
+    g.click("+", "MARGIN")
+    g.wait(value("MARGIN", 51))
+    g.click("Save")
+    assert "const MARGIN int = 51\n" in g.saved(3)
+    unsaved = '"Not saved yet[^"]*"'
+    g.wait(value("MARGIN", 60), unsaved, absent=('"Restore"',))
+    g.click("+", "MARGIN")
+    g.wait(value("MARGIN", 61), '"Restore"')
+    g.click("Restore", "MARGIN")
+    g.wait('"const MARGIN int = 60', unsaved, absent=('"Restore"',))
+    g.shot("4-chosen")
+    g.click("Save")
+    chosen = g.saved(4)
+    assert "const FONT_SIZE int = 18\n\nconst MARGIN int = 60\n" in chosen, chosen
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -21,18 +21,76 @@ global newer std.fs.Token
 global changed bool
 global offer int
 
-fn dirty -> bool = loaded && !std.ap.equal saved text[0..field.len]
+-- The file can have several saved versions, and none of them is its text.
+-- Whoever showed them to a person gives the one to begin from, and the
+-- revision that has exactly those. joins says that the text on offer is such
+-- a one, and joined that the field began from it. Only a save settles the
+-- versions, so an untouched text is a draft too until then.
+type Version = rec revision std.fs.Token, size int, text opt cap Memory
+
+global joins bool
+global joined bool
+
+fn dirty -> bool = loaded && (joined || !std.ap.equal saved text[0..field.len])
+
+fn take version ref Version -> std.fs.Status = {
+  use std.fs
+  var bytes = arr LIMIT byte
+  let size = version.size
+  let held = version.text
+  let text = if let memory = held then memory else return fs.Invalid
+  if size < 0 || size > LIMIT then return fs.Full
+  if size > 0 && !memread text 0 bytes[0..size] then return fs.Unavailable
+  if !plain bytes[0..size] then return fs.Invalid
+  offered version.revision bytes[0..size]
+  joins = true
+  changed = true
+  if !loaded then accept ()
+  fs.Ok
+}
+
+fn offered revision std.fs.Token, bytes str = {
+  offer = offer + 1
+  newer = revision
+  trim incoming
+  for b in bytes { push incoming b }
+}
 
 -- Check each line against the kit's text rules before ui.set. This
 -- works even before a multi-line field is bound for the first time.
+fn plain data str -> bool = {
+  var start = 0
+  for i in 0..data.len {
+    if data[i] == 10 then {
+      if !std.ui.edit.holds data[start..i] then return false
+      start = i + 1
+    }
+  }
+  std.ui.edit.holds data[start..data.len]
+}
+
+-- Two people can save the same bytes. That leaves one text. The file's own
+-- description can be of any of its heads, so every head is compared.
+fn alone s ref std.fs.Session, file std.fs.Result -> std.fs.Status = {
+  var i = 0
+  loop {
+    use std.fs
+    let status, head = fs.head s file.file i
+    if status == fs.End then return fs.Ok
+    if status != fs.Ok then return status
+    if !std.ap.equal head.descriptor[32..64] file.info.descriptor[32..64] then return fs.Conflict
+    i = i + 1
+  }
+}
+
 fn read s ref std.fs.Session, file std.fs.Result, data view byte -> std.fs.Status = {
-  use std.fs std.ui.edit
+  use std.fs
   let info = file.info
   if info.file != target.file || !std.ap.equal info.filesystem target.filesystem then return fs.CrossFilesystem
   if info.alias then return fs.Invalid
   if !fs.hasblob info then return fs.Invalid
-  let second, _ = fs.head s file.file 1
-  if second != fs.End then return if second == fs.Ok then fs.Conflict else second
+  let one = alone s file
+  if one != fs.Ok then return one
   var offset = 0
   while offset < data.len {
     let status, count = fs.read s file.file offset data[offset..data.len]
@@ -40,14 +98,7 @@ fn read s ref std.fs.Session, file std.fs.Result, data view byte -> std.fs.Statu
     if count <= 0 then return fs.Damaged
     offset = offset + count
   }
-  var start = 0
-  for i in 0..data.len {
-    if data[i] == 10 then {
-      if !edit.holds data[start..i] then return fs.Invalid
-      start = i + 1
-    }
-  }
-  if edit.holds data[start..data.len] then fs.Ok else fs.Invalid
+  if plain data then fs.Ok else fs.Invalid
 }
 
 -- A merge can publish a revision before its bytes. Check retries
@@ -61,16 +112,15 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   if file.status == fs.Unavailable && file.info.file == target.file && std.ap.equal file.info.filesystem target.filesystem && !fs.same file.info.revision (fs.any ()) then seen = Some file.info.revision
   if file.status != fs.Ok then return file.status
   seen = Some file.info.revision
+  if joins && fs.same newer file.info.revision then return (fs.close s file.file 0 { }).status
   let size = load int file.info.descriptor 8
   var bytes = arr LIMIT byte
   let status = if size < 0 then fs.Damaged else if size > LIMIT then fs.Full else read s file bytes[0..size]
   let closed = fs.close s file.file 0 { }
   if status != fs.Ok then return status
   if closed.status != fs.Ok then return closed.status
-  offer = offer + 1
-  newer = file.info.revision
-  trim incoming
-  for b in bytes[0..size] { push incoming b }
+  offered file.info.revision bytes[0..size]
+  joins = false
   changed = !fs.same revision newer
   if !loaded then accept ()
   fs.Ok
@@ -85,6 +135,7 @@ fn keep = {
   taken = taken + 1
   revision = newer
   saved = incoming
+  joined = joins
   changed = false
 }
 
@@ -116,6 +167,8 @@ fn save s ref std.fs.Session -> std.fs.Status = {
   if result.status != fs.Ok then return result.status
   revision = result.info.revision
   seen = Some revision
+  joins = false
+  joined = false
   trim saved
   for b in text[0..field.len] { push saved b }
   fs.Ok

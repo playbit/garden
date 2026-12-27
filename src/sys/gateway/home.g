@@ -181,15 +181,17 @@ fn allowed kind u32, p str -> bool = {
 }
 
 fn port out ref Output, kind u32, payload str -> bool = {
+  use std.gateway
   let n = u32 payload.len
-  if kind < 23 || kind > 26 then return false
+  if (kind < 23 || kind > 26) && kind != 40 then return false
   let valid = match kind {
     23 => payload.len == 0
     24 => payload.len == 16
-    25 => payload.len > 40 && payload.len <= 40 + std.gateway.THREAD_TEXT_MAX
-    _ => payload.len >= 8 && payload.len <= 8 + std.gateway.THREAD_TEXT_MAX
+    40 => payload.len >= 88 && payload.len <= 88 + gateway.THREAD_PATH_MAX + gateway.THREAD_PIECE_MAX
+    25 => payload.len > 40 && payload.len <= 40 + gateway.THREAD_TEXT_MAX
+    _ => payload.len >= 8 && payload.len <= 8 + gateway.THREAD_TEXT_MAX
   }
-  if !valid then bad out kind n std.gateway.ErrorSize else if !active || requests == STASH || count == SLOTS then bad out kind n std.gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
+  if !valid then bad out kind n gateway.ErrorSize else if !active || requests == STASH || count == SLOTS then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
     append kind payload
     relaykind = kind
     relaysize = n
@@ -199,13 +201,13 @@ fn port out ref Output, kind u32, payload str -> bool = {
   true
 }
 
--- Only these four types can answer a thread request. Rewrite the request
+-- Only these five types can answer a thread request. Rewrite the request
 -- identity on terminal records so a Home cannot choose what it completes.
 fn answer out ref Output, msg str -> bool = {
   use std.gateway
   if msg.len < 8 then return false
   let k = load u32 msg 0
-  if k != u32 gateway.MsgDone && k != u32 gateway.MsgError && k != u32 gateway.MsgThread && k != u32 gateway.MsgThreadMessage then return false
+  if k != u32 gateway.MsgDone && k != u32 gateway.MsgError && k != u32 gateway.MsgThread && k != u32 gateway.MsgThreadMessage && k != u32 gateway.MsgThreadFile then return false
   let size = load u32 msg 4
   let whole = int size == msg.len - 8
   let end = whole && size == 16 && (k == u32 gateway.MsgDone || k == u32 gateway.MsgError)
@@ -234,7 +236,7 @@ fn answer out ref Output, msg str -> bool = {
     return true
   }
   left = left - 1
-  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
+  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX || k == u32 gateway.MsgThreadFile && relaykind == u32 gateway.MsgThreadFiles && size >= 40 && size <= 40 + u32 gateway.THREAD_PIECE_MAX) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
   true
 }
 

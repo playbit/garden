@@ -124,12 +124,16 @@ class Desktop:
     def replace(self, line, word, text):
         """Double-click a word in the front editor and type over it. A line is
         drawn in pieces side by side."""
-        # A new window slides in, and its controls come above the text.
-        def rest():
-            now = self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
-            time.sleep(.2)
-            return now if now == self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups() else None
-        x, y, w, h = map(float, wait(rest, line))
+        def at():
+            return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
+
+        # A window that just opened still moves into its place, and controls
+        # come above the text.
+        was = None
+        while (now := at()) != was:
+            was = now
+            time.sleep(.1)
+        x, y, w, h = map(float, was)
         end = x + w
         for a, b, c, _ in sorted(tuple(map(float, p)) for p in re.findall(BOX, self("tree"))):
             if b == y and abs(a - end) <= 2:
@@ -167,7 +171,7 @@ def begin(d):
     d.click("New Project...")
     d.see('"New project on this computer"')
     d.keys("Weather\n")
-    d.see('"Weather   /   Main"[\\s\\S]*"What is saved here is only on this computer."[\\s\\S]*"app.g"')
+    d.see('"Weather   /   Main"[\\s\\S]*"This project is not shared with anyone."[\\s\\S]*"app.g"')
     d.shot("project")
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')

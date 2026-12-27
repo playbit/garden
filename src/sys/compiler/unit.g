@@ -1338,7 +1338,8 @@ type Frame = rec
   fixed bool,
   base int,
   need int,
-  relative int
+  relative int,
+  params u32
 
 type Slot = rec owner u32, item u32, next u32
 
@@ -1349,7 +1350,10 @@ fn stack_items t ref types.Table, f instance.Function, frames view Frame, slots 
     let item = t.uses[i]
     if item.kind == instance.EnterBlock || item.kind == instance.LeaveBlock then {
       owner = item.token
-      if item.kind == instance.EnterBlock then frames[int owner - 1].need = int item.stacks
+      if item.kind == instance.EnterBlock then {
+        frames[int owner - 1].need = int item.stacks
+        frames[int owner - 1].params = u32 item.ty
+      }
     } else if item.kind == instance.BindingStack && item.stacks != 0 then {
       slots[int item.ordinal] = Slot { owner, u32 (i + 1), 0 }
     }
@@ -1357,7 +1361,7 @@ fn stack_items t ref types.Table, f instance.Function, frames view Frame, slots 
   }
 }
 
-fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, frame Frame, slots slice Slot, signature u32, names u32 = {
+fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, frame Frame, slots slice Slot, signature u32, names u32, owned bool = {
   if frame.need == 0 then {
     parse.put out " none"
     return
@@ -1371,9 +1375,10 @@ fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, fra
   var slot = frame.base
   while param != 0 && name != 0 {
     let arg = t.items[int param]
-    if int arg.a < t.layouts.len && t.layouts[int arg.a].shape != placement.FIXED && !instance.borrows t arg.a then {
+    if (owned || lending.kept tree name) && int arg.a < t.layouts.len && t.layouts[int arg.a].shape != placement.FIXED && !instance.borrows t arg.a then {
       push out 32
-      parse.put out (types.spelling tree tree.nodes[int name])
+      let token = tree.nodes[int name].token
+      parse.put out (if tree.input.tokens[int token].kind == lex.Lbrace then "tmp" else parse.spelling tree.input (int token))
       push out 61
       parse.decimal out slot
       slot = slot + 1
@@ -1472,7 +1477,7 @@ fn held_stacks frames view Frame, edges slice instance.Call, order slice u16, tr
 
 -- Function instances and their blocks share vertex numbering.
 -- Without a root there is no main to wait.
-fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16, rooted bool = {
+fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16 = {
   var frames = buffer Frame
   var blocks = buffer u32
   for _ in 0..q.count {
@@ -1509,7 +1514,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     frames[index].suspends = f.suspends
     frames[index].inlined = f.suspends || f.blocks[0] != 0
     frames[index].need = f.stacks
-    if rooted && int f.member == s.root then frames[index].home = true
+    if f.member + 1 == q.program then frames[index].home = true
     stack_items t f frames[0..frames.len] slots[0..slots.len]
   }
   for i in 0..slots.len {
@@ -1519,7 +1524,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     frame.last = u32 (i + 1)
   }
   marks frames[0..frames.len] edges order tree
-  let held = if rooted then held_stacks frames[0..frames.len] edges order tree q.globals else q.globals
+  let held = if q.program != 0 then held_stacks frames[0..frames.len] edges order tree q.globals else q.globals
   var count = q.globals
   for k in 0..order.len {
     let index = int order[order.len - k - 1]
@@ -1564,13 +1569,14 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
       if blocks[i] != 0 then {
         parse.put out "block "
         block_site out tree blocks[0..blocks.len] i
-        if pass == 0 then allocation out tree t frame slots[0..slots.len] 0 0
+        let names = tree.nodes[int blocks[i]].a
+        if pass == 0 then allocation out tree t frame slots[0..slots.len] frame.params (if names != 0 then names else blocks[i]) false
       } else {
         let f = q.functions[int frame.function - 1]
         let d = s.definitions[int f.member]
         if d.ns == 1 && (!s.standalone || d.text != 0) then continue
         function_name out tree t f blocks[0..blocks.len] d
-        if pass == 0 then allocation out tree t frame slots[0..slots.len] f.signature tree.nodes[int d.node].a else if frame.root then {
+        if pass == 0 then allocation out tree t frame slots[0..slots.len] f.signature tree.nodes[int d.node].a (instance.copies_parameters q f) else if frame.root then {
           let result = instance.result t f.signature
           let parts = if int result < t.layouts.len then int t.layouts[int result].parts else 0
           parse.put out " need "
@@ -2055,6 +2061,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     }
     if mode == Program then instance.seed q t tree s.root s
   }
+  if mode == Named || mode == Whole && (bind.lookup b s tree.input "main").owner != 0 then q.program = u32 s.root + 1
   var calls = buffer u32
   var pins = buffer arr 32 byte
   var schemas = buffer hash.Identity
@@ -2112,8 +2119,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     return 0
   }
   if mode == Named || mode == Whole then {
-    let rooted = mode == Named || (bind.lookup b s tree.input "main").owner != 0
-    report out s tree t q edges[0..edges.len] postorder[0..postorder.len] rooted
+    report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
   }
   0
 }

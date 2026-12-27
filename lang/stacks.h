@@ -63,6 +63,7 @@ struct tinfo {
     uint8_t  plain;       /* a number, or a nonempty record or fixed array of them */
     uint8_t  has_ref;     /* a ref or view at any depth: not flat */
     uint8_t  has_root;    /* has_ref, an in field's view aside: rooted outside the value */
+    uint8_t  tuple_root;  /* has_root of what a tuple in it carries, which has_root leaves out */
     uint8_t  has_link;    /* a link not under a buffer or arr: only valid in place */
     uint8_t  any_link;    /* a link at any depth, under a buffer or arr too */
     uint8_t  has_cap;     /* a cap, wchan or rchan at any depth: what Bedrock moves in a message */
@@ -107,8 +108,9 @@ struct root {
 
 enum wbind_kind {
     WB_PARAM_REF, /* a ref or view parameter: its target is the caller's */
-    WB_PARAM_VAL, /* a parameter copied in: a local that dies at return */
+    WB_PARAM_VAL, /* a value parameter, which lies where its caller has it (arg_borrows) */
     WB_BLOCK,     /* a fn-typed parameter: only called */
+    WB_BLOCK_VAL, /* a block's parameter: bind_new makes it a WB_LOCAL without a stack */
     WB_LOCAL,     /* let, var, for, if let, an arm, a case, a block's parameter */
 };
 
@@ -147,6 +149,7 @@ struct item {
     uint32_t next;         /* the instance's next item, 0 at the end */
     uint64_t parts;        /* receiver-owned tuple fields, in increasing stack order */
     uint32_t holds;        /* the results that can escape on this stack */
+    uint8_t  copy;         /* an argument its caller copies before the call (arg_borrows) */
     uint8_t  tuple_source; /* a tuple's shallow copy can still point into this stack */
 };
 
@@ -338,12 +341,15 @@ int is_holder(struct stacks* st, uint32_t t);
 int      is_resized(struct stacks* st, uint32_t t);
 int      has_ref(struct stacks* st, uint32_t t);
 int      has_root(struct stacks* st, uint32_t t);
+int      reaches_out(struct stacks* st, uint32_t t);
 int      has_link(struct stacks* st, uint32_t t);
 int      has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
 int      has_handle(struct stacks* st, uint32_t t);
 uint32_t place_root(const struct stacks* st, uint32_t n);
 uint32_t consumed_name(const struct stacks* st, uint32_t n);
 uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node);
+/* The item of the copy a caller makes of its argument at node, or 0. */
+uint32_t copy_item(const struct stacks* st, uint32_t g, uint32_t node);
 int      stack_held(const struct stacks* st, uint32_t item, uint32_t site);
 int      is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
 int      is_lent(const struct stacks* st, uint32_t n);  /* a branch's value a choice lends */

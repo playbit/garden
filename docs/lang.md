@@ -1135,13 +1135,24 @@ atomic as the flag that publishes it.
 A fixed-size local normally lives in a native call frame or coroutine frame.
 A sized value (`arr T`, `packed E` or an aggregate containing one) and a
 growable value (`buffer T` or an aggregate containing one) need storage sized
-at run time. Each live variable-size local, copied parameter and temporary
+at run time. Each live variable-size local, copied argument and temporary
 has one data stack. A destination built in place occupies its stack before
-evaluation of its initializer. A parameter copies its input onto its stack.
-The caller copies a variable-size result off the callee’s stack. Fixed-size
-globals occupy static storage. Variable-size globals and globals owning
+evaluation of its initializer. The caller copies a variable-size result off
+the callee’s stack. Fixed-size globals occupy static storage. Variable-size globals and globals owning
 slice elements have dedicated data stacks. Persistent roots occupy separate
 storage.
+
+A callee reads a variable-size argument where its caller has it, if nothing
+can change it while the call lasts. That holds for a new value, and for a
+local or a field of one if no block is passed and every reference or view
+among the other arguments visibly names something else. A `var` also needs a
+result of fixed size. The caller copies any other argument once every operand
+has run: a global, an element, what a reference reaches, or a choice between
+places.
+
+A parameter that its function writes through a view is copied onto a stack of
+the function's own. So are all parameters of `main` and of a function that
+`spawn` also starts or a global's initializer calls.
 
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice
@@ -2386,9 +2397,9 @@ For checkable examples, search by code in the [compiler fixtures](../lang/test).
 
 `lang check src name` prints the stack count, globals occupying data stacks,
 and a line per walked function instance and block in creation order. Each
-line gives `none` or an inclusive range and the assignments within it. Copied
-parameters and locals use their names, once per backing stack for a tuple.
-Temporaries use `tmp`. Block locations
+line gives `none` or an inclusive range and the assignments within it. Locals
+use their names, once per backing stack for a tuple, and so do the parameters
+a function copies. Copied arguments and other temporaries use `tmp`. Block locations
 are `function:statement` with `.2`, `.3`, etc. for further blocks in the same
 statement. A function instance lists type bindings and block locations.
 Prelude definitions are omitted.
