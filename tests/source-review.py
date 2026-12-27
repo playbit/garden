@@ -1,4 +1,5 @@
-"""Compare Weather 100, A3 and B2 by definition in Garden's own Source cell."""
+"""Compare Weather 100, A3 and B2 by definition in Garden's own Source cell, then build."""
+import shutil
 import subprocess
 import tempfile
 import time
@@ -17,7 +18,7 @@ def exercise(tmp):
             "/garden/_build/tests/source_review.g.bin /apps/source.bin /apps/init.bin")
     with log.open("wb") as out:
         vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                               line, "4096", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
+                               line, "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
                               cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     try:
         until = time.monotonic() + 60
@@ -26,6 +27,14 @@ def exercise(tmp):
             assert "fault:" not in text, "a cell faulted"
             assert time.monotonic() < until, "no answer in a minute"
             time.sleep(.1)
+        # At the usual memory size, a review must leave the compiler room for a build of this tree.
+        tree = tmp / "src"
+        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+        for args in (["import", tree], ["build", "tests.hello.main"]):
+            done = subprocess.run([BUILD / "garden", "src", args[0], "-n", name, *args[1:]], cwd=ROOT,
+                                  capture_output=True, text=True, timeout=150)
+            assert done.returncode == 0, (args, done.stdout, done.stderr)
+        print("review: built a program afterwards")
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, check=True, timeout=30)
         assert vm.wait(timeout=15) == 0
         print("".join(line for line in text.splitlines(True) if "review:" in line), end="")

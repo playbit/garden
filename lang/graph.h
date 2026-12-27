@@ -135,6 +135,8 @@ struct graph {
     bool     read_resolved;
     uint8_t  read_root[32];
     uint32_t trees_read; /* by graph_tree_read, counted for the model test */
+    /* Without a store, s is NULL and these are all the objects there are. */
+    const struct share_table* objects;
 };
 
 /* With grow, back graph_work_start() before graph_attach. The callback
@@ -143,9 +145,9 @@ struct graph {
 size_t graph_work_start(void);
 size_t graph_work_bytes(void);
 /* Readies g on the store s, open and writable, with work as
- * above, aligned as malloc aligns, and the sinks out and err. The work is
- * g's alone: between operations it holds the tree show, find, list or hash
- * read. */
+ * above, aligned as malloc aligns, and the sinks out and err. With s NULL,
+ * set g->objects next, and g only reads. The work is g's alone: between
+ * operations it holds the tree show, find, list or hash read. */
 void graph_attach(
     struct graph* g, struct kv* s, char* work, uint64_t now_ms, struct out* out, struct out* err);
 /* An empty store made the source graph's: root 1 forked from root 0, then
