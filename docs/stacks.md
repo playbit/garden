@@ -249,3 +249,5 @@ evicting a live buffer’s unused suffix.
 whole-buffer offer when a worker parks after its local buffer dies.
 [Stacks for live values](measurements/live-data-stacks.md) compares claiming
 at run time with placement by the compiler.
+[Buffers of records with slices](measurements/held-stack-reuse.md) measures
+warm pages in both halves of a stack.

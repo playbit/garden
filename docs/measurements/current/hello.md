@@ -10,6 +10,10 @@ M5 Max, [Dec 26, editable Pi boot](../pi5-editable-boot.md#host-control).
 One headless VM run per version measured 1,432 → 1,577 ns synchronous
 and 7 → 10 ns batched.
 
+M4 Pro, [Dec 27, warm pages in both halves of a stack](../held-stack-reuse.md#single-values).
+Six alternating pairs measured 1,080.5 → 1,081.5 ns synchronous and
+5 → 5 ns batched, medians.
+
 M4 Pro, [Dec 27, stacks claimed by live values](../live-data-stacks.md#loops).
 Eight alternating pairs on an idle Mac measured 1,028 → 1,026.5 ns
 synchronous and 5 → 5 ns batched, medians.
