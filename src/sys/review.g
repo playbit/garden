@@ -281,6 +281,9 @@ fn listed bytes str -> bool = {
     if kind == 10 then {
       if constants.len == 0 then return false
       constants[constants.len - 1].value = item.pieces
+      for i in 0..CANDIDATE {
+        if item.pieces[i].present && !constants[constants.len - 1].written[i].present then constants[constants.len - 1].written[i] = constants[constants.len - 1].written[CANDIDATE]
+      }
     }
     if kind != 0 && kind < 8 then push items item
     pos = pos + size

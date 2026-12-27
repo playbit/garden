@@ -120,6 +120,10 @@ fn consequences state ref sys.gateway.State = {
     let accent = constant "weather.ACCENT"
     assert review.effect accent review.TARGET == review.Changed && !review.consequence accent review.TARGET
     let highlight = constant "weather.HIGHLIGHT"
+    for side in 0..4 {
+      let w = highlight.written[side]
+      assert w.present && review.same review.texts[w.start..w.end] "const HIGHLIGHT u32 = ACCENT"
+    }
     assert worth highlight review.TARGET "3108816" && worth highlight review.CANDIDATE "16765952"
     assert review.consequence highlight review.TARGET && !review.consequence highlight review.SOURCE
     let size = constant "weather.FONT_SIZE"

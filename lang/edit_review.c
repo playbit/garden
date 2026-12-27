@@ -644,6 +644,10 @@ static void constant(struct review* r, const char* name) {
     }
     if (!differ(text) && !differ(value))
         return;
+    /* A long list of consequences reads alike everywhere. Say it once. */
+    for (uint32_t s = 0; s < EDIT_CANDIDATE; s++)
+        if (text[EDIT_CANDIDATE].bytes && same_piece(text[s], text[EDIT_CANDIDATE]))
+            text[s] = (struct edit_piece){ 0 };
     for (enum edit_kind kind = EDIT_KIND_WRITTEN; kind <= EDIT_KIND_VALUE; kind++) {
         item = (struct edit_item){ .kind = kind };
         strcpy(item.name, name);

@@ -55,7 +55,8 @@ struct edit_pick {
 typedef void edit_report(void* context, const struct edit_item* item);
 
 /* Report each project constant whose written text or checked value is not
- * the same in all four, as two items without a key: they ask nothing. An
+ * the same in all four, as two items without a key: they ask nothing. A
+ * side that writes it as the candidate does has a value and no text. An
  * empty value is one that the check could not give, which the rest of the
  * revision may still have. A constant that reads the same and comes to
  * something else is the consequence of an edit elsewhere. One that reads

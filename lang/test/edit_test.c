@@ -970,11 +970,14 @@ static void expect_values(const char* name, const char* const want[4]) {
         assert(!strcmp(v->text[s], want[s]));
 }
 
+/* Only what the candidate writes otherwise is sent with its text. */
 static bool reads_alike(const char* name) {
     const struct seen* w = item_of(EDIT_KIND_WRITTEN, name);
     assert(w);
-    return !strcmp(w->text[0], w->text[1]) && !strcmp(w->text[1], w->text[2])
-        && !strcmp(w->text[2], w->text[3]);
+    for (uint32_t s = 0; s < 3; s++)
+        if (strcmp(w->text[s], "absent"))
+            return false;
+    return true;
 }
 
 /* Ben changes ACCENT, and nobody HIGHLIGHT. Anna writes 14 another way. */

@@ -219,8 +219,9 @@ struct source_review {
  * std.start.Grants. Only DONE 0 says that the candidate checks. */
 #define SOURCE_REVIEW_PROGRAM 8
 /* A project constant that is not written the same in all four revisions or
- * does not come to the same value. WRITTEN has its text and VALUE, which
- * comes next, what that is worth, empty where it does not check. Neither
+ * does not come to the same value. WRITTEN has its text, but for a side
+ * that writes what the candidate does. VALUE comes next and has what it is
+ * worth on each side that has it, empty where it does not check. Neither
  * has a key, since they ask nothing. */
 #define SOURCE_REVIEW_WRITTEN 9
 #define SOURCE_REVIEW_VALUE   10
