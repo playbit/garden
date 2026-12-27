@@ -2432,7 +2432,7 @@ said of a cycle, a missing name, a literal out of range, two definitions
 of one name and text that does not parse.
 
 The private checked input used to bootstrap the test compiler fits
-327,680 records of 16 bytes (5 MiB plus the eight-byte header).
+393,216 records of 16 bytes (6 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
