@@ -1,0 +1,17 @@
+# A closed branch's bodies are given back while a session still reads it and
+# another branch still has them. Another device heard the saves before that.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+0 look Anna r1
+0 save Anna b 3
+0 hold s0 Anna
+0 pin s1 r1
+1 sync 0 0
+0 close Anna
+0 collect
+0 fork Ben r1
+0 collect
+0 restart
+0 collect
+1 sync 0 0

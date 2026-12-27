@@ -1,0 +1,12 @@
+# Device 0 closes Anna and gives back the file saved there. Device 2 takes the
+# save without the file. Anna is open there, so it can't say that nobody needs
+# the file, and device 1 has to wait until device 2 has heard of the close.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+0 close Anna
+0 collect
+2 send 0 0
+2 send 0 0
+1 sync 2 0
+2 sync 0 0
