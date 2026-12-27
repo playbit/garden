@@ -585,11 +585,7 @@ void app_assign(const struct layout*, uint32_t, void*, const void*);
 /* Copy the complete sized record, including its array tail, before
  * the caller can resume. Only the destination owns moved handles. */
 void app_task_record(
-    int64_t              h,
-    uint32_t             index,
-    const void*          value,
-    const struct layout* table,
-    uint32_t             type) {
+    int64_t h, uint32_t index, const void* value, const struct layout* table, uint32_t type) {
     struct task* t = task_of(h);
     cell_assert(t && t->state == READY && index < 8);
     t->regs.x[index + 1] = (uintptr_t)task_place(&t->kept, table, type, value);

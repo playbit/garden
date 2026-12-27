@@ -4808,8 +4808,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     w->statement = 1;
     w->top = fn->c;
     bool scrub = w->program && fn->flags == NF_SCRUB;
-    if (!fn->c || (fn->flags && !scrub)
-        || !record(w, fn, FN, result, id, 0))
+    if (!fn->c || (fn->flags && !scrub) || !record(w, fn, FN, result, id, 0))
         return false;
     uint32_t head = w->count - 1;
     if (w->program) {
