@@ -119,7 +119,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -447,6 +447,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
             (54, 54, 17, 17, 51, 51) + ((70 if source else 71),) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
+        "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
