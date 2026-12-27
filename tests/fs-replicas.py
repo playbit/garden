@@ -158,7 +158,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             ended = all(not part or "bedrock: cell 2: exit 0:" in log for part, log in zip(parts, logs))
             steps = [STEP.findall(log) for log in logs]
             if ended and all(steps) and not ahead and time.monotonic() >= moved + quiet:
-                assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, steps
+                assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, (steps, left, [re.findall(r"fspeer: [grn].*", log) for log in logs])
                 assert cuts or not any("link restarted" in log for log in logs), logs
                 for (vm, _, _), person, log in zip(peers, people, logs):
                     vm.kill()
@@ -205,6 +205,8 @@ def together(*jobs):
 
 def story(tmp, programs, *, stops=None, **options):
     """Alice, Ben and Carol. A cut ends one guest as soon as its log shows a text.
+    Its mount has then named itself, or cannot save next. The next link could
+    not name the writer of a save that only the disk knows of.
 
     stops: an owner that stops with a complete record in hand, not yet stored."""
     def cut(*cuts):
@@ -227,7 +229,7 @@ def story(tmp, programs, *, stops=None, **options):
     # while Ben saves to it, and Carol starts from Ben's copy.
     carol = Person(tmp, "carol", 3000, copy=ben)
     together(*[(who.alone, programs[part]) for who, part in ((alice, 3), (ben, 4), (carol, 7))])
-    logs += link(alice, ben, programs[6], programs[5], **cut((0, "saved Merged on Main"), (1, "shows Merged among 1")))
+    logs += link(alice, ben, programs[6], programs[5], **cut((0, "saved Merged on Main"), (1, "recovered what came late")))
 
     # Carol's edit is concurrent with that resolution. It arrives after it,
     # and reaches Alice only through Ben.

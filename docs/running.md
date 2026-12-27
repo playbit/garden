@@ -3429,23 +3429,27 @@ not a shared project with several enrolled writers. That needs the signed
 
 `tests/fs-replicas.py` is the acceptance test for people working on the same
 project. Alice's disk has Weather, with [branches](file_system.md#branches-of-a-project) Main, Anna
-and Ben, and a private Clock. She mounts it with `project:HEX:branches:100-109`
-the first time. Ben starts empty and uses the plain selector, since a mount
-with `branches:` would found a Main of its own. All branches arrive over one
-link.
+and Ben, and a private Clock. Ben starts with an empty disk. Carol's is a copy
+of his. All branches arrive over one link.
 
 The programs wait for files and never poll. They cover one writer alternating
 between two branches, two offline advances of Main, a resolution, Carol's edit
-that arrives after it through Ben, an outdated revision offered for Main, and
-a branch that is closed while somebody saves on it. A program reads each
-save whole before it goes on. It compares the list of saves with what the
-branch's revision follows, whatever else the disk holds.
+that arrives after it through Ben, and an outdated revision offered for Main.
+A program reads each save whole before it goes on. It compares the list of
+saves with what the branch's revision follows, whatever else the disk holds.
+
+A closed branch stays closed. While they are apart, Alice closes Anna and gives
+a new branch that name. Ben, who doesn't know, saves on the old one and renames
+it. Once they meet, the old one is closed on every disk, and a link to it leads
+nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
+goes on from it on a branch named Recovered. The shared README tells the
+others.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,
 to an owner that is sometimes busy and loses contents once. All three disks
-must then agree. Writers the operator did not name are neither offered nor
-admitted.
+must then agree after a restart. Writers the operator did not name are neither
+offered nor admitted.
 
 The project test sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
