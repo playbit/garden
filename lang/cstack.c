@@ -88,8 +88,7 @@ void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use
         cb,
         is_holder(em->st, t) ? "G_HELD" : "g_stack",
         k,
-        /* only a coroutine can wait before it writes: cell/cell.h */
-        use == STACK_HEADER || em->co_root == 0);
+        use == STACK_HEADER);
 }
 
 void held_init(struct emitter* em, uint32_t t, const char* p) {
@@ -413,7 +412,7 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     }
     char init[CX_MAX * 2];
     ctype(em, t, cb);
-    stack_ptr(em, t, k, is_holder(em->st, t) || !may_run(em, n), init);
+    stack_ptr(em, t, k, is_holder(em->st, t) || !may_wait(em, n), init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     held_init(em, t, out);

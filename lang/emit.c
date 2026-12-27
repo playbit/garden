@@ -1174,7 +1174,9 @@ const char* level_var(struct emitter* em, uint32_t level, char* out) {
         check_error(em->ck, E_STACKS, "Stacks", "a value outside every statement"); /* a bug */
     }
     if (l->var == 0) {
-        l->var = ++em->temps;
+        /* In a coroutine's frame one field serves every level at a depth:
+         * they are never open at once, and each clears it as it opens. */
+        l->var = em->co_root ? level : ++em->temps;
     }
     if (l->root) {
         snprintf(out, CX_MAX, "co->slots");
@@ -1196,7 +1198,10 @@ void level_pop(struct emitter* em) {
         uint32_t n;
         snprintf(name, sizeof name, "m%u", l->var);
         if (em->co_root) {
-            frame_field(em, "uint64_t", name);
+            uint32_t* slot = field_slot(em, name, (uint32_t)strlen(name));
+            if (slot != NULL && *slot == 0) {
+                frame_field(em, "uint64_t", name);
+            }
             n = (uint32_t)snprintf(line, sizeof line, "fr->%s = 0;\n", name);
         } else {
             n = (uint32_t)snprintf(line, sizeof line, "uint64_t %s = 0;\n", name);
@@ -1922,11 +1927,12 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n"
         "static inline __attribute__((unused)) void* g_stack(uint32_t k, int header) {\n"
+        "    if (header && !(cell_stack_stale >> k & 1)) return g_home(k);\n"
         "    return cell_stack_activate(k, header);\n"
         "}\n"
         "\n"
         "static inline __attribute__((unused)) void* g_buffer(uint32_t k) {\n"
-        "    return cell_stack_buffer(k);\n"
+        "    return cell_stack_stale >> k & 1 ? cell_stack_buffer(k) : g_home(k);\n"
         "}\n"
         "\n"
         "/* The lowest free data stack, for a value about to be made; own is the\n"
@@ -1946,7 +1952,6 @@ static void emit_prologue(struct emitter* em) {
         "\n"
         "static inline __attribute__((unused)) void g_give(uint64_t slots) {\n"
         "    cell_stack_used &= ~slots;\n"
-        "    cell_stack_freed |= slots;\n"
         "}\n"
         "\n"
         "static void g_slots_out(const char* at) {\n"

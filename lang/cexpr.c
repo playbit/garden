@@ -137,6 +137,61 @@ int may_run_list(struct emitter* em, uint32_t n) {
     return 0;
 }
 
+static int may_wait_list(struct emitter* em, uint32_t n) {
+    for (; n != 0; n = at(em, n)->next) { /* Bound: as may_run_list */
+        if (may_wait(em, n)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether the coroutine may wait while it evaluates n, so that a stack
+ * claimed for the value should hold no pages until then. Never outside a
+ * coroutine. A call of a block's parameter, or with a block, may. */
+int may_wait(struct emitter* em, uint32_t n) {
+    if (em->co_root == 0 || n == 0) {
+        return 0;
+    }
+    const struct node* e = at(em, n);
+    /* Bound: as may_run. */
+    switch (e->kind) {
+        case N_INT:
+        case N_DEC:
+        case N_STR:
+        case N_BOOL:
+        case N_NAME:   return 0;
+        case N_FIELD:
+        case N_UNARY:
+        case N_NAMED:
+        case N_ASSERT:
+        case N_AT:
+        case N_RETURN: return may_wait(em, e->a);
+        case N_INDEX:
+        case N_RANGE:
+        case N_BINARY:
+        case N_ASSIGN: return may_wait(em, e->a) || may_wait(em, e->b);
+        case N_LET:    return may_wait(em, e->b);
+        case N_CONS:   return may_wait_list(em, e->a);
+        case N_BLOCK:  return may_wait_list(em, e->b);
+        case N_IF:     return may_wait(em, e->a) || may_wait(em, e->b) || may_wait(em, e->c);
+        case N_CALL:   {
+            uint32_t g = em->ck->ninst[n];
+            if (g != 0) {
+                return em->co->suspends[g] || em->ck->gnodes[g].nblocks || may_wait_list(em, e->b);
+            }
+            uint32_t s = builtin_of(em->ck, n);
+            if (s == 0) {
+                return may_run(em, n);
+            }
+            const char* name = sys_at(s)->name;
+            return !strcmp(name, "send") || !strcmp(name, "recv") || !strcmp(name, "yield")
+                || may_wait_list(em, e->b);
+        }
+        default: return 1;
+    }
+}
+
 /* An operand evaluated before others, later_runs when one of them may run
  * code (may_run): its value read into a temporary there, so that the
  * value is the one it had when it was evaluated. A literal is its value,
@@ -1495,7 +1550,7 @@ static void emit_let(struct emitter* em, uint32_t n) {
     if (varsize(em, vt)) {
         em->bind_node = e->a;
         enum stack_use use =
-            is_holder(em->st, vt) || !may_run(em, e->b) ? STACK_HEADER : STACK_DEFERRED;
+            is_holder(em->st, vt) || !may_wait(em, e->b) ? STACK_HEADER : STACK_DEFERRED;
         if (em->co->conc && ty(em, vt)->kind == TY_VEC && !is_holder(em->st, vt)
             && is_builtin_call(em, e->b, "buffer"))
         {
@@ -1635,7 +1690,7 @@ static int assign_aside(struct emitter* em, uint32_t n) {
     }
     ctype(em, want, cb);
     strcat(cb, "*");
-    stack_ptr(em, want, k, is_holder(em->st, want) || !may_run(em, e->b), init);
+    stack_ptr(em, want, k, is_holder(em->st, want) || !may_wait(em, e->b), init);
     temp_c(em, cb, init, tmp);
     held_init(em, want, tmp);
     vemit(em, e->b, tmp, want);

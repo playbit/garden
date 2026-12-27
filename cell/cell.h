@@ -580,12 +580,14 @@ void                  cell_stack_trim(uint32_t k, uint64_t top);
  * header write; a destination saved for a later write keeps no pages. */
 void cell_stack_idle(uint32_t k);
 /* One bit a stack, for a program whose values claim stacks as they need
- * them: the stacks that hold a value, and those given back since the last
- * cell_stack_offer_free, which offers the pages of every such stack that
- * still holds none. Giving a stack back is only a change of these words.
- * A cell calls it before it sleeps, and the pool before it asks for RAM. */
+ * them. cell_stack_used has the stacks that hold a value: the program
+ * alone writes it, and giving a stack back is only that. A cell calls
+ * cell_stack_offer_free before it sleeps, and the pool before it asks for
+ * RAM, to offer the pages of the others. cell_stack_stale has the stacks
+ * whose next value needs cell_stack_activate or cell_stack_buffer first.
+ * On any other it can write at the base. */
 extern uint64_t cell_stack_used;
-extern uint64_t cell_stack_freed;
+extern uint64_t cell_stack_stale;
 void            cell_stack_offer_free(void);
 void*           cell_stack_activate(uint32_t k, int header);
 /* A buffer with inline elements initialized empty can retain the old suffix. Claim the

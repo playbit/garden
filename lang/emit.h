@@ -415,6 +415,7 @@ void read_into(struct emitter* em, uint32_t t, const char* dst, const char* plac
  * what an operand evaluated before it names (lang.md 2, "The order of
  * evaluation"). */
 int may_run(struct emitter* em, uint32_t n);
+int may_wait(struct emitter* em, uint32_t n);
 int is_builtin_call(struct emitter* em, uint32_t n, const char* name);
 int may_run_list(struct emitter* em, uint32_t n);
 /* xemit of an operand evaluated before others: with later_runs, when one

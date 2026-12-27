@@ -46,17 +46,32 @@ static uint32_t pool_end;   /* RAM's end */
 #define POOL_BOOT_END   ((uint32_t)((SYS_BOOT_END - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
 
 /* One past the highest mapped page of each stack bounds the trim scan. */
-static uint32_t stack_high[SYS_DATA_STACKS_MAX];
-/* The next value can drop this buffer's entire former prefix, even if
- * growth or eviction has already closed its offer. */
-static uint8_t         buffer_value[SYS_DATA_STACKS_MAX];
+static uint32_t        stack_high[SYS_DATA_STACKS_MAX];
 static uint32_t* const offers = ((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_offer;
 
-uint64_t cell_stack_used;
-uint64_t cell_stack_freed;
+/* A program that does not claim its stacks holds all of them. */
+uint64_t cell_stack_used = UINT64_MAX;
+uint64_t cell_stack_stale;
+/* The stacks with pages that are not offered. */
+static uint64_t mapped;
+
+/* What a value made at once keeps of the last one's pages. A value of up
+ * to 64 KiB comes back with no call to Bedrock, where the faults would
+ * cost more than writing it. 64 small values over the tails of larger
+ * ones hold at most 4 MiB. */
+#define WARM_PAGES 16u
 
 static uint32_t stack_offer(uint32_t k) {
     return __atomic_load_n(&offers[k], __ATOMIC_ACQUIRE);
+}
+
+/* After every change to stack k's pages or to its offer. */
+static void note_pages(uint32_t k) {
+    uint64_t bit = UINT64_C(1) << k;
+    int      offered = stack_offer(k) != 0;
+    int      stale = offered || stack_high[k] > WARM_PAGES;
+    cell_stack_stale = stale ? cell_stack_stale | bit : cell_stack_stale & ~bit;
+    mapped = !offered && stack_high[k] != 0 ? mapped | bit : mapped & ~bit;
 }
 
 static uint32_t keep_pages(uint32_t offer) {
@@ -281,6 +296,7 @@ static enum map_result map_page(uint32_t k, uint32_t p) {
     }
     if (p + granted > stack_high[k]) {
         stack_high[k] = p + granted;
+        note_pages(k);
     }
     return MAPPED;
 }
@@ -430,6 +446,7 @@ static void offer_tail(uint32_t k, uint32_t old, uint32_t first) {
             || __atomic_compare_exchange_n(
                 &offers[k], &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))
     {
+        note_pages(k);
         return;
     }
     cell_assert(old & SYS_STACK_EVICTED);
@@ -438,17 +455,16 @@ static void offer_tail(uint32_t k, uint32_t old, uint32_t first) {
         recycle(k, cut);
     }
     __atomic_store_n(&offers[k], first < stack_high[k] ? first + 1 : 0, __ATOMIC_RELEASE);
+    note_pages(k);
 }
 
 void cell_stack_idle(uint32_t k) {
     cell_assert(k < cell_stack_count);
     offer_tail(k, stack_offer(k), 0);
-    buffer_value[k] = 0;
 }
 
 void cell_stack_offer_free(void) {
-    uint64_t idle = cell_stack_freed & ~cell_stack_used;
-    cell_stack_freed = 0;
+    uint64_t idle = mapped & ~cell_stack_used;
     while (idle != 0) { /* Bound: SYS_DATA_STACKS_MAX */
         cell_stack_idle((uint32_t)__builtin_ctzll(idle));
         idle &= idle - 1;
@@ -478,20 +494,15 @@ static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
     if (first < stack_high[k]) {
         recycle(k, first);
     }
+    note_pages(k);
 }
-
-/* What a value made at once keeps of the last one's pages: enough for a
- * small buffer to come back with no call to Bedrock, and little enough
- * that 64 small values over the tails of large ones hold 1 MiB. */
-#define WARM_PAGES 4u
 
 void* cell_stack_activate(uint32_t k, int header) {
     cell_assert(k < cell_stack_count);
     uint32_t keep = !header ? 0 : stack_high[k] < WARM_PAGES ? stack_high[k] : WARM_PAGES;
-    if (stack_offer(k) || (buffer_value[k] && keep < stack_high[k])) {
+    if (stack_offer(k) || keep < stack_high[k]) {
         trim_pages(k, keep, 1); /* with nothing to unmap, only withdraws the offer */
     }
-    buffer_value[k] = 0;
     return cell_stack_base(k);
 }
 
@@ -502,7 +513,6 @@ void* cell_stack_buffer(uint32_t k) {
     } else {
         offer_tail(k, stack_offer(k), 1);
     }
-    buffer_value[k] = 1;
     return cell_stack_base(k);
 }
 
