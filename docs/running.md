@@ -3529,6 +3529,14 @@ must then show the same after a restart, and hold the same records but for one
 that Carol has yet to get. Writers the operator did not name are neither
 offered nor admitted.
 
+In another story Alice's disk is full and gives up the files of branches she
+closed, one of them renamed by Ben while she saved on it. Carol is new and
+still gets the project from her. Ben was away, had saved on one of the branches
+and published the other. Once he is back, Alice and Carol can read all that
+Main and Recovered show. Dora gets the project from Alice too, but the link
+ends before the closes, and Erin's peer wrongly says that Main's files were
+given up. Neither can end up with a Main that can't be read.
+
 `tests/fs-together.py` checks [what must stay together](file_system_plan.md#what-must-stay-together)
 when three people work apart on one weather station. No link has the station's
 own program beside it. The program runs later, on one device at a time.
@@ -3579,11 +3587,12 @@ pulling. Name an earlier mount, or a third person whose edits this link
 relays, by those digits on both sides. The value holds 231 bytes. Use fresh
 disjoint birth ranges on writable boots. Only the receiving end checks the
 range: a send grant hands over every record of its writer in the scope, with
-the contents that the record names. The trusted host chooses both ports and
+the contents that the record brought. The trusted host chooses both ports and
 grants. When both ends have nothing left to send, each transport prints
 `fspeer: in step` with the records that wait and those refused. A record that
 keeps waiting follows a save whose writer no grant names, usually an earlier
-mount.
+mount. A refused one can need contents of such a save, after a full disk
+[gave them up](kvts.md#paired-filesystem-link). Name the writer on both ends then.
 
 `tests/fs-peer.py` boots both disks again with the ordinary filesystem
 protocol. It compares every visible row, conditional token, body head and index entry,
