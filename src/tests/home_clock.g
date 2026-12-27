@@ -1,7 +1,6 @@
 -- Two desktops and another editor share one real filesystem service.
 -- Each desktop is a named cell with its own choice of Clock document.
 -- The second must neither see nor take the first one's file.
--- run: home_clock: ok
 type Step = rec what Kind, value int, reply wchan Shown
 
 type Desk = rec steps wchan Step
@@ -70,9 +69,9 @@ fn desktop root wchan std.fs.Attach, steps rchan Step, early int = {
 
 -- A desktop that stopped after it asked for a new file and before it
 -- heard back. Its document's cell starts with only the request.
-fn stopped start sys.home.document.Start, lost std.fs.RequestId = {
+fn stopped start sys.home.document.Start, client int, number int = {
   use sys.home.document
-  document.choice = document.Choice { request = lost }
+  document.choice = document.Choice { request = std.fs.RequestId { u64 client, u64 number } }
   document.main start
 }
 
@@ -318,18 +317,19 @@ fn main tx wchan std.fs.Attach = {
   let restarted = tell (ref three) Discard 0
   assert restarted.offset == 345 && restarted.file > 0 && restarted.problem == clock.Fine
   assert (tell (ref two) Look 0).offset == 60
-  let lost = std.session.request ()
+  let any = std.session.request ()
+  let lost = fs.RequestId { any.client >> 1 | 1, any.number >> 1 | 1 }
   let w = fs.open (ref s) "Settings/Lost" fs.WRITE (fs.any ())
   fs_client.put (ref s) w.file 0 "offset_minutes = 45\n"
   let made = fs.close (ref s) w.file fs.SYNC lost
   let ask3, asks3 = channel document.Ask 1
   let reply3, states3 = channel document.State 1
-  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3, buffer 64 byte } lost
+  let _ = try spawn cell stopped "third" document.Start { fs.Root { clone tx }, asks3, reply3, buffer 64 byte } (int lost.client) (int lost.number)
   let settled = asked ask3 states3
   assert settled.file.file == made.info.file && std.ap.equal settled.text "offset_minutes = 45\n"
   let ask4, asks4 = channel document.Ask 1
   let reply4, states4 = channel document.State 1
-  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4, buffer 64 byte } (std.session.request ())
+  let _ = try spawn cell stopped "fourth" document.Start { fs.Root { tx }, asks4, reply4, buffer 64 byte } 1 1
   let unmade = asked ask4 states4
   assert unmade.file.file == 0 && unmade.text.len == 0 && unmade.status == fs.Ok
   print "home_clock: a creation without its reply was found by receipt\n"

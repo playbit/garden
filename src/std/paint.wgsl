@@ -404,36 +404,48 @@ fn sampleImage(q: Quad, at: vec2f, scale: f32) -> vec4f {
     if (wx * wy <= 0.0) { discard; }
     return sum / (wx * wy);
 }
-// A stage that draws only boxes can leave the image filter and the
-// outline crossing loops out of its compiled fragment program.
-fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
+// Keep the compact entry points separate through the WGSL call graph.
+// A box needs neither the image filter nor the outline crossing loops.
+fn outlineColor(q: Quad, fill: vec4f) -> vec4f {
+    let unit = (q.position.xy + screen.origin * screen.scale) / screen.scale;
+    let step = 1.0 / (screen.scale * q.box.zw);
+    let alpha = coverage(q.kind.z, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));
+    return fill * alpha;
+}
+fn boxColor(q: Quad, fill: vec4f) -> vec4f {
     let scale = screen.scale;
     let pos = q.position.xy + screen.origin * scale;
-    let unit = pos / scale;
-    var v = fill;
-    if (kind == 3u) {
-        let step = 1.0 / (scale * q.box.zw);
-        v = fill * coverage(q.kind.z, (unit - q.box.xy) / q.box.zw, vec2f(step.x, 0.0), vec2f(0.0, step.y));
-    } else if (kind == 0u && q.params.y > 0.0) {
-        v = fill * blurred(q.box - pos.xyxy, q.radii * scale, q.params.y * scale);
-    } else {
-        var paint = fill;
-        if (kind == 1u) {
-            let at = q.source.xy + ((pos - q.box.xy) / scale) * q.source.zw;
-            paint = sampleImage(q, at, scale);
-            // Pictures made by this painter are already encoded.
-            if ((q.kind.x & 16u) == 0u) { paint = encoded(paint); }
-        }
-        let edges = q.box - pos.xyxy;
-        let cov = cover(edges, q.radii * scale);
-        let width = q.params.x * scale;
-        v = paint * cov;
-        if (width > 0.0) {
-            let inner = min(cov, cover(edges + vec4f(width, width, -width, -width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
-            let edge = unpackInk(q.colors.zw);
-            v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;
-        }
+    let edges = q.box - pos.xyxy;
+    if (q.params.y > 0.0) {
+        return fill * blurred(edges, q.radii * scale, q.params.y * scale);
     }
+    return bordered(q, edges, fill);
+}
+fn imageColor(q: Quad) -> vec4f {
+    let scale = screen.scale;
+    let pos = q.position.xy + screen.origin * scale;
+    let at = q.source.xy + ((pos - q.box.xy) / scale) * q.source.zw;
+    var paint = sampleImage(q, at, scale);
+    // Pictures made by this painter are already encoded.
+    if ((q.kind.x & 16u) == 0u) { paint = encoded(paint); }
+    return bordered(q, q.box - pos.xyxy, paint);
+}
+fn bordered(q: Quad, edges: vec4f, paint: vec4f) -> vec4f {
+    let scale = screen.scale;
+    let cov = cover(edges, q.radii * scale);
+    let width = q.params.x * scale;
+    var v = paint * cov;
+    if (width > 0.0) {
+        let inner = min(cov, cover(edges + vec4f(width, width, -width, -width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
+        let edge = unpackInk(q.colors.zw);
+        v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;
+    }
+    return v;
+}
+fn clippedInk(q: Quad, color: vec4f) -> vec4f {
+    let scale = screen.scale;
+    let pos = q.position.xy + screen.origin * scale;
+    var v = color;
     var inside = q.kind.y;
     for (var j = 0u; j < 2u && inside != 0u; j++) {
         let c = screen.rounds[(inside & 255u) - 1u];
@@ -449,7 +461,16 @@ fn shadeKind(q: Quad, fill: vec4f, kind: u32) -> vec4f {
     return v;
 }
 fn shaded(q: Quad, fill: vec4f) -> vec4f {
-    return shadeKind(q, fill, q.kind.x & 3u);
+    let kind = q.kind.x & 3u;
+    var color: vec4f;
+    if (kind == 3u) {
+        color = outlineColor(q, fill);
+    } else if (kind == 1u) {
+        color = imageColor(q);
+    } else {
+        color = boxColor(q, fill);
+    }
+    return clippedInk(q, color);
 }
 fn unpackInk(words: vec2u) -> vec4f {
     let c = vec4f(unpack2x16float(words.x), unpack2x16float(words.y));
@@ -467,15 +488,15 @@ fn canvasPixel(q: Quad) -> @location(0) vec4f {
 }
 @fragment
 fn imageBox(q: Quad) -> @location(0) vec4f {
-    return shadeKind(q, ink(q), 1u);
+    return clippedInk(q, imageColor(q));
 }
 @fragment
 fn outlineInk(q: Quad) -> @location(0) vec4f {
-    return shadeKind(q, ink(q), 3u);
+    return clippedInk(q, outlineColor(q, ink(q)));
 }
 @fragment
 fn solidBox(q: Quad) -> @location(0) vec4f {
-    return shadeKind(q, ink(q), 0u);
+    return clippedInk(q, boxColor(q, ink(q)));
 }
 // The blend patch is aligned to the destination's pixel grid. It
 // preserves the encoded texels, with no filtering or color conversion.

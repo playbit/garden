@@ -1,0 +1,108 @@
+--- a/src/sys/compiler/instance.g
++++ b/src/sys/compiler/instance.g
+@@ -4628,5 +4628,3 @@
+--- Both ordinary values and named digest operands use this lookup.
+--- Only a global or persistent name denotes storage.
+-fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, calls ref buffer u32, access ref Access -> u32 = {
++fn constant_name t ref types.Table, tree ref types.Source, n parse.Node, context u32, access ref Access -> u32 = {
+   let slot = tree.refs[int n.token]
+   if slot == 0 then {
+@@ -4640,4 +4638,15 @@
+     return 0
+   }
++  let index = types.member tree.definitions (slot - 1)
++  let data = tree.nodes[int tree.definitions[index].node]
++  if !lex.upper (types.spelling tree data)[0] then types.detail t 8 "a unit must follow a number" n.token 0 0
++  return field_type t tree data 0
++}
++
++-- Both ordinary values and named digest operands use this lookup.
++-- Only a global or persistent name denotes storage.
++fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, context u32, calls ref buffer u32, access ref Access -> u32 = {
++  let slot = tree.refs[int n.token]
++  if slot == 0 then return constant_name t tree n context access
+   let index = types.member tree.definitions (slot - 1)
+   let data = tree.nodes[int tree.definitions[index].node]
+@@ -4664,8 +4673,5 @@
+     return ty
+   }
+-  if data.kind == parse.Constant && !byte_constant tree data then {
+-    if !lex.upper (types.spelling tree data)[0] then types.detail t 8 "a unit must follow a number" n.token 0 0
+-    return field_type t tree data 0
+-  }
++  if data.kind == parse.Constant && !byte_constant tree data then return constant_name t tree n context access
+   if byte_constant tree data then {
+     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
+@@ -4701,5 +4707,9 @@
+   if t.items[int expected].kind == types.Unit then {
+     if tree.nodes[int completed].kind != parse.Block then discard t tree value
+-  } else if !fits t expected value true then {
++  } else typed_result t tree decl completed expected value
++}
++
++fn typed_result t ref types.Table, tree ref types.Source, decl parse.Node, completed u32, expected u32, value u32 = {
++  if !fits t expected value true then {
+     if decl.kind == parse.Constant then types.mismatch t "incompatible constant initializer" expected value else types.mismatch t "wrong function result" expected value
+   } else if decl.kind == parse.Constant then {
+@@ -6986,4 +6996,10 @@
+ -- declaration, never the expanded fields of a specialization.
+ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, bodies slice Body = {
++  each_constant t tree s bodies { table index =>
++    body q graph table tree { member = index } b s sites calls pins None
++  }
++}
++
++fn each_constant t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, bodies slice Body, check_body (fn ref types.Table, u32) = {
+   for index in t.reads { t.values[int index].mark = 0 }
+   if t.error.len == 0 then {
+@@ -7073,5 +7089,5 @@
+     if data.kind == parse.Type then {
+       types.demand t tree index
+-    } else body q graph t tree { member = index } b s sites calls pins None
++    } else check_body t index
+     let check_fold = data.kind == parse.Constant && t.code == 8 && t.expected != 0 && t.actual != 0 && numeric (outer t t.expected).kind
+     if types.collect_type t then {
+--- a/src/sys/compiler/unit.g
++++ b/src/sys/compiler/unit.g
+@@ -2043,5 +2043,6 @@
+   }
+   if out.len != 0 then return 1
+-  if mode == Named || mode == Whole then report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
++  if mode == Whole then return reader.publish tree t out
++  if mode == Named then report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
+   0
+ }
+--- a/src/sys/compiler/fold.g
++++ b/src/sys/compiler/fold.g
+@@ -544,3 +544,15 @@
+   let token = s.nodes[int s.definitions[int member].node].b
+   if (parse.spelling s.input (int token)).len > 64 then types.reject t 4 "a storage namespace longer than 64 bytes" else types.reject t 4 "more than 31 bound storage namespaces"
++}
++
++fn prepare_number t ref types.Table, s ref types.Source, job Demand, defer_errors bool = {
++  t.member = job.member
++  t.statement = 1
++  let _ = count t s s.definitions[int job.member].node job.depth
++  if t.error.len != 0 then {
++    if !defer_errors then return
++    trim t.error
++    t.code = 0
++  }
++  t.statement = 0
+ }
+@@ -630,13 +642,6 @@
+               let _ = instance.string_type t s n
+             } else {
+-              t.member = u32 index
+-              t.statement = 1
+-              let _ = count t s d.node job.depth
+-              if t.error.len != 0 then {
+-                if !defer_errors then return
+-                trim t.error
+-                t.code = 0
+-              }
+-              t.statement = 0
++              prepare_number t s job defer_errors
++              if t.error.len != 0 then return
+             }
+             if t.values[index].state == FOLDED then continue

@@ -1,0 +1,435 @@
+--- a/src/sys/home/appearance.g
++++ b/src/sys/home/appearance.g
+@@ -1,29 +1,19 @@
+--- Home's colors as a person's document: a text file with any of the
+--- seven colors of a palette, each in Display P3. One not given is the
+--- built-in one.
+---
+---     # Evening
+---     window = #1E1E1E
+---     text = #F0F0F0
+---
+--- A desktop has a file of its own, which it draws itself with. Themes are
+--- other files, in a folder, that no desktop follows. Using one copies its
+--- colors into the desktop's file (docs/home.md, "The Appearance
+--- document").
++-- Private A9 experiment. Inspect and replace only checked initializer
++-- spans in a standalone G file. Keep the ordinary document cell.
+ const COLORS int = 7
+
+ const EVERY u32 = 127
+-const FOLDER str = "Appearances"
+-const OWN str = "Settings/Appearance"
++const FOLDER str = "AppearancesG"
++const OWN str = "Settings/Appearance.g"
+
+ fn key i int -> str = match i {
+-  0 => "window"
+-  1 => "text"
+-  2 => "accent"
+-  3 => "desktop"
+-  4 => "title"
+-  5 => "sky"
+-  _ => "highlight"
++  0 => "WINDOW"
++  1 => "TEXT"
++  2 => "ACCENT"
++  3 => "DESKTOP"
++  4 => "TITLE"
++  5 => "SKY"
++  _ => "HIGHLIGHT"
+ }
+
+ fn color p look.Palette, i int -> u32 = match i {
+@@ -53,49 +43,39 @@
+
+ -- ---- The text ----
+
+-type Problem = enum#u32 Fine#0 | Unknown#1 | Number#2 | Repeated#3 | Text#4 | Both#5 | Faint#6
++type Problem = enum#u32 Fine#0 | Unknown#1 | Number#2 | Invalid#3 | Text#4 | Both#5 | Faint#6 | WrongType#7 | Expression#8
+
+--- Each value's place in the text, 0 for a color not given. No value can
+--- be at 0, where its name is.
+ type Parsed = rec
+   problem Problem,
+   line int,
+   palette look.Palette,
+-  places arr COLORS int
++  places arr COLORS int,
++  ends arr COLORS int,
++  expressions u32,
++  targets arr COLORS int,
++  detail buffer 256 byte
+
++fn index word str -> int = {
++  for i in 0..COLORS { if data.same word (key i) then return i }
++  COLORS
++}
++
+ fn parse text str -> Parsed = {
++  let r = checked.read text
++  if r.error.len != 0 then return Parsed { problem = Invalid, line = r.line, detail = r.error }
+   var found = Parsed { palette = look.builtin () }
+-  var line = 0
+-  var next = 0
+-  while next < text.len {
+-    line = line + 1
+-    var a = next
+-    var b = next
+-    while b < text.len && text[b] != 10 { b = b + 1 }
+-    next = b + 1
+-    while a < b && clock.space text[a] { a = a + 1 }
+-    while b > a && clock.space text[b - 1] { b = b - 1 }
+-    if a == b || text[a] == 35 then continue
+-    found.line = line
+-    var end = a
+-    while end < b && !clock.space text[end] && text[end] != 61 { end = end + 1 }
+-    var which = 0
+-    while which < COLORS && !data.same text[a..end] (key which) { which = which + 1 }
+-    a = end
+-    while a < b && clock.space text[a] { a = a + 1 }
+-    if which == COLORS || a == b || text[a] != 61 then {
+-      found.problem = Unknown
+-      return found
++  for item in r.items {
++    let i = index text[item.name..item.name_end]
++    if i == COLORS then return Parsed { problem = Unknown, line = item.line }
++    if item.signed then return Parsed { problem = WrongType, line = item.line }
++    if item.negative || item.magnitude > 0xFFFFFF then return Parsed { problem = Number, line = item.line }
++    setcolor (ref found.palette) i (u32 item.magnitude)
++    found.places[i] = item.start
++    found.ends[i] = item.end
++    if !item.literal then {
++      found.expressions = found.expressions | u32 1 << u32 i
++      found.targets[i] = index text[item.reference..item.reference_end]
+     }
+-    a = a + 1
+-    while a < b && clock.space text[a] { a = a + 1 }
+-    let value = if a < b && text[a] == 35 then number text[a..b] else -1
+-    if value < 0 || found.places[which] != 0 then {
+-      found.problem = if value < 0 then Number else Repeated
+-      return found
+-    }
+-    setcolor (ref found.palette) which (u32 value)
+-    found.places[which] = a
+   }
+   found
+ }
+@@ -121,30 +101,50 @@
+   s
+ }
+
+--- Write the marked colors into a text, over the old values or at its end,
+--- and keep every other byte. A text that cannot be read gives way to a
+--- whole new one. Nothing comes back when there is no room.
++-- Splice in source order. An initializer can have any width and the
++-- document can list its colors in any order.
+ fn compose old str, p look.Palette, marked u32 -> buffer document.LIMIT byte = {
+   var out = buffer document.LIMIT byte
+   let was = parse old
+-  if was.problem == Fine then { for c in old { push out c } }
+-  for i in 0..COLORS {
+-    if marked >> u32 i & 1 == 0 then continue
+-    let value = hex (color p i)
+-    if was.problem == Fine && was.places[i] != 0 then {
+-      for k in 0..value.len { out[was.places[i] + k] = value[k] }
+-      continue
++  if was.problem != Fine then return out
++  var pos = 0
++  while pos < old.len {
++    var next = old.len
++    var which = COLORS
++    for i in 0..COLORS {
++      let a = was.places[i]
++      if marked >> u32 i & 1 != 0 && a != 0 && a >= pos && a < next then {
++        which = i
++        next = a
++      }
+     }
+-    if out.len + (key i).len + 12 > document.LIMIT then return buffer document.LIMIT byte
+-    if out.len > 0 && out[out.len - 1] != 10 then push out 10
++    if next - pos > document.LIMIT - out.len then return buffer document.LIMIT byte
++    for c in old[pos..next] { push out c }
++    if which == COLORS then break
++    if out.len + 8 > document.LIMIT then return buffer document.LIMIT byte
++    literal (ref out) (color p which)
++    pos = was.ends[which]
++  }
++  for i in 0..COLORS {
++    if marked >> u32 i & 1 == 0 || was.places[i] != 0 then continue
++    let newline = out.len > 0 && out[out.len - 1] != 10
++    if out.len + (key i).len + 22 + (if newline then 1 else 0) > document.LIMIT then return buffer document.LIMIT byte
++    if newline then push out 10
++    for c in "const " { push out c }
+     for c in key i { push out c }
+-    for c in " = " { push out c }
+-    for c in value { push out c }
++    for c in " u32 = " { push out c }
++    literal (ref out) (color p i)
+     push out 10
+   }
+   out
+ }
+
++fn literal out ref buffer document.LIMIT byte, rgb u32 = {
++  let digits = hex rgb
++  for c in "0x" { push out c }
++  for c in digits[1..digits.len] { push out c }
++}
++
+ -- ---- What the page works on ----
+
+ -- The desktop's own document, or the theme that is open. The palette is
+@@ -156,7 +156,10 @@
+   problem Problem,
+   line int,
+   draft look.Palette,
+-  changed u32
++  changed u32,
++  source Parsed,
++  confirmed u32,
++  blocked bool
+
+ const OURS int = 0
+ const THEME int = 1
+@@ -214,6 +217,7 @@
+ fn viewed -> look.Palette = if subject == Builtin then look.builtin () else tried (sheet ())
+
+ fn tried s ref Sheet -> look.Palette = {
++  if s.changed != 0 && s.source.expressions != 0 && !s.blocked then return s.draft
+   var p = s.palette
+   for i in 0..COLORS { if s.changed >> u32 i & 1 != 0 then setcolor (ref p) i (color s.draft i) }
+   p
+@@ -223,21 +227,47 @@
+ -- desktop takes the colors, or the page to change them back is lost.
+ fn legible p look.Palette -> bool = look.contrast (look.opaque p.text) (look.opaque p.window) >= 3 && look.contrast (look.opaque p.title) (look.opaque p.desktop) >= 2
+
++-- Recompute dependants once per edit or revision, never while drawing.
++fn refresh s ref Sheet = {
++  s.blocked = false
++  if s.changed == 0 || s.source.expressions == 0 then return
++  s.blocked = true
++  if s.source.expressions & s.changed != s.confirmed then return
++  let text = compose s.link.now.text s.draft s.changed
++  if text.len == 0 then return
++  let candidate = parse text
++  if candidate.problem != Fine then return
++  s.draft = candidate.palette
++  s.blocked = false
++}
++
++fn replace i int = {
++  let s = sheet ()
++  let bit = u32 1 << u32 i
++  if subject == Builtin || s.source.expressions & bit == 0 || s.link.busy || !document.available (ref s.link) then return
++  s.confirmed = s.confirmed | bit
++  change i (color (tried s) i)
++}
++
+ fn change i int, rgb u32 = {
+   if subject == Builtin then return
+   let s = sheet ()
+   if s.link.busy || !document.available (ref s.link) then return
++  let bit = u32 1 << u32 i
++  if s.source.expressions & bit != 0 && s.confirmed & bit == 0 then return
+   if s.changed == 0 then s.link.base = s.link.now.edition else rebase s
+   s.link.failure = std.fs.Ok
+   setcolor (ref s.draft) i rgb
+-  let bit = u32 1 << u32 i
+-  s.changed = if color s.palette i == rgb then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
++  s.changed = if color s.palette i == rgb && s.confirmed & bit == 0 then s.changed & (0xFFFFFFFF ^ bit) else s.changed | bit
++  refresh s
+   std.ui.again ()
+ }
+
+ fn discard = {
+   let s = sheet ()
+   s.changed = 0
++  s.confirmed = 0
++  s.blocked = false
+   s.link.failure = std.fs.Ok
+   if subject == Theme then {
+     moved = false
+@@ -264,6 +294,10 @@
+ fn save = {
+   let s = sheet ()
+   if s.link.busy then return
++  if s.blocked then {
++    s.link.failure = std.fs.Conflict
++    return
++  }
+   rebase s
+   if loose s || s.link.now.file.file == 0 && s.link.now.text.len > 0 then return renew document.Save
+   if s.problem == Fine then write s document.Save s.changed else {
+@@ -286,6 +320,14 @@
+ fn write s ref Sheet, what document.Kind, marked u32 = {
+   let whole = marked == EVERY && (what == document.Create || s.problem != Fine)
+   let text = compose (if whole then "" else s.link.now.text) s.draft marked
++  if text.len > 0 then {
++    let candidate = parse text
++    if candidate.problem != Fine || !same candidate.palette (tried s) || subject == Desktop && !legible candidate.palette then {
++      s.link.failure = std.fs.Invalid
++      std.ui.again ()
++      return
++    }
++  }
+   put s what text
+ }
+
+@@ -311,7 +353,7 @@
+ fn use_shown = {
+   let p = viewed ()
+   let s = ref sheets[OURS]
+-  if s.link.busy || s.changed != 0 || !legible p then return
++  if s.link.busy || s.changed != 0 || !legible p || s.source.expressions != 0 || subject == Theme && sheets[THEME].blocked then return
+   let from_page = subject
+   subject = Desktop
+   s.draft = p
+@@ -336,6 +378,12 @@
+   let t = ref sheets[THEME]
+   if !copies () then return
+   let text = whole ()
++  let candidate = parse text
++  if text.len == 0 || candidate.problem != Fine || !same candidate.palette (viewed ()) then {
++    (sheet ()).link.failure = std.fs.Invalid
++    std.ui.again ()
++    return
++  }
+   moved = subject == Desktop
+   t.draft = viewed ()
+   t.changed = EVERY
+@@ -359,6 +407,7 @@
+   var named = 0
+   for at_byte in p.places { named = named + at_byte }
+   if p.problem != Fine || named == 0 then return (if named == 0 && p.problem == Fine then Unknown else p.problem), look.max 1 p.line
++  if (sheet ()).source.expressions != 0 then return Expression, 1
+   for i in 0..COLORS { change i (color p.palette i) }
+   Fine, 0
+ }
+@@ -384,11 +433,15 @@
+   let saved = document.answered (ref s.link) message
+   if saved && s.link.failure == std.fs.Ok then {
+     s.changed = 0
++    s.confirmed = 0
++    s.blocked = false
+     if i == THEME && moved then {
+       let ours = ref sheets[OURS]
+       for c in 0..COLORS {
+         if color ours.draft c == color s.draft c then ours.changed = ours.changed & (0xFFFFFFFF ^ u32 1 << u32 c)
+       }
++      ours.confirmed = ours.confirmed & ours.changed
++      refresh ours
+       if ours.changed == 0 then ours.link.failure = std.fs.Ok
+       moved = false
+     }
+@@ -406,6 +459,9 @@
+   if s.link.busy && !s.link.saving then return
+   let now = ref s.link.now
+   s.problem = Fine
++  s.source = Parsed { }
++  s.blocked = false
++  if now.edition != s.link.base then s.confirmed = 0
+   if now.status != std.fs.Ok then return
+   if now.file.file == 0 then {
+     if i == THEME then s.palette = look.builtin ()
+@@ -418,8 +474,11 @@
+   let p = parse now.text
+   s.problem = if p.problem == Fine && i == OURS && !legible p.palette then Faint else p.problem
+   s.line = p.line
++  s.source.detail = p.detail
+   if s.problem != Fine then return
+   s.palette = p.palette
++  s.source = p
++  refresh s
+   if i == OURS then wear s.palette
+ }
+
+--- a/src/sys/home/appearance/page.g
++++ b/src/sys/home/appearance/page.g
+@@ -65,7 +65,7 @@
+     }
+   }
+   if !listed && (subject == Theme || t.changed != 0) && choice 30 (theme_name ()) icons.File (subject == Theme) then pick f Theme
+-  if now.more then ui.para "More are in the Appearances folder." look.colors.quiet
++  if now.more then ui.para "More are in the AppearancesG folder." look.colors.quiet
+   if !t.link.busy && now.shelf.len == 0 && now.status != fs.Ok && now.status != fs.Missing then ui.para (if now.status == fs.Full then "Too many files are open to list the themes. Close a file." else "The themes could not be listed.") look.colors.text
+ }
+
+@@ -175,7 +175,10 @@
+     return
+   }
+   if s.problem != Fine then {
+-    ui.para (refused s.problem s.line) look.colors.text
++    if s.source.detail.len > 0 then {
++      ui.para (look.num "Line " s.line) look.colors.quiet
++      ui.para s.source.detail look.colors.text
++    } else ui.para (refused s.problem s.line) look.colors.text
+     ui.para "Repair the document, or replace all of it with the colors shown here." look.colors.quiet
+     return ui.box { row = true, gap = 6 } {
+       if s.problem != Both && look.button 63 "Edit as Text" true then document.edit link pane.window (title ())
+@@ -183,6 +186,11 @@
+       if s.changed != 0 && look.button 62 "Discard" false then discard ()
+     }
+   }
++  if s.blocked then {
++    ui.para "Check the changed expression or discard this draft before saving." look.colors.text
++    if look.button 62 "Discard" false then discard ()
++    return
++  }
+   let waiting = s.changed != 0 || loose s
+   ui.box { row = true, gap = 6 } {
+     if waiting then {
+@@ -207,6 +215,7 @@
+
+ fn use_button p look.Palette, primary bool = {
+   let ours = ref sheets[OURS]
++  if ours.source.expressions != 0 then return std.ui.para "Resolve this desktop’s expressions first." look.colors.text
+   if ours.link.busy || ours.changed != 0 || !document.available (ref ours.link) || !legible p || same p ours.palette && ours.problem == Fine then return
+   if look.button 66 "Use on This Desktop" primary then use_shown ()
+ }
+@@ -234,7 +243,7 @@
+   std.fs.Conflict => "The document changed first. Save again to put your changed colors in it."
+   std.fs.Full => "Out of room, or too many files are open. The colors have not been saved."
+   std.fs.Occupied => "That name is taken. The colors have not been saved."
+-  std.fs.Invalid => "That name cannot be used. The colors have not been saved."
++  std.fs.Invalid => "Check the name and palette. The colors have not been saved."
+   _ => "The colors have not been saved."
+ }
+
+@@ -251,8 +260,10 @@
+   data.add128 (ref out) (look.num "Line " line)
+   data.add128 (ref out) (match problem {
+     Unknown => " does not name one of the seven colors."
+-    Repeated => " repeats a color."
+-    _ => " needs a color like #8A9CA9."
++    Number => " needs a color from 0 to 0xFFFFFF."
++    WrongType => " needs a u32 color."
++    Expression => " cannot be pasted over an expression."
++    _ => " is not a checked G constant."
+   })
+   out
+ }
+@@ -363,6 +374,23 @@
+ -- A whole document can be pasted here.
+ fn picker f ref Form, now u32 = {
+   use std.ui
++  let s = sheet ()
++  let bit = u32 1 << u32 f.selected
++  if s.source.expressions & bit != 0 && s.confirmed & bit == 0 then {
++    let target = s.source.targets[f.selected]
++    ui.para "Computed color" look.colors.quiet
++    if target < COLORS then {
++      var action = look.words "Follow "
++      data.add (ref action) (key target)
++      if look.button 91 action true then {
++        f.selected = target
++        ui.again ()
++        return
++      }
++    }
++    if look.button 92 "Replace with literal" false then replace f.selected
++    return
++  }
+   for level in 0..7 {
+     ui.box { row = true, gap = 2 } {
+       for hue in 0..12 {

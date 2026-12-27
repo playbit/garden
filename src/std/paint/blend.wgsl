@@ -72,16 +72,17 @@ fn bounded(rgb: vec3f, alpha: f32) -> vec4f {
     return vec4f(clamp(rgb, -limit, limit), alpha);
 }
 
-// The pass replaces its destination. shadeKind applies group opacity and
+// The pass replaces its destination. clippedInk applies group opacity and
 // rounded clips and discards zero coverage, preserving those pixels.
 @fragment
 fn compositeBox(q: Quad) -> @location(0) vec4f {
     // A borderless box carries its ink in the unused border words.
-    return blendOver(q, shadeKind(q, unpackInk(q.colors.zw), 0u));
+    let color = boxColor(q, unpackInk(q.colors.zw));
+    return blendOver(q, clippedInk(q, color));
 }
 @fragment
 fn composite(q: Quad) -> @location(0) vec4f {
-    return blendOver(q, shadeKind(q, vec4f(0.0), 1u));
+    return blendOver(q, clippedInk(q, imageColor(q)));
 }
 // An aligned group picture already holds premultiplied, encoded ink.
 // Its square pixel edges and rectangular clip are the quad's bounds.

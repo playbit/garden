@@ -3,24 +3,27 @@
 -- revision it already had would be a false one, so it ends the test.
 type Seen = rec status std.fs.Status, revision std.fs.Token, body buffer 64 byte
 
-fn follow grant std.fs.Session, target std.fs.FileRef, first std.fs.Token, out wchan Seen = {
-  var s = grant
-  var seen = first
+type Following = rec grant std.fs.Session, target std.fs.FileRef, first std.fs.Token
+
+fn follow start Following, out wchan Seen = {
+  let target = start.target
+  var seen = start.first
+  var own = start
   loop {
     use std.fs
-    let status = fs.wait s target seen
+    let status = fs.wait (ref own.grant) target seen
     if status != fs.Ok then {
       let _ = send out Seen { status = status }
       return
     }
-    let r = fs.lookup s target.file
+    let r = fs.lookup (ref own.grant) target.file
     if r.status == fs.Missing then continue
     assert r.status == fs.Ok && r.info.file == target.file
     assert !fs.same r.info.revision seen
     seen = r.info.revision
     var bytes = arr 64 byte
-    let read, n = fs.read s r.file 0 bytes
-    assert read == fs.Ok && (fs.close s r.file 0 (fs_client.noid ())).status == fs.Ok
+    let read, n = fs.read (ref own.grant) r.file 0 bytes
+    assert read == fs.Ok && (fs.close (ref own.grant) r.file 0 (fs_client.noid ())).status == fs.Ok
     var event = Seen { status = fs.Ok, revision = seen }
     for b in bytes[0..n] { push event.body b }
     if !send out event then return
@@ -96,7 +99,7 @@ fn following root ref std.fs.Root, s ref std.fs.Session, start std.fs.FileInfo =
   use std.fs
   let target = fs_aliases.reference start
   let out, events = channel Seen 1
-  let reader = try spawn cell follow (reading root start.file) target start.revision out
+  let reader = try spawn cell follow Following { reading root start.file, target, start.revision } out
   let edited = fs_client.save s "settings/clock" "+180" 20
   hears (try recv events) edited "+180"
   var last = start
@@ -198,7 +201,7 @@ fn abandoned root ref std.fs.Root, s ref std.fs.Session, info std.fs.FileInfo, o
   }
   let out, events = channel Seen 1
   for _ in 0..24 {
-    let reader = try spawn cell follow (reading root info.file) target older (clone out)
+    let reader = try spawn cell follow Following { reading root info.file, target, older } (clone out)
     hears (try recv events) info "waited"
     fs_client.body s "waited" "waited"
     drop reader

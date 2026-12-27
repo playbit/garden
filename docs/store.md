@@ -1239,17 +1239,19 @@ refused. The receipt of a save is keyed by its branch as well as its grant.
 
 Admission of a save projects the catalogue through the entry's parents.
 What the entry selects there must equal the save's own context exactly.
-No edit takes a save away that its author saw on the entry. A catalogue edit that would drop a save
-the entry has returns `Conflict`, one that would put another body over a
-revision or give the entry a kind or an alias `Invalid`, and one that
-needs more than three members `Full`. An edit that only removes a kind or
-an alias is accepted. Concurrent records can still leave an ordinary body
-beside a revision. The entry is no branch until an edit that follows both
-replaces them. A rename by somebody who had seen fewer saves carries just
-those, so once a close has taken the rest, the entry stands with fewer
-saves than it had. Only a body written in the
-catalogue is read as a revision. A file on a branch can hold the same
-bytes.
+A new body for a branch that would drop a save the entry has returns
+`Conflict`, one that would put another body over a revision or make a
+branch of a file with a kind or an alias `Invalid`, and one that needs
+more than three members `Full`. Any edit that gives an entry a
+kind or an alias is `Invalid` too. A concurrent edit can still leave one on a
+branch. It must go in an edit of its own before the entry takes a new
+body. Concurrent records can also leave an ordinary body beside a
+revision. The entry is no branch
+until an edit that follows both replaces them. A rename by somebody who
+had seen fewer saves carries just those, so once a close has taken the
+rest, the entry stands with fewer saves than it had. Only a body written
+in the catalogue is read as a revision. A file on a branch can hold the
+same bytes.
 
 The first catalogue record of a project must select every save it has.
 Their receipts move to that branch. A peer can write it only into an
@@ -2371,7 +2373,7 @@ Root 1, a plain map:
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 | `0x61` (`a`) prefix | reserved for retired local app data. Leave existing bytes untouched and ignore them. |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
-| `p` and a 32-byte program or namespace root | one flags byte, bit 0 installed, bit 1 published |
+| `p` and a 32-byte function, constant or namespace root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
 | `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
@@ -2391,8 +2393,8 @@ limits before sweeping.
 Sharing looks in root 0 and then root 1. A receiver saves its inventory
 before requesting payloads and keeps each complete, hash-checked object.
 A new inventory replaces the pending one and collects cache entries from
-the previous attempt that it no longer needs. A successful local binding and
-program or namespace check permits the pin transaction to clear that root's pending
+the previous attempt that it no longer needs. Once the local binding and
+root checks succeed, the pin transaction can clear that root's pending
 entry. Both revisions read installed and published pins in the original `p`
 format. Source reads both run pin versions. Systems that restore `q`
 at startup cannot walk larger closures, so the separate `r` key keeps
