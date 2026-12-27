@@ -745,8 +745,34 @@ static bool lines_within(const char* a, const char* b) {
     return true;
 }
 
+static size_t line_size(const char* s, size_t n) {
+    const char* end = memchr(s, '\n', n);
+    return end ? (size_t)(end + 1 - s) : n;
+}
+
+/* Is there a line that both can read and that has other contents in b? */
+static bool contents_differ(const char* a, size_t n, const char* b, size_t m) {
+    bool differ = false;
+    for (size_t i = 0, k; i < n && !differ; i += k) {
+        k = line_size(a + i, n - i);
+        if (memmem(a + i, k, " unread 10", 10))
+            continue;
+        char* x = without_contents(a + i, k);
+        for (size_t j = 0, l; j < m && !differ; j += l) {
+            l = line_size(b + j, m - j);
+            if (memmem(b + j, l, " unread 10", 10) || (k == l && !memcmp(a + i, b + j, k)))
+                continue;
+            char* y = without_contents(b + j, l);
+            differ = *x && !strcmp(x, y);
+            free(y);
+        }
+        free(x);
+    }
+    return differ;
+}
+
 /* A device that gave up a body shows the file without it, and cannot list
- * what is in that file if it is a folder too. */
+ * what is in that file if it is a folder too. What both can read is the same. */
 static bool same_text(const char* a, size_t n, const char* b, size_t m) {
     if (n == m && !memcmp(a, b, n))
         return true;
@@ -757,7 +783,7 @@ static bool same_text(const char* a, size_t n, const char* b, size_t m) {
     bool  same = lines_within(left ? x : y, left ? y : x) || (left && right && lines_within(y, x));
     free(x);
     free(y);
-    return same;
+    return same && !contents_differ(a, n, b, m);
 }
 
 /* A revision holds one state of the files for good, on every device and
@@ -981,10 +1007,12 @@ static void check_held(struct replica* r) {
         if (shows)
             check_contents(
                 r, r->d->answer, r->d->answer_size, held[n][i], strlen(held[n][i]), where);
-        /* A branch moves on, a pin does not. The same revision reads as before. */
+        /* A branch moves on, a pin does not. The same revision reads as before,
+         * except that contents which were given up can come back. */
         size_t line = strcspn(held[n][i], "\n");
         bool   same = !strncmp(held[n][i], r->d->answer, line + 1);
-        if (*held[n][i] && (same || pinned[n][i]) && strcmp(held[n][i], r->d->answer))
+        if (*held[n][i] && (same || pinned[n][i])
+            && !same_text(held[n][i], strlen(held[n][i]), r->d->answer, r->d->answer_size))
             fail(
                 "moved view: device %d, slot s%d showed\n%sand now\n%s",
                 n,

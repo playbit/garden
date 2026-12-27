@@ -357,7 +357,7 @@ answer and what it may change.
 | **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it |
 | **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
 | **an interrupted operation** | it wrote its one record or none, and its receipt says which. If the record is there, all that was asked is done |
-| **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before. A device that could open a late save still can while it is late |
+| **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
 | **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on |
 
