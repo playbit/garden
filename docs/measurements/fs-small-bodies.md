@@ -1,14 +1,35 @@
 # 2026-12-26, small bodies kept in memory by the filesystem service
 
-**An exact view opens in 0.1 ms where it took 107 ms.** The service read
-every body of up to 96 bytes back from the store, at two to three
-milliseconds each. A branch's revision is such a body, and opening an exact
+**An exact view opens in 0.4 ms where it took 156 ms**, in a project with
+40 forked branches and 400 saves. The service read every body of up to 96
+bytes back from the store, at two to five milliseconds each. A branch's revision is such a body, and opening an exact
 view reads that of each branch in the project. The service now keeps these
 bytes with the save they came from, which takes 96 KiB for 1,024 saves.
 
-Before is `c2d905eb7` and after is the same with this change.
+## On the service's archive
 
-## Exact views
+The archive that Init mounts for the real service, with 40 branches forked
+from one save and then 400 saves of 200 bytes. Three rounds with the order
+changed. Times are the range of each round's median. Main is `ebfd4b1f4`.
+playbit/garden#868, at `6a39f2520`, makes each store lookup faster and was
+not merged then.
+
+| Per operation | Main | With #868 | With this change | With both |
+| --- | --- | --- | --- | --- |
+| Exact view, 400 saves | 152–168 ms | 5.6–5.8 ms | 0.43–0.45 ms | 0.42–0.51 ms |
+| Exact view, 100 saves | 84–91 ms | 4.3–4.4 ms | 0.13 ms | 0.38–0.50 ms |
+| Fork, 400 saves | 186–197 ms | 15.2–17.1 ms | 13.0–15.0 ms | 12.0–20.1 ms |
+| Save, the last 50 of 400 | 26.9–34.9 ms | 13.7–14.8 ms | 26.9–28.9 ms | 13.6–16.7 ms |
+
+Either change makes a fork fast. A save on this archive gets faster only
+from #868. At 100 saves an exact view took longer with both than with this
+change alone, for a reason not looked into.
+
+The two tests below keep their records in the program's default store,
+whose lookups #868 leaves as they are. Before is `c2d905eb7` and after is
+the same with this change.
+
+## The review story
 
 The review story `tests.review_apart` of playbit/garden#842 at `81572c954`,
 one run each way. It opened the same 266 exact views in both, on up to 44
@@ -27,7 +48,7 @@ The time followed the entries whose body somebody wrote, by a fork or a
 publication, and not the number of saves. A test with 400 saves on two
 branches took 0.2 ms before this change.
 
-## With 512 earlier saves
+## With 512 earlier saves, default store
 
 [branches.py](../../tools/branch-study/branches.py) `512 0`, three rounds
 with the order changed. Times are the range of each round's median.
@@ -46,9 +67,9 @@ The ranges of the last two overlap, so they show no change.
 An Apple M4 Pro, macOS 27.2, Garden Linux 7.3.3 with EL0 cells and no
 nesting. Mac pages are 16 KiB and Linux pages 4 KiB. The guest has four
 vCPUs and 2,048 MiB, or 4,096 MiB for the story. Other work ran on the Mac, with
-a one-minute load of 22 to 95 on 14 CPUs, so compare the times only within
+a one-minute load of 9 to 95 on 14 CPUs, so compare the times only within
 a table. The story's times come from `cpuTicks` around `views.open`, which
-is not in the tree.
+is not in the tree, and neither is the program for the archive.
 
 A file body of more than 96 bytes is still looked up in the store, once in
 a mount, when no open branch holds it. Not measured: such a view, and the
