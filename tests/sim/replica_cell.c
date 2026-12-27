@@ -30,15 +30,21 @@ static _Noreturn void stop(const char* what) {
 
 /* ---- data stacks and pages ---- */
 
+/* The generated program tracks its live values. All stacks stay
+ * mapped for the device's lifetime, so none ever becomes stale. */
+uint64_t cell_stack_used;
+uint64_t cell_stack_stale;
+void     cell_stack_offer_free(void) {}
+
 void* cell_stack_base(uint32_t k) {
     return (void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE);
 }
-void* cell_stack_activate(uint32_t k, int header) {
-    (void)header;
+void* cell_stack_activate(uint32_t k, uint64_t size) {
+    (void)size;
     return cell_stack_base(k);
 }
-void* cell_stack_buffer(uint32_t k) {
-    return cell_stack_base(k);
+void* cell_stack_held(uint32_t k, uint64_t size) {
+    return cell_stack_activate(k, size);
 }
 void cell_stack_trim(uint32_t k, uint64_t top) {
     (void)k, (void)top;
@@ -49,9 +55,7 @@ void cell_stack_idle(uint32_t k) {
 void cell_stack_claim(const void* end) {
     (void)end;
 }
-void cell_stack_unoffer(const void* address) {
-    (void)address;
-}
+
 void* cell_pool_run(uint32_t pages) {
     void* p = mmap(
         NULL, (size_t)pages * SYS_PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -353,6 +357,10 @@ static int64_t print(const uint8_t* bytes, uint64_t n) {
     memcpy(dev->answer + dev->answer_size, bytes, n);
     dev->answer_size += (uint32_t)n;
     return (int64_t)n;
+}
+
+void cell_write(const void* p, uint64_t n) {
+    (void)print(p, n);
 }
 
 static uint64_t draw(void) {
