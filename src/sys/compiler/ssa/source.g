@@ -1902,6 +1902,8 @@ fn discover_start tree ref types.Source, t ref types.Table, inferred slice u32, 
   ""
 }
 
+-- An explicit Some around a buffer reference lends the header, just
+-- as call_operands does for an implicit one.
 fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -2079,6 +2081,10 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             }
           }
           pending = buffer_operand catalog tree t inferred targets writes arms pending n
+          if lex.same (types.spelling tree tree.nodes[int n.a]) "Some" && nullable t (instance.outer t inferred[id]) && sequence_ref t (instance.outer t inferred[int n.b]) then {
+            let why = address_use tree t inferred targets writes n.b
+            if why.len != 0 then return why
+          }
           if encoding tree n && (instance.outer t inferred[int n.b]).kind == types.Array && !sequence_source tree t inferred targets writes n.b then return "unsupported encode array"
           if encoding tree n && tree.nodes[int n.b].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int n.b].token].kind == lex.Copy && (instance.outer t inferred[int n.b]).kind == types.Array then {
             targets[int n.b] = take_stack scopes[0..open] TEMPORARY active need
