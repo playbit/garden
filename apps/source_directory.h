@@ -135,8 +135,10 @@ invalid:
  * sealing its artwork. Never import unrelated files from the selection. */
 static struct directory dir;
 static int              hold_directory_assets(const struct share_assets* assets) {
-    if (!hold_assets(assets))
+    if (!hold_assets(assets)) {
+        out_put(graph.err, "source: no storage here can hold the selected artwork\n");
         return 0;
+    }
     for (uint32_t j = 0; j < assets->count; j++) {
         const uint8_t* id = assets->entries[j].id;
         for (uint32_t i = 0; i < dir.asset_count; i++) {
@@ -167,6 +169,17 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
     graph_end(g, status);
     if (status)
         return status;
+    if (q->flags & SOURCE_LINK) {
+        /* START binds the artwork in this gateway turn, before COLLECT can
+         * reach it. Nothing keeps the selection afterwards. */
+        char              name[DEF_STR_MAX];
+        enum share_result walked =
+            graph_begin(g) ? share_walk(g, root, &closure, name) : SHARE_ERROR;
+        graph_end(g, 0);
+        if (walked != SHARE_OK || (closure.assets.count && !hold_directory_assets(&closure.assets)))
+            return 2;
+        return source_build(g, q, NULL, root);
+    }
 
     /* An active Add must compare its pending inventory at END before
      * another local install can clear it, including across reconnects. */
