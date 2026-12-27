@@ -1275,6 +1275,9 @@ sequenceDiagram
   with `Unavailable`, and the reply's `FileInfo` names the new revision.
   Keep showing the last contents. The arrival of bytes ends no wait: open
   the file again as after any `Unavailable`.
+- **A wake says visible, not durable.** Another program's queued save and a
+  peer's save can both be read before the disk has them, and a power cut then
+  takes them back. A synchronous save on top makes them durable with it.
 - **A wait follows an alias as `lookup` does.** On an alias it reports the
   target's edits and a new target. Pass the alias's own File ID with the
   revision that the lookup returned. A reference taken from the returned
@@ -1495,9 +1498,10 @@ sequenceDiagram
   in this list. More than three concurrent saves come in parts, one after another. To give it up, close that entry too.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. A branch holds up to 4,096 files and folders, and all open views
-  together the same number. The catalogue's entries have room of their own.
-  Opening a view returns `Full` when its files do not fit beside the others. A save that adds files can also return `Full` while somebody else's
-  view is open, and its handle is then gone. Two different views of a
+  together the same number. The catalogue has room of its own for 1,024 entries
+  besides Main, closed ones included. Opening a view returns `Full` when its
+  files do not fit beside the others. A save that adds files can also return
+  `Full` while somebody else's view is open, and its handle is then gone. Two different views of a
   project with more than about 2,000 files cannot be open together.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·

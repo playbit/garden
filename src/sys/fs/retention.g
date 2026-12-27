@@ -88,7 +88,6 @@ fn held -> views.Groups = {
   }
   for i in 0..projection.currentheads.len {
     let h = ref projection.currentheads[i]
-    if tree.live (tree.byid h.id) != std.fs.Ok then continue
     let read, named = revision.recall h.body
     if let tips = named then hold tips kept
     if !read then return all ()
@@ -98,7 +97,7 @@ fn held -> views.Groups = {
     if !collection.catalogued g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
-      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || tree.live (tree.byid f.id) == std.fs.Ok then continue
+      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || revision.assigned f.id then continue
       let read, named = revision.recall f.fields.body
       if let tips = named then if revision.latein f.id i tips then hold tips kept
       if !read then return all ()

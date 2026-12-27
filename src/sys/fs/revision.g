@@ -229,6 +229,13 @@ fn latein id int, group int, tips Tips -> bool = {
   true
 }
 
+-- Does the entry have a body? A closed branch has none, also when it is still
+-- there as a folder.
+fn assigned id int -> bool = {
+  for h in projection.currentheads { if h.id == id then return true }
+  false
+}
+
 -- The first closed branch after this File ID that has late saves, and the
 -- revision they make up. One that needs more members than a revision holds
 -- comes in parts: once the first part has a branch, the rest is next.
@@ -242,7 +249,7 @@ fn late after int -> int, Tips = {
     if !collection.catalogued g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
-      if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp || tree.live (tree.byid f.id) == fs.Ok then continue
+      if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp || assigned f.id then continue
       if let tips = named f.fields.body then {
         if !latein f.id i tips then continue
         if f.id != id then trim tokens
@@ -259,15 +266,15 @@ fn late after int -> int, Tips = {
       }
     }
   }
-  var part = buffer fs.Token
+  var part = buffer TIPS fs.Token
   for i in 0..tokens.len {
-    var more = part
+    var more = buffer fs.Token
+    for t in part { push more t }
     push more tokens[i]
-    let status, _ = reduce more
-    if status == fs.Ok then part = more
+    let status, tips = reduce more
+    if status == fs.Ok then part = tips
   }
-  let _, tips = reduce part
-  return id, tips
+  return id, part
 }
 
 -- Admit what every current assignment of a branch selects. False means

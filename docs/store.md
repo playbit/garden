@@ -1275,6 +1275,8 @@ and another replica's older saves still join. New saves are always
 limit and the File ID interval are shared by all branches. A record after
 which a branch would show more than 4,096 files and folders, its root
 included, is `Full` and is not stored, whether or not that branch is open.
+So is one after which the catalogue would have had more than 1,024 entries
+besides Main, closed ones included.
 
 A record is never removed. The external body of a file is, once the store
 refuses room for a write and nothing holds the body. These hold it:

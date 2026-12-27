@@ -289,6 +289,58 @@ fn guards = {
   assert !sys.fs.retention.intact old
 }
 
+-- A record that saves this body on a branch, following that branch's birth.
+fn saves serial int, file int, start str, body std.fs.BlobInfo, name str, branch int, birth std.fs.Token -> buffer byte = {
+  let plain = fs_branch_records.large serial file 1 3 (try sys.fs.revision.parse start) body name "k"
+  var wire = buffer byte
+  for b in plain[0..plain.len - 24] { push wire b }
+  fs_branch_records.addtoken wire birth
+  fs_branch_records.addint wire branch
+  fs_branch_records.addint wire 9
+  var tail = arr 8 byte
+  store tail 0 (u32 1)
+  store tail 4 (u32 7)
+  fs_branch_records.add wire tail
+  wire
+}
+
+-- A sweep keeps a save that arrives after its branch closed, until a new
+-- branch that has it closes too. It is the same when the closed branch stays
+-- as a folder.
+fn raced = {
+  use sys.fs
+  var s = fs_project_branches.catalogue ()
+  var trunk = fs_project_branches.view std.fs.MAIN
+  let start = fs_project_branches.selected trunk
+  drop trunk
+  var page = arr 4096 byte
+  store page 0 777777
+  assert fs.blobs.begin page.len == fs.blobs.Ok && fs.blobs.append page == fs.blobs.Ok
+  let body = std.fs.blobinfo page.len 5 6 (sha256 page)
+  assert fs.blobs.same (fs.blobs.finish 5 6 true).pin.id (sha256 body)
+  let file = (fs_project_branches.fork s "Race" start 700).file
+  let birth = fs_branch_records.last ()
+  fs_branch_records.close s "Race" 701
+  assert fs_branch_records.deliver 990 (saves 990 1090 start body "raced" file birth) == std.fs.Ok
+  assert fs_branch_records.deliver 991 (fs_branch_records.small 991 1091 file (fs_branch_records.one birth) "note" "z" 0 0 (fs_branch_records.none ()) 8) == std.fs.Ok
+  sweep ()
+  let found, id, bytes = std.fs.late s 0
+  assert found == std.fs.Ok && id == file
+  let status, exact = std.fs.exact (ref fs_project_branches.root) (sha256 bytes)
+  assert status == std.fs.Ok
+  drop exact
+  fs_project_branches.fork s "Raced" bytes 702
+  fs_branch_records.close s "Raced" 703
+  let slot = fs.revision.slotof (fs_branch_records.token 990)
+  loop {
+    var kept = fs.retention.held ()
+    if !fs.retention.has kept slot then break
+    yield ()
+  }
+  sweep ()
+  assert (fs.blobs.descriptor (sha256 body) (sha256 body)).status != fs.blobs.Ok
+}
+
 fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
   fs_project_branches.root = std.fs.Root { port }
   match stage {
@@ -311,7 +363,10 @@ fn main = {
   let worker = fs_project_branches.mount (try decode arr 16 byte "weather-collects") sys.fs.MOUNT_COLLECTION stage 100
   run stage
   match stage {
-    0 => guards ()
+    0 => {
+      guards ()
+      raced ()
+    }
     1 => {
       assert sys.fs.retention.spend ()
       run (-1)

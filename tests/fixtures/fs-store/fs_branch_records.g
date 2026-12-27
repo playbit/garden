@@ -279,6 +279,17 @@ fn orphaned s ref std.fs.Session, trunk ref std.fs.Session = {
   let w = fs_client.opened s "Shelf" std.fs.WRITE (std.fs.any ())
   fs_client.put s w 0 "GRDNREV2"
   assert (std.fs.close s w std.fs.SYNC (fs_client.id 19)).status == std.fs.Invalid
+  -- It still tells of a save that the close had not seen.
+  let base = try sys.fs.revision.parse (fs_project_branches.selected trunk)
+  assert deliver 131 (small 131 1019 1 base "shelved" "y" file 9 (one seen) 8) == std.fs.Ok
+  let status, id, start = std.fs.late s (file - 1)
+  assert status == std.fs.Ok && id == file
+  let found, view = std.fs.exact (ref fs_project_branches.root) (sha256 start)
+  assert found == std.fs.Ok
+  var shelved = try view
+  fs_client.body shelved "shelved" "y"
+  fs_project_branches.fork s "Shelved" start 37
+  close s "Shelved" 38
 }
 
 -- Main is renamed like any branch. Nobody closes it, here or elsewhere.

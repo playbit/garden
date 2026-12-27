@@ -218,12 +218,12 @@ fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
   retention.intact next
 }
 
--- Could a branch have more files than fit? None can have more than the
--- project ever did.
-fn crowded -> bool = {
+-- Could these saves have more files than fit?
+fn crowded selected ref views.Selection -> bool = {
   var births = 1
-  for g in publication.groups {
-    if catalogued g.edit.stamp then continue
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if selected[i] != resolver.Ready || catalogued g.edit.stamp then continue
     for f in publication.facts[g.start..g.start + g.count] {
       if f.op == resolver.Birth then births = births + 1
     }
@@ -248,10 +248,14 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let entries, moves = projection.need 0 rows
   let room, _ = tree.spare 0
   if entries > room then return fs.Full
-  if crowded () then for f in publication.facts[publication.groups[groups].start..publication.facts.len] {
+  var fits = views.Groups { }
+  for f in publication.facts[publication.groups[groups].start..publication.facts.len] {
     let branch = if c.link.branch != 0 then c.link.branch else f.id
     var selected = views.pending count
-    if !revision.markentry heads branch selected then continue
+    if !revision.markentry heads branch selected || !crowded selected then continue
+    let shown = views.packed selected
+    if blobs.same (encode shown) (encode fits) then continue
+    fits = shown
     if !views.project count selected viewrows viewheads then return fs.Damaged
     if viewrows.len > tree.FILES then return fs.Full
     if c.link.branch != 0 then break
@@ -383,7 +387,7 @@ fn admit ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publicat
   let facts = publication.facts.len
   revision.recent = None
   let status = acceptremote ctx entryctx c saved
-  let result = commit status c saved groups facts false writing writing
+  let result = commit status c saved groups facts false writing false
   revision.recent = None
   result
 }
