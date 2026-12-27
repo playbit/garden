@@ -84,7 +84,7 @@ fn folder s ref std.fs.Session, parent int, token std.fs.Token -> std.fs.Status 
 }
 
 -- G copies a function that waits into each place that calls it. Each one
--- here has a single caller, which keeps them small in Home.
+-- here has a single caller in each program, which keeps them small in Home.
 fn walk s ref std.fs.Session -> std.fs.Status = {
   use std.fs
   trim entries

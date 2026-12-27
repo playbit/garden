@@ -147,7 +147,7 @@ def begin(d):
     d.click("New Project...")
     d.see('"New project on this computer"')
     d.keys("Weather\n")
-    d.see('"Weather   /   Main"[\\s\\S]*"What is saved here is only on this computer."[\\s\\S]*"app.g"')
+    d.see('"Weather   /   Main"[\\s\\S]*"This project is not shared with anyone."[\\s\\S]*"app.g"')
     d.shot("project")
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')
