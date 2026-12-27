@@ -2372,6 +2372,7 @@ static int arg_borrows(struct stacks* st, uint32_t n, uint32_t first, uint32_t s
         uint8_t            tok = st->ck->u->toks[e->tok].kind;
         switch (e->kind) {
             case N_CALL:
+            case N_AWAIT:
             case N_CONS:  return !part;
             case N_FIELD: part = 1; break;
             case N_PREFIX:
