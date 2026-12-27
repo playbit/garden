@@ -270,7 +270,9 @@ type Page = rec
   chosen std.fs.Digest,
   expected std.fs.Token
 
-global pages arr 2 * files.BROWSERS Page
+const PAGES int = 2 * files.BROWSERS
+
+global pages arr PAGES Page
 
 fn slot window int, file int -> int = 2 * (frame.FILES - window) + (if file == 1 then 0 else 1)
 fn page pane ref files.Browser, file int -> ref Page = ref pages[slot pane.window file]
@@ -327,7 +329,7 @@ fn filled p ref Page, a ref Answer -> bool = {
 
 -- The project's cell ended, so an answer will not come.
 fn lost i int = {
-  for n in 0..pages.len {
+  for n in 0..PAGES {
     let p = ref pages[n]
     if !p.asked || projects.find (views.filesystem p.view) != i then continue
     p.asked = false
