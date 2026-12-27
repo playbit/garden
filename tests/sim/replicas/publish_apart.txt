@@ -1,0 +1,14 @@
+# Two devices publish different work over the Main that both reviewed. The
+# changes overlap in b: each file keeps its alternatives, and neither
+# publication is lost or shown in part.
+0 save Main a 1
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 3
+0 save Anna b 5
+0 look Anna r1
+0 publish Main r0 r1
+1 sync 0 0
+1 save Main b 7
+1 save Main c 9
+0 sync 1 2

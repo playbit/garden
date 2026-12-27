@@ -1,0 +1,13 @@
+# One device closes Anna while another still saves there. The save is late:
+# everyone keeps it whole and offers it, and a fork from it goes on under a new
+# name.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+1 sync 0 0
+0 close Anna
+1 save Anna b 3
+0 sync 1 0
+0 late r1
+0 collect
+0 fork Ben r1
