@@ -38,6 +38,7 @@
 -- expect: E022 linked:4 Shrunk z.items is read out of h
 -- expect: E022 inline:4 Shrunk n under c
 -- expect: E022 inplace:2 Shrunk q.w under c
+-- expect: E022 fixed:4 Shrunk xs under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -378,4 +379,12 @@ fn places rows ref buffer C = {
   var n = Late { k = rows.len }
   push n.w.items C { 1 }
   inplace n
+}
+fn hose v ref arr 2 Bag = trim v[1].items
+fn fixed rows ref buffer C = {
+  var xs = arr 2 Bag
+  push xs[1].items C { rows.len }
+  let c = ref xs[1].items[0]
+  hose xs
+  c.a = 1
 }

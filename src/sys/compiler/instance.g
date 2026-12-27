@@ -4097,7 +4097,8 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- formal parameter is a capability taken by value.
 -- A callee's fields are those of its parameter's type. An argument
 -- of another type than the binding it is in, in a field not known
--- here, is left to placement.
+-- here, is left to placement. So is a view, whose elements are the
+-- parameter's type.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, locals slice Local = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -4146,7 +4147,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       if formal.kind == types.Ref || formal.kind == types.View then {
         let ty = (outer t formal.a).kind
         let trimmed = frame.local_call && (contains t tree formal.a VariableSize || contains t tree formal.a Mapping)
-        if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
+        if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Fixed || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
           input.receiver = receiver tree tree.nodes[int frame.arg] access
           if input.receiver == 0 then {
             if access.loan != 0 then input.field = t.loans[int access.loan - 1].field
@@ -4156,7 +4157,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
           if base != 0 then input.receiver = base
           if input.receiver == 0 && access.root != 0 then input.receiver = access.root & PARTIAL - 1
           let apart = base == 0 && input.field == 0 && access.loan != 0 && input.receiver != 0 && int input.receiver <= locals.len
-          if apart && formal.kind == types.Ref && !same_type (outer t formal.a) (pointee t locals[int input.receiver - 1].ty) then input.receiver = 0
+          if apart && (formal.kind == types.View || !same_type (outer t formal.a) (pointee t locals[int input.receiver - 1].ty)) then input.receiver = 0
           input.shrink_root = access.loan
           if frame.local_call then input.writable = trimmed
         }
@@ -4525,17 +4526,17 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
           let site = loan t { source = input.shrink_root, checked_place = input.token, when_called = u16 target, argument = input.argument, statement = t.statement }
           push t.uses (use_site site value LoanCheck)
         }
+        let before = t.uses.len
         if input.receiver != 0 && int input.receiver <= locals.len && (input.source == 0 || !t.loans[int input.source - 1].far) then {
-          let before = t.uses.len
           shrink t tree locals (int input.receiver) (u16 target) input.argument frame.held input.held input.field
-          if t.uses.len != before then {
-            let site = ref t.uses[before]
-            let path = tree.nodes[int input.token]
-            if path.kind == parse.Field || path.kind == parse.Index then site.ordinal = input.token
-            t.loans[int site.statement - 1].operation = frame.node
-          }
         } else if input.shrink_root != 0 then {
           late_shrink t tree locals input.shrink_root ABSENT (u16 target) input.argument frame.held input.held input.root_name
+        }
+        if t.uses.len != before then {
+          let site = ref t.uses[before]
+          let path = tree.nodes[int input.token]
+          if path.kind == parse.Field || path.kind == parse.Index then site.ordinal = input.token
+          t.loans[int site.statement - 1].operation = frame.node
         }
       }
       if !start && target != 0 && q.has_globals && input.shrink_root != 0 then {
@@ -5537,9 +5538,7 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
     let span = kind == types.View || kind == types.Slice
     let place = tree.nodes[int n.a]
     let inline = place.kind == parse.Field && (kind == types.Fixed || kind == types.Bound && lies_apart t tree locals place access)
-    if types.recovering t && (inline || span || bounded_ref) then {
-      frame.held = holds.keep t tree locals[0..count] head n.a value access false
-    } else if inline || span || bounded_ref then frame.held = loan t { source = stored_loan t tree value access, live = head }
+    if inline || span || bounded_ref then frame.held = holds.keep t tree locals[0..count] head n.a value access false
     if frame.held != head then t.loans[int frame.held - 1].whole = true
   }
   if (outer t value).kind != types.Receive then {

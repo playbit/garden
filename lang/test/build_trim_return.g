@@ -247,6 +247,29 @@ fn unnamed n ref Parts = {
   trim (if n.k == 1 then ref n else ref n).w.items
   c.a = c.a + 1
 }
+-- One field through a view that a branch gave.
+type Shelf = rec k int, left buffer 2 Bag, right buffer 2 Bag
+fn dust v view Bag = trim v[0].items
+fn viewed h ref Shelf = {
+  let k = h.k
+  let c = ref h.right[0].items[0]
+  dust (if k == 1 then h.left[0..1] else h.left[0..1])
+  c.a = c.a + 1
+}
+-- A loop over one of two records, beside a trim of a third.
+fn loops k int = {
+  var a = Two { }
+  var b = Two { }
+  var o = Two { }
+  push a.items C { 1 }
+  push b.items C { 2 }
+  push o.items C { 3 }
+  for c in (if k == 1 then ref a else ref b).items {
+    trim o.items
+    assert c.a == k
+  }
+  assert o.items.len == 0
+}
 -- The option's own name is no other borrow.
 fn inner v opt view buffer 4 C = {
   if let s = v then {
@@ -344,6 +367,15 @@ fn main = {
   push n.v.items C { 20 }
   unnamed n
   assert n.w.items.len == 0 && n.v.items[0].a == 21
+  var shelf = Shelf { k = 1 }
+  push shelf.left Bag { n = 1 }
+  push shelf.right Bag { n = 2 }
+  push shelf.left[0].items C { 1 }
+  push shelf.right[0].items C { 21 }
+  viewed shelf
+  assert shelf.left[0].items.len == 0 && shelf.right[0].items[0].a == 22
+  loops 1
+  loops 2
   assert b[0].a == 15 && shared.len == 1
   print "trim ok\n"
   exit 0
