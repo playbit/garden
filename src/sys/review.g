@@ -44,7 +44,9 @@ type Decision = rec key Hash, holds Hash, choice Choice
 type Picks = rec names int, keys buffer byte
 
 -- Unasked: nothing was compared since the inputs last changed. Planned:
--- planned holds a candidate, which is a proposal until it is reviewed.
+-- planned holds a candidate, which is a proposal until it is reviewed. A
+-- file that both sides changed and that cannot be compared by definition is
+-- in it as the target has it. Its Whole item holds what the source has.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
 -- Source could read. Unavailable: a dependency is not here yet.
@@ -54,11 +56,23 @@ type Outcome = enum#byte Unasked#0 | Planned#1 | Compared#2 | Unchecked#3 | File
 -- is judged, the candidate. An absent candidate is planned into planned.
 global revisions buffer byte
 
-global moving buffer byte
 global sets arr 4 Span
 
 -- What the last comparison found. Names and pieces are in texts.
 global outcome Outcome
+
+-- Which comparison this is. The first is of the inputs as they are now, and
+-- the others are of what a candidate took in before, newest first. One of
+-- those only asks what no comparison before it speaks for: a change it took
+-- in that the candidate lacks, two names it has for one, and a caller that
+-- means something else since.
+global comparison int
+
+-- What each comparison speaks for, once Source answered it.
+type Spoken = rec comparison int, name Hash
+
+global spoken buffer Spoken
+global answered int
 
 -- The request that may still be answered, and none once an input changes.
 global asked opt Hash
@@ -69,6 +83,10 @@ global texts buffer byte
 global planned buffer byte
 global changes buffer Item
 global said buffer byte
+
+-- The candidate's programs that a window can run, a full name a line. They
+-- count while the outcome is Compared.
+global programs buffer byte
 
 -- What the person accepted. The record in the project keeps these.
 global decisions buffer Decision
@@ -91,6 +109,13 @@ fn reset = {
   forget ()
   trim revisions
   sets = arr 4 Span
+  comparison = 0
+}
+
+-- Start with the first comparison again.
+fn afresh = {
+  trim spoken
+  answered = 0
 }
 
 fn forget = {
@@ -98,6 +123,7 @@ fn forget = {
   asked = None
   trim items
   trim changes
+  trim programs
   trim texts
 }
 
@@ -111,7 +137,7 @@ fn release side int = {
 fn drop side int = {
   if !sets[side].present then return
   sets[side] = Span { }
-  trim moving
+  var moving = buffer byte
   put (ref moving) revisions
   trim revisions
   for i in 0..4 {
@@ -199,27 +225,6 @@ fn request picks Picks -> buffer byte = {
   out
 }
 
--- The most text one Source request carries (SOURCE_TEXT_MAX).
-const TEXT int = 1047200
-
--- One piece of a longer text, which goes with CHUNK set. Source answers
--- CONTINUE until the last. next is where the following piece starts.
-const CHUNK u32 = 8
-
-const CONTINUE int = 4
-const PIECE int = 40
-
-fn next offset int, total int -> int = if total - offset < TEXT - PIECE then total else offset + TEXT - PIECE
-
-fn part text str, digest Hash, offset int -> buffer byte = {
-  var out = buffer byte
-  word (ref out) offset
-  word (ref out) text.len
-  put (ref out) digest
-  put (ref out) text[offset..next offset text.len]
-  out
-}
-
 const OUT u32 = 115
 const ERR u32 = 116
 
@@ -255,7 +260,7 @@ fn listed bytes str -> bool = {
     if bytes.len - pos < ITEM then return false
     let size = int (load u32 bytes pos)
     let kind = load u32 bytes (pos + 4)
-    if size < ITEM || size > bytes.len - pos || kind > 7 then return false
+    if size < ITEM || size > bytes.len - pos || kind > 8 then return false
     var item = Item { kind = kinds (int kind), header = load u32 bytes (pos + 8) != 0 }
     var start = pos + ITEM
     var end = start + int (load u32 bytes (pos + 12))
@@ -272,7 +277,11 @@ fn listed bytes str -> bool = {
     std.blit item.key bytes[pos + 32..pos + 64]
     std.blit item.holds bytes[pos + 64..pos + 96]
     if kind == 0 then push changes item
-    if kind != 0 then push items item
+    if kind == 8 then {
+      put (ref programs) texts[item.name.start..item.name.end]
+      push programs 10
+    }
+    if kind != 0 && kind != 8 then push items item
     pos = pos + size
   }
   true
@@ -390,17 +399,24 @@ fn others every bool, planning bool = {
 
 const UNLIKE int = 6
 
+-- Whether a side was given without a file in it. Source would plan in the
+-- place of such a candidate, and refuses any other side like it.
+fn bare -> bool = {
+  for s in sets { if s.present && s.start == s.end then return true }
+  false
+}
+
 -- What Source answered to the request with this digest, with the files it
 -- does not read. An answer about earlier inputs is dropped. Without a
 -- candidate, planned receives one. The plan is no candidate until it is a
--- revision of its own.
+-- revision of its own. A side without files is compared file by file.
 fn compared digest Hash, status int = {
   let current = if let a = asked then same a digest else false
   if !current then return
   let planning = !sets[CANDIDATE].present
   forget ()
   trim planned
-  outcome = if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
+  outcome = if bare () then Files else if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
   if outcome == Unavailable || outcome == Failed then return
   if outcome != Files && !listed answer then {
     trim items
@@ -412,12 +428,84 @@ fn compared digest Hash, status int = {
     sets[CANDIDATE] = piece (ref revisions) planned
     trim planned
   }
+  let files = items.len
   others (outcome == Files) planning
   if outcome != Compared then unread planning
+  if !planning then narrow files
   if planning then {
     drop CANDIDATE
     outcome = Planned
   }
+}
+
+-- A definition, another file, a file's leading comment or one of its other
+-- comments, or names that compete. Source names a comment by its file, and
+-- each side that has a comment inside the file has the same text.
+fn subject item Item, file bool -> Hash = {
+  var out = buffer byte
+  push out (if item.kind == Competing then 3 else if item.header then 2 else if file then 1 else 0)
+  if item.header then {
+    var first = -1
+    var alone = true
+    for i in 0..4 {
+      if !item.pieces[i].present then continue
+      if first < 0 then first = i else if !alike item first i then alone = false
+    }
+    if alone && first >= 0 then {
+      let s = item.pieces[first]
+      put (ref out) (sha256 texts[s.start..s.end])
+    }
+  }
+  put (ref out) texts[item.name.start..item.name.end]
+  sha256 out
+}
+
+-- Whether the candidate has a name that this side added. Names are lines.
+fn added item Item, side int -> bool = {
+  let theirs = item.pieces[side]
+  let mine = item.pieces[CANDIDATE]
+  if !theirs.present || !mine.present then return false
+  var a = theirs.start
+  for i in theirs.start..theirs.end {
+    if texts[i] != 10 then continue
+    var b = mine.start
+    for j in mine.start..mine.end {
+      if texts[j] != 10 then continue
+      if same texts[a..i] texts[b..j] then return true
+      b = j + 1
+    }
+    a = i + 1
+  }
+  false
+}
+
+-- Note what this comparison speaks for, and leave a later one only what
+-- it has to ask. files is where the items of whole files start. A join made
+-- while a file could not be read by definition asks about all of the file.
+fn narrow files int = {
+  let new = answered == comparison
+  if comparison == 0 && !new then return
+  var kept = buffer Item
+  var n = 0
+  for item in items {
+    let file = n >= files
+    n = n + 1
+    let kind = item.kind
+    if kind == Rebound then push kept item
+    if kind == Rebound || kind == Move || kind == Unread || comparison > 0 && kind == FromTarget then continue
+    let name = subject item file
+    var before = false
+    for s in spoken { if s.comparison < comparison && same s.name name then before = true }
+    if new then push spoken Spoken { comparison, name }
+    if before then continue
+    if kind == Competing then {
+      if added item TARGET && added item SOURCE then push kept item
+    } else if !alike item SOURCE CANDIDATE then push kept item
+  }
+  if new then answered = answered + 1
+  if comparison == 0 then return
+  trim items
+  for item in kept { push items item }
 }
 
 -- One question stands for a candidate nobody could check. Accepting it
@@ -435,7 +523,12 @@ fn unread planning bool = {
 
 -- ---- decisions ------------------------------------------------------------
 
-fn asks kind Kind -> bool = kind == Conflict || kind == Competing || kind == Rebound || kind == Whole || kind == Unread
+fn asks item Item -> bool = {
+  let kind = item.kind
+  if kind == FromTarget || kind == OnBoth then return !alike item TARGET CANDIDATE
+  if kind == FromSource then return !alike item SOURCE CANDIDATE
+  kind == Conflict || kind == Competing || kind == Rebound || kind == Whole || kind == Unread
+}
 
 -- Only the same question with the same answer in place is settled. An
 -- edit, a new revision or another meaning opens it again. Asking for a side
@@ -460,7 +553,7 @@ fn alike item Item, a int, b int -> bool = {
 
 fn open -> int = {
   var n = 0
-  for item in items { if asks item.kind && !settled item then n = n + 1 }
+  for item in items { if asks item && !settled item then n = n + 1 }
   n
 }
 
@@ -472,23 +565,25 @@ fn ready -> bool = (outcome == Compared || outcome == Unchecked || outcome == Fi
 -- again. Read it before the inputs change. Picking a whole G file counts
 -- only while a plan goes by file. One by definition asks about what still
 -- conflicts there.
---
--- To take a side in a candidate already edited, plan twice, with the
--- picks before and after. Then compare those plans as base and source
--- with the candidate as target. That changes only what the pick changes.
--- Where the edit is in the way, pick those conflicts too.
-fn picks -> Picks = {
+fn picks -> Picks = keysof false
+
+-- Every conflict of the last comparison, for taking its source throughout.
+fn conflicts -> Picks = keysof true
+
+fn keysof all bool -> Picks = {
   var out = Picks { }
-  given (ref out.keys) Conflict
+  given (ref out.keys) Conflict all
   out.names = out.keys.len / 32
-  given (ref out.keys) Whole
+  given (ref out.keys) Whole all
   out
 }
 
-fn given out ref buffer byte, kind Kind = {
+fn given out ref buffer byte, kind Kind, all bool = {
   for item in items {
     if item.kind != kind then continue
-    for d in decisions { if d.choice == Source && same d.key item.key then put out d.key }
+    if all then put out item.key else for d in decisions {
+      if d.choice == Source && same d.key item.key then put out d.key
+    }
   }
 }
 

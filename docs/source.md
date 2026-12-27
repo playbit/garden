@@ -344,6 +344,101 @@ nothing. A candidate with errors, or text that is not G, stays editable.
 [sys.review](../src/sys/review.g) compares files that Source does not
 read by their whole bytes.
 
+[A review of a branch](../src/sys/review/branch.g) lives in the
+[catalogue of its project](file_system.md#branches-of-a-project), so it
+travels and reopens wherever the project does.
+
+```mermaid
+flowchart LR
+  M["Main · A3"] --> C["reviews/weather/candidate"]
+  B["Ben · B2"] --> C
+  R["reviews/weather/record<br/>source, answers, joins"] -.-> C
+  C -->|"publish, if Main is still A3"| N["Main follows A3 and B2"]
+  C -->|"Main is A4"| D["Join A4 to the candidate"]
+  D --> C
+```
+
+- **The candidate is an ordinary branch.** It starts from both revisions
+  together, so it follows both whichever bytes a person keeps, and it
+  retains every input. Writing the plan leaves alone each file that a
+  person saved, renamed or removed there. Where a saved file also has
+  another version, it stops with `Conflict` until someone saves the file
+  they want.
+- **Questions come from the inputs.** Judging compares the target as it is
+  now with the source, and both with the candidate. A change that only one
+  of them made is a question too when the candidate lacks it, whatever the
+  record remembers. That covers definitions, bindings, other files and the
+  comments that belong to a file. The order of definitions in a file is not
+  compared.
+- **Code that a person wrote** is a question when a name in it, also one
+  that goes through a `use`, could mean another definition, constructor or
+  builtin of the target, the source or the candidate, and one of the two is
+  not in every revision. A name that starts with `@` has one meaning. The
+  answer holds for the text with the meaning it has then, in each
+  comparison that asks.
+- **The record** names the target, the candidate and the exact source, and
+  has the answers. A later save by Ben changes nothing in it. If two
+  computers saved it apart, one copy counts, and answers in the other are
+  asked again.
+- **When the target moves**, publishing returns `Conflict`. `prepare` plans
+  what the target gained into the candidate, where a conflict leaves the
+  person's bytes in place and asks. The record keeps each such join until
+  the review is published. Judging compares them too, newest first, for
+  what the first comparison cannot see. That is a change which the target
+  took back and the candidate still has, two names that the candidate has
+  for one definition, and what a caller meant when that definition is gone
+  from the target, the source and the candidate. If two computers saved the
+  record apart, the joins of one count, and only what the joins of the
+  other knew goes unasked. A join made while a file could not be read by
+  definition went file by file. It asks about each G file it took that the
+  candidate has otherwise by now, and older joins then ask about their
+  definitions again. A join can also ask about a caller that means the same
+  in Main by now, when Main gave a name in it another meaning after that
+  join. One answer settles each.
+- **A target that cannot be planned**, such as one that binds a definition
+  that is not here, leaves the candidate as it is. `prepare` starts from the
+  target again, so the review goes on once that is repaired. An emptied
+  candidate does take such a target in, since that join goes file by file. An
+  older record that comes back from another computer can still name a join
+  that cannot be planned. Then start a review with another name, from the
+  candidate's revision.
+- **A shared revision that cannot be read any more** has the files compared
+  whole. Nobody can repair it, so the review does not wait for it.
+- **A side without files** is compared file by file, so an emptied candidate
+  asks about every file that either side changed.
+- **The record has room for 16 joins.** Then `prepare` returns `Full`.
+  `look` still judges the candidate against the target it last took in.
+  Settle every question, and go on with a new review that has the
+  candidate's revision as its source. The new review does not have the old
+  one's questions.
+- **One question can go to a side.** `take` gives it Main's or Ben's text
+  and leaves the other edits in the candidate, which is then judged again.
+  While the candidate's own file does not parse, it has no side to take and
+  waits for an edit.
+- **A review stops** when the two revisions share no save, when a save is
+  missing here, or when a file in an input or in what they share has two
+  versions with different bytes. `sys.review.project.stopped` names the
+  input or file, and `sys.review.branch.stopped_in` the side to settle the
+  file on. Nothing joins the candidate then.
+- **Merging the same revision again** finds that the target has it.
+- **The result can run first.** `branch.whole` is the candidate as it was
+  read for judging, artwork included. Home
+  [starts a preview](m6.md#running-files-that-home-sends) from those bytes,
+  so a later save changes neither what is judged nor what runs, until the
+  next `look`. Running settles nothing and leaves Main alone. Source names
+  the candidate's programs that a window can run in `sys.review.programs`.
+
+Two computers that are apart when each starts the project's first review
+make two `reviews` folders. After they meet, the second has a
+[conflict name](file_system.md#sibling-name-collisions), and its candidates
+are still branches to edit or to review. A review opens by name only from
+the first.
+
+An input that joins several saves is named by a branch entry of its own in
+the review's folder, called by its SHA-256. It keeps those saves here and
+lets the review open them later. A list of a project's branches can leave
+out what is under `reviews`.
+
 Text longer than one transfer goes in pieces. Each conflict plans the
 merge again, up to 256 times, and Source answers nothing else meanwhile.
 The candidate also gets the ordinary whole-program check, which takes

@@ -42,27 +42,16 @@ fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
   use sys.review sys.gateway.service
   let body = review.request picks
   let digest = sha256 body
-  let whole = body.len <= review.TEXT
   var out = sys.gateway.Output { }
   let began = monotime ()
   var r = service.SourceReply { }
   var sent = 0
   loop {
-    let end = if whole then body.len else review.next sent body.len
-    var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceReview, base = digest }
-    var piece = buffer byte
-    if whole then review.put (ref piece) body else {
-      q.flags = review.CHUNK
-      review.put (ref piece) (review.part body digest sent)
-    }
-    q.text = u32 piece.len
-    var payload = buffer byte
-    review.put (ref payload) (encode q)[8..1384]
-    review.put (ref payload) piece
-    r = service.source.call state out payload
-    sent = end
+    let payload = std.gateway.review body digest sent
+    r = service.source.call state out payload[8..payload.len]
+    sent = std.gateway.next sent body.len
     if sent == body.len then break
-    assert r.status == review.CONTINUE
+    assert r.status == std.gateway.SOURCE_CONTINUE
   }
   let spent = monotime () - began
   review.begin ()
@@ -148,38 +137,6 @@ fn check state ref sys.gateway.State = {
   item review.Unread ""
   assert !review.ready ()
   print "review: malformed candidates remain open\n"
-}
-
--- Take Ben's scale in a candidate that a person has edited elsewhere.
--- Asked for Ben's side, and the candidate now has it.
-fn retake state ref sys.gateway.State = {
-  use sys.review
-  var plans = arr 2 review.Span
-  var kept = buffer byte
-  var picks = review.Picks { }
-  trim review.decisions
-  for i in 0..2 {
-    revisions ()
-    assert ask state picks == 0
-    let start = kept.len
-    review.put (ref kept) review.planned
-    plans[i] = review.Span { true, start, kept.len }
-    review.decide (item review.Conflict "weather.SCALE") review.Source
-    picks = review.picks ()
-  }
-  review.reset ()
-  review.give review.BASE kept[plans[0].start..plans[0].end]
-  weather review.TARGET (text "-- Mine\n\nconst SCALE int = 2\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
-  review.give review.SOURCE kept[plans[1].start..plans[1].end]
-  assert ask state (none ()) == 0 && review.open () == 0
-  var mine = buffer byte
-  review.put (ref mine) review.planned
-  file "weather.g" (text "-- Mine\n\nconst SCALE int = 3\n\nconst POLL int = 15\n\n" SHOWN "\nfn trend -> int = 1\n")
-  revisions ()
-  review.give review.CANDIDATE mine
-  assert ask state (none ()) == 0 && review.ready ()
-  trim review.decisions
-  print "review: took one side and kept the person's edits\n"
 }
 
 -- One project's caller and the name it reads, which one side brings nearer.
@@ -397,6 +354,56 @@ fn destinations state ref sys.gateway.State = {
   print "review: asked about two destinations with no caller\n"
 }
 
+-- One project that shows a reviewer every kind of item. Home can draw it
+-- from sys.review.items. Ben's card says unit and meant weather.unit.
+-- Anna added a nearer one. Neither edited the other's file.
+-- One question lists every dropped name beside each side's new ones.
+fn every state ref sys.gateway.State = {
+  use sys.review
+  revisions ()
+  for side in 0..3 { crowd side }
+  assert ask state (none ()) == 0 && review.open () == 4
+  item review.Conflict "weather.SCALE"
+  let wind = item review.Competing "weather.read"
+  has wind review.BASE "weather.read\nweather.wind\n"
+  has wind review.TARGET "weather.trend\nweather.north.wind\nweather.panel.unit\n"
+  has wind review.SOURCE "weather.panel.card.label\nweather.south.wind\n"
+  let card = item review.Rebound "weather.panel.card.label"
+  has card review.SOURCE "fn label -> int = unit ()"
+  let icon = item review.Whole "weather/icon.svg"
+  has icon review.TARGET "Anna's"
+  has icon review.CANDIDATE "Anna's"
+  let trend = item review.FromTarget "weather.trend"
+  assert !trend.pieces[review.BASE].present && !trend.pieces[review.SOURCE].present
+  item review.FromSource "weather.POLL"
+  item review.OnBoth "weather.display"
+  item review.Move "weather.read"
+  print "review: showed every kind of item\n"
+}
+
+-- Add the rest of that project to one of the three revisions.
+fn crowd side int = {
+  use sys.review
+  let old = review.sets[side]
+  let f = try review.find review.revisions[old.start..old.end] "weather.g"
+  var body = buffer byte
+  review.put (ref body) review.revisions[old.start + f.bytes.start..old.start + f.bytes.end]
+  review.put (ref body) "\nfn unit -> int = 1\n"
+  if side == review.BASE then review.put (ref body) "\nfn wind -> int = 4\n"
+  var set = buffer byte
+  review.add (ref set) "bindings" "G1\n"
+  review.add (ref set) "weather.g" body
+  review.add (ref set) "weather/icon.svg" (if side == review.BASE then "old" else if side == review.TARGET then "Anna's" else "Ben's")
+  if side == review.TARGET then {
+    review.add (ref set) "weather/north.g" "fn wind -> int = 4\n"
+    review.add (ref set) "weather/panel.g" "fn unit -> int = 2\n"
+  }
+  if side == review.SOURCE then review.add (ref set) "weather/panel/card.g" "fn label -> int = unit ()\n"
+  if side != review.BASE then review.add (ref set) "weather/sensor.g" SENSOR
+  if side == review.SOURCE then review.add (ref set) "weather/south.g" "fn wind -> int = 5\n"
+  review.give side set
+}
+
 const NOTE str = "-- What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project. What this definition is for, in enough words to fill a project.\n"
 
 -- A project past one request, so its text goes to Source in pieces. Each
@@ -449,11 +456,11 @@ fn main boots rchan sys.gateway.Boot = {
       sys.gateway.sourceport (ref state) (try portgrant)
     } else if b.kind == u32 sys.BootAgent then {
       check (ref state)
-      retake (ref state)
       late ()
       whole (ref state)
       meanings (ref state)
       destinations (ref state)
+      every (ref state)
       large (ref state)
       unasked (ref state)
       libraries (ref state)
