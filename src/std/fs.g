@@ -41,7 +41,12 @@ const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
 const SNAPSHOT int = 46
 const REVISION int = 47
+const LATE int = 1
 const PATH_MAX int = 4096
+
+-- The branch that every project has. It can be renamed and never closed.
+const MAIN int = 9223372036854775807
+
 const PART int = 2048
 const CHUNK int = 256
 const WINDOW int = 2097152
@@ -242,6 +247,18 @@ fn revisionof r Reply -> Status, Revision = {
   return r.status, bytes
 }
 
+-- The first closed branch after a File ID that has late saves, ones no close
+-- of it had seen, and the revision they make up. Missing says there is none.
+-- Start at zero and pass the last ID on. A closed branch stays closed: create
+-- another with this body to go on from it, which also ends its place here.
+fn late catalogue ref Session, after int -> Status, int, Revision = {
+  let r = call catalogue { op = REVISION, mode = LATE, offset = after }
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, 0, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, r.info.file, bytes
+}
+
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0
 
 -- Only one caller takes the endpoints. An ambiguous send or receive drops
@@ -358,8 +375,9 @@ fn replace s ref Session, target FileRef, expected Token -> Result = result (cal
 -- Sleep until a lookup of this file would show another revision than the
 -- one last read. Ok means reread by identity: several changes can share one
 -- wake. Any other status ends the watch: Missing means that the file left
--- the grant or was deleted. The session is busy until the wait ends, and
--- canceling the caller closes it.
+-- the grant or was deleted. With any () for a file never read, sleep until
+-- it is there, as for a link to a file that a peer has yet to deliver. The
+-- session is busy until the wait ends, and canceling the caller closes it.
 fn wait s ref Session, target FileRef, seen Token -> Status = {
   let r = call s { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
   r.status

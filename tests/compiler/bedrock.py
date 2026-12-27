@@ -67,23 +67,24 @@ def inspect(elf, name):
     print(name, len(ops) * 4, "code bytes,", size, "stack bytes")
 
 
-def inspect_lookup(elf):
-    # Clang reports the shell and production frames. On a valid ABI
-    # the shell calls the leaves in sequence. finish is fatal.
-    usage = (DIR / "lookup.su").read_text()
-    for name, limit in (("cap_lookup", 0), ("shell_lookup", 48)):
+def inspect_path(elf, reference, c_limit, shell, leaves):
+    # Clang inlines the C helpers. The shell calls each G leaf in turn.
+    # Only invariant failures can reach finish or cap.c's bug.
+    usage = elf.with_suffix(".su").read_text()
+    for name, limit, expected in ((reference, c_limit, []), (shell, 48, leaves)):
         ops = instructions(elf, name)
         match = re.search(rf":{name}\t(\d+)\tstatic$", usage, re.M)
         assert match and int(match[1]) <= limit, name
         assert not any(op.split()[0] in ("br", "blr") for op in ops)
         calls = [op.split("<")[-1].strip(">") for op in ops if op.startswith("bl ")]
-        if name == "cap_lookup":
-            assert not calls, ops
-        else:
-            assert [c for c in calls if c != "finish"] == ["g_lookup_index", "g_lookup_match"], ops
+        if name == shell:
+            calls = [c for c in calls if c != "finish"]
+        if elf.name == "clone_check":
+            calls = [c for c in calls if c != "bug"]
+        assert calls == expected, ops
         print(name, len(ops) * 4, "code bytes,", match[1], "stack bytes")
-    inspect(elf, "g_lookup_index")
-    inspect(elf, "g_lookup_match")
+    for name in leaves:
+        inspect(elf, name)
 
 
 def compare(name):
@@ -93,8 +94,11 @@ def compare(name):
     if name == "clone":
         inspect(elf, "c_clone_rights")
         inspect(elf, "g_clone_rights")
+    elif name == "lookup":
+        inspect_path(elf, "cap_lookup", 0, "shell_lookup", ["g_lookup_index", "g_lookup_match"])
     else:
-        inspect_lookup(elf)
+        inspect_path(elf, "c_check", 16, "shell_check",
+                     ["g_lookup_index", "g_lookup_match", "g_clone_rights"])
     log = subprocess.check_output(["_build/vzrun", "_build/linux/Image", elf.with_suffix(".cpio"),
                                    "console=hvc0 quiet", "512", "1", "timeout=30"],
                                   text=True, stderr=subprocess.STDOUT, timeout=45)
@@ -120,9 +124,10 @@ def run():
             print(f"{{ {kind}u, {held}u, {request}ULL, {allowed} }},", file=out)
     test.session(compile_leaves)
     subprocess.run(["gmake", "-f", "Makefile", "-f", "tests/compiler/bedrock.mk",
-                    DIR / "clone.cpio", DIR / "lookup.cpio"], check=True)
+                    DIR / "clone.cpio", DIR / "lookup.cpio", DIR / "clone_check.cpio"], check=True)
     compare("clone")
     compare("lookup")
+    compare("clone_check")
 
 
 if __name__ == "__main__":

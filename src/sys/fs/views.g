@@ -115,11 +115,16 @@ fn rootrow -> buffer resolver.Row = {
   base
 }
 
--- Zero names the mounted filesystem, a File ID, one and 16 zero bytes a
--- branch, and any other digest an exact revision, which nothing can change.
-fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
+-- Zero names the mounted root, a File ID, one and 16 zero bytes a branch,
+-- and any other digest an exact revision, which nothing can change.
+fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   use std.fs
-  if blobs.same name (arr 32 byte) then {
+  var name = asked
+  let root = blobs.same name (arr 32 byte)
+  if collection.active && !collection.whole then {
+    if !root then return fs.Denied, -1
+    name = fs.branchview fs.MAIN
+  } else if root then {
     slots[0].sessions = slots[0].sessions + 1
     return fs.Ok, 0
   }

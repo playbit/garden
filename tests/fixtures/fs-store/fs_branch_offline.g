@@ -67,7 +67,7 @@ fn add sum ref std.fs.Digest, a int, b int, name str, body str = {
   for i in 0..32 { sum[i] = sum[i] ^ d[i] }
 }
 
-fn founding = {
+fn begun = {
   var s = fs_project_branches.catalogue ()
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
   fs_client.save trunk "forecast" "seed" 1
@@ -118,19 +118,26 @@ fn near = {
 
 -- Both devices took the same revision, so Main has two assignments of one
 -- revision. Two different saves on Both are two revisions, and it shows
--- their join. The closed branch is back with the work nobody had seen.
+-- their join. The closed branch stays closed on both, and the work that its
+-- close had not seen is kept.
 fn met = {
   use std.fs
   var s = fs_project_branches.catalogue ()
-  fs_project_branches.names s "Anna Benoit Both Late Main "
+  fs_project_branches.names s "Anna Benoit Both Main "
   let mains, same = fs_branch_merge.heads s "Main"
   assert mains == 2 && same == 1
   let two, different = fs_branch_merge.heads s "Both"
   assert two == 2 && different == 2
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
   var his = fs_project_branches.view (fs_project_branches.entry s "Benoit").file
-  var late = fs_project_branches.view (fs_project_branches.entry s "Late").file
   var both = fs_project_branches.view (fs_project_branches.entry s "Both").file
+  let found, file, bytes = fs.late s 0
+  assert found == fs.Ok && (fs.lookup s file).status == fs.Missing
+  let shut, _ = fs.branch (ref fs_project_branches.root) file
+  assert shut == fs.Missing
+  let ok, lost = fs.exact (ref fs_project_branches.root) (sha256 bytes)
+  assert ok == fs.Ok
+  var late = try lost
   fs_client.body trunk "forecast" "rain"
   assert (fs_project_branches.selected trunk).len == 32
   fs_client.body his "forecast" "sun"
@@ -151,7 +158,8 @@ fn met = {
   assert (fs.publish s (fs_branch_merge.reference entry) (fs_branch_merge.digest entry) joined (fs_client.id 40)).status == fs.Conflict
 }
 
--- A save from both parents leaves one assignment on the entry.
+-- A save from both parents leaves one assignment on the entry. A branch with
+-- the late work ends its place among what was lost.
 fn resolved = {
   met ()
   var s = fs_project_branches.catalogue ()
@@ -162,11 +170,18 @@ fn resolved = {
   assert one == 1
   var both = fs_project_branches.view (fs_project_branches.entry s "Both").file
   fs_client.save both "forecast" "agreed" 30
+  let _, _, bytes = std.fs.late s 0
+  fs_project_branches.fork s "Kept" bytes 42
   settled ()
 }
 
 fn settled = {
   var s = fs_project_branches.catalogue ()
+  fs_project_branches.names s "Anna Benoit Both Kept Main "
+  let nothing, _, _ = std.fs.late s 0
+  assert nothing == std.fs.Missing
+  var kept = fs_project_branches.view (fs_project_branches.entry s "Kept").file
+  fs_client.body kept "forecast" "late work"
   let count, contents = fs_branch_merge.heads s "Both"
   assert count == 1 && contents == 1
   var both = fs_project_branches.view (fs_project_branches.entry s "Both").file
@@ -179,7 +194,7 @@ fn settled = {
 fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
   fs_project_branches.root = std.fs.Root { port }
   match stage {
-    0 => founding ()
+    0 => begun ()
     1 => far ()
     2 => near ()
     3 => met ()
@@ -189,8 +204,8 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
   try send finish true
 }
 
--- An app on the far device is there before the project's first branch, with
--- one session that waits and one that read the empty project.
+-- An app on the far device is there before the project's first save, with one
+-- session that waits and one that read the empty project.
 fn app port wchan std.fs.Attach, ready wchan bool, start rchan bool, seen wchan bool = {
   use std.fs
   var root = fs.Root { port }
@@ -200,7 +215,7 @@ fn app port wchan std.fs.Attach, ready wchan bool, start rchan bool, seen wchan 
   if let tx = waiting.tx then {
     try send tx fs.Request { op = fs.WAIT, filesystem = top.info.filesystem, offset = 1, expected = top.info.revision }
   }
-  fs_project_branches.names s ""
+  fs_project_branches.names s "Main "
   try send ready true
   assert try recv start
   assert (fs.close s top.file 0 (fs_client.noid ())).status == fs.Ok
@@ -209,15 +224,14 @@ fn app port wchan std.fs.Attach, ready wchan bool, start rchan bool, seen wchan 
   if let _ = trunk then try send seen true
 }
 
--- The far device starts as a plain empty project and learns of the
--- branches from the near one's records. Stage 2 is still apart from it.
+-- The far device starts empty and learns of the other branches from the near
+-- one's records. Stage 2 is still apart from it.
 fn main = {
   use sys.fs
   let stage = fs_project_branches.next 6
   let near = stage % 2 == 0
   fs.journalbase = if near then 0 else FAR
-  let kind = if stage == 1 then fs.MOUNT_PROJECT else fs.MOUNT_COLLECTION
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-offline!") kind stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-offline!") fs.MOUNT_COLLECTION stage 100
   let ready, waits = channel bool 1
   let start, told = channel bool 1
   let seen, done = channel bool 1

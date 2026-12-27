@@ -272,7 +272,7 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
 
 fn main = {
   let stage = fs_project_branches.next 3
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-reviewed") sys.fs.MOUNT_COLLECTION stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-reviewed") sys.fs.MOUNT_COLLECTION stage 100
   let finish, ended = channel bool 1
   let _ = try spawn cell client (clone fs_project_branches.root.tx) stage finish
   assert try recv ended

@@ -234,8 +234,30 @@ fn editread slot int, off int, dst view byte -> int = retry { recordeditread slo
 fn stage size int -> int = retry { recordstage size }
 fn adopt slot int, size int -> int = retry { recordadopt slot size }
 fn write off int, bytes str -> int = retry { recordwrite off bytes }
-fn finish key str -> int = retry { recordfinish key }
-fn publish key str -> int = retry { recordpublish key }
+
+-- Whether everything published so far is durable. An owner that has just
+-- started cannot tell what the one before it left queued.
+global settled bool
+
+fn finish key str -> int = {
+  let n = retry { recordfinish key }
+  if n > 0 then settled = true
+  n
+}
+
+fn publish key str -> int = {
+  let n = retry { recordpublish key }
+  if n > 0 then settled = false
+  n
+}
+
+-- Wait for the queued publications. A flush costs as much as a save.
+fn settle = {
+  if settled then return
+  assert recordfinish "" >= 0
+  settled = true
+}
+
 fn readstage off int, dst view byte -> int = retry { recordread "" off dst }
 
 fn hashstep slot int, key str, off int, size int, state view byte -> int = retry {

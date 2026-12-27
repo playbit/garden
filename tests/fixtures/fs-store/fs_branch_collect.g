@@ -308,7 +308,7 @@ fn run stage int = {
 
 fn main = {
   let stage = fs_project_branches.next 2
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-collects") sys.fs.MOUNT_COLLECTION stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-collects") sys.fs.MOUNT_COLLECTION stage 100
   run stage
   match stage {
     0 => guards ()

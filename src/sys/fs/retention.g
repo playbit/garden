@@ -78,20 +78,30 @@ fn hold tips view std.fs.Token, kept ref views.Groups = {
   }
 }
 
--- Every save that something still selects. A closed branch that a session
--- has open keeps what that view has shown, and all that it follows.
+-- Every save that something still selects. A closed branch keeps the saves
+-- that no close had seen, and one that a session has open keeps what that
+-- view has shown, each with all that it follows.
 fn held -> views.Groups = {
   var kept = views.Groups { }
   for i in 0..publication.groups.len {
     if collection.catalogued publication.groups[i].edit.stamp || writing != 0 && i >= writing - 1 then keep kept i
   }
-  for h in projection.currentheads {
+  for i in 0..projection.currentheads.len {
+    let h = ref projection.currentheads[i]
     if tree.live (tree.byid h.id) != std.fs.Ok then continue
-    let read, named = revision.recall h.body.bytes
+    let read, named = revision.recall h.body
     if let tips = named then hold tips kept
-    if !read then {
-      for i in 0..publication.groups.len { keep kept i }
-      return kept
+    if !read then return all ()
+  }
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if !collection.catalogued g.edit.stamp then continue
+    for k in g.start..g.start + g.count {
+      let f = ref publication.facts[k]
+      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || tree.live (tree.byid f.id) == std.fs.Ok then continue
+      let read, named = revision.recall f.fields.body
+      if let tips = named then if revision.latein f.id i tips then hold tips kept
+      if !read then return all ()
     }
   }
   for i in 0..views.VIEWS {
@@ -101,6 +111,13 @@ fn held -> views.Groups = {
     }
   }
   if writing != 0 then if let next = revision.recent then hold next.tips kept
+  kept
+}
+
+-- A catalogue body that the store can't read could select anything.
+fn all -> views.Groups = {
+  var kept = views.Groups { }
+  for i in 0..publication.groups.len { keep kept i }
   kept
 }
 

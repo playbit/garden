@@ -36,6 +36,7 @@ fn show id int, revision std.fs.Token, side int = {
 }
 
 fn comparing -> bool = {
+  if views.previewing () then return true
   if files.inspected == 0 then return false
   for pane in files.windows {
     if pane.place.id == files.inspected && frame.index pane.window >= 0 then return true
