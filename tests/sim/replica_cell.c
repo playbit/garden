@@ -428,20 +428,19 @@ int cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     (void)c, (void)d, (void)e, (void)f;
     switch (op) {
-        case SYS_OP_WRITE:    return print((const uint8_t*)(uintptr_t)a, b);
-        case SYS_OP_EXIT:     stop("the program ended");
-        case SYS_OP_CAP_DROP: memory_drop((int64_t)a); return 0;
+        case SYS_OP_WRITE:     return print((const uint8_t*)(uintptr_t)a, b);
+        case SYS_OP_EXIT:      stop("the program ended");
+        case SYS_OP_CAP_DROP:  memory_drop((int64_t)a); return 0;
         case SYS_OP_CAP_CLONE: {
             struct memory* m = memory_of((int64_t)a, SYS_RIGHT_DUPLICATE | (uint32_t)b);
-            return m ? memory_new((struct memory){ m->bytes, m->size, (uint32_t)b })
-                     : SYS_E_RIGHTS;
+            return m ? memory_new((struct memory){ m->bytes, m->size, (uint32_t)b }) : SYS_E_RIGHTS;
         }
         case SYS_OP_MEM_CREATE: {
             uint8_t* p = mmap(NULL, a, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
             if (p == MAP_FAILED)
                 stop("no memory");
-            return memory_new((struct memory){
-                p, a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE });
+            return memory_new(
+                (struct memory){ p, a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE });
         }
         case SYS_OP_MEM_MAP: { /* without a place for it: the size */
             struct memory* m = memory_of((int64_t)a, 0);
@@ -450,7 +449,7 @@ int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint6
             return (int64_t)m->size;
         }
         case SYS_OP_TIME:
-        case SYS_OP_CLOCK:    return dev->time += 1000000;
+        case SYS_OP_CLOCK: return dev->time += 1000000;
         case SYS_OP_RANDOM:
             for (uint64_t i = 0; i < b; i++)
                 ((uint8_t*)(uintptr_t)a)[i] = (uint8_t)draw();
@@ -514,8 +513,8 @@ void cell_ready(void) {}
     { stop(__func__); }
 void cell_event_done(void) NOT_HERE void cell_event_remove(uint32_t k) NOT_HERE
     void cell_msg_recv(int64_t endpoint, uint64_t credits) NOT_HERE int64_t
-    cell_channel_create(uint64_t depth, uint32_t r0, uint32_t r1, int64_t* endpoint1) NOT_HERE int64_t
-    cell_msg_send_pull_wait(
+    cell_channel_create(uint64_t depth, uint32_t r0, uint32_t r1, int64_t* endpoint1) NOT_HERE
+    int64_t cell_msg_send_pull_wait(
         int64_t                      endpoint,
         const void*                  payload,
         uint64_t                     size,

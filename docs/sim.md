@@ -386,6 +386,8 @@ that was looked at, and a slot `s0` or `s1` keeps a session open:
 
 `edit s0 a` opens a file for writing in a session and `finish s0 4` saves it,
 with other things in between. `create` is an `edit` that wants no file there.
+`bring Anna a Ben` copies `a` from branch Anna to the same path in Ben, through
+two sessions as an app does.
 `send <device> <n>` brings one record from another device, `sync` all of them
 in an order that the number gives. `cut <n> <keep>` takes the power at a write
 of the device's next operation and keeps some of what was not yet durable.
@@ -410,6 +412,12 @@ Two runs of one build give the same.
   [its own tests](running.md#tests-by-subsystem).
 - **Accounts.** Devices are paired by an operator's grants. Membership, epochs
   and private contents are not here.
+- **Another filesystem.** Files are copied within a project and between its
+  branches, not from one project to another. What a copy brings is always
+  there already, so nothing tries a refused copy that has to take it back.
+- **A peer that lies.** All devices run this filesystem, so what one says of its
+  records is true.
+- **Limits.** No scenario fills a project's files or a client's open handles.
 - **Large files.** Every body fits one block of the store.
 - **The store below a commit.** A commit is whole or gone, which is what the
   [storage world](#storage) tests.

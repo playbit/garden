@@ -90,12 +90,11 @@ static const struct {
     [RENAME] = { "rename", "bn", 4 },     [REMOVE] = { "remove", "bp", 3 },
     [MOVE] = { "move", "bpp", 4 },        [COPY] = { "copy", "bpp", 4 },
     [BRING] = { "bring", "bpb", 5 },      [KIND] = { "kind", "bpv", 3 },
-    [LOOK] = { "look", "br", 16 },
-    [LATE] = { "late", "r", 4 },          [JOIN] = { "join", "rr", 3 },
-    [HOLD] = { "hold", "sb", 3 },         [PIN] = { "pin", "sr", 3 },
-    [WRITE] = { "write", "spv", 4 },      [EDIT] = { "edit", "sp", 6 },
-    [CREATE] = { "create", "sp", 3 },     [FINISH] = { "finish", "sv", 4 },
-    [RELEASE] = { "release", "s", 1 },
+    [LOOK] = { "look", "br", 16 },        [LATE] = { "late", "r", 4 },
+    [JOIN] = { "join", "rr", 3 },         [HOLD] = { "hold", "sb", 3 },
+    [PIN] = { "pin", "sr", 3 },           [WRITE] = { "write", "spv", 4 },
+    [EDIT] = { "edit", "sp", 6 },         [CREATE] = { "create", "sp", 3 },
+    [FINISH] = { "finish", "sv", 4 },     [RELEASE] = { "release", "s", 1 },
     [COLLECT] = { "collect", "", 3 },     [SEND] = { "send", "di", 24 },
     [SYNC] = { "sync", "di", 8 },         [RESTART] = { "restart", "", 4 },
     [CUT] = { "cut", "ii", 12 },          [REFUSE] = { "refuse", "ii", 6 },
@@ -1022,11 +1021,11 @@ static int64_t held_branch[DEVICES][SLOTS];
 
 /* A file open for writing in one, as the branch showed it then. */
 static struct edit {
-    bool    open, create;
-    int64_t file, parent; /* 0 is a new one, which goes into this folder */
-    char    name[32];     /* and gets this name, or path, there */
-    char    was[1024];    /* its alternatives and its kind */
-    struct set had;       /* the records that the device had */
+    bool       open, create;
+    int64_t    file, parent; /* 0 is a new one, which goes into this folder */
+    char       name[32];     /* and gets this name, or path, there */
+    char       was[1024];    /* its alternatives and its kind */
+    struct set had;          /* the records that the device had */
 } edits[DEVICES][SLOTS];
 
 /* Two records can change a file and change it back, which no look shows. */
@@ -1478,17 +1477,16 @@ static bool restored(const struct entry* e) {
  * keep their place, contents and every alternative, resolved or not. */
 static void check_files(
     const struct replica* r, const struct op* o, const char* before, int64_t branch, int64_t file) {
-    size_t       a = 0, b = 0;
-    const char*  old = section(before, branch, &a);
-    const char*  now = section(r->shown, branch, &b);
-    const char*  path = place(o);
-    bool         brings = o->kind == BRING, copies = brings || o->kind == COPY;
-    const char*  to = o->kind == MOVE || o->kind == COPY ? paths[o->arg[2]] : path;
-    size_t       k = a;
-    const char*  from = old; /* the branch that a copy is of */
+    size_t      a = 0, b = 0;
+    const char* old = section(before, branch, &a);
+    const char* now = section(r->shown, branch, &b);
+    const char* path = place(o);
+    bool        brings = o->kind == BRING, copies = brings || o->kind == COPY;
+    const char* to = o->kind == MOVE || o->kind == COPY ? paths[o->arg[2]] : path;
+    size_t      k = a;
+    const char* from = old; /* the branch that a copy is of */
     if (brings)
-        from = section(
-            before, branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES), &k);
+        from = section(before, branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES), &k);
     int64_t      original = file_at(from, k, path), source = brings ? 0 : original;
     int64_t      replaced = copies || o->kind == MOVE ? file_at(old, a, to) : 0;
     const char*  wrong = NULL;
@@ -1541,8 +1539,7 @@ static void check_files(
     }
     /* A copy has all that is in its source, with the contents and kind it showed. */
     part |= unlisted(from, k, path);
-    for (const char* at = from; !wrong && !part && copies && entry_next(&at, from + k, &e);)
-    {
+    for (const char* at = from; !wrong && !part && copies && entry_next(&at, from + k, &e);) {
         bool copied = !path_in(from, k, e.id, original, mine);
         for (const char* in = now; !copied && entry_next(&in, now + b, &f);)
             copied = path_in(now, b, f.id, file, theirs) && !strcmp(mine, theirs)
@@ -1575,10 +1572,10 @@ static bool changes(int kind) {
 /* The command for a local operation. */
 static struct command command_of(struct replica* r, const struct op* o) {
     static const int code[KINDS] = {
-        [SAVE] = 1, [FORK] = 2,   [PUBLISH] = 3,  [CLOSE] = 4,   [RENAME] = 5, [REMOVE] = 6,
-        [MOVE] = 7, [COPY] = 8,   [KIND] = 9,     [LOOK] = 10,   [LATE] = 20,  [HOLD] = 11,
-        [PIN] = 12, [WRITE] = 13, [RELEASE] = 15, [COLLECT] = 17,
-        [EDIT] = 26, [CREATE] = 27, [FINISH] = 28, [BRING] = 29
+        [SAVE] = 1,     [FORK] = 2,  [PUBLISH] = 3, [CLOSE] = 4,   [RENAME] = 5,
+        [REMOVE] = 6,   [MOVE] = 7,  [COPY] = 8,    [KIND] = 9,    [LOOK] = 10,
+        [LATE] = 20,    [HOLD] = 11, [PIN] = 12,    [WRITE] = 13,  [RELEASE] = 15,
+        [COLLECT] = 17, [EDIT] = 26, [CREATE] = 27, [FINISH] = 28, [BRING] = 29
     };
     struct command c = {
         .op = code[o->kind],
@@ -1724,10 +1721,11 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                 return DENIED;
             s = held[d][a[0]];
             n = strlen(s);
-            return unlisted(s, n, path)                       ? unknown
+            return unlisted(s, n, path)                     ? unknown
                  : o->kind == CREATE && file_at(s, n, path) ? OCCUPIED
-                 : forgone(s, n, file_at(s, n, path))         ? UNAVAILABLE
-                                                              : OK;
+                 : forgone(s, n, file_at(s, n, path))
+                     ? UNAVAILABLE
+                     : OK;
         }
         case WRITE: {
             int d = (int)(r - replica);
@@ -1785,10 +1783,7 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             if (w->file) {
                 if (entry_of(s, n, w->file, &f)
                     && !same_bytes(
-                        f.body + f.value_size,
-                        f.body_size - f.value_size,
-                        w->was,
-                        strlen(w->was)))
+                        f.body + f.value_size, f.body_size - f.value_size, w->was, strlen(w->was)))
                     return CONFLICT;
             } else {
                 if (unlisted(s, n, path + 1))
@@ -2055,8 +2050,7 @@ static void perform(struct replica* r, const struct op* o) {
             edits[n][o->arg[0]].open = false;
         if ((o->kind == EDIT || o->kind == CREATE) && status == 0) {
             const char* s = held[n][o->arg[0]];
-            edit_opened(
-                &edits[n][o->arg[0]], s, strlen(s), paths[o->arg[1]], o->kind == CREATE);
+            edit_opened(&edits[n][o->arg[0]], s, strlen(s), paths[o->arg[1]], o->kind == CREATE);
             edits[n][o->arg[0]].had = r->have;
         }
         if (o->kind == HOLD || o->kind == PIN || o->kind == RELEASE) {
@@ -2288,16 +2282,14 @@ static void plan_edit(struct maker* m, const struct replica* r, struct op o, int
     if (roll(3)) {
         struct op between = { SAVE, roll(2) ? dev : other, { branch, near, 2 * step + 60 } };
         if (roll(3) == 0)
-            between = (struct op){ roll(2) ? REMOVE : MOVE,
-                                   between.dev,
-                                   { branch, near, (int32_t)roll(PATHS) } };
+            between = (struct op){
+                roll(2) ? REMOVE : MOVE, between.dev, { branch, near, (int32_t)roll(PATHS) }
+            };
         m->plan[m->planned++] = between;
         if (between.dev == other)
             m->plan[m->planned++] = (struct op){ SYNC, dev, { other, (int32_t)roll(900) } };
     }
-    m->plan[m->planned++] = (struct op){
-        FINISH, dev, { slot, 2 * step + 62 + (int32_t)roll(2) }
-    };
+    m->plan[m->planned++] = (struct op){ FINISH, dev, { slot, 2 * step + 62 + (int32_t)roll(2) } };
 }
 
 /* The next operation, by the seed and what the devices show. Its text is

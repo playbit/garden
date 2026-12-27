@@ -1,11 +1,12 @@
 # A branch's file is copied to Main while another device saves a file of that
-# name there. The files that the copy shares its contents with stay readable,
-# also when the store refuses the copy's last write.
+# name there. An odd value is a file with contents of their own in the store,
+# which the copy shares. If the store refuses the copy, they stay readable.
 0 look Main r0
 0 fork Anna r0
-0 save Anna b 2
+0 save Anna b 3
+0 kind Anna b 5
 0 bring Anna b Main
 1 save Main b 4
 0 sync 1 0
-0 save Anna b 6
+0 save Anna b 7
 0 bring Anna b Main

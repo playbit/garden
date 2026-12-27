@@ -334,8 +334,9 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 
 # Replicas of one project (docs/sim.md). The filesystem and its test program
 # are compiled for this Mac from the C that the compiler gives for a cell.
-# Channels that could leave the cell are the cell's own here, Mach-O has no
-# section for the binary's flags, and the C is built again only if it changed.
+# Channels that could leave the cell are the cell's own here and still carry
+# memory, Mach-O has no section for the binary's flags, and the C is built
+# again only if it changed.
 REPLICA_TREE := $(B)/replica-src
 REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
 $(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(B)/lang.ok $(FORMAT_G)
