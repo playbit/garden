@@ -748,13 +748,23 @@ static uint32_t find_bind(const struct stacks* st, uint32_t tok) {
     return 0;
 }
 
-uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node) {
+static uint32_t node_item(const struct stacks* st, uint32_t g, uint32_t node, int copy) {
     for (uint32_t i = st->ginfo[g].items; i != 0; i = st->items[i].next) {
-        if (st->items[i].node == node && st->items[i].stack != NO_STACK) {
+        if (st->items[i].node == node && st->items[i].stack != NO_STACK
+            && st->items[i].copy == copy)
+        {
             return i;
         }
     }
     return 0;
+}
+
+uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node) {
+    return node_item(st, g, node, 0);
+}
+
+uint32_t copy_item(const struct stacks* st, uint32_t g, uint32_t node) {
+    return node_item(st, g, node, 1);
 }
 
 int stack_held(const struct stacks* st, uint32_t item, uint32_t site) {
@@ -807,6 +817,7 @@ static uint32_t item_add(
     it->next = 0;
     it->holds = 0;
     it->tuple_source = 0;
+    it->copy = 0;
     if (gi->items == 0) {
         gi->items = i;
     } else {
@@ -893,6 +904,12 @@ static void tuple_operands(
     }
 }
 
+/* Whether the body of the value parameter named at tok writes it through a
+ * view (lang/expr.c param_keep). */
+static bool param_kept(const struct stacks* st, uint32_t tok) {
+    return (st->ck->kept[tok / 8] >> (tok % 8) & 1) != 0;
+}
+
 /* Binds a name in the current scope. A reference aliases: its root is the
  * value's, and it is pinned when what it reaches is. A value is on a stack
  * of its own when it is variable-size. Decision: a value that holds
@@ -917,6 +934,20 @@ static uint32_t bind_new(
     uint32_t      b = st->bind_count++;
     struct wbind* wb = &st->binds[b];
     memset(wb, 0, sizeof *wb);
+    /* A parameter's value stays on its caller's stack (arg_borrows), unless
+     * the body writes it through a view (lang/expr.c param_keep). A task
+     * outlives the call that starts it, the program has no caller and an
+     * initializer no stack for a copy (walk_global). */
+    uint32_t name = tok != 0 ? tok : at(st, node)->tok;
+    int      lent =
+        (kind == WB_BLOCK_VAL
+         || (kind == WB_PARAM_VAL && !st->co->root[st->gnode]
+             && !st->ck->gnodes[st->gnode].init_args
+             && st->ck->gnodes[st->gnode].def != st->ck->root))
+        && !param_kept(st, name);
+    if (kind == WB_BLOCK_VAL) {
+        kind = WB_LOCAL;
+    }
     wb->node = node;
     wb->kind = kind;
     wb->tok = tok;
@@ -962,7 +993,7 @@ static uint32_t bind_new(
      * of it is bounded by the container, as for a record field. */
     wb->far = type_borrows(st->ck, type);
     wb->root = has_root(st, type) ? root_of(R_BIND, b) : root_of(R_NONE, 0);
-    if (is_varsize(st, type) && type != TY_ERR) {
+    if (is_varsize(st, type) && type != TY_ERR && !lent) {
         wb->stack = st->bind_stack != NO_STACK ? st->bind_stack : stack_take(st, 0);
         uint32_t item = item_add(st, tok, node, wb->stack, 0);
         if (st->co->conc && ty(st, type)->kind == TY_VEC && !is_holder(st, type)) {
@@ -2139,7 +2170,7 @@ static void walk_index(struct stacks* st, uint32_t n, struct xr* out) {
     part_read(st, &base, type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR, n, out);
 }
 
-/* The value of an argument copied into a callee, sent or placed in a
+/* The value of an argument given to a callee, sent or placed in a
  * construction: a pinned copy or a link-carrying value goes nowhere, nor
  * does a part that holds links where the copy is made here (part, and
  * copy_pinned), not where a callee's parameter is (bind_new). */
@@ -2164,14 +2195,26 @@ static void copied_check(struct stacks* st, const struct xr* v, int part, const 
     }
 }
 
+/* The type a block's parameter, named at tok and declared as t, is bound
+ * with. One that keeps a copy (bind_new) has the type of the call, bindings
+ * a generic callee's, when that needs a stack. */
+static uint32_t block_param(struct stacks* st, uint32_t tok, uint32_t t, const uint32_t* bindings) {
+    if (bindings == NULL || !param_kept(st, tok)) {
+        return t;
+    }
+    uint32_t own = type_subst(st->ck, t, bindings);
+    return is_varsize(st, own) ? own : t;
+}
+
 /* A block filling a fn-typed parameter, walked where it is written: its
  * parameters are bindings one scope in, its locals go on the block's own
  * stacks (its graph node's base is above the callee's), and its result may
  * be rooted in what encloses it but not in its own bindings. It is walked
  * once, and its callee may call it any number of times: like a loop's
  * body, it may not move a binding of its outside, by a statement or as its
- * result (consume). */
-static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struct xr* out) {
+ * result (consume). bindings are a generic callee's. */
+static void walk_block_arg(
+    struct stacks* st, uint32_t block, uint32_t fn, const uint32_t* bindings, struct xr* out) {
     const struct node* b = at(st, block);
     uint32_t           g = block_gnode(st->ck, block, st->gnode);
     struct ginfo*      gi = &st->ginfo[g];
@@ -2184,16 +2227,16 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     uint32_t           saved_bfloor = st->block_floor;
     uint64_t           saved_gheld = st->gheld;
     /* in a global's initializer (walk_global) the walk is for its roots:
-     * the block's stacks and name are left as the stacks pass has them */
-    int          init = st->inst == 0;
-    struct ginfo saved_gi = *gi;
-    if (init) {
-        gi->walked = 1;
-    }
+     * the block's stacks are left as the stacks pass has them */
+    int init = st->inst == 0;
     if (gi->bdef == 0) {
         gi->bdef = st->ck->def;
         gi->bstmt = st->ck->stmt;
         gi->bord = ++st->blocks_in_stmt;
+    }
+    struct ginfo saved_gi = *gi;
+    if (init) {
+        gi->walked = 1;
     }
     st->gnode = g;
     st->used = 0;
@@ -2207,15 +2250,17 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
      * arguments, the call that runs the block checks (wait_check) */
     st->block_floor = floor;
     st->gheld = 0;
-    /* a parameter that holds links is a copy, as a function's is (bind_new) */
+    /* a parameter that holds links is pinned, as a function's is (bind_new) */
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
-        uint32_t pb = bind_new(st, WB_LOCAL, 0, "it", block, ty(st, l)->a, NULL);
+        uint32_t t = block_param(st, b->tok, ty(st, l)->a, bindings);
+        uint32_t pb = bind_new(st, WB_BLOCK_VAL, 0, "it", block, t, NULL);
         st->binds[pb].bparam = pb != 0;
         st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
     } else {
         for (uint32_t p = b->a; p != 0 && l != 0; p = at(st, p)->next, l = ty(st, l)->b) {
-            uint32_t pb = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, ty(st, l)->a, NULL);
+            uint32_t t = block_param(st, at(st, p)->tok, ty(st, l)->a, bindings);
+            uint32_t pb = bind_new(st, WB_BLOCK_VAL, at(st, p)->tok, NULL, p, t, NULL);
             st->binds[pb].bparam = pb != 0; /* the caller's storage (escape_check) */
             st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
         }
@@ -2242,6 +2287,7 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     gi->walked = 1;
     if (init) {
         *gi = saved_gi;
+        gi->walked = 1; /* the report names it, with no stack (lang/stacks.c) */
     }
     st->need = saved_need;
     st->temps = saved_temps;
@@ -2259,6 +2305,98 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
     return pt != 0 && type_borrows(st->ck, pt) ? ref_root(st, v) : v->root;
 }
 
+/* The type of binding b, which the name n uses. A parameter of a generic
+ * function's block is declared with the function's variable. */
+static uint32_t bound_type(const struct stacks* st, uint32_t b, uint32_t n) {
+    uint32_t t = st->binds[b].type;
+    return ty(st, t)->has_var ? ntype(st, n) : t;
+}
+
+/* Whether no argument of a call can write to local x of this body: no block
+ * runs, and each writable reference visibly names something else, another
+ * value of this body, a parameter or a global, which holds no reference
+ * into x, in a tuple either. first and list are the arguments and the declared parameters. */
+static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_t x) {
+    for (uint32_t a = first; a != 0 && list != 0; a = at(st, a)->next, list = ty(st, list)->b) {
+        uint32_t want = ty(st, list)->a;
+        while (ty(st, want)->kind == TY_OPT) {
+            want = ty(st, want)->a;
+        }
+        enum type_kind k = ty(st, want)->kind;
+        if (k == TY_FN) {
+            return 0;
+        }
+        if (!ty(st, want)->has_var && !reaches_out(st, want)) {
+            continue;
+        }
+        uint32_t r = place_root(st, a);
+        uint32_t b = r != 0 ? find_bind(st, at(st, r)->tok) : 0;
+        if (r == 0 || b == x) {
+            return 0;
+        }
+        if (b != 0 && st->binds[b].kind != WB_PARAM_REF) {
+            uint32_t t = bound_type(st, b, r);
+            if (is_ref_type(st, t) || reaches_out(st, t)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Whether a call can read its variable-size argument n where it lies
+ * (lang.md 3, "Data stacks"): nothing changes the value before the callee
+ * is done with it. A new value has no other name. A local is apart from the
+ * other arguments (local_apart), which could write to a let through a view.
+ * No variable-size result can be a var itself on its way back into it, as in
+ * x = f x. A callee that writes its parameter through a view keeps a copy
+ * (bind_new). A coroutine borrows nothing, so another one running meanwhile
+ * changes none of these. Any other argument is copied by its caller. first
+ * are the call's arguments and sig its declared type. The native compilers
+ * decide the same before they know the argument's type
+ * (src/sys/compiler/lending.g). */
+static int arg_borrows(struct stacks* st, uint32_t n, uint32_t first, uint32_t sig) {
+    int part = 0;
+    /* Bound: every turn moves to an operand. */
+    for (;; n = at(st, n)->a) {
+        const struct node* e = at(st, n);
+        uint8_t            tok = st->ck->u->toks[e->tok].kind;
+        switch (e->kind) {
+            case N_CALL:
+            case N_CONS:  return !part;
+            case N_FIELD: part = 1; break;
+            case N_PREFIX:
+                if (tok != T_TRY) {
+                    return tok == T_COPY && !part;
+                }
+                break;
+            case N_NAME: {
+                uint32_t b = find_bind(st, e->tok);
+                if (tok == T_UPPER || b == 0) {
+                    return tok == T_UPPER; /* None or a variant; a global */
+                }
+                uint32_t t = bound_type(st, b, n);
+                uint32_t out = type_results(st->ck, ty(st, sig)->b);
+                if (is_ref_type(st, t) || (part && has_root(st, t))) {
+                    return 0; /* what a reference reaches */
+                }
+                if (st->binds[b].mut
+                    && (ty(st, out)->has_var || is_varsize(st, out)
+                        || tinfo_get(st, out, 0)->tuple_parts != 0))
+                {
+                    return 0;
+                }
+                return local_apart(st, first, ty(st, sig)->a, b);
+            }
+            default: return 0;
+        }
+    }
+}
+
+/* A call reads its arguments while the caller waits. A task is given copies
+ * and a builtin uses its operands in place. */
+enum args_kind { ARGS_CALL, ARGS_TASK, ARGS_BUILTIN };
+
 /* The arguments of a call against the parameter types in list, each into
  * args; a block argument against its fn type. With held, an argument
  * copied into a value parameter is taken by the callee (lang.md 4: a
@@ -2269,14 +2407,17 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
  * before the later ones (lang/cstack.c xdisplaymap), borrowed from where
  * it lies, and is held and borrowed as a channel is (hold_channel) until
  * every argument is evaluated. A pinned copy goes to no parameter, a
- * reference one included, whose links the callee would read. */
+ * reference one included, whose links the callee would read. bindings are
+ * a generic callee's, for its blocks. */
 static uint32_t walk_args(
-    struct stacks* st,
-    uint32_t       first,
-    uint32_t       list,
-    struct xr*     args,
-    int            defer_moves,
-    uint32_t*      held) {
+    struct stacks*  st,
+    uint32_t        first,
+    uint32_t        list,
+    struct xr*      args,
+    enum args_kind  kind,
+    uint32_t        sig,
+    const uint32_t* bindings,
+    uint32_t*       held) {
     uint32_t         count = 0;
     char             buf[TYPE_STR_MAX];
     char             buf2[TYPE_STR_MAX];
@@ -2301,14 +2442,19 @@ static uint32_t walk_args(
                 held[count] = 0;
             }
             if (block) {
-                walk_block_arg(st, a, pt, &args[count]);
+                walk_block_arg(st, a, pt, bindings, &args[count]);
                 continue;
             }
             uint32_t pos =
                 held != NULL && pt != 0 && !type_borrows(st->ck, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
+            if (kind == ARGS_CALL && st->inst != 0 && (pos & P_MOVE) && is_varsize(st, ntype(st, a))
+                && !arg_borrows(st, a, first, sig))
+            {
+                st->items[item_add(st, 0, a, stack_take(st, 1), 0)].copy = 1;
+            }
             /* Unlike a call, a spawn consumes its arguments together. */
-            if (defer_moves && (pos & P_MOVE))
+            if (kind == ARGS_TASK && (pos & P_MOVE))
                 hold_capture(st, a, &args[count]);
             as_borrow(
                 st, pt, &args[count]); /* a value given at a reference: as ref_root roots it */
@@ -2348,7 +2494,7 @@ static uint32_t walk_args(
     if (held == NULL) {
         hold_end(st, &hs);
     } else {
-        if (defer_moves)
+        if (kind == ARGS_TASK)
             memcpy(st->borrowed, hs.borrowed, sizeof hs.borrowed);
         st->gheld = hs.gheld; /* the call's own shrinks and wait are checked against args */
     }
@@ -2667,15 +2813,16 @@ static int result_refs(struct stacks* st, uint32_t t) {
  * the node. */
 static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t args, struct xr* out) {
     place_call(st, n, st->ck->defs[d].node, args);
-    uint32_t  sig = fn_sig(st->ck, d);
-    uint32_t  g = st->ck->ninst[n];
-    struct xr xa[FN_PARAMS_MAX];
-    uint32_t  held[FN_PARAMS_MAX];
-    uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
+    uint32_t        sig = fn_sig(st->ck, d);
+    uint32_t        g = st->ck->ninst[n];
+    struct xr       xa[FN_PARAMS_MAX];
+    uint32_t        held[FN_PARAMS_MAX];
+    uint32_t        list = sig != TY_ERR ? ty(st, sig)->a : 0;
+    const uint32_t* bindings = g ? st->ck->gnodes[g].bindings : NULL;
     if (g) {
-        tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 1);
+        tuple_operands(st, args, list, bindings, 1);
     }
-    uint32_t na = walk_args(st, args, list, xa, 0, held);
+    uint32_t na = walk_args(st, args, list, xa, ARGS_CALL, st->ck->defs[d].type, bindings, held);
     call_shrinks(st, args, list, xa, na, g, held);
     if (g != 0 && st->ginfo[g].globals != 0) {
         call_globals(st, d, g, list, xa, na);
@@ -2721,7 +2868,7 @@ static void walk_call_block(
     uint32_t  held[FN_PARAMS_MAX];
     uint32_t  list = ty(st, st->binds[b].type)->a;
     tuple_operands(st, args, list, NULL, 1);
-    uint32_t na = walk_args(st, args, list, xa, 0, held);
+    uint32_t na = walk_args(st, args, list, xa, ARGS_CALL, st->binds[b].type, NULL, held);
     call_shrinks(st, args, list, xa, na, 0, held);
     /* the block this instance was given for b, the k-th declared block parameter */
     uint32_t k = 0;
@@ -2949,7 +3096,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
          * evaluated first and its bytes last (lang/cmsg.c xstore). */
         uint32_t na = 0;
         if (strcmp(bi->name, "encode") == 0) {
-            na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
+            na = walk_args(st, args, ty(st, sig)->a, xa, ARGS_BUILTIN, 0, NULL, NULL);
         } else if (args != 0 && at(st, args)->next != 0 && at(st, at(st, args)->next)->next != 0) {
             uint32_t off = at(st, args)->next;
             uint32_t val = at(st, off)->next;
@@ -3038,7 +3185,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     {
         /* Native calls read earlier views after evaluating later arguments. */
         uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;
-        uint32_t na = walk_args(st, args, list, xa, 0, held);
+        uint32_t na = walk_args(st, args, list, xa, ARGS_BUILTIN, 0, NULL, held);
         call_shrinks(st, args, list, xa, na, 0, held);
         return;
     }
@@ -3059,7 +3206,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         while (at(st, args)->next)
             args = at(st, args)->next; /* only the handle is evaluated */
     }
-    uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
+    uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, ARGS_BUILTIN, 0, NULL, NULL);
     if (!strcmp(bi->name, "recv") || !strcmp(bi->name, "yield")) {
         wait_check(st, 0, NULL, 0);
     }
@@ -3496,7 +3643,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             if (go && g) {
                 tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 0);
             }
-            uint32_t na = walk_args(st, args, list, xa, 1, held);
+            uint32_t na = walk_args(st, args, list, xa, ARGS_TASK, 0, NULL, held);
             xr_none(out, ntype(st, n));
             /* an await's result is rooted nowhere, and the coroutine holds it
              * from its return until then: no reference into a global that
