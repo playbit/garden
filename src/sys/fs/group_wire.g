@@ -62,6 +62,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
 
 -- Mounted groups have no missing dependencies. Each ancestor must
 -- precede its descendant on the wire, even after a different replay order.
+-- Missing names a received group whose ancestor has yet to arrive.
 fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   var header = arr HEADER byte
@@ -76,7 +77,8 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
   let members = int (load u32 header 136)
   let name = int (load u32 header 140)
   let n = deps * 24 + members * 8 + name
-  if deps > publication.groups.len || count > tree.NODES || members > tree.NODES || name > 255 || n > size - HEADER then return fs.Damaged
+  if deps > GENERATIONS || count > tree.NODES || members > tree.NODES || name > 255 || n > size - HEADER then return fs.Damaged
+  if deps > publication.groups.len then return fs.Missing
   var prefix = buffer byte
   for _ in 0..n { push prefix 0 }
   let variable = archive.readexact k HEADER prefix size
@@ -95,7 +97,7 @@ fn unpack k str, size int, c ref publication.Command, saved ref Saved, ctx ref b
         }
       }
     }
-    if slot < 0 then return fs.Damaged
+    if slot < 0 then return fs.Missing
     let group = ref publication.groups[slot]
     let dep = group.edit.stamp
     if !resolver.later dep prior then return fs.Damaged
@@ -150,6 +152,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   let decoded = if packet.len == 0 then unpack k size c saved ctx else compact.unpack packet c saved ctx
   let receiving = k.len == 0
   if receiving && packet.len == 0 then { assert recordfinish "" == 0 }
+  if decoded == fs.Missing && !receiving then return fs.Damaged
   if decoded != fs.Ok then return decoded
   if receiving then {
     if grant.pulling != 1 || saved.grant != grant.scope || c.stamp.epoch[0] != grant.author[0] || c.stamp.epoch[1] != grant.author[1] then return fs.Denied
@@ -160,7 +163,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   var e = publication.event c.stamp ctx
   var base = publication.rows
   if ctx.len != publication.groups.len && !authored (ref c) ctx base then return fs.Damaged
-  publication.apply base e (ref c) (ref saved) receiving receiving
+  publication.apply base e (ref c) (ref saved) receiving false
 }
 
 fn replay k std.fs.Digest, size int, magic str -> std.fs.Status = {

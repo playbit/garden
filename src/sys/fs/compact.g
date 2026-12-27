@@ -20,7 +20,6 @@ fn eligible f ref Handle, info ref std.fs.FileInfo, first int -> bool = {
 
 -- Every mounted group's known set already contains all its ancestors.
 -- Visiting stamps newest first excludes redundant parents in either direction.
-
 fn include seen view u64, i int -> bool = {
   let g = ref publication.groups[i]
   let bit = u64 1 << u64 (i % 64)
@@ -86,23 +85,24 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
 
 -- Reject unknown, unordered or redundant tips. Expand only their closure,
 -- leaving every other local edit concurrent with this one.
-fn expand bytes str, count int, ctx ref buffer resolver.Stamp -> bool = {
+fn expand bytes str, count int, ctx ref buffer resolver.Stamp -> std.fs.Status = {
+  use std.fs
   var seen = arr group_wire.WORDS u64
   var next = resolver.Stamp { }
   for k in 0..count {
-    use std.fs
     let pos = (count - 1 - k) * 24
     let t = try decode fs.Token bytes[pos..pos + 24]
     var i = publication.groups.len - 1
     while i >= 0 && !fs.same t (publication.token publication.groups[i].edit.stamp) { i = i - 1 }
-    if i < 0 || !include seen i then return false
+    if i < 0 then return fs.Missing
+    if !include seen i then return fs.Damaged
     let s = publication.groups[i].edit.stamp
-    if k > 0 && !resolver.later next s then return false
+    if k > 0 && !resolver.later next s then return fs.Damaged
     next = s
   }
   let edit = resolver.expanded publication.groups { known = seen }
   for dep in edit.context { push ctx dep }
-  true
+  fs.Ok
 }
 
 fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
@@ -114,11 +114,12 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
   let n = int bytes[107]
   let pos = HEADER + count * 24
   let offset = pos + name
-  if n > LIMIT || count > publication.groups.len || offset + n != bytes.len then return fs.Damaged
+  if n > LIMIT || count > GENERATIONS || offset + n != bytes.len then return fs.Damaged
   let parent = load int bytes 80
   let id = load int bytes 72
   if id < 1 || parent < 0 || (if parent == 0 then name != 0 else !resolver.names.component bytes[pos..offset]) then return fs.Damaged
-  if !expand bytes[HEADER..pos] count ctx then return fs.Damaged
+  let known = if count > publication.groups.len then fs.Missing else expand bytes[HEADER..pos] count ctx
+  if known != fs.Ok then return known
   let stamp = try decode fs.Token bytes[40..64]
   if stamp.serial <= u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
   for dep in ctx {
