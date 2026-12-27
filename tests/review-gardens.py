@@ -28,13 +28,6 @@ class Garden:
             out.truncate(1 << 30)
 
     def boot(self, linked):
-        # Virtualization.framework may still hold a disk just after its guest was cut.
-        until = time.monotonic() + 10
-        while not self.start(linked):
-            assert time.monotonic() < until, self.text()
-            time.sleep(.1)
-
-    def start(self, linked):
         self.starts += 1
         path = self.tmp / f"{self.name}{self.starts}"
         self.log = path.with_suffix(".log")
@@ -49,11 +42,6 @@ class Garden:
                                         "4096", "4", f"share={ROOT}", f"disk={self.disk}", *ports],
                                        cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
         until = time.monotonic() + 15
-        while not self.text() and self.vm.poll() is None and time.monotonic() < until:
-            time.sleep(.02)
-        if "storage device attachment is invalid" in self.text():
-            self.cut()
-            return False
         while linked and self.sock is None:
             sock = socket.socket(socket.AF_UNIX)
             try:
@@ -63,7 +51,6 @@ class Garden:
                 sock.close()
                 assert self.vm.poll() is None and time.monotonic() < until, self.text()[-4000:]
                 time.sleep(.02)
-        return True
 
     def text(self):
         return self.log.read_text(errors="replace")
