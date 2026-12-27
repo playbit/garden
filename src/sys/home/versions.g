@@ -121,7 +121,7 @@ fn keep first int = {
 -- ---- On a version's page ----
 
 fn button v int = {
-  if !runs v || views.all[v].merged && !views.exact v then return
+  if !runs v then return
   if files.button 60 "Run" std.ui.icons.Play false && !job.busy then want v ""
 }
 
