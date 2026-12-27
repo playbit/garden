@@ -38,7 +38,7 @@ fn compare p ref Port, picks sys.review.Picks -> bool = {
   let digest = sha256 text
   var sent = 0
   loop {
-    let status = ask p (std.gateway.review text sent)
+    let status = ask p (std.gateway.review text digest sent)
     sent = std.gateway.next sent text.len
     if sent == text.len then {
       review.compared digest status

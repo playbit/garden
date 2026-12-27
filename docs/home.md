@@ -2077,8 +2077,9 @@ row under Anna, the review. The review is stored in the project
 computer that has the project. Home keeps only what is on screen.
 
 - **Questions** are what both sides changed. Each shows Main's text,
-  Anna's and the result's. **Keep the Result** answers with exactly the
-  text shown. An edit since then asks again.
+  Anna's and the result's. **Use Main** and **Use Anna** put that side's
+  text into the result. **Keep Result** answers with exactly the text
+  shown. An edit since then asks again.
 - **Changes that need no answer** are already in the result.
 - **The result** is a branch. Its files open, run and save like those of
   any other version. A save there is judged again by itself.
@@ -2101,7 +2102,7 @@ sequenceDiagram
   W->>P: write the result, a branch
   W-->>B: 2 questions
   Note over P: Anna saves A4. The review still names A3
-  B->>W: Keep the Result, twice
+  B->>W: Use Anna for one, Keep Result for the other
   B->>W: Finish Review
   W->>P: Main shows the result, if Main is still what was compared
   B->>B: Anna's page: Main does not have the latest saves from here
@@ -2111,9 +2112,33 @@ A cell of its own runs the one review that Home works on. It has the
 project's root and no way to Source. Home passes its questions on, one
 request at a time, and draws a report of at most 48 rows, questions
 first. Two things stop a review: an alias among the project's files, and a
-file with two unmerged saves in one version. The page names the file.
-Until a side can be taken with one button, open the result's file to use
-Anna's text for a question that Main's text answers now.
+file with two unmerged saves in one version. The page names the file and
+the version that has it.
+
+**Run** on a version's page builds exactly the files that version shows
+now and starts the program in them. With several programs it asks which.
+Main, Anna and a review's result can run side by side. A later save
+changes none of them, and the page then says that an earlier save is
+running. **Its Files** opens the exact revision a running program was
+built from. **New Branch...** there starts a copy of your own with the
+project's history behind it, as [an update](source_plan.md#editing-a-constant-in-one-file)
+needs later.
+
+```mermaid
+flowchart LR
+  A["Anna, revision A3"] -->|Run| P["Running program"]
+  P -->|Its Files| R["Revision A3, read-only"]
+  R -->|New Branch| M["My copy"]
+  M -->|Run| Q["Tried beside the first"]
+  M -->|Review| T["Main"]
+```
+
+A program started this way gets a window and temporary storage. It gets
+no access to the project it came from. The person edits in a program that
+Home gave that one file, and only the review writes to Main. Finishing a
+review replaces no running program. Choosing one as the replacement for
+an installed program is a separate step that Home does not have yet.
+Home knows what it started until it starts again.
 
 An installed desktop does not hand Home a project yet. The
 scenarios for [versions](running.md#two-versions-of-a-project-in-home) and

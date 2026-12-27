@@ -45,9 +45,10 @@ fn run start ref Start -> Report = {
     for b in found.programs[0..line] { push program b }
   }
   var r = Report { }
+  let digest = sha256 files
   var sent = 0
   loop {
-    let answer = relay.ask (ref port) (std.gateway.preview program files sent)
+    let answer = relay.ask (ref port) (std.gateway.preview program files digest sent)
     sent = std.gateway.next sent files.len
     if sent == files.len then {
       r.ran = answer >= 0
