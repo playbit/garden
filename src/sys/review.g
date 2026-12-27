@@ -52,7 +52,9 @@ type Decision = rec key Hash, holds Hash, choice Choice
 type Picks = rec names int, keys buffer byte
 
 -- Unasked: nothing was compared since the inputs last changed. Planned:
--- planned holds a candidate, which is a proposal until it is reviewed.
+-- planned holds a candidate, which is a proposal until it is reviewed. A
+-- file that both sides changed and that cannot be compared by definition is
+-- in it as the target has it. Its Whole item holds what the source has.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
 -- Source could read. Unavailable: a dependency is not here yet.
