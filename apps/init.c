@@ -1748,6 +1748,7 @@ static void roles(void) {
         fail("a role without its port");
     }
     if (home_cell != NONE && peer_cell == home_cell) {
+        say_cell(peer_cell, "is Home with the peer port: it links the projects it mounts");
         home_peer = peer;
         peer = 0;
         peer_cell = NONE;
@@ -6279,6 +6280,10 @@ static void role_ended(const struct cell* c, int64_t code) {
                 ? "was the source cell: it ended badly, and the run ends"
                 : "was the replicator: it ended badly, and the run ends");
         leave(1);
+    }
+    if (k == home_cell) {
+        drop(home_peer);
+        home_peer = 0;
     }
     if (role == ROLE_COMPOSITOR) {
         drop(to_display);

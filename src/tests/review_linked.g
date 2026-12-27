@@ -2,7 +2,7 @@
 -- his. Each program stands in Home's place: it mounts the project, links it
 -- through the port that init gave, and asks Source through the gateway.
 -- tests/review-gardens.py boots them, cuts them and joins the two ports.
-type Act = enum#byte Seed#0 | Forward#1 | Start#2 | Plan#3 | Judge#4 | Answer#5 | Resume#6 | Edit#7 | On#8 | Mark#9 | Moved#10 | Refused#11 | Publish#12 | Both#13 | Last#14 | Say#15
+type Act = enum#byte Seed#0 | Forward#1 | Start#2 | Plan#3 | Judge#4 | Answer#5 | Resume#6 | Edit#7 | On#8 | Mark#9 | Moved#10 | Refused#11 | Publish#12 | Both#13 | Last#14 | Say#15 | Finished#16
 
 -- count is the number of open questions, or which text to say.
 type Do = rec act Act, count int
@@ -25,6 +25,7 @@ fn script who int, start int -> buffer Do = {
   var out = buffer Do
   if start == 3 then {
     plan out Resume 0
+    plan out Both 0
     plan out Last 0
   } else if who == review_volume.ANNA then {
     if start == 0 then {
@@ -41,7 +42,9 @@ fn script who int, start int -> buffer Do = {
       plan out Mark 0
       plan out Say 4
       plan out Moved 0
+      plan out Finished 0
       plan out Both 0
+      plan out Last 0
       plan out Say 7
     }
   } else if start == 0 then plan out Say 1 else if start == 1 then {
@@ -61,6 +64,7 @@ fn script who int, start int -> buffer Do = {
     plan out Judge 1
     plan out Answer 0
     plan out Publish 0
+    plan out Last 0
     plan out Say 6
   }
   out
@@ -82,34 +86,36 @@ fn asks g ref std.gateway.Gateway, body str, out ref buffer byte -> int = {
 
 -- G copies a function that waits into each place that calls it, so each has
 -- one place here. Every step first reads what Main, Anna's branch and Ben's
--- show on this disk. The last one prints what the disk has by itself, which
--- must be the same on both.
+-- show on this disk. Last prints what a finished review left there, which
+-- must be the same on both, and also after a cut.
 fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session, steps view Do = {
   var seen = buffer 80 byte
   for step in steps {
-    use sys.review sys.review.branch std.fs
+    use sys.review sys.review.branch std.fs sys.review.record
     let act = step.act
     if act == Say then {
       print "review: " (said step.count) "\n"
       continue
     }
     if act == Seed then review_restart.seed root c
-    if act == Resume then review_restart.good (branch.resume c "weather")
-    var files = arr 3 fs.FileRef
+    var files = arr 4 fs.FileRef
     var shows = arr 3 fs.Revision
     loop {
       var token = fs.any ()
-      for i in 0..3 {
-        let f = fs.open c (review_restart.who i) fs.READ (fs.any ())
+      for i in 0..(if act == Finished then 4 else 3) {
+        let f = fs.open c (if i == 3 then "reviews/weather/record" else review_restart.who i) fs.READ (fs.any ())
         assert f.status == fs.Ok && (fs.close c f.file 0 { }).status == fs.Ok
         files[i] = fs.FileRef { f.info.filesystem, f.info.file }
-        if i == 0 then token = f.info.revision
+        if i == 0 || i == 3 then token = f.info.revision
+        if i == 3 then continue
         let status, now = branch.showing root f.info.file
         assert status == fs.Ok
         shows[i] = now
       }
-      if act != Moved || !review.same shows[0] seen then break
-      assert fs.wait c files[0] token == fs.Ok
+      if act == Resume || act == Finished then review_restart.good (branch.resume c "weather")
+      let open = record.current.waiting || record.joins.len > 0
+      if act == Finished && !open || act != Finished && (act != Moved || !review.same shows[0] seen) then break
+      assert fs.wait c files[if act == Finished then 3 else 0] token == fs.Ok
     }
     if act == Mark then {
       trim seen
@@ -120,7 +126,7 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
     let last = act == Last
     var set = buffer byte
     if act == Forward || act == On || act == Edit || last then {
-      let shown = if act == Edit then review.record.current.candidate.file else if last then files[0].file else files[1].file
+      let shown = if act == Edit then record.current.candidate.file else if last then files[0].file else files[1].file
       let status, grant = fs.branch root shown
       assert status == fs.Ok
       var v = try grant
@@ -169,12 +175,13 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
       assert status == fs.Ok && review.same both shows[2]
     }
     if last then {
+      assert !record.current.waiting && record.joins.len == 0
       var line = buffer byte
       for i in 0..3 {
         if i > 0 then push line 32
-        branch.hex (ref line) (if i == 0 then sha256 shows[0] else if i == 1 then sha256 set else sha256 (review.record.write ()))
+        branch.hex (ref line) (if i == 0 then sha256 shows[0] else if i == 1 then sha256 set else sha256 (record.write ()))
       }
-      print "review: both have " line "\n"
+      print "review: this disk has " line "\n"
     }
   }
 }

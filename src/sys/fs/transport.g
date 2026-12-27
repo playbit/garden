@@ -691,7 +691,6 @@ fn session p ref Port, owner ref Link, root peer.Frame -> End = {
   live p owner
 }
 
--- Connections that keep failing are tried less often.
 fn main boots rchan Boot = {
   var b = try recv boots
   let device = b.port
@@ -700,6 +699,7 @@ fn main boots rchan Boot = {
 }
 
 -- Whoever mounts a project itself has the two channels already.
+-- Connections that keep failing are tried less often.
 fn run device Link, service Link = {
   var p = Port { link = device }
   var owner = service

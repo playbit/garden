@@ -22,12 +22,19 @@ STEP = re.compile(r"fspeer: in step, (\d+) waiting, (\d+) refused\r?\n")
 
 class Garden:
     def __init__(self, tmp, name):
-        self.tmp, self.name, self.starts, self.vm = tmp, name, 0, None
+        self.tmp, self.name, self.starts, self.vm, self.sock = tmp, name, 0, None, None
         self.disk = tmp / f"{name}.img"
         with self.disk.open("wb") as out:
             out.truncate(1 << 30)
 
     def boot(self, linked):
+        # Virtualization.framework may still hold a disk just after its guest was cut.
+        until = time.monotonic() + 10
+        while not self.start(linked):
+            assert time.monotonic() < until, self.text()
+            time.sleep(.1)
+
+    def start(self, linked):
         self.starts += 1
         path = self.tmp / f"{self.name}{self.starts}"
         self.log = path.with_suffix(".log")
@@ -41,8 +48,12 @@ class Garden:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line,
                                         "4096", "4", f"share={ROOT}", f"disk={self.disk}", *ports],
                                        cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
-        self.sock = None
         until = time.monotonic() + 15
+        while not self.text() and self.vm.poll() is None and time.monotonic() < until:
+            time.sleep(.02)
+        if "storage device attachment is invalid" in self.text():
+            self.cut()
+            return False
         while linked and self.sock is None:
             sock = socket.socket(socket.AF_UNIX)
             try:
@@ -52,6 +63,7 @@ class Garden:
                 sock.close()
                 assert self.vm.poll() is None and time.monotonic() < until, self.text()[-4000:]
                 time.sleep(.02)
+        return True
 
     def text(self):
         return self.log.read_text(errors="replace")
@@ -133,8 +145,8 @@ def story(tmp):
             garden.cut()
     for name, logs in zip(("Anna", "Ben"), zip(first, offline, last, cold)):
         print(f"{name}\n" + "".join("  " + line + "\n" for line in "".join(map(said, logs)).splitlines()), end="")
-    ends = [re.search(r"review: both have (.*)", log)[1].strip() for log in cold]
-    assert ends[0] == ends[1] and len(ends[0]) == 3 * 64 + 2, ends
+    ends = [re.search(r"review: this disk has (.*)", log)[1].strip() for log in last + cold]
+    assert len(set(ends)) == 1 and len(ends[0]) == 3 * 64 + 2, ends
     for garden in gardens:
         subprocess.run([BUILD / "storeverify", garden.disk], check=True, stdout=subprocess.DEVNULL)
 

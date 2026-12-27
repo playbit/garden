@@ -1,4 +1,4 @@
--- Home's scene, gateway, account, vault, llm and clipboard channels.
+-- Home's scene, gateway, account, vault, llm, clipboard and peer channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
