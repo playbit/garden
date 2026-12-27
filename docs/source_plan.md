@@ -56,21 +56,51 @@ merges can produce identical inputs.
 
 ### Editing a constant in one file
 
-The [host test](../lang/test/edit_test.c) also opens a single private
-[`Appearance.g`](home.md#trying-g-constants-in-home) as standalone G text.
-It uses the existing checker to fold the constants and locate the written
-tokens. Changing `ACCENT` changes the value of `HIGHLIGHT` while leaving
-`HIGHLIGHT u32 = ACCENT` intact. Replacing that reference is a separate edit.
+**M12–13 target.** In my copy of an editor I press **+** beside font
+size. **View Source** shows the same change I could have typed in G.
 
-A control replaces only the checked literal in the exact input, preserving
-comments and unrelated bytes. Ask before replacing a computed expression.
-Recheck the candidate and save against the revision read. On a race keep
-the draft and recompute ranges from fresh input. Ordinary text edits can
-still save broken source. Neither checking nor editing publishes source.
+```mermaid
+flowchart LR
+    P["Font size +"] -->|"14 to 15"| D["Personal draft"]
+    S["View Source"] -->|"Edit FONT_SIZE"| D
+    D -->|"Check exact revision"| T["Try editor"]
+    T -->|"Use this revision"| R["Running editor"]
+    U["Upstream update"] --> M["Review together"]
+    D --> M
+    M -->|"Check candidate"| T
+```
 
-Competing edits to `ACCENT` need a decision. Independent changes to
-`WINDOW` and `TEXT` merge into one checked file even when both become
-`0x777777`. Home decides whether the result has enough contrast to use.
+1. Start from the running program's exact source. Customize a shared
+   project revision on a personal branch. A source hash alone supplies
+   no project ancestry. Bind the control to a known declaration in
+   the project the person authorized the editor to change.
+   A program receives no write access to its source just by running.
+2. For `const FONT_SIZE int = 14`, replace only the checked literal.
+   Preserve comments and spacing. For a computed value, show the
+   expression and offer to edit it or explicitly replace it. Recheck
+   the draft and save against its base. On a race keep the draft,
+   reopen and locate the declaration again. Never reuse stale offsets.
+3. [Try the exact result](#run-a-draft-locally) with separate data.
+   Keep the current program usable through failure. Saving, publishing
+   and choosing a replacement remain separate actions.
+4. [Review an update](#keeping-personal-work-across-updates) that fixes
+   a bug and changes the same default. Keep my size and take the fix.
+   Reopen after restart. The control and source must agree without a
+   second preference store or a settings merge path. If the update
+   removed the definition, show that change instead of recreating it.
+
+The [host test](../lang/test/edit_test.c) already replaces a checked
+range in a pinned palette. Extend [project review](source.md#reviewing-two-revisions)
+to show [folded values](lang_plan.md#reading-checked-constants-as-data)
+before and after a change. Exercise both directions with [`lang hash`](source.md#3-identity-text-code-and-source-hashes).
+
+| Edit | What review should show |
+|---|---|
+| Change [`ACCENT`](home.md#trying-g-constants-in-home) from `0x2F6FD0` to `0xFFD400` | `HIGHLIGHT` changes value too. Its text hash stays the same. Show the consequence without creating an extra edit or conflict. |
+| Rewrite `14` as `7 * 2` | The expression changed. The checked value and code hash stayed the same. Preserve the expression. |
+
+Use the checked values for display. Keep text review available when
+a value cannot be checked.
 
 ### Preserving a reference across a structural edit
 
@@ -209,13 +239,13 @@ flowchart LR
     M --> N
 ```
 
-A conflict selects its alternatives by name in the three revisions.
-Review one conflict at a time and rerun with the choices accumulated so
-far. A choice applies only to those revisions. Clean changes survive
-recomputation. Before returning a group, reread the proposed files and
-check every selected full form, including callers in untouched files.
-Resolve a rebound by disambiguating the caller and reviewing again.
-Changed binary leaves require a file-level decision first.
+The planner handles one conflict at a time. [Review](source.md#reviewing-two-revisions)
+reruns it to list all questions and bind decisions to their alternatives.
+Clean changes survive recomputation. Check every selected full form,
+including callers in untouched files. Resolve a rebound by disambiguating
+the caller and reviewing again. Changed binary leaves require a file-level
+decision first. Show [changes saved together](file_system_plan.md#what-must-stay-together)
+as context. A storage transaction alone cannot decide which edits to take.
 
 ### Acceptance and retirement
 

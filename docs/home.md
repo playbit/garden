@@ -120,30 +120,30 @@ that become ordinary files. Keep unsaved previews local.
 
 #### Trying G constants in Home
 
-**M12–13 experiment.** Compare [checked constants](lang_plan.md#reading-checked-constants-as-data)
-in separate trial files with the same controls, observation and save
-behavior. Keep the [stored Clock contract](#the-clock-document) intact.
-Try one definition per independently editable color.
+Keep the Clock, Appearance and theme documents below. The
+[Home trial](measurements/home-constants.md) added 1,343,232 bytes across
+Home and its checker and could retire neither format. Pressing **+15 m**
+should still change one number without asking how to rewrite an expression.
+
+For [program preferences](source_plan.md#editing-a-constant-in-one-file),
+let a control and **View Source** edit the same personal definition.
+A theme author can also express relationships in an ordinary G project.
 
 ```text
 const ACCENT u32 = 0x2F6FD0
 const HIGHLIGHT u32 = ACCENT
 ```
 
-Check for `u32` and then for a value at most `0xFFFFFF`. Preview the
-effect on both colors when changing `ACCENT`. To change
-`HIGHLIGHT` alone, offer to edit the expression or explicitly replace
-it with a literal. Never silently break the reference. Keep previews
-local. Applying a theme copies the complete reviewed colors, including
-resolved defaults. Following another person's file is a separate choice.
+Changing `ACCENT` changes both colors. An authoring tool can produce
+a complete Appearance document for the existing preview. Check each
+color fits 24 bits. **Use on This Desktop** copies the reviewed values
+including defaults. It keeps working if the project disappears.
 
-Check the whole palette again after a [merge](source_plan.md#branches-and-checkpoints).
-Start with window `0x1E1E1E` and text `0xF0F0F0`. Anna changes the text
-to `0x777777`. Ben changes the window to that same gray. Each change
-alone passes a minimum contrast of 3. Their definitions merge cleanly
-but the result is unreadable. Keep the last usable palette, show the
-problem and allow repair. Test a second desktop, stale saves, undo by
-restoring an earlier revision and startup with an invalid file.
+Validate the combined result even after a clean [merge](source_plan.md#branches-and-checkpoints).
+From window `0x1E1E1E` and text `0xF0F0F0`, Anna changes text to
+`0x777777` and Ben changes the window to that same gray. Both edits
+pass alone. Together they check as G but give contrast 1. Keep the
+last usable palette and show the candidate for repair.
 
 #### The Clock document
 
