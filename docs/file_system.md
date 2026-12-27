@@ -1398,10 +1398,12 @@ flowchart LR
 
 ### Branches of a project
 
-A project with branches mounts its **catalogue**, an ordinary directory
-beside the project's files. It holds one file per line of work, and that
-file's body names an immutable revision. The existing operations on a
-file are therefore the operations on a branch.
+A project has a **catalogue**, an ordinary directory beside the project's
+files. It holds one file per line of work, and that file's body names an
+immutable revision. The existing operations on a file are therefore the
+operations on a branch. Every project has Main from the start, under the
+same File ID everywhere, `std.fs.MAIN`. A mount shows either the catalogue
+or just the files of Main ([running](running.md#projects-with-branches)).
 
 | To | Call on the catalogue's session |
 | --- | --- |
@@ -1409,16 +1411,17 @@ file are therefore the operations on a branch.
 | Fork any revision | Create a file with that revision as its body |
 | Rename | `move`. The File ID is the branch's identity and stays |
 | Publish, fast-forward or combine | `replace` on condition of the entry's reviewed revision, with the new revision as the body |
-| Close | `delete` |
+| Close for good | `delete`. Main refuses it with `Invalid` |
+| Find saves that a close had not seen | `std.fs.late` |
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
 Take the digest from `info.descriptor[32..64]` of an entry. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
-that such a session shows, ready to be an entry's body. A project without
-branches refuses both views with `Invalid`. So does a file that is no
-branch, or an all-zero digest. A file or revision that is not there
+that such a session shows, ready to be an entry's body. A mount of Main
+alone refuses both views with `Denied`. A file that is no branch and an
+all-zero digest return `Invalid`. A file or revision that is not there
 returns `Missing`.
 
 ```mermaid
@@ -1448,10 +1451,16 @@ sequenceDiagram
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
-  waits return `Missing`. A save or a rename on another device that had not
-  heard of the close keeps the branch, with the saves that device had.
+  waits return `Missing`.
+- **A closed branch stays closed.** Its File ID never opens again, and a
+  new branch with the old name has another one. A save made elsewhere
+  before the close was known there is stored and passed on like any other.
+  `std.fs.late(catalogue, after)` returns the first closed branch with such
+  saves whose File ID follows `after`, and the revision they make up. Read it with
+  `exact`. Create an entry with that body to go on from it, which also ends its place
+  in this list. To give it up, close that entry too.
 - **Sessions on the same view share it.** Exact views take no `wait` or
-  `recover`. All open views share the one tree's 4,096 files and folders,
+  `recover`. All open views share the one tree's 4,098 files and folders,
   catalogue included. Opening a view returns `Full` when its files do not
   fit. A save that adds files can also return `Full` while somebody else's
   view is open, and its handle is then gone. Two different views of a

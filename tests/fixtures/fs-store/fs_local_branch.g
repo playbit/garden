@@ -1,4 +1,5 @@
--- Five starts on one disposable store. The competing assignments both
+-- Five starts on one disposable store. The trunk's five saves and the
+-- branch's first two have the records of before projects had Main. The competing assignments both
 -- observe the same birth and alias, with different writer epochs.
 fn seed s ref std.fs.Session = {
   use sys.fs sys.fs.resolver
@@ -71,6 +72,24 @@ fn damaged m ref sys.fs.Mount, id arr 16 byte = {
   assert branch.selected.magic == 0
 }
 
+-- A project as it was mounted before every project had Main, for tests of
+-- stored disks. It saves the plain GRDNFIL7 and GRDNFIL8 records that the
+-- service still reads. Call it after a mount of a disk that has only those.
+fn older = {
+  use sys.fs
+  var groups = 0
+  var facts = 0
+  for g in fs.publication.groups {
+    if fs.collection.catalogued g.edit.stamp then break
+    groups = groups + 1
+    facts = facts + g.count
+  }
+  fs.collection.retract groups facts
+  for i in 0..fs.history.len { fs.history[i].branch = 0 }
+  fs.collection.active = false
+  fs.views.remount ()
+}
+
 fn micros start int -> int = (cpuTicks () - start) * 1000000 / cpuHz ()
 
 fn main = {
@@ -88,6 +107,7 @@ fn main = {
   let start = cpuTicks ()
   assert fs.restore m std.fs.Ok == std.fs.Ok
   let mounted = micros start
+  if stage < 2 then older ()
   if stage == 0 then {
     branch.mode = branch.FORK
     assert branch.prepare m == std.fs.Invalid

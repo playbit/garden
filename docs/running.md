@@ -2594,6 +2594,23 @@ the browser. Choose **+ → My Garden** to reopen it.
 Use **+** to switch between Project Tools, browsers and open drawings,
 including windows offscreen.
 
+### Two versions of a project in Home
+
+After `gmake`, run `python3 tests/home-views.py --out /tmp/views` for a
+walk through [several versions of one project](home.md#several-versions-of-one-project)
+with screenshots. [The fixture](../tests/fixtures/home_views.g) gives the
+real Home the Main, Draft and exact revision that
+`tests/branch-identity.py` checks without a display. Draft answers a
+second late. The run draws in Draft while Main is open, opens both of
+its aliases, edits the note in both versions, then copies and opens
+links through Garden's session clipboard. After a restart it compares every
+pixel and both notes. In the third boot a new branch has the name Draft.
+The old link must open nothing, and an open that outlives its grant must
+not show a window. It runs offscreen and leaves the Mac's clipboard alone.
+
+`./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
+cut short and every second spelling of a number. Expect `home_links: ok`.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
@@ -3487,16 +3504,12 @@ the missing-role diagnostic and local client admission on a damaged archive.
 ### Projects with branches
 
 Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
-mount a project's catalogue. The first such boot gives a new or existing
-project the branch `Main`, which selects everything it has. It needs a
-free File ID, room for two more files and one more save, and at most
-three concurrent saves without a common successor. Otherwise the mount
-returns `Full`, and the plain selector still opens the project. Later
-boots can use the project's plain selector too. One File ID interval
-serves all branches. A [paired link](#paired-filesystem-sync) carries them to
-another disk. An empty recipient can take a project that began with branches.
-One that had saves before its first branch is refused there, since the first
-branch entry would change a disk that already has saves.
+mount a project's catalogue. Without `:branches` the same project shows
+just the files of its branch Main, and no session there reaches another
+branch. Any boot can use either selector, for a new project and for one
+from before projects had branches. One File ID interval serves all
+branches. A [paired link](#paired-filesystem-sync) carries them to another
+disk, whichever selector each side uses.
 
 `tests/fs-local.py` boots the [branch fixture](../tests/fixtures/fs-store/fs_project_branches.g)
 six times on one disk. One writer alternates between two branches, a pin

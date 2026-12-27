@@ -444,6 +444,7 @@ def main():
             for done, shown in [
                 (pool.submit(project, "fs_project_branches", 4), "two branches and a pinned revision reopened with their own files and receipts"),
                 (pool.submit(project, "fs_branch_records", 2), "hostile and concurrent branch records were refused or installed whole"),
+                (pool.submit(project, "fs_full_project", 1), "a project from before branches opened with its tree full"),
             ]:
                 done.result()
                 print("Garden fs:", shown)

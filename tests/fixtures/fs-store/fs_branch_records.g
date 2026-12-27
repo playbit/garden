@@ -166,18 +166,43 @@ fn unknown -> buffer 32 byte = {
   b
 }
 
-fn founding -> std.fs.Status = {
-  let status, tips = sys.fs.collection.everything ()
-  assert status == std.fs.Ok
-  deliver 5 (small 5 1000 1 (none ()) "Theirs" (sys.fs.revision.encode tips) 0 0 (none ()) 8)
+-- The same record as before projects had branches, without a trailer.
+fn untagged wire str, magic str -> buffer byte = {
+  var old = buffer byte
+  add old magic
+  add old wire[8..wire.len - 24]
+  old
 }
 
--- Only its owner's mount gives a project with saves its first branch.
+-- Somebody's edit of the catalogue reaches a project with saves and changes
+-- no file of Main.
 fn plain = {
   var s = fs_project_branches.catalogue ()
   fs_client.save s "forecast" "sun" 1
-  assert founding () == std.fs.Denied && !sys.fs.collection.active
+  assert deliver 5 (small 5 1000 1 (none ()) "Theirs" "GRDNREV2" 0 0 (none ()) 8) == std.fs.Ok
   fs_client.body s "forecast" "sun"
+  assert (std.fs.open s "Theirs" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+}
+
+-- Saves from before the project had branches can arrive at any time, in both
+-- layouts. They are on Main, concurrent with what is there, and are stored as
+-- they came. One that names a save of another branch is damaged.
+fn older s ref std.fs.Session, trunk ref std.fs.Session = {
+  let first = untagged (small 50 1050 1 (none ()) "older" "sleet" 0 0 (none ()) 8) "GRDNFIL8"
+  assert deliver 50 first == std.fs.Ok && deliver 50 first == std.fs.Ok
+  fs_client.body trunk "older" "sleet"
+  let x = std.fs.blobinfo 1 5 6 (sha256 "x")
+  let second = untagged (large 51 1051 1 1 (one (token 50)) x "older still" "") "GRDNFIL7"
+  assert deliver 51 second == std.fs.Ok && deliver 51 second == std.fs.Ok
+  assert (std.fs.open trunk "older still" std.fs.READ (std.fs.any ())).status == std.fs.Ok
+  var both = one (token 50)
+  push both (token 51)
+  let third = untagged (large 54 1053 1 1 both x "after both" "") "GRDNFIL7"
+  assert deliver 54 third == std.fs.Ok && deliver 54 third == std.fs.Ok
+  assert deliver 52 (untagged (small 52 1052 1 (one (token 44)) "stray" "x" 0 0 (none ()) 8) "GRDNFIL8") == std.fs.Damaged
+  fs_client.body trunk "before" "1"
+  let info = fs_project_branches.entry s "Main"
+  assert info.file == std.fs.MAIN
 }
 
 -- A refused trailer leaves nothing staged.
@@ -234,61 +259,162 @@ fn labelled = {
   fs_client.save theirs "new" "kept" 15
 }
 
--- The owner deletes Main while somebody else puts a file under it.
-fn orphaned s ref std.fs.Session, trunk ref std.fs.Session, main int = {
-  let gone = std.fs.open s "Main" std.fs.READ (std.fs.any ())
-  assert (std.fs.delete s gone.file (fs_client.id 16)).status == std.fs.Ok
-  assert deliver 30 (small 30 1004 main (one (started ())) "note" "z" 0 0 (none ()) 8) == std.fs.Ok
-  fs_client.body trunk "before" "1"
-  let f = fs_client.opened trunk "before" std.fs.WRITE (std.fs.any ())
-  assert (std.fs.close trunk f std.fs.SYNC (fs_client.id 17)).status == std.fs.Missing
+-- The owner deletes a branch while somebody else puts a file under it.
+fn orphaned s ref std.fs.Session, trunk ref std.fs.Session = {
+  let file = (fs_project_branches.fork s "Shelf" (fs_project_branches.selected trunk) 16).file
+  let seen = last ()
+  var v = fs_project_branches.view file
+  close s "Shelf" 17
+  assert deliver 130 (small 130 1004 file (one seen) "note" "z" 0 0 (none ()) 8) == std.fs.Ok
+  fs_client.body v "before" "1"
+  let f = fs_client.opened v "before" std.fs.WRITE (std.fs.any ())
+  assert (std.fs.close v f std.fs.SYNC (fs_client.id 18)).status == std.fs.Missing
+  -- What is left is a folder, which can't become a branch again.
+  let w = fs_client.opened s "Shelf" std.fs.WRITE (std.fs.any ())
+  fs_client.put s w 0 "GRDNREV2"
+  assert (std.fs.close s w std.fs.SYNC (fs_client.id 19)).status == std.fs.Invalid
 }
 
--- A rename by somebody who knew only the first save brings a closed branch
--- back without the second. Its open view follows, and so does the journal.
-fn revived s ref std.fs.Session, trunk ref std.fs.Session = {
-  let file = (fs_project_branches.fork s "Revived" (fs_project_branches.selected trunk) 30).file
+-- Main is renamed like any branch. Nobody closes it, here or elsewhere.
+fn permanent s ref std.fs.Session = {
+  let source = std.fs.open s "Main" std.fs.READ (std.fs.any ())
+  let top = std.fs.lookup s 1
+  assert (std.fs.move s source top "Weather" 0 (fs_client.id 40)).status == std.fs.Ok
+  let main = std.fs.lookup s std.fs.MAIN
+  assert main.status == std.fs.Ok && (std.fs.delete s main.file (fs_client.id 41)).status == std.fs.Invalid
+  var ids = buffer int
+  push ids std.fs.MAIN
+  assert deliver 153 (record main.info.revision 153 std.fs.DELETE std.fs.MAIN 0 0 (one (last ())) ids "" 0 0 (none ())) != std.fs.Ok
+  let _ = fs_project_branches.view std.fs.MAIN
+  let again = std.fs.open s "Weather" std.fs.READ (std.fs.any ())
+  assert (std.fs.move s again top "Main" 0 (fs_client.id 42)).status == std.fs.Ok
+}
+
+-- The first closed branch after this ID with saves that no close had seen.
+fn late s ref std.fs.Session, after int -> int, std.fs.Revision = {
+  let status, id, bytes = std.fs.late s after
+  assert status == (if id == 0 then std.fs.Missing else std.fs.Ok)
+  return id, bytes
+}
+
+fn close s ref std.fs.Session, name str, n u64 = {
+  let gone = std.fs.open s name std.fs.READ (std.fs.any ())
+  assert (std.fs.delete s gone.file (fs_client.id n)).status == std.fs.Ok
+}
+
+fn missing s ref std.fs.Session, file int = {
+  assert (std.fs.lookup s file).status == std.fs.Missing
+  let status, none = std.fs.branch (ref fs_project_branches.root) file
+  assert status == std.fs.Missing
+  if let _ = none then panic "a closed branch opened"
+}
+
+-- A close is final. A rename and a save by somebody who had not heard of it
+-- are kept, and neither brings the branch back. The save can be found by the
+-- old ID and goes on under a new one, which may have the old name.
+fn closed s ref std.fs.Session, trunk ref std.fs.Session = {
+  let file = (fs_project_branches.fork s "Draft" (fs_project_branches.selected trunk) 30).file
   var v = fs_project_branches.view file
   fs_client.save v "d/x" "1" 31
   let seen = last ()
+  var save = seen
+  save.serial = save.serial - sys.fs.collection.CATALOG
   fs_client.save v "d/y" "2" 32
-  let gone = std.fs.open s "Revived" std.fs.READ (std.fs.any ())
-  assert (std.fs.delete s gone.file (fs_client.id 33)).status == std.fs.Ok
+  close s "Draft" 33
+  let nothing, _ = late s 0
+  assert nothing == 0
   assert deliver 40 (record { } 40 std.fs.MOVE file 1 0 (one seen) (buffer int) "Back" 0 0 (none ())) == std.fs.Ok
-  assert (std.fs.open v "d/y" std.fs.READ (std.fs.any ())).status == std.fs.Missing
-  let d = std.fs.open v "d" std.fs.READ (std.fs.any ())
-  assert (std.fs.delete v d.file (fs_client.id 34)).status == std.fs.Ok
+  missing s file
+  let renamed, _ = late s 0
+  assert renamed == 0
+  assert deliver 48 (small 48 1007 1 (one save) "z" "late" file 9 (one seen) 8) == std.fs.Ok
+  missing s file
+  let id, bytes = late s 0
+  assert id == file
+  let past, _ = late s file
+  assert past == 0
+  let status, pinned = std.fs.exact (ref fs_project_branches.root) (sha256 bytes)
+  assert status == std.fs.Ok
+  var kept = try pinned
+  fs_client.body kept "d/x" "1"
+  fs_client.body kept "z" "late"
+  assert (std.fs.open kept "d/y" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  -- A session from before the close still reads what it had, and saves nothing.
+  fs_client.body v "d/y" "2"
+  let f = fs_client.opened v "d/y" std.fs.WRITE (std.fs.any ())
+  assert (std.fs.close v f std.fs.SYNC (fs_client.id 34)).status == std.fs.Missing
+  let next = (fs_project_branches.fork s "Draft" bytes 35).file
+  assert next != file
+  missing s file
+  var on = fs_project_branches.view next
+  fs_client.body on "z" "late"
+  let taken, _ = late s 0
+  assert taken == 0
+  -- Closing what was made of it gives it up.
+  close s "Draft" 36
+  let given, _ = late s 0
+  assert given == 0
 }
 
--- A save arrives while its branch is undecided, and a delete of the ordinary
--- body then decides. The view had to wait for that save's file.
-fn undecided = {
+-- A branch has a concurrent ordinary body, which makes it undecided. Somebody
+-- who saw only that body deletes the file. The branch is closed, and what was
+-- saved on it is late.
+fn undecided s ref std.fs.Session = {
   assert deliver 41 (small 41 1005 1 (none ()) "undecided" "x" 0 0 (none ()) 8) == std.fs.Ok
   assert deliver 42 (small 42 1005 0 (one (event 41)) "" "GRDNREV2" 0 0 (none ()) 8) == std.fs.Ok
   var v = fs_project_branches.view 1005
   assert deliver 43 (small 43 1005 0 (one (event 41)) "" "y" 0 0 (none ()) 8) == std.fs.Ok
   assert deliver 44 (small 44 1006 1 (none ()) "f" "v" 1005 9 (one (event 42)) 8) == std.fs.Ok
+  assert deliver 49 (small 49 1008 1 (none ()) "g" "w" 1005 9 (one (event 42)) 8) == std.fs.Ok
   assert (std.fs.open v "f" std.fs.READ (std.fs.any ())).status == std.fs.Missing
   var ids = buffer int
   push ids 1005
   assert deliver 45 (record (token 43) 45 std.fs.DELETE 1005 0 0 (one (event 43)) ids "" 0 0 (none ())) == std.fs.Ok
-  fs_client.body v "f" "v"
+  missing s 1005
+  unseen s
+}
+
+fn unseen s ref std.fs.Session = {
+  let id, bytes = late s 0
+  assert id == 1005
+  let status, pinned = std.fs.exact (ref fs_project_branches.root) (sha256 bytes)
+  assert status == std.fs.Ok
+  var kept = try pinned
+  fs_client.body kept "f" "v"
+  fs_client.body kept "g" "w"
+}
+
+-- Records that name a revision's body without its bytes, before and after a
+-- record that has them. Neither had seen that record, so neither is a branch.
+fn unordered = {
+  let x = std.fs.blobinfo 1 5 6 (sha256 "x")
+  let bytes = sys.fs.revision.single (token 44)
+  let d = std.fs.blobinfo 32 5 6 (sha256 bytes)
+  -- The records' author has sent these contents ahead.
+  assert sys.fs.blobs.begin 32 == sys.fs.blobs.Ok && sys.fs.blobs.append bytes == sys.fs.blobs.Ok
+  assert sys.fs.blobs.same (sys.fs.blobs.finish 5 6 true).pin.id (sha256 d)
+  for i in 0..2 {
+    let n = 60 + 10 * i
+    assert deliver n (large n (1011 + i) 1 3 (none ()) x (if i == 0 then "early" else "late") "k") == std.fs.Ok
+    if i == 1 then assert deliver 66 (small 66 1013 1 (none ()) "names it" bytes 0 0 (none ()) 8) == std.fs.Ok
+    assert deliver (n + 1) (large (n + 1) (1011 + i) 0 1 (one (event n)) d "" "k") == std.fs.Ok
+  }
+  for file in 1011..1013 {
+    let status, none = std.fs.branch (ref fs_project_branches.root) file
+    assert status == std.fs.Invalid
+    if let _ = none then panic "a branch from somebody else's bytes"
+  }
+  let _ = fs_project_branches.view 1013
 }
 
 -- A refused revision is forgotten. A later record that names its descriptor
 -- names nothing.
-fn refusedbody trunk ref std.fs.Session, main int = {
+fn refusedbody trunk ref std.fs.Session, seen std.fs.Token = {
   let body = sys.fs.revision.single (token 44)
   let d = std.fs.blobinfo 32 5 6 (sha256 body)
-  assert deliver 46 (small 46 main 0 (one (started ())) "" body 0 0 (none ()) 8) != std.fs.Ok
+  assert deliver 46 (small 46 std.fs.MAIN 0 (one seen) "" body 0 0 (none ()) 8) != std.fs.Ok
   assert deliver 47 (large 47 1005 0 1 (one (event 44)) d "" "") != std.fs.Ok
   fs_client.body trunk "before" "1"
-}
-
--- The founding event of this project.
-fn started -> std.fs.Token = {
-  for g in sys.fs.publication.groups { if sys.fs.collection.catalogued g.edit.stamp then return sys.fs.publication.token g.edit.stamp }
-  panic "no founding"
 }
 
 fn faults = {
@@ -297,13 +423,17 @@ fn faults = {
   var trunk = fs_project_branches.view main.file
   trailer ()
   fs_client.save trunk "before" "1" 10
+  let seen = last ()
   planted trunk
   mixed s
   labelled ()
-  revived s trunk
-  undecided ()
-  refusedbody trunk main.file
-  orphaned s trunk main.file
+  closed s trunk
+  undecided s
+  refusedbody trunk seen
+  unordered ()
+  orphaned s trunk
+  older s trunk
+  permanent s
 }
 
 fn finished = {
@@ -312,15 +442,16 @@ fn finished = {
   var labelled = fs_project_branches.view 1003
   fs_client.body labelled "new" "kept"
   var s = fs_project_branches.catalogue ()
-  var back = fs_project_branches.view (fs_project_branches.entry s "Back").file
-  fs_client.body back "before" "1"
-  assert (std.fs.open back "d" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  assert (std.fs.open s "Draft" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  assert (std.fs.open s "Back" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+  missing s 1005
+  unseen s
 }
 
 fn main = {
   let stage = fs_project_branches.next 2
   let kind = if stage == 0 then sys.fs.MOUNT_PROJECT else sys.fs.MOUNT_COLLECTION
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-records!") kind stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-records!") kind stage 100
   match stage {
     0 => plain ()
     1 => faults ()

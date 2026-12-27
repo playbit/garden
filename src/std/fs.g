@@ -41,7 +41,12 @@ const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
 const SNAPSHOT int = 46
 const REVISION int = 47
+const LATE int = 1
 const PATH_MAX int = 4096
+
+-- The branch that every project has. It can be renamed and never closed.
+const MAIN int = 9223372036854775807
+
 const PART int = 2048
 const CHUNK int = 256
 const WINDOW int = 2097152
@@ -184,6 +189,18 @@ fn revision s ref Session -> Status, Revision = {
   if r.count < 0 || r.count > 80 then return Damaged, bytes
   for b in r.data[0..r.count] { push bytes b }
   return r.status, bytes
+}
+
+-- The first closed branch after a File ID that has late saves, ones no close
+-- of it had seen, and the revision they make up. Missing says there is none.
+-- Start at zero and pass the last ID on. A closed branch stays closed: create
+-- another with this body to go on from it, which also ends its place here.
+fn late catalogue ref Session, after int -> Status, int, Revision = {
+  let r = call catalogue { op = REVISION, mode = LATE, offset = after }
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, 0, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, r.info.file, bytes
 }
 
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0

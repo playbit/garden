@@ -24,7 +24,7 @@ spec = importlib.util.spec_from_file_location("fs_peer", ROOT / "tests/fs-peer.p
 fs_peer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fs_peer)
 
-PROJECT = "project:" + bytes(range(1, 17)).hex()
+PROJECT = "project:" + bytes(range(1, 17)).hex() + ":branches"
 FAULT = re.compile(r"assert failed|bedrock: cell \d+: fault:|init: FAILED|panic:|fspeer: refused\r?\n")
 SEED = "100-109"
 CLEAN = (0, 0), (0, 0)
@@ -213,7 +213,7 @@ def story(tmp, programs, *, stops=None, **options):
     tmp.mkdir()
     alice = Person(tmp, "alice", 1000)
     alice.range = SEED
-    alice.alone(programs[0], "branches:" + SEED)
+    alice.alone(programs[0], SEED)
     alice.range = "1000-1099"
     # A second mount on Alice's disk keeps her Clock project to itself.
     private = attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program="fs_project_clock")

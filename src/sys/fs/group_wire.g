@@ -26,14 +26,15 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   if let body = c.inlinebody then return compact.install c saved ctx body sync
   var deps = buffer std.fs.Token
   var tail = buffer byte
+  let tagged = collection.active && !c.link.plain
   if collection.active then {
     for k in 0..c.deps.len { push deps c.deps[c.deps.len - 1 - k] }
-    tail = trailer (ref c.link) 7
+    if tagged then tail = trailer (ref c.link) 7
   } else for dep in ctx {
     push deps (publication.token dep)
   }
   var header = arr HEADER byte
-  store header 0 (load u64 (if collection.active then "GRDNFIL9" else "GRDNFIL7") 0)
+  store header 0 (load u64 (if tagged then "GRDNFIL9" else "GRDNFIL7") 0)
   store header 8 saved.request
   store header 24 filesystem
   store header 40 c.stamp
@@ -88,6 +89,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
 
 -- Mounted groups have no missing dependencies. Each ancestor must
 -- precede its descendant on the wire, even after a different replay order.
+-- Missing names a received group whose ancestor has yet to arrive.
 fn unpack k str, size int, extent int, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   var header = arr HEADER byte
@@ -221,6 +223,10 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     if read != fs.Ok then return read
   }
   let branched = blobs.same magic "GRDNFIL9"
+  if branched then {
+    let started = collection.begin ()
+    if started != fs.Ok then return started
+  }
   var payload = size
   var small = packet.len != 0
   if branched then {
@@ -235,6 +241,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   let decoded = if small then compact.unpack packet[0..payload] c saved ctx else unpack k payload size c saved ctx
   let receiving = k.len == 0
   if receiving && packet.len == 0 then { assert recordfinish "" == 0 }
+  if decoded == fs.Missing && !receiving then return fs.Damaged
   if decoded != fs.Ok then return decoded
   if receiving then {
     if grant.pulling != 1 || saved.grant != grant.scope || c.stamp.epoch[0] != grant.author[0] || c.stamp.epoch[1] != grant.author[1] then return fs.Denied
@@ -242,12 +249,17 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
       if row.info.file < grant.first || row.info.file > grant.last then return fs.Denied
     }
   }
-  if !branched then {
-    if collection.active then return if receiving then fs.Denied else fs.Damaged
+  if !branched && !collection.active then {
     var e = publication.event c.stamp ctx
     var base = publication.rows
     if ctx.len != publication.groups.len && !authored (ref c) ctx base then return fs.Damaged
     return publication.apply base e (ref c) (ref saved) receiving receiving
+  }
+  if !branched then {
+    let entryctx = collection.mainctx ctx
+    c.link = collection.Link { branch = fs.MAIN, parents = compact.parents entryctx, plain = true }
+    let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
+    return if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
   }
   c.link = trail
   var wire = buffer byte
@@ -259,15 +271,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   var entryctx = buffer resolver.Stamp
   let known = compact.expand wire trail.parents.len entryctx
   if known != fs.Ok then return known
-  let first = !collection.active
-  if first then {
-    var body = buffer byte
-    if let bytes = c.inlinebody then { for b in bytes { push body b } }
-    let started = collection.begin body receiving
-    if started != fs.Ok then return started
-  }
   let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
-  if first then if result == fs.Ok then collection.adopt c.file else collection.abandon ()
   if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
 }
 
