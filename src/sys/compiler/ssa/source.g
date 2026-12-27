@@ -1689,7 +1689,7 @@ fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, w
   if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
     let slot = tree.refs[int place.token]
     if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
-    let wrapped = !through_ref && slot > ADDRESS && (instance.outer t inferred[int n.a]).kind == types.Optional
+    let wrapped = !through_ref && (instance.outer t inferred[int n.a]).kind == types.Optional
     if !wrapped && (slot > ADDRESS || built_there tree t n.b rhs_type) then initializer = n.b
     if through_ref then push writes Write { n.b, slot }
   }
@@ -3557,7 +3557,9 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if stack.len == 0 then return "unsupported option use"
       let parent = tree.nodes[int stack[stack.len - 1].node]
       var consumer = stack.len - 1
-      while consumer > 0 && stack[consumer].phase == 0 { consumer = consumer - 1 }
+      while consumer > 0 && (stack[consumer].phase == 0 || stack[consumer].node == 0 && stack[consumer].phase < -2) {
+        consumer = consumer - 1
+      }
       let origin = tree.nodes[int stack[consumer].node]
       let store = resolve.invocation tree.nodes origin
       if (origin.kind == parse.Prefix && origin.flags == 1 && n.next == 0 || store.kind == parse.Let && store.b == id) && writes[int id] != BORROW_HANDLE then {
@@ -5207,7 +5209,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     }
     if part.kind != types.Optional then return "unsupported option field"
     let parent = if stack.len == 0 then parse.Node { kind = parse.Return } else tree.nodes[int stack[stack.len - 1].node]
-    if use_flags == BORROW_HANDLE || (parent.kind == parse.If || parent.kind == parse.Assert) && parent.a == id then put s addr else {
+    if use_flags == BORROW_HANDLE || (parent.kind == parse.If || parent.kind == parse.Assert || parent.kind == parse.Match && !binds_payload tree parent) && parent.a == id then put s addr else {
       var next = stack.len
       while next > 1 && (stack[next - 1].phase == 0 || stack[next - 1].node == 0 && stack[next - 1].phase < -2) {
         next = next - 1
@@ -6731,6 +6733,15 @@ fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32,
   ""
 }
 
+-- Put a record into an option that is kept in a data stack.
+fn wrap_record f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, home int, value int -> bool = {
+  if !place_record f s imports item home 0 then return false
+  let dst = s.stack[s.count - 1]
+  aggregate.store_value f s dst (emit f s { op = CONST, ty = BOOL, imm = 1 })
+  let desc = int imports.descriptors[int (instance.outer t item.a).plain]
+  desc >= layout.FIRST && holder.assign_with f s imports.desc imports.assign desc (aggregate.address f s dst 8) value
+}
+
 -- Assign through a named place. A local sequence keeps its assigned
 -- stack when a receive replaces the previous value in a loop.
 -- The RHS can read or replace this global. Drop the current
@@ -6742,6 +6753,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
   let lhs = instance.outer t inferred[int n.a]
   if owned_array t lhs then return "unsupported owner array assignment"
   if stack_record t lhs then {
+    let wraps = optional_record_stack t lhs && (instance.outer t inferred[int n.b]).plain == (instance.outer t lhs.a).plain
     if owns_fields t lhs && tree.refs[int place.token] > ADDRESS && tree.nodes[int n.b].kind != parse.Construct then return "unsupported owner assignment"
     let slot = tree.refs[int place.token]
     if slot <= ADDRESS then {
@@ -6763,7 +6775,9 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
           let previous, _ = global_place f s g false
           if !release_value f s imports tree t lhs (aggregate.read f s previous PTR) then return "global release capacity"
         }
-        if !built_there tree t n.b lhs && !place_record f s imports lhs (0 - int g.stack) (take s) then return "global record copy capacity"
+        if wraps then {
+          if !wrap_record f s imports t lhs (0 - int g.stack) (take s) then return "option payload capacity"
+        } else if !built_there tree t n.b lhs && !place_record f s imports lhs (0 - int g.stack) (take s) then return "global record copy capacity"
         let base, _ = global_place f s g false
         aggregate.store_value f s base (take s)
       }
@@ -6784,14 +6798,9 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
       let issue = receive_array f s pool imports tree t (instance.outer t lhs.a) (imports.base + int homes[local]) 8
       if issue.len != 0 then return issue
       s.path.slots[local] = take s
-    } else if optional_record_stack t lhs && (instance.outer t inferred[int n.b]).plain == (instance.outer t lhs.a).plain then {
-      let value = take s
-      if !place_record f s imports lhs (int homes[local]) 0 then return "option assignment capacity"
-      let dst = take s
-      aggregate.store_value f s dst (emit f s { op = CONST, ty = BOOL, imm = 1 })
-      let desc = int imports.descriptors[int (instance.outer t lhs.a).plain]
-      if desc < layout.FIRST || !holder.assign_with f s imports.desc imports.assign desc (aggregate.address f s dst 8) value then return "option payload capacity"
-      s.path.slots[local] = dst
+    } else if wraps then {
+      if !wrap_record f s imports t lhs (int homes[local]) (take s) then return "option payload capacity"
+      s.path.slots[local] = take s
     } else {
       if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
       s.path.slots[local] = take s
@@ -7289,6 +7298,16 @@ fn makes_record tree ref types.Source, n parse.Node -> bool = {
 }
 
 fn optional_record t ref types.Table, item types.Type -> bool = item.kind == types.Optional && owns_fields t (instance.outer t item.a)
+
+-- A match takes its subject only when an arm names the payload.
+fn binds_payload tree ref types.Source, n parse.Node -> bool = {
+  var arm = n.b
+  while arm != 0 {
+    if tree.nodes[int arm].a != 0 then return true
+    arm = tree.nodes[int arm].next
+  }
+  false
+}
 
 -- An option whose handle, task or record must be released once. Every
 -- binding of one retains it and every move out clears its live flag.

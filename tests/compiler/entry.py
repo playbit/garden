@@ -2306,7 +2306,7 @@ fn main = {
                   'yield (); assert look (ref x); assert if x then true else false; put (ref x) None; assert if x then false else true; '
                   'let p = ref x; p = Some (spawn coro work (clone port) (clone out) i); yield (); '
                   'var y = none (); match x { Some t => y = Some t; None => panic "lost" }; '
-                  'var r = R { i, y }; y = None; let z, n = take (ref r); r.worker = None; yield (); '
+                  'var r = R { i, y }; y = None; match r.worker { None => panic "lost"; _ => { } }; let z, n = take (ref r); r.worker = None; yield (); '
                   'try send gate 1; assert try recv input == n + 1; assert if z then true else false } }'))
     # An optional record with a string keeps its value in a data stack.
     tasks.append(("task_replace_text", work + 'type R = rec n int, worker opt task int, text str\n'
@@ -2318,11 +2318,14 @@ fn main = {
                   'put (ref x) (clone port) (clone out) 1000; yield (); '
                   'var y = make (clone port) (clone out) 1000; yield (); y = None; x = None; '
                   'y = make (clone port) (clone out) i; yield (); try send gate 1; '
-                  'assert try recv input == i + 1; if y then { } } }'))
+                  'assert try recv input == i + 1; if y then { }; '
+                  'let t = Some (spawn coro work (clone port) (clone out) i); let q = R { i, t, "abc" }; yield (); '
+                  'try send gate 1; assert try recv input == q.n + 1 } }'))
     # The record is built apart from the option that it goes into.
     tasks.append(("option_wraps", 'type C = rec n int, text str\nfn make n int -> opt C = Some C { n, "abc" }\n'
-                  'fn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; '
-                  'if let c = x then assert c.n == i && c.text.len == 4 else panic "none" } }'))
+                  'global g opt C\nfn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; g = C { i, "wxyz" }; '
+                  'if let c = x then assert c.n == i && c.text.len == 4 else panic "none"; '
+                  'if let c = g then assert c.n == i && c.text.len == 4 else panic "none" } }'))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program.
