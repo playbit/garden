@@ -70,10 +70,12 @@ let agentEffort = "high"
 // tool and argument that names a file or a directory of the Mac:
 // garden_src's import and export, garden_input's file, garden_screenshot's
 // save, push, load, stage and boot (mcp.swift, graphRefusal).
-let allowedTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file",
-                    "thread_save", "src", "apps", "cells", "caps", "spaces", "tree",
+let allowedTools = ["threads", "thread_read", "thread_say", "thread_set", "src", "apps", "cells", "caps", "spaces", "tree",
                     "console", "binaries", "roots", "instances", "start", "stop", "pause", "resume", "screenshot", "pixels", "input",
                     "build", "run"]
+// The tools for the conversation of a project's branch. Input would let the
+// agent press Let Agents Edit itself, and nothing here starts a program.
+let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "src"]
 let refusedTools = ["boot", "halt", "stage", "try", "activate", "good", "pin", "unpin", "collect", "push", "load",
                     "thread_agent", "thread_activity"]
 
@@ -463,11 +465,12 @@ final class AgentService {
             newId = UUID().uuidString.lowercased()
             sessionFlag = ["--session-id", newId!]
         }
+        let project = t.ref.isEmpty
         let p = Process()
         p.executableURL = URL(fileURLWithPath: harness.path!)
-        p.arguments = ["-p", t.ref.isEmpty ? projectPrompt(t) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
+        p.arguments = ["-p", project ? projectPrompt(t) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
                        "--mcp-config", state + "/mcp.json", "--strict-mcp-config",
-                       "--tools", "", "--allowedTools", allowedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
+                       "--tools", "", "--allowedTools", (project ? projectTools : allowedTools).map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--disallowedTools", refusedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--output-format", "stream-json", "--verbose"] + sessionFlag
         p.currentDirectoryURL = URL(fileURLWithPath: state)

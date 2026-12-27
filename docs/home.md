@@ -2146,11 +2146,14 @@ saved while apart has two versions, and an agent cannot read it until
 they are joined. An agent cannot build or run these files, delete one,
 or make or close a branch.
 
-**Debt:** an agent that the service runs for any conversation also has
-`garden_input`, with which it can press what a person can, this button
-included. The grant therefore holds against an agent's mistakes and
-against any other client of the files requests, but not against one that
-sets out to press it.
+An agent that the service starts for such a conversation has these three
+tools, the conversation's own and `garden_src`. It cannot press buttons
+or start programs.
+
+**Debt:** in a conversation about Garden's own source the agent also has
+`garden_input`, with which it can press what a person can, **Let Agents
+Edit** included. So can any program on the Mac that may use the agent
+port. The grant does not hold against one that sets out to press it.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
