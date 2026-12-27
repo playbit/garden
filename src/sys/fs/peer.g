@@ -216,11 +216,11 @@ fn seal size int, created int, modified int -> bool = {
 
 -- The barrier after the record's own commit covers these bytes. If they
 -- cannot be kept, the record's next offer finds no room.
+-- A close can have spent the reserve while the parts came.
 fn keep -> bool = {
   let d = incoming.descriptor
   let size = load int d 8
   if received != size then return false
-  -- A close can have spent the reserve while the parts came.
   if !unstored && (collection.active && retention.reserve () < 0 || !seal size (load int d 16) (load int d 24)) then abandon ()
   incoming = blobs.Pin { }
   received = 0
