@@ -52,7 +52,7 @@ every start and end. It agreed with the compiler's report in each state.
 | Channels in Home, six drawings and a theme | 75 | 73 |
 | Memory held, no drawing | 202.8 MiB | 192.8 MiB |
 | Memory held, six drawings | 413.7 MiB | 404.5 MiB |
-| Home's binary, December 27 | 3,191,420 | 3,166,404 |
+| Home's binary, December 27 | 3,191,420 | 3,190,052 |
 | Program built on the device | 173,432 | 114,824, run once a document |
 
 The source did not shrink. `document.g` went from 323 to 412 lines of
