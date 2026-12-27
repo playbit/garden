@@ -27,7 +27,7 @@
 #define EMIT_TYPES_MAX (2u << 20)  /* the C types of one program */
 #define EMIT_DECLS_MAX (1u << 20)  /* its prototypes and globals */
 #define EMIT_CODE_MAX  (13u << 20) /* its functions: the C is at most 16x the source */
-#define EMIT_FRAME_MAX (1u << 20)  /* the fields of one coroutine's frame */
+#define EMIT_FRAME_MAX (2u << 20)  /* the fields of one coroutine's frame */
 #define CX_MAX         256u        /* one C expression, a name or a place */
 #define CWORD_MAX      32u   /* a G name in C: itself, or a longer one's short form (tok_cstr) */
 #define CNAME_MAX      40u   /* a definition's: a CWORD_MAX and what def_cstr puts before it */
@@ -53,7 +53,7 @@ _Static_assert(
 /* The set of a frame's field names (cvar): more slots than the frame's
  * text holds fields, a field's line being 9 bytes or more, "    T x;\n",
  * so that it never fills. */
-#define FRAME_FIELDS_SLOTS (1u << 17)
+#define FRAME_FIELDS_SLOTS (1u << 18)
 _Static_assert(
     FRAME_FIELDS_SLOTS > EMIT_FRAME_MAX / 9 && (FRAME_FIELDS_SLOTS & (FRAME_FIELDS_SLOTS - 1)) == 0,
     "the set of a frame's field names never fills, and a mask indexes it");
