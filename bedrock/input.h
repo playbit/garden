@@ -8,6 +8,7 @@
 #ifndef BEDROCK_INPUT_H
 #define BEDROCK_INPUT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/sys.h"
@@ -25,6 +26,8 @@ void input_probe_panel(void);
  * register available devices with the main thread's wait. Arm the
  * discovery timer unless the Mac port is ready or the table is full. */
 void input_open(const struct display_mode* mode);
+/* Physical panel only, after the first scan and before selection, without the lock. */
+bool input_boot_previous(void);
 /* Once, before the cells run. Only needed if discovery is still pending. */
 void input_thread_start(void);
 /* A descriptor of the main thread's wait is readable: a device's events,

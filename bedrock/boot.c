@@ -984,10 +984,10 @@ static void say_root(void) {
     print_str(BEDROCK_STDERR, "\n");
 }
 
-void boot_root_choose(void) {
+void boot_root_choose(int previous) {
     uint32_t    space = boot_space_index();
     const char* again = word("slot=");
-    const char* system = word("system=");
+    const char* system = previous ? "previous" : word("system=");
     uint32_t    k =
         again != NULL ? choose_again(space, again)
         : system != NULL

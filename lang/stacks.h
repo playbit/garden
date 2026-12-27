@@ -242,7 +242,6 @@ struct stacks {
     uint8_t          tuple_part;   /* walking a tuple field which can carry stack storage */
     uint8_t          stored_tuple; /* a binding may keep result pointers past a statement */
     uint32_t         root_slot[ROOT_SLOTS]; /* the roots by their keys' hash, 0 empty */
-    uint32_t         root_taken[DEFS_MAX];  /* the slots taken, emptied after the check */
     /* the walk of one instance */
     struct wbind binds[SCOPE_MAX];
     uint32_t     bind_count;

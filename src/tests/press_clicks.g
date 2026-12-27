@@ -20,7 +20,10 @@
 -- at its left edge and then at its right, put the caret where one click
 -- at the right edge does: the second lands on the text as shown, not as
 -- the first click scrolled it. 127 keys and a click leave no press
--- held either. No compositor:
+-- held either. A click whose release says that a program had a hand in it,
+-- as an agent has with INPUT_WRITE, says so (written), and the person's
+-- after it does not.
+-- No compositor:
 -- ./run.sh incognito=1 _build/tests/press_clicks.g.bin
 -- run: press_clicks: next frame: 1 click, due true
 -- run: press_clicks: next frame: 2 clicks, due true
@@ -39,11 +42,13 @@
 -- run: press_clicks: 63 clicks, x, a click: 63 clicked, held false, due false
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: press_clicks: 127 keys, then a click: held false, due false
+-- run: press_clicks: written clicks: 01010
 
 global button u32
 global fielda u32
 global fieldb u32
 global clicks int
+global said bool
 global redescribe bool
 global a std.ui.Field
 global atext arr 256 byte = arr 256 byte
@@ -99,6 +104,31 @@ fn main = {
   for _ in 0..8 { if ui.changed then frame () }
   print "press_clicks: 127 keys, then a click: held " (ui.held != 0) ", due " ui.changed "\n"
   assert ui.held == 0 && !ui.changed
+  writing ()
+}
+
+-- Clicks by a person and by a program, each alone and then the two before
+-- one description: 1 for one that says a program had a hand in it. The
+-- desktop decides which do, and says so on the release.
+fn writing = {
+  print "press_clicks: written clicks: "
+  said = true
+  click button
+  settle ()
+  written button
+  settle ()
+  click button
+  written button
+  click button
+  settle ()
+  print "\n"
+  assert std.ui.held == 0
+  said = false
+}
+
+fn written node u32 = {
+  by node std.scene.PointerDown true
+  by node std.scene.PointerUp true
 }
 
 -- Two fields and a key, before one description, in three orders; a key
@@ -251,7 +281,8 @@ fn click node u32 = {
   pointer node std.scene.PointerUp
 }
 
-fn pointer node u32, what std.scene.PointerAction = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4 })
+fn pointer node u32, what std.scene.PointerAction = by node what false
+fn by node u32, what std.scene.PointerAction, written bool = std.ui.handle (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = node, button = std.scene.BUTTON_LEFT, x = 4, y = 4, flags = (if written then sys.BUTTON_WRITTEN else 0) })
 
 fn pressx = {
   var k = std.scene.Key { kind = std.scene.MsgKey, code = 45, value = std.scene.KeyDown, logical = 120, textsize = 1 }
@@ -312,5 +343,6 @@ fn view = {
   let _ = ui.field 3 (ref b) btext { w = int BWIDTH, h = 24 } INK
   if !p.clicked then return
   clicks = clicks + 1
+  if said then print (if p.written then 1 else 0)
   if redescribe then ui.again ()
 }

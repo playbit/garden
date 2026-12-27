@@ -1380,8 +1380,11 @@ void input_pointer(int32_t* x, int32_t* y) {
 
 static struct input_keys input_modifiers;
 
+static struct sys_input last_input;
+
 void input_inject(struct sys_input* r) {
     input_key_resolve(r, &input_modifiers);
+    last_input = *r;
     if (bedrock_input_holder != NULL)
         cell_input(bedrock_input_holder, r);
 }
@@ -5013,6 +5016,18 @@ static void caret_rights(void) {
     r.wheel_phase = 0;
     q.b = put(a, &r, sizeof r);
     CHECK(mail_op(0, q) == SYS_E_INVALID);
+    /* Only Bedrock says that a button was written. */
+    r = (struct sys_input){
+        .kind = SYS_INPUT_BUTTON, .code = SYS_BUTTON_LEFT, .button_flags = SYS_BUTTON_WRITTEN
+    };
+    q.b = put(a, &r, sizeof r);
+    CHECK(mail_op(0, q) == SYS_E_INVALID);
+    r.button_flags = 0;
+    q.b = put(a, &r, sizeof r);
+    struct cell* holder = bedrock_input_holder;
+    bedrock_input_holder = NULL; /* the record alone, with no event to take */
+    CHECK(mail_op(0, q) == 1 && last_input.button_flags == SYS_BUTTON_WRITTEN);
+    bedrock_input_holder = holder;
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)reader }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)writer }) == 0);
 }

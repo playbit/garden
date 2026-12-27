@@ -100,13 +100,13 @@ static void install_compiler_key(int64_t dir) {
         ((volatile uint8_t*)key)[i] = 0;
 }
 
-static void* open_sd_store(const char* path, bool installed, uint64_t* size) {
+static void* open_sd_store(const char* path, const char* directory, uint64_t* size) {
     mount_sd();
     int64_t dir = LINUX_AT_FDCWD;
-    if (installed) {
+    if (directory) {
         dir = linux_openat(
             LINUX_AT_FDCWD,
-            "/sd/garden-dev",
+            directory,
             LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW | 0x4000 /* arm64 O_DIRECTORY */);
         if (dir < 0)
             bedrock_die("store: missing desktop directory");
@@ -114,9 +114,9 @@ static void* open_sd_store(const char* path, bool installed, uint64_t* size) {
     }
     sd_fd = linux_openat(
         dir,
-        installed ? "store" : path,
+        directory ? "store" : path,
         LINUX_O_RDWR | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW);
-    if (installed && linux_close(dir) < 0)
+    if (directory && linux_close(dir) < 0)
         bedrock_die("store: closing desktop directory failed");
     if (linux_call6(LINUX_NR_umount2, (int64_t)(uintptr_t)"/sd", 2 /* MNT_DETACH */, 0, 0, 0, 0)
         < 0)
@@ -155,7 +155,12 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
     static const char sd[] = "/sd/garden.store";
     static const char installed[] = "/sd/garden-dev/store";
     static const char recovery[] = "/sd/garden-recovery.store";
-    bool              desktop = store_path(path, installed, sizeof installed);
+    static const char upgrade[] = "/sd/garden-dev-b/store";
+    const char*       desktop = NULL;
+    if (store_path(path, installed, sizeof installed))
+        desktop = "/sd/garden-dev";
+    else if (store_path(path, upgrade, sizeof upgrade))
+        desktop = "/sd/garden-dev-b";
     *format_empty = !desktop && !store_path(path, sd, sizeof sd)
                  && !store_path(path, recovery, sizeof recovery);
     if (!*format_empty)

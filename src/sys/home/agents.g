@@ -118,6 +118,7 @@ fn take g ref std.gateway.Gateway, e ref projects.Event = {
 
 -- ---- On the branch's page ----
 
+-- An agent may have the mouse and the keys too, but not this answer.
 fn view v int = {
   use std.ui
   if !offered v then return
@@ -129,9 +130,14 @@ fn view v int = {
         stop v
         ui.again ()
       }
-    } else if granted.len == LIMIT then ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet else if look.button 58 "Let Agents Edit" false then {
-      allow v
-      ui.again ()
+    } else if granted.len == LIMIT then ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet else {
+      let p = look.pushed 58 "Let Agents Edit" false
+      if p.clicked then {
+        if p.written then print "home: only a person can press Let Agents Edit\n" else {
+          allow v
+          ui.again ()
+        }
+      }
     }
   }
 }

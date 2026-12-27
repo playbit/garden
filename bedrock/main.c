@@ -2737,7 +2737,7 @@ _Noreturn void bedrock_halt(int again) {
         bedrock_die("bug: a halt without the lock");
     }
     if (again) {
-        restart("halt", false);
+        restart("halt", port_review);
     }
     reports();
     print_str(BEDROCK_STDERR, "bedrock: halt\n");
@@ -3338,8 +3338,8 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
         sim_store_check();
     }
     boot_foundation();
-    if (argc == 1) {
-        boot_root_choose(); /* a root of the boot space, or the power off */
+    if (argc == 1 && !installed_panel) {
+        boot_root_choose(0); /* a root of the boot space, or the power off */
     }
 }
 
@@ -3436,6 +3436,17 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     space_init();
     resources_init();
     devices_open(envp);
+    /* On the installed panel choose only after the physical touch scan.
+     * No attempt is charged for entering recovery or returning to Pi OS. */
+    if (port_review) {
+        bool previous = false;
+        if (!boot_again() && !env_value(envp, "system=") && !env_value(envp, "slot=")) {
+            bedrock_unlock();
+            previous = input_boot_previous();
+            bedrock_lock();
+        }
+        boot_root_choose(previous);
+    }
     if (bedrock_sim) {
         sim_port_open();
     }

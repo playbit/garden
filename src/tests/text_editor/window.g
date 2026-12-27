@@ -17,7 +17,7 @@ fn main startup std.start.Grants = {
   var name = buffer 255 byte
   for b in ICON { push name b }
   let ask, asks = channel sys.text_editor.Ask 1
-  let child = try spawn prog sys.text_editor.main sys.text_editor.Open { grant, try watch, target, name, try out, try inbox, asks }
+  let child = try spawn prog sys.text_editor.main sys.text_editor.Open { grant, try watch, target, name, try out, try inbox, asks, None, name }
   assert try await child == 0
   drop ask
   drop service

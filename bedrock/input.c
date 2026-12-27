@@ -1017,6 +1017,116 @@ static void review_interrupt(struct device* d, uint64_t now) {
     }
 }
 
+/* Only startup reads this menu, before cells, the agent and the scanner.
+ * Keep the three rows in sync with host/pi5/logo.swift. */
+enum boot_touch { CLEAR, CORNERS, CONTINUE, PREVIOUS, PI_OS, OTHER };
+
+static enum boot_touch boot_target(struct device* d) {
+    uint32_t n = 0, sides = 0;
+    int32_t  x = 0, y = 0;
+    for (uint32_t i = 0; i < SYS_TOUCH_SLOTS; i++) {
+        const struct sys_touch* p = &d->contacts.points[i];
+        if (!p->id)
+            continue;
+        uint32_t fraction;
+        x = scaled(p->x, &d->x, width, 0, &fraction);
+        y = scaled(p->y, &d->y, height, 0, &fraction);
+        if (y < 120)
+            sides |= x < 144 ? 1 : x >= 1136 ? 2 : 0;
+        n++;
+    }
+    if (!n)
+        return CLEAR;
+    if (n == 2 && sides == 3)
+        return CORNERS;
+    if (n == 1 && x >= 208 && x < 1072) {
+        if (y >= 204 && y < 304)
+            return CONTINUE;
+        if (y >= 332 && y < 432)
+            return PREVIOUS;
+        if (y >= 460 && y < 560)
+            return PI_OS;
+    }
+    return OTHER;
+}
+
+/* Require a lift after scanout, then a fresh down and up inside one row.
+ * No partial or lost report may authorize a return. A finite deadline
+ * also leaves time for the paired watchdog helper to start. */
+static enum boot_touch boot_menu(struct device* d) {
+    struct contacts*    t = &d->contacts;
+    enum boot_touch     held = OTHER;
+    uint64_t            visible = bedrock_now_ns() + 100000000;
+    uint64_t            deadline = visible + UINT64_C(10000000000);
+    struct linux_pollfd poll = { .fd = (int32_t)d->fd, .events = LINUX_POLLIN };
+    for (uint32_t i = 0; i < 16384; i++) {
+        uint64_t now = bedrock_now_ns();
+        if (now >= deadline)
+            break;
+        struct linux_timespec wait = {
+            .sec = (int64_t)((deadline - now) / 1000000000),
+            .nsec = (int64_t)((deadline - now) % 1000000000)
+        };
+        if (linux_ppoll(&poll, 1, &wait) != 1 || poll.revents != LINUX_POLLIN)
+            break;
+        struct input_event e;
+        if (linux_read(d->fd, &e, sizeof e) != sizeof e)
+            break;
+        if (e.type == EV_ABS)
+            contact_axis(t, e.code, e.value);
+        if (e.type != EV_SYN)
+            continue;
+        if (e.code == SYN_DROPPED)
+            break;
+        if (e.code != SYN_REPORT)
+            continue;
+        uint64_t        stamp = (uint64_t)e.sec * 1000000000 + (uint64_t)e.usec * 1000;
+        enum boot_touch hit = boot_target(d);
+        if (hit == CLEAR) {
+            if (held == CONTINUE || held == PREVIOUS || held == PI_OS)
+                return held;
+            held = CLEAR;
+        } else if (held == CLEAR && stamp >= visible && t->changed) {
+            held = hit;
+        } else if (hit != held || t->changed) {
+            held = OTHER;
+        }
+        t->changed = false;
+    }
+    return CONTINUE;
+}
+
+bool input_boot_previous(void) {
+    /* A controller already held at power-on may deliver its first report
+     * just after open. Wait at most four 60 Hz samples, only on cold entry. */
+    for (uint32_t i = 0; i < count; i++) {
+        struct device* d = &devices[i];
+        if (!d->review_panel || !d->contacts.enabled)
+            continue;
+        struct linux_timespec settle = { .nsec = 70000000 };
+        if (linux_ppoll(NULL, 0, &settle) < 0)
+            return false;
+        contacts_restore(d);
+        if (boot_target(d) != CORNERS)
+            return false;
+        display_recovery(true);
+        print_str(BEDROCK_STDERR, "operator: boot menu\n");
+        enum boot_touch choice = boot_menu(d);
+        if (choice == PI_OS) {
+            print_str(BEDROCK_STDERR, "operator: start Pi OS\n");
+            bedrock_lock();
+            bedrock_exit(0);
+        }
+        contacts_restore(d);
+        display_recovery(false);
+        print_str(
+            BEDROCK_STDERR,
+            choice == PREVIOUS ? "operator: previous desktop\n" : "operator: continue\n");
+        return choice == PREVIOUS;
+    }
+    return false;
+}
+
 enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
 
 static uint16_t review_target(int32_t x, int32_t y) {

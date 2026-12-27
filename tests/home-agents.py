@@ -7,14 +7,19 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
-from desktop.recovery import wait
+from desktop.recovery import wait, window_menu
 
 project = import_module("home-project")
 BUILD, ROOT = project.BUILD, project.ROOT
 project.CODES.update({",": (51, False), ".": (52, False)})
+# When a person presses, in milliseconds from Bedrock's start, and how long
+# after that again. Home has to show the branch's page by then.
+PRESS, GAP = 25000, 8000
+IGNORED = "home: only a person can press Let Agents Edit"
 STOPPED = "the person does not let agents edit this branch"
 
 
@@ -71,6 +76,59 @@ def write(d, text):
     d.see('"' + text)
 
 
+def allow(d, name):
+    """Let agents edit, which Home takes only from a person. What the test
+    presses with garden input is an agent's. A script that Bedrock replays from
+    its start counts as a person's, so Garden starts again with one. Such a
+    Garden builds nothing, and the grant is kept, so then it starts as usual."""
+    button = lambda tree: d.place(tree, "Let Agents Edit")
+    page(d, name)
+    d.click("Let Agents Edit")
+    wait(lambda: IGNORED in d.log(), "the ignored press")
+    at = button(d("tree"))
+    assert at and '"Stop Agents"' not in d("tree")
+    assert ": fault" not in d.log(), d.log()[-3000:]
+    d.halt()
+    script = BUILD / (d.name + ".input")
+    x, y = map(round, at)
+    here, away, down, up = f"move {x} {y}", "move 640 600", "down left", "up left"
+    drag = [away, down, here, up]
+    presses = [drag, [here, down, away, up, *drag], [here, down, up]]
+    script.write_text("".join(f"{PRESS + GAP * n + 100 * i} {event}\n" for n, events in enumerate(presses)
+                              for i, event in enumerate(events)))
+    try:
+        d.boot(f"input={script.relative_to(ROOT)}")
+        d.outline("File Systems", "Weather")
+        page(d, name)
+        d.see('"Let Agents Edit"')
+        assert button(d("tree")) == at, "the button is not where the person will press"
+        # While an agent holds another button there, the button gets what the
+        # person presses elsewhere. An agent's press beside an open menu goes to
+        # nothing. Held, it has the button keep the pointer after the person
+        # presses it and lets go beside it, and get what the person drags next.
+        def led(count, seconds, grab, *events):
+            d("input", *events)
+            wait(lambda: re.search(grab + r"; buttons [1-9]", d("tree")), "the agent's held button")
+            assert d.log().count(IGNORED) == count - 1, "the person pressed before the agent did"
+            wait(lambda: d.log().count(IGNORED) == count, "a person's click that an agent led to the button", seconds)
+            assert '"Stop Agents"' not in d("tree")
+
+        led(1, PRESS / 1000, "grab cell/[^;]*", here, "down right")
+        d("input", "up right")
+        window_menu(d)
+        led(2, GAP / 1000 + 5, "grab none", away, "down middle")
+        d("input", "up middle")
+        d.see('"Stop Agents"', GAP / 1000 + 10)
+        d.shot("pressed")
+        d.halt()
+    finally:
+        script.unlink()
+    d.boot()
+    d.outline("File Systems", "Weather")
+    page(d, name)
+    d.see('"Stop Agents"')
+
+
 def first(d):
     d.boot()
     d.outline("File Systems")
@@ -100,9 +158,10 @@ def first(d):
         pass
     nothing(agent, STOPPED, thread)
     print("Before the grant no message waits and every request is refused", flush=True)
-
-    page(d, "Evening")
-    d.click("Let Agents Edit")
+    agent.end()
+    allow(d, "Evening")
+    print("Home ignored an agent on Let Agents Edit and took a person's press", flush=True)
+    agent = Agent(d)
     d.see('"This project is not shared with anyone."[\\s\\S]*"Stop Agents"')
     d.shot("granted")
     assert next(t for t in agent("threads")["threads"] if t["number"] == thread)["origin"] == "Evening"
@@ -215,8 +274,9 @@ def second(d, thread):
     assert agent.waiting(thread) == 0
     print("The grant outlived a rename and a restart, and stopping ended it at once", flush=True)
 
-    d.click("Let Agents Edit")
-    d.see('"Stop Agents"')
+    agent.end()
+    allow(d, "Night")
+    agent = Agent(d)
     agent("thread_files", thread=thread)
     d.click("Close...")
     d.see('"Close this branch for everyone\\?"')
