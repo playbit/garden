@@ -404,7 +404,8 @@ fn wait s ref Session, target FileRef, seen Token -> Status = {
 }
 
 -- Ask for the wait and leave its reply to the caller, who may receive it
--- beside other things. The session can do nothing else until then.
+-- beside other things. Give it a session that nothing else uses, and take the
+-- reply from s.rx before any other call, which would take it for its own.
 fn follow s ref Session, target FileRef, seen Token -> bool = {
   if let tx = s.tx then {
     s.busy = send tx Request { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
