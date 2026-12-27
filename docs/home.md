@@ -2139,8 +2139,8 @@ and answering some shows the next.
 
 Two things stop a review: an alias among the project's files, and a file
 with two unmerged saves in one version. The page names the file and the
-version that has it. A review cannot be discarded yet. Closing Anna's
-branch hides its unfinished reviews at the next start.
+version that has it. A review cannot be discarded yet. After Anna's
+branch was closed its unfinished reviews are under **Closed branch**.
 
 **Run** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in

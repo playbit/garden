@@ -225,7 +225,7 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
       stage = Giving
       continue
     }
-    gather root i
+    gather c root i
     let _ = branch.judged ()
     i = i + 1
     if i < branch.count () then continue
@@ -244,7 +244,7 @@ fn clear = {
 -- Keep one comparison's items for the report. Open questions have half of
 -- its room to themselves, so that answering some shows the next. One that
 -- finds no room still counts. Several comparisons can have the same question.
-fn gather root ref std.fs.Root, i int = {
+fn gather c ref std.fs.Session, root ref std.fs.Root, i int = {
   use sys.review sys.review.record
   let j = joined i
   let mine = if j.first then Main else Result
@@ -263,11 +263,12 @@ fn gather root ref std.fs.Root, i int = {
       }
       var row = Row { first = i == 0, mine = mine, theirs = theirs, header = item.header, kind = u32 item.kind, asks = asks, settled = !asks || review.settled item, key = item.key, holds = item.holds }
       row.name = keep path true
-      let bytes = item.kind == review.Whole && !review.text path
+      let other = item.kind != review.Unread && !review.text path
       for side in 0..4 {
         let p = item.pieces[side]
         if !p.present then continue
-        if !bytes then row.pieces[side] = keep review.texts[p.start..p.end] true else if side != review.BASE then file root i side path (ref row.pieces[side])
+        let digest = other && p.end - p.start == 32
+        if !digest || !file c root i side path (ref row.pieces[side]) then row.pieces[side] = keep review.texts[p.start..p.end] true
       }
       if item.kind == review.Unread then row.pieces[review.CANDIDATE] = keep review.said true
       push rows row
@@ -281,21 +282,25 @@ fn known key arr 32 byte -> bool = {
   false
 }
 
--- Source compares other files by their identity. Show their text.
-fn file root ref std.fs.Root, i int, side int, path str, out ref Piece = {
-  let status, grant = std.fs.exact root (sha256 (selected i side))
-  if status != std.fs.Ok then return
+-- Files other than G are compared by their digest. Show the text of one.
+-- False if there is no such file, so that path names a definition.
+fn file c ref std.fs.Session, root ref std.fs.Root, i int, side int, path str, out ref Piece -> bool = {
+  use std.fs
+  out.present = true
+  let status, grant = fs.exact root (sha256 (selected c i side))
+  if status != fs.Ok then return true
   var s = try grant
   var set = buffer byte
-  if sys.review.project.alone (ref s) path (ref set) != std.fs.Ok then return
+  let read = sys.review.project.alone (ref s) path (ref set)
+  if read != fs.Ok then return read != fs.Missing
   let f = try sys.review.file set 0
   let bytes = set[f.bytes.start..f.bytes.end]
-  out.present = true
   let kept = keep bytes (plain bytes)
   out.readable = kept.readable
   out.cut = kept.cut
   out.start = kept.start
   out.end = kept.end
+  true
 }
 
 -- What comparison i is of. The first has the inputs as they are now, and
@@ -306,10 +311,14 @@ fn joined i int -> sys.review.record.Join = {
 }
 
 -- The revision that comparison i has on a side.
-fn selected i int, side int -> buffer 80 byte = {
+fn selected c ref std.fs.Session, i int, side int -> buffer 80 byte = {
   use sys.review.record sys.review
   if side == review.CANDIDATE then return record.bytes (record.named review.branch.checked)
   let j = joined i
+  if side == review.BASE then {
+    let _, both = std.fs.common c (record.bytes j.had) (record.bytes j.took)
+    return both
+  }
   record.bytes (if side == review.TARGET then j.had else j.took)
 }
 

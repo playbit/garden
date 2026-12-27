@@ -263,7 +263,8 @@ fn current v int -> bool = job.view == v && !job.working && job.report.status ==
 -- Whether another window shows the review that is worked on. One window
 -- must not take it from the other unless a person asks.
 fn elsewhere pane ref files.Browser -> bool = {
-  let id = if job.view > 0 then views.top job.view else if job.source > 0 then views.top job.source else return false
+  if job.view == 0 then return false
+  let id = views.top job.view
   for i in 0..files.BROWSERS {
     let w = ref files.windows[i]
     if w.window != 0 && w.window != pane.window && frame.index w.window >= 0 && w.place.id == id then return true
@@ -338,7 +339,7 @@ fn page pane ref files.Browser, v int, w int = {
         item i into branch w
       }
     }
-    if job.report.more > 0 then ui.para (look.num2 job.report.more " more are not shown here. Open questions come first, and more of them appear as you answer.") look.colors.quiet
+    if job.report.more > 0 then ui.para (look.num2 job.report.more (if job.report.open > 0 then " more are not shown here. Open questions come first, and more of them appear as you answer." else " more are not shown here.")) look.colors.quiet
     ui.title "The result" look.colors.text
   }
 }
@@ -364,7 +365,7 @@ fn status v int, into str, branch str = {
   }
   if text.len > 0 then std.ui.para text look.colors.text
   let source = views.all[views.all[v].source]
-  if r.status == std.fs.Ok && !std.ap.equal source.revision r.source then {
+  if r.status == std.fs.Ok && !source.closed && !std.ap.equal source.revision r.source then {
     trim text
     data.addtext (ref text) branch
     data.addtext (ref text) " has newer saves. This review stays with the version it began with, and the newer saves can have a review of their own."

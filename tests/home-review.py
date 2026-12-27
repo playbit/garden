@@ -55,6 +55,11 @@ def scenario(shot):
     assert re.search('"weather.POLL"[\\s\\S]*"Changed in Main"', tree)
     assert re.search('"weather.trend"[\\s\\S]*"Changed in Anna"', tree)
     shot("newer")
+    # Only Anna changed this one, and Source compares it by its digest.
+    click("plan.txt")
+    wait('"Before"[\\s\\S]*"Rain"[\\s\\S]*"Rain, then sun"')
+    shot("plan")
+    click("weather.SCALE")
     print("The review holds what Anna had when it began", flush=True)
 
     # Ben takes Anna's number. The note gets words that neither of them wrote.
@@ -106,6 +111,27 @@ def scenario(shot):
     tree = wait('"const SCALE int = 2"[\\s\\S]*"const POLL int = 15"[\\s\\S]*"fn trend -> int = 1"')
     shot("main")
     print("Main has the result with what it became meanwhile. Anna's newer save is still outstanding", flush=True)
+
+    # Closing the branch leaves the next review of it unfinished.
+    select_window(garden, "My Garden")
+    outline("Anna")
+    click("Review...")
+    wait(f'"Weather   /   {RESULT}[^"]*"[\\s\\S]*"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=60)
+    outline("Anna")
+    click("Close...")
+    wait('"Close this branch for everyone\\?"')
+    click("Close Branch")
+    wait('"This branch is closed')
+    yield
+
+    outline("File Systems", "Weather", "Closed branch")
+    wait('"This branch is closed')
+    click("Review of Closed branch")
+    wait('"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=60)
+    click("weather.trend")
+    wait('"Before"[\\s\\S]*"fn trend -> int = 1"[\\s\\S]*"fn trend -> int = 2"')
+    shot("closed")
+    print("A review was still there after its branch was closed and Garden restarted", flush=True)
 
 
 if __name__ == "__main__":

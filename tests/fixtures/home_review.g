@@ -33,15 +33,18 @@ fn person start Person = {
     save (ref root) main "1" "60" "" "Ask Ben\n"
     var s = home_views.on (ref root) main
     review_restart.save (ref s) "bindings" "G1\n"
+    review_restart.save (ref s) "plan.txt" "Rain\n"
     let read, now = fs.revision (ref s)
     var c = fs_client.connected (ref root)
     assert read == fs.Ok && (sys.review.project.saved (ref c) "Anna" (fs.any ()) now).status == fs.Ok
     save (ref root) (home_views.branch (ref root) "Anna") "2" "60" TREND "Anna\n"
+    var anna = home_views.on (ref root) (home_views.branch (ref root) "Anna")
+    review_restart.save (ref anna) "plan.txt" "Rain, then sun\n"
     save (ref root) main "3" "30" "" "Ben\n"
   }
   try send start.ready true
   var later = start.stage == 0
-  var moved = false
+  var moved = home_views.branch (ref root) "Cleo" != 0
   loop {
     std.time.sleep 500ms
     if later && home_views.branch (ref root) "reviews" != 0 then {

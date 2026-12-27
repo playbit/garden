@@ -420,7 +420,8 @@ fn settle i int, whole bool = {
   }
 }
 
--- The result of a finished review only gets a row if it had one.
+-- The result of a finished review only gets a row if it had one. Branches
+-- come first, so an unfinished review without one is of a closed branch.
 fn arrive i int, e Event = {
   let p = ref all[i]
   p.filesystem = e.filesystem
@@ -429,8 +430,12 @@ fn arrive i int, e Event = {
   var name = e.name
   if e.reviews != 0 then {
     if v < 0 && e.merged then return
-    let source = views.find { filesystem = e.filesystem, branch = e.reviews }
-    if source < 0 then return
+    var source = views.find { filesystem = e.filesystem, branch = e.reviews }
+    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name "Closed branch" views.PERSONAL
+    if source < 0 then {
+      p.more = true
+      return
+    }
     v = review.admit source e.name e.branch
     name = review.called source v e.name
   } else if v < 0 || !views.granted v then if let root = lend i then v = views.admit s p.name e.name root
