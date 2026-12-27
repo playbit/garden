@@ -155,7 +155,7 @@ fn lent id int -> bool = {
 -- Can a new entry or view hold this revision? A sweep may have taken bodies
 -- that nothing held until now. A live entry has held its own saves since they
 -- came, unless it is lent. The others are looked up, which takes 3 ms each on
--- an M5 Max. A small body is in its record.
+-- an M5 Max. A small body is in memory.
 fn intact next ref views.Groups -> bool = {
   var kept = views.Groups { }
   for i in 0..projection.currentheads.len {

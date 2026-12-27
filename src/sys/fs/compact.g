@@ -75,8 +75,9 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
     for b in stamp { push wire b }
   }
   for b in row.name { push wire b }
-  saved.bodyoffset = wire.len
   for b in body { push wire b }
+  saved.small = true
+  std.blit saved.body[0..body.len] body
   if tagged then { for b in group_wire.trailer (ref c.link) 8 { push wire b } }
   let stage = cache.stage wire.len
   if stage < 0 then return status (blobs.failure stage)
@@ -137,7 +138,8 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
   }
   var body = buffer LIMIT byte
   for b in bytes[offset..bytes.len] { push body b }
-  saved = Saved { request = try decode fs.RequestId bytes[8..24], grant = load int bytes 64, bodyoffset = offset }
+  saved = Saved { request = try decode fs.RequestId bytes[8..24], grant = load int bytes 64, small = true }
+  std.blit saved.body[0..n] body
   c = publication.Command { stamp = stamp, file = id, parent = parent, flags = int archive.BODY, inlinebody = Some body }
   let d = fs.blobinfo n (load int bytes 88) (load int bytes 96) (sha256 body)
   var row = copies.Row { parent = -1, info = fs.FileInfo { filesystem = filesystem, file = id, descriptor = d, blob = sha256 d } }
@@ -154,7 +156,7 @@ fn find id std.fs.Digest -> int = {
   if !project || blobs.same id (arr 32 byte) then return -1
   for j in 0..history.len {
     let i = history.len - j - 1
-    if history[i].bodyoffset > 0 && blobs.same history[i].info.blob id then return i
+    if history[i].small && blobs.same history[i].info.blob id then return i
     if history[i].branch != 0 && blobs.same history[i].entryblob id then return GENERATIONS + i
   }
   if blobs.same id collection.unsaved.id then 2 * GENERATIONS else -1
@@ -173,15 +175,9 @@ fn read i int, offset int, dest view byte -> blobs.Status = {
     std.blit dest body[offset..offset + dest.len]
     return blobs.Ok
   }
-  let start = history[i].bodyoffset
-  let d = history[i].info.descriptor
-  let size = load int d 8
+  let size = load int history[i].info.descriptor 8
   if size < 0 || size > LIMIT || offset < 0 || offset > size || dest.len > size - offset then return blobs.Integrity
-  var bytes = arr LIMIT byte
-  let n = recordread (key (i + 1)) start bytes[0..size]
-  if n < 0 then return blobs.failure n
-  if n < start + size || !blobs.same (sha256 bytes[0..size]) d[32..64] then return blobs.Integrity
-  std.blit dest bytes[offset..offset + dest.len]
+  std.blit dest history[i].body[offset..offset + dest.len]
   blobs.Ok
 }
 

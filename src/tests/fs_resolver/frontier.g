@@ -6,7 +6,7 @@ fn accepts wire str -> bool = {
   var c = fs.publication.Command { }
   var ctx = buffer fs.resolver.Stamp
   if fs.compact.unpack wire c saved ctx != std.fs.Ok then return false
-  assert ctx.len == 3 && saved.bodyoffset == 156
+  assert ctx.len == 3 && saved.small && saved.body[0] == 120
   for i in 0..3 { assert fs.resolver.same ctx[i] log[i].edit.stamp }
   let tips = fs.compact.parents ctx
   assert tips.len == 2 && std.fs.same tips[0] (fs.publication.token ctx[2]) && std.fs.same tips[1] (fs.publication.token ctx[1])

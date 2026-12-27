@@ -195,7 +195,7 @@ fn replicate i int, d Directory, descriptor sys.fs.branch.Descriptor -> sys.fs.b
     for j in 0..fs.history.len {
       transfer (clone port) (fs.physicalkey (j + 1))
       let saved = ref fs.history[j]
-      if saved.bodyoffset == 0 && std.fs.hasblob saved.info then transfer (clone port) saved.info.blob
+      if !saved.small && std.fs.hasblob saved.info then transfer (clone port) saved.info.blob
     }
     if i == PIN then {
       var entry = Item { key = branch.key original 0 }

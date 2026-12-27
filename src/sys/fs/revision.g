@@ -131,7 +131,7 @@ fn recall v ref resolver.Value -> bool, opt Tips = {
     let i = history.len - 1 - j
     let h = ref history[i]
     let advance = h.branch != 0 && blobs.same h.entry d
-    if !advance && !(h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor d) then continue
+    if !advance && !(h.branch == 0 && h.small && blobs.same h.info.descriptor d) then continue
     let slot = eventof h.stamp
     if slot < 0 || slot != own && !resolver.sees (ref publication.groups[own]) slot publication.groups[slot].edit.stamp then continue
     if advance then {
@@ -320,7 +320,7 @@ fn find digest std.fs.Digest -> opt Tips = {
   }
   for i in 0..history.len {
     let h = ref history[i]
-    if h.branch != 0 || h.bodyoffset == 0 || !blobs.same h.info.descriptor[32..64] digest || load int h.info.descriptor 8 > SIZE then continue
+    if h.branch != 0 || !h.small || !blobs.same h.info.descriptor[32..64] digest || load int h.info.descriptor 8 > SIZE then continue
     var bytes = arr SIZE byte
     let n = load int h.info.descriptor 8
     if compact.read i 0 bytes[0..n] == blobs.Ok then return parse bytes[0..n]
