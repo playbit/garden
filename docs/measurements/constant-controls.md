@@ -1,0 +1,65 @@
+# 2026-12-26, changing a program's constants with controls, ms and bytes
+
+**A press has its checked value in 7 ms and a new draft is on screen in
+0.27 s.** Nothing grows over 41 edits and drafts. The controls add 17,312
+bytes to an editor.
+
+| From | To | Median | p95 | Longest |
+|---|---|--:|--:|--:|
+| **+** changes the draft | the compiler's answer is back | 6.6 ms | 10.8 ms | 14.1 ms |
+| **Try** | the draft runs | 205 ms | 232 ms | 237 ms |
+| **Try**, sent from the Mac | its larger text is in the scene | 272 ms | 294 ms | 310 ms |
+
+Three runs of 40 on the [example reader](../../src/tests/source_controls.g),
+37 lines of G with three controls. Median and p95 are the middle run's,
+the longest is of all 120. The last row includes the agent port and a poll
+of the scene tree.
+
+Of a draft's start the compiler takes 100 ms: 11 to parse, 47 to check,
+41 to generate code and 1 to link, for 366,032 bytes. The rest is the
+gateway, Source and init. About 1.4 ms of a press is the
+[compiler's program](constant-check.md). The editor draws its own frame
+first.
+
+## What it takes
+
+| | |
+|---|--:|
+| Editor and host without the controls | 449,676 bytes |
+| With them | 466,988 bytes, 28 stacks of 64 |
+| The compiler's check, its own binary | 1,062,276 bytes, 63 stacks |
+| Editor's memory after 1, 10, 20, 30 and 40 edits | 49.2 MiB each |
+| Source's memory, the same edits | 230.0 MiB each |
+| Source's memory after its first review of an update | 792.0 MiB |
+| G in [the controls](../../src/sys/text_editor/controls.g) | 199 lines |
+| G in [the check](../../src/sys/compiler/constants.g) | 105 lines |
+
+Memory is what `garden cells` charges a cell's share. Lines leave out
+comments and blank ones.
+
+After a review 100 MiB of Source's share is left in a 2 GiB VM. The
+compiler then found no memory for the next draft of this reader. The
+example has a VM of 4 GiB for that reason.
+
+## What else could change a preference
+
+| | One place to change | A person's expression and comments | Effect seen | Cost |
+|---|---|---|--:|---|
+| **Constants, checked, then a new draft** | the source | kept | 0.27 s | 17 KB, and the check's binary |
+| [Text document that the program reads](home-constants.md) | a document beside the source | no expressions | 0.06 to 0.07 s | a parser and domain checks in each program |
+| [Constants that the program reads while running](home-constants.md) | a file of constants only | kept | 0.08 s | 1,343,232 bytes in Home |
+| Replace text with no check | the source | lost when a guess is wrong | 0.27 s | no compiler, and no value for an expression |
+| Source folds the constants in a review | the source | kept | not built | a request to Source for each key |
+
+A document is still right for what changes while a program runs, such as
+the Clock's offset. Constants fit what a person sets now and then and
+wants beside the code that uses it.
+
+## Setup
+
+Apple M4 Pro Mac mini with 48 GiB, macOS 27.2, 16 KiB host pages, no
+nesting. Garden Linux 7.3.3 with 4 KiB pages, four vCPUs, 4,096 MiB, an
+incognito store and no window. The one-minute load was 13 at the start on
+a shared Mac. The memory and compiler rows are from an M5 Max at a load
+of about 25. Run `tests/source-controls.py --time 40`
+([recipe](../running.md#changing-a-programs-constants)).

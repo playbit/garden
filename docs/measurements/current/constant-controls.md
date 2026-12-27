@@ -1,0 +1,5 @@
+# Changing a program's constants with controls, M4 Pro, EL0, ms
+
+A press had its checked value in 7 ms at the median, and a new draft of
+a small reader was on screen in 0.27 s. The controls add 17,312 bytes to
+an editor. [2026-12-26, an example editor](../constant-controls.md)
