@@ -390,13 +390,18 @@ flowchart LR
   from the target, the source and the candidate. If two computers saved the
   record apart, the joins of one count, and only what the joins of the
   other knew goes unasked. A join made while a file could not be read by
-  definition asks about the whole file, and older joins then ask about its
+  definition went file by file. It asks about each G file it took that the
+  candidate has otherwise by now, and older joins then ask about their
   definitions again. A join can also ask about a caller that means the same
   in Main by now, when Main gave a name in it another meaning after that
   join. One answer settles each.
 - **A target that cannot be planned**, such as one that binds a definition
   that is not here, leaves the candidate as it is. `prepare` starts from the
-  target again, so the review goes on once that is repaired.
+  target again, so the review goes on once that is repaired. An older record
+  that comes back from another computer can still name such a join. Then
+  start a review with another name, from the candidate's revision.
+- **A side without files** is compared file by file, so an emptied candidate
+  asks about every file that either side changed.
 - **The record has room for 16 joins.** Then `prepare` returns `Full`.
   `look` still judges the candidate against the target it last took in.
   Settle every question, and go on with a new review that has the

@@ -409,17 +409,24 @@ fn others every bool, planning bool = {
 
 const UNLIKE int = 6
 
+-- Whether a side was given without a file in it. Source would plan in the
+-- place of such a candidate, and refuses any other side like it.
+fn bare -> bool = {
+  for s in sets { if s.present && s.start == s.end then return true }
+  false
+}
+
 -- What Source answered to the request with this digest, with the files it
 -- does not read. An answer about earlier inputs is dropped. Without a
 -- candidate, planned receives one. The plan is no candidate until it is a
--- revision of its own.
+-- revision of its own. A side without files is compared file by file.
 fn compared digest Hash, status int = {
   let current = if let a = asked then same a digest else false
   if !current then return
   let planning = !sets[CANDIDATE].present
   forget ()
   trim planned
-  outcome = if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
+  outcome = if bare () then Files else if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
   if outcome == Unavailable || outcome == Failed then return
   if outcome != Files && !listed answer then {
     trim items
