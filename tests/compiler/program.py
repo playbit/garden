@@ -78,11 +78,14 @@ def roots(compile):
     assert struct.unpack_from("<HHHHq", data, 8) == (71, 3, 1, 1, 0)
     shape = next(i for i in range(8, len(data), 16) if data[i] == 81)
     assert data[shape + 16] == 36 and data[shape + 24] == 1
+    # The type and full name for a development start's warning follow.
+    assert struct.unpack_from("<HHH", data, shape + 32)[0::2] == (38, 3)
     first = next(i for i in range(8, len(data), 16) if data[i] == 76)
     assert data[first + 16] == 76
     for offset, value, reason in ((16, 2, "invalid global"),
                                   (shape + 24, 2, "invalid global"),
                                   (shape + 4, 0, "invalid global"),
+                                  (shape + 36, 0, "invalid global"),
                                   (first + 4, 3, "bad commit root"),
                                   (first + 20, 1, "bad commit group"),
                                   (first + 24, 1, "bad commit group")):

@@ -1,4 +1,4 @@
-/* Shared by the lookup and pre-reservation clone trials. */
+/* Shared by the lookup and clone trials. */
 extern uint64_t g_lookup_index(uint64_t handle, uint64_t top);
 extern int64_t  g_lookup_match(
     uint64_t generation, uint64_t current, uint32_t dormant, uint32_t kind, uint32_t wanted);

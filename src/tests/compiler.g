@@ -23,6 +23,8 @@ fn leaf_symbol sig ref sys.compiler.input.Signature -> str = {
   if sig.stacks != 0 then return ""
   if sig.n == 3 && sig.params[0] == input.U32 && sig.params[1] == input.U64 && sig.params[2] == input.U64 && sig.result == input.INT then return "g_clone_rights"
   if sig.n == 2 && sig.params[0] == input.U64 && sig.params[1] == input.U64 && sig.result == input.U64 then return "g_lookup_index"
+  if sig.n == 4 && sig.params[0] == input.U32 && sig.params[1] == input.U32 && sig.params[2] == input.INT && sig.params[3] == input.INT && sig.result == input.INT then return "g_clone_reserve"
+  if sig.n == 4 && sig.params[0] == input.U32 && sig.params[1] == input.U64 && sig.params[2] == input.U64 && sig.params[3] == input.U64 && sig.result == input.INT then return "g_clone_admit"
   if sig.n == 5 && sig.params[0] == input.U64 && sig.params[1] == input.U64 && sig.params[2] == input.U32 && sig.params[3] == input.U32 && sig.params[4] == input.U32 && sig.result == input.INT then return "g_lookup_match"
   ""
 }

@@ -159,8 +159,9 @@ fn write s ref Stream, bytes str -> Status = {
   writestatus s Write
 }
 
+-- One reply, received in place. An if let would hold a second data stack.
 fn writestatus s ref Stream, op Op -> Status = {
-  if let r = recv s.inbox then {
+  for r in s.inbox {
     if let h = decode Header r then if h.op == op then return h.status
     return Invalid
   }
@@ -172,7 +173,7 @@ fn writestatus s ref Stream, op Op -> Status = {
 fn readinto s ref Stream, wait bool, dest ref arr 2048 byte -> Status, int = {
   let op = if wait then WaitRead else Read
   if !send s.out (encode Header { op = op }) then return Lost, 0
-  if let r = recv s.inbox then { return readreply op r dest }
+  for r in s.inbox { return readreply op r dest }
   Lost, 0
 }
 

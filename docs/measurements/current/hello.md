@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 26, input discovery](../pi5-input-discovery.md#host-control).
+Headless, one run before and two after measured 1,810 → 1,616–1,652 ns
+synchronous and 9 → 8–10 ns batched.
+
 M5 Max, [Dec 25, local service teardown](../pi5-warm-restart.md#host-control).
 One busy host pair measured 1,931 → 1,334 ns synchronous and 10 → 7 ns batched.
 
