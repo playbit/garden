@@ -420,6 +420,7 @@ type Usage = rec
   cursor int,
   peak int,
   task bool,
+  home bool,
   on_task bool,
   child bool,
   named bool,
@@ -778,19 +779,22 @@ fn held_stacks functions slice instance.Function, order slice int, ordered slice
 -- Static callers run below every private allocation. A task
 -- still needs room for the static helpers it calls synchronously.
 -- They can run whenever main waits, so they begin above all it can hold.
--- A spawned cell gets its own set of static stacks.
+-- A spawned cell gets its own set of static stacks, and no main waits
+-- there, so this holds only for the tasks that main's own cell starts.
 fn stack_ranges globals int, message bool, functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int, str = {
   var count = globals
   for call in callees[0..first_body_call] {
     if int call.target >= ssa.source.SPAWNED then return 0, "spawn in initializer"
     if message then paths[int call.target].base = 1
+    paths[int call.target].home = true
   }
+  paths[1].home = true
   let held = held_stacks functions order ordered paths callees first_body_call
   for i in 0..ordered.len {
     let id = ordered[ordered.len - 1 - i]
     let f = functions[order[id - 1]]
     if paths[id].base < f.base then paths[id].base = f.base
-    let on_task = paths[id].task || paths[id].on_task
+    let on_task = paths[id].on_task
     if on_task && paths[id].base < held then paths[id].base = held
     let end = paths[id].base + (if paths[id].height == 0 then paths[id].need else 0)
     if globals + end > input.STACKS then return 0, "data stack capacity"
@@ -800,7 +804,9 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
       if int edge.target >= ssa.source.CHILD then continue
       let child = int edge.target % ssa.source.SPAWNED
       if paths[child].base < end then paths[child].base = end
-      if on_task && int edge.target < ssa.source.SPAWNED && functions[order[child - 1]].suspends then paths[child].on_task = true
+      if paths[id].home then paths[child].home = true
+      let spawned = int edge.target >= ssa.source.SPAWNED
+      if if spawned then paths[id].home else on_task && functions[order[child - 1]].suspends then paths[child].on_task = true
     }
   }
   count, ""
