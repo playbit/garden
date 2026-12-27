@@ -1,5 +1,10 @@
 # Native G program size, M5 Max
 
+Stacks claimed by live values took 0.3% off 326 programs. Home lost 69,156 B
+and `sys.ap` 174,464 B. Programs built through the C path grew by 2.5%.
+
+- [Dec 27, stacks claimed by live values](../live-data-stacks.md#size)
+
 Capturing the last fixed value argument for correctness added 20,464 B
 to Home and 22,528 B to Home drawings in native object text before
 flat linking.
