@@ -131,8 +131,8 @@ global answers buffer 8 Mine
 
 -- Compare the text this draft came from, the new original and the draft
 -- by definition. A conflict waits for a person's choice.
-fn update g ref std.gateway.Gateway = {
-  use sys.review sys.text_editor.controls
+fn update g ref std.gateway.Gateway, draft str = {
+  use sys.review
   var picks = review.Picks { }
   for a in answers {
     if a.chosen && a.mine then {
@@ -141,9 +141,9 @@ fn update g ref std.gateway.Gateway = {
     }
   }
   review.reset ()
-  review.give review.BASE (project controls.original)
+  review.give review.BASE (project sys.text_editor.controls.original)
   review.give review.TARGET (project upstream)
-  review.give review.SOURCE (project (controls.draft ()))
+  review.give review.SOURCE (project draft)
   let text = review.request picks
   let digest = sha256 text
   var sent = 0
@@ -162,9 +162,12 @@ fn update g ref std.gateway.Gateway = {
 
 -- The planned text is a draft like any other until it is saved. Its new
 -- original is the text it now comes from.
+-- A person can type while Source answers. The plan is of this text.
 fn settle g ref std.gateway.Gateway = {
   use sys.text_editor.controls sys.review sys.text_editor.document
-  update g
+  var draft = buffer LIMIT byte
+  for b in controls.draft () { push draft b }
+  update g draft
   if review.outcome != review.Planned then {
     say "Your draft or the original could not be read as source. Finish the edit, then try again."
     review.reset ()
@@ -175,10 +178,21 @@ fn settle g ref std.gateway.Gateway = {
     if item.kind != review.Conflict then continue
     var known = false
     for a in answers { if review.same a.key item.key then known = true }
-    if !known && answers.len < 8 then push answers Mine { key = item.key }
+    if known then continue
+    if answers.len == 8 then {
+      trim answers
+      say "The update and your draft disagree in more places than this example can show."
+      return
+    }
+    push answers Mine { key = item.key }
   }
   for a in answers { if !a.chosen then waiting = waiting + 1 }
   if waiting > 0 then return
+  if !controls.same draft (controls.draft ()) then {
+    trim answers
+    say "Your draft changed meanwhile. Review the update again."
+    return
+  }
   let f = try review.find review.planned "reader.g"
   if f.bytes.end - f.bytes.start > document.LIMIT then {
     say "The updated file is larger than this editor's limit."
@@ -186,7 +200,7 @@ fn settle g ref std.gateway.Gateway = {
   }
   var text = buffer LIMIT byte
   for b in review.planned[f.bytes.start..f.bytes.end] { push text b }
-  controls.replace 0 document.field.len text
+  if !controls.replace 0 document.field.len text then return
   controls.mark 0 0
   controls.rebase "reader.g" upstream
   arrived = false
@@ -241,8 +255,8 @@ fn choices = {
         ui.text "The original's" sys.text_editor.DIM
         ui.para (shown item.pieces[review.TARGET]) sys.text_editor.INK
         ui.box { row = true, gap = 8 } {
-          if sys.text_editor.button 1 "Keep Mine" false then choose i true
-          if sys.text_editor.button 2 "Use the Original's" false then choose i false
+          if !working && sys.text_editor.button 1 "Keep Mine" false then choose i true
+          if !working && sys.text_editor.button 2 "Use the Original's" false then choose i false
         }
       }
     }
@@ -275,7 +289,7 @@ fn left = {
   controls.controls ()
   if arrived then ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
     ui.box { w = ui.FILL } { ui.text "The original has an update." text_editor.INK }
-    if answers.len == 0 && text_editor.button 4 "Review Update" false then ask Update
+    if answers.len == 0 && !working && text_editor.button 4 "Review Update" false then ask Update
   }
   choices ()
   controls.code ()

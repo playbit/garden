@@ -57,7 +57,7 @@ wants beside the code that uses it.
 
 ## Setup
 
-Apple M4 Pro Mac mini with 48 GiB, macOS 27.2, 16 KiB host pages, no
+Garden at `cd6175560`, Apple M4 Pro Mac mini with 48 GiB, macOS 27.2, 16 KiB host pages, no
 nesting. Garden Linux 7.3.3 with 4 KiB pages, four vCPUs, 4,096 MiB, an
 incognito store and no window. The one-minute load was 13 at the start on
 a shared Mac. The memory and compiler rows are from an M5 Max at a load

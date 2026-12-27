@@ -70,8 +70,12 @@ class Instance:
             assert time.monotonic() < until, (label, beside, at)
             before = at
             time.sleep(.05)
-        x, y = map(round, at[0])
-        self.garden("input", f"move {x} {y}", "down left", "up left")
+        self.press(at[0])
+
+    def press(self, *places):
+        """Press each place in turn, in one go."""
+        self.garden("input", *(step for x, y in places
+                               for step in (f"move {round(x)} {round(y)}", "down left", "up left")))
 
     def write(self, text):
         for c in text:
@@ -209,9 +213,17 @@ def exercise(g):
     g.click("Review Update")
     g.wait('"Both you and the original changed this."')
     g.shot("8-update")
+    # An edit made while Source plans the update is not in that plan.
+    line = g.places("MARGIN")[0][1]
+    more = next(p for p in g.places("+") if abs(p[1] - line) < 12)
+    g.press(g.places("Keep Mine")[0], more)
+    g.wait('"Your draft changed meanwhile', value("MARGIN", 33), '"const FONT_SIZE int = 15')
+    g.click("Review Update")
     g.click("Keep Mine")
     g.said("controls: took the update", 1)
-    g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 22))
+    g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 22), value("MARGIN", 33))
+    g.click("Restore", "MARGIN")
+    g.wait('"const MARGIN int = 32')
     run()
     g.wait('"In the garden"')
     g.shot("9-updated")

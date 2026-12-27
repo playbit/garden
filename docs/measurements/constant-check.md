@@ -28,9 +28,14 @@ Resident bytes come from the [exit samples](../../tools/checked-scalars/README.m
 of the frontend trial, over 200 checks of each file. They leave out the
 request's Memory of one page and peak scratch that was given back.
 
+Each constant is checked with what it reaches, so a file of constants
+costs more than its size says. In the review of this change 2,000
+independent constants took 0.3 to 0.4 s, and one chain of 2,350 in 64 KB,
+the largest text it takes, took 12 s.
+
 ## Where else the check could go
 
-| Placement | Editor grows by | Checks a program's file | Wait |
+| Placement | Editor grows by | Accepts a file with functions | Wait |
 |---|--:|---|--:|
 | **Its own program for each text** | a spawn and a channel | yes | 1.0 to 1.4 ms |
 | [In the caller](checked-scalars.md) | 993,528 bytes, 61 stacks | only if the editor keeps to three | 83 µs warm, 676 µs cold |
@@ -38,15 +43,56 @@ request's Memory of one page and peak scratch that was given back.
 | [A smaller walk](checked-scalars.md) of scalar expressions | 310,336 bytes | no, only files of constants | 62 µs warm, 339 µs cold |
 
 The first row costs a second binary and about a millisecond, which is
-a tenth of a frame at 60 Hz. The second leaves no stacks for a
-window. The third was tried with a small editor window,
-and the compiler refused it. The last repeats part of the
-expression checker. The trial's rows are for a 35-byte file on the same
-Mac model, with nothing started for each check.
+6 to 8% of a frame at 60 Hz. It also keeps the editor's window and
+unsaved draft when a check faults or takes seconds. A cell has one
+thread and a fault ends all of it, so the other rows lose that whatever
+the stacks allow. The second leaves no stacks for a window. The third
+was tried with a small editor window, and the compiler refused it. The
+last repeats part of the expression checker. The trial's rows are for a
+35-byte file on the same Mac model, with nothing started for each check.
+
+## The same check beside a window
+
+Today's [data stack placement](../lang_plan.md#data-stacks-for-live-values)
+decides rows two and three before their merits can be compared. This is
+the smallest case. The check has returned before the window opens.
+
+```g
+fn check = {
+  var rows = buffer sys.compiler.constants.Constant
+  sys.compiler.constants.inspect "" rows
+  print rows.len "\n"
+}
+
+fn window startup std.start.Grants = {
+  var grants = startup
+  var w = std.ui.window (ref grants)
+  std.ui.frame (ref w) { std.ui.label "x" 0 14 false }
+}
+
+fn both startup std.start.Grants = {
+  check ()
+  window startup
+}
+```
+
+Save it as `tests/one_cell.g` in a disposable copy of `src` and run
+`_build/lang check COPY tests.one_cell.both`, then the other two.
+
+| Definition | Stacks |
+|---|--:|
+| `check` | 63 |
+| `window` | 16 |
+| `both` | refused, `E026` at 69 of 64 |
+
+The three counts are of `c2d905eb7` with this change. In the check, 26 are `check_root`'s own buffers and 10 `check_unit`'s.
+When slots follow live values, measure the second row again in a real
+editor. Count bytes, resident memory and the longest check that a person
+would wait for, and weigh them against what a fault would cost.
 
 ## Setup
 
-Apple M4 Pro Mac mini with 48 GiB, macOS 27.2, 16 KiB host pages, no
+Garden at `deb1d5362`, Apple M4 Pro Mac mini with 48 GiB, macOS 27.2, 16 KiB host pages, no
 nesting. Garden Linux 7.3.3 with 4 KiB pages, four vCPUs, an incognito
 store and the program preloaded. The one-minute load was 7.10 before and
 after on a shared Mac. Run [`tests.compiler.constants_time`](../../src/tests/compiler/constants_time.g).

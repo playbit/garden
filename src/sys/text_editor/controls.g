@@ -65,6 +65,22 @@ fn check path str, source str -> Checked = {
   c
 }
 
+-- A name keeps its line after its definition is gone, until a new one
+-- needs the room. There are no more rows than lines, so one is free.
+fn keep name buffer 64 byte = {
+  for known in names { if same known name then return }
+  if names.len < ROWS then {
+    push names name
+    return
+  }
+  for i in 0..names.len {
+    if find (ref now) names[i] < 0 then {
+      names[i] = name
+      return
+    }
+  }
+}
+
 -- One check at a time. The draft can change while it runs.
 fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
   for _ in asks {
@@ -78,11 +94,7 @@ fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
     for b in text { push seen b }
     any = true
     busy = false
-    for row in c.rows {
-      var known = false
-      for name in names { if same name row.name then known = true }
-      if !known && names.len < ROWS then push names row.name
-    }
+    for row in c.rows { keep row.name }
     step ()
     if !send done true then return
   }
@@ -119,7 +131,7 @@ fn step = {
   if n > 0 && c.value > limit - n || n < 0 && c.value < least - n then return
   var text = buffer 20 byte
   decimal (ref text) (c.value + n)
-  replace c.first c.end text
+  let _ = replace c.first c.end text
 }
 
 fn press name buffer 64 byte, n int = {
@@ -131,10 +143,13 @@ fn press name buffer 64 byte, n int = {
 
 -- The field's own edit, so undo takes it back. The new bytes stay
 -- selected, which shows the place in the source.
-fn replace start int, end int, text str = {
-  if document.field.len - (end - start) + text.len > document.LIMIT then return
+-- False, and the draft as it was, when the text would be too long.
+fn replace start int, end int, text str -> bool = {
+  if document.field.len - (end - start) + text.len > document.LIMIT then return false
   mark start end
-  if std.ui.paste (ref document.field) document.text text then mark start (start + text.len)
+  if !std.ui.paste (ref document.field) document.text text then return false
+  mark start (start + text.len)
+  true
 }
 
 fn mark start int, end int = {
@@ -233,7 +248,7 @@ fn give c compiler.constants.Constant = {
     ui.text value INK
     if button 6 "Replace" false && current () then {
       trim giving
-      replace c.first c.end value
+      let _ = replace c.first c.end value
     }
     if button 7 "Keep" false then {
       trim giving
@@ -248,7 +263,7 @@ fn restore c compiler.constants.Constant = {
   let old = first.rows[i]
   let text = original[old.first..old.end]
   if same text seen[c.first..c.end] then return
-  if button 4 "Restore" false && current () then replace c.first c.end text
+  if button 4 "Restore" false && current () then { let _ = replace c.first c.end text }
 }
 
 -- The definition is selected when the text appears, and has the keys.

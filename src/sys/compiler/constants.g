@@ -31,8 +31,14 @@ fn located input ref parse.Input, d snapshot.Definition -> Constant = {
   while input.tokens[start].kind == lex.Comment { start = start - 1 }
   var equal = d.token
   while input.tokens[equal].kind != lex.Equal { equal = equal + 1 }
-  let ty = parse.after input d.token
-  if parse.after input ty == equal then c.kind = if lex.same (parse.spelling input ty) "int" then Int else if lex.same (parse.spelling input ty) "u32" then U32 else Unknown
+  var ty = parse.after input d.token
+  while input.tokens[ty].kind == lex.Lparen { ty = parse.after input ty }
+  var rest = parse.after input ty
+  while input.tokens[rest].kind == lex.Rparen { rest = parse.after input rest }
+  if rest == equal then {
+    if lex.same (parse.spelling input ty) "int" then c.kind = Int
+    if lex.same (parse.spelling input ty) "u32" then c.kind = U32
+  }
   let first = parse.after input equal
   var last = first
   var depth = 0
@@ -63,7 +69,7 @@ fn publish rows ref buffer Constant, tree ref types.Source, t ref types.Table, i
   let kind = t.items[int (instance.field_type t tree tree.nodes[int d.node] 0)].kind
   if item.state != fold.FOLDED || kind != types.Int && kind != types.U32 then return
   var c = located (ref tree.input) d
-  assert c.kind == (if kind == types.Int then Int else U32)
+  c.kind = if kind == types.Int then Int else U32
   c.value = if item.negative == 0 then int item.magnitude else -1 - int (item.magnitude - 1)
   push rows c
 }
@@ -87,8 +93,9 @@ fn explain c ref Constant, why str = {
 
 -- ---- In a cell of its own ----
 
--- The check needs nearly all of a cell's data stacks and leaves its
--- memory behind, so each text gets a program that ends with it.
+-- A person is typing the text, and the compiler can meet one it cannot
+-- survive or that takes seconds. Then this program ends or runs on, and
+-- the editor keeps its draft and its window. It ends with its text.
 -- A constant costs what it reaches, so a text of nothing but one long
 -- chain is the worst. At this size that is seconds, not minutes.
 const LIMIT int = 65536
@@ -97,7 +104,8 @@ type Start = rec request cap Memory, len int, out wchan Constant
 
 -- Start one check of source, the text of the file at path. The channel
 -- closes after the last constant. The program's status is then 0, or the
--- check did not finish. None for a text over LIMIT and for no .g path.
+-- check did not finish. None for a text over LIMIT, or a path that is
+-- too short to end in .g or over 1,024 bytes.
 fn start path str, source str, out wchan Constant -> opt cell = {
   if path.len <= 2 || path.len > 1024 || source.len > LIMIT then return None
   let len = 12 + 2 * path.len - 1 + source.len
