@@ -67,6 +67,7 @@ fn main = {
   check "const A int = 7\nconst A int = 8\n" "refused  [|] E006 example.reader.A:0 Duplicate A is defined twice\n"
   check "const A int = { 1; 2 } -- two\nconst B u32 = if true then 1\nelse 2\nconst C str = 5\nconst D int = 4KiB\n" "refused A int  [const A int = |{ 1; 2 }] E010 example.reader.A:1 Literal a constant is literals, constants and operators\nrefused B u32  [const B u32 = |if true then 1\nelse 2] E010 example.reader.B:1 Literal a constant is literals, constants and operators\nrefused D int  [const D int = |4KiB] E007 example.reader.D:1 Unresolved KiB (pending)\n"
   check "const A (int) = 5\nconst B ((u32)) = MISSING\nconst C int = 1\n" "literal A int 5 [const A (int) = |5] \nrefused B u32  [const B ((u32)) = |MISSING] E007 example.reader.B:1 Unresolved MISSING (pending)\nliteral C int 1 [const C int = |1] \n"
+  check "const A int = `use`\nconst B int = 1 + `use` -- end\nconst `use` int = 4\nconst D int = `use` * 2\n" "refused A int  [const A int = |`use`] E007 example.reader.A:1 Unresolved use (pending)\nrefused B int  [const B int = |1 + `use`] E007 example.reader.B:1 Unresolved use (pending)\nliteral use int 4 [const `use` int = |4] \nrefused D int  [const D int = |`use` * 2] E007 example.reader.D:1 Unresolved use (pending)\n"
   var text = buffer byte
   put (ref text) "const A int = 5\nfn f = {\n"
   for i in 0..4200 {
