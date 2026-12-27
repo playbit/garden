@@ -398,7 +398,7 @@ sequenceDiagram
 
 A Garden has one port to another Garden, and Home may share up to eight
 projects. [A cell of its own](../src/sys/home/link.g) holds the port and
-starts one [transport](../src/sys/home/link/wire.g) for each. That transport
+starts one [transport](../src/sys/fs/transport.g) for each. That transport
 writes to the port itself. In front of every message it puts a mark, raw byte
 252 and the 16-byte filesystem ID as nibbles. The mark holds for all bytes up
 to the next one, since the port keeps no message bounds. The link cell reads

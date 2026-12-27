@@ -1,7 +1,8 @@
 -- The projects a person shares, on the one port to another Garden. A cell of
 -- its own holds the port, so a busy window never holds up a save. It starts
--- a transport for each project. That sends on the port itself, behind the
--- project's mark (sys.fs.transport), and this cell sorts what arrives.
+-- another cell with a transport for each project. That sends on the port
+-- itself, behind the project's mark (sys.fs.transport), and this cell sorts
+-- what arrives.
 --
 -- Whoever links the two Gardens decides which one is at the other end, and
 -- can link another one later. A Garden there is told the names of the shared
@@ -44,7 +45,7 @@ global note buffer byte
 -- Whether the other Garden has answered since this cell started.
 global met bool
 
-fn main boot Start = {
+fn run boot Start = {
   var start = Start { std.gateway.Peer { clone boot.port.out, clone boot.port.inbox }, clone boot.lanes, clone boot.heard }
   whose = NOBODY
   digits = 32
@@ -155,6 +156,11 @@ fn change lane ref Lane, s ref Start = {
   tell s LIST
 }
 
+-- One project's transport, between the port and the project's own cell.
+type Wire = rec port fs.transport.Link, project fs.transport.Link, mark buffer fs.transport.MARK byte
+
+fn transport w Wire = fs.transport.run fs.transport.Link { clone w.port.tx, clone w.port.rx } fs.transport.Link { clone w.project.tx, clone w.project.rx } w.mark
+
 -- A transport ends when its project's cell or it fails. Try another while
 -- the project is there. Dropping this task ends its transport, but not a
 -- coroutine that sleeps, so every wait is followed by a look at turn. Its
@@ -166,7 +172,7 @@ fn tend i int, turn int, volume wchan fs.peer.Ends, out wchan arr byte -> int = 
     let answers, answered = channel arr byte 4
     if !send volume fs.peer.Ends { asked, answers } || open[i].turn != turn then return 0
     open[i].tx = Some tx
-    let child = spawn prog wire.main wire.Wire { fs.transport.Link { clone out, inbox }, fs.transport.Link { asks, answered }, fs.transport.mark open[i].offer.filesystem }
+    let child = spawn cell transport Wire { fs.transport.Link { clone out, inbox }, fs.transport.Link { asks, answered }, fs.transport.mark open[i].offer.filesystem }
     if let running = child then { let _ = await running }
     if open[i].turn != turn then return 0
     open[i].tx = None
@@ -191,7 +197,10 @@ global offers opt Offers
 fn start port std.gateway.Peer = {
   let tx, orders = channel Lane 16
   let told, rx = channel Offers 1
-  if let child = spawn prog main Start { port, orders, told } then {
+  let tell, link = channel Start 1
+  let _, none = channel projects.Start 1
+  let _ = send tell Start { port, orders, told }
+  if let child = spawn prog projects.main projects.Job { none, link } then {
     cell = Some child
     linked = true
     lanes = Some tx

@@ -180,16 +180,20 @@ def stop(anna, ben):
     anna.shot("stopped")
     ben.outline("File Systems", "Weather")
     ben.branch("Main", "Noon")
+    ben.outline("Weather")
+    anna.outline("Weather")
+    anna.branch("Main", "Night")
     anna.outline("Weather")
     time.sleep(5)
-    assert '"Noon"' not in anna("tree")
+    assert '"Noon"' not in anna("tree") and '"Night"' not in ben("tree")
     anna.share("Weather")
     anna.see('"Noon"')
+    ben.see('"Night"')
     # One transport for each shared project, however often she changed her mind.
     log = anna.log()
     time.sleep(3)
     assert anna.log().count("fspeer: this mount writes as") == log.count("fspeer: this mount writes as")
-    print("Nothing came while she did not share", flush=True)
+    print("Nothing came or went while she did not share", flush=True)
 
 
 def lose(anna, ben, link, blank):
