@@ -809,7 +809,8 @@ static void check_same(const struct replica* r) {
 
 /* ---- held sessions ---- */
 
-static char* held[DEVICES][SLOTS]; /* what a pin showed, or "" for a branch */
+static char* held[DEVICES][SLOTS];   /* what an open session showed last */
+static bool  pinned[DEVICES][SLOTS]; /* it is of one revision, not of a branch */
 
 static void check_held(struct replica* r) {
     int n = (int)(r - replica);
@@ -825,13 +826,18 @@ static void check_held(struct replica* r) {
         if (shows)
             check_contents(
                 r, r->d->answer, r->d->answer_size, held[n][i], strlen(held[n][i]), where);
-        if (*held[n][i] && strcmp(held[n][i], r->d->answer))
+        /* A branch moves on, a pin does not. The same revision reads as before. */
+        size_t line = strcspn(held[n][i], "\n");
+        bool   same = !strncmp(held[n][i], r->d->answer, line + 1);
+        if (*held[n][i] && (same || pinned[n][i]) && strcmp(held[n][i], r->d->answer))
             fail(
-                "moved pin: device %d, slot s%d showed\n%sand now\n%s",
+                "moved view: device %d, slot s%d showed\n%sand now\n%s",
                 n,
                 i,
                 held[n][i],
                 r->d->answer);
+        free(held[n][i]);
+        held[n][i] = text_copy(r->d->answer, r->d->answer_size);
     }
 }
 
@@ -1377,15 +1383,8 @@ static void perform(struct replica* r, const struct op* o) {
             free(held[n][o->arg[0]]);
             held[n][o->arg[0]] = NULL;
             if (status == 0 && o->kind != RELEASE) {
-                held[n][o->arg[0]] = text_copy("", 0);
-                if (o->kind == PIN) {
-                    if (!ask(r, (struct command){ .op = 14, .a = o->arg[0] }))
-                        alive = false;
-                    else {
-                        free(held[n][o->arg[0]]);
-                        held[n][o->arg[0]] = text_copy(r->d->answer, r->d->answer_size);
-                    }
-                }
+                held[n][o->arg[0]] = text_copy("", 0); /* until check_held */
+                pinned[n][o->arg[0]] = o->kind == PIN;
             }
         }
     }
@@ -1545,6 +1544,8 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
     bool    late = roll(3);
     if (late)
         m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
+    if (roll(3) == 0) /* it stays open here meanwhile */
+        m->plan[m->planned++] = (struct op){ HOLD, dev, { (int32_t)roll(SLOTS), branch } };
     m->plan[m->planned++] = (struct op){ CLOSE, dev, { branch } };
     if (late)
         m->plan[m->planned++] = (struct op){
