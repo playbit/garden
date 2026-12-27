@@ -22,7 +22,7 @@ agents = import_module("home-agents")
 home, garden, wait, click, keys, outline = views.home, views.garden, views.wait, views.click, views.keys, views.outline
 select_window = views.select_window
 
-FILES = ("Cove", "docs/plan.txt", "notes.txt", "stamp.bin")
+FILES = ("Cove", "docs/plan.txt", "notes.txt", "pair.txt", "stamp.bin")
 
 
 def page(version, name):
@@ -121,8 +121,8 @@ def scenario(shot):
     page("Anna", "notes.txt")
     wait('"3 versions of this file"')
     assert '"Meet at the lighthouse"' in garden("tree")
-    # Two of three equal versions are still two.
-    agent.refused("the file's page in Home shows every version", "thread_file", thread=thread, path="same.txt")
+    # The first two of three saves are equal, and the last one is not.
+    agent.refused("the file's page in Home shows every version", "thread_file", thread=thread, path="pair.txt")
     shot("three")
     print("A save that arrived meanwhile stopped the older choice and showed", flush=True)
 
@@ -156,11 +156,11 @@ def scenario(shot):
     click("Keep This...", first=True)
     click("Keep Version")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
-    page("Anna", "same.txt")
-    press("Keep This...", "agreed")
+    page("Anna", "pair.txt")
+    press("Keep This...", "odd")
     click("Keep Version")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
-    assert agent("thread_file", thread=thread, path="same.txt")["text"] == "agreed\n"
+    assert agent("thread_file", thread=thread, path="pair.txt")["text"] == "odd\n"
 
     # One version is in the editor when the other is kept. The editor has a
     # draft then, beside an ordinary newer file.

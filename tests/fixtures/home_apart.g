@@ -29,13 +29,14 @@ fn computer n int = {
       save root "Anna" "docs/plan.txt" "Paint the boat\n"
       save root "Anna" "stamp.bin" "\0far\0\0"
       save root "Anna" "same.txt" "agreed\n"
+      save root "Anna" "pair.txt" "pair\n"
       draw root "Anna" 440
       save root "Ben" "ben.txt" "Ben\n"
       save root "Ben" "crowd.txt" "One\n"
     }
     2 => {
       save root "Anna" "notes.txt" "Meet at the lighthouse\n"
-      save root "Anna" "same.txt" "not agreed\n"
+      save root "Anna" "pair.txt" "pair\n"
     }
     3 => save root "Summer" "notes.txt" "Swim at noon\n"
     4 => save root "Ben" "crowd.txt" "Two\n"
@@ -47,6 +48,7 @@ fn computer n int = {
       save root "Anna" "docs/plan.txt" "Paint the shed, and then the roof\n"
       save root "Anna" "stamp.bin" "\0near\0"
       save root "Anna" "same.txt" "agreed\n"
+      save root "Anna" "pair.txt" "odd\n"
       draw root "Anna" 60
     }
   }
@@ -68,6 +70,7 @@ fn seeds root ref std.fs.Root = {
   save root "Main" "docs/plan.txt" "Paint\n"
   save root "Main" "stamp.bin" "\0"
   save root "Main" "same.txt" "open\n"
+  save root "Main" "pair.txt" "open\n"
   save root "Main" "crowd.txt" "Nobody\n"
   save root "Main" "weather.g" (home_review.weather "1" "60" "")
   save root "Main" "bindings" "G1\n"
