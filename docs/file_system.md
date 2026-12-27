@@ -1464,8 +1464,11 @@ sequenceDiagram
   ordinary body, a kind or an alias on an entry returns `Invalid`, and a
   save this journal lacks `Missing`.
 - **Devices that work apart can leave an entry several assignments.** The
-  branch then shows all their saves together. `head` on the open entry
-  returns each assignment. Its `descriptor[32..64]` is the digest of the
+  branch then shows all their saves together, resolved file by file. `head`
+  on the open entry returns each assignment, in the same order on every
+  device that has the same ones. Another one can come in anywhere. Where
+  files are only right as a set, give the set an entry of its own and read
+  one assignment of it with `exact`, not the branch. Its `descriptor[32..64]` is the digest of the
   revision it selects, and equal ones select the same, as after the same
   fast-forward on two devices. The entry's own `info` names only one, so
   review what `selected` returns. The next save or publication there
