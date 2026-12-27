@@ -655,7 +655,20 @@ static int64_t review_run(const uint8_t digest[32], int64_t text, struct files f
     struct review_done done;
     int64_t            mem = review_reply(
         rx, child, build_now() + REVIEW_SECONDS * UINT64_C(1000000000), &done);
-    child_done(rx, child);
+    cancel_reply(rx);
+    cell_cap_drop(rx);
+    cell_cap_drop(child);
+    /* The child has ended or just been stopped. Remove its queued
+     * lifecycle events without consuming other clients' deliveries. */
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
+        const struct sys_event* e = cell_event_peek(i);
+        if (!e)
+            break;
+        if (e->endpoint == (uint64_t)child)
+            cell_event_remove(i);
+        else
+            i++;
+    }
     struct sys_mem_info info;
     const uint8_t*      records = mem ? cell_mem_map(mem, &info) : NULL;
     if (!records || done.records > info.size || !review_answer(records, done.records)) {

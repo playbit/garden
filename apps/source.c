@@ -445,23 +445,6 @@ static void cancel_reply(int64_t reply) {
     }
 }
 
-/* A child that answered on rx, or that is stopped here. Remove its queued
- * lifecycle events without consuming other clients' deliveries. */
-static void child_done(int64_t rx, int64_t child) {
-    cancel_reply(rx);
-    cell_cap_drop(rx);
-    cell_cap_drop(child);
-    for (uint32_t i = 0; i < SYS_CQ_ENTRIES;) {
-        const struct sys_event* e = cell_event_peek(i);
-        if (!e)
-            break;
-        if (e->endpoint == (uint64_t)child)
-            cell_event_remove(i);
-        else
-            i++;
-    }
-}
-
 /* A private build's result to init on reply, and then its binary through
  * the object the two share, a piece for each offset init asks for
  * (cell/build_cache.h), until the last piece, init's end of the Channel
