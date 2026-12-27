@@ -421,7 +421,7 @@ fn choice k int, text str, name str, step worker.Step, i int = {
   data.add (ref label) name[0..look.fit name 16]
   ui.key k
   ui.box { w = ui.FILL } {
-    if files.button 1 label ui.icons.Checkmark (step == worker.Accept) then {
+    if files.button 1 label ui.icons.Checkmark false then {
       let _ = tell { step = step, key = rows[i].key, holds = rows[i].holds }
     }
   }
