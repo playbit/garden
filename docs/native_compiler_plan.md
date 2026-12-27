@@ -720,13 +720,13 @@ adds one direct requirement. A received Program adds none. Deduplicate
 by kind and digest, preserving the distinction between code P and
 pinned content B even when their bytes coincide.
 
-For the separate [constant reader trial](lang_plan.md#reading-checked-constants-as-data),
-use the [standalone whole-file check](../src/sys/compiler/unit.g) as
-the control. Inspect folded values and resolved types after diagnostics,
-before reporting or lowering. Compare arithmetic boundaries, sites and
-forward references. A file with a function may pass the general checker
-and must fail the reader. Measure what can be left out without copying
-language rules. Keep application policy out of compiler qualification.
+For [editor inspection](lang_plan.md#reading-checked-constants-as-data),
+reuse the successful [frontend check](../src/sys/compiler/unit.g) before
+reporting or lowering. Project folded values and resolved types with
+ranges into the original bytes. Keep the ordinary diagnostics for cycles,
+overflow and bad references. Test forward references, signed limits and
+multiline sites against the compiler. The [placement comparison](measurements/checked-scalars.md)
+is complete. Add no second expression walk or stack allowance for Home.
 
 #### N8.4. Place values and check ownership and suspension
 

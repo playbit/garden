@@ -195,6 +195,31 @@ cycle and observed deletion rules.
    program. Retain enough common ancestry to do this. File visibility
    alone does not resolve a source conflict.
 
+#### What must stay together
+
+Storage, publication and resolution can have different units. Anna
+writes A and B together. Ben concurrently writes B and C. Even with
+atomic delivery, [per-entry resolution](kvt.md#4-diff-and-merge) can
+keep Anna's A and Ben's B and C. Choose the representation accordingly.
+
+| What people expect | How to resolve it |
+|---|---|
+| Keep both a move and a color change | Store independently editable properties separately. Where either color is acceptable, order competing fills deterministically. |
+| Use one complete calibration | Select one immutable body or [directory revision](#publishing-and-retaining-a-selection). Keep competing selections available. Never assemble a calibration from parts of both. |
+| Reconcile a rename and an edit to a caller | The editor reads the base and both revisions, proposes a candidate and asks about unresolved decisions. Publish against the reviewed heads. |
+
+Test each case in both delivery orders. Sync must work with the
+application absent. Run domain logic in the editor, without registering
+merge callbacks in the filesystem. Even disjoint edits can violate a
+[rule of the application](home.md#trying-g-constants-in-home). Validate
+the combined value before use. A failed preview leaves the work intact.
+
+For review, use existing group identities and members to show what
+was saved together. Verify what a retained revision can reconstruct
+after restart and compaction before promising grouped undo. One
+refactoring can span many autosaves. Use a branch or checkpoint to
+mark that boundary. Avoid a second changeset log.
+
 ### Cost and convergence
 
 Compare today's Source and paired filesystem with compact small bodies
