@@ -1332,7 +1332,8 @@ flowchart LR
 A plain project mount can select one local branch for every session.
 The all-zero 16-byte ID selects the trunk. A fork requires a fresh
 nonzero ID chosen by the operator. Opening an absent ID fails. Repeating
-a fork returns `Occupied`. After a lost reply, open the same ID to check
+a fork returns `Occupied`. A project whose first record is a `GRDNFIL9`, or
+that has none, can't be forked this way (`Denied`). After a lost reply, open the same ID to check
 whether creation committed. Keep branch IDs unique across restored disks
 and replicas, as for File ID reservations above.
 
