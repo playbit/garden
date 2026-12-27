@@ -1897,6 +1897,7 @@ fn unused_arms tree ref types.Source, t ref types.Table, index int, d snapshot.D
 
 -- Tag uniqueness belongs to the declaration, even for an enum
 -- that is never constructed.
+-- Later roots would go on with the names bound so far.
 fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, b ref bind.Bindings, scope ref resolve.Scope, names ref Names, args ref buffer bind.Argument, sites ref buffer bind.Call, mode Mode, covered view bool, programs view bool, found opt ref buffer constants.Constant, out ref buffer byte -> int = {
   var tree = types.Source { input = parse.Input { input.source, input.tokens }, nodes = p.nodes[0..p.nodes.len], refs = scope.refs[0..2 * input.tokens.len] }
   var uses = buffer instance.Use
@@ -1921,7 +1922,6 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   let issue = if scope.collect then "" else resolve_names names t scope b args sites s p tree
   if issue.len != 0 then {
     parse.put out issue
-    -- Later roots would go on with the names bound so far.
     return if let _ = found then 2 else 1
   }
   if mode == Declarations then {
