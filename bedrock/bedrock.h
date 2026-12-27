@@ -216,12 +216,11 @@ void bedrock_unmap_now(void);
 /* Under the lock, can another thread still be releasing extents? */
 bool bedrock_unmapping(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
- * for a cell's thread, BEDROCK_THREAD_FLUSH for the flush thread (TPIDR_EL0,
- * set at clone). The flush thread's is no cell's however many cells there
- * are, an index being 32 bits; and one more than it, which is what the
- * lock keeps of its holder (bedrock/main.c), is not 0, the lock's word for
- * free. */
+ * for a cell's thread, the two numbers below for service threads (TPIDR_EL0,
+ * set at clone). Service numbers exceed every 32-bit cell index and
+ * leave room for the lock to add one, reserving zero for free. */
 #define BEDROCK_THREAD_FLUSH (SYS_U64(1) << 63)
+#define BEDROCK_THREAD_INPUT (BEDROCK_THREAD_FLUSH + 1)
 uint64_t bedrock_thread(void);
 /* Under the lock, by the thread that took a cell out of CELL_RUNNABLE, and
  * by the flush thread when a flush has ended: when no cell can run, the

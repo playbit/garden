@@ -2,10 +2,13 @@
 -- is the mounted filesystem: a whole plain project, or a collection's
 -- catalogue. The others show one branch's or one exact revision's files.
 -- Sessions on the same view share it, and the last to leave gives it back.
+-- Files that were opened earlier can read what a branch showed then, so
+-- `seen` keeps it when a branch comes back with fewer saves.
 type View = rec
   branch int,
   digest std.fs.Digest,
   shown Groups,
+  seen Groups,
   root int,
   sessions int
 
@@ -16,11 +19,9 @@ const VIEWS int = SESSIONS + 1
 
 global slots arr VIEWS View
 
--- The complete projection of the view last used. Alternating between two
--- branches projects again. View zero always keeps its own.
-global rows buffer resolver.Row
-
-global heads buffer resolver.Head
+-- The view that `projection.otherrows` and `otherheads` show, or zero.
+-- Alternating between two branches projects again. View zero always keeps
+-- its own.
 global cached int
 
 type Selection = buffer publication.GROUPS resolver.Admission
@@ -50,6 +51,11 @@ fn packed ready view resolver.Admission -> Groups = {
     if ready[i] == resolver.Ready then g.bits[i / 64] = g.bits[i / 64] | u64 1 << u64 (i % 64)
   }
   g
+}
+
+fn alike a ref Groups, b ref Groups -> bool = {
+  for i in 0..a.bits.len { if a.bits[i] != b.bits[i] then return false }
+  true
 }
 
 -- The groups whose files the view has now. A closed branch keeps those its
@@ -94,15 +100,14 @@ fn moved view int, catalogue view resolver.Row, assignments view resolver.Head, 
   ready = pending publication.groups.len
   if v.sessions == 0 || v.branch == 0 || resolver.rowof catalogue (publication.file v.branch) < 0 then return false
   if !revision.markentry assignments v.branch ready then return false
-  let next = packed ready
-  for i in 0..next.bits.len { if next.bits[i] != v.shown.bits[i] then return true }
-  false
+  var next = packed ready
+  !alike next v.shown
 }
 
 fn show view int = {
   if cached == view then return
   let ready = installed view
-  assert project ready.len ready rows heads
+  assert project ready.len ready projection.otherrows projection.otherheads
   cached = view
 }
 
@@ -140,6 +145,8 @@ fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
     } else return fs.Missing, -1
   }
   next.shown = packed ready
+  next.seen = next.shown
+  if next.branch == 0 && !retention.intact next.shown then return fs.Missing, -1
   var slot = -1
   for i in 1..VIEWS {
     if slots[i].sessions == 0 then slot = i else if blobs.same slots[i].digest name then {
@@ -149,12 +156,12 @@ fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   }
   assert slot > 0
   cached = 0
-  if !project count ready rows heads then return fs.Damaged, -1
-  let nodes, bindings = tree.spare ()
-  if rows.len > nodes || rows.len > bindings then return fs.Full, -1
+  if !project count ready projection.otherrows projection.otherheads then return fs.Damaged, -1
+  let nodes, bindings = tree.spare 1
+  if projection.otherrows.len > nodes || projection.otherrows.len > bindings then return fs.Full, -1
   next.root = tree.addnode slot 1
   slots[slot] = next
-  projection.installview slot (rootrow ()) (buffer resolver.Head) rows heads count history.len
+  projection.installview slot (rootrow ()) (buffer resolver.Head) projection.otherrows projection.otherheads count history.len
   cached = slot
   return fs.Ok, slot
 }
@@ -179,8 +186,7 @@ fn drop view int = {
   if cached == view then cached = 0
 }
 
--- Mount view zero again after the journal has become a collection, or has
--- failed to. Sessions that are open on it see that as one more change.
+-- Mount view zero again, now as the catalogue.
 fn remount = {
   drop 0
   publication.rows = rootrow ()

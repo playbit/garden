@@ -20,14 +20,16 @@ type Boot = rec
 const GRANTS int = 8
 
 const PART int = 1024
-const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copy_wire.ROW_MAX) + 255
+const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.FILES * (8 + copy_wire.ROW_MAX) + 255
 
 -- Start(pass) resets the staged group. List(slot) finds the next record of
 -- that pass. Read(slot, offset), Begin(serial, digest, size), Append(offset,
 -- bytes) and Finish move one record. Announce names the other end's mount.
 -- Open(slot, blob) and Load(offset) read contents that the record in that slot
 -- names. Expect(descriptor), Add(offset, bytes) and Keep store the contents
--- that Finish found lacking, and the same record can Finish again. One response per local request. CHANGED comes by itself, in the live pass.
+-- that Finish found lacking, and the same record can Finish again. One response
+-- per local request. CHANGED comes by itself in the live pass, and DURABLE once
+-- every record finished so far is on this disk.
 type Frame = rec
   op int,
   index int,
@@ -44,6 +46,7 @@ const WITHHELD int = 2
 const REFUSED int = 3
 const BLOCKED int = 4
 const LACKING int = 5
+const DURABLE int = 6
 
 -- The latest mounts the other end has announced since this one started. A
 -- writer that restarts still has to deliver what it saved before.
@@ -85,6 +88,9 @@ fn description slot int -> Frame = {
   let n, hash = recordhash k 0 size
   if n != size then return Frame { op = -1 }
   item.digest = hash
+  var form = arr 4 byte
+  if blobs.same header "GRDNFIL9" && recordread k (size - 4) form != size then return Frame { op = -1 }
+  if !blobs.same header "GRDNFIL8" && load u32 form 0 != 8 then item.data[0] = 1
   item
 }
 
@@ -113,12 +119,19 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
 
 -- Contents travel only for a record that names them. The receiver takes only
 -- those its last Finish asked for, and keeps no more than one of them open.
+-- It keeps none that would take the room for closing a branch.
 global lacks std.fs.Digest
 
 global unstored bool
 global incoming blobs.Pin
 global received int
 global outgoing opt blobs.Pin
+
+-- A sweep must not take what is going out.
+fn using id std.fs.Digest -> bool = {
+  if let open = outgoing then return blobs.same open.id id
+  false
+}
 
 -- The first file whose contents are not here. A save becomes visible only
 -- when all of it can be read.
@@ -169,7 +182,7 @@ fn expect d std.fs.BlobInfo -> bool = {
   if blobs.same lacks (arr 32 byte) || !blobs.same id lacks || !blobs.same d[0..8] "GRDNBLB1" then return false
   incoming = blobs.Pin { id, d, false }
   received = 0
-  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0
+  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0
   true
 }
 
@@ -201,13 +214,14 @@ fn seal size int, created int, modified int -> bool = {
   (blobs.install checked.pin false).status == blobs.Ok
 }
 
--- The record's own commit waits for these bytes. If they cannot be kept, the
--- record's next offer finds no room.
+-- The barrier after the record's own commit covers these bytes. If they
+-- cannot be kept, the record's next offer finds no room.
 fn keep -> bool = {
   let d = incoming.descriptor
   let size = load int d 8
   if received != size then return false
-  if !unstored && !seal size (load int d 16) (load int d 24) then abandon ()
+  -- A close can have spent the reserve while the parts came.
+  if !unstored && (collection.active && retention.reserve () < 0 || !seal size (load int d 16) (load int d 24)) then abandon ()
   incoming = blobs.Pin { }
   received = 0
   true
@@ -236,11 +250,6 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if i == history.len then r.index = -1 else {
         if pass != PULL then cache.settle ()
         r = description i
-        var form = arr 8 byte
-        var last = arr 4 byte
-        if r.op < 0 || recordread (key (i + 1)) 0 form != r.size || recordread (key (i + 1)) (r.size - 4) last != r.size then return Frame { op = -1 }
-        let inline = blobs.same form "GRDNFIL8" || blobs.same form "GRDNFIL9" && load u32 last 0 == 8
-        if !inline then r.data[0] = 1
       }
     }
     2 => {
@@ -266,6 +275,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       lacks = arr 32 byte
       let result = publish grants (ref stage.start) stage.bytes slot
       r.index = slot
+      if result == fs.Ok && !cache.settled then r.data[0] = 1
       if result == fs.Missing then {
         print "fspeer: group " stage.start.index " waits for an ancestor\n"
         r.op = WITHHELD
@@ -291,6 +301,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if q.offset < 0 || q.offset >= size then return Frame { op = -1 }
       r.size = if size - q.offset < PART then size - q.offset else PART
       if blobs.read pin q.offset r.data[0..r.size] != blobs.Ok then return Frame { op = -1 }
+      if q.offset + r.size == size then outgoing = None
     } else return Frame { op = -1 }
     9 => if stage.start.size == 0 || !expect (try decode fs.BlobInfo q.data[0..64]) then r.op = REFUSED
     10 => if q.size < 1 || q.size > PART || !add q.offset q.data[0..q.size] then return Frame { op = -1 }
@@ -310,6 +321,14 @@ fn introduce = {
   print "fspeer: this mount writes as " name "\n"
 }
 
+-- A received record is published without waiting for the disk, so programs
+-- here can read it at once. Bedrock starts its own flush within 10 ms, and
+-- the drive takes about as long again. Then the barrier returns at once.
+const SETTLE Duration = 25ms
+
+-- When to wait for the received records that are not durable yet.
+global due opt MonoTime
+
 -- In the live pass a sleeping bridge hears of each new generation once. A
 -- record it just delivered counts as heard, since its reply names the slot.
 fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
@@ -319,6 +338,10 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
   var pass = PULL
   var heard = 0
   loop {
+    if let _ = due then if cache.settled then {
+      due = None
+      if !send tx Frame { op = DURABLE } then break
+    }
     if pass == LIVE && history.len != heard then {
       heard = history.len
       if !send tx Frame { op = CHANGED } then break
@@ -329,19 +352,27 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
     select {
       recv next _ => woken = true
       recv rx message => if let q = message then asked = q
+      until due => {
+        cache.settle ()
+        woken = true
+      }
     }
     if woken then continue
     if asked.op < 0 then break
     if asked.op == 0 then {
       if asked.index < PULL || asked.index > LIVE then break
       pass = asked.index
+      cache.settle ()
+      due = None
       stage = Stage { }
+      outgoing = None
       abandon ()
       unstored = false
     }
     let before = history.len
     let reply = request known pass asked (ref stage)
     if asked.op == 5 && heard == before then heard = history.len
+    if reply.op == 0 && asked.op == 5 && !cache.settled then if let _ = due then { } else due = Some (monotime () + SETTLE)
     if !send tx reply || reply.op < 0 then break
   }
   0

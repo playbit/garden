@@ -38,9 +38,7 @@ fn replay = {
 fn main boot rchan sys.fs.Mount = {
   use sys.fs
   var m = try recv boot
-  if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
-  fs.initialize (ref m)
-  assert fs.archive.restore fs.GENERATIONS == std.fs.Ok && fs.projection.check ()
+  assert fs.mount (ref m) == std.fs.Ok
   replay ()
   for row in fs.publication.rows {
     let id = row.file.id

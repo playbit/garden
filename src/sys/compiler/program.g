@@ -242,8 +242,18 @@ fn printer_functions tree ref types.Source, functions slice instance.Function, p
   }
 }
 
+-- Room is the caller's to check.
+fn text pool ref ssa.Pool, bytes str = {
+  std.blit pool.bytes[pool.n..pool.n + bytes.len] bytes
+  pool.n = pool.n + bytes.len + 1
+  pool.bytes[pool.n - 1] = 0
+}
+
 -- Store a key and its full schema consecutively in the literal pool.
 -- The schema digest alone cannot describe an earlier stored layout.
+-- The type and the full name after them are for the warning of a
+-- development start (lang/native/persist.c drop). A frozen closure has
+-- no line of the source tree to give.
 fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, member u32, prefix str, ty u32, g ref ssa.source.Global -> str = {
   let space, key = placement.key tree prefix member
   if space.len != 0 && g.space == 0 then return "missing bound storage"
@@ -252,17 +262,22 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
   var schema = shape.Writer { }
   shape.write schema t tree ty true
   if schema.failed || schema.invalid || t.error.len != 0 then return "invalid persistent schema"
-  let size = key.len + 1 + schema.bytes.len
+  var named = describe.Text { }
+  describe.write named t tree ty
+  let d = tree.definitions[int member]
+  let name = tree.input.source[d.name..d.end]
+  let size = key.len + schema.bytes.len + named.bytes.len + name.len + 3
   if !ssa.fits pool size then return "literal pool capacity"
   g.name = u32 pool.n
   g.length = u16 key.len
   g.schema_len = u16 schema.bytes.len
   g.size = row.size
   ssa.extend pool size
-  std.blit pool.bytes[pool.n..pool.n + key.len] key
-  pool.bytes[pool.n + key.len] = 0
-  std.blit pool.bytes[pool.n + key.len + 1..pool.n + size] schema.bytes[0..schema.bytes.len]
-  pool.n = pool.n + size
+  text pool key
+  std.blit pool.bytes[pool.n..pool.n + schema.bytes.len] schema.bytes[0..schema.bytes.len]
+  pool.n = pool.n + schema.bytes.len
+  text pool named.bytes[0..named.bytes.len]
+  text pool name
   ""
 }
 
@@ -405,6 +420,7 @@ type Usage = rec
   cursor int,
   peak int,
   task bool,
+  on_task bool,
   child bool,
   named bool,
   original int,
@@ -479,6 +495,7 @@ fn finish_assets obj ref arm64.object.File, pool ref ssa.Pool, count int -> bool
 
 -- A scrub body also enters the C and assembly scrub wrappers.
 -- Private records own the default store even when there are no roots.
+-- The root's type and full name follow, as persistent stores them.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   use arm64.object
   var p = input.Program { }
@@ -560,6 +577,17 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
         store pool.bytes (pool.n + j * 8) (input.read data (source + 1 + j)).imm
       }
       pool.n = pool.n + g.schema_len
+      var next = source + 1 + (g.schema_len + 7) / 8
+      for _ in 0..2 {
+        let len = (input.read data next).id
+        ssa.extend pool len
+        for j in 0..(len + 7) / 8 {
+          store pool.bytes (pool.n + j * 8) (input.read data (next + 1 + j)).imm
+        }
+        pool.bytes[pool.n + len] = 0
+        pool.n = pool.n + len + 1
+        next = next + 1 + (len + 7) / 8
+      }
     }
   }
   for i in 1..p.count + 1 {
@@ -728,8 +756,28 @@ fn bodies functions slice instance.Function, original slice int, templates view 
   ""
 }
 
+-- The end of the static stacks that main and its suspending calls can
+-- hold while they wait. Only a suspending body calls another.
+fn held_stacks functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int = {
+  var held = 0
+  for i in 0..ordered.len {
+    let id = ordered[ordered.len - 1 - i]
+    if paths[id].height != 0 || !functions[order[id - 1]].suspends then continue
+    let end = paths[id].base + paths[id].need
+    if held < end then held = end
+    let start = if id == 1 then first_body_call else paths[id].cursor
+    for edge in callees[start..paths[id + 1].cursor] {
+      let child = int edge.target
+      if child >= ssa.source.SPAWNED || !functions[order[child - 1]].suspends then continue
+      if paths[child].base < end then paths[child].base = end
+    }
+  }
+  held
+}
+
 -- Static callers run below every private allocation. A task
 -- still needs room for the static helpers it calls synchronously.
+-- They can run whenever main waits, so they begin above all it can hold.
 -- A spawned cell gets its own set of static stacks.
 fn stack_ranges globals int, message bool, functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int, str = {
   var count = globals
@@ -737,10 +785,13 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
     if int call.target >= ssa.source.SPAWNED then return 0, "spawn in initializer"
     if message then paths[int call.target].base = 1
   }
+  let held = held_stacks functions order ordered paths callees first_body_call
   for i in 0..ordered.len {
     let id = ordered[ordered.len - 1 - i]
     let f = functions[order[id - 1]]
     if paths[id].base < f.base then paths[id].base = f.base
+    let on_task = paths[id].task || paths[id].on_task
+    if on_task && paths[id].base < held then paths[id].base = held
     let end = paths[id].base + (if paths[id].height == 0 then paths[id].need else 0)
     if globals + end > input.STACKS then return 0, "data stack capacity"
     if count < globals + end then count = globals + end
@@ -749,6 +800,7 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
       if int edge.target >= ssa.source.CHILD then continue
       let child = int edge.target % ssa.source.SPAWNED
       if paths[child].base < end then paths[child].base = end
+      if on_task && int edge.target < ssa.source.SPAWNED && functions[order[child - 1]].suspends then paths[child].on_task = true
     }
   }
   count, ""

@@ -1156,6 +1156,8 @@ starts above everything its callers hold at once. Sibling calls can reuse
 numbers. Each `spawn coro` root has a computed stack need. Starting it takes that
 many consecutive stacks from the free list. Its frame holds the base used by
 its inlined code. Nonsuspending ordinary calls can use their static stacks.
+When a coroutine makes such a call, its stacks start above everything `main`
+and the suspending functions it calls can hold while they wait.
 A task keeps result storage through the copy by its awaiter or its disposal.
 Finishing or canceling releases the stacks when no longer needed.
 
@@ -1487,9 +1489,11 @@ inherited by spawned cells). An incompatible root starts at zero or with a
 new empty object. This includes an unreadable but recognized form, a missing
 local object, a value the program cannot represent and a conversion that
 exceeds combined schema, entry or mapping limits. The warning gives UTC
-time, source location, type, root and reason. The entry changes only when
-the root commits. Corrupt data, unrecognized versions or kinds, an unreadable
-table, and failure to open a present equal-schema object still end startup.
+time, source location, type, root and reason. The G compiler gives the
+root's full name as the location, which `lang show` finds, and the C path
+gives the file and line. The entry changes only when the root commits.
+Corrupt data, unrecognized versions or kinds, an unreadable table, and
+failure to open a present equal-schema object still end startup.
 [Start options](running.md#choose-a-run)
 
 An explicit G commit accepts at most 16 retirements, including the old

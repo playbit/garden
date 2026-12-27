@@ -4739,6 +4739,13 @@ static bool global_layout(struct writer* w) {
                 || !text(w, e, NAME, STR, (const uint8_t*)key, (uint32_t)strlen(key))
                 || !text(w, e, MESSAGE_SCHEMA, STR, schema, length))
                 return false;
+            /* The type and the full name, for a development start's warning. */
+            char type[TYPE_STR_MAX];
+            type_str(ck, def->type, type);
+            def_str(ck, w->globals[i - 1], key);
+            if (!text(w, e, NAME, STR, (const uint8_t*)type, (uint32_t)strlen(type))
+                || !text(w, e, NAME, STR, (const uint8_t*)key, (uint32_t)strlen(key)))
+                return false;
             continue;
         }
         w->statement = def->needs_init ? 2 : e->b ? 4 : 1;

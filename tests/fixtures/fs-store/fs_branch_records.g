@@ -3,9 +3,15 @@
 -- service goes on: an untrusted record never ends it.
 const AUTHOR u64 = 77
 
+-- Taken from AUTHOR for a writer whose name sorts before every mount's.
+global below u64
+
+-- The author may make files from 1000 to 1999, moved up by this.
+global above int
+
 fn token serial int -> std.fs.Token = {
   var t = std.fs.Token { serial = u64 serial }
-  t.epoch[0] = AUTHOR
+  t.epoch[0] = AUTHOR - below
   t.epoch[1] = 1
   t
 }
@@ -63,10 +69,10 @@ fn small serial int, file int, parent int, deps slice std.fs.Token, name str, bo
 
 fn deliver serial int, bytes str -> std.fs.Status = {
   var author = arr 2 u64
-  author[0] = AUTHOR
+  author[0] = AUTHOR - below
   author[1] = 1
   var grants = arr sys.fs.peer.GRANTS sys.fs.peer.Grant
-  grants[0] = sys.fs.peer.Grant { author, 1, 1000, 1999, 1 }
+  grants[0] = sys.fs.peer.Grant { author, 1, 1000 + above, 1999 + above, 1 }
   var start = sys.fs.peer.Frame { index = serial, size = bytes.len, digest = sha256 bytes }
   var slot = 0
   sys.fs.peer.publish grants (ref start) bytes slot
@@ -239,6 +245,7 @@ fn mixed s ref std.fs.Session = {
   fs_client.put s w 0 "GRDNREV2"
   fs_client.closeok s w std.fs.SYNC 13
   fs_client.save theirs "new" "kept" 14
+  assert sys.fs.retention.lent 1002 && !sys.fs.retention.lent std.fs.MAIN
 }
 
 -- A kind that no save on the branch follows does not stop the next save.
@@ -273,6 +280,17 @@ fn orphaned s ref std.fs.Session, trunk ref std.fs.Session = {
   let w = fs_client.opened s "Shelf" std.fs.WRITE (std.fs.any ())
   fs_client.put s w 0 "GRDNREV2"
   assert (std.fs.close s w std.fs.SYNC (fs_client.id 19)).status == std.fs.Invalid
+  -- It still tells of a save that the close had not seen.
+  let base = try sys.fs.revision.parse (fs_project_branches.selected trunk)
+  assert deliver 131 (small 131 1019 1 base "shelved" "y" file 9 (one seen) 8) == std.fs.Ok
+  let status, id, start = std.fs.late s (file - 1)
+  assert status == std.fs.Ok && id == file
+  let found, view = std.fs.exact (ref fs_project_branches.root) (sha256 start)
+  assert found == std.fs.Ok
+  var shelved = try view
+  fs_client.body shelved "shelved" "y"
+  fs_project_branches.fork s "Shelved" start 37
+  close s "Shelved" 38
 }
 
 -- Main is renamed like any branch. Nobody closes it, here or elsewhere.

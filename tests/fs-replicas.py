@@ -112,15 +112,15 @@ def grants(me, peer, only=None):
     return words
 
 
-def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN, quiet=0):
+def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN):
     """Join two people until both programs end and the link is in step.
 
     cuts=[(side, text)]: kill that guest when its log shows the text, and boot
     it again on the same disk with the same program and a new author. One after
     the other. stops is the owner that the second person starts with.
     left: the records each side cannot deliver, waiting and refused.
-    quiet: go on for so many seconds after the last byte, for a record that no
-    program can wait for."""
+    The link stays for a second after its last byte. A program can read a save
+    before its disk has it, and nothing waits for the last one."""
     people, parts = (a, b), (part_a, part_b)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsr-") as sockets, ExitStack() as stack:
         boots = [0, 0]
@@ -157,7 +157,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
                 continue
             ended = all(not part or "bedrock: cell 2: exit 0:" in log for part, log in zip(parts, logs))
             steps = [STEP.findall(log) for log in logs]
-            if ended and all(steps) and not ahead and time.monotonic() >= moved + quiet:
+            if ended and all(steps) and not ahead and time.monotonic() >= moved + 1:
                 assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, (steps, left, [re.findall(r"fspeer: [grn].*", log) for log in logs])
                 assert cuts or not any("link restarted" in log for log in logs), logs
                 for (vm, _, _), person, log in zip(peers, people, logs):
@@ -236,7 +236,7 @@ def story(tmp, programs, *, stops=None, **options):
     logs += link(ben, carol, programs[8], programs[8], **cut((0, "shows Merged among 2")))
     if not stops and not options:
         authority(tmp, programs, alice, ben, carol)
-    logs += link(alice, ben, programs[11], None, quiet=1, **options)
+    logs += link(alice, ben, programs[11], None, **options)
     for text in ("waits for an ancestor", "offers it again", "no room yet", "loses the contents") if options else ():
         assert any(text in log for log in logs), text
     ends = together(*[(snapshot, who, programs) for who in (alice, ben, carol)])
@@ -337,7 +337,8 @@ SHUFFLE = [
           l.next = 0
         }
 """),
-    ("sys/fs/peer.g", "  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0\n", """  unstored = !lost || cache.adopt transfer.FETCH_SLOT 0 < 0
+    ("sys/fs/peer.g", "  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0\n",
+     """  unstored = !lost || cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0
   if !lost then print "fspeer: loses the contents\\n"
   lost = true
 """),
@@ -358,7 +359,7 @@ def main():
 
         def part(n):
             tree = copy_source(tmp, f"src-{n}", [("tests/replica_weather.g", "const PART int = 0", f"const PART int = {n}")])
-            return compile_program(tmp, tree, f"part-{n}", "tests.replica_weather.main")
+            return compile_program(tmp, tree, f"weather-{n}", "tests.replica_weather.main")
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)
