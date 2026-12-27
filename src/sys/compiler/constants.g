@@ -1,6 +1,8 @@
 -- The int and u32 constants of one G file, as the compiler checks them.
 -- An editor binds a control to a constant by name, and replaces exactly
--- the bytes that hold its value.
+-- the bytes that hold its value. The file is all there is. A constant
+-- that uses another namespace, or a unit of the prelude such as 4KiB, is
+-- refused here with its name, and may be right in its program.
 type Kind = enum#u32 Unknown#0 | Int#1 | U32#2
 
 -- A Literal is one number, with its sign. A Computed value is worked out
@@ -29,11 +31,20 @@ fn located input ref parse.Input, d snapshot.Definition -> Constant = {
   while input.tokens[start].kind == lex.Comment { start = start - 1 }
   var equal = d.token
   while input.tokens[equal].kind != lex.Equal { equal = equal + 1 }
+  let ty = parse.after input d.token
+  if parse.after input ty == equal then c.kind = if lex.same (parse.spelling input ty) "int" then Int else if lex.same (parse.spelling input ty) "u32" then U32 else Unknown
   let first = parse.after input equal
   var last = first
+  var depth = 0
   loop {
-    let next = parse.after input last
-    if input.tokens[next].kind == lex.Semi || input.tokens[next].kind == lex.End then break
+    match input.tokens[last].kind {
+      lex.Lparen | lex.Lbrace | lex.Lbracket => depth = depth + 1
+      lex.Rparen | lex.Rbrace | lex.Rbracket => depth = depth - 1
+      _ => { }
+    }
+    var next = parse.after input last
+    if input.tokens[next].kind == lex.Semi && input.tokens[parse.after input next].kind == lex.Else then next = parse.after input next
+    if depth == 0 && input.tokens[next].kind == lex.Semi || input.tokens[next].kind == lex.End then break
     last = next
   }
   c.start = int input.tokens[start].offset
@@ -52,13 +63,16 @@ fn publish rows ref buffer Constant, tree ref types.Source, t ref types.Table, i
   let kind = t.items[int (instance.field_type t tree tree.nodes[int d.node] 0)].kind
   if item.state != fold.FOLDED || kind != types.Int && kind != types.U32 then return
   var c = located (ref tree.input) d
-  c.kind = if kind == types.Int then Int else U32
+  assert c.kind == (if kind == types.Int then Int else U32)
   c.value = if item.negative == 0 then int item.magnitude else -1 - int (item.magnitude - 1)
   push rows c
 }
 
+-- The type as written is enough to say whose fault this is. A value
+-- always comes with the checked type.
 fn refuse rows ref buffer Constant, input ref parse.Input, d snapshot.Definition, why str = {
   var c = located input d
+  if c.kind == Unknown then return
   c.form = Refused
   explain (ref c) why
   push rows c
@@ -75,13 +89,15 @@ fn explain c ref Constant, why str = {
 
 -- The check needs nearly all of a cell's data stacks and leaves its
 -- memory behind, so each text gets a program that ends with it.
+-- A constant costs what it reaches, so a text of nothing but one long
+-- chain is the worst. At this size that is seconds, not minutes.
 const LIMIT int = 65536
 
 type Start = rec request cap Memory, len int, out wchan Constant
 
 -- Start one check of source, the text of the file at path. The channel
 -- closes after the last constant. The program's status is then 0, or the
--- check did not finish.
+-- check did not finish. None for a text over LIMIT and for no .g path.
 fn start path str, source str, out wchan Constant -> opt cell = {
   if path.len <= 2 || path.len > 1024 || source.len > LIMIT then return None
   let len = 12 + 2 * path.len - 1 + source.len

@@ -1921,7 +1921,8 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   let issue = if scope.collect then "" else resolve_names names t scope b args sites s p tree
   if issue.len != 0 then {
     parse.put out issue
-    return 1
+    -- Later roots would go on with the names bound so far.
+    return if let _ = found then 2 else 1
   }
   if mode == Declarations then {
     if names.issues.len != 0 then {
@@ -2109,7 +2110,8 @@ fn unmark s ref snapshot.Snapshot = {
 }
 
 -- With found, check each constant of the first file by itself and add
--- what the checker knows of it there. One that fails leaves the others.
+-- what the checker knows of it there. One that fails leaves the others,
+-- unless names cannot be bound in the file at all.
 -- Two definitions of one name leave a control nothing to bind to.
 fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, root str, build bool, found opt ref buffer constants.Constant, out ref buffer byte -> int = {
   var count = s.definitions.len
@@ -2161,7 +2163,12 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       s.root = i
       unmark s
       var why = buffer byte
-      if check_root s p input b scope names args sites Named covered programs rows why != 0 then constants.refuse rows input s.definitions[i] why[0..why.len]
+      let status = check_root s p input b scope names args sites Named covered programs rows why
+      if status == 2 then {
+        parse.put out why
+        return 1
+      }
+      if status != 0 then constants.refuse rows input s.definitions[i] why[0..why.len]
     }
     return 0
   }
