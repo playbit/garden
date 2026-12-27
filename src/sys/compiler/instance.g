@@ -5576,7 +5576,8 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
       }
     } else if reference t value then {
       let source = stored_loan t tree value (copy access)
-      if source != 0 && whole_root t locals source (pointee t value) != 0 then access.loan = loan t { source = source, field = byte position }
+      let root = if source == 0 then 0 else whole_root t locals source (pointee t value)
+      if root != 0 && root == int (access.root & PARTIAL - 1) then access.loan = loan t { source = source, field = byte position }
     }
   }
   let _ = join_use t ty t.uses.len
