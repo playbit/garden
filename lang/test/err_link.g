@@ -37,7 +37,6 @@
 -- expect: E023 genericblock:1 Link it.left is read from a copy
 -- expect: E023 namedblock:1 Link n.left is read from a copy
 -- expect: E023 nestedblock:1 Link it.left is read from a copy
--- expect: E026 borrowedblock:1 Stacks opt str cannot hold slices; use a rec, an opt of a rec, an arr n T or a buffer
 -- expect: E023 rd:1 Link t.nodes[].left is read from a copy
 -- expect: E023 under:2 Link x.nodes[].left is read from a copy
 -- expect: E023 under:3 Link f.t.nodes is a copy of buffer Node, which holds links

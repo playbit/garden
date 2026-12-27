@@ -46,7 +46,9 @@ void immutable_error(struct checker* ck, const struct place* pl) {
     }
     const struct bind* b = &ck->scope[pl->bind];
     const char*        what = b->kind == B_PARAM ? "a parameter" : "a let";
-    check_error(ck, 14, "Immutable", "%.*s is %s", tok_len(ck, b->tok), tok_text(ck, b->tok), what);
+    const char*        name = b->word != NULL ? b->word : tok_text(ck, b->tok);
+    int                len = b->word != NULL ? (int)strlen(name) : tok_len(ck, b->tok);
+    check_error(ck, 14, "Immutable", "%.*s is %s", len, name, what);
 }
 
 /* The value parameters whose storage the place n may lie in are written

@@ -17,7 +17,7 @@
 -- run: a view beside a let 1 1 1
 -- run: a block's parameter 9 9 left 1
 -- run: an inlined result 1 3 13 21
--- run: a generic function's block 1 91
+-- run: a generic function's block 1 91 9
 -- run: tried 1
 -- A variable-size argument is read where its caller has it, unless the
 -- call can change it there first (docs/lang.md 3, "Data stacks"): through
@@ -83,6 +83,7 @@ fn twice v Row, f (fn int -> int) -> int = f ((seen shared (ref shared)) * 10 + 
 global held_list opt buffer int
 fn generic x T, f (fn T -> int) -> int = (f x) * 10
 fn applied x T, f (fn T -> int), g (fn T -> int) -> int = (f x) * 10 + g x
+fn passed x T, f (fn T -> T) = { let _ = f x }
 fn behind f (fn int -> int) -> opt buffer int = { let _ = f 1; held_list }
 fn replaced xs buffer int -> int = { held_list = Some (list 9); xs[0] }
 fn tried -> opt int = {
@@ -170,7 +171,9 @@ fn main = {
   print " " (twice u { it }) "\n"
   v = row 1
   print "a generic function's block " (generic (ref v) { r => seen v r } / 10)
-  print " " (applied (list 1) { nine it[0..1]; it[0] } { it[0] }) "\n"
+  print " " (applied (list 1) { nine it[0..1]; it[0] } { it[0] })
+  passed ns[0..1] { it[0] = 9; it }
+  print " " ns[0] "\n"
   held_list = Some (list 1)
   if let n = tried () then print "tried " n "\n"
 }

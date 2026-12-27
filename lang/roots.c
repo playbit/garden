@@ -904,6 +904,12 @@ static void tuple_operands(
     }
 }
 
+/* Whether the body of the value parameter named at tok writes it through a
+ * view (lang/expr.c param_keep). */
+static bool param_kept(const struct stacks* st, uint32_t tok) {
+    return (st->ck->kept[tok / 8] >> (tok % 8) & 1) != 0;
+}
+
 /* Binds a name in the current scope. A reference aliases: its root is the
  * value's, and it is pinned when what it reaches is. A value is on a stack
  * of its own when it is variable-size. Decision: a value that holds
@@ -936,7 +942,7 @@ static uint32_t bind_new(
         (kind == WB_BLOCK_VAL
          || (kind == WB_PARAM_VAL && !st->co->root[st->gnode]
              && st->ck->gnodes[st->gnode].def != st->ck->root))
-        && !(st->ck->kept[name / 8] >> (name % 8) & 1);
+        && !param_kept(st, name);
     if (kind == WB_BLOCK_VAL) {
         kind = WB_LOCAL;
     }
@@ -2187,14 +2193,26 @@ static void copied_check(struct stacks* st, const struct xr* v, int part, const 
     }
 }
 
+/* The type a block's parameter, named at tok and declared as t, is bound
+ * with. One that keeps a copy (bind_new) has the type of the call, bindings
+ * a generic callee's, when that needs a stack. */
+static uint32_t block_param(struct stacks* st, uint32_t tok, uint32_t t, const uint32_t* bindings) {
+    if (bindings == NULL || !param_kept(st, tok)) {
+        return t;
+    }
+    uint32_t own = type_subst(st->ck, t, bindings);
+    return is_varsize(st, own) ? own : t;
+}
+
 /* A block filling a fn-typed parameter, walked where it is written: its
  * parameters are bindings one scope in, its locals go on the block's own
  * stacks (its graph node's base is above the callee's), and its result may
  * be rooted in what encloses it but not in its own bindings. It is walked
  * once, and its callee may call it any number of times: like a loop's
  * body, it may not move a binding of its outside, by a statement or as its
- * result (consume). */
-static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struct xr* out) {
+ * result (consume). bindings are a generic callee's. */
+static void walk_block_arg(
+    struct stacks* st, uint32_t block, uint32_t fn, const uint32_t* bindings, struct xr* out) {
     const struct node* b = at(st, block);
     uint32_t           g = block_gnode(st->ck, block, st->gnode);
     struct ginfo*      gi = &st->ginfo[g];
@@ -2233,12 +2251,14 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     /* a parameter that holds links is pinned, as a function's is (bind_new) */
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
-        uint32_t pb = bind_new(st, WB_BLOCK_VAL, 0, "it", block, ty(st, l)->a, NULL);
+        uint32_t t = block_param(st, b->tok, ty(st, l)->a, bindings);
+        uint32_t pb = bind_new(st, WB_BLOCK_VAL, 0, "it", block, t, NULL);
         st->binds[pb].bparam = pb != 0;
         st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
     } else {
         for (uint32_t p = b->a; p != 0 && l != 0; p = at(st, p)->next, l = ty(st, l)->b) {
-            uint32_t pb = bind_new(st, WB_BLOCK_VAL, at(st, p)->tok, NULL, p, ty(st, l)->a, NULL);
+            uint32_t t = block_param(st, at(st, p)->tok, ty(st, l)->a, bindings);
+            uint32_t pb = bind_new(st, WB_BLOCK_VAL, at(st, p)->tok, NULL, p, t, NULL);
             st->binds[pb].bparam = pb != 0; /* the caller's storage (escape_check) */
             st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
         }
@@ -2282,6 +2302,13 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
     return pt != 0 && type_borrows(st->ck, pt) ? ref_root(st, v) : v->root;
 }
 
+/* The type of binding b, which the name n uses. A parameter of a generic
+ * function's block is declared with the function's variable. */
+static uint32_t bound_type(const struct stacks* st, uint32_t b, uint32_t n) {
+    uint32_t t = st->binds[b].type;
+    return ty(st, t)->has_var ? ntype(st, n) : t;
+}
+
 /* Whether no argument of a call can write to local x of this body: no block
  * runs, and each writable reference visibly names something else, another
  * value of this body, a parameter or a global, which holds no reference
@@ -2306,11 +2333,11 @@ static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_
         if (r == 0 || b == x) {
             return 0;
         }
-        const struct wbind* wb = &st->binds[b];
-        if (b != 0 && wb->kind != WB_PARAM_REF
-            && (is_ref_type(st, wb->type) || has_root(st, wb->type)))
-        {
-            return 0;
+        if (b != 0 && st->binds[b].kind != WB_PARAM_REF) {
+            uint32_t t = bound_type(st, b, r);
+            if (is_ref_type(st, t) || has_root(st, t)) {
+                return 0;
+            }
         }
     }
     return 1;
@@ -2347,12 +2374,12 @@ static int arg_borrows(struct stacks* st, uint32_t n, uint32_t first, uint32_t s
                 if (tok == T_UPPER || b == 0) {
                     return tok == T_UPPER; /* None or a variant; a global */
                 }
-                const struct wbind* wb = &st->binds[b];
-                uint32_t            out = type_results(st->ck, ty(st, sig)->b);
-                if (is_ref_type(st, wb->type) || (part && has_root(st, wb->type))) {
+                uint32_t t = bound_type(st, b, n);
+                uint32_t out = type_results(st->ck, ty(st, sig)->b);
+                if (is_ref_type(st, t) || (part && has_root(st, t))) {
                     return 0; /* what a reference reaches */
                 }
-                if (wb->mut
+                if (st->binds[b].mut
                     && (ty(st, out)->has_var || is_varsize(st, out)
                         || tinfo_get(st, out, 0)->tuple_parts != 0))
                 {
@@ -2379,8 +2406,8 @@ enum args_kind { ARGS_CALL, ARGS_TASK, ARGS_BUILTIN };
  * before the later ones (lang/cstack.c xdisplaymap), borrowed from where
  * it lies, and is held and borrowed as a channel is (hold_channel) until
  * every argument is evaluated. A pinned copy goes to no parameter, a
- * reference one included, whose links the callee would read. A block's
- * parameters have the types that bindings, a generic callee's, give them. */
+ * reference one included, whose links the callee would read. bindings are
+ * a generic callee's, for its blocks. */
 static uint32_t walk_args(
     struct stacks*  st,
     uint32_t        first,
@@ -2414,8 +2441,7 @@ static uint32_t walk_args(
                 held[count] = 0;
             }
             if (block) {
-                walk_block_arg(
-                    st, a, bindings ? type_subst(st->ck, pt, bindings) : pt, &args[count]);
+                walk_block_arg(st, a, pt, bindings, &args[count]);
                 continue;
             }
             uint32_t pos =
