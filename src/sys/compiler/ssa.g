@@ -756,8 +756,12 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     }
     if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP || op.op == input.ENDINLINE then depth = depth - 1
   }
-  if p.functions[entry].stacks > 0 then { s.private_base = input.STACKS } else {
-    for g in p.globals[1..p.ng + 1] { if g.slot >= 0 && layout.dynamic p.table g.ty then s.globals = s.globals + 1 }
+  if p.functions[entry].stacks > 0 then {
+    s.private_base = input.STACKS
+  } else {
+    for g in p.globals[1..p.ng + 1] {
+      if g.slot >= 0 && layout.dynamic p.table g.ty then s.globals = s.globals + 1
+    }
   }
   s.site = (input.read data (i - 1)).site
   let first = reserve f s 0 0

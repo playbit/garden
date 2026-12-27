@@ -972,7 +972,9 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if message && paths[1].need == 0 then paths[1].need = 1
   if q.globals > input.STACKS then return "data stack capacity"
   for path in paths { if path.need > input.STACKS then return "data stack capacity" }
-  for call in callees[0..first_body_call] { if int call.target >= source.SPAWNED then return "spawn in initializer" }
+  for call in callees[0..first_body_call] {
+    if int call.target >= source.SPAWNED then return "spawn in initializer"
+  }
   for path in paths {
     if path.task then tasks = true
     if path.child then children = true
