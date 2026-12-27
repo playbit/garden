@@ -14,7 +14,7 @@ pages of the last one's, counted from the start of the stack. Everything in
 the second half was past them. So each such buffer unmapped the last one's
 slices with a call to Bedrock and faulted them in again with another, however
 small both were. A stack freed with pages up there was also put on offer at
-once, and taking an offer back unmapped the first half too.
+once.
 
 Replaying a save projects all 32 files of the project again, and makes
 several such values for each. A service with counters in its runtime printed
@@ -38,8 +38,8 @@ the cost did not show it.
 ## The change
 
 The runtime tracks where the pages of each half end. A value with slices
-takes a dead value's pages back from offer without a call to Bedrock, and
-unmaps only what is past 16 pages in either half. A buffer that
+keeps the first 16 pages that a dead one left in either half, and unmaps
+only what is past them. A buffer that
 grows in the first half while its slices have pages in the second now gets a
 range of pages at a fault, where it got one.
 
@@ -62,8 +62,9 @@ than a tenth as often.
 
 ## Single values
 
-`tests.live_bench`, one turn of a loop, medians of four alternating pairs for
-the C path and three for native G:
+`tests.live_bench`, one turn of a loop. Each boot prints the least of its 15
+rounds. These are medians of four alternating pairs of boots for the C path
+and three for native G:
 
 | Turn | C before | C after | Native before | Native after |
 |---|---:|---:|---:|---:|
@@ -72,8 +73,12 @@ the C path and three for native G:
 | Buffer local to a function | 2.3 ns | 2.1 ns | 6.2 ns | 6.4 ns |
 | 64 KiB buffer, then a small one | 3.20 µs | 3.22 µs | 8.67 µs | 8.68 µs |
 
-`tests/hello`, six alternating pairs: 1,080.5 → 1,081.5 ns synchronous and
-5 → 5 ns batched.
+The ranges for one record are 15.7–16.3 µs → 16.1–16.5 ns from the C path
+and 25.3–33.9 µs → 24.2–24.3 ns from native G. For 4,096 they are 170–171 →
+93–93 µs and 273–353 → 129–176 µs.
+
+`tests/hello`, medians of six alternating pairs: 1,080.5 (1,078–1,084) →
+1,081.5 (1,080–1,087) ns synchronous and 5 → 5 ns batched.
 
 ## What it costs
 
@@ -82,14 +87,15 @@ the C path and three for native G:
   slices for that.
 - A buffer with more than 64 KiB in a half still gives the excess back at
   each reuse. 512 records with a name and 20 numbers took 2.7 µs before
-  stacks belonged to live values, and about 25 µs now.
+  stacks belonged to live values, and about 25 µs now, in a probe that is not
+  in the repository.
 - The memory share left to a cell was within 2 MiB of main's at every step of
-  a probe that made such buffers of up to 30,000 records.
+  another such probe, with buffers of up to 30,000 records.
 
 ## Setup and limits
 
-Mac mini, M4 Pro, macOS 27.0.1, headless VMs with 2,048 MiB and 4 CPUs, 4 KiB
-guest pages, no nesting. *Before* is `cell/` of `1317d12b4` under this
+Mac mini, M4 Pro, macOS 27.0.1, 16 KiB host pages. Headless VMs with
+2,048 MiB and 4 CPUs, Linux 7.3.3, 4 KiB guest pages, no nesting. *Before* is `cell/` of `1317d12b4` under this
 change's other sources. Both used one kernel, init and client. The native
 `live_bench` ran on a second Mac mini of the same model. Other work ran on
 both, so the pairs alternate. The same C pair on the second one, under more
