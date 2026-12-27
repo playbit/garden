@@ -14,6 +14,7 @@ type Job = rec
   orders opt wchan worker.Order,
   working bool,
   report worker.Report,
+  stood arr 32 byte,
   tried arr 32 byte,
   picked int
 
@@ -167,6 +168,8 @@ fn take event opt worker.Report = {
   let whole = filled (ref r)
   job.report = r
   if !whole then job.report.status = std.fs.Unavailable
+  let v = held job.report.there
+  if v >= 0 then job.stood = views.all[v].revision
   choose ()
   if job.view == 0 && job.report.candidate.file != 0 then opened ()
 }
@@ -222,10 +225,20 @@ fn standing pane ref files.Browser, v int = {
   if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble pane views.all[main].name views.all[v].name
 }
 
+fn held there worker.Version -> int = match there {
+  worker.Main => target job.source
+  worker.Source => job.source
+  worker.Result => job.view
+  _ => -1
+}
+
+-- A save after a file stopped the review may have settled it.
 fn trouble pane ref files.Browser, into str, branch str = {
   use std.fs std.ui
   let r = ref job.report
   if r.status == fs.Ok then return
+  let v = held r.there
+  if r.status == fs.Conflict && v >= 0 && !std.ap.equal views.all[v].revision job.stood then return
   var text = buffer 512 byte
   if r.stopped.len > 0 then {
     data.addtext (ref text) r.stopped
@@ -248,12 +261,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
     _ => "The project did not answer. Try again to go on from where it was."
   })
   ui.para text look.colors.text
-  if r.status == fs.Conflict then apart.lead pane 7 (match r.there {
-    worker.Main => target job.source
-    worker.Source => job.source
-    worker.Result => job.view
-    _ => -1
-  }) r.file r.stopped
+  if r.status == fs.Conflict then apart.lead pane 7 v r.file r.stopped
 }
 
 -- ---- The review's page ----

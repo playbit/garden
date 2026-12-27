@@ -353,8 +353,7 @@ fn standing pane ref files.Browser, v int = {
     for i in 0..p.rows.len {
       let row = p.rows[i]
       let path = text p row
-      ui.key i
-      let hit = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = look.colors.button } {
+      let hit = ui.press (1 + i) { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = look.colors.button } {
         look.icon ui.icons.File look.colors.text
         ui.cuttitle path look.colors.text ui.Start
         look.icon ui.icons.ChevronRight look.colors.text
@@ -394,14 +393,22 @@ fn view pane ref files.Browser, file int, w int = {
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 12 } {
     ui.title (look.num2 n " versions of this file") look.colors.text
     ui.para "They were saved apart, and each is kept until somebody settles this file." look.colors.text
-    if p.more > 0 then ui.para "There are more versions than Home can show, so it cannot settle this file." look.colors.text else if !views.exact v then ui.para (if projects.local v then "Keep one, or begin from one and save what the file should say. That save takes the place of the versions shown here." else "Keep one, or begin from one and save what the file should say. That save takes the place of the versions shown here, for everyone who has this project.") look.colors.quiet
+    if p.more > 0 then ui.para "There are more versions than Home can show, so it cannot settle this file." look.colors.text else if !views.exact v then {
+      var editable = false
+      for i in 0..n { if p.rows[i].readable && p.rows[i].whole then editable = true }
+      var words = buffer 512 byte
+      data.addtext (ref words) (if editable then "Keep one, or begin from one and save what the file should say. That save" else "Keep one. It")
+      data.addtext (ref words) " takes the place of the versions shown here"
+      data.addtext (ref words) (if projects.local v then "." else ", for everyone who has this project.")
+      ui.para words look.colors.quiet
+    }
+    launch.refusal pane.window
     ui.box { row = beside, w = ui.FILL, gap = 12 } {
       for i in 0..n {
         ui.key i
         side pane p i (if beside then wide else w - 40) (200 / n)
       }
     }
-    launch.refusal pane.window
   }
 }
 

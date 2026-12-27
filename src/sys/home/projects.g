@@ -758,7 +758,14 @@ fn answered i int, status std.fs.Status, made int = {
   if pane.ticket != p.ticket || pane.editing == files.Browse then return
   if status == std.fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
   if status == std.fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
+  let chose = pane.editing == files.KeepVersion
+  -- The choice was between other versions than the page shows now.
+  if status == std.fs.Conflict && chose then {
+    pane.editing = files.Browse
+    return launch.note pane.window "Another save of this file arrived first, so nothing changed. Look at the versions that are here now, and choose again."
+  }
   if status != std.fs.Ok then return tell pane (refusal status)
+  if chose then launch.note pane.window ""
   let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
   if v < 0 then return tell pane "The branch was made. Home will show it when it can."
   pane.editing = files.Browse
@@ -829,7 +836,7 @@ fn lates pane ref files.Browser, v int = {
       data.addtext (ref text) (look.num2 one.branch ".")
     }
     ui.key (200 + k)
-    ui.box { w = ui.FILL, pad = 12, gap = 8, color = look.colors.button, radius = 6 } {
+    ui.box { w = ui.FILL, pad = 12, gap = 8, radius = 6, border = 0.5, bordercolor = look.colors.outline } {
       ui.para text look.colors.text
       if files.button 1 "New Branch..." ui.icons.Branch false && pane.editing == files.Browse then {
         let made = reveal i one.revision
