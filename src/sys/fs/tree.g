@@ -1,9 +1,15 @@
 -- A node has a stable slot and ID. A binding keeps its name and parent for
 -- its whole lifetime, including after retirement. Sorted sibling chains
 -- contain all versions so a list cursor can finish at its pinned generation.
--- The count is the 4,096 of a project from before it had a catalogue, and the
--- catalogue's root and Main.
-const NODES int = 4096 + 2
+
+-- The files and folders of a filesystem or of one branch, with its root.
+const FILES int = 4096
+
+-- A project's catalogue holds its root, Main and an entry for each record.
+-- Its part of the pool is its own, so an open view never competes with it.
+const CATALOGUE int = GENERATIONS + 2
+
+const NODES int = FILES + CATALOGUE
 
 -- Each open view of the journal is a tree of its own in one shared pool.
 -- Its root has File ID 1. View zero is the mounted filesystem.
@@ -42,8 +48,18 @@ type Free = rec
 
 global free Free
 
-fn spare -> int, int = {
-  return NODES - nodes.len + free.nodes, BINDINGS - bindings.len + free.bindings
+-- The files and bindings that this view can still get. The catalogue of a
+-- project has its own part, and all open branches share the rest.
+fn spare view int -> int, int = {
+  let catalogue = if collection.active then used 0 else 0
+  let left = if collection.active && view == 0 then CATALOGUE - catalogue else FILES + catalogue - nodes.len + free.nodes
+  return left, BINDINGS - bindings.len + free.bindings
+}
+
+fn used view int -> int = {
+  var n = 0
+  for node in nodes { if node.id != 0 && node.view == view then n = n + 1 }
+  n
 }
 
 fn addnode view int, id int -> int = {

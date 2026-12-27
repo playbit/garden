@@ -35,6 +35,11 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_record_finish(key, sizeof key, SYS_COMMIT_SYNC) >= 0);
     byte = 0;
     cell_assert(cell_record_read(key, sizeof key, 0, &byte, 1) == 1 && byte == 123);
+    /* A queued record of this cell's own store waits like a mounted one's. */
+    key[0] = 8;
+    cell_assert(cell_record_stage(1) == 0 && cell_record_write(0, &byte, 1) == 0);
+    int64_t queued = cell_record_finish(key, sizeof key, 0);
+    cell_assert(queued > 0 && cell_record_finish(NULL, 0, SYS_COMMIT_SYNC) >= queued);
     /* An ordinary flat record can already occupy the journal locator key.
      * Initializing its directory preserves that record. Aborting later
      * edits does not consume any more archive KV pages or transactions. */

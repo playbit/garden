@@ -353,7 +353,8 @@ let tools: [Tool] = [
              + "stable, which are no conversations; open; landed; discarded), how many messages it has, how many of them "
              + "wait (the person's, after the last of an agent's: no agent has answered them yet), the ref of the source "
              + "graph it names, where its changes land, the session its work goes into before a commit, which Home "
-             + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. Read a waiting thread with "
+             + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. The conversation "
+             + "of a project's branch has no ref and no session. Read a waiting thread with "
              + "garden_thread_read, answer with garden_thread_say. Refused when the instance has no home (home=<cell>).",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_thread_read",

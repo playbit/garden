@@ -30,7 +30,9 @@ fn ensure t int -> int = {
 fn outline pane ref files.Browser, selected int -> int = {
   var sel = selected
   for i in 2..data.threads.len {
-    let root = ensure (data.threads.len + 1 - i)
+    let t = data.threads.len + 1 - i
+    if data.threads[t].state == data.Project then continue
+    let root = ensure t
     if root != 0 then sel = sources.tree pane root sel
   }
   sel
@@ -42,25 +44,31 @@ fn here id int -> bool = {
   k == sources.Work || k == sources.Chat || k == sources.Changes || k == sources.History
 }
 
-fn chat id int -> bool = id == files.NEW_CHAT || sources.dynamic id && (sources.node id).kind == sources.Chat
-fn thread id int -> int = if sources.dynamic id then (sources.node id).thread else data.MAIN
+fn chat id int -> bool = id == files.NEW_CHAT || sources.dynamic id && (sources.node id).kind == sources.Chat || views.talk id
+
+-- A project's branch has no thread, -1, until its first message.
+fn thread id int -> int = if sources.dynamic id then (sources.node id).thread else if views.talk id then views.thread (views.node id).view else data.MAIN
+
+fn closed t int -> bool = t >= 0 && data.concluded t
 
 -- A composer belongs to its conversation. Until its first send a new
--- conversation belongs to the browser that started it.
+-- conversation belongs to the browser that started it. On a project's
+-- branch the text belongs to that branch from the start.
 type Draft = rec field std.ui.Field, text arr 512 byte, note buffer 128 byte
 
-const DRAFTS int = data.THREADS_MAX + files.BROWSERS
+const DRAFTS int = data.THREADS_MAX + files.BROWSERS + views.LIMIT
 
 global drafts arr DRAFTS Draft
 
 fn composer pane ref files.Browser -> ref Draft = {
+  if views.talk pane.place.id then return ref drafts[data.THREADS_MAX + files.BROWSERS + (views.node pane.place.id).view]
   let t = thread pane.place.id
   ref drafts[if t == data.MAIN then data.THREADS_MAX + frame.FILES - pane.window else t]
 }
 
 fn paste text str, full bool = {
   let pane = files.bywindow (frame.front ())
-  if !chat pane.place.id || data.concluded (thread pane.place.id) then return
+  if !chat pane.place.id || closed (thread pane.place.id) then return
   let d = composer pane
   if !clip.asked (ref d.field) then return
   trim d.note
@@ -68,16 +76,26 @@ fn paste text str, full bool = {
 }
 
 fn submit pane ref files.Browser = {
+  use std.ui
   let t = thread pane.place.id
   let d = composer pane
   trim d.note
+  if views.talk pane.place.id then {
+    if !views.say (views.node pane.place.id).view d.text[0..d.field.len] then d.note = data.refusal else {
+      let _ = ui.set (ref d.field) d.text ""
+      (page pane).end = 0
+      (page pane).parts = arr 6 int
+    }
+    ui.again ()
+    return
+  }
   if t == data.MAIN && sources.nodes.len + 5 > sources.LIMIT then {
     data.add128 (ref d.note) "Home reached its branch limit."
     return
   }
   let q = data.say t d.text[0..d.field.len] ""
   if q < 0 then d.note = data.refusal else {
-    let _ = std.ui.set (ref d.field) d.text ""
+    let _ = ui.set (ref d.field) d.text ""
     (page pane).end = 0
     (page pane).parts = arr 6 int
     if q != t then {
@@ -85,20 +103,22 @@ fn submit pane ref files.Browser = {
       files.visit pane root (root - 1)
     }
   }
-  std.ui.again ()
+  ui.again ()
 }
 
 fn reply pane ref files.Browser = {
   use std.ui
   let t = thread pane.place.id
+  let bound = views.talk pane.place.id
+  let view = if bound then (views.node pane.place.id).view else 0
   let d = composer pane
   let active = frame.front () == pane.window
   let p = page pane
   let focused = active && d.field.id != 0 && ui.focus == d.field.id
   ui.box { w = ui.FILL, padx = 14, pady = 10, gap = 7, color = look.colors.chrome } {
-    if data.concluded t then ui.para (if data.threads[t].state == data.Landed then "Merged into main. This conversation is closed." else "Discarded branch. This conversation is closed.") look.colors.quiet else {
+    if bound && !views.granted view then ui.para (views.state view) look.colors.quiet else if closed t then ui.para (if data.threads[t].state == data.Landed then "Merged into main. This conversation is closed." else "Discarded branch. This conversation is closed.") look.colors.quiet else {
       ui.box { row = true, w = ui.FILL, across = ui.Center } {
-        ui.cuttitle (if t == data.MAIN then "Ask Agent" else "Reply to Agent") look.colors.text ui.Start
+        ui.cuttitle (if bound then "Message" else if t == data.MAIN then "Ask Agent" else "Reply to Agent") look.colors.text ui.Start
         if d.field.len > 0 then ui.label "Draft" look.colors.quiet 11 false
       }
       var sendnow = false
@@ -109,7 +129,7 @@ fn reply pane ref files.Browser = {
             p.focus = false
           }
           d.field.flags = ui.FIELD_MULTI | ui.FIELD_ENTER
-          sendnow = ui.latin.field 1 (ref d.field) d.text { w = ui.FILL, minh = 48, maxh = 88, padx = 7, pady = 7 } look.colors.text "Describe a change..." look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+          sendnow = ui.latin.field 1 (ref d.field) d.text { w = ui.FILL, minh = 48, maxh = 88, padx = 7, pady = 7 } look.colors.text (if bound then "Write about this branch..." else "Describe a change...") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
             if what == ui.edit.PASTE then clip.sourcepaste gesture
             what != ui.edit.PASTE && clip.publish text
           }
@@ -118,7 +138,7 @@ fn reply pane ref files.Browser = {
         }
       }
       ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
-        if d.note.len > 0 then ui.cuttitle d.note look.colors.text ui.Start else if data.agent.len == 0 then ui.cuttitle "No agent connected" look.colors.quiet ui.Start else ui.cuttitle data.agent look.colors.quiet ui.Start
+        if d.note.len > 0 then ui.cuttitle d.note look.colors.text ui.Start else if bound then ui.cuttitle "Kept on this computer" look.colors.quiet ui.Start else if data.agent.len == 0 then ui.cuttitle "No agent connected" look.colors.quiet ui.Start else ui.cuttitle data.agent look.colors.quiet ui.Start
         if d.field.len > 0 then {
           if (look.button 2 "Send" true || sendnow) && active then submit pane
         } else ui.label "Send" look.colors.quiet 12 true
@@ -181,6 +201,13 @@ fn conversation pane ref files.Browser, w int, t int = {
     }
     return
   }
+  let bound = views.talk pane.place.id
+  if t < 0 then {
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 12 } {
+      ui.para "No messages yet. A conversation here stays with this branch when either is renamed." look.colors.quiet
+    }
+    return
+  }
   let opening = panel.startnote t
   let stop = if p.end == 0 then data.messages.len else p.end
   var first = stop
@@ -227,8 +254,8 @@ fn conversation pane ref files.Browser, w int, t int = {
         ui.again ()
       }
     } else {
-      if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if !data.concluded t && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
-      if data.diffs[t] == data.Filled && data.changecount t > 0 then {
+      if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if !bound && !data.concluded t && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+      if !bound && data.diffs[t] == data.Filled && data.changecount t > 0 then {
         let total = data.changecount t
         files.link pane (roots[t] - 2) "Review against main" (look.num "" total)
         if total == 1 && pane.place.id == roots[t] - 1 then {
@@ -499,13 +526,22 @@ fn view pane ref files.Browser, w int = {
   use std.ui
   let id = pane.place.id
   if id == files.AGENT then {
-    if data.threads.len <= 2 then {
+    var branches = 0
+    for i in 2..data.threads.len {
+      if data.threads[i].state != data.Project then branches = branches + 1
+    }
+    if branches == 0 then {
       ui.box { w = ui.FILL, h = ui.FILL, pad = 16, gap = 12, scroll = true } {
         files.heading "Work with Agent"
         ui.para "Start a conversation to work on a branch of Garden. Each branch keeps its conversation, changes and commit history together." look.colors.text
       }
-    } else ui.list 27 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 8, pady = 6 } (data.threads.len - 2) (2 * files.rowheight pane.height) { i =>
-      let t = data.threads.len - 1 - i
+    } else ui.list 27 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 8, pady = 6 } branches (2 * files.rowheight pane.height) { i =>
+      var t = data.threads.len
+      var left = i + 1
+      while left > 0 {
+        t = t - 1
+        if data.threads[t].state != data.Project then left = left - 1
+      }
       let root = ensure t
       if root == 0 then ui.text "Branch limit reached" look.colors.quiet else files.link pane root (data.refname t) (status t)
     }

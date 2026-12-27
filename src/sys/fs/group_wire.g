@@ -105,7 +105,7 @@ fn unpack k str, size int, extent int, c ref publication.Command, saved ref Save
   let members = int (load u32 header 136)
   let name = int (load u32 header 140)
   let n = deps * 24 + members * 8 + name
-  if deps > publication.GROUPS || count > tree.NODES || members > tree.NODES || name > 255 || n > size - HEADER then return fs.Damaged
+  if deps > publication.GROUPS || count > tree.FILES || members > tree.FILES || name > 255 || n > size - HEADER then return fs.Damaged
   var prefix = buffer byte
   for _ in 0..n { push prefix 0 }
   let variable = archive.readexact k HEADER prefix extent
@@ -223,10 +223,6 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     if read != fs.Ok then return read
   }
   let branched = blobs.same magic "GRDNFIL9"
-  if branched then {
-    let started = collection.begin ()
-    if started != fs.Ok then return started
-  }
   var payload = size
   var small = packet.len != 0
   if branched then {

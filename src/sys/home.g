@@ -125,6 +125,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
     data.live = true
     if files.available () then files.ask (files.bywindow frame.FILES) files.Browse
     data.begin ()
+    views.recall ()
     members { }
     serve w (ref g) (ref h) services
   }

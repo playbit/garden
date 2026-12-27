@@ -2606,7 +2606,9 @@ its aliases, edits the note in both versions, then copies and opens
 links through Garden's session clipboard. After a restart it compares every
 pixel and both notes. In the third boot a new branch has the name Draft.
 The old link must open nothing, and an open that outlives its grant must
-not show a window. It runs offscreen and leaves the Mac's clipboard alone.
+not show a window. A message written on Draft must be there after the
+restart renames the branch and the conversation, stay readable once the
+branch is gone, and never show on the branch that took its name. It runs offscreen and leaves the Mac's clipboard alone.
 
 `./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
 cut short and every second spelling of a number. Expect `home_links: ok`.
@@ -3503,8 +3505,9 @@ fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
-standalone project. For the first boot choose a fresh random branch ID
+These are the branches a disk could have before projects had
+[branches in one history](#projects-with-branches). Use `/apps/fsbranch.g.bin`
+as the filesystem owner with an **existing** standalone project. For the first boot choose a fresh random branch ID
 (32 lowercase hex digits, excluding the all-zero ID) and pass
 `fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and

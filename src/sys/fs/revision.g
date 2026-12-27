@@ -194,17 +194,23 @@ fn closedin id int, group int -> bool = {
 -- its saves again.
 fn latein id int, group int, tips Tips -> bool = {
   var closed = false
+  let own = publication.groups[group].edit.stamp
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
     if i == group || !collection.catalogued g.edit.stamp then continue
-    let after = resolver.sees g group publication.groups[group].edit.stamp
+    for f in publication.facts[g.start..g.start + g.count] {
+      if f.op != resolver.Delete || f.id != id then continue
+      if resolver.sees g group own then return false
+      closed = true
+    }
+  }
+  if !closed then return false
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if i == group || !collection.catalogued g.edit.stamp || !resolver.sees g group own then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
-      if f.op == resolver.Delete && f.id == id then {
-        if after then return false
-        closed = true
-      }
-      if !after || f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
+      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
       if let next = named f.fields.body then {
         var ready = views.pending publication.groups.len
         for t in next { mark (slotof t) ready }
@@ -214,34 +220,47 @@ fn latein id int, group int, tips Tips -> bool = {
       }
     }
   }
-  closed
+  true
 }
 
 -- The first closed branch after this File ID that has late saves, and the
 -- revision they make up. One that needs more members than a revision holds
 -- comes in parts: once the first part has a branch, the rest is next.
+-- In the order of their names, so that every replica makes the same parts.
 fn late after int -> int, Tips = {
+  use std.fs
   var id = 0
-  var tokens = buffer std.fs.Token
+  var tokens = buffer fs.Token
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
     if !collection.catalogued g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
-      if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp then continue
+      if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp || tree.live (tree.byid f.id) == fs.Ok then continue
       if let tips = named f.fields.body then {
         if !latein f.id i tips then continue
         if f.id != id then trim tokens
         id = f.id
-        var more = buffer std.fs.Token
-        for t in tokens { push more t }
-        for t in tips { push more t }
-        let status, _ = reduce more
-        if status == std.fs.Ok then tokens = more
+        for t in tips {
+          push tokens t
+          var j = tokens.len - 1
+          while j > 0 && before t tokens[j - 1] {
+            tokens[j] = tokens[j - 1]
+            j = j - 1
+          }
+          tokens[j] = t
+        }
       }
     }
   }
-  let _, tips = reduce tokens
+  var part = buffer fs.Token
+  for i in 0..tokens.len {
+    var more = part
+    push more tokens[i]
+    let status, _ = reduce more
+    if status == fs.Ok then part = more
+  }
+  let _, tips = reduce part
   return id, tips
 }
 
