@@ -41,7 +41,7 @@ fn check s ref std.fs.Session, root ref std.fs.Root, expected std.session.Record
       status = fs.Conflict
     } else {
       if batch || changed then status = verify s root file entry opener
-      if !batch && status == fs.Ok then thumbnail s file
+      if !batch && status == fs.Ok then thumbnail s file trial.origin.program
     }
   }
   let closed = fs.close s file.file 0 { }
@@ -58,7 +58,7 @@ fn verify s ref std.fs.Session, root ref std.fs.Root, file std.fs.Result, entry 
   if removed != std.fs.Ok then removed else result
 }
 
-fn thumbnail s ref std.fs.Session, file std.fs.Result = {
+fn thumbnail s ref std.fs.Session, file std.fs.Result, program arr 32 byte = {
   files.preview.memory = None
   files.inspected = 0
   let n = load int file.info.descriptor 8
@@ -67,7 +67,7 @@ fn thumbnail s ref std.fs.Session, file std.fs.Result = {
   if result.status != std.fs.Ok || result.count != n then return
   if let memory = result.memory then {
     let bytes = map slice byte memory
-    if bytes.len >= n && sketch.reconcile.valid bytes[0..n] trial.origin.program then files.preview.memory = sketch.reconcile.preview bytes[0..n] ""
+    if bytes.len >= n && sketch.reconcile.valid bytes[0..n] program then files.preview.memory = sketch.reconcile.preview bytes[0..n] ""
   }
 }
 
@@ -132,7 +132,7 @@ fn review s ref std.fs.Session, root ref std.fs.Root, batch bool -> std.fs.Statu
 
 fn update s ref std.fs.Session, expected std.session.Record, entry arr 32 byte -> std.fs.Status = {
   use std.fs
-  if files.attached expected.target.file >= 0 then return fs.Busy
+  if files.attached (files.personal expected.target.file) >= 0 then return fs.Busy
   let request = std.session.request ()
   if request.client == 0 then return fs.Unavailable
   let status, receipt = replace s request expected entry

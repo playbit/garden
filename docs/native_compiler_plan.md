@@ -429,14 +429,13 @@ remaining linked objects. Generated C for app bodies must be zero.
 
 The [restart tests](../tests/compiler/suite.py) qualify ordinary starts.
 After `user_old` commits, `user_bad` must refuse the incompatible
-schema and leave the old value intact. The native test runtime also
-refuses that change on a [development start](running.md#choose-a-run)
-with `discard=0`. Before enabling that mode, match the [persistence
-contract](lang.md#a-type-that-changed) for recognized incompatible roots.
-Warn and provide a zero value or private empty object. Verify that an
-exit without a commit leaves the original readable, a commit retires
-eligible objects atomically, and damage or owned fields still prevent
-discard.
+schema and leave the old value intact. The [discard
+test](../tests/compiler/discard.py) qualifies a [development
+start](running.md#choose-a-run) against the [persistence
+contract](lang.md#a-type-that-changed), with programs from both compilers
+in either order. An exit without a commit leaves the original readable, a
+commit retires the objects it replaces, and damage or owned fields still
+end startup.
 
 ### What ordinary preparation can reuse
 
@@ -720,13 +719,13 @@ adds one direct requirement. A received Program adds none. Deduplicate
 by kind and digest, preserving the distinction between code P and
 pinned content B even when their bytes coincide.
 
-For the separate [constant reader trial](lang_plan.md#reading-checked-constants-as-data),
-use the [standalone whole-file check](../src/sys/compiler/unit.g) as
-the control. Inspect folded values and resolved types after diagnostics,
-before reporting or lowering. Compare arithmetic boundaries, sites and
-forward references. A file with a function may pass the general checker
-and must fail the reader. Measure what can be left out without copying
-language rules. Keep application policy out of compiler qualification.
+For [editor inspection](lang_plan.md#reading-checked-constants-as-data),
+reuse the successful [frontend check](../src/sys/compiler/unit.g) before
+reporting or lowering. Project folded values and resolved types with
+ranges into the original bytes. Keep the ordinary diagnostics for cycles,
+overflow and bad references. Test forward references, signed limits and
+multiline sites against the compiler. The [placement comparison](measurements/checked-scalars.md)
+is complete. Add no second expression walk or stack allowance for Home.
 
 #### N8.4. Place values and check ownership and suspension
 

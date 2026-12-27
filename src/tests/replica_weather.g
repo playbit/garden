@@ -12,8 +12,11 @@ const PART int = 0
 -- revision in Main's place. Gone waits until a branch here is closed. Note is
 -- an ordinary file beside the branches, too large to travel in its record.
 -- Same saves it again without a change. That is a receipt, which only the
--- archives show.
-type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5 | Note#6 | Same#7
+-- archives show. Again starts a new branch by the name of a closed one,
+-- Rename changes a branch's name, Recover starts a branch from what a closed
+-- one got too late, Meet waits until that has arrived, and Old follows a link
+-- to a closed branch.
+type Op = enum#u32 See#0 | Save#1 | Fork#2 | Stale#3 | Close#4 | Gone#5 | Note#6 | Same#7 | Again#8 | Rename#9 | Recover#10 | Old#11 | Meet#12
 
 type Step = rec
   op Op,
@@ -30,61 +33,69 @@ fn see branch int, count int, shows str, follows str -> Step = Step { op = See, 
 fn save branch int, count int, shows str, value str -> Step = Step { op = Save, branch = branch, count = count, shows = shows, value = value }
 fn act op Op, branch int -> Step = Step { op = op, branch = branch }
 
--- The seed births its files in this order.
-const MAIN int = 100
+-- The seed births these after the three files of its first save.
+const ANNA int = 103
 
-const ANNA int = 104
-const BEN int = 105
-const README int = 106
+const BEN int = 104
+const README int = 105
 const TEXT str = "Weather belongs to all three of us. Main is what the station shows, and everyone tries things on a branch of their own."
+
+-- Nothing tells of a new branch, so Ben says so where everyone looks.
+const LATE str = "Anna is closed. What I saved there meanwhile is on Recovered. Main is what the station shows, and everyone tries things on a branch of their own."
 
 -- One writer alternates between two branches once Ben is there to see it.
 -- Ben starts on an empty disk. Fahrenheit is here and in view when he
 -- saves, and still not an ancestor of his save.
 -- Apart from each other, Alice closes both other branches while Ben
 -- saves on Anna's, and both advance Main.
--- Alice resolves Main. Anna stays open with the save her closing did not
--- know, and nothing brings Ben's branch back.
+-- Alice resolves Main. Nothing brings a closed branch back, neither a save
+-- nor a new name from someone who didn't know. Ben finds his late save and
+-- goes on with it on a branch of its own.
 -- Carol's edit is as old as Left and Right and arrives after Merged.
 -- A reopened disk, for the test to compare with the others.
 fn step n int -> opt Step = {
+  use std.fs
   match 10 * PART + n {
-    0 => Some (save MAIN 0 "" "Celsius")
+    0 => Some (save fs.MAIN 0 "" "Celsius")
     1 => Some (act Fork ANNA)
     2 => Some (act Fork BEN)
     3 | 25 | 104 => Some (act Note README)
-    10 => Some (save MAIN 1 "Celsius" "Fahrenheit")
+    10 => Some (save fs.MAIN 1 "Celsius" "Fahrenheit")
     11 => Some (see BEN 1 "Newton" "Celsius Newton ")
     12 => Some (save ANNA 1 "Celsius" "Kelvin")
-    13 => Some (save MAIN 1 "Fahrenheit" "Rankine")
+    13 => Some (save fs.MAIN 1 "Fahrenheit" "Rankine")
     14 => Some (save ANNA 1 "Kelvin" "Delisle")
-    20 => Some (see MAIN 1 "Fahrenheit" "Celsius Fahrenheit ")
+    20 => Some (see fs.MAIN 1 "Fahrenheit" "Celsius Fahrenheit ")
     21 => Some (save BEN 1 "Celsius" "Newton")
     22 => Some (act Stale BEN)
-    23 => Some (see MAIN 1 "Rankine" "Celsius Fahrenheit Rankine ")
+    23 => Some (see fs.MAIN 1 "Rankine" "Celsius Fahrenheit Rankine ")
     24 => Some (see ANNA 1 "Delisle" "Celsius Delisle Kelvin ")
     30 => Some (act Close ANNA)
     31 => Some (act Close BEN)
-    32 => Some (save MAIN 1 "Rankine" "Left")
-    40 => Some (save MAIN 1 "Rankine" "Right")
+    32 => Some (save fs.MAIN 1 "Rankine" "Left")
+    33 => Some (act Again ANNA)
+    40 => Some (save fs.MAIN 1 "Rankine" "Right")
     41 => Some (save ANNA 1 "Delisle" "Reaumur")
-    50 => Some (see MAIN 1 "Merged" "Celsius Fahrenheit Left Merged Rankine Right ")
-    51 | 61 => Some (see ANNA 1 "Reaumur" "Celsius Delisle Kelvin Reaumur ")
+    42 => Some (act Rename ANNA)
+    50 => Some (see fs.MAIN 1 "Merged" "Celsius Fahrenheit Left Merged Rankine Right ")
+    51 | 61 | 82 | 112 => Some (act Gone ANNA)
     52 | 62 => Some (act Gone BEN)
-    60 => Some (save MAIN 2 "Left" "Merged")
-    70 => Some (save MAIN 1 "Rankine" "Late")
-    80 | 110 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    53 => Some (act Recover ANNA)
+    60 => Some (save fs.MAIN 2 "Left" "Merged")
+    63 | 83 => Some (act Meet ANNA)
+    70 => Some (save fs.MAIN 1 "Rankine" "Late")
+    80 | 110 => Some (see fs.MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
     81 | 111 => Some (act Gone BEN)
-    112 => Some (act Same README)
-    100 => Some (see MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
-    101 => Some (see MAIN 2 "Late" "Celsius Fahrenheit Late Left Merged Rankine Right ")
-    102 => Some (see ANNA 1 "Reaumur" "Celsius Delisle Kelvin Reaumur ")
+    113 => Some (act Same README)
+    100 => Some (see fs.MAIN 2 "Merged" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    101 => Some (see fs.MAIN 2 "Late" "Celsius Fahrenheit Late Left Merged Rankine Right ")
+    102 => Some (act Old ANNA)
     103 => Some (act Gone BEN)
     _ => None
   }
 }
 
-fn name branch int -> str = if branch == MAIN then "Main" else if branch == ANNA then "Anna" else "Ben"
+fn name branch int -> str = if branch == std.fs.MAIN then "Main" else if branch == ANNA then "Anna" else "Ben"
 
 -- The same step of a rebooted program finds its own receipts.
 fn request n int, k int -> std.fs.RequestId = std.fs.RequestId { u64 (100 + PART), u64 (2 * n + k + 1) }
@@ -193,7 +204,7 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
   let target = fs.FileRef { home, step.branch }
   var seen = fs.any ()
   loop {
-    if step.op == Fork || step.op == Note || step.op == Same then break
+    if step.op != See && step.op != Save && step.op != Stale && step.op != Close && step.op != Gone then break
     let there = step.op == Gone && fs.same seen (fs.any ())
     let woke = if there then fs.Ok else fs.wait s target seen
     let entry = fs.lookup s step.branch
@@ -219,10 +230,10 @@ fn run root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, n int, plan
     print "replica: saved " step.value " on " (name step.branch) "\n"
     return
   }
-  if step.op == Note then note s home n else if step.op == Same then {
+  if step.op == Note then note s home n else if step.op == Meet then meet s home else if step.op == Same then {
     fs_aliases.metadata s "README" fs.EDIT_INFO (fs_aliases.kind "") (request n 0).number
     print "replica: changed nothing\n"
-  } else catalogue root s n (ref step) seen
+  } else if step.op == Old then old root s home step.branch else catalogue root s n (ref step) seen
 }
 
 fn note s ref std.fs.Session, home arr 16 byte, n int = {
@@ -233,30 +244,97 @@ fn note s ref std.fs.Session, home arr 16 byte, n int = {
   assert f.status == fs.Ok && f.info.file == README
   var bytes = arr 256 byte
   let read, size = fs.read s f.file 0 bytes
-  assert read == fs.Ok && sys.fs.blobs.same bytes[0..size] TEXT
+  assert read == fs.Ok && sys.fs.blobs.same bytes[0..size] (if PART == 10 then LATE else TEXT)
   assert (fs.close s f.file 0 (fs_client.noid ())).status == fs.Ok
   print "replica: read the note\n"
 }
 
+-- A new branch wakes nobody, since a wait follows one known file. The note
+-- that tells of it does, and a save never arrives before what it builds on.
+fn meet s ref std.fs.Session, home arr 16 byte = {
+  loop {
+    use std.fs
+    let told = fs.lookup s README
+    assert told.status == fs.Ok
+    let seen = told.info.revision
+    assert (fs.close s told.file 0 (fs_client.noid ())).status == fs.Ok
+    let entry = fs.open s "Recovered" fs.READ (fs.any ())
+    if entry.status == fs.Ok then {
+      print "replica: here is Recovered\n"
+      return
+    }
+    assert entry.status == fs.Missing && fs.wait s fs.FileRef { home, README } seen == fs.Ok
+  }
+}
+
+-- A link names a branch by its File ID. Once closed it leads nowhere, also
+-- when another branch has its name.
+fn old root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, closed int = {
+  use std.fs
+  assert (fs.lookup s closed).status == fs.Missing
+  let status, _ = fs.branch root closed
+  assert status == fs.Missing
+  for i in 0..2 {
+    let entry = fs.open s (if i == 0 then "Anna" else "Recovered") fs.READ (fs.any ())
+    assert entry.status == fs.Ok && entry.info.file != closed
+    assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
+    var files = branch root entry.info.file
+    assert sys.fs.blobs.same (saves (ref files)) (if i == 0 then "Celsius Fahrenheit Left Rankine " else "Celsius Delisle Kelvin Reaumur ")
+  }
+  assert (fs.open s "Anna at sea" fs.READ (fs.any ())).status == fs.Missing
+  let late, _, _ = fs.late s 0
+  assert late == fs.Missing
+  print "replica: the old link leads nowhere\n"
+}
+
 -- The steps that edit the catalogue of branches itself.
 -- This revision lacks a save that Main has, so it cannot take its place.
+-- Whoever has it open can still read it, and no more.
 fn catalogue root ref std.fs.Root, s ref std.fs.Session, n int, step ref Step, seen std.fs.Token = {
   use std.fs
   let id = request n 0
   if (fs.recover s id).status == fs.Ok then return
-  if step.op == Close then {
+  if step.op == Close || step.op == Rename then {
+    var there = branch root step.branch
     let entry = fs.open s (name step.branch) fs.READ seen
     assert entry.status == fs.Ok && entry.info.file == step.branch
+    if step.op == Rename then {
+      let folder = fs.lookup s 1
+      let moved = fs.move s entry folder "Anna at sea" fs.EXCLUSIVE id
+      assert moved.status == fs.Ok
+      fs_peer_left.author moved.info
+      return
+    }
     assert (fs.delete s entry.file id).status == fs.Ok
+    let edit = fs.open (ref there) "display" fs.WRITE (fs.any ())
+    assert edit.status == fs.Missing || edit.status == fs.Ok && (fs.close (ref there) edit.file fs.SYNC (request n 1)).status == fs.Missing
     print "replica: closed " (name step.branch) "\n"
     return
   }
-  var source = branch root (if step.op == Fork then MAIN else step.branch)
+  if step.op == Recover then {
+    if (fs.recover s (request n 1)).status != fs.Ok then {
+      let found, file, late = fs.late s 0
+      assert found == fs.Ok && file == step.branch
+      let opened, grant = fs.exact root (sha256 late)
+      assert opened == fs.Ok
+      var view = try grant
+      assert sys.fs.blobs.same (saves (ref view)) "Celsius Delisle Kelvin Reaumur "
+      store s "Recovered" late (fs.any ()) fs.SYNC (request n 1)
+    }
+    let again, _, _ = fs.late s 0
+    assert again == fs.Missing
+    let old = fs.lookup s README
+    assert old.status == fs.Ok
+    fs_peer_left.author (store s "README" LATE old.info.revision fs.SYNC id)
+    print "replica: recovered what came late\n"
+    return
+  }
+  var source = branch root (if step.op == Fork || step.op == Again then fs.MAIN else step.branch)
   let status, revision = fs.revision (ref source)
   assert status == fs.Ok
-  if step.op == Fork then {
+  if step.op == Fork || step.op == Again then {
     let made = store s (name step.branch) revision (fs.any ()) fs.SYNC id
-    assert made.file == step.branch
+    assert made.file == step.branch == (step.op == Fork)
     fs_peer_left.author made
     return
   }

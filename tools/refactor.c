@@ -17,7 +17,7 @@ static void pair(const char* key, const char* value, size_t len) {
 
 int main(int argc, char** argv) {
     static struct fixture files[3][FILES_MAX + 1];
-    struct edit_snapshot  pins[3];
+    struct edit_snapshot  pins[3] = { 0 };
     struct out            err = { report, stderr };
     diagnostics = &err;
     assert(argc >= 4);

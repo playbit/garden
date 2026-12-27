@@ -13,6 +13,9 @@
 struct edit_snapshot {
     uint8_t         revision[32];
     struct checker* ck;
+    /* The project's first file and namespace. The external definitions a
+     * selection binds are read before them and are never merged. */
+    uint32_t first_file, first_ns;
 };
 
 /* A checker range belongs to one reading. off is relative to its file. */

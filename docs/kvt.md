@@ -107,9 +107,10 @@ milliseconds since 2026-01-01T00:00:00 UTC, the **Garden epoch**; the low
 tree's clock, `pt` the physical time of the event:
 
 - A write transaction: `l' = max(l, pt)`; `c' = c + 1` if `l' = l`, else
-  0. Every entry of the transaction carries `(l', c')`, so the entries of
-  one transaction are told apart from the next's, and a sync respects
-  transaction boundaries, as kvdb's does.
+  0. All entries written together carry `(l', c')`. A receiver commits
+  the [merge](#4-diff-and-merge) atomically. It chooses winners per
+  entry. A clock alone cannot recover every member of an earlier write
+  once some entries have been superseded.
 - A merge, receiving a clock `(ml, mc)` from the source: `l' = max(l, ml,
   pt)`; `c' = max(c, mc) + 1` if `l' = l = ml`; `c + 1` if `l' = l`; `mc +
   1` if `l' = ml`; else 0. The entries applied keep the clocks they were

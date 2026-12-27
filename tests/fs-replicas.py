@@ -24,7 +24,7 @@ spec = importlib.util.spec_from_file_location("fs_peer", ROOT / "tests/fs-peer.p
 fs_peer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fs_peer)
 
-PROJECT = "project:" + bytes(range(1, 17)).hex()
+PROJECT = "project:" + bytes(range(1, 17)).hex() + ":branches"
 FAULT = re.compile(r"assert failed|bedrock: cell \d+: fault:|init: FAILED|panic:|fspeer: refused\r?\n")
 SEED = "100-109"
 CLEAN = (0, 0), (0, 0)
@@ -112,21 +112,24 @@ def grants(me, peer, only=None):
     return words
 
 
-def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN, quiet=0):
+def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN):
     """Join two people until both programs end and the link is in step.
 
     cuts=[(side, text)]: kill that guest when its log shows the text, and boot
     it again on the same disk with the same program and a new author. One after
     the other. stops is the owner that the second person starts with.
     left: the records each side cannot deliver, waiting and refused.
-    quiet: go on for so many seconds after the last byte, for a record that no
-    program can wait for."""
+    The link stays for a second after its last byte. A program can read a save
+    before its disk has it, and nothing waits for the last one."""
     people, parts = (a, b), (part_a, part_b)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsr-") as sockets, ExitStack() as stack:
         boots = [0, 0]
 
         def start(i):
             me, peer = people[i], people[1 - i]
+            # The other guest runs and may have saved. It can be cut before
+            # it announces itself to this boot.
+            peer.wrote(logs[1 - i])
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
                     f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i])} -- "
@@ -135,8 +138,8 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             boots[i] += 1
             return attached(fs_peer.start_peer, stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
-        peers = [start(0), start(1)]
         logs = ["", ""]
+        peers = [start(0), start(1)]
         ahead = list(cuts)
         moved = time.monotonic()
         until = time.monotonic() + 60
@@ -157,8 +160,8 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
                 continue
             ended = all(not part or "bedrock: cell 2: exit 0:" in log for part, log in zip(parts, logs))
             steps = [STEP.findall(log) for log in logs]
-            if ended and all(steps) and not ahead and time.monotonic() >= moved + quiet:
-                assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, steps
+            if ended and all(steps) and not ahead and time.monotonic() >= moved + 1:
+                assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, (steps, left, [re.findall(r"fspeer: [grn].*", log) for log in logs])
                 assert cuts or not any("link restarted" in log for log in logs), logs
                 for (vm, _, _), person, log in zip(peers, people, logs):
                     vm.kill()
@@ -205,6 +208,8 @@ def together(*jobs):
 
 def story(tmp, programs, *, stops=None, **options):
     """Alice, Ben and Carol. A cut ends one guest as soon as its log shows a text.
+    Its mount has then named itself, or cannot save next. The next link could
+    not name the writer of a save that only the disk knows of.
 
     stops: an owner that stops with a complete record in hand, not yet stored."""
     def cut(*cuts):
@@ -213,7 +218,7 @@ def story(tmp, programs, *, stops=None, **options):
     tmp.mkdir()
     alice = Person(tmp, "alice", 1000)
     alice.range = SEED
-    alice.alone(programs[0], "branches:" + SEED)
+    alice.alone(programs[0], SEED)
     alice.range = "1000-1099"
     # A second mount on Alice's disk keeps her Clock project to itself.
     private = attached(fs_peer.fs_local.boot, alice.disk, "fsids=100-199", program="fs_project_clock")
@@ -227,14 +232,14 @@ def story(tmp, programs, *, stops=None, **options):
     # while Ben saves to it, and Carol starts from Ben's copy.
     carol = Person(tmp, "carol", 3000, copy=ben)
     together(*[(who.alone, programs[part]) for who, part in ((alice, 3), (ben, 4), (carol, 7))])
-    logs += link(alice, ben, programs[6], programs[5], **cut((0, "saved Merged on Main"), (1, "shows Merged among 1")))
+    logs += link(alice, ben, programs[6], programs[5], **cut((0, "saved Merged on Main"), (1, "recovered what came late")))
 
     # Carol's edit is concurrent with that resolution. It arrives after it,
     # and reaches Alice only through Ben.
     logs += link(ben, carol, programs[8], programs[8], **cut((0, "shows Merged among 2")))
     if not stops and not options:
         authority(tmp, programs, alice, ben, carol)
-    logs += link(alice, ben, programs[11], None, quiet=1, **options)
+    logs += link(alice, ben, programs[11], None, **options)
     for text in ("waits for an ancestor", "offers it again", "no room yet", "loses the contents") if options else ():
         assert any(text in log for log in logs), text
     ends = together(*[(snapshot, who, programs) for who in (alice, ben, carol)])
@@ -335,7 +340,8 @@ SHUFFLE = [
           l.next = 0
         }
 """),
-    ("sys/fs/peer.g", "  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0\n", """  unstored = !lost || cache.adopt transfer.FETCH_SLOT 0 < 0
+    ("sys/fs/peer.g", "  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0\n",
+     """  unstored = !lost || cache.adopt transfer.FETCH_SLOT 0 < 0
   if !lost then print "fspeer: loses the contents\\n"
   lost = true
 """),
@@ -356,7 +362,7 @@ def main():
 
         def part(n):
             tree = copy_source(tmp, f"src-{n}", [("tests/replica_weather.g", "const PART int = 0", f"const PART int = {n}")])
-            return compile_program(tmp, tree, f"part-{n}", "tests.replica_weather.main")
+            return compile_program(tmp, tree, f"weather-{n}", "tests.replica_weather.main")
 
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)

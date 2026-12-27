@@ -55,7 +55,8 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
     for t in parents ctx { push tips t }
   }
   var header = arr HEADER byte
-  store header 0 (load u64 (if collection.active then "GRDNFIL9" else "GRDNFIL8") 0)
+  let tagged = collection.active && !c.link.plain
+  store header 0 (load u64 (if tagged then "GRDNFIL9" else "GRDNFIL8") 0)
   store header 8 saved.request
   store header 24 filesystem
   store header 40 c.stamp
@@ -76,7 +77,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   for b in row.name { push wire b }
   saved.bodyoffset = wire.len
   for b in body { push wire b }
-  if collection.active then { for b in group_wire.trailer (ref c.link) 8 { push wire b } }
+  if tagged then { for b in group_wire.trailer (ref c.link) 8 { push wire b } }
   let stage = cache.stage wire.len
   if stage < 0 then return status (blobs.failure stage)
   let wrote = cache.write 0 wire
@@ -113,6 +114,7 @@ fn expand bytes str, count int, ctx ref buffer resolver.Stamp -> std.fs.Status =
   fs.Ok
 }
 
+-- An edit can have seen Main's birth beside every record before its own.
 fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   if bytes.len < HEADER || bytes.len > MAX || !enabled () then return fs.Damaged
@@ -129,7 +131,7 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
   let known = expand bytes[HEADER..pos] count ctx
   if known != fs.Ok then return known
   let stamp = try decode fs.Token bytes[40..64]
-  if stamp.serial <= u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
+  if stamp.serial < u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
   for dep in ctx {
     if dep.replica[0] == stamp.epoch[0] && dep.replica[1] == stamp.epoch[1] && dep.seq & collection.CATALOG - 1 >= stamp.serial then return fs.Damaged
   }
@@ -147,7 +149,7 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
 
 -- Pinned readers can still name an overwritten or deleted file's old body.
 -- A save that advanced a branch also owns that entry's body, in the slots
--- from GENERATIONS on.
+-- from GENERATIONS on. The slot after those is Main's before its first save.
 fn find id std.fs.Digest -> int = {
   if !project || blobs.same id (arr 32 byte) then return -1
   for j in 0..history.len {
@@ -155,17 +157,18 @@ fn find id std.fs.Digest -> int = {
     if history[i].bodyoffset > 0 && blobs.same history[i].info.blob id then return i
     if history[i].branch != 0 && blobs.same history[i].entryblob id then return GENERATIONS + i
   }
-  -1
+  if blobs.same id collection.unsaved.id then 2 * GENERATIONS else -1
 }
 
 fn pinof i int -> blobs.Pin = {
+  if i == 2 * GENERATIONS then return collection.unsaved
   if i >= GENERATIONS then return blobs.Pin { history[i - GENERATIONS].entryblob, history[i - GENERATIONS].entry, false }
   blobs.Pin { history[i].info.blob, history[i].info.descriptor, false }
 }
 
 fn read i int, offset int, dest view byte -> blobs.Status = {
   if i >= GENERATIONS then {
-    let body = revision.single history[i - GENERATIONS].stamp
+    let body = if i == 2 * GENERATIONS then revision.encode (buffer revision.TIPS std.fs.Token) else revision.single history[i - GENERATIONS].stamp
     if offset < 0 || offset > body.len || dest.len > body.len - offset then return blobs.Integrity
     std.blit dest body[offset..offset + dest.len]
     return blobs.Ok
