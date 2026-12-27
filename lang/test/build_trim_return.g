@@ -95,6 +95,15 @@ fn lent h ref Pool = {
   clear r.items
   c.a = 13
 }
+fn ends rows ref buffer C = {
+  let x = {
+    let y = ref rows
+    y
+  }
+  push x C { 15 }
+  assert rows.len == 2
+  trim x
+}
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -145,6 +154,9 @@ fn main = {
   push h.items C { 6 }
   lent h
   assert h.items.len == 0 && h.more[0].a == 13
+  push b C { 14 }
+  ends b
+  assert b.len == 0
   print "trim ok\n"
   exit 0
 }
