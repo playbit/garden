@@ -3441,6 +3441,7 @@ gmake
 gmake _build/storeverify
 python3 -B tests/fs-peer.py
 python3 -B tests/fs-replicas.py
+python3 -B tests/fs-together.py
 ```
 
 For a new plain project choose a random nonzero 16-byte selector once
@@ -3482,12 +3483,28 @@ must then show the same after a restart, and hold the same records but for one
 that Carol has yet to get. Writers the operator did not name are neither
 offered nor admitted.
 
+<<<<<<< HEAD
 In another story Alice's disk is full and gives up the files of branches she
 closed, one of them renamed by Ben while she saved on it. Carol is new and still gets the project from her. Ben was away, had saved
 on one of the branches and published the other. Once he is back, Alice and Carol
 can read all that Main and Recovered show. Dora gets the project from Alice too,
 but the link ends before the closes, and Erin's peer wrongly says that Main's files
 were given up. Neither can end up with a Main that can't be read.
+=======
+`tests/fs-together.py` checks [what must stay together](file_system_plan.md#what-must-stay-together)
+when three people work apart on one weather station. No link has the station's
+own program beside it. The program runs later, on one device at a time.
+
+| Case | What every disk must show |
+|---|---|
+| Alice moves the station, Carol renames the file with its position, and all three pick a color | The move and the rename both hold. The colors compete, in the same order everywhere. |
+| Each publishes a calibration of two files | A reader takes the selection that the entry shows, whole. Carol's late one has a lower clock than Ben's choice and doesn't replace it. The others can still be read, also after one was chosen. Joined file by file they would make a calibration that nobody measured, and the test shows that too. |
+| Alice renames a unit, and the others add rules with its old name | No file conflicts and the rules are wrong until the program compares the revisions, corrects the rules and publishes. |
+
+Carol's work arrives late, before the merge on Alice's disk and after it on
+Ben's. The story runs in order, with a guest cut while it receives, and
+reversed with every record repeated.
+>>>>>>> origin/main
 
 `tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem

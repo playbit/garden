@@ -338,12 +338,15 @@ def halfway(tmp, alice, ben, programs, unclosed):
 
     Ben doesn't know either, and still has the files. She asks him for those that a new branch needs."""
     dora = Person(tmp, "dora", 5000)
-    logs = link(dora, Person(tmp, "alice-unclosed", 6000, copy=alice), None, None, stops=unclosed, left=None)
+    source = Person(tmp, "alice-unclosed", 6000, copy=alice)
+    logs = link(dora, source, None, None, stops=unclosed, left=None)
     assert "comes without contents that were given up" in logs[0], logs[0][-3000:]
     dora.alone(programs[7])
     away = Person(tmp, "ben-away", 9000, copy=ben)
     away.alone(programs[9])
-    link(dora, away, None, None, left=None)
+    # She has the rest from Alice. The boot line has no room to name it again.
+    dora.authors = dict(source.authors)
+    link(dora, away, None, None, only=({"send": ()}, {"pull": ()}), left=None)
     dora.alone(programs[10])
 
 
