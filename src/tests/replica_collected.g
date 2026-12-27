@@ -68,6 +68,15 @@ fn begin root ref std.fs.Root, s ref std.fs.Session = {
   }
 }
 
+-- What else is on Alice's disk. It is no part of the project and never leaves.
+fn ballast s ref std.fs.Session = {
+  for i in 0..25 {
+    var name = buffer byte
+    push name (byte (97 + i))
+    write s name (100 + i) (u64 (1 + i))
+  }
+}
+
 -- She closes both and goes on with one branch after another, until her disk
 -- has no room for what the first ones held.
 fn fill root ref std.fs.Root, s ref std.fs.Session = {
@@ -77,7 +86,7 @@ fn fill root ref std.fs.Root, s ref std.fs.Session = {
   assert status == fs.Ok
   shut s "Notes" 1
   shut s "Ideas" 2
-  for i in 0..36 {
+  for i in 0..8 {
     let n = 10 + 4 * i
     let made = replica_weather.store s "Scratch" start (fs.any ()) fs.SYNC (request (u64 n))
     var scratch = replica_weather.branch root made.file
@@ -136,6 +145,6 @@ fn check root ref std.fs.Root, s ref std.fs.Session = {
 fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var s = fs_client.connected (ref root)
-  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else check (ref root) (ref s)
+  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else ballast (ref s)
   print "replica: part " PART " done\n"
 }
