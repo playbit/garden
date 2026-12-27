@@ -266,6 +266,8 @@ fn crowded selected ref views.Selection -> bool = {
 -- is written, and nothing suspends. A local author saw all that its view
 -- shows, so that view also gives the new files their revisions. A save
 -- changes one view, and an edit of the catalogue seldom several.
+-- Only a closed branch gives contents up, so where some are gone the close is
+-- on its way. A save would then be late without all that it follows.
 fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writing bool, sync bool -> std.fs.Status = {
   use std.fs
   var rows = buffer resolver.Row
@@ -307,6 +309,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let nodes, links = tree.spare 1
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if own && c.link.branch == 0 && !selectable publication.facts[start..start + changes] publication.groups[groups].edit.stamp then return fs.Missing
+  if own && c.link.branch != 0 && c.link.branch != fs.MAIN && !retention.intact views.slots[c.view].shown then return fs.Missing
   if !own && writing then {
     var next = joined heads publication.facts[start..start + changes] c.link.branch groups
     if peer.incomplete next then return fs.Unavailable
