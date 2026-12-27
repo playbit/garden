@@ -2803,7 +2803,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone trials through Space admission](bedrock_plan.md#space-clone-admission)
+[clone trials through installation](bedrock_plan.md#clone-installation-and-charging)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2833,7 +2833,15 @@ counters with the fixture. Look for separate timings for a free slot
 checks exact fits, payer and parent shortfalls, a busy stack owner,
 Memory clones that skip the check and retries after growth. Look for
 `admit` (exact fit), `short` (payer one byte short) and `grown_short`
-(parent one byte short after growth), then `reserve comparison passed`.
+(parent one byte short after growth).
+
+The last two groups, `snapshot` and `memory`, time complete clones.
+Each runner fills 32,766 slots, checking each handle and comparing
+the final state with an independent prediction. The trial also checks
+generation wrap, Channel counts and the receiver record, a Space READ
+charge, refusal after two charges and a checked counter overflow in the
+private G record. Look for `reserve comparison passed` after all eight
+groups.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
