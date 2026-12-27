@@ -18,7 +18,7 @@ type Running = rec
   incarnation u64,
   missed int
 
-type Wanted = rec view int, program buffer 128 byte
+type Wanted = rec view int, look int, program buffer 128 byte
 
 global job Job
 global reports opt rchan worker.Report
@@ -31,7 +31,7 @@ fn revision v int -> std.fs.Digest = if views.exact v then views.all[v].selector
 fn runs v int -> bool = views.granted v && !views.all[v].apart && !std.ap.equal (revision v) (arr 32 byte)
 
 fn want v int, program str = {
-  var w = Wanted { view = v }
+  var w = Wanted { view = v, look = projects.next (projects.find (views.filesystem v)) }
   data.add128 (ref w.program) program
   asked = Some w
   std.ui.again ()
@@ -40,7 +40,7 @@ fn want v int, program str = {
 -- Start what a page asked for while it was drawn.
 fn advance = {
   let next = if let w = asked then w else return
-  if job.busy then return
+  if job.busy || !projects.seen (projects.find (views.filesystem next.view)) next.look then return
   asked = None
   job = Job { view = next.view, report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()

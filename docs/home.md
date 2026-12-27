@@ -2091,8 +2091,8 @@ flowchart LR
 ```
 
 Anna's page says whether Main has everything that was saved there.
-**Review...** compares exactly what it shows now with Main and opens a
-row under Anna, the review. The review is stored in the project
+**Review...** looks once more, then compares exactly those saves with Main
+and opens a row under Anna, the review. The review is stored in the project
 ([sys.review](source.md)), so it is there after a restart and on every
 computer that has the project. Home keeps only what is on screen.
 
@@ -2135,8 +2135,9 @@ first. Two things stop a review: an alias among the project's files, and a
 file with two unmerged saves in one version. The page names the file and
 the version that has it.
 
-**Run** on a version's page builds exactly the files that version shows
-now and starts the program in them. With several programs it asks which.
+**Run** on a version's page looks once more, so that a save from a moment
+ago counts, then builds exactly those files and starts the program in
+them. With several programs it asks which.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was

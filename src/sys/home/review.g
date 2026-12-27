@@ -85,25 +85,38 @@ fn target v int -> int = {
 -- ---- The cell ----
 
 -- What a page asked for while it was drawn: the result of a known review,
--- or 0 to review what source has now.
-type Wanted = rec view int, source int, window int
+-- or 0 to review what source has now, counting a save just made there.
+type Wanted = rec
+  view int,
+  source int,
+  window int,
+  look int
 
 global asked opt Wanted
 
 fn advance = {
   let next = if let w = asked then w else return
+  if !projects.seen (projects.find (views.filesystem next.source)) next.look then return
   asked = None
   if !begin next.view next.source next.window then std.ui.again ()
 }
 
 fn want v int, source int, window int = {
-  asked = Some Wanted { v, source, window }
+  asked = Some Wanted { v, source, window, (if v > 0 then 0 else projects.next (projects.find (views.filesystem source))) }
   std.ui.again ()
 }
 
 fn begin v int, source int, window int -> bool = {
   let i = projects.find (views.filesystem source)
   if job.working || i < 0 then return false
+  if v == 0 then {
+    let id = name views.all[source].selector.branch views.all[source].revision
+    for r in views.PERSONAL + 1..views.all.len {
+      if views.all[r].source != source || !data.same views.all[r].review id then continue
+      files.reveal (files.bywindow window) (views.top r)
+      return true
+    }
+  }
   let root = if let r = projects.lend i then r else return false
   let line = if let l = relay.connect relay.REVIEW then l else return false
   let tx, rx = channel worker.Report 1
@@ -162,6 +175,7 @@ fn opened = {
     return
   }
   views.all[p.view].revision = r.result
+  views.all[p.view].arrived = true
   p.tried = r.result
   let pane = files.bywindow p.window
   if pane.place.id == views.top p.source && pane.editing == files.Browse then files.reveal pane (views.top p.view)
@@ -186,14 +200,6 @@ fn filled r ref worker.Report -> bool = {
 -- ---- On a branch's page ----
 
 fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v].merged && !views.all[v].closed && !job.working && target v >= 0
-
-fn start pane ref files.Browser, v int = {
-  let id = name views.all[v].selector.branch views.all[v].revision
-  for i in views.PERSONAL + 1..views.all.len {
-    if views.all[i].source == v && data.same views.all[i].review id then return files.reveal pane (views.top i)
-  }
-  want 0 v pane.window
-}
 
 -- Whether the first branch has what this one saved.
 fn standing v int = {

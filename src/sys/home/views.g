@@ -685,7 +685,7 @@ fn footer pane ref files.Browser = {
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
         if all[n.view].selector.branch != std.fs.MAIN && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
-        if review.wanted n.view && files.button 57 "Review..." icons.Checkmark true then review.start pane n.view
+        if review.wanted n.view && files.button 57 "Review..." icons.Checkmark true then review.want 0 n.view pane.window
       }
     }
     if n.kind == Project then {

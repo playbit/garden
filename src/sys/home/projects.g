@@ -215,6 +215,8 @@ type Project = rec
   looking bool,
   acting bool,
   looked MonoTime,
+  sent int,
+  done int,
   heard bool,
   window int,
   ticket int,
@@ -279,6 +281,7 @@ fn ended i int = {
   p.running = None
   p.orders = None
   settle i false
+  p.done = p.sent
   p.looking = false
   if p.acting then answered i std.fs.Offline 0
   p.acting = false
@@ -326,6 +329,7 @@ fn order i int, o Order, window int, ticket int -> bool = {
     send p.orders o ok => if !ok then return false
     default => return false
   }
+  if o.kind != Find then p.sent = p.sent + 1
   if o.kind == List then p.looking = true else {
     p.acting = true
     p.window = window
@@ -333,6 +337,18 @@ fn order i int, o Order, window int, ticket int -> bool = {
   }
   p.looked = monotime ()
   true
+}
+
+-- A look says what was saved before it began. What a person asks for has to
+-- count a save they made a moment ago, so it waits for the look after those
+-- already under way. A project that cannot look makes nobody wait.
+fn next i int -> int = if i < 0 then 0 else all[i].sent + 1
+
+fn seen i int, look int -> bool = {
+  if i < 0 || all[i].done >= look then return true
+  let lost = if all[i].orders then false else true
+  if !lost then { let _ = order i { } 0 0 }
+  lost
 }
 
 fn find filesystem arr 16 byte -> int = {
@@ -380,6 +396,8 @@ fn take event opt Event = {
   if e.branch != 0 then return arrive e.project e
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
+  p.done = p.done + 1
+  std.ui.again ()
   p.stale = !e.listed
   settle e.project e.listed
   if e.kind == Close && e.status == std.fs.Ok then gone (views.find { filesystem = p.filesystem, branch = e.made })
