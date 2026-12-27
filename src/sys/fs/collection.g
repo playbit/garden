@@ -228,7 +228,9 @@ fn joined heads view resolver.Head, changes view resolver.Fact, branch int, grou
   let _ = revision.markentry projection.currentheads std.fs.MAIN before
   for i in 0..(if branch != 0 then 1 else changes.len) {
     let id = if branch != 0 then branch else changes[i].id
-    if branch != 0 || changes[i].op != resolver.Delete then { let _ = revision.markentry projection.currentheads id before }
+    if branch != 0 || changes[i].op != resolver.Delete then {
+      let _ = revision.markentry projection.currentheads id before
+    }
     let _ = revision.markentry heads id after
   }
   for i in 0..after.len {
