@@ -114,11 +114,12 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             if cut is not None and recovered is None and at_cut:
                 vm, sock, _ = peers[cut_side]
                 if cut == 3 and cut_side == 1:
-                    # The writer has heard SHOWN and not ACCEPT. The other way,
-                    # this side's own records come between.
-                    while select.select([sock], [], [], .1)[0]:
-                        answers = (answers + sock.recv(65536))[-4096:]
-                    last = re.search(rb"([\x03\x0b])..\0\0(\x06\0\0\0\0)*\Z", answers, re.DOTALL)
+                    # The writer has heard SHOWN and not ACCEPT. IDLE, or WANT for
+                    # the next record, can follow. The other way this side's own
+                    # records come between.
+                    while select.select([sock], [], [], .1)[0] and (data := sock.recv(65536)):
+                        answers = (answers + data)[-4096:]
+                    last = re.search(rb"([\x03\x0b])..\0\0(\x06\0{4}|\x09..\0\0.{32,64})*\Z", answers, re.DOTALL)
                     assert last and last[1] == b"\x0b", answers[-40:]
                 vm.kill()
                 vm.wait()
