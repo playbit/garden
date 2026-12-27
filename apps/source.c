@@ -47,7 +47,8 @@ static struct graph graph;
 static int64_t      gateway;  /* the Channel to the gateway, the boot capability */
 static int64_t      store;    /* the default store's space, for its commits */
 static const char*  transfer; /* the gateway's transfer object, READ, from its first text */
-static uint8_t*     answers;  /* the reply object, WRITE */
+static uint8_t*     answers;  /* the reply object, WRITE, or a review's stack */
+static uint32_t     answers_size = SOURCE_REPLY_SIZE;
 static int64_t      answers_mem;
 static int          answers_sent; /* its READ clone went with an answer */
 static uint32_t     answered;     /* bytes of records in it */
@@ -126,7 +127,7 @@ static void answer_send(uint32_t kind, int64_t status) {
  * made by a PART when there is not; need is at most what an empty object
  * holds after a header. */
 static void answer_room(uint32_t need) {
-    if (SOURCE_REPLY_SIZE - answered < sizeof(struct agent_header) + need) {
+    if (answers_size - answered < sizeof(struct agent_header) + need) {
         answer_send(SOURCE_PART, 0);
         wait_taken();
     }
@@ -158,10 +159,10 @@ static void record_grow(const void* bytes, uint32_t n) {
  * as the object holds it. */
 static void answer_bytes(uint32_t type, const char* bytes, uint32_t len) {
     while (len != 0) { /* Bound: every turn takes at least a byte */
-        if (open_type != type || answered == SOURCE_REPLY_SIZE) {
+        if (open_type != type || answered == answers_size) {
             record_open(type, 1);
         }
-        uint32_t room = SOURCE_REPLY_SIZE - answered;
+        uint32_t room = answers_size - answered;
         uint32_t n = len < room ? len : room;
         record_grow(bytes, n);
         bytes += n;
@@ -2554,13 +2555,19 @@ static void wait_taken(void) {
 const uint32_t cell_starts_itself = 1;
 
 void cell_main(const struct sys_boot_info* boot) {
-#ifndef LLVM_CONTROL
-    if (boot->entry == 1) {
+    if (boot->entry) {
         /* An unnamed fork inherits the binary's Spaces. Revoke both
          * (including the runtime heap mapping) before reading any input.
-         * The compiler uses data stacks and private Memory for scratch. */
+         * A child uses data stacks and private Memory for scratch. */
         if (cell_cap_drop((int64_t)boot->store) || cell_cap_drop((int64_t)boot->heap))
-            fail("cannot release compiler Spaces");
+            fail("cannot release a child's Spaces");
+    }
+    if (boot->entry == REVIEW_ENTRY) {
+        review_main();
+        return;
+    }
+#ifndef LLVM_CONTROL
+    if (boot->entry == 1) {
         struct sys_boot_info child = *boot;
         child.entry = child.heap = child.store = 0;
         native_main(&child);
