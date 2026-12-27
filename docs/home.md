@@ -2139,10 +2139,10 @@ and answering some shows the next.
 
 Two things stop a review: an alias among the project's files, and a file
 with several versions in one branch. The page names the file and the
-version that has it. **Show File** leads to such a file's page. A review cannot be discarded yet. After Anna's
-branch was closed its unfinished reviews stay under its row. A Home that
-never saw the branch open calls it **Closed branch 12**, by the number that
-it has on every computer.
+version that has it. **Show File** leads to such a file's page. A review
+cannot be discarded yet. After Anna's branch was closed its unfinished
+reviews stay under its row. A Home that never saw the branch open calls it
+**Closed branch 12**, by the number that it has on every computer.
 
 **Run** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in

@@ -1,8 +1,8 @@
 -- Launch the real Home with the project Harbour, for tests/home-apart.py.
 -- Four computers have it. Each saves into a journal of its own, and they meet
 -- only through the records of those saves. Home runs on the first one. It has
--- the records of the second from the start. Those of the third come once
--- there is a branch called Cleo, and those of the fourth once Summer is
+-- the records of the second from the start. Those of the third come a while
+-- after there is a branch called Cleo, and those of the fourth once Summer is
 -- closed. The project is mounted by the cell that brings the records, so Home
 -- sees nothing but its root.
 const NAME str = "home-apart-main!"
@@ -35,7 +35,7 @@ fn computer n int = {
     3 => save root "Summer" "notes.txt" "Swim at noon\n"
     _ => {
       save root "Anna" "notes.txt" "Meet at the bridge\nBring a map\n"
-      save root "Anna" "docs/plan.txt" "Paint the shed\n"
+      save root "Anna" "docs/plan.txt" "Paint the shed, and then the roof\n"
       save root "Anna" "stamp.bin" "\0near\0"
       save root "Anna" "same.txt" "agreed\n"
       draw root "Anna" 60
@@ -123,6 +123,8 @@ fn project start Served = {
     std.time.sleep 500ms
     if !third && home_views.branch (ref root) "Cleo" != 0 then {
       third = true
+      -- The person asks to keep a version meanwhile.
+      std.time.sleep 12sec
       let _ = fs_branch_offline.deliver (journal 2) false
       print "apart: the third computer is back\n"
     }

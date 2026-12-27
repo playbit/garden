@@ -30,12 +30,13 @@ def page(version, name):
 
 
 def press(label, beside):
-    """Press a version's button: the one in the column of the text beside."""
+    """Press a version's button: the nearest one above the text beside, in its
+    column."""
     box = r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) [\d.]+x[\d.]+ color \w+ "'
     tree = wait(box + re.escape(beside)).string
-    x = max(float(m[0]) for m in re.findall(box + re.escape(beside), tree))
+    x, below = max((float(a), float(b)) for a, b in re.findall(box + re.escape(beside), tree))
     hits = [(float(a), float(b)) for a, b in re.findall(box + re.escape(label) + '"', tree)]
-    left, y = min(hits, key=lambda at: abs(at[0] - x))
+    left, y = min(hits, key=lambda at: (round(abs(at[0] - x) / 100), at[1] > below, abs(at[1] - below)))
     home.tap(round(left + 20), round(y + 6))
 
 
@@ -62,10 +63,12 @@ def scenario(shot):
     tree = garden("tree")
     for text in ("Meet at the bridge", "Bring a map", "Meet at the harbour", "Bring rope"):
         assert f'"{text}"' in tree, text
+    assert re.search('takes the place[\\s\\S]*for everyone who has this[\\s\\S]*project[.]"', tree)
     assert '"Open"' not in tree and tree.count('"Keep This..."') == tree.count('"Edit This..."') == 2
     shot("two")
 
-    # A save arrives after the person chose from what was on screen.
+    # A save arrives after the person chose from what was on screen, in the
+    # editor and on the page.
     press("Keep This...", "Meet at the bridge")
     wait('"Keep the marked version[?]"')
     shot("keep")
@@ -75,7 +78,16 @@ def scenario(shot):
     wait('"Bring rope"')
     shot("editor")
     views.start("Main", "Cleo", "Harbour")
+    page("Anna", "notes.txt")
+    press("Keep This...", "Meet at the bridge")
+    wait('"Keep the marked version[?]"')
+    assert "the third computer is back" not in home.CONSOLE.read_text(errors="replace")
     home.wait_console("apart: the third computer is back")
+    wait('"3 versions of this file"')
+    click("Keep Version")
+    wait('"3 versions of this file"[\\s\\S]*"Another save of this file arrived first')
+    assert '"Keep the marked version?"' not in garden("tree")
+    shot("refused-keep")
     select_window(garden, "notes.txt   ·   Anna")
     wait('"People saved this file apart[^"]*"')
     time.sleep(.3)
@@ -93,7 +105,7 @@ def scenario(shot):
 
     # The draft stays until the person says so, and then it settles all three.
     press("Edit This...", "Meet at the lighthouse")
-    wait('"The version you chose in Home"')
+    wait('"The version you chose in Home"[\\s\\S]*"Meet at the lighthouse"')
     shot("draft")
     click("Keep draft")
     wait('"Not saved yet[^"]*"')
@@ -111,9 +123,12 @@ def scenario(shot):
     wait('"Show File"', timeout=60)
     shot("run")
     page("Anna", "stamp.bin")
-    wait('"This is no text, and Home cannot show what is in it."')
+    wait('"This is no text, and Home cannot')
     shot("binary")
-    press("Keep This...", "7 bytes")
+    # Two versions of one size differ in the name that their contents give them.
+    names = set(re.findall('"6 bytes, contents (\\w+)"', garden("tree")))
+    assert len(names) == 2, names
+    click("Keep This...", first=True)
     click("Keep Version")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
     page("Anna", "docs/plan.txt")
@@ -142,6 +157,7 @@ def scenario(shot):
     assert '"Several versions"' not in garden("tree")
     click("Run")
     wait('"This version has no program that opens a window."', timeout=60)
+    assert '"Show File"' not in garden("tree")
     shot("runs")
     click("Review...")
     wait('"Harbour   /   Review of Anna"[\\s\\S]*"(?:Nothing here needs an answer|\\d+ questions are open|One question is open|Every question is answered)[^"]*"', timeout=60)
@@ -163,7 +179,7 @@ def scenario(shot):
     outline("File Systems")
     wait('"Late saves"')
     outline("Harbour")
-    wait('"A branch was closed[^"]*"[\\s\\S]*?its number, \\d+')
+    wait('"A branch was closed[^"]*"[\\s\\S]*?name, only its[\\s\\S]*?number, \\d+')
     shot("late-again")
     # The page's own button comes after the outline and before no other.
     click("New Branch...")
