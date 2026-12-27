@@ -301,3 +301,118 @@ build, on any load of the host. Outside that:
 `gardenap`, `replicator`, `storeowner`, `system`, `restart`, `slot`, `pi5debug` and
 `bootreport`. It needs a line of binaries and a blank store. More than 256 cells
 end the run. A boot without the word opens none of this.
+
+## Replicas
+
+`_build/replicas` runs three devices of one project through saves, forks,
+publications, closes, late work and full disks, with records that arrive late,
+twice or in another order and power that goes in the middle of a write. It
+compares what each device shows with what it showed before, with the other
+devices and with the records in its store. `gmake _build/replicas.ok` builds
+and runs it on a Mac, and `gmake test-host` has it.
+
+```sh
+_build/replicas explore 1 1000
+```
+
+| To | Run |
+|---|---|
+| see what a scenario does | `_build/replicas run <scenario>` |
+| try each order in which the devices can take their turns | `_build/replicas orders <scenario>` |
+| stop each write of each operation, by power or a refusal | `_build/replicas stops <scenario>` |
+| make scenarios from seeds | `_build/replicas explore <first seed> <seeds>` |
+| do what the build does with kept scenarios | `_build/replicas check <scenario>...` |
+
+```mermaid
+flowchart LR
+  E["replicas.c<br/>makes, orders, stops,<br/>compares, reduces"] -->|one command| D
+  D -->|all that it shows| E
+  subgraph D["A device: one process"]
+    A["replica.g<br/>a client"] -->|std.fs| F["sys.fs<br/>as it ships"]
+    F -->|records| H["replica_cell.c<br/>the cell's calls"]
+  end
+  H --> S["store<br/>commits, the last<br/>durable one marked"]
+  E -->|"takes the power, refuses a write"| S
+  D -->|"records and contents,<br/>by sys.fs.peer"| O["the other devices"]
+```
+
+The filesystem is the one that ships. The compiler gives the C for a cell, and
+that C is compiled for the Mac ([tests/sim/replica.g](../tests/sim/replica.g)).
+Records go between devices by the frames that a paired link uses
+([src/sys/fs/peer.g](../src/sys/fs/peer.g)). The explorer has no model of what
+a project should hold. It knows which saves exist, reads the rest from the
+devices, and works out from what a device shows how its next operation may
+answer and what it may change.
+
+### What it checks
+
+| Of | It must hold that |
+|---|---|
+| **an operation** | it succeeds unless what the device shows stands in its way, such as a name that is taken, and then says which. If the store refuses it, it says that there is no room or that the store failed. It does what was asked to its file or branch, and changes no other |
+| **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
+| **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
+| **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
+| **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device |
+| **a name** | a new branch never has the File ID of an earlier one, whatever its name |
+| **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it |
+| **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
+| **an interrupted operation** | it wrote its one record or none, and its receipt says which. If the record is there, all that was asked is done |
+| **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
+| **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
+| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on |
+
+A selection of a whole revision and the choice between two saves of one file
+are different things. A branch has one revision, which holds all the saves
+that its concurrent publications selected. Within it each file's name, place
+and contents are resolved apart, so a rename and an edit both stay.
+
+### Scenarios
+
+A line is a device and an operation. A register `r0` to `r3` keeps a revision
+that was looked at, and a slot `s0` or `s1` keeps a session open:
+
+```text
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+1 sync 0 0
+0 close Anna
+1 save Anna b 2
+0 sync 1 0
+0 late r1
+0 fork Ben r1
+```
+
+`send <device> <n>` brings one record from another device, `sync` all of them
+in an order that the number gives. `cut <n> <keep>` takes the power at a write
+of the device's next operation and keeps some of what was not yet durable.
+`refuse <n> <why>` has the store refuse one instead: 0 is a full disk, 1 an
+error and 2 a full table.
+
+A scenario that fails is made smaller while it fails the same check, and is
+written to `_build/sim/`. Each process stops after five. A scenario worth keeping goes into
+[tests/sim/replicas/](../tests/sim/replicas), where `check` runs it as it is, in
+each order and with each stop. A first line `# fails: <check>` marks a known
+fault. That one is only run as it is, and `check` fails once it passes, so the
+mark goes with the fault.
+
+A report counts how often a late save was `excused` because it met the fault of
+[late_without.txt](../tests/sim/replicas/late_without.txt). Somebody saves on a
+branch whose files had come without their contents, because a full disk gave
+them up with the closed branch. Once the close arrives, that work is late and
+no device can open it.
+
+The `answers` at the end of a report is a hash of all that the devices said.
+Two runs of one build give the same.
+
+### What it leaves out
+
+- **Two things at once in one device.** A device ends one operation before the
+  next, so races between its sessions are not tried.
+- **Packets, connections and time.** Frames arrive whole. The live link has
+  [its own tests](running.md#tests-by-subsystem).
+- **Accounts.** Devices are paired by an operator's grants. Membership, epochs
+  and private contents are not here.
+- **Large files.** Every body fits one block of the store.
+- **The store below a commit.** A commit is whole or gone, which is what the
+  [storage world](#storage) tests.

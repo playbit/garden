@@ -1,0 +1,10 @@
+# Records come one by one, newest first, twice and around a restart.
+0 save Main a 0
+0 save Main d/a 3
+1 save Main d/a 5
+2 sync 0 1
+2 send 1 901
+2 restart
+2 send 0 900
+2 sync 1 1
+2 save Main a 8

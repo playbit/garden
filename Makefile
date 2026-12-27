@@ -332,6 +332,37 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 	@python3 tests/sim.py storage
 	@touch $@
 
+# Replicas of one project (docs/sim.md). The filesystem and its test program
+# are compiled for this Mac from the C that the compiler gives for a cell.
+# Channels that could leave the cell are the cell's own here, Mach-O has no
+# section for the binary's flags, and the C is built again only if it changed.
+REPLICA_TREE := $(B)/replica-src
+REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
+$(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(B)/lang.ok $(FORMAT_G)
+	@mkdir -p $(@D) $(REPLICA_TREE)/tests
+	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(REPLICA_TREE)/; done
+	@ln -sfn "$(CURDIR)/$<" $(REPLICA_TREE)/tests/replica.g
+	@_build/lang build $(REPLICA_TREE) tests.replica.main > $(@D)/replica.cell.c
+	@sed -e 's/^\(G_RT int64_t g_chan_new(.*int bedrock) {\)$$/\1 bedrock = 0;/' $(@D)/replica.cell.c > $(@D)/replica.tmp
+	@grep -q 'int bedrock) { bedrock = 0;$$' $(@D)/replica.tmp
+	@if cmp -s $(@D)/replica.tmp $(@D)/replica.c; then rm $(@D)/replica.tmp; else mv $(@D)/replica.tmp $(@D)/replica.c; fi
+	@touch $@
+$(B)/obj/replica.c: $(B)/obj/replica.c.stamp ;
+
+$(B)/obj/replica.o: $(B)/obj/replica.c $(wildcard cell/*.h lib/*.h) Makefile
+	@echo "cc $<"
+	@$(REPLICA_CC) -O0 -w '-Dsection(x)=' -c $< -o $@
+
+$(B)/replicas: $(B)/obj/replica.o tests/sim/replicas.c tests/sim/replica_cell.c tests/sim/replicas.h lib/sha256.c lib/aes.c $(wildcard cell/*.h lib/*.h) Makefile
+	@echo "build $@"
+	@$(REPLICA_CC) -O2 -D_FORTIFY_SOURCE=0 -Wall -Wextra -Werror -Wl,-dead_strip $(filter %.c %.o,$^) -o $@
+
+$(B)/replicas.ok: $(B)/replicas $(wildcard tests/sim/replicas/*.txt)
+	@echo "test $<"
+	@$< check $(filter %.txt,$^) > $(B)/replicas.log || { cat $(B)/replicas.log; exit 1; }
+	@$< explore 1 1000 > $(B)/replicas.log || { cat $(B)/replicas.log; exit 1; }
+	@touch $@
+
 $(B)/ostoretest.ok: $(B)/ostoretest
 	@echo "test $<"
 	@$<
@@ -427,6 +458,9 @@ src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin tools/platform-inputs.py c
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
+# The replica explorer's rule comes before this list. The filesystem doesn't
+# reach platform.g, which would build an image first.
+$(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
 ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
@@ -926,7 +960,7 @@ build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
-test-host: $(B)/paste-shortcut.ok $(B)/composition.ok
+test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(B)/replicas.ok
 
 # Boot from RAM on a Pi 5 with the same arm64 binaries.
 .PHONY: pi5-hello

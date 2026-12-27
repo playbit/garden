@@ -14,10 +14,13 @@ type Op = rec
   id int,
   imm int
 
--- The standalone test compiler now exceeds four MiB of checked records.
-const MAX int = 5 * 65536
+-- sys.home.drawings, the longest stream of the program suite, has 327,332.
+const MAX int = 6 * 65536
 
-const FUNCTIONS int = 4096
+-- Garden's own root has all of Home, about 4,100 functions. Each one that
+-- there can be takes 8 bytes of the compiler's frames.
+const FUNCTIONS int = 5120
+
 const PARAMETERS int = 16
 const LOCALS int = 1024
 const BINDINGS int = LOCALS + 1

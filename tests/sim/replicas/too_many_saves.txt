@@ -1,0 +1,19 @@
+# Three saves reach Main together and a fourth comes from device 1. A revision
+# names three, so Main has none until somebody saves there.
+0 look Main r0
+0 fork Anna r0
+0 fork Ben r0
+0 fork Cleo r0
+0 save Anna a 2
+0 save Ben b 4
+0 save Cleo c 6
+0 look Anna r1
+0 look Ben r2
+0 look Cleo r3
+0 join r1 r2
+0 join r1 r3
+0 publish Main r0 r1
+1 save Main a 8
+0 sync 1 0
+0 look Main r2
+0 publish Main r1 r1
