@@ -103,15 +103,32 @@ fn connect i int -> opt Line = {
   Some line
 }
 
+-- A review only compares. Run hands over the files that it read and starts
+-- a program from them, and the gateway refuses Home any other START.
+fn allowed i int, head str -> bool = {
+  use std.gateway
+  let kind = load u32 head 0
+  let op = load u32 head 8
+  if i == REVIEW then return kind == u32 gateway.MsgSource && op == u32 gateway.SourceReview
+  kind == u32 gateway.MsgStart || kind == u32 gateway.MsgSource && op == u32 gateway.SourceDerive
+}
+
 fn take i int, event opt Asked = {
   if let asked = event then {
     var q = asked
-    let s = ref slots[i]
-    s.size = q.size
     let memory = q.memory
-    s.question = memory
-    s.owed = true
-    std.ui.again ()
+    if let m = memory then {
+      var head = arr 12 byte
+      let fits = q.size >= head.len && q.size <= ASKED && memread m 0 head
+      if fits && allowed i head then {
+        slots[i].size = q.size
+        slots[i].question = Some m
+        slots[i].owed = true
+        return std.ui.again ()
+      }
+    }
+    slots[i].written = 0
+    answered i FAILED 0
   } else slots[i].asks = None
 }
 
@@ -122,7 +139,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   slots[i].cell = -1
   if let m = question i then {
     let bytes = map slice byte m
-    if size >= 0 && size <= bytes.len then return std.gateway.forward g bytes[0..size]
+    if size <= bytes.len then return std.gateway.forward g bytes[0..size]
   }
   false
 }
