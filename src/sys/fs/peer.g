@@ -175,17 +175,25 @@ fn incomplete shown ref views.Groups -> bool = {
   if let id = retention.gap shown answered then missing id else false
 }
 
+-- The record that brought this group.
+fn recordof i int -> int = {
+  let g = ref publication.groups[i]
+  var author = publication.token g.edit.stamp
+  if collection.catalogued g.edit.stamp then author.serial = author.serial ^ collection.CATALOG
+  for slot in 0..history.len { if std.fs.same history[slot].stamp author then return slot }
+  -1
+}
+
 -- The descriptor of these contents, if the record in this slot brought them
 -- or builds on a save that did, for a branch to be complete. The peer needs
--- that save before this record. The record's own are the likely question.
-fn named slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
+-- that save before this record, and a grant for it too. The record's own are
+-- the likely question.
+fn named grants ref arr GRANTS Grant, slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
   var needs = views.Groups { }
   for i in 0..publication.groups.len {
+    if recordof i != slot then continue
     let g = ref publication.groups[i]
-    var author = publication.token g.edit.stamp
     let listing = collection.catalogued g.edit.stamp
-    if listing then author.serial = author.serial ^ collection.CATALOG
-    if !std.fs.same author history[slot].stamp then continue
     if !listing && collection.active then retention.keep needs i else retention.set needs i true
     if listing then {
       for k in g.start..g.start + g.count {
@@ -199,7 +207,10 @@ fn named slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
     let g = ref publication.groups[j]
     for f in publication.facts[g.start..g.start + g.count] {
       let bytes = f.fields.body.bytes
-      if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then return decode std.fs.BlobInfo bytes
+      if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then {
+        let source = recordof j
+        if source >= 0 && allowed grants 0 source then return decode std.fs.BlobInfo bytes
+      }
     }
   }
   None
@@ -218,7 +229,7 @@ fn openbody grants ref arr GRANTS Grant, slot int, id std.fs.Digest, r ref Frame
   outgoing = None
   r.op = REFUSED
   if slot < 0 || slot >= history.len || !allowed grants 0 slot then return
-  let d = if let known = named slot id then known else return
+  let d = if let known = named grants slot id then known else return
   let found = blobs.openlive id { true }
   if found.status == blobs.Unavailable && givenup d then r.op = GONE
   if found.status != blobs.Ok then return

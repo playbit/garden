@@ -111,16 +111,17 @@ class Person:
         return log
 
 
-def grants(me, peer, only=None, running=()):
+def grants(me, peer, only=None, running=(), again=()):
     """The operator names each author that one side has and the other lacks.
 
     only={role: authors}: leave every other earlier writer of that role unnamed.
+    again: writers both sides know, of files that one of them gave up.
     running: the peer's mount, if it is up and gets cut later. That can come
     after a save and before it announces itself to this boot."""
     def side(role, person, other, *live):
         ranges = {person.range: [*live]}
         for author, ids in person.authors.items():
-            if author not in other.authors and author in (only or {}).get(role, person.authors):
+            if author not in other.authors and author in (only or {}).get(role, person.authors) or role == "send" and author in again:
                 ranges.setdefault(ids, []).append(author)
         return [f"{role},1,{ids},{'/'.join(authors)}" for ids, authors in ranges.items()]
     words = "+".join(side("send", me, peer, "self") + side("pull", peer, me, "peer", *running))
@@ -128,7 +129,7 @@ def grants(me, peer, only=None, running=()):
     return words
 
 
-def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), left=CLEAN):
+def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=None, only=(None, None), again=(), left=CLEAN):
     """Join two people until both programs end and the link is in step.
 
     cuts=[(side, text)]: kill that guest when its log shows the text, and boot
@@ -146,7 +147,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             running = MOUNT.findall(peers[1 - i][2].read_text(errors="replace")) if peers and any(k != i for k, _ in ahead) else ()
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
-                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running)} -- "
+                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running, again)} -- "
                     f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
                     f"{(parts[i] or '') + ' '}/apps/init.bin")
             boots[i] += 1
@@ -333,10 +334,11 @@ UNCLOSED = [("sys/fs/peer.g", "!allowed grants (if pass == PULL then 1 else 0) i
 WRONG = [("sys/fs/peer.g", "  if found.status != blobs.Ok then return\n", "  if true then {\n    r.op = GONE\n    return\n  }\n")]
 
 
-def halfway(tmp, alice, ben, programs, unclosed):
+def halfway(tmp, alice, ben, first, programs, unclosed):
     """Dora doesn't know yet that branches are closed. She can't go on from one whose files she lacks.
 
-    Ben doesn't know either, and still has the files. She asks him for those that a new branch needs."""
+    Ben doesn't know either, and still has the files. She asks him for those that a new branch needs,
+    and gets them once his grant names their writer. That she has the writer's records is not enough."""
     dora = Person(tmp, "dora", 5000)
     source = Person(tmp, "alice-unclosed", 6000, copy=alice)
     logs = link(dora, source, None, None, stops=unclosed, left=None)
@@ -346,7 +348,11 @@ def halfway(tmp, alice, ben, programs, unclosed):
     away.alone(programs[9])
     # She has the rest from Alice. The boot line has no room to name it again.
     dora.authors = dict(source.authors)
-    link(dora, away, None, None, only=({"send": ()}, {"pull": ()}), left=None)
+    unnamed = ({"send": ()}, {"pull": ()})
+    logs = link(dora, away, None, None, only=unnamed, left=None)
+    assert int(STEP.findall(logs[1])[-1][1]) > 0, logs[1][-3000:]
+    away.authors = {author: ids for author, ids in away.authors.items() if author not in dora.authors} | first
+    link(dora, away, None, None, only=unnamed, again=first, left=None)
     dora.alone(programs[10])
 
 
@@ -368,6 +374,7 @@ def collected(tmp, programs, unclosed, wrong):
     alice = Person(tmp, "alice", 1080)
     alice.range = SEED
     alice.alone(programs[0], SEED)
+    first = dict(alice.authors)
     alice.range = "1000-1099"
     ben = Person(tmp, "ben", 2000)
     link(alice, ben, None, None)
@@ -379,17 +386,18 @@ def collected(tmp, programs, unclosed, wrong):
 
     # Someone new gets the project from the full disk.
     carol = Person(tmp, "carol", 3000)
-    logs, _, _ = together((link, alice, carol, None, None), (halfway, tmp, alice, ben, programs, unclosed), (damaged, tmp, alice, programs, wrong))
+    logs, _, _ = together((link, alice, carol, None, None), (halfway, tmp, alice, ben, first, programs, unclosed), (damaged, tmp, alice, programs, wrong))
     given = logs[1].count("comes without contents that were given up")
     assert given > 0, logs[1][-3000:]
 
     # Ben's work arrives. His own disk still has all of it, and what he
-    # published and recovered brings the old contents back to the others.
-    link(alice, ben, None, None)
+    # published and recovered brings the old contents back to the others. Their
+    # writer has to be named for that, though everyone has those records.
+    link(alice, ben, None, None, again=first)
     alice.alone(programs[3])
     ben.alone(programs[4])
-    link(alice, ben, None, None)
-    link(alice, carol, None, None)
+    link(alice, ben, None, None, again=first)
+    link(alice, carol, None, None, again=first)
     ends = together(*[(snapshot, who, programs, 5) for who in (alice, ben, carol)])
     assert ends[0] == ends[1] == ends[2], ends
     assert "replica: everything open can be read" in ends[0][0], ends[0][0]

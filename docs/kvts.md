@@ -287,9 +287,10 @@ wakes the transport for each. Nothing polls.
 **Contents first.** A save becomes visible only when all of it can be read. A
 v8 payload carries its contents. For any other record the receiving owner
 looks for each file's contents and asks for the first it lacks. The sender's
-owner reads them only if its grant allows the record, and the record or a save it
-builds on names them. The receiver checks them against their Blob ID and tries the record
-again, or asks for its next contents. The sender holds back the records behind
+owner reads them only if its grant allows the record, and the record or a save
+it builds on names them. For an earlier save the grant has to allow that save's
+own record too. The receiver checks them against their Blob ID and tries the
+record again, or asks for its next contents. The sender holds back the records behind
 it until it can be read there. Contents whose record never lands stay on the
 receiver's disk, so an admitted writer can fill it. A receiver that already
 has contents does not ask, which tells a peer that knows a descriptor so.
@@ -311,13 +312,16 @@ stay, since other records can follow them.
   takes several imports of thousands of files on closed branches.
 - Alice never says `GONE` about a file that an open branch needs. That is
   damage, and she refuses to send the record. Somebody else may have it.
+  Carol does the same before she has the close. After that she sends the
+  record on the next connection.
 - Carol never believes it of Main, which can't be closed. She refuses such a
   record, and can still get it from somebody who has the files.
 - Ben was away. He still has the files, saved more on Notes, and goes on with
   that on a new branch. When the new branch reaches Alice, her owner finds
   that it needs files she gave up, and asks Ben for them with `WANT` before it
   shows the branch. It does the same for a save that brings the work of a
-  closed branch to Main.
+  closed branch to Main. Ben's grant has to name who wrote those files, even
+  if Alice has that writer's records already.
 - A small save does not hold back the ones behind it. If `WANT` answers one of
   those, the sender offers it again and waits this time.
 
