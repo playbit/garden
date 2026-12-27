@@ -389,9 +389,19 @@ flowchart LR
   for one definition, and what a caller meant when that definition is gone
   from the target, the source and the candidate. If two computers saved the
   record apart, the joins of one count, and only what the joins of the
-  other knew goes unasked. The record has room for 16. A longer review goes
-  on as a new one with the candidate's revision as its source. Settle every
-  question first, because the new review does not have them.
+  other knew goes unasked. A join made while a file could not be read by
+  definition asks about the whole file, and older joins then ask about its
+  definitions again. A join can also ask about a caller that means the same
+  in Main by now, when Main gave a name in it another meaning after that
+  join. One answer settles each.
+- **A target that cannot be planned**, such as one that binds a definition
+  that is not here, leaves the candidate as it is. `prepare` starts from the
+  target again, so the review goes on once that is repaired.
+- **The record has room for 16 joins.** Then `prepare` returns `Full`.
+  `look` still judges the candidate against the target it last took in.
+  Settle every question, and go on with a new review that has the
+  candidate's revision as its source. The new review does not have the old
+  one's questions.
 - **One question can go to a side.** `take` gives it Main's or Ben's text
   and leaves the other edits in the candidate, which is then judged again.
   While the candidate's own file does not parse, it has no side to take and

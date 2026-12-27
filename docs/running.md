@@ -3044,8 +3044,9 @@ a save dropped, questions given to one side, an older copy of the record,
 power lost between two saves, a candidate from another computer and inputs
 that cannot be compared. It writes the other computer's files itself.
 [A second list](../src/tests/review_joins.g) has what only a join still
-knows and a file renamed while a plan is being written. [A third](../src/tests/review_long.g)
-has more joins than a review can keep.
+knows, a file renamed while a plan is being written and a Main that cannot
+be planned. [A third](../src/tests/review_long.g) has more joins than a
+review can keep, and goes on in a new review.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
