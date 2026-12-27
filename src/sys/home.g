@@ -251,7 +251,10 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         }
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
-        recv projects.events event => projects.take event
+        recv projects.events event => {
+          if let e = event then agents.take g e
+          projects.take event
+        }
         recv clock.link.answers done => clock.answered done
         recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
         recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done

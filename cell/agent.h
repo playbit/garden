@@ -81,7 +81,7 @@ struct agent_header {
                         /* SYS_E_CLOSED when the source cell ended during the request */
 /* Home's threads (docs/home.md 3), asked of the home: the gateway sends the
  * record to the root's home on their Channel unchanged and relays the
- * home's answer, THREAD and THREAD_MESSAGE records, then the home's DONE
+ * home's answer, THREAD, THREAD_MESSAGE and THREAD_FILE records, then its DONE
  * (src/sys/gateway/home.g). An ERROR of AGENT_E_NOHOME when there
  * is no home, or the home ended before its DONE. A home answers a request
  * it cannot, an index that is no thread's say, with DONE SYS_E_INVALID.
@@ -105,6 +105,10 @@ struct agent_header {
                                    /* to the thread, DONE with its sequence number */
 #define AGENT_THREAD_SET 26        /* a struct agent_thread_set, then the text: the thread's name */
                                    /* or summary, the agent, a thread's activity, DONE 0 */
+#define AGENT_THREAD_FILES \
+    40 /* a struct agent_thread_files, the path, a SAVE's bytes: the files of the branch a */
+       /* project's conversation belongs to. THREAD_FILE records, then DONE with a count or a */
+       /* size, SYS_E_INVALID or AGENT_FILES_* */
 /* Pausing a cell (cell/sys.h, "Pausing a cell"), asked of init as STOP is, from
  * the port and from the home. */
 #define AGENT_PAUSE 30  /* a uint32_t, the cell, or a struct agent_target: INIT_PAUSE of it */
@@ -180,6 +184,9 @@ struct agent_target {
 /* Home's threads, from the home through the gateway. */
 #define AGENT_THREAD         119 /* a struct agent_thread */
 #define AGENT_THREAD_MESSAGE 120 /* a struct agent_thread_message, then its text */
+#define AGENT_THREAD_FILE                                                   \
+    130 /* a struct agent_thread_file, then a LIST's name or a READ's bytes \
+         */
 
 /* What the gateway tells the home unasked, between the answers to its
  * requests and never inside one (src/sys/gateway/home.g): a record
@@ -372,6 +379,60 @@ struct agent_thread_set {
 #define AGENT_THREAD_AGENT    3
 #define AGENT_THREAD_ACTIVITY 4
 
+/* Files of a project's branch, for an agent that answers its conversation
+ * (docs/home.md, "Several versions of one project"). The request names the
+ * thread alone. Home finds the branch, and serves the request only while
+ * the person lets agents edit that branch, which it checks each time.
+ *
+ * A SAVE sends the file in order, a request a piece, all with the same
+ * fields but offset. Each piece before the last is answered with DONE and
+ * the bytes held so far, and changes nothing. The last one saves the whole
+ * file, if it still is at the revision that a READ gave. An offset of 0
+ * starts over. Nothing but the digest tells two saves of a file apart. */
+struct agent_thread_files {
+    uint32_t thread;
+    uint32_t op;           /* AGENT_FILES_* */
+    int64_t  offset;       /* SAVE: this piece's first byte. 0 otherwise */
+    int64_t  size;         /* SAVE: the whole file's, at most AGENT_THREAD_FILE_MAX. 0 otherwise */
+    uint8_t  revision[24]; /* SAVE: the revision it replaces, zeros for a new file. 0 otherwise */
+    uint8_t  digest[32];   /* SAVE: the whole file's SHA-256. 0 otherwise */
+    uint32_t path_size;    /* path bytes that follow, at most AGENT_THREAD_PATH_MAX */
+    uint32_t reserved;     /* 0 */
+};
+#define AGENT_FILES_LIST                                                                         \
+    1                      /* a folder, or the branch with no path: a THREAD_FILE for each entry \
+                            */
+#define AGENT_FILES_READ 2 /* a file, in one or more THREAD_FILE, all of one revision */
+#define AGENT_FILES_SAVE 3 /* a THREAD_FILE with the new revision after the last piece */
+
+struct agent_thread_file {
+    uint8_t  revision[24]; /* READ and SAVE: the file's. A LIST gives none */
+    int64_t  size;         /* the whole file's */
+    uint32_t folder;       /* 1 for a folder */
+    uint32_t reserved;     /* 0 */
+};
+
+#define AGENT_THREAD_PATH_MAX  512
+#define AGENT_THREAD_PIECE_MAX 3072 /* with a path, what one message of Home's holds */
+#define AGENT_THREAD_FILE_MAX  0x40000
+#define AGENT_FILES_ENTRIES    1024 /* of one LIST */
+
+/* A DONE's result when the request was refused. */
+#define AGENT_FILES_DENIED   (-301) /* the person does not let agents edit this branch */
+#define AGENT_FILES_CLOSED   (-302) /* the branch was closed */
+#define AGENT_FILES_MISSING  (-303)
+#define AGENT_FILES_CONFLICT (-304) /* the file is no longer at that revision */
+#define AGENT_FILES_EXISTS   (-305) /* a new file's name is taken */
+#define AGENT_FILES_APART    (-306) /* people saved it while apart, so it has two versions */
+#define AGENT_FILES_KIND     (-307) /* a folder for a file, or a file for a folder */
+#define AGENT_FILES_LARGE    (-308) /* a longer file, or more entries, than these limits */
+#define AGENT_FILES_FULL     (-309) /* the project has no room */
+#define AGENT_FILES_BUSY                                                    \
+    (-310) /* the project does something else, or another save came between \
+            */
+#define AGENT_FILES_OFFLINE \
+    (-311) /* no answer from the project. A last piece may have been saved */
+
 /* A text of a thread, whichever way it goes, at most what one message of
  * the home's Channel holds beside a THREAD_MESSAGE's header and fields,
  * the largest of the three records that carry one: the home sends a
@@ -396,6 +457,13 @@ _Static_assert(
 _Static_assert(sizeof(struct agent_thread_say) == 40, "a THREAD_SAY is 40 bytes and its text");
 _Static_assert(sizeof(struct agent_thread_set) == 8, "a THREAD_SET is 8 bytes and its text");
 _Static_assert(AGENT_THREAD_TEXT_MAX == 3944, "a thread's text is at most 3,944 bytes");
+_Static_assert(sizeof(struct agent_thread_files) == 88, "a THREAD_FILES is 88 bytes and its path");
+_Static_assert(sizeof(struct agent_thread_file) == 40, "a THREAD_FILE is 40 bytes and its bytes");
+_Static_assert(
+    sizeof(struct agent_header) + sizeof(struct agent_thread_files) + AGENT_THREAD_PATH_MAX
+            + AGENT_THREAD_PIECE_MAX
+        <= SYS_MSG_MAX,
+    "a THREAD_FILES is one message of the home's Channel");
 _Static_assert(sizeof(struct agent_source_changed) == 72, "a SOURCE_CHANGED is 72 bytes");
 _Static_assert(
     sizeof(struct agent_thread_say) <= sizeof(struct agent_thread_message)

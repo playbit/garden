@@ -97,7 +97,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgThreadFiles#40 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126 | MsgThreadFile#130
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -417,8 +417,43 @@ type ThreadSay = rec thread u32, who u32, author arr 32 byte
 -- the text after it is empty for no agent and no activity.
 type ThreadSet = rec thread u32, which u32
 
--- A thread request, decoded, a Say's and a Set's text beside it.
-type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte
+-- struct agent_thread_files: what an agent asks of the files of the branch
+-- that a project's conversation belongs to. The path and a Save's bytes
+-- follow it.
+type ThreadFiles = rec
+  thread u32,
+  op u32,
+  offset int,
+  size int,
+  revision fs.Token,
+  digest arr 32 byte,
+  path u32,
+  reserved u32
+
+type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3
+
+const THREAD_PATH_MAX int = 512
+const THREAD_PIECE_MAX int = 3072
+const THREAD_FILE_MAX int = 262144
+const FILES_ENTRIES int = 1024
+
+-- Why a request for files was refused (cell/agent.h, AGENT_FILES_*).
+const FILES_INVALID int = -1
+
+const FILES_DENIED int = -301
+const FILES_CLOSED int = -302
+const FILES_MISSING int = -303
+const FILES_CONFLICT int = -304
+const FILES_EXISTS int = -305
+const FILES_APART int = -306
+const FILES_KIND int = -307
+const FILES_LARGE int = -308
+const FILES_FULL int = -309
+const FILES_BUSY int = -310
+const FILES_OFFLINE int = -311
+
+-- A thread request, decoded, with what follows its fields beside it.
+type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte | Files q ThreadFiles, text arr byte
 
 -- The thread request m is: None for a record that is none, or one the
 -- gateway would not have sent, which it checked as these do.
@@ -429,6 +464,7 @@ fn asked m str -> opt Asked = {
   if k == u32 MsgThreadRead then if let q = decode ThreadRead p then return Some Read { q }
   if k == u32 MsgThreadSay && p.len > 40 && p.len <= 40 + THREAD_TEXT_MAX then if let q = decode ThreadSay p[0..40] then return Some Say { q, copy p[40..p.len] }
   if k == u32 MsgThreadSet && p.len >= 8 && p.len <= 8 + THREAD_TEXT_MAX then if let q = decode ThreadSet p[0..8] then return Some Set { q, copy p[8..p.len] }
+  if k == u32 MsgThreadFiles && p.len >= 88 && p.len <= 88 + THREAD_PATH_MAX + THREAD_PIECE_MAX then if let q = decode ThreadFiles p[0..88] then return Some Files { q, copy p[88..p.len] }
   None
 }
 
@@ -503,6 +539,24 @@ fn threadmessage g ref Gateway, thread u32, sequence u32, who Author, author str
   blit a.bytes[0..text.len] text
   let b = encode a
   send g.out (copy b[0..56 + text.len])
+}
+
+-- struct agent_thread_file with its header and room for a piece after it.
+type TellFile = rec
+  kind MessageKind,
+  size u32,
+  revision fs.Token,
+  length int,
+  folder u32,
+  reserved u32,
+  bytes arr THREAD_PIECE_MAX byte
+
+fn threadfile g ref Gateway, revision fs.Token, length int, folder bool, text str -> bool = {
+  if text.len > THREAD_PIECE_MAX then return false
+  var a = TellFile { kind = MsgThreadFile, size = u32 (40 + text.len), revision = revision, length = length, folder = (if folder then 1 else 0) }
+  blit a.bytes[0..text.len] text
+  let b = encode a
+  send g.out (copy b[0..48 + text.len])
 }
 
 -- struct agent_done with its header.

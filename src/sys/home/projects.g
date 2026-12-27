@@ -7,22 +7,27 @@
 -- A cell of its own does that, so a project that is slow to answer never
 -- holds up a window. It takes a session for each order and gives it back,
 -- since a project has only ten and every open window uses some.
-type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6 | Files#7 | Piece#8
 
 -- branch, or revision when that is not zero, is what the order is about.
 -- seen is the revision a branch showed the person who starts another from it.
+-- ask and text are an agent's request about the branch's files (edit).
 type Order = rec
   kind OrderKind,
   branch int,
   revision std.fs.Digest,
   seen std.fs.Digest,
   name buffer 64 byte,
-  request std.fs.RequestId
+  request std.fs.RequestId,
+  ask std.gateway.ThreadFiles,
+  text str
 
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
 -- that a Fork started, a Close ended, or that a Fork could not start from
--- because its saves made apart cannot be joined.
+-- because its saves made apart cannot be joined. For Files it is the count,
+-- the size or why not. Each Piece before it has a file's token and size, and
+-- a name or bytes as text.
 type Event = rec
   project int,
   kind OrderKind,
@@ -33,7 +38,11 @@ type Event = rec
   apart bool,
   status std.fs.Status,
   listed bool,
-  made int
+  made int,
+  token std.fs.Token,
+  size int,
+  folder bool,
+  text str
 
 type Start = rec
   project int,
@@ -46,6 +55,11 @@ fn main start Start = {
   var root = std.fs.Root { clone start.root.tx }
   if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
   for order in start.orders {
+    if order.kind == Files then {
+      let made = edit.perform (ref root) order start.project (clone start.events)
+      if !send start.events Event { project = start.project, kind = Files, made = made } then return
+      continue
+    }
     let status, made = perform (ref root) order
     let listed = order.kind != Find && list (ref root) start.project (clone start.events) == std.fs.Ok
     if !send start.events Event { project = start.project, kind = order.kind, revision = order.revision, status = (if order.kind == List && !listed then std.fs.Offline else status), listed = listed, made = made } then return
@@ -147,7 +161,8 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
 -- ---- In Home ----
 
 -- A project Home was given. heard says that Home saw all of its branches
--- once. ticket names the prompt that waits for the order under way. stale
+-- once. acting says that an order of a person's is under way, for which the
+-- prompt with ticket waits, and editing that one of an agent's is. stale
 -- says that the last look failed, and partial that Home had no room for
 -- every branch. more collects that during a look.
 type Project = rec
@@ -159,6 +174,7 @@ type Project = rec
   running opt task int,
   looking bool,
   acting bool,
+  editing bool,
   looked MonoTime,
   heard bool,
   window int,
@@ -197,7 +213,7 @@ fn supply name str, root std.fs.Root -> bool = {
 }
 
 fn start i int = {
-  let ask, orders = channel Order 1
+  let ask, orders = channel Order 3
   let f = ref feed
   let held = f.tx
   if let tx = held then {
@@ -226,6 +242,7 @@ fn ended i int = {
   p.orders = None
   settle i false
   p.looking = false
+  p.editing = false
   if p.acting then answered i std.fs.Offline 0
   p.acting = false
   p.looked = monotime ()
@@ -365,13 +382,18 @@ fn begun i int, status std.fs.Status = {
   commit kept
 }
 
--- An action waits behind a look that is under way, and nothing else.
+-- One look, one action of a person's and one request of an agent's can be
+-- under way, and the channel has room for all three.
 fn order i int, o Order, window int, ticket int -> bool = {
   let p = ref all[i]
-  if p.acting || o.kind == List && p.looking then return false
+  if if o.kind == Files then p.editing else p.acting || o.kind == List && p.looking then return false
   select {
     send p.orders o ok => if !ok then return false
     default => return false
+  }
+  if o.kind == Files then {
+    p.editing = true
+    return true
   }
   if o.kind == List then p.looking = true else {
     p.acting = true
@@ -431,6 +453,8 @@ fn take event opt Event = {
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
   if e.kind == Begin then return begun e.project e.status
+  if e.kind == Files then p.editing = false
+  if e.kind == Files || e.kind == Piece then return
   if e.branch != 0 then return arrive e.project e
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
@@ -455,6 +479,7 @@ fn settle i int, whole bool = {
     if whole && !views.all[v].arrived then gone v
     views.all[v].arrived = false
   }
+  if whole && !p.partial then agents.keep { filesystem = p.filesystem } true
 }
 
 fn gone v int = {

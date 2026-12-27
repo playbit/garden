@@ -138,7 +138,7 @@ fn reply pane ref files.Browser = {
         }
       }
       ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
-        if d.note.len > 0 then ui.cuttitle d.note look.colors.text ui.Start else if bound then ui.cuttitle "Kept on this computer" look.colors.quiet ui.Start else if data.agent.len == 0 then ui.cuttitle "No agent connected" look.colors.quiet ui.Start else ui.cuttitle data.agent look.colors.quiet ui.Start
+        if d.note.len > 0 then ui.cuttitle d.note look.colors.text ui.Start else if bound then ui.cuttitle (agents.reader view) look.colors.quiet ui.Start else if data.agent.len == 0 then ui.cuttitle "No agent connected" look.colors.quiet ui.Start else ui.cuttitle data.agent look.colors.quiet ui.Start
         if d.field.len > 0 then {
           if (look.button 2 "Send" true || sendnow) && active then submit pane
         } else ui.label "Send" look.colors.quiet 12 true
@@ -254,7 +254,7 @@ fn conversation pane ref files.Browser, w int, t int = {
         ui.again ()
       }
     } else {
-      if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if !bound && !data.concluded t && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+      if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if (if bound then agents.gate t == 0 else !data.concluded t) && data.waiting t > 0 then ui.para (if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
       if !bound && data.diffs[t] == data.Filled && data.changecount t > 0 then {
         let total = data.changecount t
         files.link pane (roots[t] - 2) "Review against main" (look.num "" total)

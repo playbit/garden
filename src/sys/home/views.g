@@ -536,7 +536,7 @@ fn state v int -> str = {
   if all[v].closed then return "This branch is closed. Its conversation can still be read."
   if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
-  if projects.local v then return "What is saved here is only on this computer."
+  if projects.local v then return if agents.allowed v then "What is saved here is only on this computer, except what agents read." else "What is saved here is only on this computer."
   if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
   "Everyone who has this project can see what is saved here."
 }
@@ -567,6 +567,7 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12 } {
     ui.para (state n.view) look.colors.quiet
   }
+  if n.kind == State then agents.view n.view
   if n.state == data.Unasked then want id
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
     var found = 0

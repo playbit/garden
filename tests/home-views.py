@@ -65,7 +65,7 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    for name in ("home_views", "home_projects"):
+    for name in ("home_views", "home_projects", "home_agents"):
         shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{name}.g")
     shutil.copyfile(ROOT / "tests/fixtures/fs-store/fs_prefix_fork.g", tree / "tests/fs_prefix_fork.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
@@ -395,11 +395,12 @@ def main():
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, ("home_views.main", "home_views.project", "home_views.person", "home_projects.main"))
+                built = pool.map(compile, ("home_views.main", "home_views.project", "home_views.person", "home_projects.main", "home_agents.main"))
                 prepare(Path(tmp))
-                launcher, project, person, lists = built
-            log = subprocess.run(["./run.sh", "incognito=1", lists], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
-            assert "home_projects: ok" in log, log[-2000:]
+                launcher, project, person, *lists = built
+            for name, program in zip(("home_projects", "home_agents"), lists):
+                log = subprocess.run(["./run.sh", "incognito=1", program], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
+                assert name + ": ok" in log, log[-2000:]
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", project.removeprefix("_build/"), person.removeprefix("_build/"),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
                         "programs/sketch/window.g.bin"]
