@@ -30,7 +30,7 @@ static bool add_file(struct unit* u, const char* path, const char* bytes, uint32
         return tree_binary(u, ns, word, (uint32_t)(dot - word), bytes, len, path);
     if (!dot || strcmp(dot, ".g"))
         return false;
-    if (strcmp(path, "prelude.g"))
+    if (!u->has_text && strcmp(path, "prelude.g"))
         ns = tree_ns(u, ns, word, (uint32_t)(dot - word), path);
     uint32_t room;
     char*    dst = tree_room(u, &room);
@@ -79,7 +79,7 @@ static int load(struct unit* u, void* context) {
     return 1;
 }
 
-static struct checker* read_files(unsigned slot, struct inputs in) {
+static struct checker* parse_files(unsigned slot, struct inputs in, bool text) {
     static struct unit units[4];
     assert(slot < 4);
     size_t size = run_unit_bytes();
@@ -90,7 +90,15 @@ static struct checker* read_files(unsigned slot, struct inputs in) {
     struct checker* ck = (void*)(arenas[slot] + size);
     run_unit(u, arenas[slot], 1, diagnostics);
     tree_begin(u);
+    u->has_text = text;
     if (!load(u, &in) || parse(u) || check_begin(ck, u))
+        return NULL;
+    return ck;
+}
+
+static struct checker* read_files(unsigned slot, struct inputs in) {
+    struct checker* ck = parse_files(slot, in, false);
+    if (!ck)
         return NULL;
     resolve_all(ck, NULL, NULL);
     return ck->errors ? NULL : ck;
@@ -412,6 +420,130 @@ static void rebound(void) {
     assert(edit_merge(&base, &a, &b, NULL, 0, &c, overlay, caller, &group) == EDIT_CLEAN);
     assert(group.count == 1);
     expect_file("x/sub.g", nearer[1].text);
+}
+
+/* A private text has no project namespace or prelude. Use the compiler
+ * as the checker for this fixture, including each candidate and merge. */
+static struct checker* read_palette(
+    unsigned slot, const char* bytes, const struct edit_group* edits) {
+    const struct fixture files[] = { { "Appearance.g", bytes }, { NULL, NULL } };
+    struct checker*      ck = parse_files(slot, (struct inputs){ files, edits }, true);
+    if (!ck)
+        return NULL;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].kind != D_CONST)
+            return NULL;
+        program_add(ck, d);
+    }
+    if (program_reach(ck, NULL))
+        return NULL;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        check_def(ck, d);
+        if (ck->errors || ck->defs[d].type != TY_U32)
+            return NULL;
+    }
+    return ck;
+}
+
+static struct edit_snapshot palette(unsigned slot, uint8_t revision, const char* bytes) {
+    struct checker* ck = read_palette(slot, bytes, NULL);
+    assert(ck);
+    return (struct edit_snapshot){ { revision }, ck };
+}
+
+static struct checker* recheck(void* context, const struct edit_group* edits) {
+    return read_palette(3, context, edits);
+}
+
+/* These initializers are each one token. Select the written expression,
+ * never the definition it refers to or its folded value. */
+static struct edit_range initializer(struct edit_snapshot pin, const char* name, uint8_t kind) {
+    struct checker* ck = pin.ck;
+    uint32_t        d = names_full(ck, name);
+    assert(d);
+    const struct node* value = &ck->u->nodes[ck->u->nodes[ck->defs[d].node].b];
+    assert(value->kind == kind && !value->a);
+    const struct tok* t = &ck->u->toks[value->tok];
+    return (struct edit_range){ .source = pin, .off = t->off, .len = t->len };
+}
+
+/* Keep a branch's bytes after the planner reuses its output buffer. */
+static struct edit_snapshot saved(unsigned slot, uint8_t revision, char* bytes, size_t room) {
+    const struct edit_file* file = change(&group, "Appearance.g");
+    assert(group.count == 1 && file && file->bytes && file->len < room);
+    memcpy(bytes, file->bytes, file->len);
+    bytes[file->len] = 0;
+    return palette(slot, revision, bytes);
+}
+
+static void appearance(void) {
+    char original[] =
+        "-- Palette: 0x2F6FD0\n\nconst  ACCENT u32 = 0x2F6FD0  -- main\n"
+        "const HIGHLIGHT u32 = ACCENT\n\n"
+        "const WINDOW u32 = 0x1E1E1E\nconst TEXT u32 = 0xF0F0F0";
+    char edited[] =
+        "-- Palette: 0x2F6FD0\n\nconst  ACCENT u32 = 0x123456  -- main\n"
+        "const HIGHLIGHT u32 = ACCENT\n\n"
+        "const WINDOW u32 = 0x1E1E1E\nconst TEXT u32 = 0xF0F0F0";
+    struct edit_snapshot base = palette(0, 1, original);
+    struct edit_range    accent = initializer(base, "ACCENT", N_INT);
+    assert(!edit_replace(&base, &accent, "MISSING", recheck, original, &group) && !group.count);
+    assert(edit_replace(&base, &accent, "0x123456", recheck, original, &group));
+    assert(group.count == 1);
+    expect_file("Appearance.g", edited);
+    struct edit_snapshot a = palette(1, 2, edited);
+    assert(a.ck->defs[names_full(a.ck, "HIGHLIGHT")].value == 0x123456);
+
+    /* The draft survives a stale save. A new comment shifted the literal. */
+    struct inputs live = { 0 };
+    const char    note[] =
+        "-- A long enough note that the old range would still be valid in this comment.\n";
+    char shifted[sizeof note + sizeof original];
+    strcpy(shifted, note);
+    strcat(shifted, original);
+    struct edit_snapshot b = palette(0, 3, shifted); /* reuse the checker arena */
+    assert(!publish(&live, b.revision, NULL, NULL, UINT32_MAX) && !live.edits);
+    expect_file("Appearance.g", edited);
+    assert(!edit_replace(&b, &accent, "0x123456", recheck, shifted, &group) && !group.count);
+    struct edit_range fresh = initializer(b, "ACCENT", N_INT);
+    assert(
+        fresh.off != accent.off && edit_replace(&b, &fresh, "0x123456", recheck, shifted, &group));
+    assert(publish(&live, b.revision, NULL, NULL, UINT32_MAX));
+    strcpy(shifted + strlen(note), edited);
+    expect_file("Appearance.g", shifted);
+
+    struct edit_range highlight = initializer(a, "HIGHLIGHT", N_NAME);
+    assert(edit_replace(&a, &highlight, "0xabcdef", recheck, edited, &group));
+    expect_file(
+        "Appearance.g",
+        "-- Palette: 0x2F6FD0\n\nconst  ACCENT u32 = 0x123456  -- main\n"
+        "const HIGHLIGHT u32 = 0xabcdef\n\n"
+        "const WINDOW u32 = 0x1E1E1E\nconst TEXT u32 = 0xF0F0F0");
+
+    base = palette(0, 1, original);
+    accent = initializer(base, "ACCENT", N_INT);
+    assert(edit_replace(&base, &accent, "0x445566", recheck, original, &group));
+    char right[sizeof original];
+    b = saved(2, 4, right, sizeof right);
+    struct edit_conflict c;
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, recheck, edited, &group) == EDIT_CONFLICT);
+    assert(!group.count && !strcmp(c.name, "ACCENT"));
+
+    /* Each author picked the same gray for a different definition. Only
+     * Home decides whether to use the resulting pair. */
+    struct edit_range text = initializer(base, "TEXT", N_INT);
+    struct edit_range window = initializer(base, "WINDOW", N_INT);
+    assert(edit_replace(&base, &text, "0x777777", recheck, original, &group));
+    char left[sizeof original];
+    a = saved(1, 5, left, sizeof left);
+    assert(edit_replace(&base, &window, "0x777777", recheck, original, &group));
+    b = saved(2, 6, right, sizeof right);
+    assert(edit_merge(&base, &a, &b, NULL, 0, &c, recheck, left, &group) == EDIT_CLEAN);
+    expect_file(
+        "Appearance.g",
+        "-- Palette: 0x2F6FD0\n\nconst  ACCENT u32 = 0x2F6FD0  -- main\n"
+        "const HIGHLIGHT u32 = ACCENT\n\n"
+        "const WINDOW u32 = 0x777777\nconst TEXT u32 = 0x777777");
 }
 
 /* A pair of offline edits should give the same bytes in both directions. */
@@ -753,6 +885,7 @@ void edit_test(struct graph* g, struct out* err) {
     respaced();
     deleted();
     bound();
+    appearance();
     placement(
         "fn top = 1\n\n-- Section\n\nfn end = 0\n",
         "fn top = 1\n\n-- left\nfn one = 1\n\n-- Section\n\nfn end = 0\n",

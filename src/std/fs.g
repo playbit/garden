@@ -198,6 +198,7 @@ fn common s ref Session, a str, b str -> Status, Revision = {
 -- The bytes of the revision that a branch shows, by its entry's File ID on
 -- a catalogue session. Devices that worked apart can leave an entry several
 -- assignments. This joins them, and the entry's own digest names just one.
+-- Full means more than three saves, until the next save on the branch.
 fn selected s ref Session, file int -> Status, Revision = {
   let status, bytes = revisionof (call s { op = REVISION, offset = file })
   return status, bytes

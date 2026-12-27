@@ -424,12 +424,24 @@ what she saw. Distinguish the last received revision while offline.
 Opening a link requires access. Running a preview leaves deployment alone.
 
 Show who can see saved drafts when forking. Offer a private copy for a
-different audience. A thread keeps its conversation and branch. Review
-pins both inputs. If Anna saves A4 during review of A3, merge only A3
-and leave the thread open. Show both concurrent updates to Main and
-offer Compare and Resolve. Resume unfinished reviews after restart.
-Verify these cases before removing the separate Source ref and session
-checks in the current workflow below.
+different audience. People and agents edit the same ordinary branch.
+Associate the conversation with its stable ID, independent of the title
+and branch name. Keep unsaved input local. Preserve the
+[selected view](sessions_plan.md#identity-and-state) through navigation,
+opening and reconnect.
+
+Review pins both inputs. If Anna saves A4 during review of A3, merge
+only A3 and leave the thread open. Show concurrent updates to Main and
+offer Compare and Resolve. Let Ben edit and run the candidate, quit
+and finish on another instance. Keep Main usable throughout. If Main
+advanced, show what changed and keep Ben's work.
+
+Verify this in the installed browser without Project Tools. As projects
+move, replace [session-name parsing](../src/sys/home/programs.g), the
+fixed branch list and thread-number-derived ref and session names
+with ordinary listing and selection. Keep the conversation history.
+
+**Current Source workflow.**
 
 A **thread** is a line of work on the Garden: a conversation with an
 agent and, once the agent has changed source, a branch of the source
@@ -1988,8 +2000,8 @@ names the version beside each file and in the title of each window.
 version shows: the last save of a branch, or the revision itself. Text
 not saved yet stays in its window, and the prompt says so. **Rename...**
 and **Close...** act for everybody who has the project. Saves of a closed
-branch stay in the project's history. The branch the project began with
-cannot be closed. The page says who sees a save, which is everybody who
+branch stay in the project's history. The last branch of a project cannot
+be closed. The page says who sees a save, which is everybody who
 has the project, and names no one, since Home is given no list of people.
 
 A branch is an entry in the
@@ -1998,8 +2010,10 @@ keeps no list of its own. A cell for each project holds its root, reads
 that directory and makes these changes. A slow project therefore keeps no
 other waiting while Home lists it. While one of its pages is on screen
 Home looks again every two seconds, because a wait covers one file and
-there is none for a directory. Home shows 64 branches of a project, and
-four projects.
+there is none for a directory. A project that has not answered yet is
+asked as often, and File Systems names it. Home shows 64 branches of a
+project, four projects and 127 versions of all of them together. A closed
+branch and an opened revision count until Home starts again.
 
 Open Cove in Main, then its alias First in Draft. Two drawings run, since
 an open window belongs to the pair of version and file. Opening Second,

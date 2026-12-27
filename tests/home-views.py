@@ -172,6 +172,12 @@ def start(source, name, project="Cove"):
 
 
 def first(shot):
+    # A project without a save has one branch, once it answers.
+    outline("File Systems")
+    wait('"Blank"')
+    home.wait_console("views: refused the first look")
+    outline("Blank")
+    wait('"Main"')
     outline("File Systems", "Cove")
     wait('"Main"')
     shot("project")
@@ -179,6 +185,16 @@ def first(shot):
     wait('"Cove   /   Main"[\\s\\S]*"Second"')
     shot("branch")
     start("Main", "Draft")
+    # The last answer is Draft's, so a name that is taken says so.
+    outline("Main")
+    click("New Branch...")
+    keys("Draft\n\n")
+    wait('"That name is already taken."')
+    click("Cancel")
+    click("New Branch...")
+    keys("Main/Hidden\n")
+    wait('"Use one name of at most 64 bytes, without a slash."')
+    click("Cancel")
     show("Main", "Cove")
     click("Open")
     wait('"Cove   ·   Main"')

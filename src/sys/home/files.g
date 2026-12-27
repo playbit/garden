@@ -260,6 +260,7 @@ fn ask pane ref Browser, action Action = {
     began = monotime ()
     updateclock ()
   }
+  if branching action then return projects.submit pane action
   requester = pane.window
   offer = None
   if action != Close then working = if action == CheckDrawings || action == UpdateDrawings then -1 else current pane
@@ -282,9 +283,10 @@ fn ask pane ref Browser, action Action = {
     if working < 0 || i < 0 then return
     choice = rows[i]
   }
-  if branching action then return projects.submit pane action
   if action == OpenLink then {
+    status = std.fs.Ok
     if let s = links.unseen pane then return projects.seek pane s
+    trim pane.note
     status = links.open pane
     pending = Open
     if status != std.fs.Ok then return std.ui.again ()
@@ -459,6 +461,8 @@ fn edit pane ref Browser, action Action, name str = {
   }
   (updates.get pane).phase = updates.Closed
   pane.editing = action
+  pane.ticket = 0
+  trim pane.note
   let _ = std.ui.set (ref pane.field) pane.input name
   pane.field.anchor = 0
   pane.focus = true
@@ -667,7 +671,9 @@ fn editor pane ref Browser = {
       ui.label (look.short (std.base58.encode programs.preferred.hash)) look.colors.quiet 11 false
     }
   }
-  if branching pane.editing then ui.box { w = ui.FILL, padx = 10, pady = 6, color = look.colors.window } {
+  if pane.note.len > 0 then ui.box { w = ui.FILL, padx = 10, pady = 6, color = look.colors.window } {
+    ui.para pane.note look.colors.text
+  } else if branching pane.editing then ui.box { w = ui.FILL, padx = 10, pady = 6, color = look.colors.window } {
     ui.para (projects.warning pane.editing (views.node pane.place.id).view) look.colors.quiet
   }
   ui.key 80
@@ -750,7 +756,9 @@ type Browser = rec
   height int,
   full bool,
   version arr 32 byte,
-  alternate std.fs.Token
+  alternate std.fs.Token,
+  ticket int,
+  note buffer 128 byte
 
 global windows arr BROWSERS Browser
 global requester int = frame.FILES
@@ -1418,6 +1426,7 @@ fn category pane ref Browser, id int, w int = {
       for i in 0..views.nodes.len {
         if views.nodes[i].kind == views.Project then link pane (views.key i) "Project" ""
       }
+      projects.waiting ()
     } else if id == PERSONAL then {
       link pane DRAWINGS "Sessions" (if opening then look.words "" else look.num "" (split ()))
       link pane DESKTOP "Aliases" (if opening then look.words "" else look.num "" (rows.len - split ()))

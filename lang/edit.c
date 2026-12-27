@@ -35,9 +35,20 @@ static void file_name(char* path, const char* ns, bool binary) {
     strcat(path, binary ? ".binary.g" : ".g");
 }
 
-void edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns) {
+bool edit_path(char path[DEF_STR_MAX + 10], const struct unit* u, uint32_t ns) {
+    if (u->has_text) {
+        if (u->file_count != 1 || ns != NS_ROOT)
+            return false;
+        const char* leaf = u->paths + u->files[0].path;
+        size_t      len = strlen(leaf);
+        if (len <= 2 || len >= DEF_STR_MAX || strchr(leaf, '/') || strcmp(leaf + len - 2, ".g"))
+            return false;
+        strcpy(path, leaf);
+        return true;
+    }
     char name[DEF_STR_MAX];
     file_name(path, ns_str(u, ns, name, sizeof name), u->nss[ns].is_binary);
+    return true;
 }
 
 int edit_equal(struct unit* a, uint32_t x, struct unit* b, uint32_t y) {
@@ -147,6 +158,45 @@ static bool append(struct edit_group* g, const char* s, size_t len) {
     memcpy(g->data + g->used, s, len);
     g->used += (uint32_t)len;
     return true;
+}
+
+bool edit_replace(
+    const struct edit_snapshot* base,
+    const struct edit_range*    range,
+    const char*                 text,
+    edit_read*                  read,
+    void*                       context,
+    struct edit_group*          group) {
+    group->count = group->used = 0;
+    if (!base->ck || base->ck->errors || range->source.ck != base->ck
+        || memcmp(range->source.revision, base->revision, 32))
+        return false;
+    const struct unit* u = base->ck->u;
+    if (range->file >= u->file_count)
+        return false;
+    const struct file* f = &u->files[range->file];
+    struct edit_file*  change = &group->files[0];
+    if (range->off > f->src_len || range->len > f->src_len - range->off
+        || !edit_path(change->path, u, f->ns))
+        return false;
+    const char* src = u->src + f->src_off;
+    uint32_t    end = range->off + range->len;
+    if (!append(group, src, range->off) || !append(group, text, strlen(text))
+        || !append(group, src + end, f->src_len - end))
+    {
+        group->used = 0;
+        return false;
+    }
+    memcpy(group->revision, base->revision, 32);
+    memset(group->other, 0, 32);
+    change->bytes = group->data;
+    change->len = group->used;
+    group->count = 1;
+    struct checker* after = read(context, group);
+    if (after && !after->errors)
+        return true;
+    group->count = group->used = 0;
+    return false;
 }
 
 /* Quote an old identifier that is now a keyword, including in a path. */
@@ -392,7 +442,8 @@ static bool write_files(struct plan* p) {
         struct edit_file* e = &g->files[g->count];
         file_name(e->path, name, false);
         char old[DEF_STR_MAX + 10];
-        edit_path(old, u, f->ns);
+        if (!edit_path(old, u, f->ns))
+            return false;
         e->len = g->used - mark;
         e->bytes = g->data + mark;
         if (strcmp(e->path, old)) {
@@ -424,7 +475,8 @@ static bool write_files(struct plan* p) {
             continue;
         char name[DEF_STR_MAX], old[DEF_STR_MAX + 10];
         ns_str(u, n, name, sizeof name);
-        edit_path(old, u, n);
+        if (!edit_path(old, u, n))
+            return false;
         if (!destination(p, name))
             return false;
         struct edit_file* e = &g->files[g->count];
@@ -466,6 +518,8 @@ static bool preserved(struct plan* p, struct checker* after) {
 }
 
 static bool plan(struct plan* p, edit_read* read, void* context) {
+    if (p->ck->u->has_text)
+        return false; /* Adding and moving require a project namespace tree. */
     /* A local may hide even the first word of a full path. Retry with
      * the root marker, still subject to the same verification. */
     for (unsigned pass = 0; pass < 2; pass++) {

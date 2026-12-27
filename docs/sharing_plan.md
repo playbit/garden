@@ -127,9 +127,10 @@ sibling. Drop the sender's project and rebuild from the recipient's pins.
 Qualify namespace transfer separately from the existing program pack.
 
 [Weather station](running.md#build-weather-station) checks both transfers
-on the development peer link with a disposable public Blob origin. It
-covers flat namespaces. Directory collaboration and Home selection are
-separate work.
+on the development peer link with a disposable public Blob origin. A
+separate constant transfer keeps the exact `ACCENT` behind `HIGHLIGHT`
+and excludes the remaining private entry. The test covers flat namespaces.
+Directory collaboration and Home selection are separate work.
 
 ## After paste works
 

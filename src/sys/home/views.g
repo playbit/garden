@@ -43,6 +43,7 @@ fn filesystem v int -> arr 16 byte = if v == PERSONAL then drawings.disk.id else
 fn exact v int -> bool = v != PERSONAL && !std.ap.equal all[v].selector.revision (arr 32 byte)
 
 fn same a Selector, b Selector -> bool = std.ap.equal (encode a) (encode b)
+fn full -> bool = all.len == LIMIT || nodes.len + 3 > NODES
 
 fn find s Selector -> int = {
   for v in PERSONAL + 1..all.len { if same all[v].selector s then return v }
@@ -91,7 +92,7 @@ fn show s Selector, project str, name str, source int -> int = {
   if all.len == 0 then push all View { }
   var v = find s
   if v < 0 then {
-    if all.len == LIMIT || nodes.len + 3 > NODES then return -1
+    if full () then return -1
     v = all.len
     push all View { selector = s, source = source }
     var parent = if source != PERSONAL then top source else 0
@@ -137,7 +138,8 @@ fn saved v int, name str, revision std.fs.Digest, apart bool = {
   w.revision = revision
   w.apart = apart
   for i in 0..nodes.len {
-    if nodes[i].view == v && !leaf (key i) && nodes[i].kind != Project && nodes[i].state != data.Asked then nodes[i].state = data.Unasked
+    if nodes[i].view != v || leaf (key i) || nodes[i].kind == Project then continue
+    if nodes[i].state == data.Asked then nodes[i].late = true else nodes[i].state = data.Unasked
   }
   std.ui.again ()
 }
@@ -173,6 +175,7 @@ type Node = rec
   view int,
   state data.LoadState,
   listing Listing,
+  late bool,
   entry files.Entry
 
 const NODES int = 1024
@@ -295,7 +298,8 @@ fn listed ok bool = {
   let n = node id
   let view = n.view
   reading = 0
-  n.state = if ok then data.Filled else data.Refused
+  n.state = if n.late then data.Unasked else if ok then data.Filled else data.Refused
+  n.late = false
   std.ui.again ()
   if !ok then return
   for i in 0..nodes.len {
@@ -647,14 +651,14 @@ fn footer pane ref files.Browser = {
   if n.kind == Talk then return work.reply pane
   ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.colors.chrome } {
     use std.ui.icons
-    if !leaf id && n.kind != Project && n.state != data.Asked && (exact n.view || projects.find (filesystem n.view) < 0) then {
+    if !leaf id && n.kind != Project && n.state != data.Asked && (n.state == data.Refused || exact n.view || projects.find (filesystem n.view) < 0) then {
       if files.button 50 "Refresh" icons.Reload false then refresh id
     }
     if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
-        if !projects.first n.view && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
+        if !projects.last n.view && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
         if review.wanted n.view && files.button 57 "Review..." icons.Checkmark true then review.start pane n.view
       }
     }
