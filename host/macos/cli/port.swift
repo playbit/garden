@@ -66,11 +66,13 @@ struct Failure: Error {
     let lost: Bool // the connection to the instance is gone
     let writeFailed: Bool // input is still at the preceding record boundary
     let agentError: [UInt8]
-    init(_ message: String, lost: Bool = false, writeFailed: Bool = false, agentError: [UInt8] = []) {
+    let busy: Bool // init is at work for a cell and took nothing of the request
+    init(_ message: String, lost: Bool = false, writeFailed: Bool = false, agentError: [UInt8] = [], busy: Bool = false) {
         self.message = message
         self.lost = lost || writeFailed
         self.writeFailed = writeFailed
         self.agentError = agentError
+        self.busy = busy
     }
 
     func refused(_ type: UInt32, size: UInt32, reason: UInt32) -> Bool {
@@ -1530,7 +1532,7 @@ func roots(_ c: Connection) throws -> [RootInfo] { try bootState(c).slots }
 
 func bootState(_ c: Connection) throws -> (slots: [RootInfo], installation: [UInt8], proposal: String?) {
     let (records, result) = try request(c, AGENT_ROOTS, [])
-    if result < 0 { throw Failure("the roots were refused: \(result)") }
+    if result < 0 { throw Failure("the roots were refused: \(result)", busy: result == SYS_E_BUSY) }
     let slots = try records.filter { $0.type == AGENT_ROOT }.map { try parseRoot($0.payload) }
     let info = records.first { $0.type == AGENT_INSTALLATION }?.payload ?? []
     guard info.isEmpty || info.count == 48 else { throw Failure("invalid installation record") }
@@ -1564,7 +1566,7 @@ func good(_ c: Connection) throws {
     try sendRecord(c, AGENT_GOOD, [])
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for GOOD within 5 s", lost: true) }
     if result == SYS_E_INVALID { throw Failure("GOOD was refused (-1): the instance was not booted from current") }
-    if result < 0 { throw Failure("GOOD was refused: \(result)") }
+    if result < 0 { throw Failure("GOOD was refused: \(result)", busy: result == SYS_E_BUSY) }
 }
 
 struct ActivateResult {
@@ -1695,6 +1697,9 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
             } catch let e as Failure where e.lost {
                 close(cc.fd) // vzrun closed it: a new one next turn
                 conn = nil
+            } catch let e as Failure where e.busy {
+                // A Home that has just started has its programs built, and init
+                // answers nothing else meanwhile.
             } catch let e as Failure where made {
                 close(cc.fd) // a refusal on a connection made here: the caller has none to keep
                 throw Failure(e.message, lost: true)
