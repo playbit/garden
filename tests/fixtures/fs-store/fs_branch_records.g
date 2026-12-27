@@ -451,9 +451,10 @@ fn shared = {
   assert deliver 301 theirs == std.fs.Denied
   sys.fs.peer.whole = true
   assert deliver 301 theirs == std.fs.Ok
-  let _ = fs_project_branches.view 7001
+  assert sys.fs.tree.byid 7001 >= 0
   forged = true
   assert deliver 302 (small 302 7002 1 (none ()) "ours" "x" 0 0 (none ()) 8) == std.fs.Denied
+  assert sys.fs.tree.byid 7002 < 0
   sys.fs.peer.whole = false
   forged = false
   unnamed = false
