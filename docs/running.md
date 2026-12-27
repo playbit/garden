@@ -3554,7 +3554,7 @@ from before projects had branches. One File ID interval serves all
 branches. A [paired link](#paired-filesystem-sync) carries them to another
 disk, whichever selector each side uses.
 
-`tests/fs-local.py` boots seven fixtures, each over several cold starts of
+`tests/fs-local.py` boots these fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
 one writer alternates between two branches and a pin reopens. In
 [fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
