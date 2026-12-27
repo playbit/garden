@@ -39,15 +39,19 @@ the largest text it takes, took 12 s.
 |---|--:|---|--:|
 | **Its own program for each text** | a spawn and a channel | yes | 1.0 to 1.4 ms |
 | [In the caller](checked-scalars.md) | 993,528 bytes, 61 stacks | only if the editor keeps to three | 83 µs warm, 676 µs cold |
-| Its own cell from the editor's binary | about the same | refused, 78 stacks | |
+| Its own cell from the editor's binary | about the same | refused, 68 stacks | |
 | [A smaller walk](checked-scalars.md) of scalar expressions | 310,336 bytes | no, only files of constants | 62 µs warm, 339 µs cold |
 
 The first row costs a second binary and about a millisecond, which is
 6 to 8% of a frame at 60 Hz. It also keeps the editor's window and
 unsaved draft when a check faults or takes seconds. A cell has one
-thread and a fault ends all of it, so the other rows lose that whatever
-the stacks allow. The second leaves no stacks for a window. The third
-was tried with a small editor window, and the compiler refused it. The
+thread and a fault ends all of it, so the second and last rows lose that
+whatever the stacks allow. The second also leaves no stacks for a window.
+
+The third is a cell too and would keep the draft as safely, with one
+binary in place of two. The compiler refuses it. The check asks for 62
+there and the kit's six globals take slots in every cell of the binary.
+It is the row to try again first when that changes. The
 last repeats part of the expression checker. The trial's rows are for a
 35-byte file on the same Mac model, with nothing started for each check.
 
@@ -84,10 +88,11 @@ Save it as `tests/one_cell.g` in a disposable copy of `src` and run
 | `check` | 63 |
 | `window` | 16 |
 | `both` | refused, `E026` at 69 of 64 |
+| `window`, with the check in a `spawn cell` | refused, `E026` at 68 of 64 |
 
-The three counts are of `c2d905eb7` with this change. In the check, 26 are `check_root`'s own buffers and 10 `check_unit`'s.
-When slots follow live values, measure the second row again in a real
-editor. Count bytes, resident memory and the longest check that a person
+The counts are of `c2d905eb7` with this change. In the check, 26 are `check_root`'s own buffers and 10 `check_unit`'s.
+When slots follow live values, measure the second and third rows again in
+a real editor. Count bytes, resident memory and the longest check that a person
 would wait for, and weigh them against what a fault would cost.
 
 ## Setup
