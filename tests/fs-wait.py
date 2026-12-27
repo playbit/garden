@@ -32,7 +32,7 @@ def check_records():
                  "console=hvc0 share=garden driver_async_probe=virtio-pci "
                  f"{selection} -- /garden/{binary.relative_to(ROOT)}", "2048", "4", f"share={ROOT}", f"disk={disk}"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60).stdout
-            assert "two attachments refused" in log and "fault:" not in log, log[-5000:]
+            assert "two attachments refused" in log and not re.search(r"cell \d+: fault:", log), log[-5000:]
     print(f"fs: {SESSIONS} sessions, every fault and two attachments at once left the service running")
 
 

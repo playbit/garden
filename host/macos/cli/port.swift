@@ -66,11 +66,13 @@ struct Failure: Error {
     let lost: Bool // the connection to the instance is gone
     let writeFailed: Bool // input is still at the preceding record boundary
     let agentError: [UInt8]
-    init(_ message: String, lost: Bool = false, writeFailed: Bool = false, agentError: [UInt8] = []) {
+    let busy: Bool // init is at work for a cell and took nothing of the request
+    init(_ message: String, lost: Bool = false, writeFailed: Bool = false, agentError: [UInt8] = [], busy: Bool = false) {
         self.message = message
         self.lost = lost || writeFailed
         self.writeFailed = writeFailed
         self.agentError = agentError
+        self.busy = busy
     }
 
     func refused(_ type: UInt32, size: UInt32, reason: UInt32) -> Bool {
@@ -1499,6 +1501,17 @@ struct StageResult {
     let us: UInt64
 }
 
+// A request to init, asked again for a minute while it answers BUSY. It has
+// a program built for a cell then, and takes nothing of any other request.
+private func patientRequest(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws -> (records: [(type: UInt32, payload: [UInt8])], result: Int64) {
+    let until = portNow() + 60_000_000_000
+    while true {
+        let answer = try request(c, type, payload)
+        if answer.result != SYS_E_BUSY || portNow() >= until { return answer }
+        usleep(100_000)
+    }
+}
+
 // A root into the trial slot: Bedrock's and init's binaries and the roles'
 // (compositor, gateway, replicator, source, gpu, home; the gateway required), each a
 // hash in the cache or a file pushed first. The line is the roles in that
@@ -1511,7 +1524,7 @@ func stage(_ c: Connection, bedrock: String, initBinary: String, roles: [(key: S
     let line = Array(words.joined(separator: " ").utf8)
     if line.count >= BOOT_LINE_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_LINE_MAX - 1)") }
     let start = DispatchTime.now().uptimeNanoseconds
-    let (records, result) = try request(c, AGENT_STAGE, bedrockHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
+    let (records, result) = try patientRequest(c, AGENT_STAGE, bedrockHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOBINARY: throw Failure("the binary cache lacks a binary the root names: push it first")
@@ -1530,7 +1543,7 @@ func roots(_ c: Connection) throws -> [RootInfo] { try bootState(c).slots }
 
 func bootState(_ c: Connection) throws -> (slots: [RootInfo], installation: [UInt8], proposal: String?) {
     let (records, result) = try request(c, AGENT_ROOTS, [])
-    if result < 0 { throw Failure("the roots were refused: \(result)") }
+    if result < 0 { throw Failure("the roots were refused: \(result)", busy: result == SYS_E_BUSY) }
     let slots = try records.filter { $0.type == AGENT_ROOT }.map { try parseRoot($0.payload) }
     let info = records.first { $0.type == AGENT_INSTALLATION }?.payload ?? []
     guard info.isEmpty || info.count == 48 else { throw Failure("invalid installation record") }
@@ -1564,7 +1577,7 @@ func good(_ c: Connection) throws {
     try sendRecord(c, AGENT_GOOD, [])
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for GOOD within 5 s", lost: true) }
     if result == SYS_E_INVALID { throw Failure("GOOD was refused (-1): the instance was not booted from current") }
-    if result < 0 { throw Failure("GOOD was refused: \(result)") }
+    if result < 0 { throw Failure("GOOD was refused: \(result)", busy: result == SYS_E_BUSY) }
 }
 
 struct ActivateResult {
@@ -1695,6 +1708,9 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
             } catch let e as Failure where e.lost {
                 close(cc.fd) // vzrun closed it: a new one next turn
                 conn = nil
+            } catch let e as Failure where e.busy {
+                // A Home that has just started has its programs built, and init
+                // answers nothing else meanwhile.
             } catch let e as Failure where made {
                 close(cc.fd) // a refusal on a connection made here: the caller has none to keep
                 throw Failure(e.message, lost: true)
@@ -1798,7 +1814,7 @@ func push(_ c: Connection, binary: String) throws -> PushResult {
     var at = 0
     while true {
         let end = min(at + piece, bytes.count)
-        let (records, result) = try request(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
+        let (records, result) = try patientRequest(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
         switch result {
         case INIT_E_TOOBIG: throw Failure("the running instance rejected \(binary) because \(bytes.count) bytes exceed its binary size limit")
         case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, or the store has no room for the bytes, so \(binary) has no room: garden unpin binaries, then garden collect")

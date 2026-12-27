@@ -10,6 +10,17 @@ const HEADER int = 1376
 const BUILD u32 = 30
 const LINK u32 = 0x800
 const DRAFT u32 = LINK | std.gateway.SOURCE_IF_SESSION
+const DERIVE u32 = 35
+const PIECES u32 = LINK | std.gateway.SOURCE_CHUNK
+
+-- A START that carries the files to run, or the last piece of them.
+fn selection b str -> bool = b.len > 272 + HEADER && load u32 b 272 == DERIVE && (load u32 b 276 == LINK || load u32 b 276 == PIECES)
+
+-- An earlier piece of such files. Only a START derives and links them.
+fn earlier payload str -> bool = {
+  let n = payload.len - HEADER - std.gateway.PIECE
+  load u32 payload 4 == PIECES && n > 0 && int (load u32 payload HEADER) + n < int (load u32 payload (HEADER + 4))
+}
 
 -- Check each record from the reply object before using its header. The
 -- payload belongs to Source until the requester takes it and we send TAKEN.
@@ -57,7 +68,7 @@ fn serve state ref gateway.State, out ref Output, payload str = {
     return
   }
   let op = load u32 payload 0
-  if op == 0 || op > LAST_OP || op == BUILD && load u32 payload 4 & LINK != 0 then {
+  if op == 0 || op > LAST_OP || op == BUILD && load u32 payload 4 & LINK != 0 || op == DERIVE && load u32 payload 4 & LINK != 0 && !earlier payload then {
     done out (u32 std.gateway.MsgSource) INVALID
     return
   }
@@ -71,14 +82,18 @@ fn serve state ref gateway.State, out ref Output, payload str = {
 -- are ordinary clients without service grants or a custom RAM share.
 -- Never let a preview reuse the writer or data of an ordinary start.
 -- Only a default link can have statically declared children.
+-- Files that Home sends get a preview, as its draft does.
 fn link state ref gateway.State, out ref Output, payload str, q ref Request -> int = {
-  if payload.len != HEADER || load u32 payload 0 != BUILD || load u32 payload 8 != 0 then return INVALID
+  let files = payload.len > HEADER && load u32 payload 0 == DERIVE
+  if int (load u32 payload 8) != payload.len - HEADER || !files && (payload.len != HEADER || load u32 payload 0 != BUILD) then return INVALID
   let flags = load u32 payload 4
-  let draft = flags == DRAFT
-  if flags != LINK && flags != LINK | std.gateway.SOURCE_BUILD_PINNED && !draft then return INVALID
+  let draft = flags == DRAFT || files
+  if files then {
+    if flags != LINK && flags != PIECES then return INVALID
+  } else if flags != LINK && flags != LINK | std.gateway.SOURCE_BUILD_PINNED && !draft then return INVALID
   if out.homeGeneration != 0 then {
     if q.incarnation != 0 then {
-      if flags != LINK || payload[784] == 0 then return INVALID
+      if flags != LINK || files || payload[784] == 0 then return INVALID
     } else {
       if q.flags != std.gateway.CLIENT || q.size != 0 || payload[784] != 0 then return INVALID
       if draft then {

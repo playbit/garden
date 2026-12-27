@@ -615,6 +615,10 @@ static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_
     return !graph_tree_read(g, root, 0)
         && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
 }
+static int find_root(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
+    return share_walk(g, root, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
+        && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
+}
 static uint8_t job_source[32];
 /* A named prog may be several edges below the root. The union check
  * already hashed those targets. The final named flags cover just one
@@ -633,12 +637,20 @@ static int find_member(struct graph* g, char name[DEF_STR_MAX], bool kept) {
     return 2;
 }
 
+/* The selection that a START linked last (apps/source_directory.h). */
+static uint8_t previewed[32];
+
 static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
     static const uint8_t zero[32];
     if (!memcmp(job.identity.program, zero, 32))
         return 2;
     if (memcmp(job_source, zero, 32))
         return find_member(g, name, kept);
+    /* Init asks for a preview's child programs before it starts it. They are
+     * most likely nowhere else, and one unfinished session can use up the
+     * time. The definitions are only a cache, which COLLECT can have emptied. */
+    if (memcmp(previewed, zero, 32) && find_root(g, previewed, name))
+        return graph_read_loaded(g, 1);
     uint8_t       head[32], main_root[32] = { 0 };
     struct commit commit;
     /* Installed packages, including their checked children, are available
@@ -650,8 +662,7 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
         if (lookup_expired())
             return 2;
         if ((roots.flags[i] & (SHARE_INSTALLED | SHARE_ON_DEMAND))
-            && share_walk(g, roots.id[i], &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
-            && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
+            && find_root(g, roots.id[i], name))
             return graph_read_loaded(g, 1);
     }
     if (lookup_expired())
@@ -975,7 +986,8 @@ static int export_cached(
     return INIT_E_NOBINARY;
 }
 
-static int source_build(struct graph* g, const struct source_request* q, const uint8_t* draft) {
+static int source_build(
+    struct graph* g, const struct source_request* q, const uint8_t* draft, const uint8_t* derived) {
     if (!compiler && !info_ready) {
         out_put(g->err, "source: build port unavailable\n");
         return 2;
@@ -984,15 +996,17 @@ static int source_build(struct graph* g, const struct source_request* q, const u
     char         found[DEF_STR_MAX];
     struct where snapshot;
     uint8_t      pinned_root[32];
-    int          pinned = q && (q->flags & SOURCE_BUILD_PINNED);
+    int          pinned = derived || (q && (q->flags & SOURCE_BUILD_PINNED));
     const char*  name = private_build || pinned ? found : q->name;
     int          status =
         !graph_begin(g) ? 2
         : private_build ? find_build(g, found, kept)
         : pinned
-            ? (graph_unhex(q->where, pinned_root)
-                       && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)
-                       && share_walk(g, pinned_root, &closure, found) == SHARE_OK
+            ? ((derived
+                || (graph_unhex(q->where, pinned_root)
+                    && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)))
+                       && share_walk(g, derived ? derived : pinned_root, &closure, found)
+                              == SHARE_OK
                    ? 0
                    : 2)
         : draft ? graph_tree_read(g, draft, 0)
@@ -1393,6 +1407,24 @@ static struct live_pin* find_pin(const uint8_t root[32]) {
     return NULL;
 }
 
+/* The named type of a program's argument, by its name alone, or zero.
+ * Only the resolved parameter token identifies the declaration. The code
+ * hash can be the same for two different named types. */
+static uint32_t argument_type(const struct graph* g, uint32_t f, char name[DEF_STR_MAX]) {
+    struct checker*    ck = g->ck;
+    const struct node* fn = &g->u.nodes[ck->defs[f].node];
+    if (program_arg(ck, f) == TY_ERR || !fn->a || !g->u.nodes[fn->a].a)
+        return 0;
+    const struct node* type = &g->u.nodes[g->u.nodes[fn->a].a];
+    if (type->kind != N_TNAME)
+        return 0;
+    uint32_t d = g->u.tok_def[type->tok];
+    if (!d || ck->defs[d].kind != D_TYPE || ck->defs[d].nvars)
+        return 0;
+    def_str(ck, d, name);
+    return names_full(ck, name) == d ? d : 0;
+}
+
 /* A settled install supplies the assets from its own checked model.
  * On restart the caller checks the pin in its snapshot first and passes
  * NULL to rebuild the facts once, usually during the first hold refresh. */
@@ -1415,21 +1447,9 @@ static const struct live_pin* checked_pin(
     if (!graph.ck->root)
         return pin; /* Constants and namespaces can hold assets without a launch contract. */
 
-    /* Only the resolved parameter token identifies the declaration. The
-     * code hash can be the same for two different named types. */
-    struct checker*    ck = graph.ck;
-    const struct node* fn = &graph.u.nodes[ck->defs[ck->root].node];
-    if (program_arg(ck, ck->root) == TY_ERR || !fn->a || !graph.u.nodes[fn->a].a)
-        return pin;
-    const struct node* type = &graph.u.nodes[graph.u.nodes[fn->a].a];
-    if (type->kind != N_TNAME)
-        return pin;
-    uint32_t d = graph.u.tok_def[type->tok];
-    if (!d || ck->defs[d].kind != D_TYPE || ck->defs[d].nvars)
-        return pin;
-    char name[DEF_STR_MAX];
-    def_str(ck, d, name);
-    if (names_full(ck, name) != d)
+    struct checker* ck = graph.ck;
+    char            name[DEF_STR_MAX];
+    if (!argument_type(&graph, ck->root, name))
         return pin;
     const uint8_t* identity = graph_model_source(&graph, name);
     if (!identity)
@@ -1710,15 +1730,16 @@ static int request_fields(const struct source_request* q) {
     }
     uint16_t u = uses[q->kind];
     uint32_t flags =
-        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE       ? SOURCE_AFTER
-        : q->kind == SOURCE_FIND                               ? SOURCE_REFS
-        : q->kind == SOURCE_LOG                                ? SOURCE_HEAD
-        : q->kind == SOURCE_DERIVE || q->kind == SOURCE_REVIEW ? SOURCE_CHUNK
-        : q->kind == SOURCE_IMPORT                             ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_PUBLISH                            ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_BUILD                              ? SOURCE_IF_ROOT | SOURCE_LINK
-        : q->kind == SOURCE_EXPORT                             ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
-        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW   ? SOURCE_IF_ROOT
+        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
+        : q->kind == SOURCE_FIND                             ? SOURCE_REFS
+        : q->kind == SOURCE_LOG                              ? SOURCE_HEAD
+        : q->kind == SOURCE_DERIVE                           ? SOURCE_CHUNK | SOURCE_LINK
+        : q->kind == SOURCE_REVIEW                           ? SOURCE_CHUNK
+        : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
+        : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
+        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
@@ -2328,7 +2349,7 @@ static int64_t run(const struct source_request* q) {
             return SOURCE_CHANGED;
         }
         if (q->kind == SOURCE_BUILD)
-            return source_build(g, q, s.root);
+            return source_build(g, q, s.root, NULL);
         if (q->kind == SOURCE_DIFF) {
             /* A concurrent commit can move the ref without changing the draft. */
             char base[65];
@@ -2392,7 +2413,7 @@ static int64_t run(const struct source_request* q) {
                      : graph_show(g, read_at, q->name, q->columns);
         case SOURCE_LIST:  return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:  return graph_find(g, q->where, q->name, q->flags & SOURCE_REFS);
-        case SOURCE_BUILD: return source_build(g, q, NULL);
+        case SOURCE_BUILD: return source_build(g, q, NULL, NULL);
         case SOURCE_CHECK: return graph_check(g, read_at);
         case SOURCE_HASH:
             if (q->flags == SOURCE_BUILD_PINNED)
@@ -2452,7 +2473,8 @@ static void serve(const struct source_request* q) {
     serving = 0;
     answer_send(SOURCE_DONE, status);
     if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
-        || q->kind == SOURCE_DROP || (q->kind == SOURCE_DERIVE && !status))
+        || q->kind == SOURCE_DROP
+        || (q->kind == SOURCE_DERIVE && !(q->flags & SOURCE_LINK) && !status))
         status_changed();
 }
 
@@ -2681,7 +2703,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 if (failure)
                     out_printf(&sink_err, "source: %s\n", failure);
                 else
-                    status = source_build(&graph, NULL, NULL);
+                    status = source_build(&graph, NULL, NULL, NULL);
             }
             /* A failed private build can also have tried to pin a root. */
             if (store_settle(&before) != 0)
