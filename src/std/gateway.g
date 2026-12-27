@@ -1,4 +1,4 @@
--- Home's scene, gateway, account, vault, llm and clipboard channels.
+-- Home's scene, gateway, account, vault, llm, clipboard and peer channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -12,7 +12,11 @@ type Home = rec
   account opt Gateway,
   vault opt Gateway,
   llm opt Gateway,
-  clipboard opt clipboard.Link
+  clipboard opt clipboard.Link,
+  peer opt Peer
+
+-- The bytes to and from another Garden, on a boot whose peer= names Home.
+type Peer = rec out wchan arr byte, inbox rchan arr byte
 
 -- The Channel to the gateway.
 type Gateway = rec out wchan scene.Msg, inbox rchan scene.Msg
@@ -52,13 +56,14 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account, vault, llm and clipboard grants
+-- Init queues the optional account, vault, llm, clipboard and peer grants
 -- before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 -- The llm cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
+-- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.fs.transport).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..4 {
+  for _ in 0..5 {
     select {
       recv boot message => if let next = message then {
         var grant = next
@@ -66,6 +71,9 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
         match grant.flags {
           0x80000000 => {
             if let tx = grant.gpusend then if let rx = grant.gpurecv then home.clipboard = Some clipboard.Link { out = tx, inbox = rx }
+          }
+          0x08000000 => {
+            if let tx = grant.gpusend then if let rx = grant.gpurecv then home.peer = Some Peer { out = tx, inbox = rx }
           }
           0x40000000 => {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
