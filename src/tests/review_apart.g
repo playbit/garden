@@ -5,7 +5,8 @@
 -- branch is a number for who, below. other is a second branch, a text, a
 -- count of questions or a choice. want is the status to expect. Settle asks
 -- for the plan first, with 1 not at all, with 2 only once, with 3 for one
--- that Source cannot make here and with 4 for one by file. Older keeps the
+-- that Source cannot make here, with 4 for one by file and with 5 for one
+-- by file since a side has none. Clear removes every file. Older keeps the
 -- record as another window has it, and with 1 saves it. Regret asks for a
 -- side that the candidate lacks. Hostile damages the record: 0 leaves its
 -- source without a save, and 1 makes Main the candidate. Other is a
@@ -14,7 +15,7 @@
 -- number. Where is the side that has the file which stopped the last step.
 -- Racing settles while somebody renames the note. Close is for the
 -- candidate's branch.
-type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23 | Close#24
+type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23 | Close#24 | Clear#25
 
 type Line = rec
   act Act,
@@ -23,7 +24,7 @@ type Line = rec
   want int
 
 const CANDIDATE int = 4
-const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  Absent Repair "
+const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  Absent Repair Bare   "
 
 fn who i int -> str = {
   if i <= CANDIDATE then return review_restart.who i
@@ -98,7 +99,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
     print "review: act " (int (byte act)) " " line.branch " " line.other "\n"
     var got = fs.Ok
     var saving = false
-    if act == Seed then review_restart.seed root c else if act == Save || act == Holds || act == Lacks || act == Remove || act == Rename then {
+    if act == Seed then review_restart.seed root c else if act == Save || act == Holds || act == Lacks || act == Remove || act == Rename || act == Clear then {
       let status, grant = fs.branch root (place c line.branch).file
       assert status == fs.Ok
       var v = try grant
@@ -107,6 +108,12 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         let old = fs.open v path fs.READ (fs.any ())
         assert old.status == fs.Ok
         got = (fs.delete v old.file (project.request ())).status
+      } else if act == Clear then {
+        for i in 0..33 {
+          let old = fs.open v (if i < 6 then review_restart.path i else review_apart.path (i - 6)) fs.READ (fs.any ())
+          if old.status == fs.Ok then got = (fs.delete v old.file (project.request ())).status
+          assert got == fs.Ok
+        }
       } else if act == Rename then {
         let old = fs.open v path fs.READ (fs.any ())
         let folder = fs.lookup v 1
@@ -140,7 +147,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       while line.other != 1 {
         if !joining then got = branch.retake c root
         if got != fs.Ok || joining && review.outcome == review.Planned then break
-        assert source_review.ask state branch.wanted == (if line.other == 3 then 2 else if line.other == 4 then review.UNLIKE else 0)
+        assert source_review.ask state branch.wanted == (if line.other == 3 then 2 else if line.other == 4 then review.UNLIKE else if line.other == 5 then -1 else 0)
         if line.other == 3 then break
         if line.other == 2 then break
       }
@@ -164,7 +171,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         }
         if got != fs.Ok then break
         let answered = source_review.ask state (source_review.none ())
-        assert answered == 0 || (act == Choose || i > 0) && review.outcome == review.Files
+        assert answered == 0 || review.outcome == review.Files
         opened = opened + review.open ()
         if act == Answer then for item in review.items {
           if review.asks item && !review.settled item then review.decide item review.Accepted

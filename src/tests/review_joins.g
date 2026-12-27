@@ -199,6 +199,32 @@ fn repaired story ref buffer review_apart.Line = {
   review_apart.add story review_apart.Publish 0 0 0
 }
 
+-- Somebody removes every file from the candidate, and then from Main.
+fn emptied story ref buffer review_apart.Line = {
+  review_apart.add story review_apart.Save 0 9 0
+  review_apart.add story review_apart.Save 0 2 0
+  review_apart.add story review_apart.Fork 27 0 0
+  review_apart.add story review_apart.Save 27 22 0
+  review_apart.add story review_apart.Save 27 16 0
+  review_apart.add story review_apart.Start 0 27 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 0 0
+  review_apart.add story review_apart.Judge 0 0 0
+  review_apart.add story review_apart.Clear 4 0 0
+  review_apart.add story review_apart.Judge 0 3 0
+  review_apart.add story review_apart.Publish 0 0 2
+  review_apart.add story review_apart.Save 4 22 0
+  review_apart.add story review_apart.Save 4 16 0
+  review_apart.add story review_apart.Judge 0 1 0
+  review_apart.add story review_apart.Clear 0 0 0
+  review_apart.add story review_apart.Prepare 0 0 0
+  review_apart.add story review_apart.Settle 0 5 0
+  review_apart.add story review_apart.Judge 0 3 0
+  review_apart.add story review_apart.Publish 0 0 2
+  review_apart.add story review_apart.Answer 0 0 0
+  review_apart.add story review_apart.Publish 0 0 0
+}
+
 fn main boots rchan sys.gateway.Boot = {
   var story = buffer review_apart.Line
   review_apart.add (ref story) review_apart.Seed 0 0 0
@@ -211,5 +237,6 @@ fn main boots rchan sys.gateway.Boot = {
   crowded (ref story)
   absent (ref story)
   repaired (ref story)
+  emptied (ref story)
   review_apart.stage boots story
 }
