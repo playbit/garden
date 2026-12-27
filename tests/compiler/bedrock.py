@@ -11,6 +11,7 @@ DIR = test.BUILD / "bedrock"
 LEAVES = [
     ("clone.g", "clone_rights 3 17 64"),
     ("clone_admit.g", "clone_admit 3 1 1 0"),
+    ("clone_install.g", "clone_install x 1 1"),
     ("clone_reserve.g", "clone_reserve 0 128 1 1"),
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
@@ -21,7 +22,8 @@ def checked(source, call):
     # The existing checked-program exporter needs a root. Only function 2
     # reaches the object writer. The root is never emitted or linked.
     path = DIR / "input.g"
-    path.write_text(source + "\nfn main = { let _ = " + call + " }\n")
+    setup = "var x = Install { }\n  " if call.startswith("clone_install ") else "let _ = "
+    path.write_text(source + "\nfn main = {\n  " + setup + call + "\n}\n")
     data = DIR / "input"
     subprocess.run([test.BUILD / "export", "--program", path, data], check=True)
     return data.read_bytes()
@@ -38,6 +40,10 @@ def compile_leaves(peer):
     wrong = checked("fn clone_reserve f u32, t u64, s int, r int -> int = 0", "clone_reserve 0 128 1 1")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     wrong = checked("fn clone_admit k u32, c u64, l u64, p u32 -> int = 0", "clone_admit 3 1 1 0")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Install = rec generation u64\n"
+                    "fn clone_install x ref Install, o u32, r u32 = { x.generation = 1 }",
+                    "clone_install x 1 1")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
@@ -62,12 +68,35 @@ def instructions(elf, name):
     return ops
 
 
+def inspect_record(ops):
+    # The only pointer is argument zero, kept in x8 throughout the
+    # installer. Accept only aligned accesses to the declared fields.
+    assert ops[4] == "mov x8, x0"
+    stores = []
+    for op in ops[5:]:
+        assert not re.match(r"\w+ [wx]8\b", op), op
+        if "[" not in op or "[sp" in op:
+            continue
+        m = re.fullmatch(r"(ldr|str) ([wx])\d+, \[x8(?:, #(\d+))?\]", op)
+        assert m, op
+        offset = int(m[3] or 0)
+        assert offset in ((0, 8) if m[2] == "x" else range(16, 64, 4)), op
+        if m[1] == "str":
+            stores.append(offset)
+    # No writes to link or kind. Only the final store publishes a handle.
+    assert sorted(stores) == [0, 8, 16, 20, 32, 36, 40, 44, 48, 52, 56, 60]
+    assert stores[-1] == 8
+
+
 def inspect(elf, name):
     # Recheck the linked functions independently of the encoder's frame
     # estimate. These leaves need at most the FP/LR record, no other data.
     ops = instructions(elf, name)
     assert not any(op.split()[0] in ("bl", "blr", "br", "brk", "svc", "udf") for op in ops), ops
     frame = [op for op in ops if "sp" in op or "[" in op or op == "ret"]
+    if name == "g_clone_install":
+        inspect_record(ops)
+        frame = [op for op in frame if "[x8" not in op]
     size = 0
     if frame[0] != "ret":
         assert frame[:4] == ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"], ops
@@ -117,6 +146,21 @@ def inspect_reserve(elf):
     inspect_frame(elf, "shell_admit", 80, ["shell_attempt", "g_clone_admit", "share_chain_left",
                                            "g_clone_admit"] + helpers[:2])
     inspect(elf, "g_clone_admit")
+    # Complete clone. C goes directly through op_cap_clone. The shell
+    # keeps a private record across admission. Both paths use the same
+    # mailbox hooks after slot allocation.
+    enter = ["endpoint_enter", "holder_enter", "cell_holder_enter"]
+    inspect_frame(elf, "c_install", 16, ["op_cap_clone"])
+    inspect_frame(elf, "op_cap_clone", 80,
+                  ["cell_cap_grow", "cell_share", "share_room", "cap_alloc"] + enter
+                  + ["object_hold", "cell_share", "cap_charge"])
+    inspect_frame(elf, "share_room", 48, helpers[:2])
+    inspect_frame(elf, "cap_charge", 32, ["chain_add"])
+    for name in enter + ["cell_share", "cap_alloc", "object_hold"]:
+        inspect_frame(elf, name, 16, [])
+    inspect_frame(elf, "shell_install", 128,
+                  ["shell_admit", "g_clone_install"] + enter + ["chain_add"])
+    inspect(elf, "g_clone_install")
     for name in ("share_chain_left", "share_own_fits", "chain_add"):
         inspect_frame(elf, name, 16, [])
     inspect_frame(elf, "cap_table_grow", 64, ["memset", "memset"])
@@ -155,7 +199,7 @@ def compare(name):
     groups = re.findall(r"^(\w+ )?Hz (\d+) decisions (\d+)\n((?:ticks C G \d+ \d+\n)+)", log, re.M)
     labels = [""]
     if name == "reserve":
-        labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short "]
+        labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short ", "snapshot ", "memory "]
     assert [g[0] for g in groups] == labels
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
