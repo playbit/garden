@@ -2132,12 +2132,6 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           continue
         }
         if why.len != 0 then return why
-        let copies = if spawn_task then 0 else copied_arguments tree t inferred n.b
-        if copies != 0 then {
-          let home = stack_run copies active need
-          if home == 0 then return "data stack capacity"
-          push writes Write { n.a, home }
-        }
         if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
           if initializing then return "unsupported buffer in initializer"
           if pending != 0 && arms[pending - 1].node == u32 id then {
@@ -2148,6 +2142,12 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if home == 0 then return "data stack capacity"
             push writes Write { u32 id, home | header }
           }
+        }
+        let copies = if spawn_task then 0 else copied_arguments tree t inferred n.b
+        if copies != 0 then {
+          let home = stack_run copies active need
+          if home == 0 then return "data stack capacity"
+          push writes Write { n.a, home }
         }
         if symbols[target] == 0 then {
           push order target
@@ -2519,15 +2519,19 @@ fn parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 }
 
 -- The program and a started function own their variable-size parameters
--- on their first stacks. Any other reads them where the caller has them.
-fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.Table, signature u32, homes view byte -> str = {
+-- on their first stacks. Any other reads them where the caller has them,
+-- except those it writes through a view.
+fn copy_parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, signature u32, names u32, homes view byte -> str = {
+  var formal = names
   var param = t.items[int signature].a
   var local = 1
   var home = 0
   while param != 0 {
     let item = t.items[int param]
     let ty = instance.outer t item.a
-    if !imports.lent && (stack_record t ty || instance.stack_sequence ty.kind) then {
+    let kept = !imports.lent || lending.kept tree formal
+    formal = tree.nodes[int formal].next
+    if kept && (stack_record t ty || instance.stack_sequence ty.kind) then {
       home = home + 1
       homes[local] = byte home
       let why = copy_whole f s imports t ty home s.path.slots[local]
@@ -5715,7 +5719,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var captures = arr SLOTS bool
   var homes = arr input.BINDINGS byte
   if ready == 0 && entry == 0 then {
-    let issue = copy_parameters f s imports t signature homes[0..homes.len]
+    let issue = copy_parameters f s imports tree t signature decl.a homes[0..homes.len]
     if issue.len != 0 then return issue
   }
   var lastset = arr input.BINDINGS int
@@ -7444,10 +7448,12 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
   ""
 }
 
--- An explicit copy of a record lowers to the record's own address.
+-- An explicit copy of a record lowers to the record's own address. An
+-- inlined call lowers to the place its body named, which can be a global.
 fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32 -> bool = {
   let item = instance.outer t inferred[int arg]
   let n = tree.nodes[int arg]
+  if n.kind == parse.Block then return stack_record t item || instance.stack_sequence item.kind
   if stack_record t item then return lending.copied tree arg || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
   lending.copied tree arg && instance.stack_sequence item.kind
 }

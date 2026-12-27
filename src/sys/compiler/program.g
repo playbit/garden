@@ -1027,11 +1027,14 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let _ = source.remember catalog t (instance.result t item.signature)
     let copies = instance.copies_parameters q item
     var param = t.items[int item.signature].a
+    var formal = body.a
     while param != 0 {
       let parameter = t.items[int param]
+      let kept = copies || lending.kept tree formal
+      formal = tree.nodes[int formal].next
       let _ = source.remember catalog t parameter.a
       let value = instance.outer t parameter.a
-      if copies && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
+      if kept && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
       param = parameter.b
     }
     catalog.reads = 0

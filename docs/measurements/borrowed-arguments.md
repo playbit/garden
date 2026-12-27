@@ -1,7 +1,7 @@
 # 2026-12-26, variable-size arguments read in place, data stacks, copies and call time
 
 A call used to copy every by-value argument of variable size onto a data
-stack of the callee. Now the caller copies only what the call could change
+stack of the callee. Now it is copied only where the call could change it
 ([data stacks](../lang.md#data-stacks)). Before is `b72dcd545`. After is that
 commit with this change. Counts are the [stack report](../lang.md#the-stack-report)'s,
 of one source tree through both host compilers.
@@ -39,7 +39,7 @@ under `src/`. 118 changed, one of them up.
 
 | Program | Before, static and coroutines | After |
 |---|---:|---:|
-| All 327 | 2,549 and 767 | 2,356 and 685 |
+| All 327 | 2,549 and 767 | 2,357 and 690 |
 | `tests.fs_wait.main` | 8 and 36 | 6 and 24 |
 | `tests.home_clock.main` | 6 and 18 | 4 and 12 |
 | `sys.home.drawings.main` | 20 and 49 | 20 and 41 |
@@ -59,11 +59,12 @@ places, from 353.
 ## Two further steps, counted only
 
 Each was tried alone in the C compiler's placement, on top of this change.
-No code was emitted for either.
+No code was emitted for either. Their counts lack the copies a function makes
+of parameters it writes through a view, which add 1 static and 5 to coroutines.
 
 | Step | Static | Coroutines | `std.fs.wait` |
 |---|---:|---:|---:|
-| Arguments read in place | 2,356 | 685 | 4 |
+| Arguments read in place | 2,357 | 690 | 4 |
 | Also construct a record sent whole directly in its message | 2,293 | 655 | 3 |
 | Or give a temporary's stack back once its call is done | 2,299 | 655 | 3 |
 

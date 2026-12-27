@@ -858,15 +858,19 @@ fn payload_kind t ref types.Table, ty u32 -> types.Kind = {
 
 -- Returning or passing a view borrows its backing storage for writing.
 -- Passing an existing view on does not write the field that holds it.
+-- The body loop then keeps the parameters that the operand may lie in.
 fn lend t ref types.Table, target u32, actual u32, access Access = {
-  if access.deprecated == 0 && !access.readonly then return
   var formal = outer t target
-  if access.deprecated != 0 && access.range && formal.kind != types.Slice then types.detail t 37 "deprecated field" access.deprecated 0 0
+  if access.range && formal.kind != types.Slice then {
+    t.written = true
+    if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
+  }
   while formal.kind == types.Optional && (outer t actual).kind != types.Optional {
     formal = outer t formal.a
   }
   if formal.kind == types.View && (through t actual).kind != types.View && fits t target actual true then {
-    if access.readonly then types.reject t 14 "cannot write through a slice" else types.detail t 37 "deprecated field" access.deprecated 0 0
+    t.written = true
+    if access.readonly then types.reject t 14 "cannot write through a slice" else if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
   }
 }
 
@@ -891,6 +895,7 @@ fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access A
   let formal = outer t target
   if formal.kind == types.Ref && value.kind != types.Ref then {
     if !access.place then return false
+    t.written = true
     let borrowed = types.intern t types.Ref actual 0
     if !unify t f (unnamed t target) borrowed then return false
     if !access.writable then immutable t access false
@@ -899,7 +904,7 @@ fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access A
     return true
   }
   let ok = if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
-  if ok && (access.deprecated != 0 || access.readonly) then lend t (subst t f pattern) actual access
+  if ok then lend t (subst t f pattern) actual access
   ok
 }
 
@@ -1983,6 +1988,7 @@ fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
     types.reject t 8 "expected a buffer"
     return 0
   }
+  t.written = true
   if (outer t value).kind != types.Ref && !access.writable then types.reject t 14 "buffer is not writable"
   if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
   if access.made then types.detail t 14 "field only set at construction" access.made_field 0 access.made_type
@@ -2286,6 +2292,7 @@ const STATIC u16 = 0xfffe
 -- for a block parameter, or a root slot for a reference.
 type Local = rec
   parameter bool,
+  node u32,
   effect moves.Effect,
   pending_move u32,
   moved_with_owner u32,
@@ -3619,6 +3626,7 @@ fn parameters t ref types.Table, tree ref types.Source, fnc Function, decl parse
     locals[count].outer_count = 0
     locals[count].origin = BoundValue
     locals[count].parameter = true
+    locals[count].node = formal
     if borrows t item.a then {
       locals[count].target = u16 (count + 1) | PARTIAL
       if t.recording_body then locals[count].loan = loan t { root_name = p.token, sources = u32 1 << u32 count }
@@ -3954,6 +3962,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
       return value, borrowed
     }
     lend t 0 value access
+    t.written = true
     if !access.place then types.reject t 19 "ref needs a place"
     if !access.writable then immutable t access true
     if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
@@ -4228,7 +4237,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       let prior = q.count
       q.active = block_vertex q graph t frame.arg frame.caller
       if q.count != prior then push edges Call { node = (if q.check_only then frame.arg else 0), destination = u16 q.active, before = t.read_cursor }
-      if t.check_only && t.recording_body then push t.uses Use { kind = EnterBlock, token = q.active }
+      if t.check_only && t.recording_body then push t.uses Use { kind = EnterBlock, ty = u16 wanted, token = q.active, ordinal = frame.arg }
       frame.call.blocks[frame.heads] = u16 q.active
       frame.heads = frame.heads + 1
       if t.recording_body then {
@@ -4510,7 +4519,8 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   value
 }
 
-fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, n parse.Node, parent ref Frame -> int = {
+fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, node u32, parent ref Frame -> int = {
+  let n = tree.nodes[int node]
   let params = parent.fields
   var declared = (outer t t.items[int parent.param].a).a
   let implicit = n.a == 0 && params != 0 && t.items[int params].b == 0
@@ -4526,6 +4536,7 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let token = if implicit then n.token else tree.nodes[int name].token
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
+    scope[end].node = if implicit then node else name
     if t.recording_body && borrows t item.a then scope[end].loan = loan t { root_name = token, local = u16 (end + 1), callback = true }
     scope[end].target = u16 t.items[int declared].a
     declared = t.items[int declared].b
@@ -5221,6 +5232,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
 
 fn writable_target t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access = {
   lend t 0 value access
+  t.written = true
   if !access.place then types.reject t 19 "expected an assignment target"
   if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
   if access.made then types.detail t 14 "field only set at construction" access.made_field 0 access.made_type
@@ -5819,7 +5831,12 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var value = u32 0
   var reading = false
   var context = body_result
+  t.written = false
   loop {
+    if t.written then {
+      lending.keep tree locals[0..count] t.operand
+      t.written = false
+    }
     if t.error.len != 0 || unresolved_statement t tree stack[0..depth] id then {
       if global_init || !recover_statement t tree stack[0..depth] locals[0..count] then return
       id = tree.nodes[int stack[0].arg].next
@@ -5992,7 +6009,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
-            count = block_parameters t tree locals[0..locals.len] count narrowed n stack[depth - 1]
+            count = block_parameters t tree locals[0..locals.len] count narrowed frame.node stack[depth - 1]
             frame.mark = count
           } else if n.a != 0 then {
             types.reject t 15 "parameterized block outside call"
@@ -6071,6 +6088,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
     depth = depth - 1
     var frame = stack[depth]
     t.scope = u32 depth + 1
+    t.operand = completed
     completed = frame.node
     let n = tree.nodes[int frame.node]
     let start = n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2)
@@ -6479,7 +6497,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
           id = frame.arg
-          if !frame.callbacks then lend_argument t tree frame n start locals[0..count] inputs
+          if frame.callbacks then frame.copied = false else lend_argument t tree frame n start locals[0..count] inputs
           depth = save stack depth frame
         } else {
           t.in_callback = q.active != fnc.vertex
@@ -6528,6 +6546,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 
 -- The program, one past its definition, and a started function have no
 -- caller whose stacks outlive them. They copy their variable-size parameters.
+-- Any other function copies only those it writes through a view (lending.kept).
 fn copies_parameters q ref Queue, f Function -> bool = f.started || f.member + 1 == q.program
 
 -- Drain each declaration's calls before starting the next body.

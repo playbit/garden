@@ -1142,18 +1142,17 @@ the callee’s stack. Fixed-size globals occupy static storage. Variable-size gl
 slice elements have dedicated data stacks. Persistent roots occupy separate
 storage.
 
-A callee reads a variable-size argument where its caller has it. That holds
-for a new value, a `let`, a parameter and a field of either, which nothing
-changes while the call lasts. The caller copies any other argument once every
-operand has run:
+A callee reads a variable-size argument where its caller has it, if nothing
+can change it while the call lasts. That holds for a new value, and for a
+local or a field of one if no block is passed and every reference or view
+among the other arguments visibly names something else. A `var` also needs a
+result of fixed size. The caller copies any other argument once every operand
+has run: a global, an element, what a reference reaches, or a choice between
+places.
 
-- a global, an element, or what a reference reaches
-- a `var`, unless every reference among the other arguments visibly names
-  something else, no block is passed and the result has a fixed size
-- a choice between places
-
-`main` and a function that `spawn` also starts copy their parameters onto
-stacks of their own.
+A parameter that its function writes through a view is copied onto a stack of
+the function's own. So are all parameters of `main` and of a function that
+`spawn` also starts.
 
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice
@@ -2400,7 +2399,7 @@ For checkable examples, search by code in the [compiler fixtures](../lang/test).
 and a line per walked function instance and block in creation order. Each
 line gives `none` or an inclusive range and the assignments within it. Locals
 use their names, once per backing stack for a tuple, and so do the parameters
-a started function copies. Copied arguments and other temporaries use `tmp`. Block locations
+a function copies. Copied arguments and other temporaries use `tmp`. Block locations
 are `function:statement` with `.2`, `.3`, etc. for further blocks in the same
 statement. A function instance lists type bindings and block locations.
 Prelude definitions are omitted.

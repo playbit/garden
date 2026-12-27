@@ -126,19 +126,21 @@ fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, 
 -- A synthetic parameter lives for the whole expanded call.
 -- A zero target would release its stack after the initializer.
 -- A parameter names the caller's place unless the call needs a copy.
+-- A variable-size result could be the parameter, and is no copy of it.
 fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, index int, call parse.Node, target u32, closure Binding -> u32 = {
   let current = e.work[index].scope
   var scope = Scope { locals = current.locals, local_return = e.work[index].dest, home = e.work[index].dest }
   var params = u32 0
   var code = u32 0
   var signature = u32 0
+  var callee = u32 0
   if closure.closure != 0 then {
     let captured = e.work[closure.capture].scope
     scope.fnc = captured.fnc
     scope.site = captured.site
     scope.last = captured.last
     scope.home = captured.home
-    signature = t.items[int closure.signature].a
+    callee = closure.signature
     code = closure.closure
     params = tree.nodes[int code].a
   } else {
@@ -146,11 +148,13 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
     let f = q.functions[scope.fnc]
     let decl = tree.nodes[int tree.definitions[int f.member].node]
     params = decl.a
-    signature = t.items[int f.signature].a
+    callee = f.signature
     code = decl.c
     scope.top = code
     scope.site = 1
   }
+  signature = t.items[int callee].a
+  let grows = lending.grows t tree callee
   var head = u32 0
   var last = u32 0
   var outer = current
@@ -175,7 +179,8 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
       outer.locals = outer.locals + 1
       let name = append e { kind = parse.Name, token = call.token } param.a 0
       bind e scope name 0 0
-      let lent = !lending.copied tree arg && lending.place tree arg
+      let kept = lending.kept tree (if params != 0 then params else code)
+      let lent = !grows && !kept && !lending.copied tree arg && lending.place tree arg
       let id = append e { kind = parse.Let, flags = (if lent then lending.LENT else byte 0), token = call.token, a = name, b = value, c = name } e.unit name
       if last == 0 then head = id else e.nodes[int last].next = id
       last = id
@@ -228,7 +233,10 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
         node.c = step.dest
         target = 0
       } else {
-        if callee != 0 then target = callee
+        if callee != 0 then {
+          target = callee
+          node.a = append e head e.inferred[int node.a] e.targets[int node.a]
+        }
         node.b = child e scope node.b true
       }
     }

@@ -253,13 +253,13 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     if (ck->types[pr].kind == TY_REF && ck->types[t].kind != TY_REF) {
         if (!pl.writable)
             immutable_error(ck, &pl);
-        field_write(ck, &pl);
+        field_write(ck, arg, &pl);
     }
     /* An array or a buffer lent at a view parameter is written through it:
      * check_expr asked that of a parameter without variables, and this asks
      * it of one with them, view T, as unification filled it. */
     if (ck->types[ps].has_var) {
-        view_lent(ck, type_subst(ck, pat, bindings), t, &pl);
+        view_lent(ck, arg, type_subst(ck, pat, bindings), t, &pl);
     }
 }
 
@@ -290,7 +290,7 @@ static uint32_t check_block_arg(
     uint32_t mark = ck->scope_len;
     uint32_t l = params;
     if (b->a == 0 && nparams == 1) {
-        scope_bind_word(ck, B_BLOCK_PARAM, "it", ck->types[l].a);
+        scope_bind_word(ck, B_BLOCK_PARAM, b->tok, "it", ck->types[l].a);
     } else {
         for (uint32_t p = b->a; p != 0; p = at(ck, p)->next, l = ck->types[l].b) {
             scope_bind(ck, B_BLOCK_PARAM, at(ck, p)->tok, ck->types[l].a, 0);
@@ -316,7 +316,7 @@ static uint32_t check_block_arg(
         if (!type_unify(ck, fr->result, t, bindings, 0)) {
             type_error(ck, type_subst(ck, fr->result, bindings), t);
         } else if (ck->types[result].has_var) {
-            view_lent(ck, type_subst(ck, fr->result, bindings), t, &pl);
+            view_lent(ck, block, type_subst(ck, fr->result, bindings), t, &pl);
         }
     }
     ck->frame_count--;
@@ -945,7 +945,7 @@ static uint32_t call_builtin(
             if (through == xs && !pl.writable) {
                 immutable_error(ck, &pl);
             }
-            field_write(ck, &pl);
+            field_write(ck, args, &pl);
             if (bi->special == SB_TRIM) {
                 return TY_UNIT;
             }
@@ -1188,7 +1188,7 @@ static uint32_t call_builtin(
                 if (elem && elem != ck->types[t].a)
                     type_error(ck, elem, ck->types[t].a);
                 elem = ck->types[t].a;
-                field_write(ck, &pl);
+                field_write(ck, a, &pl);
                 persist_named(ck, pl.def, 1); /* the open handle lends a writable reference */
             }
             return bi->special == SB_OPENOBJ
@@ -1569,7 +1569,7 @@ static int cons_field(
         return 0;
     }
     if (ck->types[want].has_var) {
-        view_lent(ck, type_subst(ck, pat, bindings), t, &pl); /* as check_arg */
+        view_lent(ck, value, type_subst(ck, pat, bindings), t, &pl); /* as check_arg */
     }
     return 1;
 }

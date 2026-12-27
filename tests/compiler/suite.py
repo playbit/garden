@@ -409,7 +409,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok", "actors: 3 results"
+LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
 
 
 def output(log, expected, main_bounds=None, *, control=False, source=False):
@@ -555,7 +555,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
                 elif expected[0].startswith("actors:") and i == 2:
                     assert end[2] is None, text
                     lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text

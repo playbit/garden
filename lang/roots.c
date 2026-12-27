@@ -928,11 +928,15 @@ static uint32_t bind_new(
     uint32_t      b = st->bind_count++;
     struct wbind* wb = &st->binds[b];
     memset(wb, 0, sizeof *wb);
-    /* A parameter's value stays on its caller's stack (arg_borrows). A task
+    /* A parameter's value stays on its caller's stack (arg_borrows), unless
+     * the body writes it through a view (lang/expr.c param_keep). A task
      * outlives the call that starts it, and the program has no caller. */
-    int lent = kind == WB_BLOCK_VAL
-            || (kind == WB_PARAM_VAL && !st->co->root[st->gnode]
-                && st->ck->gnodes[st->gnode].def != st->ck->root);
+    uint32_t name = tok != 0 ? tok : at(st, node)->tok;
+    int      lent =
+        (kind == WB_BLOCK_VAL
+         || (kind == WB_PARAM_VAL && !st->co->root[st->gnode]
+             && st->ck->gnodes[st->gnode].def != st->ck->root))
+        && !(st->ck->kept[name / 8] >> (name % 8) & 1);
     if (kind == WB_BLOCK_VAL) {
         kind = WB_LOCAL;
     }
@@ -2158,7 +2162,7 @@ static void walk_index(struct stacks* st, uint32_t n, struct xr* out) {
     part_read(st, &base, type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR, n, out);
 }
 
-/* The value of an argument copied into a callee, sent or placed in a
+/* The value of an argument given to a callee, sent or placed in a
  * construction: a pinned copy or a link-carrying value goes nowhere, nor
  * does a part that holds links where the copy is made here (part, and
  * copy_pinned), not where a callee's parameter is (bind_new). */
@@ -2226,7 +2230,7 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
      * arguments, the call that runs the block checks (wait_check) */
     st->block_floor = floor;
     st->gheld = 0;
-    /* a parameter that holds links is a copy, as a function's is (bind_new) */
+    /* a parameter that holds links is pinned, as a function's is (bind_new) */
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
         uint32_t pb = bind_new(st, WB_BLOCK_VAL, 0, "it", block, ty(st, l)->a, NULL);
@@ -2278,11 +2282,11 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
     return pt != 0 && type_borrows(st->ck, pt) ? ref_root(st, v) : v->root;
 }
 
-/* Whether no argument of a call can write to var x of this body: no block
+/* Whether no argument of a call can write to local x of this body: no block
  * runs, and each writable reference visibly names something else, another
  * value of this body, a parameter or a global, which holds no reference
  * into x. first and list are the arguments and the declared parameters. */
-static int var_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_t x) {
+static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_t x) {
     for (uint32_t a = first; a != 0 && list != 0; a = at(st, a)->next, list = ty(st, list)->b) {
         uint32_t want = ty(st, list)->a;
         while (ty(st, want)->kind == TY_OPT) {
@@ -2314,14 +2318,15 @@ static int var_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_t 
 
 /* Whether a call can read its variable-size argument n where it lies
  * (lang.md 3, "Data stacks"): nothing changes the value before the callee
- * is done with it. A new value has no other name. A let and a parameter are
- * never assigned, nor is what they hold. A var is apart from the other
- * arguments (var_apart), and no variable-size result can be the var itself
- * on its way back into it, as in x = f x. A coroutine borrows nothing, so
- * another one running meanwhile changes none of these. Any other argument
- * is copied by its caller. first are the call's arguments and sig its
- * declared type. The native compilers decide the same before they know the
- * argument's type (src/sys/compiler/lending.g). */
+ * is done with it. A new value has no other name. A local is apart from the
+ * other arguments (local_apart), which could write to a let through a view.
+ * No variable-size result can be a var itself on its way back into it, as in
+ * x = f x. A callee that writes its parameter through a view keeps a copy
+ * (bind_new). A coroutine borrows nothing, so another one running meanwhile
+ * changes none of these. Any other argument is copied by its caller. first
+ * are the call's arguments and sig its declared type. The native compilers
+ * decide the same before they know the argument's type
+ * (src/sys/compiler/lending.g). */
 static int arg_borrows(struct stacks* st, uint32_t n, uint32_t first, uint32_t sig) {
     int part = 0;
     /* Bound: every turn moves to an operand. */
@@ -2347,10 +2352,13 @@ static int arg_borrows(struct stacks* st, uint32_t n, uint32_t first, uint32_t s
                 if (is_ref_type(st, wb->type) || (part && has_root(st, wb->type))) {
                     return 0; /* what a reference reaches */
                 }
-                return !wb->mut
-                    || (!ty(st, out)->has_var && !is_varsize(st, out)
-                        && tinfo_get(st, out, 0)->tuple_parts == 0
-                        && var_apart(st, first, ty(st, sig)->a, b));
+                if (wb->mut
+                    && (ty(st, out)->has_var || is_varsize(st, out)
+                        || tinfo_get(st, out, 0)->tuple_parts != 0))
+                {
+                    return 0;
+                }
+                return local_apart(st, first, ty(st, sig)->a, b);
             }
             default: return 0;
         }

@@ -13,12 +13,19 @@
 -- run: a handle moved in 4096
 -- run: in turn 1 2 3
 -- run: a later operand 2 2 2
+-- run: a view of a parameter 9 9 9 9 left 1 2
+-- run: a view beside a let 1 1 1
+-- run: a block's parameter 9 9 left 1
+-- run: an inlined result 1 3 13 21
 -- A variable-size argument is read where its caller has it, unless the
 -- call can change it there first (docs/lang.md 3, "Data stacks"): through
 -- a reference to it, in a block, or as a global. Its caller copies those,
 -- so that each callee here still prints the value it was passed. A result
 -- that is the argument itself comes back into the var it came from. A copy
 -- is made once every operand has run, so it has what a later one wrote.
+-- A let can still be written through a view. A call with such a view beside
+-- the let copies it, and a callee that writes its own parameter through a
+-- view keeps a copy, whichever branch of a choice the view is of.
 type Row = rec n int, text str
 type Pair = rec first Row, second Row
 global shared Row
@@ -57,6 +64,20 @@ type Loan = rec memory cap Memory, name str
 fn size l Loan -> int = memsize l.memory
 fn sizes l Loan -> int = size l
 fn each xs buffer Row, f (fn Row -> int) = { for x in xs { print " " (f x) } }
+fn list n int -> buffer int = { var xs = buffer int; push xs n; push xs 2; xs }
+fn nine w view int = { w[0] = 9 }
+fn fill w view T, x T = { w[0] = x }
+fn ranged xs buffer int -> int = { nine xs[0..1]; xs[0] }
+fn whole xs buffer int -> int = { fill xs 9; xs[0] }
+fn bound xs buffer int -> int = { let w = xs[0..1]; w[0] = 9; xs[0] }
+fn chosen xs buffer int, ys buffer int, first bool -> int = { nine (if first then xs else ys)[0..1]; xs[0] }
+fn viewed xs buffer int, w view int -> int = { w[0] = 9; xs[0] }
+fn onward xs buffer int -> int = viewed xs xs[0..1]
+fn told xs buffer int, f (fn int -> int) -> int = { let _ = f 0; xs[0] }
+fn given xs buffer int, f (fn buffer int -> int) -> int = (f xs) * 10 + xs[0]
+fn named f (fn int -> int) -> Row = { let _ = f 1; shared }
+fn seen v Row, r ref Row -> int = { r.n = 5; v.n }
+fn twice v Row, f (fn int -> int) -> int = f ((seen shared (ref shared)) * 10 + v.n)
 fn main = {
   var v = row 1
   let a = referenced v (ref v)
@@ -113,4 +134,27 @@ fn main = {
   print " " (after p.first (touch (ref p.first)))
   v = row 1
   print " " (beside v (touch (ref v)) (ref v)) "\n"
+  let ls = list 1
+  let ms = list 2
+  print "a view of a parameter " (ranged ls) " " (whole ls) " " (bound ls) " " (chosen ls ms true)
+  print " left " ls[0] " " ms[0] "\n"
+  print "a view beside a let " (viewed ls ls[0..1])
+  let ns = list 1
+  print " " (onward ns)
+  let os = list 1
+  let part = os[0..1]
+  print " " (told os { _ => { part[0] = 9; 1 } }) "\n"
+  let g1 = given ns { ys => nine ys[0..1]; ys[0] }
+  let g2 = given ns { nine it[0..1]; it[0] }
+  assert g1 == 91 && g2 == 91
+  print "a block's parameter " (g1 / 10) " " (g2 / 10) " left " ns[0] "\n"
+  shared = row 1
+  print "an inlined result " (seen (named { it }) (ref shared))
+  let u = row 1
+  shared = row 1
+  print " " (twice (row 3) { it - 10 })
+  shared = row 1
+  print " " (twice (row 3) { it })
+  shared = row 2
+  print " " (twice u { it }) "\n"
 }

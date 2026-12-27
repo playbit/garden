@@ -12,6 +12,11 @@ const COPIED byte = 128
 -- names the argument's own storage.
 const LENT byte = 64
 
+-- Set on a value parameter's node, or a block's for an implicit one:
+-- the body writes the parameter through a view (keep). The parameter
+-- has a copy of its own, since its caller's value must not change.
+const KEPT byte = 32
+
 -- No argument of the call can write to the local at slot. No block runs,
 -- and each writable reference visibly names something else, which holds no
 -- reference into that local. A global and a reference parameter do not.
@@ -51,10 +56,10 @@ fn root tree ref types.Source, node u32 -> u32 = {
   }
 }
 
--- A new value has no other name. A let and a parameter are never
--- assigned. A var needs its fellow arguments apart, and a result of
--- fixed size, since a larger one could be the var on its way back
--- into itself. A field of a reference, and a global, can change.
+-- A new value has no other name. A local needs its fellow arguments
+-- apart, since a view writes to a let too. A var also needs a result of
+-- fixed size, since a larger one could be the var on its way back into
+-- itself. A field of a reference, and a global, can change.
 fn lends t ref types.Table, tree ref types.Source, locals slice instance.Local, inputs int, node u32, first u32, signature u32 -> bool = {
   var id = node
   var part = false
@@ -71,13 +76,7 @@ fn lends t ref types.Table, tree ref types.Source, locals slice instance.Local, 
         if slot < 0 then return false
         let local = locals[slot]
         if instance.reference t local.ty || part && instance.contains t tree local.ty instance.Roots then return false
-        if local.binding != instance.Var then return true
-        var output = t.items[int signature].b
-        while output != 0 {
-          let item = t.items[int output]
-          if t.items[int item.a].variable || instance.contains t tree item.a instance.VariableSize then return false
-          output = item.b
-        }
+        if local.binding == instance.Var && grows t tree signature then return false
         return apart t tree locals inputs first t.items[int signature].a slot
       }
       _ => return false
@@ -85,6 +84,70 @@ fn lends t ref types.Table, tree ref types.Source, locals slice instance.Local, 
     id = n.a
   }
 }
+
+-- The function can return a variable-size value.
+fn grows t ref types.Table, tree ref types.Source, signature u32 -> bool = {
+  var output = t.items[int signature].b
+  while output != 0 {
+    let item = t.items[int output]
+    if t.items[int item.a].variable || instance.contains t tree item.a instance.VariableSize then return true
+    output = item.b
+  }
+  false
+}
+
+-- The place at node is written through a view. Mark each value parameter
+-- whose storage it may lie in. A choice may be any of its places. One
+-- sibling waits for each nested form, and 64 nest.
+fn keep tree ref types.Source, locals slice instance.Local, node u32 = {
+  var waiting = arr 64 u32
+  var top = 0
+  var id = node
+  loop {
+    let n = tree.nodes[int id]
+    var next = u32 0
+    match n.kind {
+      parse.Name => {
+        let slot = instance.local_slot tree locals n
+        if slot >= 0 && locals[slot].node != 0 then {
+          let formal = int locals[slot].node
+          tree.nodes[formal].flags = tree.nodes[formal].flags | KEPT
+        }
+      }
+      parse.Field | parse.Index => next = n.a
+      parse.Prefix => if tree.input.tokens[int n.token].kind == lex.Try then next = n.a
+      parse.If | parse.IfLet => {
+        next = n.b
+        if n.c != 0 then {
+          waiting[top] = n.c
+          top = top + 1
+        }
+      }
+      parse.Match => next = n.b
+      parse.Select => next = n.a
+      parse.Arm | parse.Case => {
+        next = if n.kind == parse.Arm then n.b else n.c
+        if n.next != 0 then {
+          waiting[top] = n.next
+          top = top + 1
+        }
+      }
+      parse.Block => {
+        next = n.b
+        while next != 0 && tree.nodes[int next].next != 0 { next = tree.nodes[int next].next }
+      }
+      _ => { }
+    }
+    if next == 0 then {
+      if top == 0 then return
+      top = top - 1
+      next = waiting[top]
+    }
+    id = next
+  }
+}
+
+fn kept tree ref types.Source, formal u32 -> bool = tree.nodes[int formal].flags & KEPT != 0
 
 -- An argument that is not copied is either a local's own storage
 -- or a new value, which is built on a stack of the caller's.
