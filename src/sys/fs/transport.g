@@ -571,7 +571,6 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
   if l.sent == l.item.size then {
     l.item.size = 0
     if l.item.contents then awaited l l.item.slot
-    l.next = l.next + (if l.item.contents then 0 else 1)
   }
   true
 }

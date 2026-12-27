@@ -236,6 +236,14 @@ fn joined heads view resolver.Head, changes view resolver.Fact, branch int, grou
   views.packed after
 }
 
+-- Does this edit change what Main shows? Main never closes, so nobody can
+-- have given up what it needs.
+fn onmain changes view resolver.Fact, branch int -> bool = {
+  if branch != 0 then return branch == std.fs.MAIN
+  for i in 0..changes.len { if changes[i].id == std.fs.MAIN then return true }
+  false
+}
+
 -- Could these saves have more files than fit?
 fn crowded selected ref views.Selection -> bool = {
   var births = 1
@@ -298,10 +306,12 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   if !own && writing then {
     var next = joined heads publication.facts[start..start + changes] c.link.branch groups
     if peer.incomplete next then return fs.Unavailable
+    if peer.forgone && onmain publication.facts[start..start + changes] c.link.branch then return fs.Damaged
   }
   if writing then {
     let r = record c saved groups sync
     if r != fs.Ok then return r
+    retention.set retention.whole groups (own || !peer.forgone)
   }
   if !own then remember groups c saved.op viewrows viewheads else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
     assert last == c.view

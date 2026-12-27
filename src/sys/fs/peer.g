@@ -129,8 +129,12 @@ global lacks std.fs.Digest
 -- is taken without those, as it is there. Fixed in size, as the peer has no data
 -- stack left for one that grows (tests/fs-wait.py). A record names no more than
 -- fit. The rest can come for saves it builds on, and are asked for again if a
--- sweep takes them meanwhile.
+-- sweep takes them meanwhile. A record that needs more given up than fit is
+-- refused, or its question would never end.
 global answered buffer tree.FILES std.fs.Digest
+
+-- The peer gave up some of them.
+global forgone bool
 
 fn answer id std.fs.Digest = { if answered.len < tree.FILES then push answered id }
 
@@ -171,8 +175,8 @@ fn incomplete shown ref views.Groups -> bool = {
 }
 
 -- The descriptor of these contents, if the record in this slot brought them
--- or builds on a save that did. The peer needs that save before this record.
--- What the record brought itself is the likely question.
+-- or builds on a save that did, for a branch to be complete. The peer needs
+-- that save before this record. The record's own are the likely question.
 fn named slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
   var needs = views.Groups { }
   for i in 0..publication.groups.len {
@@ -181,8 +185,8 @@ fn named slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
     let listing = collection.catalogued g.edit.stamp
     if listing then author.serial = author.serial ^ collection.CATALOG
     if !std.fs.same author history[slot].stamp then continue
-    if !listing then retention.keep needs i else {
-      retention.set needs i true
+    if !listing && collection.active then retention.keep needs i else retention.set needs i true
+    if listing then {
       for k in g.start..g.start + g.count {
         if let tips = revision.named publication.facts[k].fields.body then retention.hold tips needs
       }
@@ -315,6 +319,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       stage.start = q
       stage.bytes = buffer byte
       trim answered
+      forgone = false
     }
     4 => {
       if stage.start.size == 0 || q.offset != stage.bytes.len || q.size < 1 || q.size > PART || q.size > stage.start.size - stage.bytes.len then return Frame { op = -1 }
@@ -324,7 +329,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if stage.start.size == 0 then return Frame { op = -1 }
       var slot = -1
       lacks = arr 32 byte
-      let result = publish grants (ref stage.start) stage.bytes slot
+      let result = if forgone && (!collection.active || answered.len == tree.FILES) then fs.Damaged else publish grants (ref stage.start) stage.bytes slot
       r.index = slot
       if result == fs.Ok && !cache.settled then r.data[0] = 1
       if result == fs.Missing then {
@@ -361,6 +366,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
     12 => if stage.start.size == 0 || blobs.same lacks (arr 32 byte) then r.op = REFUSED else {
       print "fspeer: group " stage.start.index " comes without contents that were given up\n"
       answer lacks
+      forgone = true
       lacks = arr 32 byte
     }
     6 => announce (try decode fs.Epoch q.data[0..16])

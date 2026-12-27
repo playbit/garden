@@ -135,29 +135,6 @@ fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
   resolver.same f.fields.body.stamp g.edit.stamp && d.len == 64 && load int d 8 != 0
 }
 
--- Could this entry have come to select a save whose body went before? One
--- that another mount made or moved by naming a revision could. So could one
--- that ever had an ordinary body, since the edit that settles it can let go
--- of saves. All others only grow, by saves that came with their bodies.
-fn lent id int -> bool = {
-  for i in 0..publication.groups.len {
-    let g = ref publication.groups[i]
-    if !collection.catalogued g.edit.stamp then continue
-    for j in g.start..g.start + g.count {
-      let f = ref publication.facts[j]
-      if f.id != id || f.op == resolver.Delete || f.fields.body.bytes.len != 64 || !resolver.same f.fields.body.stamp g.edit.stamp then continue
-      var t = publication.token g.edit.stamp
-      let own = peer.sameepoch t.epoch epoch
-      t.serial = t.serial ^ collection.CATALOG
-      if revision.slotof t >= 0 then continue
-      if let tips = revision.named f.fields.body then {
-        if tips.len != 0 && !own then return true
-      } else return true
-    }
-  }
-  false
-}
-
 -- The first contents that these saves have and the store lacks. A sweep may
 -- have taken them while nothing selected them. A lookup takes 3 ms on an
 -- M5 Max. A small body is in its record. The caller can do without some.
@@ -170,10 +147,13 @@ fn gap next ref views.Groups, without slice std.fs.Digest -> opt std.fs.Digest =
       let f = ref publication.facts[j]
       if !brought g f then continue
       let id = sha256 f.fields.body.bytes
+      if compact.find id >= 0 then continue
+      if listed without id then {
+        skipped = true
+        continue
+      }
       var none = arr 1 byte
-      if compact.find id >= 0 || recordread id 0 none[0..0] >= 0 then continue
-      if !listed without id then return Some id
-      skipped = true
+      if recordread id 0 none[0..0] < 0 then return Some id
     }
     if !skipped then set whole i true
   }
@@ -185,13 +165,15 @@ fn listed ids slice std.fs.Digest, id std.fs.Digest -> bool = {
   false
 }
 
--- Can a new entry or view hold this revision? A live entry has held its own
--- saves since they came, unless it is lent. The others are looked up.
+-- Can a new entry or view hold this revision? Main has all that it selects,
+-- since it never closes. A peer can have given another branch, not known
+-- to be closed here, without its contents, or have made one from saves that
+-- a sweep here had been to. Those are looked up, once until a sweep.
 fn intact next ref views.Groups -> bool = {
   var kept = views.Groups { }
   for i in 0..projection.currentheads.len {
     let h = ref projection.currentheads[i]
-    if let tips = revision.named h.body then if !lent h.id then hold tips kept
+    if h.id == std.fs.MAIN then if let tips = revision.named h.body then hold tips kept
   }
   var rest = copy next
   for i in 0..publication.groups.len { if has (ref kept) i then set rest i false }
