@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""One person makes a project on an installed Garden, edits a function in Main
-and on a branch, and starts Garden again. Everything after the install happens
-in Home, with keys and presses."""
+"""One person takes a project from its first window to a published change on an
+installed Garden, with a restart in the middle. Everything after the install
+happens in Home, with keys and presses."""
 from importlib import import_module
 import argparse
 import os
@@ -133,6 +133,13 @@ class Desktop:
         self.click("Open")
         self.replace('fn greeting -> str = "Hello"', "Hello", text)
 
+    def run(self, version, text):
+        """Run a version and wait for its window to say text."""
+        self.outline(version)
+        self.see('"Weather   /   ' + version + '"')
+        self.click("Run")
+        self.see('visible \\S+ [^\\n]*"' + text + '"', 60)
+
 
 def begin(d):
     d.boot()
@@ -146,31 +153,48 @@ def begin(d):
     d.see('"New branch from what is saved here"')
     d.keys("Evening\n")
     d.see('"Weather   /   Evening"[\\s\\S]*"app.g"')
+    d.run("Evening", "Hello")
     d.edit("Evening", "Good evening")
-    d.edit("Main", "Good day")
     d.shot("edited")
+    d.edit("Main", "Good day")
+    d.run("Main", "Good day")
+    d.run("Evening", "Good evening")
+    d.see('"Weather   ·   Evening, earlier save"')
+    d.shot("both")
+    print("Main and Evening ran side by side, beside an earlier save of Evening", flush=True)
+    d.outline("Evening")
+    d.click("Review...")
+    d.see('"Weather   /   Review of Evening"[\\s\\S]*"One question is open."', 60)
+    d.shot("question")
 
 
-def again(d):
-    """Each version still has its own text after a restart."""
+def finish(d):
     d.boot()
     d.outline("File Systems")
     d.see('"Weather"')
-    for version, text in ("Main", "Good day"), ("Evening", "Good evening"):
-        d.outline(*(["Weather"] if version == "Main" else []), version)
-        d.see(f'"Weather   /   {version}"')
-        d.click("app.g")
-        d.click("Open")
-        d.see(text)
-    d.shot("again")
-    print("Main and Evening kept their own text over a restart", flush=True)
+    d.outline("Weather", "Evening", "Review of Evening")
+    d.see('"One question is open."', 60)
+    d.click("Use Evening")
+    d.see('"Every question is answered[^"]*"', 60)
+    d.shot("answered")
+    d.run("Review of Evening", "Good evening")
+    d.shot("result")
+    d.outline("Review of Evening")
+    d.click("Finish Review")
+    d.see('"Main has this result[^"]*"', 60)
+    d.shot("finished")
+    d.click("Open Main")
+    d.see('"Weather   /   Main"')
+    d.run("Main", "Good evening")
+    d.shot("main")
+    print("Main runs what the review decided", flush=True)
 
 
 def exercise(profile, shots, package):
     d = Desktop(profile, shots)
     try:
         d.install(package)
-        for part in (begin, again):
+        for part in (begin, finish):
             part(d)
             assert ": fault" not in d.log(), d.log()[-3000:]
             d.halt()
