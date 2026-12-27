@@ -251,7 +251,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
   if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then try again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => "This file has more than one version, or somebody saved it a moment ago. Its page shows what is there. Settle it if it has several, then try again."
+    fs.Conflict => if r.stopped.len == 0 then "More saves were made here apart than a review can join. After one more save in any file here it can." else "This file has more than one version, or somebody saved it a moment ago. Its page shows what is there. Settle it if it has several, then try again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."

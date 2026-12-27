@@ -555,7 +555,7 @@ fn state v int -> str = {
   if all[v].source != PERSONAL then return if projects.local v then "This project is not shared with anyone. You can open and edit this result." else "Everyone who has this project can open and edit this result."
   if projects.bare v then return "The first files of this project could not be saved. Home tries again the next time it starts."
   if projects.local v then return "This project is not shared with anyone."
-  if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
+  if all[v].apart then return "People saved here while apart. Everything they saved is kept, and everyone who has this project can see it."
   "Everyone who has this project can see what is saved here."
 }
 

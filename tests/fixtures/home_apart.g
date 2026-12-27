@@ -1,9 +1,9 @@
 -- Launch the real Home with the project Harbour, for tests/home-apart.py.
--- Four computers have it. Each saves into a journal of its own, and they meet
+-- Eight computers have it. Each saves into a journal of its own, and they meet
 -- only through the records of those saves. Home runs on the first one. It has
--- the records of the second from the start. Those of the third come a while
--- after there is a branch called Cleo, and those of the fourth once Summer is
--- closed. The project is mounted by the cell that brings the records, so Home
+-- the records of the second, fifth, sixth and seventh from the start. Those of
+-- the third come a while after there is a branch called Cleo, those of the
+-- fourth once Summer is closed, and those of the eighth after Dora. The project is mounted by the cell that brings the records, so Home
 -- sees nothing but its root.
 const NAME str = "home-apart-main!"
 
@@ -13,10 +13,11 @@ const NAME str = "home-apart-main!"
 -- others save apart, and then the first saves too.
 fn journal number int -> int = number * fs_branch_offline.FAR
 
-const RUNS int = 5
+const COMPUTERS int = 8
+const RUNS int = COMPUTERS + 1
 
 fn computer n int = {
-  let number = n % 4
+  let number = n % COMPUTERS
   sys.fs.journalbase = journal number
   let worker = fs_project_branches.mount (try decode arr 16 byte NAME) sys.fs.MOUNT_COLLECTION n 200
   if number != 0 then { let _ = fs_branch_offline.deliver 0 false }
@@ -30,9 +31,17 @@ fn computer n int = {
       save root "Anna" "same.txt" "agreed\n"
       draw root "Anna" 440
       save root "Ben" "ben.txt" "Ben\n"
+      save root "Ben" "crowd.txt" "One\n"
     }
-    2 => save root "Anna" "notes.txt" "Meet at the lighthouse\n"
+    2 => {
+      save root "Anna" "notes.txt" "Meet at the lighthouse\n"
+      save root "Anna" "same.txt" "not agreed\n"
+    }
     3 => save root "Summer" "notes.txt" "Swim at noon\n"
+    4 => save root "Ben" "crowd.txt" "Two\n"
+    5 => save root "Ben" "crowd.txt" "Three\n"
+    6 => save root "Ben" "crowd.txt" "Four\n"
+    7 => save root "Ben" "crowd.txt" "Five\n"
     _ => {
       save root "Anna" "notes.txt" "Meet at the bridge\nBring a map\n"
       save root "Anna" "docs/plan.txt" "Paint the shed, and then the roof\n"
@@ -59,6 +68,7 @@ fn seeds root ref std.fs.Root = {
   save root "Main" "docs/plan.txt" "Paint\n"
   save root "Main" "stamp.bin" "\0"
   save root "Main" "same.txt" "open\n"
+  save root "Main" "crowd.txt" "Nobody\n"
   save root "Main" "weather.g" (home_review.weather "1" "60" "")
   save root "Main" "bindings" "G1\n"
   let read, now = fs.revision (ref s)
@@ -115,10 +125,12 @@ fn project start Served = {
   assert mounted == std.fs.Ok
   let _ = spawn coro fs_project_branches.service m mounted
   let _ = fs_branch_offline.deliver (journal 1) false
+  for i in 4..7 { let _ = fs_branch_offline.deliver (journal i) false }
   try send start.ready true
   var root = std.fs.Root { clone start.own }
   var third = false
   var fourth = false
+  var eighth = false
   loop {
     std.time.sleep 500ms
     if !third && home_views.branch (ref root) "Cleo" != 0 then {
@@ -132,6 +144,12 @@ fn project start Served = {
       fourth = true
       let _ = fs_branch_offline.deliver (journal 3) false
       print "apart: the fourth computer is back\n"
+    }
+    if !eighth && home_views.branch (ref root) "Dora" != 0 then {
+      eighth = true
+      std.time.sleep 12sec
+      let _ = fs_branch_offline.deliver (journal 7) false
+      print "apart: the eighth computer is back\n"
     }
   }
 }

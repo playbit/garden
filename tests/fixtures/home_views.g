@@ -6,7 +6,7 @@
 -- Every start of the project has file and writer IDs of its own.
 fn started -> int = {
   var nothing = arr 8 byte
-  for n in 0..8 {
+  for n in 0..16 {
     let key = sha256 (encode (7000 + n))
     if recordread key 0 nothing[0..0] == -66 then {
       assert recordstage 8 == 0 && recordwrite 0 "a start!" == 0 && recordfinish key >= 0

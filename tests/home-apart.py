@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Settle what four computers saved apart, in the real Home.
+"""Settle what eight computers saved apart, in the real Home.
 
 The project Harbour has the branches Anna, Ben and Summer. Two computers
-changed the same files on Anna while apart, and only one of them changed Ben.
-A third had changed one of those files too, and its save arrives while Home
-shows the first two. A fourth saved on Summer, which is closed here before
-that save arrives.
+changed the same files on Anna while apart. A third had changed two of those
+files too, and its saves arrive while Home shows the first two. A fourth saved
+on Summer, which is closed here before that save arrives. Four changed one
+file on Ben, and the save of a fifth arrives while Home shows it.
 
     python3 tests/home-apart.py --out _build/home-apart
 """
@@ -121,6 +121,8 @@ def scenario(shot):
     page("Anna", "notes.txt")
     wait('"3 versions of this file"')
     assert '"Meet at the lighthouse"' in garden("tree")
+    # Two of three equal versions are still two.
+    agent.refused("the file's page in Home shows every version", "thread_file", thread=thread, path="same.txt")
     shot("three")
     print("A save that arrived meanwhile stopped the older choice and showed", flush=True)
 
@@ -136,6 +138,7 @@ def scenario(shot):
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
     # The page reads the file again just after its row has changed.
     recovery.wait(lambda: "versions of this file" not in garden("tree"), "the settled file's page")
+    assert '"Another save of this file' not in garden("tree")
     print("One save from the editor settled three versions", flush=True)
 
     # The other files still wait, though the branch has one last save again.
@@ -153,12 +156,27 @@ def scenario(shot):
     click("Keep This...", first=True)
     click("Keep Version")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
+    page("Anna", "same.txt")
+    press("Keep This...", "agreed")
+    click("Keep Version")
+    wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
+    assert agent("thread_file", thread=thread, path="same.txt")["text"] == "agreed\n"
+
+    # One version is in the editor when the other is kept. The editor has a
+    # draft then, beside an ordinary newer file.
     page("Anna", "docs/plan.txt")
-    press("Keep This...", "Paint the boat")
+    press("Edit This...", "Paint the boat")
+    wait('"plan.txt   ·   Anna"[\\s\\S]*"Not saved yet[^"]*"')
+    select_window(garden, "My Garden")
+    page("Anna", "docs/plan.txt")
+    press("Keep This...", "Paint the shed")
     click("Keep Version")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
     click("Open")
-    wait('"plan.txt   ·   Anna"[\\s\\S]*"Paint the boat"')
+    wait('"Newer file"[\\s\\S]*"Paint the shed, and then the roof"')
+    click("Discard draft")
+    wait('"plan.txt   ·   Anna"[\\s\\S]*"Paint the shed, and then the roof"[\\s\\S]*"Saved"')
+    assert '"Paint the boat"' not in garden("tree")
     shot("kept")
     select_window(garden, "My Garden")
     page("Anna", "Cove")
@@ -188,6 +206,31 @@ def scenario(shot):
     shot("review")
     print("The settled branch was read for a run and reviewed", flush=True)
 
+    # More were made apart on Ben than one revision can join.
+    outline("Ben")
+    click("Review...")
+    wait('"More saves were made here apart than a review can join[^"]*"')
+    shot("crowded")
+    views.start("Main", "Dora", "Harbour")
+    page("Ben", "crowd.txt")
+    tree = garden("tree")
+    assert '"4 versions of this file"' in tree and tree.count('"Keep This..."') == 4
+    assert "the eighth computer is back" not in home.CONSOLE.read_text(errors="replace")
+    home.wait_console("apart: the eighth computer is back")
+    wait('"More than 4 versions of this file"')
+    assert '"Keep This..."' not in garden("tree")
+    shot("many")
+    outline("Ben")
+    click("Close...")
+    wait('"Close this branch for everyone[?]"')
+    click("Close Branch")
+    wait('"This branch is closed')
+    outline("Ben", "crowd.txt")
+    wait('"Status"')
+    assert "versions of this file" not in garden("tree")
+    shot("closed-file")
+    print("A file with too many versions is shown and not settled", flush=True)
+
     # The fourth computer never heard that Summer is closed.
     outline("Summer")
     click("Close...")
@@ -195,6 +238,7 @@ def scenario(shot):
     click("Close Branch")
     wait('"This branch is closed')
     home.wait_console("apart: the fourth computer is back")
+    garden("input", "move 150 400", "wheel 0 2400")
     outline("Harbour")
     wait('"Summer was closed[^"]*"')
     shot("late")

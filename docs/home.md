@@ -2205,11 +2205,12 @@ those and no others. The rest stay in the project's history. A drawing can
 be looked at first as the one save that it was. Of any other file that is
 no text the page says so, and shows its time, size and the beginning of its
 hash. People who saved the same bytes made one version. Home shows up to
-four versions and settles no file that has more.
+four versions. Of a file with more it shows four of them in no set order,
+and it settles none.
 
 A branch can also be apart when nobody changed the same file. Then the
 next save in any of its files joins the two sets of saves. Until then it
-cannot run.
+cannot run, and it cannot be reviewed when more than three were made apart.
 
 A laptop that was offline can bring saves for a branch that was closed
 meanwhile. No branch has them, so the project's page says so and File

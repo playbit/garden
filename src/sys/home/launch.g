@@ -73,7 +73,8 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
   if open >= 0 then {
     if std.fs.same version.revision (std.fs.any ()) then return frame.open (frame.APP - open)
     let sent = ask open { begin = text_editor.document.Version { version.revision, version.size, version.text } }
-    return if sent then frame.open (frame.APP - open) else note window "This file's window is busy. Try again."
+    note window (if sent then "" else "This file's window is busy. Try again.")
+    return if sent then frame.open (frame.APP - open)
   }
   if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
   if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."

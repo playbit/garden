@@ -3,7 +3,8 @@
 -- until somebody saves it again. This finds those files, shows a person each
 -- version and makes the save that settles them. It never says which is
 -- better: the versions come in the order of their bytes' digests, which is
--- the same for everybody and means nothing.
+-- the same for everybody and means nothing. Of a file with more versions
+-- than Home tells apart it shows some, in no such order, and settles none.
 --
 -- The project's cell reads and saves (sys.home.projects, main). A read is
 -- made once for each revision that a page shows.
@@ -348,7 +349,7 @@ fn standing pane ref files.Browser, v int = {
   let whole = p.known && p.rows.len == 0
   if !p.known || whole && (!views.all[v].apart || p.asked || p.failed) then return
   ui.box { w = ui.FILL, padx = 8, pady = 6, gap = 6 } {
-    if whole then return ui.para "No file has more than one version. The next save here, in any file, joins both sets of saves, and then this branch can run." look.colors.quiet
+    if whole then return ui.para "No file has more than one version. The next save here, in any file, joins what was saved apart, and then this branch can run." look.colors.quiet
     ui.title (if p.rows.len + p.more == 1 then "One file has more than one version" else "These files have more than one version") look.colors.text
     for i in 0..p.rows.len {
       let row = p.rows[i]
@@ -374,7 +375,7 @@ fn lead pane ref files.Browser, key int, v int, file int, path str = {
 
 fn several pane ref files.Browser, v int, file int -> bool = {
   let p = page pane file
-  p.view == v && p.file == file && p.rows.len > 1
+  views.granted v && p.view == v && p.file == file && p.rows.len > 1
 }
 
 -- Every version gets the same room and the same buttons.
@@ -386,7 +387,9 @@ fn view pane ref files.Browser, file int, w int = {
   let wide = (w - 40 - 12 * (n - 1)) / n
   let beside = wide >= 230
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 12 } {
-    ui.title (look.num2 n " versions of this file") look.colors.text
+    var title = look.words (if p.more > 0 then "More than " else "")
+    data.add (ref title) (look.num2 n " versions of this file")
+    ui.title title look.colors.text
     ui.para "They were saved apart, and each is kept until somebody settles this file." look.colors.text
     if p.more > 0 then ui.para "There are more versions than Home can show, so it cannot settle this file." look.colors.text else if !views.exact v then {
       var editable = false
@@ -465,5 +468,6 @@ fn alone pane ref files.Browser, v int, row Row = {
   std.blit bytes[0..8] projects.MAGIC
   std.blit bytes[8..32] (encode row.save)
   let made = projects.reveal (projects.find (views.filesystem v)) (sha256 bytes)
-  if made >= 0 then show pane made row.file (views.node pane.place.id).entry.name
+  if made < 0 then return launch.note pane.window projects.CROWDED
+  show pane made row.file (views.node pane.place.id).entry.name
 }

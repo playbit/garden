@@ -205,7 +205,8 @@ fn has s ref std.fs.Session, bytes str -> bool = {
 -- Two devices that saved apart leave two saves, or two assignments. Full
 -- means more than one revision can join, and Invalid that something other
 -- than a branch was saved there too (docs/store.md). Neither says anything
--- about the others.
+-- about the others. Then e.revision is of the entry with all its saves. It
+-- names nothing to open, and changes with every save.
 fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Token, info std.fs.FileInfo, name str, reviews int -> std.fs.Status = {
   use std.fs
   if !fs.hasblob info then return fs.Ok
@@ -216,14 +217,16 @@ fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Tok
   var bytes = buffer 80 byte
   for b in head[0..n] { push bytes b }
   let more, _ = fs.head s file 1
+  var one = true
   if more == fs.Ok then {
     let all, joined = fs.selected s info.file
     if all != fs.Ok && all != fs.Full && all != fs.Invalid then return all
-    if all == fs.Ok then bytes = joined
-    e.apart = all != fs.Ok || bytes.len > 32
+    one = all == fs.Ok
+    if one then bytes = joined
+    e.apart = !one || bytes.len > 32
   }
-  e.revision = sha256 bytes
-  e.merged = has s bytes
+  e.revision = if one then sha256 bytes else sha256 (encode info.revision)
+  e.merged = one && has s bytes
   for b in name { push e.name b }
   if send events e then fs.Ok else fs.Offline
 }
@@ -594,6 +597,7 @@ fn shown v int = {
   soon AGAIN
 }
 
+-- A project that is slow to look leaves time for a page's read too.
 fn take e ref Event = {
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
@@ -608,6 +612,7 @@ fn take e ref Event = {
   if e.kind == List then p.looking = false else p.acting = false
   if e.kind == Find then return found e
   p.done = p.done + 1
+  p.looked = monotime ()
   std.ui.again ()
   p.stale = !e.listed
   settle e.project e.listed
@@ -785,7 +790,7 @@ fn answered i int, status std.fs.Status, made int = {
   let chose = pane.editing == files.KeepVersion
   if status == fs.Conflict && chose then {
     pane.editing = files.Browse
-    return launch.note pane.window "Another save of this file arrived first, so nothing changed. Look at the versions that are here now, and choose again."
+    return launch.note pane.window "Another save of this file arrived first, so nothing changed. This page shows what is here now."
   }
   if status != fs.Ok then return tell pane (refusal status)
   if chose then launch.note pane.window ""
@@ -805,6 +810,8 @@ fn seek pane ref files.Browser, s views.Selector = {
   if i < 0 then return tell pane NOTHING
   if !waits pane i then asks pane i { kind = Find, revision = s.revision }
 }
+
+const CROWDED str = "Home shows as many versions as it can. It can open this after a restart."
 
 -- The row for one revision, made when Home has not shown it yet.
 fn reveal i int, revision std.fs.Digest -> int = {
@@ -829,7 +836,7 @@ fn found e ref Event = {
   if e.status == std.fs.Missing then return tell pane NOTHING
   if e.status == std.fs.Busy then return tell pane (refusal e.status)
   if e.status != std.fs.Ok then return tell pane "The project did not answer. Try the link again."
-  if reveal e.project s.revision < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
+  if reveal e.project s.revision < 0 then return tell pane CROWDED
   if files.busy then return tell pane "Home is busy. Try again."
   files.ask pane files.OpenLink
 }
@@ -863,7 +870,7 @@ fn lates pane ref files.Browser, v int = {
       ui.para text look.colors.text
       if files.button 1 "New Branch..." ui.icons.Branch false && pane.editing == files.Browse then {
         let made = reveal i one.revision
-        if made < 0 then launch.note pane.window "Home shows as many versions as it can. It can open this after a restart." else {
+        if made < 0 then launch.note pane.window CROWDED else {
           files.reveal pane (views.top made)
           files.edit pane files.NewBranch ""
         }
