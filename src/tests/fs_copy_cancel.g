@@ -5,6 +5,8 @@ global parent std.fs.Result
 
 fn copying -> std.fs.Result = std.fs.copybetween (ref source) file (ref destination) parent "out" 0 (fs_client.id 4)
 
+-- A canceled copy gives its reservation back. Its session lives on if the
+-- answer to that is there at once, and otherwise ends.
 fn main tx wchan std.fs.Attach = {
   use std.fs
   var service = fs.Root { tx }
@@ -27,7 +29,8 @@ fn main tx wchan std.fs.Attach = {
     drop taskcopy
     if let _ = recv replies then panic "export session stayed open"
     assert !send sendreply pending
-    assert (fs.lookup destination 1).status == fs.Offline
+    let left = (fs.lookup destination 1).status
+    assert left == fs.Ok || left == fs.Offline
   }
   let _ = fs_client.connected (ref service)
   assert (fs.recover observer (fs_client.id 4)).status == fs.Missing
