@@ -1,7 +1,7 @@
 # 2026-12-26, changing a program's constants with controls, ms and bytes
 
 **A changed draft has its checked values in 7 ms and a new draft is on screen in
-0.27 s.** Nothing grows over 41 edits and drafts. The controls add 17,312
+0.27 s.** Nothing grows over 41 edits and drafts. The controls add 17,592
 bytes to an editor.
 
 | From | To | Median | p95 | Longest |
@@ -25,14 +25,14 @@ first.
 
 | | |
 |---|--:|
-| Editor and host without the controls | 449,676 bytes |
-| With them | 466,988 bytes, 28 stacks of 64 |
-| The compiler's check, its own binary | 1,062,276 bytes, 63 stacks |
+| Editor and host without the controls | 450,940 bytes |
+| With them | 468,532 bytes, 28 stacks of 64 |
+| The compiler's check, its own binary | 1,062,812 bytes, 63 stacks |
 | Editor's memory after 1, 10, 20, 30 and 40 edits | 49.2 MiB each |
 | Source's memory, the same edits | 230.0 MiB each |
 | Source's memory after its first review of an update | 792.0 MiB |
-| G in [the controls](../../src/sys/text_editor/controls.g) | 199 lines |
-| G in [the check](../../src/sys/compiler/constants.g) | 105 lines |
+| G in [the controls](../../src/sys/text_editor/controls.g) | 224 lines |
+| G in [the check](../../src/sys/compiler/constants.g) | 121 lines |
 
 Memory is what `garden cells` charges a cell's share. Lines leave out
 comments and blank ones.
@@ -61,9 +61,12 @@ wants beside the code that uses it.
 
 ## Setup
 
-Garden at `cd6175560`, Apple M4 Pro Mac mini with 48 GiB, macOS 27.2, 16 KiB host pages, no
-nesting. Garden Linux 7.3.3 with 4 KiB pages, four vCPUs, 4,096 MiB, an
+Garden at `cd617556f`, Apple M4 Pro Mac mini with 48 GiB, macOS 27.2,
+16 KiB host pages, no nesting. Garden Linux 7.3.3 with 4 KiB pages, four vCPUs, 4,096 MiB, an
 incognito store and no window. The one-minute load was 13 at the start on
 a shared Mac. The memory and compiler rows are from an M5 Max at a load
-of about 25. Run `tests/source-controls.py --time 40`
+of about 25. Sizes and lines are of `5aa3a5b46`, which changed who may edit
+the draft. Turn about at a load near 45, three runs of 30 each, the change
+made no difference: 11.9 to 12.4 ms before and 10.4 to 12.6 ms after for
+the first row. Run `tests/source-controls.py --time 40`
 ([recipe](../running.md#changing-a-programs-constants)).
