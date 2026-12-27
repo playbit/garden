@@ -12,8 +12,9 @@ The starter already chooses a root's data.
 [the two together](#lookup-and-clone-rights-together),
 [slot reservation](#reserving-one-clone-slot),
 [Space clone admission](#space-clone-admission),
-[installation and charging](#clone-installation-and-charging) and
-[drop and uncharging](#capability-drop-and-uncharging).
+[installation and charging](#clone-installation-and-charging),
+[drop and uncharging](#capability-drop-and-uncharging) and
+[final object release](#final-object-release).
 
 ## Track A. The core under test
 
@@ -408,6 +409,40 @@ or waiting return notices. The live close path stays in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-drop.md)
+
+### Final object release
+
+The [fifth trial](../bedrock/test/release.c) starts with the remaining
+hold counts after drop. Its C reference checks `object_unheld` and calls
+`object_free` or `endpoint_pair_free`. It covers Bedrock-owned Space
+entries, unbound Memory and Channel pairs after queue discard.
+
+```mermaid
+flowchart LR
+  A["Drop leaves endpoint 63 unheld"] --> B{"G checks both ends"}
+  B -->|Peer 64 still held| C["Keep both entries"]
+  B -->|Both unheld and drained| D["Refund reservations and free 64 then 63"]
+  D --> E["Compare table and charges with C"]
+```
+
+The shell passes [G](../bedrock/test/object_release.g) an index and
+a private 80-byte record. G keeps a held entry or pair. Otherwise it
+sets the free bit, lowers the search hint if needed, decrements the
+live count and returns object, byte and queue charges. The result
+word is written last. Zero means a bad record or a failed arithmetic
+check. For a pair, the shell carries the updated counts and any shared
+bitmap word into the second call. If that call fails, both entries
+and their charges stay as they were.
+
+The shell clears entries, updates ancestors and clamps the outstanding
+queue backing estimate. It clears small Memory through `pool_give` and
+records the deferred unmap of a large extent. Actual unmapping, bound
+objects, Space notifications and mailbox worklists remain outside this
+trial. Moving the worklists requires bounded access to more than one
+record and a way to request shell effects. Live Bedrock still uses C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-release.md)
 
 ### C1. Lean from G
 

@@ -1,0 +1,12 @@
+# Anne moves a folder, changes a kind and copies a file while Ben edits in the
+# folder and removes the file. Each change is about its own file.
+0 save Main d/a 1
+0 save Main b 2
+1 sync 0 0
+0 move Main d e
+0 kind Main b 3
+0 copy Main b c
+1 save Main d/a 4
+1 remove Main b
+1 sync 0 0
+0 sync 1 0

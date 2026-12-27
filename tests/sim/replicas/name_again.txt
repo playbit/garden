@@ -1,0 +1,12 @@
+# A name is used again after its branch closed. The old branch and the new
+# one stay two, also when old work arrives late.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+1 sync 0 0
+0 close Anna
+0 fork Anna r0
+0 save Anna a 3
+1 save Anna a 5
+0 sync 1 2
+2 sync 1 1
