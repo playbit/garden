@@ -249,7 +249,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     var e = publication.event c.stamp ctx
     var base = publication.rows
     if ctx.len != publication.groups.len && !authored (ref c) ctx base then return fs.Damaged
-    return publication.apply base e (ref c) (ref saved) receiving receiving
+    return publication.apply base e (ref c) (ref saved) receiving false
   }
   if !branched then {
     let entryctx = collection.mainctx ctx

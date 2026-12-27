@@ -22,9 +22,16 @@ fn open device cap Mailbox -> Link = {
 -- The owner can announce a commit between a request and its reply.
 global news bool
 
+-- Records that are published here and not yet durable, as the peer numbers
+-- them. The first durable of them can be accepted.
+global landing buffer int
+
+global durable int
+
 fn notice bytes arr byte -> peer.Frame = {
   if let q = decode peer.Frame bytes then {
     if q.op == peer.CHANGED then news = true
+    if q.op == peer.DURABLE then durable = landing.len
     return q
   }
   refuse ()
@@ -34,7 +41,7 @@ fn notice bytes arr byte -> peer.Frame = {
 fn exchange owner ref Link, q peer.Frame -> peer.Frame = {
   if send owner.tx (encode q) then for bytes in owner.rx {
     let reply = notice bytes
-    if reply.op != peer.CHANGED then return reply
+    if reply.op != peer.CHANGED && reply.op != peer.DURABLE then return reply
   }
   refuse ()
   peer.Frame { }
@@ -210,7 +217,7 @@ fn read p ref Port, dst view byte -> End = {
 type Key = arr 40 byte
 
 -- A record whose files' contents travel apart from it is alone on the link
--- until its answer, so that nothing behind it arrives too early.
+-- until the peer can read it, so that nothing behind it arrives too early.
 type Item = rec
   key Key,
   slot int,
@@ -339,6 +346,7 @@ const REFUSE byte = 7
 const LATER byte = 8
 const WANT byte = 9
 const BODY byte = 10
+const SHOWN byte = 11
 const PARTED int = 5 + peer.PART
 const WINDOW int = 512 * 1024
 
@@ -387,6 +395,11 @@ fn finish p ref Port, owner ref Link, l ref Live = {
   if done.op == 0 then {
     if done.index < 0 || done.index >= GENERATIONS then refuse ()
     states[done.index] = Held
+    if done.data[0] != 0 then {
+      push landing l.origin
+      answer p SHOWN l.origin
+      return
+    }
   }
   answer p (if done.op == 0 then ACCEPT else if done.op == peer.WITHHELD then WAIT else if done.op == peer.BLOCKED then LATER else REFUSE) l.origin
 }
@@ -491,6 +504,7 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       l.owed = l.owed - 1
       states[value] = Lacking
     }
+    SHOWN => if value == l.alone && states[value] == Sent then l.alone = -1
     IDLE => l.theirs = true
     _ => return Lost
   }
@@ -571,6 +585,15 @@ fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   true
 }
 
+fn accept p ref Port = {
+  var rest = buffer int
+  for i in 0..landing.len {
+    if i < durable then answer p ACCEPT landing[i] else push rest landing[i]
+  }
+  landing = rest
+  durable = 0
+}
+
 fn owing l ref Live -> bool = l.owed != 0 || l.size != 0 || l.item.size != 0
 
 -- An idle link sets no timer.
@@ -581,6 +604,8 @@ fn deadline l ref Live -> opt MonoTime = {
 
 fn live p ref Port, owner ref Link -> End = {
   let _ = local owner { index = peer.LIVE }
+  landing = buffer int
+  durable = 0
   var l = Live { alone = -1, heard = monotime (), delay = RETRY }
   loop {
     while p.pos < p.pending.len {
@@ -588,6 +613,7 @@ fn live p ref Port, owner ref Link -> End = {
       if taken != Done then return taken
     }
     news = false
+    if durable != 0 then accept p
     if offer p owner l then {
       select {
         recv p.link.rx message => if let bytes = message then {
@@ -607,7 +633,7 @@ fn live p ref Port, owner ref Link -> End = {
       joined = true
       print "fspeer: in step, " l.waiting " waiting, " l.refused " refused\n"
     }
-    if news then continue
+    if news || durable != 0 then continue
     var broken = false
     select {
       recv p.link.rx message => if let bytes = message then {
@@ -615,7 +641,8 @@ fn live p ref Port, owner ref Link -> End = {
         p.pos = 0
       } else broken = true
       recv owner.rx message => if let bytes = message then {
-        if (notice bytes).op != peer.CHANGED then broken = true
+        let told = notice bytes
+        if told.op != peer.CHANGED && told.op != peer.DURABLE then broken = true
       } else broken = true
       until (deadline l) => {
         let now = monotime ()

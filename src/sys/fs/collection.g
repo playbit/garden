@@ -363,7 +363,7 @@ fn admit ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publicat
   let facts = publication.facts.len
   revision.recent = None
   let status = acceptremote ctx entryctx c saved
-  let result = commit status c saved groups facts false writing writing
+  let result = commit status c saved groups facts false writing false
   revision.recent = None
   result
 }
