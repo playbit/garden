@@ -940,7 +940,7 @@ static uint32_t bind_new(
      * initializer no stack for a copy (walk_global). */
     uint32_t name = tok != 0 ? tok : at(st, node)->tok;
     int      lent =
-        ((kind == WB_BLOCK_VAL && st->inst != 0)
+        (kind == WB_BLOCK_VAL
          || (kind == WB_PARAM_VAL && !st->co->root[st->gnode]
              && !st->ck->gnodes[st->gnode].init_args
              && st->ck->gnodes[st->gnode].def != st->ck->root))

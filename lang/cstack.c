@@ -371,7 +371,11 @@ void param_bind(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    if (item_stack(em, frame_top(em)->gnode, node) != NO_STACK) {
+    /* A parameter its body writes through a view needs a copy (lang/expr.c
+     * param_keep). A block in a global's initializer has no stack for one. */
+    uint32_t name_tok = tok != 0 ? tok : at(em, node)->tok;
+    int      kept = em->ck->kept[name_tok / 8] >> (name_tok % 8) & 1;
+    if (kept || item_stack(em, frame_top(em)->gnode, node) != NO_STACK) {
         declare_stack_local(em, tok, word, type, node, STACK_HEADER, v);
         held_init(em, type, v);
         copy_line(em, type, v, src);
