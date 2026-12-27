@@ -595,8 +595,7 @@ int64_t record_index(
 /* An empty key discards the stage. Without one it is a barrier: a clean
  * synchronous commit waits for every publication before it. */
 int64_t cell_record_finish(const uint8_t* key, int64_t size, uint32_t flags) {
-    if ((used || mounted) && !stage.handle && active_draft < 0 && !size
-        && flags == SYS_COMMIT_SYNC)
+    if ((used || mounted) && !stage.handle && active_draft < 0 && !size && flags == SYS_COMMIT_SYNC)
     {
         int64_t archive = record_owner();
         return cell_commit(&archive, 1, SYS_COMMIT_SYNC);
