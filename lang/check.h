@@ -625,9 +625,10 @@ void program_add(struct checker* ck, uint32_t d);
 uint32_t program_reach(struct checker* ck, char* passes);
 /* Resolves every definition of the unit, for the renderers. */
 typedef void (*resolve_edge_fn)(void* arg, uint32_t from, uint32_t to);
-void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
-void resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg);
-int  source_fold(struct checker* ck, char* passes);
+void     resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
+void     resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg);
+uint64_t source_fold_bytes(void);
+int      source_fold(struct checker* ck, char* passes);
 /* Resolves d, a builtin's declaration or the type MonoTime, for the
  * builtins' signatures (lang/sys.c sys_init), and adds nothing to the
  * program: no program reaches these by it, and a later walk of d is a

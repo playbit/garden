@@ -374,8 +374,9 @@ flowchart LR
 
 Use a Pi 5 with [firmware support](https://www.raspberrypi.com/documentation/computers/config_txt.html)
 for `boot_arg1`, `set_reboot_arg1` and `kernel_watchdog_timeout`. First
-verify the [persistent KMS trial](#persistent-pi-5-store) from this
-revision. Keep a backup of the card. Leave the four trial files in
+verify the [editable desktop](#edit-and-restart-the-pi-desktop-locally)
+or the [fixed KMS desktop](#persistent-pi-5-store) from this revision.
+Keep a backup of the card. Leave the four matching trial files in
 `/boot/firmware` and start in Pi OS. From the Mac, run
 
 ```sh
@@ -399,8 +400,9 @@ ssh rpi5.local 'sudo -n reboot'
 Enable checks the recovery boot arguments and the saved files before
 replacing `config.txt`. The separate development `tryboot.txt` sets
 `set_reboot_arg1=71` so its next restart also selects Pi OS. Preserve
-that line when replacing the development files. Both desktops share
-`/garden.store` when built with `PI5_STORE=1`.
+that line when replacing the development files. Two images built with
+`PI5_STORE=1` share `/garden.store`. Two built with `PI5_STORE=installed`
+share the entire editable installation, including the boot selection.
 
 The firmware arms a 15-second watchdog for the Garden kernel handoff.
 Linux services it until the paired helper takes over, or indefinitely
@@ -422,25 +424,30 @@ private if paired. Archive it off the card before staging a replacement.
 
 ### Edit and restart the Pi desktop locally
 
-This is a separate development installation for the [standalone
-Pi](#standalone-pi-5-and-recovery). First set up and test recovery there.
-Keep its working `garden/`, `config.txt`, `tryboot.txt` and `/garden.store`.
-With the Pi running Raspberry Pi OS, prepare the development desktop once
-on the Mac.
+To boot your selected desktop at power-on, start in Pi OS with its
+original `config.txt`. Save any existing trial files first. For a board
+already using standalone Garden, [restore Pi OS](#standalone-pi-5-and-recovery)
+and archive the previous `garden/` directory before replacing its image.
+Preserve the stores. If an editable profile already exists, use the
+matching image and skip provisioning. Keep a separate backup of the
+whole private profile before installing a different foundation.
+
+On a fresh installation prepare the editable desktop once on the Mac.
 
 ```sh
 gmake pi5-kms PI5_STORE=installed
 sh host/pi5/provision.sh installed
-COPYFILE_DISABLE=1 tar -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt |
-  ssh rpi5.local 'cd /boot/firmware && grep -qx set_reboot_arg1=71 tryboot.txt && sudo -n tar -xf - && sync'
+COPYFILE_DISABLE=1 tar --no-xattrs -C _build/linux-pi5/boot -cf - garden8.img garden.cpio garden.txt tryboot.txt |
+  ssh rpi5.local 'cd /boot/firmware && test ! -e garden && sudo -n tar --no-same-owner -xf - && sync'
 ssh rpi5.local "sudo -n reboot '0 tryboot'"
 ```
 
-The last two commands replace the three **trial** files and start the
-trial. Keep the firmware marker in the existing `tryboot.txt`. A short
-press of the board button or an ordinary restart returns to Pi OS. From
-Pi OS, `sudo reboot '0 tryboot'` reopens the installed development
-desktop. A cold power-on still starts the standalone image.
+For a paired board add `PI5_DEBUG=1` to the build and copy from
+`_build/linux-pi5/debug/boot`. Verify Home, open local review, then
+press the board button to return to Pi OS. Complete the [standalone
+stage, recovery trial and enable steps](#standalone-pi-5-and-recovery)
+with those four files. A cold power-on now uses the installed store.
+Pi OS stays available through the board button.
 
 The bootstrap imports a private copy of the checkout, commits
 `sys.garden.main` to current and confirms it. Provisioning refuses to
@@ -456,7 +463,7 @@ offscreen bootstrap uses 4 GiB so the root build fits in Source's share.
 The compiler reads the stored closure, emits AArch64 and links with
 the bundled support objects. The C frontend still checks admission and
 the service supplies the startup grant. There is no LLVM executable in
-this Pi image. The standalone and recovery images are unchanged.
+this Pi image.
 
 To [measure a full Home build](measurements/pi5-native-home.md), change
 a value that affects the output each time. On UART, match the two
@@ -487,6 +494,21 @@ program may already be present, in which case there is no compiler job.
    The normal boot checks and fallback to the last good root still apply.
    The power button and paired reboot command still return to Pi OS.
 
+Selection also survives a full shutdown. On the next start a changed
+desktop has two attempts to confirm a live display. If its init exits
+or it hangs for 20 seconds before confirmation, Bedrock restarts the
+local services and retries without restarting Linux. After two failures
+it boots the last good desktop. Once that desktop shows a frame, init
+restores it as current so you can prepare a repair. The failed source
+revision remains editable. If the store cannot commit the restoration,
+the fallback still runs but selection stays unavailable.
+
+Rollback changes which build runs. Both builds open the same data.
+A [one-way schema change](source.md#updating-garden) can leave the
+previous build unable to read that data even if the new desktop fails
+before its first frame. Test such changes on an isolated copy of the
+profile.
+
 ```mermaid
 flowchart LR
     H[Home] -->|commit| G[Gateway]
@@ -502,6 +524,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
+    P[Cold start] -->|read selection| S
+    S -->|changed current| A[Start desktop]
+    A -->|first frame and ready| D[Confirm current]
+    A -->|first exit or timeout| A
+    A -->|second exit or timeout| R[Start last good desktop]
+    R -->|first frame and ready| U[Restore current]
 ```
 
 The unpaired image has no Ethernet operator. The optional
@@ -1932,6 +1960,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2319,8 +2348,8 @@ restarts, migrations, model admission and Home. It compares normalized
 benchmark and model output, panel checks, frame hashes and Sketch pixels
 across targets. See the separate reports in
 `_build/native/corpus/{,web/}results.json`. Executed cases also count as
-linked. Four build refusals compare complete diagnostics for a loan
-across cells, two persistent program launches and the 65th stack.
+linked. Three build refusals compare complete diagnostics for a loan
+across cells and two persistent program launches.
 The raw frontend comparison below covers check-only inputs.
 
 Both profiles use the Mac runner. The web runs use the private browser
@@ -2869,7 +2898,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone trials through installation](bedrock_plan.md#clone-installation-and-charging)
+[capability trials through drop](bedrock_plan.md#capability-drop-and-uncharging)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2901,13 +2930,19 @@ Memory clones that skip the check and retries after growth. Look for
 `admit` (exact fit), `short` (payer one byte short) and `grown_short`
 (parent one byte short after growth).
 
-The last two groups, `snapshot` and `memory`, time complete clones.
+The `snapshot` and `memory` groups time complete clones.
 Each runner fills 32,766 slots, checking each handle and comparing
 the final state with an independent prediction. The trial also checks
 generation wrap, Channel counts and the receiver record, a Space READ
 charge, refusal after two charges and a checked counter overflow in the
-private G record. Look for `reserve comparison passed` after all eight
-groups.
+private G record.
+
+The final groups, `drop_snapshot` and `drop_memory`, drop 32,766 clones
+in index order. The fixture checks the reversed free list, remaining
+source and share counts. Directed cases also cover dropping a stale
+handle before and after reuse, dormant reservations, last writers and
+Channel close signals. Look for `reserve comparison passed` after all
+ten groups.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -3531,9 +3566,9 @@ Waits on folders end when an entry comes, leaves, gets another name or goes
 with its folder, and when an alias leads to another folder.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
-a wait in each of the other nine sessions. The test first adds up the
-compiler's stack report, since a session without a data stack would end
-the service. It then brings a page fault for every installed inbox and an
+a wait in each of the other nine sessions. A session that finds no data
+stack would end the service, so [this one](../src/tests/fs_tight.g) keeps 16
+of the 64 out of reach. The test also brings a page fault for every installed inbox and an
 attachment on both roots at once, with every session waiting for a held
 transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.

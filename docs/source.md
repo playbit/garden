@@ -1374,8 +1374,9 @@ the running Bedrock.
    current gets two attempts when a valid alternative exists. The
    [boot Space contract](store.md#the-boot-space) governs exact selection,
    attempt write failure, confirmation, GPU ring return and restart on
-   first-cell exit. There is no hang timer. A hung root needs another
-   boot.
+   first-cell exit. The [installed Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
+   times out a counted attempt after 20 seconds. Elsewhere a hung root
+   needs another boot.
 5. **Return after confirmation.** `system=previous` asks the installed
    owner in good to restore its immediate predecessor before starting
    any program. This works between source systems with the same Bedrock

@@ -390,7 +390,19 @@ fn syntax data str, tx wchan arr byte = {
   sendbytes tx out[0..size]
 }
 
+-- Each keeps one of the 64 data stacks for the life of the cell. The stream
+-- in main takes one more that Source's compile_job does not. So a program that
+-- compiles here leaves the installed compiler four to spare. Running out there
+-- would end it in the middle of a build.
+global spare0 buffer byte
+
+global spare1 buffer byte
+global spare2 buffer byte
+
 fn main port cap Mailbox = {
+  push spare0 0
+  push spare1 0
+  push spare2 0
   let tx, rx = std.mailbox.split arr byte port
   var stream = direct_link.Input { rx = rx }
   try send tx (copy "R")

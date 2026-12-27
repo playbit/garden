@@ -1024,13 +1024,15 @@ int boot_root_source(void) {
     return boot_source(&selected);
 }
 
-uint32_t boot_root_flags(void) {
+uint32_t boot_root_flags(int installed_panel) {
     if (root_previous)
         return SYS_BOOT_WORDS_PREVIOUS;
-    if (boot_source(&selected) && root_slot == SYS_BOOT_SLOT_CURRENT && !root_by_system
-        && root_on_trial)
-        return SYS_BOOT_WORDS_PROMOTE;
-    return 0;
+    if (root_by_system || !boot_source(&selected) || !root_on_trial)
+        return 0;
+    uint32_t flags = root_slot == SYS_BOOT_SLOT_CURRENT ? SYS_BOOT_WORDS_PROMOTE : 0;
+    if (installed_panel && root_fallback)
+        flags |= SYS_BOOT_WORDS_PANEL;
+    return flags;
 }
 
 int boot_root_restarts(void) {

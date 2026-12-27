@@ -1,12 +1,10 @@
 $ check one.main
 = 0
-stacks 0
 fn one.main none
 fn lib.f none
 fn lib.g none
 $ check two.main
 = 0
-stacks 0
 fn two.main none
 fn lib.g none
 $ hash one.main

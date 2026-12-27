@@ -11,16 +11,9 @@
  * frames the emitter generates, and whether the program uses concurrency
  * at all, in which case main runs as the first coroutine.
  *
- * Then each root's stack need (lang.md 3, "Stacks are a coroutine's"): a
- * root's data stacks are its own, numbered from 0 like main's, and spawn coro takes
- * that many from the free list. What runs on them is the root's body and
- * everything inlined into it: a callee with block parameters, a callee that
- * suspends, and the blocks those call, each based above its caller's need
- * as lang/stacks.c bases a static callee; a plain callee runs on its static
- * stacks, which lie above everything the starter holds. The need is the
- * highest base plus need over that tree. Decision: nothing is analyzed for
- * liveness across suspension points: a coroutine's variable-size values
- * live on stacks no other coroutine runs on.
+ * Decision: nothing is analyzed for liveness across suspension points. A
+ * variable-size value keeps the data stack it claimed, which no other
+ * coroutine can claim while it waits (lang/cstack.c).
  *
  * Decisions where lang.md leaves a rule open are marked "Decision:". */
 #include <string.h>
@@ -69,9 +62,8 @@ static void walk_args(struct co* co, uint32_t a, uint32_t g) {
 }
 
 /* spawn coro f args and spawn cell f args: f's instance is a root. A root
- * spawn cell starts is the first coroutine of another cell of this binary,
- * with stacks from that cell's free list, as a root spawn coro starts has
- * here. spawn cell and spawn prog suspend: the spawner waits for the
+ * spawn cell starts is the first coroutine of another cell of this binary.
+ * spawn cell and spawn prog suspend: the spawner waits for the
  * cell's start (lang/crtbedrock.c g_spawn). */
 static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
@@ -343,54 +335,8 @@ int co_inlined(const struct co* co, uint32_t g) {
     return gn->kind == G_BLOCK || gn->nblocks != 0 || co->suspends[g];
 }
 
-/* Each root's need: over the stacks pass's order (callees before callers,
- * so its reverse has every caller before its callees), each node reached
- * from the root through inlined calls is based above its caller, and the
- * need is the highest base plus need. Bound: roots x nodes. */
-static void root_needs(struct co* co) {
-    struct checker* ck = co->ck;
-    struct stacks*  st = co->st;
-    for (uint32_t r = 1; r < ck->gnode_count; r++) {
-        if (!co->root[r]) {
-            continue;
-        }
-        for (uint32_t g = 1; g < ck->gnode_count; g++) {
-            co->rel[g] = UINT32_MAX;
-        }
-        co->rel[r] = 0;
-        const struct gnode* root = &ck->gnodes[r];
-        uint32_t            sig = ck->defs[root->def].type;
-        uint32_t result = type_subst(ck, type_results(ck, ty(co, sig)->b), root->bindings);
-        /* At completion the body's slots can hold the result. Only fields
-         * returned from elsewhere need copying into them. */
-        co->rneed[r] = tinfo_get(st, result, 0)->tuple_parts;
-        for (uint32_t i = st->order_count; i > 0; i--) {
-            uint32_t g = st->order[i - 1];
-            if (co->rel[g] == UINT32_MAX) {
-                continue;
-            }
-            uint32_t top = co->rel[g] + st->ginfo[g].need;
-            if (top > co->rneed[r]) {
-                co->rneed[r] = top;
-            }
-            for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
-                uint32_t to = ck->edges[e].to;
-                if (ck->edges[e].go || !co_inlined(co, to)) {
-                    continue;
-                }
-                if (co->rel[to] == UINT32_MAX || top > co->rel[to]) {
-                    co->rel[to] = top;
-                }
-            }
-        }
-    }
-}
-
 /* One line per instance and block that suspends, and one per root spawn coro
- * starts, with the root's stack need (lang.md 5): "suspends fn fetch need
- * 2", or "coro fn square need 0" for a root that never suspends, whose
- * need the free list still pays ("root" names a persistent root in the
- * stack report). */
+ * starts that never does (lang.md 5): "suspends fn fetch", "coro fn square". */
 static void report(struct co* co, struct out* out) {
     struct checker* ck = co->ck;
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
@@ -403,9 +349,6 @@ static void report(struct co* co, struct out* out) {
         }
         out_put(out, co->suspends[g] ? "suspends " : "coro ");
         report_name(co->st, out, g);
-        if (co->root[g]) {
-            out_printf(out, " need %u", co->rneed[g]);
-        }
         out_char(out, '\n');
     }
 }
@@ -417,7 +360,6 @@ uint32_t co_mark(struct co* co, struct checker* ck) {
     memset(co->direct, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->suspends, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->root, 0, sizeof(uint8_t) * ck->gnode_count);
-    memset(co->rneed, 0, sizeof(uint32_t) * ck->gnode_count);
     co->conc = ck->root && ck->defs[ck->root].kind == D_FN
             && ck->u->nodes[ck->defs[ck->root].node].a;
     co->has_go = 0;
@@ -488,7 +430,6 @@ uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct
     uint32_t errors = ck->errors;
     co->st = st;
     check_scrubbed(co);
-    root_needs(co);
     if (ck->errors == errors && out != NULL) {
         report(co, out);
     }

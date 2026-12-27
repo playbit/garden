@@ -328,8 +328,7 @@ records in functions that do not suspend: held in a suspending caller,
 the two records would be part of every coroutine frame of the cell. One
 function sends a request and another takes its reply, so the two byte
 arrays share a data stack, and a signature or a derived key comes back
-as a fixed array. A cell has 64 data stacks and a coroutine keeps its
-deepest chain's for life. The AP's account worker keeps its reservation
+as a fixed array. The AP's account worker keeps its reservation
 across Home restarts. Each pending account proof has a separate worker
 that ends when the proof completes or its Home binding closes.
 [Frame and stack cost](measurements/vault-signing.md#static-data)

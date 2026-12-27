@@ -163,6 +163,6 @@ C programs call through [cell/cell.h](../cell/cell.h): `hcall` for one op,
 `hcall_push` and `hcall_flush` for a batch in one doorbell, and wrappers
 such as `cell_mem_create`. It wraps the CQ as well.
 G programs reach them through the compiler's builtins.
-[The ABI, generated](lang.md#the-abi-generated) · [Data stacks](stacks.md#6-the-bedrock-boundary)
+[The ABI, generated](lang.md#the-abi-generated) · [Data stacks](stacks.md#7-the-bedrock-boundary)
 
 Bedrock serves every op in `dispatch` in [bedrock/cell.c](../bedrock/cell.c).

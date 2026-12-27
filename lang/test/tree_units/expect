@@ -1,6 +1,5 @@
 $ check main
 = 0
-stacks 0
 fn a.b.span none
 fn a.b.sizes none
 fn a.c.mixed none

@@ -45,8 +45,7 @@ def freeze(case, scratch):
 
 # Build errors with a reachable main. The file checker can also diagnose
 # unrelated declarations outside the closure supplied to this compiler.
-REFUSALS = {"lang.build_lend_local", "lang.build_persist_prog", "lang.build_prog_bind",
-            "layout.limit65"}
+REFUSALS = {"lang.build_lend_local", "lang.build_persist_prog", "lang.build_prog_bind"}
 
 
 def fixtures(names):
@@ -157,7 +156,7 @@ def exercise(rows, directory):
             else:
                 log = subprocess.check_output(["./run.sh", "incognito=1", binary],
                                               text=True, stderr=subprocess.STDOUT, timeout=90)
-                suite.output(log, expected, row.get("entry"), source=True)
+                suite.output(log, expected, row.get("entry"))
             row["status"] = "ran"
         except (AssertionError, subprocess.SubprocessError) as problem:
             row.update(status="failed", reason=str(problem))

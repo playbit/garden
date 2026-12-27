@@ -55,7 +55,7 @@ static uint32_t args_emit(
             xas(em, a, pt, v);
             temp_init(em, pt, v, args[count]);
             if (tinfo_get(em->st, pt, 0)->tuple_parts) {
-                local_tuple_parts(em, frame_top(em), a, 0, pt, args[count]);
+                tuple_parts(em, 0, NULL, pt, args[count]);
             }
             eline(em, "(void)%s;", args[count]); /* a parameter the body never reads */
             if (pt != 0 && !type_borrows(em->ck, pt)) {
@@ -120,14 +120,9 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     if (!is_unit(result)) {
         temp_new(em, result, out);
     }
-    uint32_t             mark = scope_mark(em);
-    const struct eframe* parent = frame_top(em);
-    uint8_t              dyn = parent->dyn;
-    uint32_t             rel = parent->rel_base + em->st->ginfo[parent->gnode].need;
-    struct eframe*       fr = frame_push(em, EF_INLINE, 0);
+    uint32_t       mark = scope_mark(em);
+    struct eframe* fr = frame_push(em, EF_INLINE, 0);
     fr->gnode = g;
-    fr->dyn = dyn; /* the inlined body runs on the caller's stacks, above its need */
-    fr->rel_base = rel;
     fr->result = result;
     fr->label = label_new(em);
     fr->saved_def = saved_def;
@@ -156,6 +151,8 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     ck->def = d;
     fr->def = d;
     eopen(em);
+    level_push(em, 0);
+    level_push(em, 1);
     for (uint32_t b = mark; b < em->bind_count; b++) {
         flag_declare(em, b);
     }
@@ -175,6 +172,9 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     }
     emit_body(em, g, out[0] != 0 ? out : NULL);
     handle_drops(em, mark); /* the parameters still held */
+    frame_leave(em, fr, out);
+    level_pop(em);
+    level_pop(em);
     eclose(em);
     if (fr->label_used) {
         eline(em, "L%u:;", fr->label);
@@ -217,6 +217,9 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
         return;
     }
     temp_init(em, r, call, out);
+    if (result_slots(em, r)) {
+        em->kept_call = n;
+    }
 }
 
 /* A call through a fn-typed parameter: the block bound to it, inlined
@@ -236,24 +239,21 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     if (!is_unit(result)) {
         temp_new(em, result, out);
     }
-    uint32_t             mark = scope_mark(em);
-    const struct eframe* parent = frame_top(em);
-    uint8_t              dyn = parent->dyn;
-    uint32_t             rel = parent->rel_base + em->st->ginfo[parent->gnode].need;
-    struct eframe*       fr = frame_push(em, EF_BLOCK, eb.lexical);
+    uint32_t       mark = scope_mark(em);
+    struct eframe* fr = frame_push(em, EF_BLOCK, eb.lexical);
     fr->result = result;
     fr->label = label_new(em);
     fr->saved_def = saved_def;
     fr->saved_stmt = saved_stmt;
     fr->def = eb.bdef;
     fr->gnode = eb.node; /* its stacks (lang/stacks.c) */
-    fr->dyn = dyn;       /* above the calling frame's need */
-    fr->rel_base = rel;
     snprintf(fr->dest, sizeof fr->dest, "%s", out);
     ck->def = eb.bdef;
     ck->stmt = eb.bstmt;
     uint32_t l = params;
     eopen(em);
+    level_push(em, 0);
+    level_push(em, 1);
     if (blk->a == 0 && l != 0) {
         if (varsize(em, ty(em, l)->a)) {
             param_bind(em, 0, "it", ty(em, l)->a, block, args[0]);
@@ -274,6 +274,9 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     }
     emit_stmts(em, block, out[0] != 0 ? out : NULL, result, 0);
     handle_drops(em, mark); /* the parameters still held */
+    frame_leave(em, fr, out);
+    level_pop(em);
+    level_pop(em);
     eclose(em);
     if (fr->label_used) {
         eline(em, "L%u:;", fr->label);
