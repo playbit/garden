@@ -49,10 +49,11 @@ A conditional claim needs no extra bookkeeping, because an untaken branch
 leaves its bit clear in the owner's mask. Globals hold their stacks from the
 start. Persistent roots, scheduler slots and native stacks are unchanged.
 
-**Pages.** Giving a stack back also sets its bit in `cell_stack_freed`. Before
-the cell sleeps, and before its pool asks for RAM, it offers the pages of
-those stacks to Bedrock. A stack reused before that keeps its pages, with
-no call to Bedrock. The mapping protocol is unchanged ([Data stacks](stacks.md)).
+**Pages.** Every wait of the cell offers the pages of the stacks that hold no
+value to Bedrock, and so does its pool before it asks for RAM. A freed stack
+that held a large value is offered at once. A stack reused before that keeps
+its pages, with no call to Bedrock. The mapping protocol is unchanged
+([Data stacks](stacks.md)).
 
 **Running out.** The claim ends the cell and says where:
 
@@ -66,34 +67,57 @@ globals on stacks, and one function that holds more than 64 values.
 A measured peak covers only the schedules that ran. Before production, a
 program that must not run out needs a bound that holds for every schedule.
 
-**Warm reuse.** `cell_stack_activate` keeps up to four pages of the value
-before, and withdraws an offer that Bedrock has not used without a call.
-A destination in a coroutine still keeps no pages, since it can wait for
-long before its first write.
+**Warm reuse.** A new value keeps up to 16 pages of the one before it. Beyond
+those, the live values of a cell keep up to 512 pages together. Coroutines and
+ordinary calls have the same rule, so `may_wait` is gone from both emitters.
 
 ## Native G
 
-The native compiler already numbers a function's stacks as a stack of its own:
-a scope's bindings are below the temporaries of its statements
-(`placement.uses`, `source.homes`). The numbers stay. What changes is what
-one means.
+Each function has one byte in its machine frame for every value that can own
+a stack, its *places*. 0 is none, otherwise the stack's number plus one. The
+numbers that `placement.uses` and `source.homes` give a function's values now
+index these bytes. A coroutine has a machine stack of its own, so its places
+need no other home.
 
-| Today | Here |
+```mermaid
+sequenceDiagram
+    participant A as caller (places)
+    participant R as lang/native/stack.c
+    participant B as make (places)
+    A->>B: make 7
+    B->>R: app_stack &places[0]
+    R-->>B: claims stack 0, places[0] = 1
+    B->>R: app_leave places, result
+    Note over R: result lies on stack 0, so kept = {0}
+    B-->>A: pointer into stack 0
+    A->>R: app_fill &places[0], pointer
+    Note over R: stack 0 is kept and the place is empty:<br/>the place takes it, no copy
+    A->>R: app_leave places, no result
+```
+
+| Call | What it does |
 |---|---|
-| Home `h` is stack `base + h`, base a constant or the task's | Home `h` is an entry of a map in the function's frame: the claimed stack, or none |
-| `app_stack` and `app_place` take a number | They take the entry, and claim when it holds none |
-| Nothing is given back before a coroutine ends, except a buffer at the end of a unit block | The end of a statement or scope gives back every entry above its mark |
-| A call's result lies above the caller's stacks | The callee leaves the result's stacks in `app_kept`. The caller's statement takes them into an entry of its own depth |
-| `spawn coro` finds a run of `need` stacks | The task owns the stacks of its arguments and then of its result |
+| `app_stack place, buffer` | The place's stack. Claims the lowest free one when the place has none |
+| `app_fill`, `app_place`, `app_tuple_part` | The same, then the value. An empty place takes a kept result over |
+| `app_stack_idle place` | A scope's buffer ends: give the stack back |
+| `app_leave places, n, result, words` | A function ends: give back every place, except stacks that the result's address or words lie on |
 
-A coroutine has a machine stack of its own, so its maps need no heap frame.
+A global's place is its number. A null result means that all 64 stacks hold a
+value. The generated code checks it and names the function and statement. A
+task keeps its arguments' stacks in one mask and its result's in another, and
+`spawn coro` reserves nothing. One body serves a function wherever it is called.
+
+A value that is not a scope's buffer keeps its stack until its function
+returns. The C path gives a temporary's back at the end of its statement, so
+native G can use more stacks at once than the C path does.
 
 ## Steps
 
-1. **C path.** Claims and releases in the emitter. *Works on the cases below.*
-2. **Compare every program** built by both compilers: output, size, speed.
-3. **Native G.** The same rules in `src/sys/compiler`, also from source.
-4. **Decide** from the measurements.
+1. **C path.** Done.
+2. **Compare every program** that both compilers build. Done for behavior.
+3. **Native G**, from source. Works. The checked route in
+   [export.c](../tests/compiler/export.c) is not converted.
+4. **Measure**: size, speed, stacks in use, pages, build time. *Under way.*
 5. **Switch**, and delete whole-graph placement, held-across-wait offsets,
    per-root needs, consecutive-run searches and relative bases together.
 
@@ -102,12 +126,20 @@ statement ends, is a later step with its own comparison.
 
 ## Reproduce
 
-Needs a finished `gmake` in this worktree.
+Check out `claude/live-data-stacks` in a worktree of its own and run `gmake`.
+Every program that build makes uses live stacks, Home and the filesystem
+included. To build one program again:
 
 ```sh
-gmake _build/lang
 tools/build-app.sh tests.live_parked.main
 ./run.sh _build/tests/live_parked.g.bin
+```
+
+Compile it from source with the native compiler, in a cell:
+
+```sh
+python3 -B tests/compiler/build.py tests.live_parked.main
+./run.sh _build/native/programs/tests.live_parked.main.bin
 ```
 
 | Case | Test |
@@ -121,5 +153,9 @@ tools/build-app.sh tests.live_parked.main
 Removing one `g_give` from the C of `live_lifetimes` makes it run out in 10
 of 12 tries. `main` cannot run it: `stacks: spawn coro hold needs 1, none left`.
 
-Still to cover: warm reuse against a sibling's quota, and every case under
-native G, also compiled from source.
+Warm reuse against a sibling's quota is `tests.co_share` and `tests.co_tail`.
+
+Native G on `main` refuses three forms that `live_lifetimes` uses: a tuple that
+carries a record with borrowed parts, `drop` of a buffer of tasks, and its
+select. The rest of that file passes natively with those forms rewritten. The
+compiler built by itself this way compiles itself again to the same bytes.

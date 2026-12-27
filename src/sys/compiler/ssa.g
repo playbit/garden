@@ -1,7 +1,7 @@
 -- IDs begin at 1. A block owns values[first..end] in evaluation order,
 -- starting with its phis. Each phi pairs values a,b with edges p,q
 -- using predecessor IDs c,d. A loop's second predecessor is its latch.
-const BLOCKS int = 1536
+const BLOCKS int = 2048
 
 const LABELS int = BLOCKS + 1
 const WORDS int = (BLOCKS + 63) / 64
