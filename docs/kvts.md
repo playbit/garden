@@ -285,15 +285,16 @@ wakes the transport for each. Nothing polls.
 | 12 `GONE` | slot u32 | The contents just asked for were given up here with a closed branch. |
 
 **Contents first.** A save becomes visible only when all of it can be read. A
-v8 payload carries its contents. For any other record the receiving owner
-looks for each file's contents and asks for the first it lacks, unless the
-record changed nothing. The sender's owner reads them only if its grant allows the record, and the record or a save
-it builds on brought them. For an earlier save the grant has to allow that save's
-own record too. The receiver checks them against their Blob ID and tries the
-record again, or asks for its next contents. The sender holds back the records behind
-it until it can be read there. Contents whose record never lands stay on the
-receiver's disk, so an admitted writer can fill it. A receiver that already
-has contents does not ask, which tells a peer that knows a descriptor so.
+v8 payload carries its contents. For any other record the receiving owner looks
+for each file's contents and asks for the first it lacks, unless the record
+changed nothing. The sender's owner reads them only if its grant allows the
+record, and the record or a save it builds on brought them. For an earlier save
+the grant has to allow that save's own record too. The receiver checks them
+against their Blob ID and tries the record again, or asks for its next
+contents. The sender holds back the records behind it until it can be read
+there. Contents whose record never lands stay on the receiver's disk, so an
+admitted writer can fill it. A receiver that already has contents does not ask,
+which tells a peer that knows a descriptor so.
 
 **Contents that a closed branch gave up.** Alice closes Notes, and her full
 disk [gives up](file_system.md#branches-of-a-project) its files. The saves on Notes
@@ -317,17 +318,17 @@ stay, since other records can follow them.
 - Carol never believes it of Main, which can't be closed. She refuses such a
   record, and can still get it from somebody who has the files.
 - Ben was away. He still has the files, saved more on Notes, and goes on with
-  that on a new branch. When the new branch reaches Alice, her owner finds
-  that it needs files she gave up, and asks Ben for them with `WANT` before it
-  shows the branch. It does the same for a save that brings the work of a
-  closed branch to Main. Ben's grant has to name who wrote those files, even if
-  Alice has that writer's records already. Without it Ben refuses, and the
-  record and all that follows it stay with him until a later link names the
-  writer. Alice's grant has to name the writer too, or she refuses the records
+  that on a new branch. When the new branch reaches Alice, her owner finds that
+  it needs files she gave up, and asks Ben for them with `WANT` before it shows
+  the branch. It does the same for a save that brings the work of a closed
+  branch to Main. Ben's grant has to name who wrote those files, even if Alice
+  has that writer's records already. Without it Ben refuses, and the record and
+  all that follows it stay with him until a later link names the writer. The
+  same holds for a `GONE`, and for files that Alice wrote herself on an earlier
+  mount. Alice's grant has to name the writer too, or she refuses the records
   that Ben then offers again. It doesn't decide about the files. She asks only
-  for contents that a record she has taken names, and checks them against its
-  Blob ID. The same holds for a `GONE`, and for files that Alice wrote
-  herself on an earlier mount.
+  for contents that a record names which she has taken or which her grant
+  allows, and checks them against its Blob ID.
 - A small save does not hold back the ones behind it. If `WANT` answers one of
   those, the sender offers it again and waits this time.
 
