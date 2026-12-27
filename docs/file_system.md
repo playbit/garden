@@ -1464,16 +1464,21 @@ sequenceDiagram
   ordinary body, a kind or an alias on an entry returns `Invalid`, and a
   save this journal lacks `Missing`.
 - **Devices that work apart can leave an entry several assignments.** The
-  branch then shows all their saves together, resolved file by file. `head`
-  on the open entry returns each assignment, in the same order on every
-  device that has the same ones. Another one can come in anywhere. Where
-  files are only right as a set, give the set an entry of its own and read
-  one assignment of it with `exact`, not the branch. Its `descriptor[32..64]` is the digest of the
-  revision it selects, and equal ones select the same, as after the same
-  fast-forward on two devices. The entry's own `info` names only one, so
+  branch then shows all their saves together, resolved file by file.
+  `head` on the open entry returns each assignment, oldest first in event
+  order, which is the same on every device that has the same ones. The
+  `descriptor[32..64]` of an assignment is the digest of the revision it
+  selects, and equal ones select the same, as after the same fast-forward
+  on two devices. The entry's own `info` names only the last one, so
   review what `selected` returns. The next save or publication there
   replaces them all. With more than three saves to join, `selected` and
   `publish` return `Full` until somebody saves on the branch.
+- **Files that are only right as a set need an entry of their own.** Read
+  the assignment that `info` names with `exact`, not the branch, which can
+  show one file from each author. An assignment made with knowledge of the
+  others comes after them. A concurrent one that arrives later can still
+  take its place, so a reader that must not switch keeps the digest it
+  chose.
 - **An entry retains everything its revision contains.** To pin a
   revision, give it an entry. A copied digest retains nothing. When the
   disk is full the service removes file bodies that no entry's revision
