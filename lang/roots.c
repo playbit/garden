@@ -936,11 +936,13 @@ static uint32_t bind_new(
     memset(wb, 0, sizeof *wb);
     /* A parameter's value stays on its caller's stack (arg_borrows), unless
      * the body writes it through a view (lang/expr.c param_keep). A task
-     * outlives the call that starts it, and the program has no caller. */
+     * outlives the call that starts it, the program has no caller and an
+     * initializer no stack for a copy (walk_global). */
     uint32_t name = tok != 0 ? tok : at(st, node)->tok;
     int      lent =
-        (kind == WB_BLOCK_VAL
+        ((kind == WB_BLOCK_VAL && st->inst != 0)
          || (kind == WB_PARAM_VAL && !st->co->root[st->gnode]
+             && !st->ck->gnodes[st->gnode].init_args
              && st->ck->gnodes[st->gnode].def != st->ck->root))
         && !param_kept(st, name);
     if (kind == WB_BLOCK_VAL) {
@@ -2323,7 +2325,7 @@ static int local_apart(struct stacks* st, uint32_t first, uint32_t list, uint32_
         if (k == TY_FN) {
             return 0;
         }
-        if (k == TY_SLICE || (!ty(st, want)->has_var && !reaches_out(st, want))) {
+        if (!ty(st, want)->has_var && !reaches_out(st, want)) {
             continue;
         }
         uint32_t r = place_root(st, a);
@@ -2445,18 +2447,9 @@ static uint32_t walk_args(
             uint32_t pos =
                 held != NULL && pt != 0 && !type_borrows(st->ck, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
-            if (kind == ARGS_CALL && (pos & P_MOVE) && is_varsize(st, ntype(st, a))
+            if (kind == ARGS_CALL && st->inst != 0 && (pos & P_MOVE) && is_varsize(st, ntype(st, a))
                 && !arg_borrows(st, a, first, sig))
             {
-                if (st->gnode == 0) { /* an initializer has no stacks (walk_global) */
-                    check_error(
-                        st->ck,
-                        E_STACKS,
-                        "Stacks",
-                        "a copy of %s has no stack",
-                        type_str(st->ck, ntype(st, a), buf));
-                    continue;
-                }
                 st->items[item_add(st, 0, a, stack_take(st, 1), 0)].copy = 1;
             }
             /* Unlike a call, a spawn consumes its arguments together. */

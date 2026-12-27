@@ -1152,7 +1152,7 @@ places.
 
 A parameter that its function writes through a view is copied onto a stack of
 the function's own. So are all parameters of `main` and of a function that
-`spawn` also starts.
+`spawn` also starts or a global's initializer calls.
 
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice

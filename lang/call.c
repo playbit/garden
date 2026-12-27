@@ -419,9 +419,12 @@ static uint32_t call_result(
 /* Reading a later global can check its initializer first. Keep the
  * diagnostic at the first ordinary caller in program order. */
 static void initializer_call(struct checker* ck, uint32_t g, int start) {
-    if (!g || ck->gnode || !ck->def || ck->defs[ck->def].kind != D_GLOBAL)
+    if (!g || !ck->def || ck->defs[ck->def].kind != D_GLOBAL)
         return;
     struct gnode* gn = &ck->gnodes[g];
+    gn->init_args = 1;
+    if (ck->gnode)
+        return; /* in a block */
     gn->init = 1;
     if (start == 1)
         gn->init_coro = 1;

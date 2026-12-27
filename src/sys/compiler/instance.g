@@ -29,6 +29,7 @@ type Function = rec
   wide bool,
   far bool,
   started bool,
+  initializes bool,
   suspends bool,
   next u32
 
@@ -2598,6 +2599,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
         if sized_part || part == StackResult then return true
       }
       types.Slice => {
+        if part == TupleRoots then types.append_field t work lex.MAX x.a
         if part == StackResult || part == InlineSlice || part == VariableSize && depth != 0 then return true
       }
       _ => { }
@@ -6546,9 +6548,10 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 }
 
 -- The program, one past its definition, and a started function have no
--- caller whose stacks outlive them. They copy their variable-size parameters.
+-- caller whose stacks outlive them. They copy their variable-size parameters,
+-- and so does one that a global's initializer calls, which has no stacks in C.
 -- Any other function copies only those it writes through a view (lending.kept).
-fn copies_parameters q ref Queue, f Function -> bool = f.started || f.member + 1 == q.program
+fn copies_parameters q ref Queue, f Function -> bool = f.started || f.initializes || f.member + 1 == q.program
 
 -- Drain each declaration's calls before starting the next body.
 -- Discovery order selects the final instance after name erasure.
@@ -6614,6 +6617,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
     if d.roles & resolve.LIVE != 0 then {
       let target = ref q.functions[int edge.target - 1]
       target.live = true
+      target.initializes = true
       if tree.nodes[int edge.node].kind == parse.Prefix then target.started = true
     }
     if calls.len != 0 && edge.node != 0 then calls[int edge.node] = edge.target

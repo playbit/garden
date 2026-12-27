@@ -28,7 +28,7 @@ fn apart t ref types.Table, tree ref types.Source, locals slice instance.Local, 
     let param = t.items[int list]
     let kind = instance.payload_kind t param.a
     if kind == types.Function then return false
-    let writes = kind == types.Ref || kind == types.View || kind != types.Slice && (t.items[int param.a].variable || instance.contains t tree param.a instance.TupleRoots)
+    let writes = kind == types.Ref || kind == types.View || t.items[int param.a].variable || instance.contains t tree param.a instance.TupleRoots
     if writes then {
       let name = root tree arg
       if name == 0 then return false

@@ -277,6 +277,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 8);
             info->size = 16;
             info->has_ref = 1;
+            info->tuple_root = in->tuple_root; /* a view's elements, for local_apart */
             info->has_slice = 1;
             if (in->shape != SH_FIXED) {
                 tinfo_error(

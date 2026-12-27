@@ -19,7 +19,8 @@
 -- run: an inlined result 1 3 13 21
 -- run: a generic function's block 1 91 9
 -- run: tried 1
--- run: a reference in a tuple 1
+-- run: a reference in a tuple 1 1
+-- run: in an initializer 1
 -- A variable-size argument is read where its caller has it, unless the
 -- call can change it there first (docs/lang.md 3, "Data stacks"): through
 -- a reference to it, in a block, or as a global. Its caller copies those,
@@ -99,6 +100,18 @@ fn through v Row, pair opt T -> int = {
   r.n = n
   v.n
 }
+fn one x T -> arr 1 T = {
+  var a = arr 1 T
+  a[0] = x
+  a
+}
+fn among v Row, all slice T -> int = {
+  let n, r = try all[0]
+  r.n = n
+  v.n
+}
+global direct_row Row = row 1
+global kept_direct int = seen direct_row (ref direct_row)
 fn main = {
   var v = row 1
   let a = referenced v (ref v)
@@ -187,5 +200,10 @@ fn main = {
   if let n = tried () then print "tried " n "\n"
   v = row 1
   let pair = Some (both 2 (ref v))
-  print "a reference in a tuple " (through v pair) "\n"
+  print "a reference in a tuple " (through v pair)
+  v = row 1
+  let all = one (Some (both 2 (ref v)))
+  print " " (among v all) "\n"
+  assert direct_row.n == 5
+  print "in an initializer " kept_direct "\n"
 }
