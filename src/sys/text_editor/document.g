@@ -69,9 +69,10 @@ fn plain data str -> bool = {
   std.ui.edit.holds data[start..data.len]
 }
 
--- Two people can save the same bytes. That leaves one text.
+-- Two people can save the same bytes. That leaves one text. The file's own
+-- description can be of any of its heads, so every head is compared.
 fn alone s ref std.fs.Session, file std.fs.Result -> std.fs.Status = {
-  var i = 1
+  var i = 0
   loop {
     use std.fs
     let status, head = fs.head s file.file i
