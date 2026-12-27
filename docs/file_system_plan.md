@@ -42,6 +42,38 @@ ten sessions](running.md#waiting-for-a-file-to-change) under load.
 Replace the test's static stack sum only when actual peak demand and
 exhaustion are covered.
 
+### What data stacks shaped
+
+These choices in the filesystem exist only to fit 64 data stacks. Undo each
+once the trial's result lands. With ten sessions the service budgets 62 and
+the peer 64. The last column is what the choice saves today, found by undoing
+it alone at `c2d905eb7` and adding up the report as `tests/fs-wait.py` does.
+
+| Choice today | Without the limit | Saves |
+|---|---|---:|
+| [`SESSIONS`](../src/sys/fs.g) is 10 | Channel records and memory decide | 1 a session |
+| An archive being staged and the branch view last used share [`projection.otherrows` and `otherheads`](../src/sys/fs/projection.g) | Each has its own | 2 |
+| [`group_wire`](../src/sys/fs/group_wire.g) reads a trailer in two steps, `trailerof` and `link` | One function returns the trailer and its parents | 0, and 1 in the peer |
+| [`epochs.settle`](../src/sys/fs/epochs.g) is apart from `project` | It is part of `project` | 0 |
+| [`collection.remember`](../src/sys/fs/collection.g) fills buffers of `settle` | It has its own | 0 |
+| [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it | not counted |
+| A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits | not counted |
+
+The two that save nothing alone can go before the trial ends. Keep rows, facts
+and edits borrowed in the resolver, which also saves copies. One
+[transfer worker](../src/sys/fs/shared.g) holds five stacks, and one Blob
+stream needs its requests in order anyway.
+
+**Workloads for the trial.** Each boots from a fresh disk and ends by itself.
+Run them unchanged before and after, for the copying work and for both compilers.
+
+| Command | What it demands |
+|---|---|
+| `python3 -B tests/fs-wait.py` | All ten sessions in use, abandoned waits, and [every receiver's message in one turn](../src/tests/fs_records.g). Add `--measure` for close and wake times. |
+| `python3 -B tests/fs-replicas.py` | The deepest calls: a received save is projected for several branches while its files arrive. Guests are cut, and records come reversed and twice. |
+| `python3 tests/fs-local.py` | [Projects at their limits](../tests/fixtures/fs-store/fs_full_project.g), and disks that fill. |
+| `python3 -B tests/fs-replica-timing.py` | A small edit until the other Garden has read it, for before and after. |
+
 ## Versioned directories
 
 **M12–13 target.** A [project](source_plan.md#versioned-project-directories)
