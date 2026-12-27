@@ -374,12 +374,12 @@ fn next offset int, total int -> int = if offset == 0 && total <= NAMESPACE_MAX 
 fn put out ref buffer byte, bytes str = { for b in bytes { push out b } }
 
 -- The source request with the piece of text at offset, without a header.
-fn piece kind SourceOp, flags u32, name str, text str, offset int -> buffer byte = {
+-- digest is the whole text's SHA-256.
+fn piece kind SourceOp, flags u32, name str, text str, digest arr 32 byte, offset int -> buffer byte = {
   var out = buffer byte
   let whole = text.len <= NAMESPACE_MAX
   let end = next offset text.len
   let size = end - offset + (if whole then 0 else PIECE)
-  let digest = sha256 text
   var a = AskSource { kind = MsgSource, op = kind, flags = (if whole then flags else flags | SOURCE_CHUNK), text = u32 size, base = digest }
   if !address (ref a) "" "" name "" then return out
   put (ref out) (encode a)[8..1384]
@@ -403,15 +403,15 @@ fn message kind MessageKind, first str, rest str -> buffer byte = {
 }
 
 -- The message that asks for a review of sys.review's text.
-fn review text str, offset int -> buffer byte = message MsgSource "" (piece SourceReview 0 "" text offset)
+fn review text str, digest arr 32 byte, offset int -> buffer byte = message MsgSource "" (piece SourceReview 0 "" text digest offset)
 
 -- The message that starts a program from exactly these files, as the bytes
 -- that a review shows as its candidate. Nothing is installed or committed.
 -- The program gets temporary storage and no access to the project, as a
 -- draft's does. The last piece carries the START, which answers as launch
 -- does.
-fn preview program str, files str, offset int -> buffer byte = {
-  let q = piece SourceDerive SOURCE_LINK program files offset
+fn preview program str, files str, digest arr 32 byte, offset int -> buffer byte = {
+  let q = piece SourceDerive SOURCE_LINK program files digest offset
   if next offset files.len < files.len then return message MsgSource "" q
   message MsgStart (encode AskStart { kind = MsgStart, flags = CLIENT })[8..280] q
 }

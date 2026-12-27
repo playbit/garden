@@ -171,12 +171,16 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
         return status;
     if (q->flags & SOURCE_LINK) {
         /* START binds the artwork in this gateway turn, before COLLECT can
-         * reach it. Nothing keeps the selection afterwards. */
+         * reach it. The selection's objects stay as an unpinned cache. */
         char              name[DEF_STR_MAX];
         enum share_result walked =
             graph_begin(g) ? share_walk(g, root, &closure, name) : SHARE_ERROR;
         graph_end(g, 0);
-        if (walked != SHARE_OK || (closure.assets.count && !hold_directory_assets(&closure.assets)))
+        if (walked != SHARE_OK) {
+            out_put(g->err, "source: the selected definition is not a program\n");
+            return 2;
+        }
+        if (closure.assets.count && !hold_directory_assets(&closure.assets))
             return 2;
         return source_build(g, q, NULL, root);
     }

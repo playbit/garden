@@ -58,12 +58,13 @@ fn tell g ref std.gateway.Gateway, message str -> Answer = {
 }
 
 fn ask g ref std.gateway.Gateway, text str = {
+  let digest = sha256 text
   var sent = 0
   loop {
-    let r = tell g (std.gateway.review text sent)
+    let r = tell g (std.gateway.review text digest sent)
     sent = std.gateway.next sent text.len
     if sent == text.len then {
-      sys.review.compared (sha256 text) r.status
+      sys.review.compared digest r.status
       return
     }
     assert r.status == std.gateway.SOURCE_CONTINUE
@@ -71,9 +72,10 @@ fn ask g ref std.gateway.Gateway, text str = {
 }
 
 fn run g ref std.gateway.Gateway, set str -> Answer = {
+  let digest = sha256 set
   var sent = 0
   loop {
-    let r = tell g (std.gateway.preview "app.main" set sent)
+    let r = tell g (std.gateway.preview "app.main" set digest sent)
     sent = std.gateway.next sent set.len
     if sent == set.len then return r
     assert r.status == std.gateway.SOURCE_CONTINUE
@@ -108,29 +110,39 @@ fn revisions bindings str = {
 -- What Home may not ask for, and a selection that is not what it says.
 fn refusals g ref std.gateway.Gateway, set str, large str = {
   use std.gateway
-  assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive 0 "app.main" set 0))).status == REFUSED
-  assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" set 0))).status == REFUSED
+  assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive 0 "app.main" set (sha256 set) 0))).status == REFUSED
+  assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" set (sha256 set) 0))).status == REFUSED
   let last = gateway.next 0 large.len
-  assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" large last))).status == -1
-  let q = gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" set 0
+  assert (tell g (gateway.message gateway.MsgSource "" (gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" large (sha256 large) last))).status == -1
+  let q = gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "app.main" set (sha256 set) 0
   let share = gateway.AskStart { kind = gateway.MsgStart, flags = gateway.CLIENT, rammib = 64 }
   assert (tell g (gateway.message gateway.MsgStart (encode share)[8..280] q)).status == -1
   let grants = gateway.AskStart { kind = gateway.MsgStart, flags = gateway.CLIENT | 2 }
   assert (tell g (gateway.message gateway.MsgStart (encode grants)[8..280] q)).status == -1
-  var other = gateway.preview "app.main" set 0
+  var other = gateway.preview "app.main" set (sha256 set) 0
   other[other.len - 9] = other[other.len - 9] ^ 1
   let changed = tell g other
+  let named = tell g (gateway.preview "weather" set (sha256 set) 0)
+  assert named.status < 0 && named.incarnation == 0 && sys.review.said.len > 0
   assert changed.status < 0 && changed.incarnation == 0
   print "review: refused what Home may not ask for\n"
 }
 
--- The refs and sessions that Source has.
+-- The refs, sessions and installed roots that Source has.
 fn kept g ref std.gateway.Gateway -> buffer byte = {
-  assert std.gateway.source g std.gateway.SourceSessions 0 "" "" "" "" ""
-  assert (answer g).status == 0
   var out = buffer byte
-  sys.review.put (ref out) sys.review.answer
+  for i in 0..2 {
+    assert std.gateway.source g (if i == 0 then std.gateway.SourceSessions else std.gateway.SourceInstalled) 0 "" "" "" "" ""
+    assert (answer g).status == 0
+    sys.review.put (ref out) sys.review.answer
+  }
   out
+}
+
+fn lines text str -> int = {
+  var n = 0
+  for b in text { if b == 10 then n = n + 1 }
+  n
 }
 
 -- One revision against itself has nothing to ask, and names its programs.
@@ -142,8 +154,8 @@ fn alone bindings str = {
 -- Once the Mac imported the libraries, plan a candidate, check it and run
 -- it. A person edits it, and what was reviewed stays what runs. The edit
 -- runs too once it is checked, and so does Main as it is, with nothing
--- published. One that does not check cannot run. Source keeps nothing of
--- any of them.
+-- published. One that does not check cannot run. Source gets no ref,
+-- session or installed root from any of them.
 fn main startup rchan std.gateway.Boot = {
   use sys.review
   let opened = std.gateway.open startup
@@ -201,6 +213,9 @@ fn main startup rchan std.gateway.Boot = {
   review.put (ref bad) review.revisions[broken.start..broken.end]
   let r = run g bad
   assert r.status < 0 && r.incarnation == 0 && review.said.len > 0
+  weather review.CANDIDATE bindings "10\n\nfn odd a Lost = {}" "5" LARGE
+  ask g (review.request (source_review.none ()))
+  assert review.outcome == review.Unchecked && lines review.said == 1
   let after = kept (ref g)
   assert review.same before after
   print "review: passed\n"

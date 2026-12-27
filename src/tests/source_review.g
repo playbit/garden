@@ -41,12 +41,13 @@ fn one key arr 32 byte -> sys.review.Picks = {
 fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
   use sys.review sys.gateway.service
   let body = review.request picks
+  let digest = sha256 body
   var out = sys.gateway.Output { }
   let began = monotime ()
   var r = service.SourceReply { }
   var sent = 0
   loop {
-    let payload = std.gateway.review body sent
+    let payload = std.gateway.review body digest sent
     r = service.source.call state out payload[8..payload.len]
     sent = std.gateway.next sent body.len
     if sent == body.len then break
@@ -64,7 +65,7 @@ fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
     }
     state.service.answers.ready = Some reply
   }
-  review.compared (sha256 body) r.status
+  review.compared digest r.status
   print "review: status " r.status ", " review.items.len " items, " (review.open ()) " open, " body.len " bytes, " (int spent / 1000) " us\n"
   if review.said.len > 0 then print review.said[0..review.said.len]
   r.status
