@@ -84,7 +84,11 @@ fn keep = {
   changed = false
 }
 
+-- How many times the field took a text from the file.
+global taken int
+
 fn accept = {
+  taken = taken + 1
   keep ()
   assert std.ui.set (ref field) text saved
   loaded = true

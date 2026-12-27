@@ -82,6 +82,15 @@ fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
   }
 }
 
+-- The file holds another text than the one Restore knows, and the draft
+-- is that text. An answer on its way is about neither.
+global stale bool
+
+fn reopen = {
+  any = false
+  stale = busy
+}
+
 -- Make a press that waited, then say whether the draft needs a check.
 -- One runs at a time, and the draft can change meanwhile. The window's
 -- loop calls this each time round, since an undo can bring back the
@@ -90,16 +99,21 @@ fn ask -> bool = {
   step ()
   if !document.loaded || busy || checked () then return false
   trim asked
-  for b in draft () { push asked b }
+  for b in (if any then draft () else document.saved[0..document.saved.len]) { push asked b }
   busy = true
   true
 }
 
--- The first text is the original until the caller brings another.
+-- The first text is the file's own, whatever was typed meanwhile. It is
+-- the original until the caller brings another.
 fn take = {
   let c = try answer
   answer = None
   busy = false
+  if stale then {
+    stale = false
+    return
+  }
   now = c
   seen = asked
   if !any then {
@@ -231,6 +245,12 @@ fn controls = {
     for i in 0..names.len {
       ui.key (1000 + i)
       ui.box { w = ui.FILL, gap = 6 } { control names[i] }
+    }
+  }
+  for row in now.rows {
+    if row.form == compiler.constants.Refused then {
+      ui.text "Only this file was checked. What it uses from elsewhere may be fine there." DIM
+      break
     }
   }
   if now.fault.len > 0 then ui.para now.fault INK

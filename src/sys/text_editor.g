@@ -25,6 +25,10 @@ fn observe supplied std.fs.Session, requests rchan std.fs.Token, replies wchan s
   for revision in requests { if !send replies (std.fs.wait s document.target revision) then return }
 }
 
+-- A G file's numbers get controls (controls.g). The compiler that checks
+-- them gets the text and no file. Without it this edits text as before.
+fn source -> bool = name.len > 2 && std.ap.equal name[name.len - 2..name.len] ".g"
+
 -- A key for the old field can follow the frame acknowledgement
 -- or arrive during the read. Give it the old selection.
 fn main request Open = {
@@ -37,10 +41,22 @@ fn main request Open = {
   let reply, updates = channel fs.Status 1
   let watch = fs.Session { q.watch.tx, q.watch.rx, false }
   let _ = spawn coro observe watch requests reply
+  let asks, checks = channel bool 1
+  let done, finished = channel bool 1
+  let _ = spawn coro controls.checker name checks done
+  controls.source = true
+  var taken = 0
   var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
   status = document.refresh (ref s)
   loop {
+    if source () then {
+      if taken != document.taken then {
+        taken = document.taken
+        controls.reopen ()
+      }
+      if controls.ask () then try send asks true
+    }
     if !sleeping && !check then if let seen = document.seen then {
       try send ask seen
       sleeping = true
@@ -72,6 +88,11 @@ fn main request Open = {
           status = wake
           ui.again ()
         }
+      }
+      recv finished answered => {
+        let _ = try answered
+        controls.take ()
+        ui.again ()
       }
       recv q.close message => {
         let _ = try message
@@ -149,7 +170,10 @@ fn screen = {
     }
     if document.loaded then {
       let before = document.dirty ()
-      edit ()
+      if source () then {
+        controls.controls ()
+        controls.code ()
+      } else edit ()
       if shortcut && document.dirty () && !document.changed then write = true
       if before != document.dirty () then ui.again ()
     }
