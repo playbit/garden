@@ -17,6 +17,7 @@ LEAVES = [
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
     ("mailbox_discard.g", "mailbox_discard x 0 0 0 0"),
+    ("mailbox_reach.g", "mailbox_reach x"),
     ("object_release.g", "object_release x 1"),
 ]
 
@@ -26,7 +27,8 @@ def checked(source, call):
     # reaches the object writer. The root is never emitted or linked.
     path = DIR / "input.g"
     records = {"clone_install": "Install", "cap_drop": "Drop",
-               "object_release": "Release", "mailbox_discard": "Discard"}
+               "object_release": "Release", "mailbox_discard": "Discard",
+               "mailbox_reach": "Reach"}
     record = records.get(call.split()[0])
     setup = f"var x = {record} {{ }}\n  " if record else "let _ = "
     path.write_text(source + "\nfn main = {\n  " + setup + call + "\n}\n")
@@ -63,6 +65,10 @@ def compile_leaves(peer):
                     "fn mailbox_discard x ref Discard, i u32, k u32, r u32, p u32 = { x.bits = 0 }",
                     "mailbox_discard x 0 0 0 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Reach = rec a u64, b u64, c u64, d u64, e u32, f u32, g u32, h u32, "
+                    "i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
+                    "fn mailbox_reach x ref Reach = { x.a = 1 }", "mailbox_reach x")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
         obj = test.request(peer, target, data, mode=14)
@@ -93,6 +99,7 @@ def inspect_record(ops, name, start, restore):
     # function. Accept only aligned accesses to the declared fields.
     assert ops[start] == "mov x8, x0"
     wide = 32 if name == "g_object_release" else 16
+    size = 80 if name in ("g_object_release", "g_mailbox_reach") else 64
     stores = []
     for i, op in enumerate(ops[start + 1:], start + 1):
         assert not re.match(r"\w+ [wx]8\b", op), op
@@ -101,7 +108,7 @@ def inspect_record(ops, name, start, restore):
         m = re.fullmatch(r"(ldr|str) ([wx])\d+, \[x8(?:, #(\d+))?\]", op)
         assert m, op
         offset = int(m[3] or 0)
-        assert offset in (range(0, wide, 8) if m[2] == "x" else range(wide, wide + 48, 4)), op
+        assert offset in (range(0, wide, 8) if m[2] == "x" else range(wide, size, 4)), op
         if m[1] == "str":
             stores.append(offset)
             # Other basic blocks can follow in address order. The
@@ -123,6 +130,8 @@ def inspect_record(ops, name, start, restore):
         expected = [0, 8, 16, 44, 48, 60, 64, 72]
     if name == "g_mailbox_discard":
         expected = [0, 8, 16, 16, 20, 24, 24, 28, 32, 36, 40, 48, 48]
+    if name == "g_mailbox_reach":
+        expected = [0, 8, 20, 20, 24, 24, 24, 24, 24, 28, 32, 36, 36, 40, 40]
     assert sorted(stores) == expected, stores
 
 
@@ -144,7 +153,7 @@ def inspect(elf, name):
         size = 16
         save = ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"]
         restore = ["ldr x29, [sp]", "ldr x30, [sp, #8]", "add sp, sp, #16", "ret"]
-    if name in ("g_clone_install", "g_cap_drop", "g_object_release", "g_mailbox_discard"):
+    if name in ("g_clone_install", "g_cap_drop", "g_object_release", "g_mailbox_discard", "g_mailbox_reach"):
         inspect_record(ops, name, len(save), restore)
         frame = [op for op in frame if "[x8" not in op]
     assert frame == save + restore * ops.count("ret"), ops
@@ -168,7 +177,7 @@ def inspect_frame(elf, name, limit, expected, tail=None):
         assert len(jumps) == 1 and ops[jumps[0] - 1] == f"ldp x29, x30, [sp], #{size}", ops
     assert not any(op.split()[0] in ("br", "blr") for op in ops)
     calls = [op.split("<")[-1].strip(">") for op in ops if op.startswith("bl ")]
-    if elf.name in ("reserve", "release", "discard"):
+    if elf.name in ("reserve", "release", "discard", "reach"):
         calls = [c for c in calls if c not in ("finish", "bug", "bedrock_die", "share_bug")]
     else:
         if name.startswith("shell_"):
@@ -231,6 +240,11 @@ def compare(name):
     if name == "clone":
         inspect(elf, "c_clone_rights")
         inspect(elf, "g_clone_rights")
+    elif name == "reach":
+        inspect_frame(elf, "reach_unreached", 80, ["memset"])
+        inspect_frame(elf, "shell_reach", 176, ["memset", "g_mailbox_reach"])
+        inspect_frame(elf, "memset", 0, [])
+        inspect(elf, "g_mailbox_reach")
     elif name == "discard":
         inspect_frame(elf, "c_discard", 112, ["release_cap"])
         inspect_frame(elf, "shell_discard", 160, ["g_mailbox_discard", "release_cap"])
@@ -278,6 +292,8 @@ def compare(name):
         labels = ["space ", "pair "]
     if name == "discard":
         labels = ["buffered ", "cascade "]
+    if name == "reach":
+        labels = ["cycle ", "rooted "]
     assert [g[0] for g in groups] == labels
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
@@ -296,7 +312,7 @@ def run():
             _, _, kind, held, request, allowed = map(int, line.split())
             print(f"{{ {kind}u, {held}u, {request}ULL, {allowed} }},", file=out)
     test.session(compile_leaves)
-    trials = ("clone", "lookup", "clone_check", "reserve", "release", "discard")
+    trials = ("clone", "lookup", "clone_check", "reserve", "release", "discard", "reach")
     subprocess.run(["gmake", "-f", "Makefile", "-f", "tests/compiler/bedrock.mk",
                     *(DIR / (name + ".cpio") for name in trials)], check=True)
     for name in trials:

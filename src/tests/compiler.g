@@ -17,22 +17,27 @@ fn sendbytes reply wchan arr byte, bytes str = {
   }
 }
 
--- Release has four leading u64 fields, the other trials two.
--- Each then has twelve u32 fields. Check every offset and scalar.
-fn record_signature sig ref sys.compiler.input.Signature, t ref sys.compiler.layout.Table -> bool = {
+-- Each private record starts with u64 fields followed by u32 fields.
+-- Check every offset and scalar before selecting its entry point.
+fn record_symbol sig ref sys.compiler.input.Signature, t ref sys.compiler.layout.Table -> str = {
   use sys.compiler.input sys.compiler.layout
-  if sig.stacks != 0 || sig.n < 2 || sig.n > 5 || sig.result != input.UNIT then return false
-  for i in 1..sig.n { if sig.params[i] != input.U32 then return false }
+  if sig.stacks != 0 || sig.n < 1 || sig.n > 5 || sig.result != input.UNIT then return ""
+  for i in 1..sig.n { if sig.params[i] != input.U32 then return "" }
   let arg = t.types[sig.params[0]]
-  if arg.kind != layout.REF then return false
+  if arg.kind != layout.REF then return ""
   let record = t.types[t.fields[arg.first].ty]
   let wide = if sig.n == 2 then 4 else 2
-  if record.kind != layout.RECORD || record.size != wide * 8 + 48 || record.count != wide + 12 then return false
+  let narrow = if sig.n == 1 then 16 else 12
+  if record.kind != layout.RECORD || record.size != wide * 8 + narrow * 4 || record.count != wide + narrow then return ""
   for i in 0..record.count {
     let field = t.fields[record.first + i]
-    if field.ty != (if i < wide then input.U64 else input.U32) || field.offset != (if i < wide then i * 8 else (wide + i) * 4) then return false
+    if field.ty != (if i < wide then input.U64 else input.U32) || field.offset != (if i < wide then i * 8 else (wide + i) * 4) then return ""
   }
-  true
+  if sig.n == 1 then return "g_mailbox_reach"
+  if sig.n == 2 then return "g_object_release"
+  if sig.n == 3 then return "g_clone_install"
+  if sig.n == 4 then return "g_cap_drop"
+  "g_mailbox_discard"
 }
 
 -- Each trial has a distinct calling convention.
@@ -60,8 +65,9 @@ fn leaf data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compiler.
   let why = input.discover data p
   if why.len != 0 then return why
   if p.count != 2 || p.ng != 0 || p.assets != 0 || p.tasks then return "expected one stateless leaf"
-  let record = record_signature p.functions[2] p.table
-  let symbol = if !record then leaf_symbol p.functions[2] else if p.functions[2].n == 2 then "g_object_release" else if p.functions[2].n == 3 then "g_clone_install" else if p.functions[2].n == 4 then "g_cap_drop" else "g_mailbox_discard"
+  let name = record_symbol p.functions[2] p.table
+  let record = name.len != 0
+  let symbol = if record then name else leaf_symbol p.functions[2]
   if symbol.len == 0 then return "wrong leaf signature"
   var f = ssa.Func { }
   let err = ssa.lower f data p pool 2 false
