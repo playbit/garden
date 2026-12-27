@@ -723,7 +723,7 @@ fn inline_move p ref Buffer, size int = {
 -- its statement, packed as app_stack in lang/native/stack.c reads them.
 fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
   let size = small_move f v
-  for j in 0..if size != 0 then 2 else v.b {
+  for j in 0..(if size != 0 then 2 else v.b) {
     let id = f.args[v.a + j]
     let src = l.plan.loc[id]
     if l.fold[id] then materialize p l f.values[id] j else if j < 8 then transfer p l j src else {
