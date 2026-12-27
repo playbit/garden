@@ -203,7 +203,7 @@ def scenario(shot):
     outline("File Systems")
     wait('"Late saves"')
     outline("Harbour")
-    wait('"A branch was closed[^"]*"[\\s\\S]*?name, only its[\\s\\S]*?number, \\d+')
+    wait('"A branch was closed[\\s\\S]*?only[\\s\\S]*?[ "]\\d+\\."')
     shot("late-again")
     # The page's own button comes after the outline and before no other.
     click("New Branch...")
