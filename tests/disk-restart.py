@@ -3,7 +3,8 @@
 
 Virtualization.framework's helper holds the disk until it ends, after the
 killed vzrun. Here it is paused, as a busy Mac would delay it, until the next
-vzrun waits for it. A disk whose VM still runs is refused by name.
+vzrun waits for it. A disk whose VM still runs is refused by name, and the
+wait for it ends with the garden boot that asked.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,13 +20,14 @@ WAITING = "vzrun: waiting for another VM to let go of "
 
 
 class Run:
-    def __init__(self, tmp, name, disk):
+    def __init__(self, tmp, name, disk, **env):
         self.log = tmp / f"{name}.log"
         with self.log.open("wb") as out:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                                         "console=hvc0 gateway=0 first=1 -- /apps/gateway.g.bin /apps/init.bin",
                                         "2048", "2", f"disk={disk}", f"agent={tmp / name}.a"],
-                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                       env={**os.environ, **env})
 
     def text(self):
         return self.log.read_text(errors="replace")
@@ -75,6 +77,14 @@ def in_use(tmp):
     first = Run(tmp, "used", disk)
     try:
         first.wait(UP)
+        # What a garden boot runs hears its SIGTERM while it waits.
+        ended = Run(tmp, "ended", disk, GARDEN_BOOT_PARENT=str(os.getpid()))
+        try:
+            ended.wait(WAITING)
+            ended.vm.terminate()
+            assert ended.vm.wait(5) == 1 and "is in use" not in ended.text(), ended.text()[-3000:]
+        finally:
+            ended.cut()
         second = Run(tmp, "second", disk)
         try:
             assert second.vm.wait(30) == 1, second.text()[-3000:]

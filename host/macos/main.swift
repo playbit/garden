@@ -400,7 +400,8 @@ if let dir = shareDir {
 // on the disk's file. A killed vzrun's helper ends after it, by milliseconds
 // or on a busy Mac by more, and until then a VM's start refuses the disk as an
 // invalid attachment. So the start waits for the lock, no longer than
-// diskSeconds: a VM that still runs keeps it.
+// diskSeconds: a VM that still runs keeps it. Of two starts that wait for one
+// disk, the one that comes second to the helper's lock is refused by VZ.
 let diskSeconds = 10.0
 func awaitDisk(_ path: String) {
     let fd = open(path, O_RDWR | O_CLOEXEC)
@@ -417,7 +418,9 @@ func awaitDisk(_ path: String) {
             FileHandle.standardError.write("vzrun: waiting for another VM to let go of \(path)\n".data(using: .utf8)!)
             said = true
         }
-        usleep(10_000)
+        // The main queue is served in the meantime: the end of a garden boot, or
+        // its SIGTERM, ends the wait too (bootParentWatch, preparationStop).
+        CFRunLoopRunInMode(.defaultMode, 0.01, false)
     }
 }
 

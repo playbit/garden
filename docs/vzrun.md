@@ -262,7 +262,10 @@ or for USB.
   the helper of a killed `vzrun` ends a little after it. A start before
   that would be refused with "The storage device attachment is invalid".
   An image that is still locked after the wait is in use, and the start
-  is refused by that name. `python3 tests/disk-restart.py` checks both.
+  is refused by that name. The end of a `garden boot` that runs the VM
+  ends the wait. Of two starts that wait for one image, one gets it and
+  the framework refuses the other with the message above.
+  `python3 tests/disk-restart.py` checks the wait, its end and the name.
 - `incognito=1` with `disk=` attaches an APFS clone of the image in its
   place, made with `clonefile` as `<image>.<pid>` beside it (135 to
   231 µs for the 17 GB sparse store, no block copied) and unlinked once
