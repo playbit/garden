@@ -73,6 +73,7 @@ global service opt cell
 -- installed entry below only inspects. Leave other tools unchanged.
 fn main boot rchan std.gateway.Boot = {
   running.manage = true
+  data.management = true
   var first = try recv boot
   preparer.tx = first.gpusend
   let input = first.control

@@ -164,7 +164,8 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
 -- once. acting says that an order of a person's is under way, for which the
 -- prompt with ticket waits, and editing that one of an agent's is. stale
 -- says that the last look failed, and partial that Home had no room for
--- every branch. more collects that during a look.
+-- every branch. more collects that during a look. bare says that a new
+-- project's first files could not be saved.
 type Project = rec
   name buffer 64 byte,
   filesystem arr 16 byte,
@@ -181,7 +182,8 @@ type Project = rec
   ticket int,
   more bool,
   stale bool,
-  partial bool
+  partial bool,
+  bare bool
 
 const LIMIT int = 8
 
@@ -253,8 +255,11 @@ fn ended i int = {
 -- Ask again whoever has not listed a branch yet, or whose cell ended.
 fn advance = {
   due = None
-  while mounted < kept.len {
-    mount mounted
+  while mounted < kept.len && count < LIMIT {
+    if !mount mounted then {
+      soon AGAIN
+      break
+    }
     mounted = mounted + 1
   }
   for i in 0..count {
@@ -277,12 +282,16 @@ fn waiting = {
       data.add128 (ref text) " has more branches than Home can show."
       std.ui.para text look.colors.quiet
     }
-    if all[i].heard then continue
-    var text = buffer 128 byte
-    data.add128 (ref text) all[i].name
-    data.add128 (ref text) " has not answered yet. Home keeps asking."
-    std.ui.para text look.colors.quiet
+    if !all[i].heard then asking all[i].name
   }
+  for i in mounted..kept.len { asking kept[i].name }
+}
+
+fn asking name str = {
+  var text = buffer 128 byte
+  data.add128 (ref text) name
+  data.add128 (ref text) " has not answered yet. Home keeps asking."
+  std.ui.para text look.colors.quiet
 }
 
 -- ---- Projects of this computer ----
@@ -297,7 +306,7 @@ type Kept = rec
   name buffer 64 byte,
   begun bool
 
-persist kept buffer LIMIT Kept
+persist kept buffer Kept
 
 global volumes arr LIMIT opt cell
 
@@ -313,20 +322,29 @@ fn local v int -> bool = {
   i >= 0 && all[i].mine > 0
 }
 
-fn mount i int = {
+fn bare v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].bare
+}
+
+-- False when it has to be asked again. Init starts no program while it
+-- waits for one to be built.
+fn mount i int -> bool = {
   var epoch = arr 16 byte
-  if !randombytes epoch then return
-  let k = ref kept[i]
-  let start = drawings.reserve (ref k.next)
-  if start == 0 then return
+  if !randombytes epoch then return false
+  let start = drawings.reserve (ref kept[i].next)
+  if start == 0 then return false
   commit kept
+  let id = kept[i].id
   let tx, rx = channel std.fs.Attach 1
   let _, requests = channel drawings.volume.Request 1
-  if let child = serve i drawings.volume.Start { rx, k.id, start, try decode std.fs.Epoch epoch, true, requests } then {
+  if let child = serve i drawings.volume.Start { rx, id, start, try decode std.fs.Epoch epoch, true, requests } then {
     volumes[i] = Some child
-    let _ = supply k.name std.fs.Root { tx }
+    let _ = supply kept[i].name std.fs.Root { tx }
     all[count - 1].mine = i + 1
+    return true
   }
+  false
 }
 
 -- A program's store goes by its name, which the source has to spell out.
@@ -352,7 +370,8 @@ fn create pane ref files.Browser = {
   for i in 0..count {
     if data.same all[i].name text then return tell pane "That name is already taken."
   }
-  if count == LIMIT then return tell pane "Home holds as many projects as it can."
+  for k in kept { if data.same k.name text then return tell pane "That name is already taken." }
+  if count + kept.len - mounted >= LIMIT then return tell pane "Home holds as many projects as it can."
   var k = Kept { next = 2 }
   if !randombytes k.id then return tell pane "Could not make a project. Try again."
   data.add (ref k.name) text
@@ -377,7 +396,9 @@ fn welcome p ref Project = {
 fn begun i int, status std.fs.Status = {
   let p = ref all[i]
   std.ui.again ()
-  if status != std.fs.Ok || p.mine == 0 then return
+  if p.mine == 0 then return
+  p.bare = status != std.fs.Ok
+  if p.bare then return
   kept[p.mine - 1].begun = true
   commit kept
 }
@@ -416,6 +437,9 @@ fn silent v int -> bool = {
   if i >= 0 then return !all[i].heard
   for j in 0..count {
     if !all[j].heard && data.same all[j].name (views.title (views.home v)) then return true
+  }
+  for j in mounted..kept.len {
+    if data.same kept[j].name (views.title (views.home v)) then return true
   }
   false
 }
