@@ -82,7 +82,7 @@ def exercise(profile, native=False):
     (tree / "system.g").write_text("""fn main ready wchan int = {
   bedrock sys.platform.BEDROCK
   let tx, rx = channel int
-  let _ = try spawn prog helper tx
+  let _ = try spawn cell helper tx
   assert try recv rx == 1
   sys.garden.main ready
 }
@@ -143,7 +143,7 @@ fn writer out wchan int = {
             time.sleep(.02)
 
     def stage():
-        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+        garden("boot", "offscreen=1", "mem=4096", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("src", "import", tree)
         root = garden("src", "hash", "main", "system.main").split()[0]
@@ -174,8 +174,8 @@ fn writer out wchan int = {
         # A tick during the restart says nothing about progress after it.
         tick = counter()
         eventually(lambda: counter() > tick, "counter after replacement")
-        assert cell_records(name)["#system#0"] == before["#system#0"]
-        print("counter", before["#system#0"], tick, "->", counter(), flush=True)
+        assert cell_records(name)["#system#2"] == before["#system#2"]
+        print("counter", before["#system#2"], tick, "->", counter(), flush=True)
 
     def loans(records):
         held = garden("caps", str(records["#system"][0]))
@@ -327,7 +327,7 @@ fn writer out wchan int = {
         one = garden("src", "hash", "main", "editor.main").split()[1]
         cells = garden("cells")
         # A child started before the desktop holds the former gateway slot.
-        assert "cell 1: #system#0," in cells, cells
+        assert "cell 1: #system#2," in cells, cells
         assert "refuses to pause" in garden("pause", "1", ok=False)
         for role in ("#system", "#gateway", "#clipboard", "#gpu", "source", "vault", "#display"):
             slot = re.search(r"cell (\d+): " + re.escape(role) + ",", cells)
@@ -363,7 +363,7 @@ fn writer out wchan int = {
         cell = launch(two, 2, 3)
         after = cell_records(name)
         assert before["notes"] != after["notes"]
-        for label in ("#display", "#clipboard", "#system#0"):
+        for label in ("#display", "#clipboard", "#system#2"):
             assert before[label] == after[label]
         check_counter(before)
         assert "is paused" in garden("pause", cell)
