@@ -3118,7 +3118,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through mailbox reachability](bedrock_plan.md#bounded-mailbox-reachability)
+[capability trials through mailbox discard](bedrock_plan.md#from-reachability-to-discard)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3177,7 +3177,10 @@ the second endpoint must leave both entries intact. Look for `space`
 The sixth trial compares the order of mailbox effects and the resulting
 queues, records, holds and charges. It checks wraparound, previously
 listed cycles, pending sends, loan return requests and rejected steps.
-Look for `buffered` and `cascade` (8,192 messages each), then
+It also runs reachability through discard with earlier work on the
+stack, repeated walks and malformed candidates. Look for `buffered`
+and `cascade` (8,192 messages each), then `orphan` and `kept` (one
+512-endpoint cycle without and with a dormant receiver), followed by
 `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates

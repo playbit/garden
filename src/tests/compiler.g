@@ -27,13 +27,13 @@ fn record_symbol sig ref sys.compiler.input.Signature, t ref sys.compiler.layout
   if arg.kind != layout.REF then return ""
   let record = t.types[t.fields[arg.first].ty]
   let wide = if sig.n == 2 then 4 else 2
-  let narrow = if sig.n == 1 then 16 else 12
+  let narrow = if sig.n == 1 && record.size == 80 then 16 else 12
   if record.kind != layout.RECORD || record.size != wide * 8 + narrow * 4 || record.count != wide + narrow then return ""
   for i in 0..record.count {
     let field = t.fields[record.first + i]
     if field.ty != (if i < wide then input.U64 else input.U32) || field.offset != (if i < wide then i * 8 else (wide + i) * 4) then return ""
   }
-  if sig.n == 1 then return "g_mailbox_reach"
+  if sig.n == 1 then return if narrow == 16 then "g_mailbox_reach" else "g_mailbox_handoff"
   if sig.n == 2 then return "g_object_release"
   if sig.n == 3 then return "g_clone_install"
   if sig.n == 4 then return "g_cap_drop"
