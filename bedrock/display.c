@@ -125,6 +125,24 @@ static void panel_present(const uint32_t* src) {
         bedrock_die("display: incomplete frame written to fb0");
 }
 
+void display_recovery(bool show) {
+    if (panel_fd < 0 || !panel_pixels)
+        bedrock_die("display: no recovery panel");
+    if (show) {
+        int64_t fd = linux_openat(
+            LINUX_AT_FDCWD, "/recovery.xrgb", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+        if (fd < 0 || linux_read(fd, panel_pixels, PANEL_BYTES) != PANEL_BYTES
+            || linux_close(fd) < 0)
+            bedrock_die("display: cannot read recovery page");
+    } else {
+        memset(panel_pixels, 0, PANEL_BYTES);
+    }
+    if (linux_pwrite64(panel_fd, panel_pixels, PANEL_BYTES, 0) != PANEL_BYTES)
+        bedrock_die("display: cannot write recovery page");
+    if (!show)
+        panel_logo();
+}
+
 void display_open(uint64_t frames) {
     int panel = panel_fd >= 0;
     mode.w = panel ? PANEL_H : MEMORY_W;

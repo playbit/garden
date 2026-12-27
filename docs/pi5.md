@@ -140,6 +140,10 @@ commit and build on the board before using the
 [prepare, select or restart controls](running.md#edit-and-restart-the-pi-desktop-locally).
 Ethernet input is refused during review.
 
+For [touch-only recovery](running.md#touch-only-recovery), hold both
+top corners before the logo appears at startup. This menu is separate
+from the local build review. It works before the gateway starts.
+
 ## Exercise Garden over Ethernet
 
 The [client](../host/pi5/debug.py) binds the selected Mac address

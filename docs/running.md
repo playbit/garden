@@ -365,6 +365,8 @@ A keyboard power key or an injected key cannot do this. The paired
 client's `reboot` takes the same shutdown path. In Pi OS, `sudo reboot`
 starts Garden again.
 
+On an installed editable image you can also [start from the touchscreen](#touch-only-recovery).
+
 ```mermaid
 flowchart LR
   A["Start with boot_arg1 = 0"] -->|set next argument to 71| G["Garden on SD"]
@@ -524,7 +526,12 @@ flowchart LR
     K -->|F12 + F9| B[Restart Bedrock]
     O -->|hold both top corners| B
     B -->|read selection| S
-    P[Cold start] -->|read selection| S
+    P[Cold start] -->|ordinary boot| S
+    P -->|hold top corners| M[Startup menu]
+    M -->|Start Garden or timeout| S
+    M -->|Previous desktop| V[Confirmed owner checks retained build]
+    V -->|valid and committed| S
+    M -->|Recovery| OS[Raspberry Pi OS]
     S -->|changed current| A[Start desktop]
     A -->|first frame and ready| D[Confirm current]
     A -->|first exit or timeout| A
@@ -536,6 +543,28 @@ The unpaired image has no Ethernet operator. The optional
 [paired image](#paired-pi-5-development-image) accepts the same limited
 debug commands as before. Injected input cannot approve a build or
 invoke the restart chord.
+
+### Touch-only recovery
+
+On an editable Pi 5, hold both **top** corners of the built-in screen
+before the Garden logo appears and keep holding until the menu opens.
+Lift both fingers and tap one row. The menu runs before Home, the GPU
+service and the network operator start. The KVM and injected contacts
+cannot select a row.
+
+* **Start Garden** continues the ordinary boot. Waiting ten seconds
+  does the same. Opening the menu spends no boot attempt.
+* **Return to the previous desktop** uses the [previous confirmed
+  build](source.md#updating-garden). The current desktop must have
+  been confirmed. Init checks the retained build and its dependencies
+  before changing the selection. If the return is unavailable, the
+  board restarts into Pi OS. Files and source drafts keep their latest
+  contents. A build that cannot read newer data may still fail.
+* **Start Raspberry Pi OS** uses the existing recovery boot. Reboot
+  there to return to Garden.
+
+Only a fresh Linux boot offers the menu. A local desktop restart skips
+it, including the automatic retries of an unconfirmed selection.
 
 ### Pi 5 serial console
 

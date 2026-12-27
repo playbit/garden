@@ -51,7 +51,8 @@ void boot_self(uint64_t hwcap);
  * the one good holds, and the slot's Bedrock
  * executed when it is not this one; powers off with a message when there
  * is no root to boot. On return the slot is this Bedrock's to boot. */
-void boot_root_choose(void);
+/* A physical return uses the same confirmed owner as system=previous. */
+void boot_root_choose(int previous);
 /* The slot booted, SYS_BOOT_SLOT_*, or -1 for a test run. */
 int64_t boot_root_slot(void);
 int     boot_root_source(void);
