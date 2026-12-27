@@ -62,6 +62,8 @@ type Table = rec
   concrete ref buffer placement.Concrete,
   layouts ref buffer placement.Value,
   read_cursor u32,
+  operand u32,
+  written bool,
   recording_body bool,
   in_callback bool,
   check_only bool,

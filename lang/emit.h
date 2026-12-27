@@ -346,7 +346,9 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
  * a variable-size local, parameter or temporary), as the C expression of
  * its number into out: a constant, or "co->sbase + k" inside a coroutine
  * root whose stacks are its own (lang.md 3). 0 when there is none. */
-int  stack_expr(struct emitter* em, uint32_t node, char* out);
+int stack_expr(struct emitter* em, uint32_t node, char* out);
+/* The same for an item, 0 for none. */
+int  item_expr(struct emitter* em, uint32_t item, char* out);
 void finish_tuple(struct emitter* em, uint32_t type, const char* value);
 void assign_value(
     struct emitter* em, uint32_t type, const char* dst, const char* src, int indirect);
@@ -473,6 +475,9 @@ void vzero(struct emitter* em, uint32_t t, const char* dst);
 /* A new variable-size value in a value position: built on the temporary
  * stack lang/stacks.c gave the node; out names the pointer. */
 void xnew(struct emitter* em, uint32_t n, char* out);
+/* Puts the argument n, at v, on the stack of its caller's copy if it has
+ * one (lang/roots.c arg_borrows), and leaves the copy's address in v. */
+void arg_copy(struct emitter* em, uint32_t n, char* v);
 enum stack_use { STACK_DEFERRED, STACK_HEADER, STACK_BUFFER };
 
 /* A variable-size local on its stack, bound; its pointer name into out.
@@ -511,8 +516,10 @@ void xempty(struct emitter* em, uint32_t n, char* out);
  * and a reference stored into one. */
 void link_read(struct emitter* em, uint32_t t, const char* f, char* out);
 void link_write(struct emitter* em, const char* f, const char* v, uint32_t vt);
-/* The copy of a value parameter onto its own stack at an instance's entry. */
-void param_copy(
+/* Binds a variable-size value parameter to its caller's value at src, or to
+ * a copy on the parameter's own stack where it has one: a task's and the
+ * program's (lang/roots.c bind_new). */
+void param_bind(
     struct emitter* em,
     uint32_t        tok,
     const char*     word,

@@ -1110,6 +1110,7 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->scope = ck->outer_scope;
     ck->scope_len = 1;
     memset(ck->unused_reported, 0, (u->tok_count + 7) / 8);
+    memset(ck->kept, 0, (u->tok_count + 7) / 8);
     ck->frame_count = 0;
     ck->loop_count = 0;
     ck->def = 0;
