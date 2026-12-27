@@ -645,6 +645,11 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
         return 2;
     if (memcmp(job_source, zero, 32))
         return find_member(g, name, kept);
+    /* Init asks for a preview's child programs before it starts it. They are
+     * most likely nowhere else, and one unfinished session can use up the
+     * time. The definitions are only a cache, which COLLECT can have emptied. */
+    if (memcmp(previewed, zero, 32) && find_root(g, previewed, name))
+        return graph_read_loaded(g, 1);
     uint8_t       head[32], main_root[32] = { 0 };
     struct commit commit;
     /* Installed packages, including their checked children, are available
@@ -682,10 +687,6 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
             && find_tree(g, session.root, name))
             return graph_tree_read(g, session.root, 1);
     }
-    /* A preview's definitions are only a cache, which COLLECT can have
-     * emptied. Init asks for its child programs before it starts it. */
-    if (memcmp(previewed, zero, 32) && find_root(g, previewed, name))
-        return graph_read_loaded(g, 1);
     struct kvt_cursor c;
     prefix = KEY_OBJECT;
     for (int64_t r = kvt_seek(&g->t, g->r0, &c, &prefix, 1); !r && c.key[0] == prefix;
