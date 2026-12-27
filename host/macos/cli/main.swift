@@ -37,7 +37,7 @@
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
 //   garden link [-w <seconds>] <a> <b>
-//   garden mcp | garden mcp graph [-n <name>]
+//   garden mcp | garden mcp graph [-n <name>] | garden mcp project [-n <name>]
 //   garden agent [-n <name>] [incognito=1]
 //
 // The flags are taken wherever they stand on the line, and "--" ends them:
@@ -735,9 +735,9 @@ do {
         guard rest.isEmpty || rest == ["incognito=1"] else { throw Failure("garden agent [-n <name>] [incognito=1]") }
         agentCommand(instance, throwaway: !rest.isEmpty)
     case "mcp":
-        guard rest.isEmpty || rest == ["graph"] else { throw Failure("garden mcp | garden mcp graph [-n <name>]") }
-        if named && rest.isEmpty { throw Failure("garden mcp serves every instance, each call naming its own: -n is garden mcp graph's") }
-        serveMCP(graph: !rest.isEmpty, instance: rest.isEmpty ? nil : instance)
+        guard rest.isEmpty || rest == ["graph"] || rest == ["project"] else { throw Failure("garden mcp | garden mcp graph [-n <name>] | garden mcp project [-n <name>]") }
+        if named && rest.isEmpty { throw Failure("garden mcp serves every instance, each call naming its own: -n is for garden mcp graph and garden mcp project") }
+        serveMCP(graph: !rest.isEmpty, project: rest == ["project"], instance: rest.isEmpty ? nil : instance)
     default: fail(usage)
     }
 } catch let e as Failure {
