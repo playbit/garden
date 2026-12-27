@@ -133,21 +133,19 @@ fn args = {
   say "fields" (same e.scores 15 && e.name[3] == 100)
 }
 
-fn produce v int -> arr 8 int = {
-  let ys = make v
-  var xs = arr 8 int
+fn produce v int -> Named = {
+  let xs = make v
   wait ()
-  for i in 0..8 { xs[i] = ys[i] }
-  xs
+  Named { "held", xs[0..8], v }
 }
 
 fn tasks = {
   let xs = make 16
   let t = spawn coro produce 17
-  let ys = try await t
-  let zs = produce 18
+  let y = try await t
+  let z = produce 18
   wait ()
-  say "task and callee results" (ok xs 16 && same ys[0..8] 17 && same zs[0..8] 18)
+  say "task and callee results" (ok xs 16 && same y.scores 17 && same z.scores 18)
 }
 
 fn spawner = { let _ = spawn coro worker }

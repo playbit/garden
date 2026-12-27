@@ -1047,7 +1047,9 @@ static void raise_base(struct ginfo* gi, uint32_t base) {
 }
 
 /* Which stacks each instance runs on: static, a coroutine's own, or both
- * when main's calls and a coroutine reach it. Every caller comes first. */
+ * when main's calls and a coroutine reach it. Every caller comes first.
+ * What spawn cell starts has stacks of its own cell, where no main waits,
+ * so only what spawn coro starts counts as a task. */
 static void graph_marks(struct stacks* st) {
     struct checker* ck = st->ck;
     for (uint32_t i = st->order_count; i > 0; i--) {
@@ -1057,11 +1059,15 @@ static void graph_marks(struct stacks* st) {
             gi->fixed = 1;
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
             struct ginfo* to = &st->ginfo[ck->edges[e].to];
-            if (ck->edges[e].go)
+            if (ck->edges[e].go) {
+                to->task = 1;
                 continue;
+            }
             int inlined = co_inlined(st->co, ck->edges[e].to);
             if (gi->dynamic && inlined)
                 to->dynamic = 1;
+            if (gi->task && inlined)
+                to->task = 1;
             if (gi->fixed || !inlined)
                 to->fixed = 1;
         }
@@ -1115,6 +1121,7 @@ static void graph_bases(struct stacks* st) {
         /* Only ordinary initializer calls run on these static stacks. */
         int main = ck->gnodes[i].kind == G_FN && ck->gnodes[i].def == ck->root;
         st->ginfo[i].dynamic = st->co->root[i];
+        st->ginfo[i].task = 0;
         st->ginfo[i].fixed = ck->gnodes[i].init_call || (main && !st->co->root[i]);
         if (main && st->co->root[i])
             entry = 0; /* even the first invocation has its own stacks */
@@ -1129,7 +1136,7 @@ static void graph_bases(struct stacks* st) {
     for (uint32_t i = st->order_count; i > 0; i--) {
         uint32_t      g = st->order[i - 1];
         struct ginfo* gi = &st->ginfo[g];
-        if (!gi->fixed)
+        if (gi->task && !gi->fixed)
             raise_base(gi, held_end);
         uint32_t top = gi->base + (gi->fixed ? gi->need : 0);
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
@@ -1140,7 +1147,7 @@ static void graph_bases(struct stacks* st) {
             if (inlined && to->fixed && (ck->edges[e].go || !gi->fixed))
                 continue;
             raise_base(to, top);
-            if (gi->dynamic && !inlined)
+            if (gi->task && !inlined)
                 raise_base(to, held_end);
         }
         if (top > st->count) {
