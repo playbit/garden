@@ -21,7 +21,6 @@ $ check capped
 E005 capped:0 UnknownType cap takes a capability kind, prog T or prog0
 $ check lib.kind
 = 0
-stacks 0
 fn lib.kind none
 $ full lib.kind
 = 0
@@ -43,7 +42,6 @@ E015 lib.hidden:1 Escape byte is a function, not a value
 E009 lib.hidden:1 Arity decode has too many arguments
 $ check lib.local
 = 0
-stacks 0
 fn lib.local none
 $ full lib.local
 = 0
@@ -58,7 +56,6 @@ fn local n @lib.Memory -> int = {
 }
 $ check lib.off
 = 0
-stacks 0
 fn lib.off none
 $ full lib.off
 = 0

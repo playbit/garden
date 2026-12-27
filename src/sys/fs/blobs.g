@@ -28,7 +28,7 @@ fn failure code int -> Status = if code == -5 || code == -67 then Full else if c
 fn descriptor key str, id std.fs.Digest -> Result = {
   if project && same key id then {
     let i = compact.find id
-    if i >= 0 then return compact.checked i
+    if i >= 0 then return Result { Ok, compact.pinof i }
   }
   recorddescriptor key id
 }
@@ -45,7 +45,7 @@ fn recorddescriptor key str, id std.fs.Digest -> Result = {
 fn verify key str, id std.fs.Digest -> Result = {
   if project && same key id then {
     let i = compact.find id
-    if i >= 0 then return compact.checked i
+    if i >= 0 then return Result { Ok, compact.pinof i }
   }
   verifyrecord key id
 }
@@ -74,7 +74,7 @@ fn pin id std.fs.Digest -> Result = verify id id
 
 fn openlive id std.fs.Digest, live (fn -> bool) -> Result = {
   let i = compact.find id
-  if i >= 0 then return if live () then compact.checked i else Result { status = Busy }
+  if i >= 0 then return if live () then Result { Ok, compact.pinof i } else Result { status = Busy }
   let r = recorddescriptor id id
   if r.status != Ok then return r
   let checked, sum = digest (-1) id (load int r.pin.descriptor 8) { live () }

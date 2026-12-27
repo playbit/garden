@@ -211,6 +211,7 @@ int64_t cell_msg_send_pull_wait(
     uint32_t                     flags,
     int64_t                      pull,
     uint64_t                     until) {
+    cell_stack_offer_free();
     cell_assert(count <= SYS_MSG_CAPS && (caps != NULL || count == 0));
     uint32_t head = ring->head;
     uint32_t tail = ring->tail;
@@ -459,12 +460,14 @@ void cell_event_remove(uint32_t k) {
  * SYS_OP_WAIT): the caller's to tell apart. A refused pull pushed by other
  * means than cell_msg_recv is SYS_E_INVALID and ends the cell here. */
 int64_t cell_wait(void) {
+    cell_stack_offer_free();
     int64_t n = hcall(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
     cell_assert(n >= 0);
     return n;
 }
 
 int64_t cell_wait_until(uint64_t deadline) {
+    cell_stack_offer_free();
     cell_assert(deadline != 0); /* 0 is no deadline: cell_wait */
     int64_t n = hcall(SYS_OP_WAIT, deadline, 0, 0, 0, 0, 0);
     cell_assert(n >= 0);
@@ -475,6 +478,7 @@ int64_t cell_wait_until(uint64_t deadline) {
  * If only one slot was free, ring_enqueue rings between them. CLOCK still
  * occupies the next slot, so the WAIT result is intact in either case. */
 int64_t cell_wait_clock(uint64_t deadline) {
+    cell_stack_offer_free();
     cell_assert(deadline != 0 && !cell_handling_fault);
     uint32_t wait = ring_enqueue(SYS_OP_WAIT, deadline, 0, 0, 0, 0, 0);
     int64_t  now = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
@@ -487,6 +491,7 @@ uint32_t cell_event_head(void) {
 }
 
 int64_t cell_wait_after(uint32_t head, uint64_t deadline) {
+    cell_stack_offer_free();
     int64_t n = hcall(SYS_OP_WAIT, deadline, (uint64_t)head + 1, 0, 0, 0, 0);
     cell_assert(n >= 0 || n == SYS_E_FULL);
     return n;

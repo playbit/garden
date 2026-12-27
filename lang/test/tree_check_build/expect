@@ -1,6 +1,5 @@
 $ check a.main
 = 0
-stacks 0
 fn a.main none
 fn a.flush none
 $ check

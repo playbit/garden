@@ -161,7 +161,7 @@ uint32_t names_lookup(struct checker* ck, uint32_t tok) {
     return d;
 }
 
-uint32_t names_full(struct checker* ck, const char* s) {
+uint32_t names_any(struct checker* ck, const char* s) {
     uint32_t ns = NS_ROOT;
     /* Bound: each turn consumes a word and its dot. */
     for (const char* dot = strchr(s, '.'); dot != NULL; dot = strchr(s, '.')) {
@@ -171,7 +171,11 @@ uint32_t names_full(struct checker* ck, const char* s) {
         }
         s = dot + 1;
     }
-    uint32_t d = names_entry(ck, ns, s, (uint32_t)strlen(s));
+    return names_entry(ck, ns, s, (uint32_t)strlen(s));
+}
+
+uint32_t names_full(struct checker* ck, const char* s) {
+    uint32_t d = names_any(ck, s);
     return d != 0 && ck->defs[d].kind != D_VARIANT ? d : 0;
 }
 
@@ -441,7 +445,8 @@ uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t typ
 /* Binds a name no token spells: "it", the implicit parameter of a block.
  * Decision: "it" may be bound once at a time, like any name; a block with
  * an "it" of its own inside a block with one is an error. */
-uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type) {
+uint32_t scope_bind_word(
+    struct checker* ck, uint8_t kind, uint32_t tok, const char* word, uint32_t type) {
     for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->kind == B_FIELD) {
@@ -460,7 +465,7 @@ uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uin
     struct bind* b = &ck->scope[i];
     b->kind = kind;
     b->unused_stmt = 0;
-    b->tok = 0;
+    b->tok = tok;
     b->word = word;
     b->type = type;
     b->node = 0;

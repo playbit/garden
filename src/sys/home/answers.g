@@ -1,8 +1,8 @@
 -- sys.home.answers: Home's answers to the thread requests an agent outside
 -- asks of the agent port and the gateway sends on (src/std/gateway.g, "Home's
 -- threads"; docs/home.md 3), from the store of threads in sys.home.data.
--- Each is served at once, from the tables, with nothing asked of the
--- gateway meanwhile: the gateway holds Home's own requests until the
+-- All but the last are served at once, from the tables. None asks the
+-- gateway for anything meanwhile: it holds Home's own requests until the
 -- answer's DONE, so a wait for one would never end. A request Home cannot
 -- serve, a thread that is none, a Say on main or stable, a name or a
 -- summary too long, is answered with DONE -1 (SYS_E_INVALID).
@@ -12,8 +12,9 @@
 --                 model answers them, sys.home.llm), name, summary, ref
 --                 (data.refname), session (data.sessionname) and the branch
 --                 it was started from (Thread.origin); DONE with the count.
---                 A project's branch has no ref, no session and, while no
---                 agent can edit its files, nothing waiting
+--                 A project's branch has no ref and no session, and its
+--                 messages wait only while agents may edit its files, whoever
+--                 answers the other threads
 --   THREAD_READ   the thread's messages from the first asked, as many as
 --                 asked at most; DONE with the number after the last sent
 --   THREAD_SAY    an agent's message or a note appended and the store
@@ -26,6 +27,8 @@
 --                 names once the agent answered there, or what the agent
 --                 does in an open thread now, at most 127, which the foot
 --                 of its conversation says; either empty for none; DONE 0
+--   THREAD_FILES  the files of a project's branch, listed, read and saved by
+--                 the project's cell while a person allows it (sys.home.agents)
 --
 -- The agent and the activities are what the agents' side says, from the
 -- moment it says it until it says otherwise, and not kept: Home started
@@ -33,25 +36,34 @@
 -- answers, it is the agent, and a name said from outside is not taken.
 
 fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
+  use std.gateway
+  agents.abandon g
   match a {
-    std.gateway.Threads => threads g
-    std.gateway.Read q => read g q
-    std.gateway.Say q text => say g q text
-    std.gateway.Set q text => set g q text
+    gateway.Threads => threads g
+    gateway.Read q => read g q
+    gateway.Say q text => say g q text
+    gateway.Set q text => set g q text
+    gateway.Files q text => agents.serve g q text
   }
 }
 
 -- Every thread as a THREAD, then DONE with the count. None waits for an
 -- agent while the G model answers them, nor one whose turn has not ended,
--- after the model went, since the turn may still change its session.
+-- after the model went, since the turn may still change its session. A
+-- project's conversation is named after its first words, so without a grant
+-- its name stays here.
 fn threads g ref std.gateway.Gateway = {
   for t in 0..data.threads.len {
     let th = data.threads[t]
     let bound = th.state == data.Project
     let r = if bound then buffer 64 byte else data.refname t
     let s = if bound then buffer 64 byte else data.sessionname t
-    let waits = if bound || llm.on || llm.running t then 0 else data.waiting t
-    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) th.name th.summary r s th.origin[0..look.fit th.origin 63] then print "home: thread " t " was not sent to the gateway\n"
+    let waits = if bound then if agents.gate t == 0 then data.waiting t else 0 else if llm.on || llm.running t then 0 else data.waiting t
+    let hidden = bound && agents.gate t != 0
+    let name = if hidden then "" else th.name[0..th.name.len]
+    let summary = if hidden then "" else th.summary[0..th.summary.len]
+    let origin = if hidden then "" else th.origin[0..look.fit th.origin 63]
+    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) name summary r s origin then print "home: thread " t " was not sent to the gateway\n"
   }
   done g std.gateway.MsgThreads data.threads.len
 }
@@ -80,7 +92,7 @@ fn who w data.MessageAuthor -> std.gateway.Author = match w {
 -- thread's end, so that a reader who asked too far finds what comes.
 fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
   let t = int q.thread
-  if t >= data.threads.len then {
+  if t >= data.threads.len || data.threads[t].state == data.Project && agents.gate t != 0 then {
     done g std.gateway.MsgThreadRead (-1)
     return
   }
@@ -176,7 +188,7 @@ fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
 fn told g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
   let t = int q.thread
   let agent = q.which == u32 std.gateway.ThreadAgent
-  let ok = oneline text && (agent && t == 0 && text.len < 32 || !agent && t < data.threads.len && (text.len == 0 || data.threads[t].state == data.Open) && text.len < 128)
+  let ok = oneline text && (agent && t == 0 && text.len < 32 || !agent && t < data.threads.len && (text.len == 0 || data.threads[t].state == data.Open || agents.gate t == 0) && text.len < 128)
   if !ok then {
     done g std.gateway.MsgThreadSet (-1)
     return

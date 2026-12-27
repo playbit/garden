@@ -108,7 +108,7 @@ def appearance(shot):
     rewrite("# Evening\nwindow = #1E1E1E\ntext = #F0F0F0\naccent = #FFD400\n")
     wait('"#FFD400"')
     shot("theme-edited")
-    # Leaving the page ends the theme's program. Coming back starts another.
+    # Leaving the page closes the theme. Coming back opens it again.
     click("Storage")
     click("Appearance")
     wait('"#FFD400"')

@@ -16,9 +16,8 @@ const MAX int = 128
 
 type Link = rec selector views.Selector, file int
 
-fn text t views.Target -> buffer MAX byte = {
-  let s = views.all[t.view].selector
-  let exact = views.exact t.view
+fn text s views.Selector, file int -> buffer MAX byte = {
+  let exact = !std.ap.equal s.revision (arr 32 byte)
   var out = buffer MAX byte
   for b in PREFIX { push out b }
   for b in if exact then "revision/" else "branch/" { push out b }
@@ -28,7 +27,7 @@ fn text t views.Target -> buffer MAX byte = {
     push out b
   }
   push out 47
-  for b in look.num "" t.file { push out b }
+  for b in look.num "" file { push out b }
   push out 47
   for b in std.base58.encode s.filesystem { push out b }
   out
@@ -97,4 +96,18 @@ fn open pane ref files.Browser -> std.fs.Status = {
     return std.fs.Ok
   }
   std.fs.Invalid
+}
+
+-- Whether the field still holds a link into this version.
+fn names pane ref files.Browser, s views.Selector -> bool = {
+  if let link = parse pane.input[0..pane.field.len] then return views.same link.selector s
+  false
+}
+
+-- An exact revision that no window has shown yet.
+fn unseen pane ref files.Browser -> opt views.Selector = {
+  if let link = parse pane.input[0..pane.field.len] then {
+    if !std.ap.equal link.selector.revision (arr 32 byte) && views.find link.selector < 0 then return Some link.selector
+  }
+  None
 }

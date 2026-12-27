@@ -9,7 +9,7 @@ fn main tx wchan std.fs.Attach = {
   launch.control = Some control
   let target = fs.FileRef { clock.filesystem, clock.file }
   let start = monotime ()
-  launch.edit sys.home.frame.FILES sys.home.views.PERSONAL fs.Root { clone root.tx } target "Clock"
+  launch.edit sys.home.frame.FILES sys.home.views.PERSONAL fs.Root { clone root.tx } target "Clock" { }
   select { recv launch.started app => launch.open app }
   assert launch.windows[0].scene != 0
   var client = try recv inbox

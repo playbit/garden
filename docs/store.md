@@ -1193,9 +1193,10 @@ flowchart LR
 
 The inline group publishes the body and receipt together. An ordinary
 close queues it. SYNC and plain peer receipt wait for record finish.
-Readers verify bytes against the reconstructed descriptor. Whole MAP
-materializes a standalone blob on demand to keep names, grants and
-dependencies outside the granted Space. The inline record is retained.
+Replay and peer receipt hash the body to make its descriptor. The service
+then answers reads from memory. Whole MAP materializes a standalone blob
+on demand to keep names, grants and dependencies outside the granted
+Space. The inline record is retained.
 
 ### Projects with branches (GRDNFIL9)
 
@@ -1302,10 +1303,11 @@ others. A new entry or an exact view that would need such a body is refused
 with `Missing`. A late save can follow saves whose bodies this device gave
 back before it arrived. It is then recovered on a device that still has
 them, and its author's is one. Another device can also fork or publish a
-revision that this one has given up. That entry is admitted, and the files
-open with `Unavailable`. So a body that is absent and that no live entry
-contains was given up. One that a live entry contains was given up before
-another device named it, was not delivered or is damage.
+revision that this one has given up. The [link](kvts.md#paired-filesystem-link)
+brings the bodies back before that entry is admitted. So a body that is absent
+and that no live entry contains was given up. One that a live entry other than
+Main contains can have been given up by the device it came from, whose close of
+that branch has yet to arrive. Any other is damage.
 
 The record at SHA-256 of `GRDNROOM` and eight zero bytes is 2 MiB of room
 that closing a branch on a full disk gives back. A save rewrites up to

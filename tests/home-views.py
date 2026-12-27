@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Work on Main, a branch and an exact revision of one project in Home.
+"""Start a branch of a project in Home, and work on both versions at once.
 
-Home gets three real roots from tests/fixtures/home_views.g. The scenario
-opens Sketch and the text editor through pointer, keyboard and Garden's own
+Home gets the root of one real project from tests/fixtures/home_views.g. The
+scenario starts, renames and closes branches in Home. It opens Sketch and the text editor through pointer, keyboard and Garden's own
 clipboard, over three boots of one store:
 
-  1  Two versions run at once and keep separate work. A slow open keeps the
-     version it was asked in. Two aliases share one drawing. Links are
-     copied and opened.
+  1  A branch starts from the work on screen. Both versions run at once and
+     keep separate work. A slow open keeps the version it was asked in. Two
+     aliases share one drawing. Links are copied and opened. Another person's
+     save shows without a click.
   2  Both versions come back with their own saves. A drawing is closed and
      opened again.
-  3  Another branch took the name Draft. The old link opens nothing and an
-     open that outlives its grant shows nothing.
+  3  The branch is closed and another takes its first name. The old link
+     opens nothing, and an open that outlives its branch shows nothing.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -64,12 +65,13 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    shutil.copyfile(ROOT / "tests/fixtures/home_views.g", tree / "tests/home_views.g")
-    shutil.copyfile(ROOT / "tests/fixtures/fs-store/fs_prefix_fork.g", tree / "tests/fs_prefix_fork.g")
+    for name in ("home_views", "home_projects", "home_agents", "home_review", "home_apart", "fs-store/fs_prefix_fork",
+                  "fs-store/fs_branch_offline", "fs-store/fs_project_branches", "fs-store/fs_branch_merge"):
+        shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
     def compile(name):
-        code = subprocess.check_output([BUILD / "lang", "build", tree, "tests.home_views." + name])
+        code = subprocess.check_output([BUILD / "lang", "build", tree, "tests." + name])
         kept = BUILD / "home-views-bin" / (hashlib.sha256(toolchain + code).hexdigest() + ".bin")
         if not kept.exists():
             out = tmp / name
@@ -151,7 +153,7 @@ def talk(version):
     outline(version)
     wait(f'"Cove   /   {version}"[\\s\\S]*"(No messages yet|1 message|\\d+ messages)"')
     click("Conversation")
-    wait('"Message"|"You no longer have access to this version."')
+    wait('"Message"|"This branch is closed[^"]*"')
 
 
 def write(text):
@@ -160,10 +162,40 @@ def write(text):
     wait(f'"{text}"')
 
 
+def start(source, name, project="Cove"):
+    """Start a branch from a version's own page."""
+    outline(source)
+    wait(f'"{project}   /   {source}"[\\s\\S]*"New Branch..."')
+    click("New Branch...")
+    wait('"New branch from what is saved here"')
+    keys(name + "\n")
+    wait(f'"{project}   /   {name}"[\\s\\S]*"Everyone who has this project can see what is saved here."')
+
+
 def first(shot):
+    # A project without a save has one branch, once it answers.
+    outline("File Systems")
+    wait('"Blank"')
+    home.wait_console("views: refused the first look")
+    outline("Blank")
+    wait('"Main"')
     outline("File Systems", "Cove")
-    wait('"Main"[\\s\\S]*"Draft"[\\s\\S]*"Before the edit"')
+    wait('"Main"')
     shot("project")
+    outline("Main")
+    wait('"Cove   /   Main"[\\s\\S]*"Second"')
+    shot("branch")
+    start("Main", "Draft")
+    # The last answer is Draft's, so a name that is taken says so.
+    outline("Main")
+    click("New Branch...")
+    keys("Draft\n\n")
+    wait('"That name is already taken."')
+    click("Cancel")
+    click("New Branch...")
+    keys("Main/Hidden\n")
+    wait('"Use one name of at most 64 bytes, without a slash."')
+    click("Cancel")
     show("Main", "Cove")
     click("Open")
     wait('"Cove   ·   Main"')
@@ -194,18 +226,15 @@ def first(shot):
     shot("main")
 
     # An exact revision has a picture and no program.
-    show("Before the edit", "Cove")
-    wait('"This revision never changes."')
-    assert '"Copy Branch Link"' not in garden("tree")
-    click("Preview")
-    wait(r'visible \d+,\d+ 360x360 image')
-    assert canvases() == {main_view, draft_view}
-    shot("revision")
+    show("Main", "Cove")
     click("Copy Revision Link")
     pinned = paste()
     assert pinned.startswith("garden:1/revision/")
-    wait('"Copy Revision Link"')
+    wait('"This revision never changes."')
+    wait(r'visible \d+,\d+ 360x360 image')
+    assert '"Copy Branch Link"' not in garden("tree")
     assert canvases() == {main_view, draft_view}
+    shot("revision")
 
     # Two editors hold unsaved text for one file number.
     for version, letter in (("Main", "m"), ("Draft", "d")):
@@ -222,7 +251,7 @@ def first(shot):
     show("Draft", "Note")
     click("Copy Branch Link")
     link = paste()
-    assert link.startswith("garden:1/branch/2/3/")
+    assert re.match(r"garden:1/branch/\d+/\d+/", link)
     time.sleep(3)
     # The link found the open editor and its unsaved text.
     assert garden("tree").count('"seedd"') == 1
@@ -230,9 +259,15 @@ def first(shot):
     command(31)
     wait('"Saved"')
     shot("notes")
-    paste("garden:1/branch/9/3/" + link.rpartition("/")[2])
+    paste("garden:1/branch/999/3/" + link.rpartition("/")[2])
     wait('"This link leads to nothing you can open[^"]*"')
     shot("refused")
+    click("Cancel")
+    # The project is asked for a revision it never had. That leaves no row.
+    kind, sort, revision, rest = pinned.split("/", 3)
+    paste("/".join((kind, sort, "2" + revision[1:], rest)))
+    wait('"This link leads to nothing you can open[^"]*"')
+    assert len(set(re.findall('"Revision [^"]+"', garden("tree")))) == 1
     click("Cancel")
     paste(link[:-3])
     wait('"This (link leads to nothing|is not a link)[^"]*"')
@@ -251,11 +286,24 @@ def first(shot):
     talk("Main")
     wait('"not sent"')
     assert '"make the sky grey"' not in garden("tree")
-    return blank, drawn, link
+
+    # Anna saves on her branch while its page is open.
+    start("Main", "Anna")
+    wait('"Cove   /   Anna"[\\s\\S]*"Forecast"')
+    shot("anna")
+    print("Another person's save showed on the open page", flush=True)
+    return blank, drawn, link, pinned
 
 
-def second(blank, drawn, shot):
-    outline("File Systems", "Cove")
+def second(blank, drawn, pinned, shot):
+    outline("File Systems", "Cove", "Draft")
+    # Draft's conversation is read first, and Main is still listed above it.
+    wait('"Cove"[\\s\\S]*?"Main"[\\s\\S]*?"Draft"')
+    click("Rename...")
+    wait('"Rename this branch for everyone"')
+    command(30)
+    keys("Harbour\n")
+    wait('"Cove   /   Harbour"')
     for version, expected, text in (("Main", blank, "seedm"), ("Harbour", drawn, "seedd")):
         show(version, "First")
         click("Open")
@@ -274,6 +322,12 @@ def second(blank, drawn, shot):
     assert ink() == drawn and len(canvases()) == len(before)
     print("After a restart each version has its own drawing and note", flush=True)
 
+    # Main and the branch both moved on. The project still has what they showed.
+    assert '"Revision ' not in garden("tree")
+    paste(pinned)
+    wait('"This revision never changes."')
+    wait(r'visible \d+,\d+ 360x360 image')
+
     # The branch has another name now, and the conversation gets one too.
     garden("thread", "name", "2", "Evening light")
     garden("thread", "say", "2", "the sky is grey now")
@@ -284,23 +338,21 @@ def second(blank, drawn, shot):
 
 
 def third(link, shot):
-    outline("File Systems", "Cove")
+    outline("File Systems", "Cove", "Harbour")
+    wait('"Close..."')
+    click("Close...")
+    wait('"Close this branch for everyone[^"]*"')
+    shot("closing")
+    click("Close Branch")
+    wait('"This branch is closed[^"]*"')
+    start("Main", "Draft")
     paste(link)
     wait('"This link leads to nothing you can open[^"]*"')
     click("Cancel")
-    # Access ends during the last request of an open and of a preview.
-    for view, version, action in ((2, "Draft", "Open"), (3, "Before the edit", "Preview")):
-        show(version, "Cove")
-        click(action)
-        home.wait_console(f"views: withdrew {view}")
-        wait('"No access"')
-        time.sleep(2)
-        assert not re.search(r'visible \S+ (512x512|360x360) image', garden("tree"))
-        shot(f"ended-{view}")
     talk("Draft")
     wait('"No messages yet[^"]*"')
     talk("Harbour")
-    wait('"make the sky grey"[\\s\\S]*"You no longer have access to this version."')
+    wait('"make the sky grey"[\\s\\S]*"This branch is closed[^"]*"')
     for words in (("say", "2", "still here"), ("name", "2", "Another name")):
         try:
             garden("thread", *words)
@@ -308,11 +360,31 @@ def third(link, shot):
             continue
         raise AssertionError(("an agent wrote after access ended", words))
     shot("kept")
-    print("A replacement with the same name did not inherit the link or an ended grant", flush=True)
+    # The branch closes during the last request of an open.
+    show("Draft", "Cove")
+    click("Open")
+    home.wait_console("views: closed Draft")
+    wait('"This branch is closed[^"]*"|"This link leads to nothing[^"]*"')
+    time.sleep(2)
+    assert not re.search(r'visible \S+ 512x512 image', garden("tree"))
+    shot("ended")
+    print("A replacement with the same name inherited neither the link nor the conversation", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def scenario(shot):
+    blank, drawn, link, pinned = first(shot)
+    yield
+    second(blank, drawn, pinned, shot)
+    yield
+    third(link, shot)
+
+
+def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
+    """Start Home on one disk, again after every yield of the scenario.
+    own names the programs that only this scenario starts, and cells those of
+    the fixture beside its launcher."""
+    cells = cells or ("home_views.project", name + ".person")
+    parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
     args = parser.parse_args()
     if args.out:
@@ -335,27 +407,24 @@ def main():
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, ("main", "project"))
+                built = pool.map(compile, (name + ".main", "home_projects.main", "home_agents.main", *cells))
                 prepare(Path(tmp))
-                launcher, project = built
-            programs = ["programs/sys/home/drawings/volume.g.bin", project.removeprefix("_build/"),
-                        "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin",
-                        "programs/sketch/window.g.bin"]
+                launcher, projects, agents, *others = built
+            for check, program in (("home_projects", projects), ("home_agents", agents)):
+                log = subprocess.run(["./run.sh", "incognito=1", program], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
+                assert check + ": ok" in log, log[-2000:]
+            programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", *(p.removeprefix("_build/") for p in others),
+                        "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)
             wait('"My Garden"')
-            blank, drawn, link = first(shot)
-            garden("halt")
-            home.boot(launcher, *preload)
-            wait('"My Garden"')
-            second(blank, drawn, shot)
-            garden("halt")
-            home.boot(launcher, *preload)
-            wait('"My Garden"')
-            third(link, shot)
+            for _ in scenario(shot):
+                garden("halt")
+                home.boot(launcher, *preload)
+                wait('"My Garden"')
             assert ": fault:" not in home.CONSOLE.read_text(errors="replace")
         except BaseException:
-            shutil.copyfile(home.CONSOLE, BUILD / "home-views.console")
+            shutil.copyfile(home.CONSOLE, BUILD / (name.replace("_", "-") + ".console"))
             shot("failed")
             raise
         finally:
@@ -364,4 +433,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(__doc__, "home_views", scenario)

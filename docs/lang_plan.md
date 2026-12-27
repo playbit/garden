@@ -49,7 +49,7 @@ flowchart LR
   P --> F["fmt#59; the canonical rendering"]
   P --> N["names#59; order-independent, content hashes"]
   N --> C["check#59; types, binding, narrowing, exhaustiveness, discard, no recursion"]
-  C --> S["stacks and roots#59; stack assignment, root inference, flatness"]
+  C --> S["stacks and roots#59; lifetimes, root inference, flatness"]
   S --> CO["coroutines#59; suspension inference, state machines"]
   CO --> E["emit#59; C11, the sys surface, the scheduler"]
   E --> CL["clang and lld, the cell flags"] --> B["name.bin"]
@@ -62,9 +62,9 @@ identical input. The [host driver](../lang/main.c) and the
 
 | Step cited in code | Implementation and contract |
 |---|---|
-| A1–A4 | Lexer, parser, canonical renderer, type checker, stack assignment and C emitter. [Syntax](lang.md#2-syntax) · [Compiler checks](lang.md#5-what-the-compiler-proves-and-says) |
+| A1–A4 | Lexer, parser, canonical renderer, type checker, lifetimes and C emitter. [Syntax](lang.md#2-syntax) · [Compiler checks](lang.md#5-what-the-compiler-proves-and-says) |
 | B1, A5 | Per-cell data stacks and growable values. [Runtime layout and grants](stacks.md) |
-| A6, A6b | Coroutine frames, task handles, local channels and per-coroutine stacks. [Coroutines](lang.md#coroutines) |
+| A6, A6b | Coroutine frames, task handles, and local channels. [Coroutines](lang.md#coroutines) |
 | A6c–A6e | Boot endpoints, flat messages, checked decoding, named construction and buffered printing. [Definitions](lang.md#definitions) · [Messages](lang.md#messages-are-flat) |
 | B2, A7 | Mailbox channels, capability transfer and same-binary workers. [Bedrock protocol](mailbox.md) · [Cells](lang.md#cells) |
 | A8a–A8c | Fixed and growable persistent roots, stored schemas and conversion. [Persistent roots](lang.md#persistent-roots) · [Schema changes](lang.md#a-type-that-changed) |
@@ -76,90 +76,16 @@ identical input. The [host driver](../lang/main.c) and the
 
 ### Data stacks for live values
 
-**A5/A6b proposal.** A watcher waits for a change, constructs a buffer,
-reads a file and goes back to sleep. Fifty watchers waiting before that
-declaration should need zero slots for those buffers. Three processing
-changes together should need three. Charge each independently owned
-piece of variable-size storage from construction through its last
-protected use. Apply the same rule in main, a helper and a coroutine.
+Every variable-size value [takes its data stack when it is
+made](stacks.md#5-which-stack-a-value-takes). What it left to do:
 
-Today the [compiler and runtime](lang.md#data-stacks) place ordinary
-calls statically and reserve consecutive ranges at spawn. Even a chain
-of 65 functions that construct their buffers only **after** the next
-call returns can exceed 64. See the [compiler probes](measurements/data-stack-demand.md).
-Keep today's checks until the replacement passes on both paths.
-
-```mermaid
-sequenceDiagram
-    participant W as Watcher
-    participant P as Cell's free slots
-    participant H as Helper
-    W->>P: Construct buffer
-    P-->>W: Slot 0
-    Note over W: Suspend with buffer live
-    H->>P: Construct temporary
-    P-->>H: Slot 1
-    H->>P: Return slot 1
-    Note over W: Resume and read slot 0
-    W->>P: Return slot 0
-```
-
-The compiler determines lifetimes. The single-threaded cell chooses
-addresses. Bedrock continues to account for [backing pages](stacks.md).
-
-- Keep one 64-bit free mask per cell. Exclude dedicated globals for
-  their lifetime. Take the lowest free bit for each owner, including a
-  copied argument or temporary. Claim an in-place destination before
-  evaluating its initializer. Store its stable address in the ordinary
-  frame. Spawning pays for actual arguments. Calling, waiting and
-  resuming require no data slots of their own.
-- Start with scope and statement exits, including early returns and
-  loop exits. A borrow needs no new slot and keeps its source live.
-  Preserve possible sources through joins, options and tuple fields.
-  A pending send keeps its storage until accepted or withdrawn. Finish
-  cleanup for losing select cases. [Cooperative cancellation](lang.md#coroutines)
-  alone ends no lifetime. Return each slot once. Never restore a saved
-  cell-wide mask after a wait.
-- Keep today's copies first. Protect every result field until copied.
-  A finished task retains only what its pending result needs through
-  await or disposal. Investigate ownership transfer separately.
-- Giving back a bit allows immediate reuse, even in a fragmented pool.
-  Preserve initialization, page offers, warm reuse, explicit `trim`,
-  guards and share limits. No unmap per release or lookup per append.
-  Keep persistent roots, scheduler slots and native execution stacks
-  separate. Defer lazy empty buffers and execution stack resizing.
-
-**The trade-off is when failure occurs.** If no bit is free, end the
-cell at the claim. Identify the function and source site. This can
-happen after visible effects, even if spawn succeeded. Exercise that
-case explicitly before changing the language contract. Retain cheap
-diagnostics for provably impossible demand, such as too many globals.
-Retire conservative `E026` refusals based on adding unrelated peaks.
-
-**Decide with three independent trials.**
-
-1. Compare C and [native G](native_compiler_plan.md#n84-place-values-and-check-ownership-and-suspension).
-   The chain must use one slot. Park 65 workers before they construct
-   buffers, then let them proceed one at a time. Check reuse with
-   scattered free slots. For exhaustion, keep 64 owners live and run
-   the 65th to its claim. The unbounded spawn loop in
-   [stacks_out](../src/tests/stacks_out.g) could exhaust task slots first.
-   Run [held_stacks](../src/tests/held_stacks.g) from source. Check
-   delayed await and disposal, cancellation, child cells,
-   [warm reuse and sibling quota](running.md#tests-by-subsystem).
-2. Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change)
-   independently. Less reservation can still leave needless copying.
-3. Compare [Home's document workers](home.md#document-workers-in-home)
-   with the same workload inside Home.
-
-Record peak occupied slots separately from reserved ranges, frame bytes
-and mapped pages. Compare generated size, build cost, hot loops and user
-latency. If the trials support adoption, delete whole-graph slot placement,
-held-across-wait offsets, bodies duplicated solely for placement,
-per-root needs, consecutive-run searches and relative stack bases together.
-Replace placement reports and tests that sum them with lifetime and
-exhaustion checks. Keep borrow, move, suspension and layout checks.
-Update [the specification](lang.md#data-stacks) with that change.
+- Give back a tuple result's stacks when the caller has copied it, not when
+  the statement ends, as the C path does for any other result.
+- In native G, give back temporaries and arrays before the function returns,
+  as the C path does. A coroutine that waits holds them until then.
+- Move a result to its owner in the C path instead of copying it. Native G
+  already takes it over.
+- Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change).
 
 ### Zero initialization
 

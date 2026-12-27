@@ -1,11 +1,9 @@
 $ check scene.draw
 = 0
-stacks 0
 fn scene.draw none
 fn scene.put none
 $ check scene.read
 = 0
-stacks 0
 fn scene.read none
 $ full scene.draw
 = 0

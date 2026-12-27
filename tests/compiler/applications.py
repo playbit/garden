@@ -62,7 +62,7 @@ def exercise():
         binary = DIR / f"src.tests.{name}.main.bin"
         log = subprocess.check_output(["./run.sh", "incognito=1", binary],
                                       text=True, stderr=subprocess.STDOUT, timeout=90)
-        suite.output(log, suite.markers(Path(f"src/tests/{name}.g"), "run"), source=True)
+        suite.output(log, suite.markers(Path(f"src/tests/{name}.g"), "run"))
         print(name, "passed")
     catalog.measured(DIR, ("",), MEASURED)
     suite.OUT.mkdir(exist_ok=True, parents=True)

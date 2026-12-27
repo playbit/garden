@@ -235,18 +235,19 @@ int graph_cache_sources(struct graph* g, uint32_t entry, uint32_t ns) {
     return store_bound(g, entry, ns);
 }
 
-/* A directory has no graph model. Borrow the next pass's arena to
- * resolve just the requested closures. The component stack is free
- * until all their edges have been collected. */
+/* A directory has no graph model. Borrow the next pass's arena, which
+ * lang/run.c makes at least this large, to resolve just the requested
+ * closures. The component stack is free until all their edges have been
+ * collected. */
 struct source_scratch {
     struct graph       graph;
     struct source_work work;
     uint8_t            object[GRAPH_OBJECT_MAX + 1];
 };
-_Static_assert(
-    sizeof(struct source_scratch) <= sizeof(struct stacks) + sizeof(struct co)
-        && sizeof(struct source_scratch) <= sizeof(struct hasher),
-    "source walk fits every pass arena");
+
+uint64_t source_fold_bytes(void) {
+    return sizeof(struct source_scratch);
+}
 
 static int directory_source(struct graph* g, uint32_t root) {
     struct source_work* w = g->source;

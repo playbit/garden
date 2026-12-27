@@ -183,6 +183,9 @@ void app_failure(
         case 50: text(" message larger than SYS_MSG_MAX\n"); break;
         case 48: text(" buffer past half its stack\n"); break;
         case 46: text(" map failed\n"); break;
+        case 105:
+            text(" all 64 data stacks hold a value\n"); /* the statement above needed one more */
+            break;
         case 101:
             text(" select: a link in a send case's value lands on no value of its type\n");
             break;

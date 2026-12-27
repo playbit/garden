@@ -1,7 +1,8 @@
 /* lang/cstack.c: the variable-size values of the Garden app language on
  * their data stacks (docs/lang.md 3, docs/stacks.md; docs/lang_plan.md A5).
- * lang/stacks.c gave every variable-size local, parameter copied in and
- * temporary a stack of its own while it is live, so the one value on a
+ * Each variable-size local, parameter copied in and temporary claims a free
+ * stack before its value is made (g_slot, lang/emit.c) and gives it back at
+ * the end of its scope or statement, so the one value on a
  * stack is at the stack's base and is always on top: its C variable is a
  * pointer to the base, a growable value grows by writing past its length
  * and adding one. The runtime maps a missing page on first touch. The next
@@ -74,21 +75,11 @@ void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src)
     eline(em, "g_copy(%s, %s, %s);", dst, src, sz);
 }
 
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use, char* out) {
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out) {
     char cb[CX_MAX];
     ctype(em, t, cb);
-    if (use == STACK_BUFFER) {
-        snprintf(out, CX_MAX, "(%s*)g_buffer(%s)", cb, k);
-        return;
-    }
-    snprintf(
-        out,
-        CX_MAX,
-        "(%s*)%s(%s, %d)",
-        cb,
-        is_holder(em->st, t) ? "G_HELD" : "g_stack",
-        k,
-        use == STACK_HEADER);
+    const char* place = is_holder(em->st, t) ? "G_HELD" : "g_stack";
+    snprintf(out, CX_MAX, "(%s*)%s(%s, sizeof(%s))", cb, place, k, cb);
 }
 
 void held_init(struct emitter* em, uint32_t t, const char* p) {
@@ -104,7 +95,7 @@ void held_init(struct emitter* em, uint32_t t, const char* p) {
 
 static void tuple_field_copy(struct emitter* em, uint32_t t, const char* value, const char* k) {
     char init[CX_MAX], cb[CX_MAX], dst[CX_MAX];
-    stack_ptr(em, t, k, STACK_HEADER, init);
+    stack_ptr(em, t, k, init);
     ctype(em, t, cb);
     strcat(cb, "*");
     temp_c(em, cb, init, dst);
@@ -121,23 +112,19 @@ static void tuple_field_copy(struct emitter* em, uint32_t t, const char* value, 
  * as a named assignment. Only a present field touches the backing. */
 static void tuple_leaf(
     struct emitter* em,
-    const char*     base,
+    int             scope,
+    const char*     own,
     uint32_t        t,
     const char*     value,
     const char*     home,
-    uint64_t*       slots,
     const char*     present) {
     char k[CX_MAX], cb[CX_MAX];
     if (home) {
         snprintf(k, sizeof k, "((uintptr_t)%s - SYS_DATA_STACK_VA) / SYS_DATA_STACK_STRIDE", home);
     } else {
-        if (!*slots) {
-            check_error(em->ck, E_STACKS, "Stacks", "tuple field has no stack");
-            return;
-        }
-        uint32_t n = (uint32_t)__builtin_ctzll(*slots);
-        *slots &= *slots - 1;
-        snprintf(k, sizeof k, "%s + %u", base, n);
+        char claim[CX_MAX];
+        slot_claim(em, scope, own, claim);
+        temp_c(em, "uint32_t", claim, k);
     }
     if (present) {
         eline(em, "if (%s) {", present);
@@ -166,8 +153,7 @@ static void tuple_leaf(
 }
 
 /* Shorten long nested field paths before adding the next component. */
-static const char* tuple_path(
-    struct emitter* em, uint32_t t, const char* value, char* short_value) {
+const char* tuple_path(struct emitter* em, uint32_t t, const char* value, char* short_value) {
     if (!value || strlen(value) < CX_MAX - 80) {
         return value;
     }
@@ -180,47 +166,37 @@ static const char* tuple_path(
     return short_value;
 }
 
-enum tuple_pass { TUPLE_COPY, TUPLE_MARK, TUPLE_FINISH };
+/* A new owner claims a stack for each field. An existing owner keeps
+ * the pointers from its old header. With kept, the mask of the stacks a
+ * finishing coroutine owns, only a field outside them is copied. */
+struct tuple_copy {
+    int         scope; /* a new owner's: slot_claim */
+    const char* own;
+    const char* kept;
+};
 
-static void finish_field(
-    struct emitter* em, uint32_t t, const char* value, const char* present, enum tuple_pass pass) {
-    if (present) {
-        eline(em, "if (%s) {", present);
-        em->indent++;
-    }
-    if (pass == TUPLE_MARK) {
-        eline(em, "(void)g_result_slot(co, %s, &result_slots, 0);", value);
-    } else {
-        eopen(em);
-        eline(em, "int32_t k = g_result_slot(co, %s, &result_slots, 1);", value);
-        eline(em, "if (k >= 0) {");
-        em->indent++;
-        tuple_field_copy(em, t, value, "(uint32_t)k");
-        eclose(em);
-        eclose(em);
-    }
-    if (present) {
-        eclose(em);
-    }
-}
-
-/* A new owner uses slots from the layout walk. An existing owner keeps
- * the pointers from its old header. Their order is the tuple's field order. */
 static void tuple_copy(
-    struct emitter* em,
-    const char*     base,
-    uint32_t        t,
-    const char*     value,
-    const char*     home,
-    uint64_t*       slots,
-    const char*     present,
-    enum tuple_pass pass) {
+    struct emitter*          em,
+    const struct tuple_copy* to,
+    uint32_t                 t,
+    const char*              value,
+    const char*              home,
+    const char*              present) {
     const struct type* x = ty(em, t);
     if (varsize(em, t)) {
-        if (pass == TUPLE_COPY) {
-            tuple_leaf(em, base, t, value, home, slots, present);
+        if (to->kept) {
+            eline(
+                em,
+                "if (%s%s!(g_slot_bit(%s) & %s)) {",
+                present ? present : "",
+                present ? " && " : "",
+                value,
+                to->kept);
+            em->indent++;
+            tuple_leaf(em, to->scope, to->own, t, value, NULL, NULL);
+            eclose(em);
         } else {
-            finish_field(em, t, value, present, pass);
+            tuple_leaf(em, to->scope, to->own, t, value, home, present);
         }
         return;
     }
@@ -239,7 +215,7 @@ static void tuple_copy(
         if (home) {
             snprintf(old, sizeof old, "%s.v", home);
         }
-        tuple_copy(em, base, x->a, part, home ? old : NULL, slots, active, pass);
+        tuple_copy(em, to, x->a, part, home ? old : NULL, active);
         return;
     }
     uint32_t i = 0;
@@ -248,16 +224,13 @@ static void tuple_copy(
         if (home) {
             snprintf(old, sizeof old, "%s.r%u", home, i);
         }
-        tuple_copy(em, base, ty(em, l)->a, part, home ? old : NULL, slots, present, pass);
+        tuple_copy(em, to, ty(em, l)->a, part, home ? old : NULL, present);
     }
 }
 
-void finish_tuple(struct emitter* em, uint32_t type, const char* value) {
-    eline(em, "uint64_t result_slots = ~(uint64_t)0;");
-    if (tinfo_get(em->st, type, 0)->tuple_parts > 1) {
-        tuple_copy(em, NULL, type, value, NULL, NULL, NULL, TUPLE_MARK);
-    }
-    tuple_copy(em, NULL, type, value, NULL, NULL, NULL, TUPLE_FINISH);
+void finish_tuple(struct emitter* em, uint32_t type, const char* value, const char* own) {
+    struct tuple_copy to = { .own = own, .kept = own };
+    tuple_copy(em, &to, type, value, NULL, NULL);
 }
 
 void assign_value(
@@ -284,86 +257,35 @@ void assign_value(
     }
     eline(em, "%s = %s;", dst, src);
     if (parts) {
-        tuple_copy(em, NULL, type, dst, home, NULL, NULL, TUPLE_COPY);
+        tuple_copy(em, &(struct tuple_copy){ 0 }, type, dst, home, NULL);
     }
 }
 
-void copy_tuple_parts(
-    struct emitter* em,
-    uint32_t        g,
-    uint32_t        node,
-    int             binding,
-    uint32_t        type,
-    const char*     value,
-    const char*     base) {
-    if (!tinfo_get(em->st, type, 0)->tuple_parts) {
-        return;
+void tuple_parts(struct emitter* em, int scope, const char* own, uint32_t type, const char* value) {
+    if (tinfo_get(em->st, type, 0)->tuple_parts) {
+        tuple_copy(em, &(struct tuple_copy){ .scope = scope, .own = own }, type, value, NULL, NULL);
     }
-    for (uint32_t i = em->st->ginfo[g].items; i; i = em->st->items[i].next) {
-        const struct item* it = &em->st->items[i];
-        if (it->node == node && it->parts && (it->tok != 0) == binding) {
-            uint64_t slots = it->parts;
-            tuple_copy(em, base, type, value, NULL, &slots, NULL, TUPLE_COPY);
-            return;
-        }
-    }
-    check_error(em->ck, E_STACKS, "Stacks", "tuple has no backing stacks");
-}
-
-void local_tuple_parts(
-    struct emitter*      em,
-    const struct eframe* fr,
-    uint32_t             node,
-    int                  binding,
-    uint32_t             type,
-    const char*          value) {
-    char base[40];
-    if (fr->dyn) {
-        snprintf(base, sizeof base, "co->sbase + %u", fr->rel_base);
-    } else {
-        snprintf(base, sizeof base, "%u", em->st->ginfo[fr->gnode].base);
-    }
-    copy_tuple_parts(em, fr->gnode, node, binding, type, value, base);
 }
 
 void declare_stack_local(
-    struct emitter* em,
-    uint32_t        tok,
-    const char*     word,
-    uint32_t        type,
-    uint32_t        node,
-    enum stack_use  use,
-    char*           out) {
+    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out) {
     char cb[CX_MAX];
     char name[CX_MAX];
     char k[CX_MAX];
     char init[CX_MAX * 2];
     local_name(em, tok, word, name);
-    if (!stack_expr(em, node != 0 ? node : em->bind_node, k)) {
-        check_error(em->ck, E_STACKS, "Stacks", "%s has no stack", name); /* an item is missing */
-        strcpy(k, "0");
-    }
+    slot_claim(em, 1, NULL, k);
     ctype(em, type, cb);
-    stack_ptr(em, type, k, use, init);
+    stack_ptr(em, type, k, init);
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
-    struct ebind*        b = bind_local(em, tok, word, type, out);
-    const struct eframe* fr = frame_top(em);
-    if (use == STACK_BUFFER && fr->dyn) {
-        uint32_t item = stack_item(em->st, fr->gnode, node);
-        uint32_t relative = fr->rel_base + em->st->items[item].stack;
-        /* A spawn coro root that needs more stacks can compile. Starting it fails
-         * before any of its locals run. Only real stack numbers fit an offer. */
-        if (item && relative < STACKS_MAX) {
-            b->buffer_item = item;
-            b->buffer = (uint8_t)(relative + 1);
-        }
-    }
+    struct ebind* b = bind_local(em, tok, word, type, out);
+    b->item = bind_item(em->st, frame_top(em)->gnode, node != 0 ? node : em->bind_node);
     flag_declare(em, em->bind_count - 1);
 }
 
-void param_copy(
+void param_bind(
     struct emitter* em,
     uint32_t        tok,
     const char*     word,
@@ -371,9 +293,25 @@ void param_copy(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    declare_stack_local(em, tok, word, type, node, STACK_HEADER, v);
-    held_init(em, type, v);
-    copy_line(em, type, v, src);
+    /* A parameter its body writes through a view needs a copy (lang/expr.c
+     * param_keep). The report has none for a block in a global's initializer. */
+    uint32_t name_tok = tok != 0 ? tok : at(em, node)->tok;
+    int      kept = em->ck->kept[name_tok / 8] >> (name_tok % 8) & 1;
+    if (kept || stack_item(em->st, frame_top(em)->gnode, node) != 0) {
+        declare_stack_local(em, tok, word, type, node, v);
+        held_init(em, type, v);
+        copy_line(em, type, v, src);
+        return;
+    }
+    char cb[CX_MAX];
+    char name[CX_MAX];
+    ctype(em, type, cb);
+    strcat(cb, "*");
+    local_name(em, tok, word, name);
+    cvar(em, cb, name, src, v);
+    eline(em, "(void)%s;", v);
+    bind_local(em, tok, word, type, v);
+    flag_declare(em, em->bind_count - 1);
 }
 
 /* Make room for the next projection and its use. With nested options
@@ -475,11 +413,29 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     }
     char init[CX_MAX * 2];
     ctype(em, t, cb);
-    stack_ptr(em, t, k, is_holder(em->st, t) || !may_run(em, n), init);
+    stack_ptr(em, t, k, init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     held_init(em, t, out);
     vemit(em, n, out, t);
+}
+
+void arg_copy(struct emitter* em, uint32_t n, char* v) {
+    uint32_t t = ntype(em, n);
+    char     cb[CX_MAX];
+    char     k[CX_MAX];
+    char     init[CX_MAX];
+    char     out[CX_MAX];
+    if (!item_expr(em, copy_item(em->st, frame_top(em)->gnode, n), k)) {
+        return;
+    }
+    stack_ptr(em, t, k, init);
+    ctype(em, t, cb);
+    strcat(cb, "*");
+    temp_c(em, cb, init, out);
+    held_init(em, t, out);
+    copy_line(em, t, out, v);
+    strcpy(v, out);
 }
 
 /* ---- building a value where it goes ------------------------------------------ */
@@ -498,6 +454,7 @@ static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t 
     }
     char name[40];
     eline(em, "%s->len = %s;", dst, len);
+    eline(em, "cell_stack_claim((%s*)(%s + 1) + %s);", ctype(em, ty(em, want)->a, cb), dst, len);
     snprintf(name, sizeof name, "t%u", ++em->temps);
     for_head(em, name, "0", len, i);
     em->indent++;
@@ -546,9 +503,13 @@ static void vemit_call(struct emitter* em, uint32_t n, const char* dst, uint32_t
             return;
         }
     }
+    em->kept_call = 0;
     xcall(em, n, p); /* the result, on a stack of the callee (lang.md 3) */
     if (p[0] != 0) {
         copy_line(em, want, dst, p);
+        if (em->kept_call == n) {
+            eline(em, "g_give(g_kept);");
+        }
     }
 }
 
@@ -655,9 +616,8 @@ static void push_slot(struct emitter* em, uint32_t xs, char* out, char* p, char*
         }
         snprintf(init, sizeof init, "((%s*)(%s + 1)) + %s->len", cb, p, p);
         temp_c(em, pt, init, out);
-        if (em->co->conc && !is_holder(em->st, xt)) {
-            /* A reference can lead to another coroutine's cached buffer.
-             * Claim newly entered pages before the first store to the slot. */
+        if (!is_holder(em->st, xt)) {
+            /* Claim newly entered pages before the first store to the slot. */
             eline(em, "g_claim_push(%s, sizeof *%s);", out, out);
         }
         return;

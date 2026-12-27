@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, [Dec 27, stacks claimed by live values](../live-data-stacks.md#loops).
+Eight alternating pairs on an idle Mac measured 1,028 → 1,026.5 ns
+synchronous and 5 → 5 ns batched, medians.
+
 M5 Max, [Dec 26, input discovery](../pi5-input-discovery.md#host-control).
 Headless, one run before and two after measured 1,810 → 1,616–1,652 ns
 synchronous and 9 → 8–10 ns batched.

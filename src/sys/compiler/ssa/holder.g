@@ -30,15 +30,15 @@ fn place f ref Func, s ref Builder, p ref input.Program, ty int, dest int, src i
     put s ptr
     return true
   }
-  local f s p.desc p.place ty (s.private_base + dest - 1) src
+  local f s p.desc p.place ty (dest - 1) src
 }
 
 fn local f ref Func, s ref Builder, desc int, symbol int, ty int, slot int, src int -> bool = {
   put s (emit f s { op = DATA, ty = PTR, imm = desc })
   put s (aggregate.literal f s ty)
-  put s (aggregate.literal f s slot)
+  put s (aggregate.home f s slot)
   put s (if src == 0 then aggregate.literal f s 0 else src)
-  invoke f s symbol 4 ty
+  aggregate.claim f s symbol 4 ty
 }
 
 -- Assignment through a reference preserves the destination stack.

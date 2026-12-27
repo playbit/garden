@@ -1,10 +1,8 @@
 $ check a.take
 = 0
-stacks 0
 fn a.take none
 $ check c.take
 = 0
-stacks 0
 fn c.take none
 $ hash a.take
 = 0

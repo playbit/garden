@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""One person takes a project from its first window to a published change on an
+installed Garden, with a restart in the middle. Everything after the install
+happens in Home, with keys and presses."""
+from importlib import import_module
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+
+from desktop.recovery import press, select_window, wait
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "_build"
+CODES = dict(import_module("home-views").CODES)
+OPTIONS = ["offscreen=1", "service=0", "network=0"]
+# The memory Garden.app gives its machine, and what building the desktop
+# from its source takes.
+MEMORY, BUILDING = "mem=2048", "mem=4096"
+BOX = r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ '
+
+
+class Desktop:
+    """A disk outside the guest's share, as an ordinary profile is. One inside
+    it gets no lasting build key, and its desktop then starts no programs."""
+
+    def __init__(self, profile, shots):
+        self.profile, self.shots = profile, shots
+        self.name = "p" + uuid.uuid4().hex[:5]
+        self.console = BUILD / (self.name + ".console")
+        self.link = BUILD / (self.name + ".store.img")
+        self.link.symlink_to(profile / "disk.img")
+
+    def __call__(self, op, *args, ok=True):
+        r = subprocess.run([BUILD / "garden", op, "-n", self.name, *map(str, args)], cwd=ROOT, text=True,
+                           env=dict(os.environ, GARDEN_PROFILE=str(self.profile)), capture_output=True, timeout=300)
+        assert r.returncode == 0 or not ok, (op, args, r.stdout[-1500:], r.stderr[-1500:])
+        return r.stdout.strip()
+
+    def log(self):
+        return self.console.read_text(errors="replace")
+
+    def install(self, package):
+        if package:
+            subprocess.run(["/usr/bin/tar", "-xJf", package / "Contents/Resources/disk.tar.xz", "-C", self.profile],
+                           check=True)
+            return
+        shutil.copytree(ROOT / "src", self.profile / "src", ignore=shutil.ignore_patterns(".base"))
+        with (self.profile / "disk.img").open("xb") as f:
+            f.truncate(1 << 30)
+        self("boot", *OPTIONS, BUILDING, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        self("src", "import", self.profile / "src")
+        base = (self.profile / "src/.base").read_text().strip()
+        self("src", "merge", "upstream", base)
+        self("src", "abort", "mirror", ok=False)
+        root = self("src", "hash", base, "sys.garden.main").split()[0]
+        self("stage", root)
+        self("activate", root)
+        wait(lambda: "init: G root ready, current copied to good" in self.log(), "the installed desktop", 60)
+        self.halt()
+
+    def boot(self):
+        self("boot", *OPTIONS, MEMORY)
+        self.see('"Your first drawing"')
+
+    def halt(self):
+        self("halt")
+
+    def see(self, pattern, seconds=30):
+        try:
+            return wait(lambda: re.search(pattern, self("tree")), pattern, seconds)
+        except RuntimeError:
+            self.shot("failed")
+            raise
+
+    def shot(self, name):
+        if self.shots:
+            self("shot", "-f", self.shots / (name + ".png"))
+
+    def place(self, tree, label, first=False):
+        """The middle of a label, of an open menu's if there is one."""
+        pattern = BOX + '"' + re.escape(label.replace('"', '\\"')) + '"'
+        hits = re.findall(pattern, tree.partition(" surface at ")[2]) or re.findall(pattern, tree)
+        if hits:
+            x, y, w, h = map(float, hits[0 if first else -1])
+            return x + w / 2, y + h / 2
+
+    def click(self, label, first=False):
+        self.see('"' + re.escape(label) + '"')
+        press(self, lambda tree: self.place(tree, label, first), label)
+        time.sleep(.2)
+
+    def outline(self, *names):
+        """Follow names down the browser's list on the left."""
+        select_window(self, "My Garden")
+        for name in names:
+            self.click(name, first=True)
+
+    def keys(self, text):
+        events = []
+        for c in text:
+            code, shift = CODES[c]
+            events += ["key 42 down"] * shift + [f"key {code} down", f"key {code} up"] + ["key 42 up"] * shift
+        for i in range(0, len(events), 12):
+            self("input", *events[i:i + 12])
+
+    def replace(self, line, word, text):
+        """Double-click a word in the front editor and type over it. A line is
+        drawn in pieces side by side."""
+        def at():
+            return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
+
+        # A window that just opened still moves into its place.
+        was = None
+        while (now := at()) != was:
+            was = now
+            time.sleep(.1)
+        x, y, w, h = map(float, was)
+        end = x + w
+        for a, b, c, _ in sorted(tuple(map(float, p)) for p in re.findall(BOX, self("tree"))):
+            if b == y and abs(a - end) <= 2:
+                end = a + c
+        middle = line.index(word) + len(word) / 2
+        self("input", f"move {round(x + (end - x) * middle / len(line))} {round(y + h / 2)}", *["down left", "up left"] * 2)
+        time.sleep(.2)
+        self.keys(text)
+        self.see(re.escape(text))
+        # Another editor may say Saved already.
+        saved = self("tree").count('"Saved"')
+        self("input", "key 125 down", "key 31 down", "key 31 up", "key 125 up")
+        wait(lambda: self("tree").count('"Saved"') > saved, "the save")
+
+    def edit(self, branch, text):
+        self.outline(branch)
+        self.click("app.g")
+        self.click("Open")
+        self.replace('fn greeting -> str = "Hello"', "Hello", text)
+
+    def run(self, version, text):
+        """Run a version and wait for its window to say text."""
+        self.outline(version)
+        self.see('"Weather   /   ' + version + '"')
+        self.click("Run")
+        self.see('visible \\S+ [^\\n]*"' + text + '"', 60)
+
+
+def begin(d):
+    d.boot()
+    d.outline("File Systems")
+    d.click("New Project...")
+    d.see('"New project on this computer"')
+    d.keys("Weather\n")
+    d.see('"Weather   /   Main"[\\s\\S]*"This project is not shared with anyone."[\\s\\S]*"app.g"')
+    d.shot("project")
+    d.click("New Branch...")
+    d.see('"New branch from what is saved here"')
+    d.keys("Evening\n")
+    d.see('"Weather   /   Evening"[\\s\\S]*"app.g"')
+    d.run("Evening", "Hello")
+    d.edit("Evening", "Good evening")
+    d.shot("edited")
+    d.edit("Main", "Good day")
+    d.run("Main", "Good day")
+    d.run("Evening", "Good evening")
+    d.see('"Weather   ·   Evening, earlier save"')
+    d.shot("both")
+    print("Main and Evening ran side by side, beside an earlier save of Evening", flush=True)
+    d.outline("Evening")
+    d.click("Review...")
+    d.see('"Weather   /   Review of Evening"[\\s\\S]*"One question is open."', 60)
+    d.shot("question")
+
+
+def finish(d):
+    d.boot()
+    d.outline("File Systems")
+    d.see('"Weather"')
+    d.outline("Weather", "Evening", "Review of Evening")
+    d.see('"One question is open."', 60)
+    d.click("Use Evening")
+    d.see('"Every question is answered[^"]*"', 60)
+    d.shot("answered")
+    d.run("Review of Evening", "Good evening")
+    d.shot("result")
+    d.outline("Review of Evening")
+    d.click("Finish Review")
+    d.see('"Main has this result[^"]*"', 60)
+    d.shot("finished")
+    d.click("Open Main")
+    d.see('"Weather   /   Main"')
+    d.run("Main", "Good evening")
+    d.shot("main")
+    print("Main runs what the review decided", flush=True)
+
+
+def exercise(profile, shots, package):
+    d = Desktop(profile, shots)
+    try:
+        d.install(package)
+        for part in (begin, finish):
+            part(d)
+            assert ": fault" not in d.log(), d.log()[-3000:]
+            d.halt()
+    finally:
+        d("halt", ok=False)
+        d.link.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="keep screenshots here")
+    parser.add_argument("--package", type=Path, help="use the disk that this packaged Garden.app gives a person")
+    args = parser.parse_args()
+    out = args.out
+    if out:
+        out = out.resolve()
+        out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="garden-project-") as tmp:
+        exercise(Path(tmp), out, args.package)

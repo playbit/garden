@@ -21,8 +21,8 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 - G compiles to C11 against the cell runtime. The compiler specializes generic
   functions and types and checks the whole program. Function calls cannot recurse.
   Trailing blocks are statically bound. G has no closures or function pointers.
-- Storage consists of static data, a native call stack, compiler-assigned data
-  stacks and persistent storage. G has no general heap. Each borrow has a root
+- Storage consists of static data, a native call stack, data stacks for
+  values sized at run time, and persistent storage. G has no general heap. Each borrow has a root
   that bounds its lifetime. Portable values carry inline data and relative links.
 - Cells communicate by typed channels and capabilities. Coroutines in one cell
   cooperate at suspension points. `assert` checks its condition at run time.
@@ -1135,36 +1135,45 @@ atomic as the flag that publishes it.
 A fixed-size local normally lives in a native call frame or coroutine frame.
 A sized value (`arr T`, `packed E` or an aggregate containing one) and a
 growable value (`buffer T` or an aggregate containing one) need storage sized
-at run time. Each live variable-size local, copied parameter and temporary
-has one data stack. A destination built in place occupies its stack before
-evaluation of its initializer. A parameter copies its input onto its stack.
-The caller copies a variable-size result off the callee’s stack. Fixed-size
-globals occupy static storage. Variable-size globals and globals owning
+at run time. Each live variable-size local, copied argument and temporary
+has one data stack. A destination built in place takes its stack before
+evaluation of its initializer. The caller copies a variable-size result off
+the callee’s stack. Fixed-size globals occupy static storage. Variable-size globals and globals owning
 slice elements have dedicated data stacks. Persistent roots occupy separate
 storage.
+
+A callee reads a variable-size argument where its caller has it, if nothing
+can change it while the call lasts. That holds for a new value, and for a
+local or a field of one if no block is passed and every reference or view
+among the other arguments visibly names something else. A `var` also needs a
+result of fixed size. The caller copies any other argument once every operand
+has run: a global, an element, what a reference reaches, or a choice between
+places.
+
+A parameter that its function writes through a view is copied onto a stack of
+the function's own. So are all parameters of `main` and of a function that
+`spawn` also starts or a global's initializer calls.
 
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice
 borrow for `buffer slice T`. `trim xs` empties either buffer. On a volatile
-data stack it releases pages beyond the header. An eligible coroutine-local
-buffer offers its pages for reuse or reclamation when its lifetime ends.
+data stack it releases pages beyond the header.
 Replacing the whole buffer can shrink it.
 A counted buffer fails with `buffer full` when an append exceeds capacity.
 
-The compiler assigns simultaneous values distinct stack numbers. A callee
-starts above everything its callers hold at once. Sibling calls can reuse
-numbers. Each `spawn coro` root has a computed stack need. Starting it takes that
-many consecutive stacks from the free list. Its frame holds the base used by
-its inlined code. Nonsuspending ordinary calls can use their static stacks.
-When a coroutine makes such a call, its stacks start above everything `main`
-and the suspending functions it calls can hold while they wait. No `main`
-waits in a cell that `spawn cell` starts, so there they can start at the first.
-A task keeps result storage through the copy by its awaiter or its disposal.
-Finishing or canceling releases the stacks when no longer needed.
+A value takes the lowest free stack when it is made and gives it back when
+its lifetime ends, a binding at the end of its scope and a temporary at the
+end of its statement or later in the same function. Leaving by `return`, `break` or
+`continue` does the same. A borrow keeps its source's stack. The rule is the
+same in `main`, in a function it calls and in a coroutine. Calling, waiting
+and `spawn coro` take no stack of their own. `spawn coro` takes one for each
+variable-size argument. A task keeps the storage of its result until the
+awaiter has copied it or the task is dropped. Canceling a coroutine ends no
+lifetime by itself.
 
 | Resource | Limit and failure |
 |---|---|
-| Data stacks | 64 per cell. Excess static need is `E026`. Exhausting consecutive stacks at `spawn coro` ends the cell with the root name and need. Programs with coroutines declare all 64 to the runtime. |
+| Data stacks | 64 per cell. Making a value when all 64 hold one ends the cell with the function and statement, as in `f64:1 all 64 data stacks hold a value`. That can follow visible effects. More than 64 globals on stacks, or more than 64 values live at once in one function, is `E026`. |
 | Stack address | Stack `k` starts at 1 TiB + `k` × 4 GiB. Each stack occupies 2 GiB followed by a 2 GiB unmapped guard. |
 | Backing pages | Growth faults on first use. The runtime handles the fault on an alternate stack and requests cell RAM, up to 1 MiB per sequential grant. Invalid access or refusal ends the cell. |
 | Persistent address space | Bit 47 separates volatile storage from persistent mappings. Persistent object addresses can change at each start. |
@@ -1565,26 +1574,21 @@ The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `std.time.sleep` among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
-fixed-size values and base of its data stacks. Variable-size arguments are
-copied onto those stacks and can live across suspension. `await` copies a
-variable-size result, including each variable-size field of a result tuple,
-before releasing the producer’s stacks. A receiver can save the returned
-option or forward the tuple through another coroutine. Its buffers keep
-their contents when the producer’s stacks are reused.
+fixed-size values and the record of the data stacks its values hold.
+Variable-size arguments are copied when it starts. Every value can live
+across suspension. `await` copies a variable-size result, including each
+variable-size field of a result tuple, before releasing the producer’s
+stacks. A receiver can save the returned option or forward the tuple
+through another coroutine. Its buffers keep their contents when the
+producer’s stacks are reused.
 
-Once the runtime releases a coroutine’s stacks, their mappings can serve
-the next coroutine. A local initialized directly with `buffer T` can
-reuse a mapped tail when its elements occupy one contiguous range.
-This includes records with reference fields. Buffers that own slice
-storage use the eager policy. Each append protects the pages it is
-about to write. While the cell is stopped, Bedrock can reclaim
-the unused suffix for another allocation in the same RAM share. Once the
-buffer goes out of scope, its entire mapping can be reclaimed, including
-the header. A value or borrow carried out of the scope stays protected
-while the enclosing statement uses it. A choice of several possible
-roots can keep multiple buffers through that use. Other layouts keep
-only an immediately needed header page. Explicit `trim`
-releases the tail immediately. [Data-stack mappings](stacks.md#6-the-bedrock-boundary)
+A free stack keeps its pages for the next value that takes it. While the
+cell waits, Bedrock can reclaim them for another allocation in the same RAM
+share, and those a live value has not claimed. A value or borrow carried
+out of its scope stays protected while the enclosing statement uses it. A
+choice of several possible roots can keep multiple buffers through that
+use. Explicit `trim` releases the tail immediately.
+[Data-stack mappings](stacks.md#7-the-bedrock-boundary)
 
 `spawn coro` cannot take a block or an argument borrowing a local, parameter,
 temporary or shrinkable global (`E021`), including an implicit `ref`
@@ -2282,7 +2286,7 @@ interleaving other coroutines’ output in the same cell.
 
 The checker resolves names, types each function instance, checks control flow
 and exhaustiveness, and rejects recursive calls. The memory pass checks
-layout, lifetimes, shrinking, links, stack needs, flatness and handle moves.
+layout, lifetimes, shrinking, links, flatness and handle moves.
 The coroutine pass propagates suspension through calls and blocks. The
 emitter enforces executable and cross-cell restrictions. Generated code
 checks indices, arithmetic, conversions and assertions where they execute.
@@ -2319,7 +2323,7 @@ failures use the function’s bare name and statement index.
 | E023 | Link | Relative link lacks a unique matching root, or copying/using a part could invalidate its offsets. |
 | E024 | NotFlat | Message or persistent type contains a borrow, or a persistent type contains a handle. |
 | E025 | Schema | Invalid recursive layout, mapped or slice element, message handle position or use of a handle in bytes or across cells. |
-| E026 | Stacks | Excess stack need, unsupported variable-size or slice-owning layout, or a value requires a destination. |
+| E026 | Stacks | More than 64 values at once in one function or 64 globals on stacks, unsupported variable-size or slice-owning layout, or a value requires a destination. |
 | E027 | Moved | Use after move/drop, partial or repeated move, copy of a handle, or overwrite of a handle in use. |
 | E028 | Namespace | Namespace and definition share a name. |
 | E029 | Actor | Unsupported variable-size type in cross-cell transport or `decode`. |
@@ -2384,26 +2388,27 @@ For checkable examples, search by code in the [compiler fixtures](../lang/test).
 
 ### The stack report
 
-`lang check src name` prints the stack count, globals occupying data stacks,
+`lang check src name` prints the globals occupying data stacks
 and a line per walked function instance and block in creation order. Each
-line gives `none` or an inclusive range and the assignments within it. Copied
-parameters and locals use their names, once per backing stack for a tuple.
-Temporaries use `tmp`. Block locations
+line gives `none`, or how many variable-size values it holds at once and
+which of those places each value takes. Locals use their names, once per
+backing stack for a tuple, and so do the parameters a function copies. Copied
+arguments and other temporaries use `tmp`. Two values with the same place
+never live at once. The stack each takes is chosen when the program runs. Block locations
 are `function:statement` with `.2`, `.3`, etc. for further blocks in the same
 statement. A function instance lists type bindings and block locations.
 Prelude definitions are omitted.
 
 ```text
-stacks 0
 fn tests.hello.main none
 fn tests.hello.report none
 fn tests.hello.ns none
 ```
 
 Suspending functions and blocks have additional `suspends fn …` or
-`suspends block …` lines in the same order. A `spawn coro` or `spawn cell`
-root lists `need n` for its data stacks. A nonsuspending root gets a
-`coro fn … need n` line. Persistent roots occupy no volatile stack numbers.
+`suspends block …` lines in the same order. A function that `spawn coro` or
+`spawn cell` starts and that never suspends gets a `coro fn …` line.
+Persistent roots occupy no data stack.
 
 ## 6) Source tools
 
@@ -2439,7 +2444,7 @@ exceed the requested width. The rendering reads back with the same text hash.
 
 A tree must parse and its namespace table must be valid even for a single
 program check. Emission visits the chosen root and its dependencies breadth-first, following
-references in source order. This determines function, global and stack order. A hidden definition contributes nothing, including its initializer.
+references in source order. This determines function and global order. A hidden definition contributes nothing, including its initializer.
 `lang check src` performs three passes.
 
 1. Resolve and type-check the definitions together.
