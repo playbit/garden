@@ -51,7 +51,7 @@ fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
 -- agent while the G model answers them, nor one whose turn has not ended,
 -- after the model went, since the turn may still change its session. A
 -- project's conversation is named after its first words, so without a grant
--- only its number goes out.
+-- its name stays here.
 fn threads g ref std.gateway.Gateway = {
   for t in 0..data.threads.len {
     let th = data.threads[t]

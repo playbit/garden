@@ -2231,7 +2231,7 @@ An agent that the service starts for such a conversation has these three
 tools, the conversation's own and `garden_src`, which only reads
 Garden's own source there (`garden mcp project`). It cannot press
 buttons or start programs. Without the grant the agent port says only
-that such a conversation exists.
+that such a conversation exists and how many messages it has.
 
 **Debt:** in a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, **Let Agents

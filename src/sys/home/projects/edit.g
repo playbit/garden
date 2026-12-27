@@ -126,7 +126,7 @@ fn take order Order, path str, piece str -> int = {
 -- and Review of the branch, and nothing here deletes files.
 fn buildable path str -> bool = {
   let g = code path
-  if g && path.len > 8 && std.ap.equal path[0..8] "prelude/" then return false
+  if g && path.len > 8 && std.ap.equal path[0..7] "prelude" && (path[7] == 47 || path.len == 9) then return false
   let end = if g then path.len - 2 else path.len
   var start = 0
   var parts = 1
@@ -145,15 +145,19 @@ fn buildable path str -> bool = {
 fn code path str -> bool = path.len >= 2 && std.ap.equal path[path.len - 2..path.len] ".g"
 
 -- Whether one more file that is not G fits beside what the branch has.
--- Source takes 60 of them (BLOBS_MAX), and bindings is not counted.
-fn room s ref std.fs.Session -> std.fs.Status = {
+-- Source takes 60 of them (BLOBS_MAX), and bindings is not counted. An
+-- alias stops the walk. Source takes no project with one, so no count can
+-- make that branch worse.
+fn room s ref std.fs.Session, path str -> std.fs.Status = {
   use sys.review.project std.fs
   let walked = project.walk s
+  if walked == fs.Invalid then return fs.Ok
   if walked != fs.Ok then return walked
   var others = 0
   for i in project.order {
     let e = project.entries[i]
     let name = project.names[e.start..e.end]
+    if std.ap.equal name path then return fs.Occupied
     if !code name && !std.ap.equal name "bindings" then others = others + 1
   }
   if others < 60 then fs.Ok else fs.Full
@@ -174,7 +178,7 @@ fn save s ref std.fs.Session, path str, q std.gateway.ThreadFiles, project int, 
       }
     }
     if !code path then {
-      let fits = room s
+      let fits = room s path
       if fits != fs.Ok then return refused fits
     }
   }

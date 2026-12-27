@@ -168,7 +168,7 @@ let filesRefusals: [Int64: String] = [
     -309: "the project has no room for it, and nothing was saved. A project also holds at most 60 files that are not .g files",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
-    -312: "Garden cannot build a project with a file of that name, and nothing was saved. No part of a path starts with a dot. A .g file and the folders it is in have names of lowercase letters, digits and _ that start with a letter",
+    -312: "Garden cannot build a project with a file of that name, and nothing was saved. No part of a path starts with a dot. A .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
 ]
 
 func threadFilesRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, path: String, offset: Int = 0, size: Int = 0,
