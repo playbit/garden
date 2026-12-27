@@ -16,6 +16,7 @@ LEAVES = [
     ("clone_reserve.g", "clone_reserve 0 128 1 1"),
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
+    ("object_release.g", "object_release x 1"),
 ]
 
 
@@ -23,7 +24,7 @@ def checked(source, call):
     # The existing checked-program exporter needs a root. Only function 2
     # reaches the object writer. The root is never emitted or linked.
     path = DIR / "input.g"
-    record = {"clone_install": "Install", "cap_drop": "Drop"}.get(call.split()[0])
+    record = {"clone_install": "Install", "cap_drop": "Drop", "object_release": "Release"}.get(call.split()[0])
     setup = f"var x = {record} {{ }}\n  " if record else "let _ = "
     path.write_text(source + "\nfn main = {\n  " + setup + call + "\n}\n")
     data = DIR / "input"
@@ -51,6 +52,10 @@ def compile_leaves(peer):
                     "fn cap_drop x ref Drop, i u32, r u32, q u32 = { x.generation = 0 }",
                     "cap_drop x 1 1 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Release = rec a u64, b u64, c u64, d int, e u32, f u32, g u32, h u32, "
+                    "i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
+                    "fn object_release x ref Release, i u32 = { x.e = i }", "object_release x 1")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
         obj = test.request(peer, target, data, mode=14)
@@ -60,15 +65,17 @@ def compile_leaves(peer):
         assert not app.llvm("nm", "-u", path)
 
 
-def instructions(elf, name):
+def instructions(elf, name, tail=None):
     code = app.llvm("objdump", "-d", "--no-show-raw-insn", "--no-print-imm-hex",
                     "--disassemble-symbols=" + name, elf)
     lines = re.findall(r"^\s*[0-9a-f]+:\s+(.+)$", code, re.M)
     ops = [" ".join(line.split("//")[0].split()) for line in lines]
-    assert ops and "ret" in ops, code
-    # A tail branch to another function would escape the call checks.
+    # Only two C helpers end with a tail call. Check its sole target.
+    assert ops and (tail or "ret" in ops), code
     for op in ops:
         mnemonic = op.split()[0]
+        if tail and mnemonic == "b" and op.endswith(f"<{tail}>"):
+            continue
         if mnemonic in ("b", "cbz", "cbnz", "tbz", "tbnz") or mnemonic.startswith("b."):
             assert f"<{name}+" in op, op
     return ops
@@ -78,6 +85,7 @@ def inspect_record(ops, name):
     # The only pointer is argument zero, kept in x8 throughout the
     # function. Accept only aligned accesses to the declared fields.
     assert ops[4] == "mov x8, x0"
+    wide = 32 if name == "g_object_release" else 16
     stores = []
     for i, op in enumerate(ops[5:], 5):
         assert not re.match(r"\w+ [wx]8\b", op), op
@@ -86,7 +94,7 @@ def inspect_record(ops, name):
         m = re.fullmatch(r"(ldr|str) ([wx])\d+, \[x8(?:, #(\d+))?\]", op)
         assert m, op
         offset = int(m[3] or 0)
-        assert offset in ((0, 8) if m[2] == "x" else range(16, 64, 4)), op
+        assert offset in (range(0, wide, 8) if m[2] == "x" else range(wide, wide + 48, 4)), op
         if m[1] == "str":
             stores.append(offset)
             # Other basic blocks can follow in address order. The
@@ -94,11 +102,12 @@ def inspect_record(ops, name):
             if offset == 8:
                 assert ops[i + 1:i + 5] == ["ldr x29, [sp]", "ldr x30, [sp, #8]",
                                             "add sp, sp, #16", "ret"], op
-    # Kind is read-only. Only drop writes the link. The last store
-    # publishes the new handle or retired generation.
+    # Kind is read-only. The completion word is always at offset eight.
     expected = [0, 8, 16, 20, 32, 36, 40, 44, 48, 52, 56, 60]
     if name == "g_cap_drop":
         expected.insert(4, 24)
+    if name == "g_object_release":
+        expected = [0, 8, 16, 44, 48, 60, 64, 72]
     assert sorted(stores) == expected, stores
 
 
@@ -108,7 +117,7 @@ def inspect(elf, name):
     ops = instructions(elf, name)
     assert not any(op.split()[0] in ("bl", "blr", "br", "brk", "svc", "udf") for op in ops), ops
     frame = [op for op in ops if "sp" in op or "[" in op or op == "ret"]
-    if name in ("g_clone_install", "g_cap_drop"):
+    if name in ("g_clone_install", "g_cap_drop", "g_object_release"):
         inspect_record(ops, name)
         frame = [op for op in frame if "[x8" not in op]
     size = 0
@@ -121,10 +130,10 @@ def inspect(elf, name):
     print(name, len(ops) * 4, "code bytes,", size, "stack bytes")
 
 
-def inspect_frame(elf, name, limit, expected):
+def inspect_frame(elf, name, limit, expected, tail=None):
     # Check the linked call sites against the static frame reports.
     # Invariant failures terminate the trial and never return.
-    ops = instructions(elf, name)
+    ops = instructions(elf, name, tail)
     if name == "memset":
         assert not any("sp" in op for op in ops)
         size = 0
@@ -133,9 +142,12 @@ def inspect_frame(elf, name, limit, expected):
         match = re.search(rf":{name}\t(\d+)\tstatic$", usage, re.M)
         assert match and int(match[1]) <= limit, name
         size = int(match[1])
+    if tail:
+        jumps = [i for i, op in enumerate(ops) if op.startswith("b ") and op.endswith(f"<{tail}>")]
+        assert len(jumps) == 1 and ops[jumps[0] - 1] == f"ldp x29, x30, [sp], #{size}", ops
     assert not any(op.split()[0] in ("br", "blr") for op in ops)
     calls = [op.split("<")[-1].strip(">") for op in ops if op.startswith("bl ")]
-    if elf.name == "reserve":
+    if elf.name in ("reserve", "release"):
         calls = [c for c in calls if c not in ("finish", "bug", "bedrock_die", "share_bug")]
     else:
         if name.startswith("shell_"):
@@ -198,6 +210,17 @@ def compare(name):
     if name == "clone":
         inspect(elf, "c_clone_rights")
         inspect(elf, "g_clone_rights")
+    elif name == "release":
+        inspect_frame(elf, "c_release", 16, ["endpoint_pair_free", "object_free"])
+        inspect_frame(elf, "endpoint_pair_free", 32, ["entry_free", "entry_free"])
+        inspect_frame(elf, "object_free", 48, ["pool_give", "share_sub"], tail="entry_free")
+        inspect_frame(elf, "entry_free", 48, ["share_sub", "share_sub", "memset"])
+        inspect_frame(elf, "share_sub", 16, [])
+        inspect_frame(elf, "pool_give", 16, [], tail="memset")
+        inspect_frame(elf, "memset", 0, [])
+        inspect_frame(elf, "shell_release", 176,
+                      ["g_object_release"] * 2 + ["memset"] * 2 + ["pool_give"])
+        inspect(elf, "g_object_release")
     elif name == "reserve":
         inspect_reserve(elf)
     else:
@@ -223,6 +246,8 @@ def compare(name):
     if name == "reserve":
         labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short ",
                   "snapshot ", "memory ", "drop_snapshot ", "drop_memory "]
+    if name == "release":
+        labels = ["space ", "pair "]
     assert [g[0] for g in groups] == labels
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
@@ -241,7 +266,7 @@ def run():
             _, _, kind, held, request, allowed = map(int, line.split())
             print(f"{{ {kind}u, {held}u, {request}ULL, {allowed} }},", file=out)
     test.session(compile_leaves)
-    trials = ("clone", "lookup", "clone_check", "reserve")
+    trials = ("clone", "lookup", "clone_check", "reserve", "release")
     subprocess.run(["gmake", "-f", "Makefile", "-f", "tests/compiler/bedrock.mk",
                     *(DIR / (name + ".cpio") for name in trials)], check=True)
     for name in trials:
