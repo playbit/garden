@@ -1516,8 +1516,8 @@ A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
 then a clipboard channel, an account channel, the vault's control
-channel and the [llm cell's](llm_plan.md) channel for each configured
-service.
+channel, the [llm cell's](llm_plan.md) channel and the
+[peer port](kvts.md) for each configured service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
@@ -2008,10 +2008,32 @@ sequenceDiagram
 #### Several versions of one project
 
 A project appears beside Personal under File Systems, with a row for
-each version Home was given. A version is a branch or one exact
-revision. Every version has its own files, though a file keeps its
-number in all of them, so Home names the version beside each file and
-in the title of each window.
+each version. A version is a branch or one exact revision. Every version
+has its own files, though a file keeps its number in all of them, so Home
+names the version beside each file and in the title of each window.
+
+**New Branch...** on a version's page starts from exactly what that
+version shows: the last save of a branch, or the revision itself. If
+somebody saved since Home last looked, no branch is made and the prompt
+asks the person to look first. Text not saved yet stays in its window,
+and the prompt says so. **Rename...**
+and **Close...** act for everybody who has the project. Saves of a closed
+branch stay in the project's history. Every project has Main, listed
+first, and it cannot be closed. The page says who sees a save, which is
+everybody who has the project, and names no one, since Home is given no
+list of people.
+
+A branch is an entry in the
+[project's own directory](file_system.md#branches-of-a-project), so Home
+keeps no list of its own. A cell for each project holds its root, reads
+that directory and makes these changes. A slow project therefore keeps no
+other waiting while Home lists it. While one of its pages is on screen
+Home looks again every two seconds, because a wait covers one file and
+there is none for a directory. A project that has not answered yet is
+asked as often, and File Systems names it. Home shows eight projects and
+127 versions of all of them together, and File Systems says when a
+project has more. A closed
+branch and an opened revision count until Home starts again.
 
 Open Cove in Main, then its alias First in Draft. Two drawings run, since
 an open window belongs to the pair of version and file. Opening Second,
@@ -2039,10 +2061,12 @@ garden:1/revision/<revision>/100/<project>
 ```
 
 **Open Link...** on the project's page takes either. A link grants
-nothing. Home looks only among the versions it holds, so a branch it was
-not given, one that was closed and one that never was give the same
+nothing. Home looks only in the projects it was given, so a branch it
+cannot open, one that was closed and one that never was give the same
 answer. A closed branch keeps its number, and a new branch that takes
-its name does not get its links.
+its name does not get its links. A revision link opens even when no
+branch shows that revision any more. Home asks the project for it first,
+and adds its row only when the project has it.
 
 An open keeps the version it was asked in and Home holds the selection
 until it finishes. Home checks its access again after each wait, before
@@ -2066,11 +2090,26 @@ flowchart LR
   N["Draft, branch 19"] -.->|"no thread yet"| E["Empty conversation"]
 ```
 
-An installed desktop does not hand Home a project yet. The
-[scenario](running.md#two-versions-of-a-project-in-home) supplies three
-real roots. Home cannot tell who receives the saves of a branch and says
-so on its page. Every request to a project takes Home's one file worker,
-so a project that is slow to answer also holds up Personal.
+**New Project...** on File Systems' page takes a name and opens the
+project's Main. It starts with `app.g`, a window that says hello, and
+`bindings`, which names the [library](source.md) its files may use. That
+library stays as it was when the project was made, so an update of Garden
+changes nothing in the project. Home keeps the list of its projects in
+its own store and starts one filesystem cell for each. Every cell has a
+name of its own, so no program but that one can open its store. A stopped
+start is done again at the next one. Home keeps eight projects, on this
+computer only, and cannot delete or rename one or send it to anybody yet.
+The pages of such a project say that its saves stay on this computer.
+
+[One scenario](running.md#a-project-on-an-installed-garden) makes a project
+on an installed Garden and starts Garden again. The one for
+[versions](running.md#two-versions-of-a-project-in-home) gives Home the
+root of a project that somebody else also uses.
+
+Home cannot run a version or compare it with Main yet. Opening a file and
+reading a folder still take Home's
+one file worker, so a project that is slow to open also holds up
+Personal.
 
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,

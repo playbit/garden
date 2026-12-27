@@ -366,6 +366,12 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
 }
 
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s { op = DELETE, file = file, request = request })
+
+-- Delete a file that still is at the revision that was read, by its bytes,
+-- place and name. Conflict means that it changed. A recursive delete would
+-- take what is inside along, so Occupied refuses that.
+fn delete_exact s ref Session, file Token, expected Token, request RequestId -> Result = if same expected (any ()) then Result { status = Invalid } else result (call s { op = DELETE, file = file, expected = expected, request = request })
+
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s { op = LOOKUP, offset = id })
 
@@ -384,6 +390,16 @@ fn wait s ref Session, target FileRef, seen Token -> Status = {
 }
 
 fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file = parent })
+
+-- Sleep until list would give other entries than this open listing does: a
+-- file came, left, or has another name. An edit to a file here ends no wait,
+-- and neither does anything deeper down. An alias that led to this folder and
+-- has another target now ends it too. Ok means list again. Missing means that
+-- the folder is gone. Otherwise the same as wait.
+fn waitlist s ref Session, iterator Token -> Status = {
+  let r = call s { op = WAIT, file = iterator }
+  r.status
+}
 
 -- Reverse lookup pins the physical entries representing this blob within the
 -- session grant. Use next and close just as for a directory listing.

@@ -664,8 +664,12 @@ none, whatever the Finder shows for it.
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's Bedrock and init,
   and a line that names the gateway, source, GPU, QUIC provider, Garden
-  access-point client, session clipboard and Home. Home owns the display and hosts scene
-  clients. Its source graph holds `src/`. `package.sh` makes it
+  access-point client, session clipboard, filesystem and Home. Home is
+  `sys.home.drawings`, which keeps a person's drawings and projects. A
+  change to this Home cannot be built in the 2 GiB that Garden.app
+  gives: `package.sh` takes 4 GiB for that. Home owns the display and
+  hosts scene clients. Its source graph holds `src/`.
+  `package.sh` makes it
   by running it: an instance named `package` booted without a window on
   a new store, the root staged and activated and `src/` imported with
   `garden`, as a person would, then halted. `src/` is imported from a

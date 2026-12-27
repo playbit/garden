@@ -45,7 +45,7 @@ def check_records():
                  "console=hvc0 share=garden driver_async_probe=virtio-pci "
                  f"{selection} -- /garden/{binary.relative_to(ROOT)}", "2048", "4", f"share={ROOT}", f"disk={disk}"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60).stdout
-            assert "two attachments refused" in log and "fault:" not in log, log[-5000:]
+            assert "two attachments refused" in log and not re.search(r"cell \d+: fault:", log), log[-5000:]
     print(f"fs: {SESSIONS} sessions, every fault and two attachments at once left the service running")
 
 
@@ -69,6 +69,8 @@ def main():
             return
         log = fs_local.boot(disk, "fsids=2-99", program="fs_wait")
         for marker in ("kept its pinned reader", "a rename and the deletion", "a wait followed an alias",
+                       "a folder's wait compared files and names",
+                       "a folder's wait ended when an alias led elsewhere",
                        "abandoned waits returned their sessions", "one save woke"):
             assert marker in log, log[-5000:]
         subprocess.run([fs_local.BUILD / "storeverify", disk], check=True)

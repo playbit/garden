@@ -537,8 +537,9 @@ The file's old revision stays visible throughout the edit.
 
 On a plain project mount an eligible single-file close of up to 96 bytes
 stores the complete payload with the file revision and receipt in
-[one record](store.md#inline-plain-project-close-grdnfil8). Reads verify
-the bytes against the reconstructed descriptor.
+[one record](store.md#inline-plain-project-close-grdnfil8). The service
+keeps these bytes in memory from the close, or from the replay that
+hashed them, so a read takes no store lookup.
 
 Other buffered closes copy the payload into a flat private record.
 A spilled writer uses its checkpointed extents. When its body exceeds one
@@ -1120,6 +1121,7 @@ Logical interface, independent of the wire encoding:
 open(parent, path, mode, expected_revision?) -> File
 replace(resolved_file_ref, expected_revision) -> File
 wait(resolved_file_ref, revision_seen) -> Status
+waitlist(open_listing) -> Status
 read(file, offset, length, destination) -> count
 write(file, offset, bytes) -> count
 info(file) -> FileInfo
@@ -1216,7 +1218,9 @@ their IDs and bindings. Reject moving the root or moving under oneself or
 a descendant. A move to the same binding is a no-op in default mode.
 `move` accepts only `0` or `EXCLUSIVE`. Both `move` and `delete` operate on
 the named entry itself. Deleting the permanent root is refused. Section 7
-defines recursive delete.
+defines recursive delete. `delete_exact` takes the revision that was read
+and returns `Conflict` if the file was saved, moved or renamed since. It
+returns `Occupied` while something is inside.
 
 For both `move` and `copy`, resolve destination prefixes from the supplied
 parent handle and require them to exist. At publication, `EXCLUSIVE`
@@ -1282,6 +1286,18 @@ sequenceDiagram
   target's edits and a new target. Pass the alias's own File ID with the
   revision that the lookup returned. A reference taken from the returned
   `FileInfo` names the target, and a wait on that misses a new target.
+- **A folder has a wait of its own.** `waitlist s listing` takes a listing
+  that is still open. Read it to its end, wait, close it and list again.
+  `Ok` means that a file came, left or has another name since the listing was
+  opened, or that an alias on the way to the folder leads elsewhere, so
+  nothing is missed in between. The files are compared by File ID and name.
+  An edit to a file ends no such wait, nor does a change deeper down. That is
+  how a program learns of a branch it has never seen. `Missing` means that the
+  folder is gone. A closed listing and any other handle are `Invalid`.
+  A listing takes one of the service's sixteen handles for as long as it is
+  open, which a plain `wait` doesn't. Close the folder's own handle first.
+- **A save on a closed branch ends no wait.** It changes no entry. Ask
+  `late` for it, for example when the project opens.
 - **Handles stay pinned.** A reader opened before the wait keeps its bytes.
 - **One wait occupies its session.** Another call on it returns `Busy`. An
   editor that saves while it waits needs a second session. A read-only
@@ -1297,7 +1313,7 @@ its own coroutine, which sends what it read on a Channel. The follower in
 [fs_wait.g](../src/tests/fs_wait.g) shows the whole loop.
 
 All waits share one Channel. A publication closes it, and each waiting
-session compares its own file. There is no queue, timer or event record.
+session compares its own file or folder. There is no queue, timer or event record.
 
 ### Copy
 
@@ -1410,7 +1426,7 @@ or just the files of Main ([running](running.md#projects-with-branches)).
 
 | To | Call on the catalogue's session |
 | --- | --- |
-| List or follow branches | `list`, `lookup`, `wait` |
+| List or follow branches | `list` and `waitlist`, `lookup` and `wait` |
 | Fork any revision | Create a file with that revision as its body |
 | Rename | `move`. The File ID is the branch's identity and stays |
 | Publish, fast-forward or combine | `publish` with the revision that was reviewed and the next one |
@@ -1483,7 +1499,9 @@ sequenceDiagram
   revision, give it an entry. A copied digest retains nothing. When the
   disk is full the service removes file bodies that no entry's revision
   contains and no open session shows. An entry or an exact view for a
-  revision that lost one returns `Missing`. Work that was published to
+  revision that lost one returns `Missing`. A device that still has the files
+  can make that entry, and [gives them back](kvts.md#paired-filesystem-link) to
+  the others with it. Work that was published to
   another branch stays, also after its own branch is closed. A project
   whose first record is from before projects had Main gives nothing back.
 - **What was saved together can be found again.** The record of each save

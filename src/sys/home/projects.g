@@ -1,0 +1,636 @@
+-- A project's catalogue is an ordinary folder with a file for each branch.
+-- The file's ID is the branch, its name is the branch's name and its body
+-- is the revision that the branch shows now (docs/file_system.md, Branches
+-- of a project). Home lists it to know the branches, and saves, moves and
+-- deletes those files to start, rename and close them.
+--
+-- A cell of its own does that, so a project that is slow to answer never
+-- holds up a window. It takes a session for each order and gives it back,
+-- since a project has only ten and every open window uses some.
+type OrderKind = enum#u32 List#0 | Fork#1 | Rename#2 | Close#3 | Find#4 | Ended#5 | Begin#6
+
+-- branch, or revision when that is not zero, is what the order is about.
+-- seen is the revision a branch showed the person who starts another from it.
+type Order = rec
+  kind OrderKind,
+  branch int,
+  revision std.fs.Digest,
+  seen std.fs.Digest,
+  name buffer 64 byte,
+  request std.fs.RequestId
+
+-- One branch, or the end of an order when branch is 0. status is what came
+-- of the order and listed whether every branch followed. made is the branch
+-- that a Fork started, a Close ended, or that a Fork could not start from
+-- because its saves made apart cannot be joined.
+type Event = rec
+  project int,
+  kind OrderKind,
+  branch int,
+  name buffer 64 byte,
+  filesystem arr 16 byte,
+  revision std.fs.Digest,
+  apart bool,
+  status std.fs.Status,
+  listed bool,
+  made int
+
+type Start = rec
+  project int,
+  fresh bool,
+  root std.fs.Root,
+  orders rchan Order,
+  events wchan Event
+
+fn main start Start = {
+  var root = std.fs.Root { clone start.root.tx }
+  if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
+  for order in start.orders {
+    let status, made = perform (ref root) order
+    let listed = order.kind != Find && list (ref root) start.project (clone start.events) == std.fs.Ok
+    if !send start.events Event { project = start.project, kind = order.kind, revision = order.revision, status = (if order.kind == List && !listed then std.fs.Offline else status), listed = listed, made = made } then return
+  }
+}
+
+fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
+  use std.fs
+  if order.kind == List then return fs.Ok, 0
+  if order.kind == Find then {
+    let found, _ = fs.exact root order.revision
+    return crowded found, 0
+  }
+  let status, grant = fs.session root
+  if status != fs.Ok then return crowded status, 0
+  var s = try grant
+  if order.kind == Fork then {
+    let read, bytes = body root (ref s) order
+    if read != fs.Ok then return read, if read == fs.Full then order.branch else 0
+    let f = fs.open (ref s) order.name (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+    if f.status != fs.Ok then return f.status, 0
+    let wrote, _ = fs.write (ref s) f.file 0 bytes
+    let done = fs.close (ref s) f.file (if wrote == fs.Ok then fs.SYNC else fs.DISCARD) order.request
+    let made = if wrote == fs.Ok then done.status else wrote
+    return made, if made == fs.Ok then done.info.file else 0
+  }
+  let f = fs.lookup (ref s) order.branch
+  if f.status != fs.Ok then return f.status, 0
+  if order.kind == Close then return (fs.delete (ref s) f.file order.request).status, order.branch
+  let folder = fs.lookup (ref s) 1
+  if folder.status != fs.Ok then return folder.status, 0
+  (fs.move (ref s) f folder order.name fs.EXCLUSIVE order.request).status, 0
+}
+
+-- Full means here that a project has no session left, not that its room is
+-- used up.
+fn crowded status std.fs.Status -> std.fs.Status = if status == std.fs.Full then std.fs.Busy else status
+
+-- The bytes that name what a version shows. Conflict means that a branch
+-- shows something else than the person saw, Full that no revision can join
+-- the saves made apart there, and End that the project gave a revision's
+-- contents back.
+fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status, std.fs.Revision = {
+  use std.fs std.ap
+  if ap.equal order.revision (arr 32 byte) then {
+    let status, bytes = fs.selected s order.branch
+    let same = status == fs.Ok && ap.equal (sha256 bytes) order.seen
+    return (if status == fs.Ok && !same then fs.Conflict else if status == fs.Invalid then fs.Full else status), bytes
+  }
+  let status, view = fs.exact root order.revision
+  if status != fs.Ok then return (if status == fs.Missing then fs.End else crowded status), buffer 80 byte
+  var origin = try view
+  let read, bytes = fs.revision (ref origin)
+  read, bytes
+}
+
+const MAGIC str = "GRDNREV2"
+
+-- A folder or a note may lie beside the branches. A branch without a save
+-- names none, so its body is the magic alone.
+-- Two devices that saved apart leave two saves, or two assignments. Full
+-- means more than one revision can join, and Invalid that something other
+-- than a branch was saved there too (docs/store.md). Neither says anything
+-- about the others.
+fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status = {
+  use std.fs
+  let status, grant = fs.readonly root 1
+  if status != fs.Ok then return status
+  var s = try grant
+  let it = fs.list (ref s) (fs.any ())
+  if it.status != fs.Ok then return it.status
+  loop {
+    let row = fs.next (ref s) it.file
+    if row.status == fs.End then return fs.Ok
+    if row.status != fs.Ok then return row.status
+    let info = row.info
+    var head = arr 80 byte
+    let read, n = if fs.hasblob info then fs.read (ref s) row.file 0 head else fs.End, 0
+    if read == fs.Ok && n >= 8 && std.ap.equal head[0..8] MAGIC then {
+      let more, _ = fs.head (ref s) row.file 1
+      var e = Event { project = project, branch = info.file, filesystem = info.filesystem, apart = n > 32 }
+      std.blit e.revision info.descriptor[32..64]
+      var all = fs.Ok
+      if more == fs.Ok then {
+        let joined, bytes = fs.selected (ref s) info.file
+        all = joined
+        if all == fs.Ok then e.revision = sha256 bytes
+        e.apart = all != fs.Ok || bytes.len > 32
+      }
+      if all != fs.Ok && all != fs.Full && all != fs.Invalid then return all
+      for b in row.data[0..look.fit row.data[0..row.count] 64] { push e.name b }
+      if !send events e then return fs.Offline
+    }
+    let closed = fs.close (ref s) row.file 0 { }
+    if closed.status != fs.Ok then return closed.status
+  }
+}
+
+-- ---- In Home ----
+
+-- A project Home was given. heard says that Home saw all of its branches
+-- once. ticket names the prompt that waits for the order under way. stale
+-- says that the last look failed, and partial that Home had no room for
+-- every branch. more collects that during a look. bare says that a new
+-- project's first files could not be saved.
+type Project = rec
+  name buffer 64 byte,
+  filesystem arr 16 byte,
+  mine int,
+  root opt std.fs.Root,
+  orders opt wchan Order,
+  running opt task int,
+  looking bool,
+  acting bool,
+  looked MonoTime,
+  heard bool,
+  window int,
+  ticket int,
+  more bool,
+  stale bool,
+  partial bool,
+  bare bool
+
+const LIMIT int = 8
+
+-- A counted buffer cannot hold channels, so count says how many there are.
+global all arr LIMIT Project
+
+global count int
+global events opt rchan Event
+
+type Feed = rec tx opt wchan Event
+
+global feed Feed
+
+-- The caller decides which projects a person has. Home keeps the root and
+-- gives every program a session on one file of one branch.
+fn supply name str, root std.fs.Root -> bool = {
+  if count == LIMIT then return false
+  if count == 0 then {
+    let tx, rx = channel Event 1
+    feed.tx = Some tx
+    events = Some rx
+  }
+  var p = Project { root = Some root }
+  data.add (ref p.name) name
+  all[count] = p
+  count = count + 1
+  start (count - 1)
+  true
+}
+
+fn start i int = {
+  let ask, orders = channel Order 1
+  let f = ref feed
+  let held = f.tx
+  if let tx = held then {
+    f.tx = Some (clone tx)
+    if let root = lend i then {
+      all[i].running = Some (spawn coro watch i root orders tx)
+      all[i].orders = Some ask
+    }
+  }
+  let _ = order i { } 0 0
+}
+
+-- The channels outlive the cell, so say when it is gone. The project
+-- keeps this task, as dropping it ends the cell.
+fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int = {
+  let fresh = all[i].mine > 0 && !kept[all[i].mine - 1].begun
+  let child = spawn prog main Start { i, fresh, root, orders, clone events }
+  if let running = child then { let _ = await running }
+  if send events Event { project = i, kind = Ended } then 1 else 0
+}
+
+-- The cell ended. What it was asked may have been done or not.
+fn ended i int = {
+  let p = ref all[i]
+  p.running = None
+  p.orders = None
+  settle i false
+  p.looking = false
+  if p.acting then answered i std.fs.Offline 0
+  p.acting = false
+  p.looked = monotime ()
+  soon AGAIN
+  std.ui.again ()
+}
+
+-- Ask again whoever has not listed a branch yet, or whose cell ended.
+fn advance = {
+  due = None
+  while mounted < kept.len && count < LIMIT {
+    if !mount mounted then {
+      soon AGAIN
+      break
+    }
+    mounted = mounted + 1
+  }
+  for i in 0..count {
+    let lost = if all[i].orders then false else true
+    if !lost && all[i].heard || all[i].looking then continue
+    if monotime () < all[i].looked + AGAIN * 1sec then {
+      soon AGAIN
+      continue
+    }
+    if lost then start i else { let _ = order i { } 0 0 }
+  }
+  std.ui.again ()
+}
+
+fn waiting = {
+  for i in 0..count {
+    if all[i].partial then {
+      var text = buffer 128 byte
+      data.add128 (ref text) all[i].name
+      data.add128 (ref text) " has more branches than Home can show."
+      std.ui.para text look.colors.quiet
+    }
+    if !all[i].heard then asking all[i].name
+  }
+  for i in mounted..kept.len { asking kept[i].name }
+}
+
+fn asking name str = {
+  var text = buffer 128 byte
+  data.add128 (ref text) name
+  data.add128 (ref text) " has not answered yet. Home keeps asking."
+  std.ui.para text look.colors.quiet
+}
+
+-- ---- Projects of this computer ----
+
+-- Home mounts these itself, as it mounts Personal: each is a program of its
+-- own name, so its saves are in a store that no other program can open.
+-- next is the first File ID that no mount was given. begun says that the
+-- first files are in place.
+type Kept = rec
+  id arr 16 byte,
+  next int,
+  name buffer 64 byte,
+  begun bool
+
+persist kept buffer Kept
+
+global volumes arr LIMIT opt cell
+
+-- How many of them were mounted. The main loop does that, as it waits.
+global mounted int
+
+-- The window whose page shows a new project once it is there.
+global maker int
+
+-- Whether nobody but the person at this computer has a version's project.
+fn local v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].mine > 0
+}
+
+fn bare v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].bare
+}
+
+-- False when it has to be asked again. Init starts no program while it
+-- waits for one to be built.
+-- A mount that ended may have used any ID it was given, so no other
+-- mount gets one of those.
+fn mount i int -> bool = {
+  var epoch = arr 16 byte
+  if !randombytes epoch then return false
+  let start = kept[i].next
+  if start > 9223372036854775807 - fs.tree.FILES then return false
+  kept[i].next = start + fs.tree.FILES
+  commit kept
+  let id = kept[i].id
+  let tx, rx = channel std.fs.Attach 1
+  let _, requests = channel drawings.volume.Request 1
+  if let child = serve i drawings.volume.Start { rx, id, start, try decode std.fs.Epoch epoch, true, requests } then {
+    volumes[i] = Some child
+    let _ = supply kept[i].name std.fs.Root { tx }
+    all[count - 1].mine = i + 1
+    return true
+  }
+  false
+}
+
+-- A program's store goes by its name, which the source has to spell out.
+-- Projects are never removed from the list, so each keeps its number.
+fn serve i int, start drawings.volume.Start -> opt cell = {
+  use drawings.volume
+  match i {
+    0 => spawn prog volume.main "project-1" start
+    1 => spawn prog volume.main "project-2" start
+    2 => spawn prog volume.main "project-3" start
+    3 => spawn prog volume.main "project-4" start
+    4 => spawn prog volume.main "project-5" start
+    5 => spawn prog volume.main "project-6" start
+    6 => spawn prog volume.main "project-7" start
+    7 => spawn prog volume.main "project-8" start
+    _ => None
+  }
+}
+
+fn create pane ref files.Browser = {
+  let text = pane.input[0..pane.field.len]
+  if !valid text then return tell pane "Use one name of at most 64 bytes, without a slash."
+  for i in 0..count {
+    if data.same all[i].name text then return tell pane "That name is already taken."
+  }
+  for k in kept { if data.same k.name text then return tell pane "That name is already taken." }
+  if count + kept.len - mounted >= LIMIT then return tell pane "Home holds as many projects as it can."
+  var k = Kept { next = 2 }
+  if !randombytes k.id then return tell pane "Could not make a project. Try again."
+  data.add (ref k.name) text
+  push kept k
+  commit kept
+  maker = pane.window
+  soon 0
+  pane.editing = files.Browse
+  if frame.front () == pane.window then std.ui.letgo ()
+  std.ui.again ()
+}
+
+-- The person who made a project may have gone elsewhere meanwhile.
+fn welcome p ref Project = {
+  let pane = files.bywindow maker
+  maker = 0
+  if pane.place.id != files.SYSTEMS || pane.editing != files.Browse then return
+  let v = views.find { filesystem = p.filesystem, branch = std.fs.MAIN }
+  if v > 0 then files.reveal pane (views.top v)
+}
+
+fn begun i int, status std.fs.Status = {
+  let p = ref all[i]
+  std.ui.again ()
+  if p.mine == 0 then return
+  p.bare = status != std.fs.Ok
+  if p.bare then return
+  kept[p.mine - 1].begun = true
+  commit kept
+}
+
+-- An action waits behind a look that is under way, and nothing else.
+fn order i int, o Order, window int, ticket int -> bool = {
+  let p = ref all[i]
+  if p.acting || o.kind == List && p.looking then return false
+  select {
+    send p.orders o ok => if !ok then return false
+    default => return false
+  }
+  if o.kind == List then p.looking = true else {
+    p.acting = true
+    p.window = window
+    p.ticket = ticket
+  }
+  p.looked = monotime ()
+  true
+}
+
+fn find filesystem arr 16 byte -> int = {
+  for i in 0..count { if std.ap.equal all[i].filesystem filesystem then return i }
+  -1
+}
+
+-- Whether a version that cannot be opened may still arrive. Until a project
+-- answers Home knows it by its name.
+fn silent v int -> bool = {
+  let i = find (views.filesystem v)
+  if i >= 0 then return !all[i].heard
+  for j in 0..count {
+    if !all[j].heard && data.same all[j].name (views.title (views.home v)) then return true
+  }
+  for j in mounted..kept.len {
+    if data.same kept[j].name (views.title (views.home v)) then return true
+  }
+  false
+}
+
+-- A wait covers one file and there is none for a folder, so look again
+-- while a page of the project is on screen.
+const AGAIN int = 2
+
+-- When a page wants to be drawn again to look.
+global due opt MonoTime
+
+fn soon seconds int = {
+  let when = monotime () + seconds * 1sec
+  if let t = due then if t <= when then return
+  due = Some when
+}
+
+fn shown v int = {
+  let i = if v == views.PERSONAL then -1 else find (views.filesystem v)
+  if i < 0 then return
+  if all[i].stale && all[i].heard then std.ui.box { w = std.ui.FILL, padx = 20, pady = 8 } {
+    std.ui.para "Home could not look for newer saves and keeps trying. Closing a window of this project can help." look.colors.quiet
+  }
+  let p = ref all[i]
+  let next = p.looked + AGAIN * 1sec
+  if !p.looking && monotime () >= next then { let _ = order i { } 0 0 }
+  soon AGAIN
+}
+
+fn take event opt Event = {
+  let e = if let value = event then value else {
+    events = None
+    return
+  }
+  let p = ref all[e.project]
+  if e.kind == Ended then return ended e.project
+  if e.kind == Begin then return begun e.project e.status
+  if e.branch != 0 then return arrive e.project e
+  if e.kind == List then p.looking = false else p.acting = false
+  if e.kind == Find then return found e
+  p.stale = !e.listed
+  settle e.project e.listed
+  if e.kind == Close && e.status == std.fs.Ok then gone (views.find { filesystem = p.filesystem, branch = e.made })
+  if !p.heard then soon AGAIN
+  if e.kind != List then answered e.project e.status e.made
+}
+
+-- The end of a look. A branch that did not arrive in a whole one is closed.
+fn settle i int, whole bool = {
+  let p = ref all[i]
+  if whole then {
+    p.heard = true
+    p.partial = p.more
+    if p.mine == kept.len && maker != 0 then welcome p
+  }
+  p.more = false
+  for v in views.PERSONAL + 1..views.all.len {
+    if views.exact v || !std.ap.equal views.all[v].selector.filesystem p.filesystem then continue
+    if whole && !views.all[v].arrived then gone v
+    views.all[v].arrived = false
+  }
+}
+
+fn gone v int = {
+  if v < 0 || views.all[v].closed then return
+  views.withdraw v
+  views.all[v].closed = true
+}
+
+fn lend i int -> opt std.fs.Root = {
+  let p = ref all[i]
+  let held = p.root
+  if let root = held then {
+    p.root = Some std.fs.Root { clone root.tx }
+    return Some root
+  }
+  None
+}
+
+-- ---- What a person asks for on a branch's page ----
+
+fn busy v int -> bool = {
+  let i = find (views.filesystem v)
+  i < 0 || all[i].acting
+}
+
+fn arrive i int, e Event = {
+  all[i].filesystem = e.filesystem
+  let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
+  var v = views.find s
+  if v < 0 || !views.granted v then if let root = lend i then v = views.admit s all[i].name e.name root
+  if v < 0 then {
+    all[i].more = true
+    return
+  }
+  views.saved v e.name e.revision e.apart
+  views.all[v].arrived = true
+}
+
+fn warning action files.Action, v int -> str = match action {
+  files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
+  files.CloseBranch => "Its saves stay in the project's history and its conversation can still be read. Windows open on it can no longer save."
+  _ => "Links to it and its conversation keep working."
+}
+
+-- An editor may hold text that no save has. Home cannot see into it.
+fn unsaved v int -> bool = {
+  for i in 0..files.VIEWS {
+    if launch.windows[i].scene != 0 && launch.windows[i].file.view == v && v != views.PERSONAL then return true
+    if files.sheets[i].view == v && files.sheets[i].unsaved then return true
+  }
+  false
+}
+
+-- Each order from a prompt has a ticket, so that its answer finds that
+-- prompt and no later one.
+global tickets int
+
+fn asks pane ref files.Browser, i int, o Order = {
+  if !order i o pane.window (tickets + 1) then return tell pane (refusal std.fs.Busy)
+  tickets = tickets + 1
+  pane.ticket = tickets
+  tell pane "Waiting for the project..."
+}
+
+-- A second press while the answer is on its way asks nothing more.
+fn waits pane ref files.Browser, i int -> bool = all[i].acting && pane.ticket != 0 && pane.ticket == all[i].ticket
+
+fn tell pane ref files.Browser, text str = {
+  trim pane.note
+  data.add128 (ref pane.note) text
+  std.ui.again ()
+}
+
+-- A name is one part. With a slash the branch would land inside another.
+fn valid text str -> bool = {
+  for b in text { if b == 47 || b < 32 then return false }
+  text.len > 0 && text.len <= 64
+}
+
+fn submit pane ref files.Browser, action files.Action = {
+  let v = (views.node pane.place.id).view
+  let i = find (views.filesystem v)
+  if i < 0 || waits pane i then return
+  let s = views.all[v].selector
+  let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else Close
+  var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
+  let text = pane.input[0..pane.field.len]
+  if kind != Close && !valid text then return tell pane (refusal std.fs.Invalid)
+  if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
+  data.add (ref o.name) text
+  asks pane i o
+}
+
+fn refusal status std.fs.Status -> str = {
+  use std.fs
+  match status {
+    fs.Occupied => "That name is already taken."
+    fs.Invalid => "Use one name of at most 64 bytes, without a slash."
+    fs.Missing => "This branch was closed meanwhile."
+    fs.Busy => "This project is busy. Try again, or close one of its windows first."
+    fs.Conflict => "Somebody saved here since. Look at what is here now, then try again."
+    fs.End => "The project no longer has the contents of this revision."
+    fs.Full => "This project has no room for that."
+    fs.Denied => "No permission to change this project."
+    _ => "The project did not answer. Look whether the change is there before trying again."
+  }
+}
+
+-- Home stays where it is while a prompt is open.
+fn answered i int, status std.fs.Status, made int = {
+  let p = ref all[i]
+  let pane = files.bywindow p.window
+  std.ui.again ()
+  if pane.ticket != p.ticket || pane.editing == files.Browse then return
+  if status == std.fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
+  if status != std.fs.Ok then return tell pane (refusal status)
+  let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
+  if v < 0 then return tell pane "The branch was made. Home will show it when it can."
+  pane.editing = files.Browse
+  if frame.front () == p.window then std.ui.letgo ()
+  if v > 0 then files.reveal pane (views.top v)
+}
+
+const NOTHING str = "This link leads to nothing you can open. The branch may be closed, or you may not have access."
+
+-- A link to a revision needs no branch that still shows it. Ask the
+-- project first, so that a link to nothing leaves no row behind.
+fn seek pane ref files.Browser, s views.Selector = {
+  let i = find s.filesystem
+  if i < 0 then return tell pane NOTHING
+  if !waits pane i then asks pane i { kind = Find, revision = s.revision }
+}
+
+-- The person may have cancelled or typed another link meanwhile.
+fn found e Event = {
+  let p = ref all[e.project]
+  let pane = files.bywindow p.window
+  std.ui.again ()
+  let s = views.Selector { filesystem = p.filesystem, revision = e.revision }
+  if pane.ticket != p.ticket || pane.editing != files.OpenLink then return
+  if !links.names pane s then return trim pane.note
+  if e.status == std.fs.Missing then return tell pane NOTHING
+  if e.status == std.fs.Busy then return tell pane (refusal e.status)
+  if e.status != std.fs.Ok then return tell pane "The project did not answer. Try the link again."
+  let short = std.base58.encode s.revision
+  var name = look.words "Revision "
+  data.add (ref name) short[0..6]
+  let root = if let r = lend e.project then r else return
+  if views.admit s p.name name root < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
+  if files.busy then return tell pane "Home is busy. Try again."
+  files.ask pane files.OpenLink
+}

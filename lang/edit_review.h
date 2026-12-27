@@ -16,8 +16,11 @@ enum edit_kind {
     EDIT_KIND_BOTH,      /* the same change on both */
     EDIT_KIND_CONFLICT,  /* asks */
     EDIT_KIND_COMPETING, /* asks: both dropped a name and each added its own */
-    EDIT_KIND_REBOUND,   /* asks: the written definition now means something else */
+    EDIT_KIND_REBOUND,   /* asks: the written definition may now mean something else */
     EDIT_KIND_MOVE,      /* a possible move. No edit follows from it */
+    /* 8 is Source's own. cell/source.h names 9 and 10 too. */
+    EDIT_KIND_WRITTEN = 9, /* a constant as each revision has it written */
+    EDIT_KIND_VALUE,       /* what that comes to, right after */
 };
 
 /* bytes is NULL when that side has no such definition. */
@@ -28,13 +31,15 @@ struct edit_piece {
 
 /* key covers the kind, the name and every alternative with its resolved
  * meaning. holds covers what the candidate has there. A decision keeps
- * both, and stands only while a review reports both again. For COMPETING
+ * both, and stands only while a review reports both again. For REBOUND
+ * key has the name alone and holds has the meaning, so one answer serves
+ * every comparison in which the candidate means that. For COMPETING
  * and MOVE each piece lists names, a line each: those dropped, then what
  * each side added. The candidate's are the dropped names it still has and
  * where they went, which for COMPETING is every name new to it. */
 struct edit_item {
     enum edit_kind    kind;
-    bool              header; /* name is the file whose leading comment this is */
+    bool              header; /* name is a file, and this is a comment of its own */
     char              name[DEF_STR_MAX + 10];
     struct edit_piece piece[4];
     uint8_t           key[32];
@@ -48,6 +53,24 @@ struct edit_pick {
 
 /* An item and its pieces last for the call. */
 typedef void edit_report(void* context, const struct edit_item* item);
+
+/* Report each project constant whose written text or checked value is not
+ * the same in all four, as two items without a key: they ask nothing. A
+ * side that writes it as the candidate does has a value and no text. An
+ * empty value is one that the check could not give, which the rest of the
+ * revision may still have. A constant that reads the same and comes to
+ * something else is the consequence of an edit elsewhere. One that reads
+ * otherwise and comes to the same was only rewritten.
+ *
+ * This checks the constants and what they reach, in the pins' own
+ * readings. It replaces what an earlier check left there, and an edit may
+ * be planned from them no more. passes is as program_reach takes it. */
+void edit_values(
+    const struct edit_snapshot pins[4],
+    char*                      passes,
+    edit_report*               report,
+    void*                      arg,
+    struct edit_group*         group);
 
 #define EDIT_CONFLICTS_MAX 256
 

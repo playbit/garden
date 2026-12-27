@@ -49,7 +49,7 @@ fn mount -> opt std.fs.Root = {
   let tx, rx = channel std.fs.Attach 1
   let ask, requests = channel volume.Request 1
   history = Some ask
-  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, requests } then {
+  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, false, requests } then {
     service = Some child
     return Some std.fs.Root { tx }
   }
@@ -65,6 +65,7 @@ global service opt cell
 -- installed entry below only inspects. Leave other tools unchanged.
 fn main boot rchan std.gateway.Boot = {
   running.manage = true
+  data.management = true
   var first = try recv boot
   preparer.tx = first.gpusend
   let input = first.control
@@ -461,7 +462,7 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
   }
   if testing && trial.cancelled then return fs.Busy
   if !views.granted view then return fs.Missing
-  let grant, access = fs.subtree root selected.target.file
+  let grant, access = fs.connect root fs.Ordinary (views.scope view) selected.target.file
   if grant != fs.Ok then return grant
   if !views.granted view then return fs.Missing
   if testing then {
@@ -718,7 +719,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
         var held = if owner.view == views.PERSONAL then Some fs.Root { clone root.tx } else views.root owner.view
         if let supplied = held then {
           var source = supplied
-          let grant, access = fs.subtree (ref source) target.file
+          let grant, access = fs.connect (ref source) fs.Ordinary (views.scope owner.view) target.file
           if grant != fs.Ok then return grant
           access
         } else return fs.Missing

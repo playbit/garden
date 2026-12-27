@@ -81,20 +81,24 @@ fn hold tips view std.fs.Token, kept ref views.Groups = {
   }
 }
 
+-- What the open branches select, with all that it follows.
+fn selected -> views.Groups = {
+  var kept = views.Groups { }
+  for i in 0..projection.currentheads.len {
+    let h = ref projection.currentheads[i]
+    if let tips = revision.named h.body then hold tips kept
+  }
+  kept
+}
+
 -- Every save that something still selects, or that the publication being
 -- written does. A closed branch keeps the saves that no close had seen, and
 -- one that a session has open keeps what that view has shown, each with all
 -- that it follows.
 fn held -> views.Groups = {
-  var kept = views.Groups { }
+  var kept = selected ()
   for i in 0..publication.groups.len {
     if collection.catalogued publication.groups[i].edit.stamp || written i then keep kept i
-  }
-  for i in 0..projection.currentheads.len {
-    let h = ref projection.currentheads[i]
-    let read, named = revision.recall h.body
-    if let tips = named then hold tips kept
-    if !read then return all ()
   }
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
@@ -102,9 +106,7 @@ fn held -> views.Groups = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || !written i && revision.assigned f.id then continue
-      let read, named = revision.recall f.fields.body
-      if let tips = named then if written i || revision.latein f.id i tips then hold tips kept
-      if !read then return all ()
+      if let tips = revision.named f.fields.body then if written i || revision.latein f.id i tips then hold tips kept
     }
   }
   for i in 0..views.VIEWS {
@@ -116,64 +118,55 @@ fn held -> views.Groups = {
   kept
 }
 
--- A catalogue body that the store can't read could select anything.
-fn all -> views.Groups = {
-  var kept = views.Groups { }
-  for i in 0..publication.groups.len { keep kept i }
-  kept
-}
-
 -- The body that a save brought, unless it is empty.
 fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
   let d = f.fields.body.bytes
   resolver.same f.fields.body.stamp g.edit.stamp && d.len == 64 && load int d 8 != 0
 }
 
--- Could this entry have come to select a save whose body went before? One
--- that another mount made or moved by naming a revision could. So could one
--- that ever had an ordinary body, since the edit that settles it can let go
--- of saves. All others only grow, by saves that came with their bodies.
-fn lent id int -> bool = {
+-- The first contents that these saves have and the store lacks. A sweep may
+-- have taken them while nothing selected them. A lookup takes 3 ms on an
+-- M5 Max. A small body is in memory. The caller can do without some.
+fn gap next ref views.Groups, without slice std.fs.Digest -> opt std.fs.Digest = {
   for i in 0..publication.groups.len {
+    if !has next i || has whole i then continue
     let g = ref publication.groups[i]
-    if !collection.catalogued g.edit.stamp then continue
-    for j in g.start..g.start + g.count {
-      let f = ref publication.facts[j]
-      if f.id != id || f.op == resolver.Delete || f.fields.body.bytes.len != 64 || !resolver.same f.fields.body.stamp g.edit.stamp then continue
-      var t = publication.token g.edit.stamp
-      let own = peer.sameepoch t.epoch epoch
-      t.serial = t.serial ^ collection.CATALOG
-      if revision.slotof t >= 0 then continue
-      if let tips = revision.named f.fields.body then {
-        if tips.len != 0 && !own then return true
-      } else return true
-    }
-  }
-  false
-}
-
--- Can a new entry or view hold this revision? A sweep may have taken bodies
--- that nothing held until now. A live entry has held its own saves since they
--- came, unless it is lent. The others are looked up, which takes 3 ms each on
--- an M5 Max. A small body is in its record.
-fn intact next ref views.Groups -> bool = {
-  var kept = views.Groups { }
-  for i in 0..projection.currentheads.len {
-    let h = ref projection.currentheads[i]
-    if let tips = revision.named h.body then if !lent h.id then hold tips kept
-  }
-  for i in 0..publication.groups.len {
-    if !has next i || has (ref kept) i || has whole i then continue
-    let g = ref publication.groups[i]
+    var skipped = false
     for j in g.start..g.start + g.count {
       let f = ref publication.facts[j]
       if !brought g f then continue
       let id = sha256 f.fields.body.bytes
+      if compact.find id >= 0 then continue
+      if listed without id then {
+        skipped = true
+        continue
+      }
       var none = arr 1 byte
-      if compact.find id < 0 && recordread id 0 none[0..0] < 0 then return false
+      if recordread id 0 none[0..0] < 0 then return Some id
     }
-    set whole i true
+    if !skipped then set whole i true
   }
+  None
+}
+
+fn listed ids slice std.fs.Digest, id std.fs.Digest -> bool = {
+  for other in ids { if blobs.same other id then return true }
+  false
+}
+
+-- Can a new entry or view hold this revision? Main has all that it selects,
+-- since it never closes. A peer can have given another branch, not known
+-- to be closed here, without its contents, or have made one from saves that
+-- a sweep here had been to. Those are looked up, once until a sweep.
+fn intact next ref views.Groups -> bool = {
+  var kept = views.Groups { }
+  for i in 0..projection.currentheads.len {
+    let h = ref projection.currentheads[i]
+    if h.id == std.fs.MAIN then if let tips = revision.named h.body then hold tips kept
+  }
+  var rest = copy next
+  for i in 0..publication.groups.len { if has (ref kept) i then set rest i false }
+  if let _ = gap rest (buffer std.fs.Digest) then return false
   true
 }
 
@@ -205,7 +198,11 @@ fn needed d str, id std.fs.Digest, kept ref views.Groups -> bool = {
   for program in cache.programs { if blobs.same program id then return true }
   if peer.using id then return true
   let n = int (load u16 d 32)
-  if bodies[n / 64] & u64 1 << u64 (n % 64) == 0 then return false
+  bodies[n / 64] & u64 1 << u64 (n % 64) != 0 && named d kept
+}
+
+-- Do these saves have files with this body?
+fn named d str, kept ref views.Groups -> bool = {
   for i in 0..publication.groups.len {
     if !has kept i then continue
     let g = ref publication.groups[i]
@@ -227,6 +224,16 @@ fn forgo d str = {
     let g = ref publication.groups[i]
     for j in g.start..g.start + g.count {
       if blobs.same publication.facts[j].fields.body.bytes d then set whole i false
+    }
+  }
+}
+
+-- A later sweep can take a body again that a peer gave back.
+fn returned d str = {
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    for j in g.start..g.start + g.count {
+      if blobs.same publication.facts[j].fields.body.bytes d then set swept i false
     }
   }
 }
