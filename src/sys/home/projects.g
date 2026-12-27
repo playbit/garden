@@ -722,7 +722,7 @@ fn submit pane ref files.Browser, action files.Action = {
   let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else if action == files.KeepVersion then Keep else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
   if kind == Keep then {
-    let p = apart.page pane
+    let p = apart.page pane (views.node pane.place.id).entry.id
     o.file = p.file
     o.seen = p.chosen
     o.expected = p.expected

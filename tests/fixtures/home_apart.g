@@ -49,6 +49,12 @@ fn seeds root ref std.fs.Root = {
   let main = home_views.branch root "Main"
   var s = home_views.on root main
   branch_identity.seed (ref s) root (fs.branchview main)
+  -- An alias stops a review by itself.
+  for i in 0..2 {
+    let f = fs.open (ref s) (if i == 0 then "First" else "Second") fs.READ (fs.any ())
+    assert (fs.delete (ref s) f.file (std.session.request ())).status == fs.Ok
+    fs_namespace.release (ref s) f.file
+  }
   save root "Main" "notes.txt" "Meet somewhere\n"
   save root "Main" "docs/plan.txt" "Paint\n"
   save root "Main" "stamp.bin" "\0"

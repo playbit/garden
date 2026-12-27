@@ -582,7 +582,6 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
-      if granted n.view then apart.standing pane n.view
       review.standing pane n.view
       versions.runlist pane n.view
     }
@@ -591,6 +590,7 @@ fn view pane ref files.Browser, w int = {
   let closed = n.kind != Project && all[n.view].closed
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
     if n.kind == Project then projects.lates pane n.view
+    if n.kind == State && granted n.view then apart.standing pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
     var found = 0
     var row = child id 0
@@ -649,7 +649,7 @@ fn file pane ref files.Browser, id int, w int = {
   let several = apart.several pane n.view n.entry.id
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
     if several then {
-      apart.view pane w
+      apart.view pane n.entry.id w
       files.rule ()
     } else if looked id then {
       if !seen.drawing then ui.box { w = ui.FILL, pad = 20, gap = 12 } {

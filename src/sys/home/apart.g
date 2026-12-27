@@ -251,7 +251,8 @@ fn stopper path str -> int = {
 
 -- ---- In Home ----
 
--- What one browser window shows. seen is the revision that it was read in,
+-- What one browser window last showed of a version's files, file is 1, and of
+-- one file. Going back to the version finds its list still there. seen is the revision that it was read in,
 -- and asked and tried are of a read for the revision that the version has now.
 -- known says that there was an answer.
 type Page = rec
@@ -269,14 +270,15 @@ type Page = rec
   chosen std.fs.Digest,
   expected std.fs.Token
 
-global pages arr files.BROWSERS Page
+global pages arr 2 * files.BROWSERS Page
 
-fn page pane ref files.Browser -> ref Page = ref pages[frame.FILES - pane.window]
+fn slot window int, file int -> int = 2 * (frame.FILES - window) + (if file == 1 then 0 else 1)
+fn page pane ref files.Browser, file int -> ref Page = ref pages[slot pane.window file]
 
 -- The page keeps what it shows until a newer answer is here.
 fn check pane ref files.Browser, v int, file int = {
-  let p = page pane
-  if p.view != v || p.file != file then pages[frame.FILES - pane.window] = Page { view = v, file = file }
+  let p = page pane file
+  if p.view != v || p.file != file then pages[slot pane.window file] = Page { view = v, file = file }
   let now = versions.revision v
   if !views.granted v || std.ap.equal now (arr 32 byte) || p.known && !p.failed && std.ap.equal p.seen now || p.asked then return
   if p.tried + projects.AGAIN * 1sec > monotime () && p.failed then return projects.soon projects.AGAIN
@@ -289,8 +291,7 @@ fn check pane ref files.Browser, v int, file int = {
 }
 
 fn take e ref projects.Event = {
-  let window = frame.FILES - e.window
-  let p = ref pages[window]
+  let p = ref pages[slot e.window e.file]
   let s = views.Selector { filesystem = projects.all[e.project].filesystem, branch = e.branch, revision = e.revision }
   std.ui.again ()
   if !p.asked || p.file != e.file || !views.same views.all[p.view].selector s then return
@@ -326,7 +327,7 @@ fn filled p ref Page, a ref Answer -> bool = {
 
 -- The project's cell ended, so an answer will not come.
 fn lost i int = {
-  for n in 0..files.BROWSERS {
+  for n in 0..pages.len {
     let p = ref pages[n]
     if !p.asked || projects.find (views.filesystem p.view) != i then continue
     p.asked = false
@@ -341,27 +342,26 @@ fn text p ref Page, row Row -> str = p.texts[row.start..row.end]
 fn standing pane ref files.Browser, v int = {
   use std.ui
   check pane v 1
-  let p = page pane
-  if !p.known then return
-  if p.rows.len == 0 then {
-    if views.all[v].apart && !p.asked && !p.failed then ui.para "No file has more than one version. The next save here, in any file, joins both sets of saves, and then this branch can run." look.colors.quiet
-    return
-  }
-  ui.title (if p.rows.len + p.more == 1 then "One file has more than one version" else "These files have more than one version") look.colors.text
-  for i in 0..p.rows.len {
-    let row = p.rows[i]
-    let path = text p row
-    ui.key i
-    let hit = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = look.colors.button } {
-      look.icon ui.icons.File look.colors.text
-      ui.cuttitle path look.colors.text ui.Start
-      ui.label "Several versions" look.colors.quiet 11 false
-      look.icon ui.icons.ChevronRight look.colors.text
+  let p = page pane 1
+  let whole = p.known && p.rows.len == 0
+  if !p.known || whole && (!views.all[v].apart || p.asked || p.failed) then return
+  ui.box { w = ui.FILL, padx = 8, pady = 6, gap = 6 } {
+    if whole then return ui.para "No file has more than one version. The next save here, in any file, joins both sets of saves, and then this branch can run." look.colors.quiet
+    ui.title (if p.rows.len + p.more == 1 then "One file has more than one version" else "These files have more than one version") look.colors.text
+    for i in 0..p.rows.len {
+      let row = p.rows[i]
+      let path = text p row
+      ui.key i
+      let hit = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = look.colors.button } {
+        look.icon ui.icons.File look.colors.text
+        ui.cuttitle path look.colors.text ui.Start
+        look.icon ui.icons.ChevronRight look.colors.text
+      }
+      if hit.clicked then show pane v row.file path
     }
-    if hit.clicked then show pane v row.file path
+    if p.more > 0 then ui.para (look.num2 p.more " more are not shown here.") look.colors.quiet
+    if !views.exact v then ui.para "Someone has to settle them before this branch can run or be reviewed." look.colors.quiet
   }
-  if p.more > 0 then ui.para (look.num2 p.more " more are not shown here.") look.colors.quiet
-  if !views.exact v then ui.para "Someone has to settle them before this branch can run or be reviewed." look.colors.quiet
 }
 
 fn show pane ref files.Browser, v int, file int, path str = {
@@ -377,14 +377,14 @@ fn lead pane ref files.Browser, key int, v int, file int, path str = {
 }
 
 fn several pane ref files.Browser, v int, file int -> bool = {
-  let p = page pane
+  let p = page pane file
   p.view == v && p.file == file && p.rows.len > 1
 }
 
 -- Every version gets the same room and the same buttons.
-fn view pane ref files.Browser, w int = {
+fn view pane ref files.Browser, file int, w int = {
   use std.ui
-  let p = page pane
+  let p = page pane file
   let v = p.view
   let n = p.rows.len
   let wide = (w - 40 - 12 * (n - 1)) / n

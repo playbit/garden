@@ -24,7 +24,7 @@ def page(version, name):
     """Open one file from its version's page, through the list of files with
     several versions."""
     outline(version)
-    wait(f'"Harbour   /   {version}"[\\s\\S]*"{name}"[\\s\\S]*"Several versions"')
+    wait(f'"Harbour   /   {version}"[\\s\\S]*"(?:These files have|One file has) more than one version"[\\s\\S]*"{name}"')
     click(name)
     wait(f'"Harbour   /   {version}"[\\s\\S]*"\\d versions of this file"')
 
@@ -45,8 +45,9 @@ def scenario(shot):
     tree = garden("tree")
     for name in FILES:
         assert f'"{name}"' in tree, name
-    # Two people saved the same bytes here.
-    assert tree.count('"Several versions"') >= len(FILES) and '"Run"' not in tree
+    # Two people saved the same bytes in same.txt, which leaves one version.
+    listed = tree.partition("more than one version")[2].partition("Someone has to settle")[0]
+    assert '"same.txt"' not in listed and '"Run"' not in tree
     shot("branch")
 
     # A review stops at the first of them and leads there.
