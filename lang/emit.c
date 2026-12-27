@@ -840,7 +840,7 @@ static void slice_decl(struct emitter* em) {
         "    r.hi |= (uint64_t)n << 56;\n"
         "    return r;\n"
         "}\n"
-        "#define G_HELD(k, header) ((void*)((uint8_t*)g_stack(k, header) + 8))\n"
+        "#define G_HELD(k, size) ((void*)((uint8_t*)g_held(k, size) + 8))\n"
         "#define G_HELD_SPLIT (SYS_DATA_STACK_SIZE / 2)\n"
         "static inline __attribute__((unused)) void g_held_init(void* p, uint64_t top) {\n"
         "#ifdef G_SLICE_OBJECTS\n"
@@ -1152,6 +1152,188 @@ void scope_release(struct emitter* em, uint32_t mark) {
     em->bind_count = mark;
 }
 
+/* ---- data stacks --------------------------------------------------------- */
+
+void level_push(struct emitter* em, int statement) {
+    if (em->level_count + 1 == LEVELS_MAX) {
+        check_error(em->ck, 4, "Limit", "scopes nest deeper than %u", LEVELS_MAX);
+        return;
+    }
+    struct level* l = &em->levels[++em->level_count];
+    *l = (struct level){ .at = em->code.len, .statement = em->statement, .scope = em->scope };
+    if (statement) {
+        em->statement = em->level_count;
+    } else {
+        em->scope = em->level_count;
+    }
+}
+
+const char* level_var(struct emitter* em, uint32_t level, char* out) {
+    struct level* l = &em->levels[level];
+    if (level == 0) {
+        check_error(em->ck, E_STACKS, "Stacks", "a value outside every statement"); /* a bug */
+    }
+    if (l->var == 0) {
+        /* In a coroutine's frame one field serves every level at a depth:
+         * they are never open at once, and each clears it as it opens. */
+        l->var = em->co_root ? level : ++em->temps;
+    }
+    if (l->root) {
+        snprintf(out, CX_MAX, "co->slots");
+    } else {
+        snprintf(out, CX_MAX, "%sm%u", em->co_root ? "fr->" : "", l->var);
+    }
+    return out;
+}
+
+/* The declaration goes where the level opened. Every level still open
+ * opened at or before that place, so none of their places move. */
+void level_pop(struct emitter* em) {
+    struct level* l = &em->levels[em->level_count];
+    if (em->level_count == 0) {
+        return;
+    }
+    if (l->var != 0 && !l->root) {
+        char     name[24], line[64];
+        uint32_t n;
+        snprintf(name, sizeof name, "m%u", l->var);
+        if (em->co_root) {
+            uint32_t* slot = field_slot(em, name, (uint32_t)strlen(name));
+            if (slot != NULL && *slot == 0) {
+                frame_field(em, "uint64_t", name);
+            }
+            n = (uint32_t)snprintf(line, sizeof line, "fr->%s = 0;\n", name);
+        } else {
+            n = (uint32_t)snprintf(line, sizeof line, "uint64_t %s = 0;\n", name);
+        }
+        struct ebuf* b = &em->code;
+        if (b->len + n > b->max) {
+            b->overflow = 1;
+        } else {
+            memmove(b->s + l->at + n, b->s + l->at, b->len - l->at);
+            memcpy(b->s + l->at, line, n);
+            b->len += n;
+        }
+    }
+    em->statement = l->statement;
+    em->scope = l->scope;
+    em->level_count--;
+}
+
+void slot_claim(struct emitter* em, int scope, const char* own, char* out) {
+    char var[CX_MAX], where[DEF_STR_MAX + 32];
+    if (own == NULL) {
+        own = level_var(em, scope ? em->scope : em->statement, var);
+    }
+    uint32_t tok = em->ck->defs[em->ck->def].tok;
+    snprintf(
+        where,
+        sizeof where,
+        "%.*s:%u",
+        (int)tok_len(em->ck, tok),
+        tok_text(em->ck, tok),
+        em->ck->stmt);
+    snprintf(out, CX_MAX, "g_slot(&%s, \"%s\")", own, where);
+}
+
+int result_slots(struct emitter* em, uint32_t t) {
+    return t != TY_ERR && (varsize(em, t) || tinfo_get(em->st, t, 0)->tuple_parts != 0);
+}
+
+void slots_keep(struct emitter* em, uint32_t t, const char* value, const char* keep) {
+    char part[CX_MAX], shorter[CX_MAX];
+    if (varsize(em, t)) {
+        eline(em, "%s |= g_slot_bit(%s);", keep, value);
+        return;
+    }
+    if (!tinfo_get(em->st, t, 0)->tuple_parts) {
+        return;
+    }
+    value = tuple_path(em, t, value, shorter);
+    if (ty(em, t)->kind == TY_OPT) {
+        snprintf(part, sizeof part, "%s.v", value);
+        slots_keep(em, ty(em, t)->a, part, keep);
+        return;
+    }
+    uint32_t i = 0;
+    for (uint32_t l = ty(em, t)->a; l; l = ty(em, l)->b, i++) {
+        snprintf(part, sizeof part, "%s.r%u", value, i);
+        slots_keep(em, ty(em, l)->a, part, keep);
+    }
+}
+
+/* The masks of the levels above stop, or-ed, empty when nothing in them
+ * has claimed a stack. A level that nothing has claimed into yet cannot
+ * hold one here: a loop's body opens its own levels each turn. */
+static int levels_own(struct emitter* em, uint32_t stop, char* out, uint32_t max) {
+    char var[CX_MAX];
+    out[0] = 0;
+    for (uint32_t i = stop + 1; i <= em->level_count; i++) {
+        if (em->levels[i].var != 0) {
+            sappend(out, max, "%s%s", out[0] ? " | " : "", level_var(em, i, var));
+        }
+    }
+    return out[0] != 0;
+}
+
+#define OWN_MAX (LINE_MAX - 256u)
+
+void levels_leave(struct emitter* em, uint32_t stop, const char* keep, uint32_t to) {
+    char own[OWN_MAX], to_var[CX_MAX];
+    if (!levels_own(em, stop, own, sizeof own)) {
+        return;
+    }
+    if (keep == NULL) {
+        eline(em, "g_give(%s);", own);
+        return;
+    }
+    eline(em, "%s &= %s;", keep, own);
+    eline(em, "%s |= %s;", level_var(em, to, to_var), keep);
+    eline(em, "g_give((%s) & ~%s);", own, keep);
+}
+
+void frame_leave(struct emitter* em, const struct eframe* fr, const char* dest) {
+    char own[OWN_MAX], keep[CX_MAX];
+    int  slots = result_slots(em, fr->result);
+    int  any = levels_own(em, fr->level, own, sizeof own);
+    if (fr->kind == EF_FN && em->co_root) {
+        /* what the coroutine's end sorts out, once for every return */
+        if (any && strcmp(own, "co->slots") != 0) {
+            eline(em, "co->slots = %s;", own);
+        }
+        return;
+    }
+    if (!slots) {
+        levels_leave(em, fr->level, NULL, 0);
+        return;
+    }
+    if (any && varsize(em, fr->result)) {
+        int fn = fr->kind == EF_FN;
+        eline(
+            em,
+            "%s %s g_hand(%s, %s);",
+            fn ? "g_kept" : level_var(em, fr->caller, keep),
+            fn ? "=" : "|=",
+            own,
+            dest);
+        return;
+    }
+    if (any) {
+        temp_c(em, "uint64_t", "0", keep);
+        slots_keep(em, fr->result, dest, keep);
+    }
+    if (fr->kind != EF_FN) {
+        levels_leave(em, fr->level, any ? keep : NULL, fr->caller);
+        return;
+    }
+    if (!any) {
+        eline(em, "g_kept = 0;");
+        return;
+    }
+    eline(em, "g_kept = %s & (%s);", keep, own);
+    eline(em, "g_give((%s) & ~%s);", own, keep);
+}
+
 static struct ebind* bind_new(
     struct emitter* em, uint8_t kind, uint32_t tok, const char* word, uint32_t type) {
     if (em->bind_count == EBINDS_MAX) {
@@ -1266,6 +1448,7 @@ struct eframe* frame_push(struct emitter* em, uint8_t kind, uint32_t lexical) {
     fr->def = em->ck->def;
     fr->mark = em->bind_count;
     fr->caller = em->statement;
+    fr->level = em->level_count;
     return fr;
 }
 
@@ -1291,37 +1474,15 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
     return buf;
 }
 
-/* The instance's graph node holds the items lang/roots.c made for its
- * variable-size locals, parameters and temporaries, each keyed by a node;
- * the stack is relative to the node's base. Bound: the node's items. */
-uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node) {
-    uint32_t i = stack_item(em->st, g, node);
-    return i ? em->st->items[i].stack : NO_STACK;
-}
-
-/* A static frame's stacks are at the node's base from lang/stacks.c; a
- * frame inside a coroutine root that spawn coro started has them at the root's
- * base, which its frame holds, plus the frame's relative base (lang.md 3,
- * "Stacks are a coroutine's"): one add in the emitted C. */
 int stack_expr(struct emitter* em, uint32_t node, char* out) {
     return item_expr(em, stack_item(em->st, frame_top(em)->gnode, node), out);
 }
 
 int item_expr(struct emitter* em, uint32_t item, char* out) {
-    const struct eframe* fr = frame_top(em);
     if (item == 0) {
         return 0;
     }
-    uint32_t s = em->st->items[item].stack;
-    if (fr->dyn) {
-        snprintf(out, CX_MAX, "co->sbase + %u", fr->rel_base + s);
-    } else if (em->co_root && fr->gnode == em->co_root && em->co_tag[em->co_root] == 1) {
-        /* The entry runs directly above the globals. Ordinary calls to
-         * the same function from an initializer use the graph's base. */
-        snprintf(out, CX_MAX, "%u", em->st->globals + s);
-    } else {
-        snprintf(out, CX_MAX, "%u", em->st->ginfo[fr->gnode].base + s);
-    }
+    slot_claim(em, 0, NULL, out);
     return 1;
 }
 
@@ -1492,6 +1653,7 @@ static void emit_function(struct emitter* em, uint32_t g) {
     em->temps = 0;
     em->labels = 0;
     em->loops = 0;
+    em->level_count = em->statement = em->scope = 0;
     uint32_t       mark = scope_mark(em);
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->gnode = g;
@@ -1506,6 +1668,8 @@ static void emit_function(struct emitter* em, uint32_t g) {
     else
         eline(em, "%s {", sig);
     em->indent++;
+    level_push(em, 0);
+    level_push(em, 1);
     for (uint32_t b = mark; b < em->bind_count; b++) {
         eline(em, "(void)%s;", em->binds[b].cname);
         flag_declare(em, b);
@@ -1514,14 +1678,18 @@ static void emit_function(struct emitter* em, uint32_t g) {
     if (fr->result == TY_UNIT) {
         emit_body(em, g, NULL);
         handle_drops(em, mark); /* the parameters still held */
+        frame_leave(em, fr, NULL);
     } else {
         /* the body's value through a temporary; a return inside returns */
         char res[CX_MAX];
         temp_new(em, fr->result, res);
         emit_body(em, g, res);
         handle_drops(em, mark);
+        frame_leave(em, fr, res);
         eline(em, "return %s;", res);
     }
+    level_pop(em);
+    level_pop(em);
     em->indent--;
     eline(em, "}");
     frame_pop(em);
@@ -1598,14 +1766,18 @@ static void emit_globals(struct emitter* em) {
                 ctype(em, def->type, cb),
                 dst);
             if (is_holder(em->st, def->type)) {
-                eline(em, "%s = (%s*)G_HELD(%u, 1);", dst, cb, em->st->global_stack[d]);
+                eline(
+                    em, "%s = (%s*)((uint8_t*)g_home(%u) + 8);", dst, cb, em->st->global_stack[d]);
                 held_init(em, def->type, dst);
             } else {
-                eline(em, "%s = (%s*)g_stack(%u, 1);", dst, cb, em->st->global_stack[d]);
+                eline(em, "%s = (%s*)g_home(%u);", dst, cb, em->st->global_stack[d]);
             }
             if (g->b != 0) {
                 ck->stmt = 1;
+                level_push(em, 1);
                 vemit(em, g->b, dst, def->type);
+                levels_leave(em, em->level_count - 1, NULL, 0);
+                level_pop(em);
             } else {
                 vzero(em, def->type, dst);
             }
@@ -1754,8 +1926,8 @@ static void emit_prologue(struct emitter* em) {
         "\n");
     ebuf_printf(
         &em->types,
-        "#define G_STATIC_STACKS %u /* main's and the globals' stacks */\n",
-        em->st->count);
+        "#define G_GLOBAL_STACKS %u /* the globals' stacks, each its own for good */\n",
+        em->st->globals);
     ebuf_put(
         &em->types,
         "/* The data stacks (docs/lang.md 3, docs/stacks.md): stack k's base, where\n"
@@ -1765,14 +1937,65 @@ static void emit_prologue(struct emitter* em) {
         " * None; and trim, which gives a value's stack back above end, and of a\n"
         " * persistent root's object nothing, since Bedrock has no op that shrinks a\n"
         " * space. */\n"
-        "static inline __attribute__((unused)) void* g_stack(uint32_t k, int header) {\n"
-        "    if (k >= G_STATIC_STACKS) return cell_stack_activate(k, header);\n"
+        "static inline __attribute__((unused)) void* g_home(uint32_t k) {\n"
         "    return (void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE);\n"
         "}\n"
         "\n"
-        "static inline __attribute__((unused)) void* g_buffer(uint32_t k) {\n"
-        "    return k < G_STATIC_STACKS ? g_stack(k, 1) : cell_stack_buffer(k);\n"
+        "static inline __attribute__((unused)) void* g_stack(uint32_t k, uint64_t size) {\n"
+        "    return cell_stack_stale >> k & 1 ? cell_stack_activate(k, size) : g_home(k);\n"
         "}\n"
+        "\n"
+        "static inline __attribute__((unused)) void* g_held(uint32_t k, uint64_t size) {\n"
+        "    return cell_stack_stale >> k & 1 ? cell_stack_held(k, size) : g_home(k);\n"
+        "}\n"
+        "\n"
+        "/* The lowest free data stack, for a value about to be made; own is the\n"
+        " * mask of the scope or the statement that gives it back. A call here and\n"
+        " * in g_give takes a nanosecond, and inline they grow a program by a tenth. */\n"
+        "static __attribute__((noreturn, noinline, unused)) void g_slots_out(const char* at);\n"
+        "static __attribute__((noinline, unused)) uint32_t g_slot(\n"
+        "    uint64_t* own, const char* at) {\n"
+        "    uint64_t free = ~cell_stack_used;\n"
+        "    if (__builtin_expect(free == 0, 0)) {\n"
+        "        g_slots_out(at);\n"
+        "    }\n"
+        "    uint64_t bit = free & -free;\n"
+        "    cell_stack_used |= bit;\n"
+        "    *own |= bit;\n"
+        "    return (uint32_t)__builtin_ctzll(free);\n"
+        "}\n"
+        "\n"
+        "static __attribute__((noinline, unused)) void g_give(uint64_t slots) {\n"
+        "    cell_stack_used &= ~slots;\n"
+        "    if (__builtin_expect((slots & cell_stack_stale) != 0, 0)) cell_stack_offer_free();\n"
+        "}\n"
+        "\n"
+        "static void g_slots_out(const char* at) {\n"
+        "    static const char what[] = \" all 64 data stacks hold a value\\n\";\n"
+        "    uint64_t n = 0;\n"
+        "    while (at[n] != 0) n++;\n"
+        "    cell_write(at, n);\n"
+        "    cell_write(what, sizeof what - 1);\n"
+        "    __asm__ volatile(\"brk #0\");\n"
+        "    __builtin_unreachable();\n"
+        "}\n"
+        "\n"
+        "/* The data stack p is in, as a bit, 0 for memory of any other kind. */\n"
+        "static inline __attribute__((unused)) uint64_t g_slot_bit(const void* p) {\n"
+        "    uint64_t k = ((uint64_t)(uintptr_t)p - SYS_DATA_STACK_VA) / SYS_DATA_STACK_STRIDE;\n"
+        "    return k < SYS_DATA_STACKS_MAX ? UINT64_C(1) << k : 0;\n"
+        "}\n"
+        "\n"
+        "/* Gives slots back except the one that the result p is on, if that is one of them. */\n"
+        "static __attribute__((noinline, unused)) uint64_t g_hand(uint64_t slots, const void* p) "
+        "{\n"
+        "    uint64_t keep = slots & g_slot_bit(p);\n"
+        "    g_give(slots & ~keep);\n"
+        "    return keep;\n"
+        "}\n"
+        "\n"
+        "/* The stacks of the result a function just returned: its caller's now. */\n"
+        "static uint64_t g_kept __attribute__((unused));\n"
         "\n"
         "static inline __attribute__((unused)) void g_claim_push(void* slot, size_t size) {\n"
         "    uintptr_t at = (uintptr_t)slot, end = at + size;\n"
@@ -1783,6 +2006,7 @@ static void emit_prologue(struct emitter* em) {
         "static inline __attribute__((unused)) void g_copy(void* dst, const void* src, int64_t n) "
         "{\n"
         "    if (dst != src) {\n"
+        "        if (n > (int64_t)CELL_STACK_WARM) cell_stack_claim((const uint8_t*)dst + n);\n"
         "        memcpy(dst, src, (size_t)n);\n"
         "    }\n"
         "}\n"
@@ -1824,24 +2048,16 @@ static void emit_prologue(struct emitter* em) {
     /* The start goes on in cell_main, which rings CELL_READY before the entry
      * runs (cell/cell.h): the roots and the initializers are the start. */
     ebuf_put(&em->decls, "const uint32_t cell_starts_itself = 1;\n");
-    /* The count lang/stacks.c computed, which the runtime reads at init
-     * (cell/stack.c), every stack k below it at its fixed address. A program with
-     * coroutines declares every stack: the ones above the static count are
-     * the free list spawn coro takes from (lang/crt.c), and the handler refuses a
-     * touch of an undeclared one (docs/stacks.md 4). Decision: declared,
-     * not counted, since cell/ does not change. */
+    /* Every stack is declared: any value can claim any that is free, and
+     * the handler refuses a touch of an undeclared one (docs/stacks.md 4). */
+    ebuf_put(&em->decls, "const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX;\n");
     if (em->co->conc) {
-        ebuf_printf(
+        ebuf_put(
             &em->decls,
-            "const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX; /* %u static, the rest the "
-            "coroutines' */\n"
             "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n"
             "static int32_t g_enter(uint64_t entry); /* a spawned cell's root: lang/crtbedrock.c "
             "*/\n"
-            "static void g_events_start(void);      /* boot and event channels before entry */\n",
-            em->st->count);
-    } else {
-        ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
+            "static void g_events_start(void);      /* boot and event channels before entry */\n");
     }
 }
 
@@ -1904,27 +2120,21 @@ static const char* native_peer(struct emitter* em, uint32_t arg) {
 
 /* Import into the entry frame before any initializer can poll. */
 static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
-    struct checker* ck = em->ck;
-    char            elem[CX_MAX], rn[CX_MAX];
+    char elem[CX_MAX], rn[CX_MAX];
     if (!msg_bedrock_ok(em, arg, elem, 1))
         return;
     if (varsize(em, arg)) {
-        uint32_t param = at(em, ck->defs[ck->gnodes[g].def].node)->a;
-        uint32_t stack = item_stack(em, g, param);
-        if (stack == NO_STACK) {
-            refuse(em, E_SCHEMA, "Schema", "entry array has no data stack");
-            return;
-        }
-        char key[32], ptr[CX_MAX];
-        if (em->co->root[g])
-            snprintf(key, sizeof key, "g_cos[slot].sbase + %u", stack);
-        else
-            snprintf(key, sizeof key, "%u", em->st->globals + stack);
-        stack_ptr(em, arg, key, STACK_HEADER, ptr);
+        char key[CX_MAX], ptr[CX_MAX], p[CX_MAX], cb[CX_MAX];
+        slot_claim(em, 0, "g_cos[slot].slots", key);
+        stack_ptr(em, arg, key, ptr);
         eline(em, "if (!boot->entry) {");
         em->indent++;
-        held_init(em, arg, ptr);
-        eline(em, "g_argument(%u, %s, 0);", argument_tag(em, arg), ptr);
+        ctype(em, arg, cb);
+        strcat(cb, "*");
+        temp_c(em, cb, ptr, p);
+        held_init(em, arg, p);
+        eline(em, "g_cos[slot].u->fr_%s.p0 = %s;", root_name(em, g, rn), p);
+        eline(em, "g_argument(%u, %s, 0);", argument_tag(em, arg), p);
         eclose(em);
         return;
     }
@@ -1951,10 +2161,17 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     em->temps = 0;
     em->labels = 0;
     em->loops = 0;
+    em->level_count = em->statement = em->scope = 0;
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->result = TY_UNIT;
     eline(em, "void cell_main(const struct sys_boot_info* boot) {");
     em->indent++;
+    level_push(em, 0);
+    level_push(em, 1);
+    eline(
+        em,
+        "cell_stack_used = %s;",
+        em->st->globals < STACKS_MAX ? "((uint64_t)1 << G_GLOBAL_STACKS) - 1" : "~(uint64_t)0");
     eline(em, "g_boot = boot;");
     emit_assets(em);
     uint32_t roots = emit_roots(em);
@@ -1998,11 +2215,7 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
         uint32_t tag = root_tag(em, g);
-        eline(
-            em,
-            "int32_t slot = boot->entry ? g_enter(boot->entry) : g_co_new(%u, %u);",
-            tag,
-            em->co->rneed[g]);
+        eline(em, "int32_t slot = boot->entry ? g_enter(boot->entry) : g_co_new(%u);", tag);
     }
     if (params) {
         em->ck->def = d;
@@ -2020,6 +2233,9 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     else {
         eline(em, "%s();", inst_need(em, g, name));
     }
+    levels_leave(em, fr->level, NULL, 0);
+    level_pop(em);
+    level_pop(em);
     em->indent--;
     eline(em, "}");
     frame_pop(em);

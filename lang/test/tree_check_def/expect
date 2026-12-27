@@ -1,6 +1,5 @@
 $ check main
 = 0
-stacks 0
 $ check
 = 1
 E008 spare:1 Type expected int, got bool

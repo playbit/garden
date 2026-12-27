@@ -162,7 +162,6 @@ type TaskPlan = rec
   member u32,
   owned_result int,
   drops int,
-  stacks int,
   name int,
   child int,
   payload u32,
@@ -194,6 +193,9 @@ type Imports = rec
   start int,
   forkcell int,
   idle int,
+  homes int,
+  parts bool,
+  leave int,
   offers arr input.BINDINGS byte,
   claim int,
   newtask int,
@@ -216,6 +218,7 @@ type Imports = rec
   assets int,
   stack int,
   stackcopy int,
+  fill int,
   place int,
   split int,
   reset int,
@@ -1678,7 +1681,7 @@ fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table,
 -- A record constructed for a global is built in it, unless the record's
 -- size varies or it owns something. That one is built apart and copied, so
 -- its variable-size parts can read what the global had.
-fn built_there tree ref types.Source, t ref types.Table, value u32, item types.Type -> bool = tree.nodes[int value].kind == parse.Construct && t.layouts[int item.plain].shape < placement.SIZED && !owns_fields t item
+fn built_there tree ref types.Source, t ref types.Table, value u32, item types.Type -> bool = tree.nodes[int value].kind == parse.Construct && int item.plain < t.layouts.len && t.layouts[int item.plain].shape < placement.SIZED && !owns_fields t item
 
 -- Remember the destination of an assignment to a local or global
 -- before visiting the expression which initializes its storage.
@@ -2551,15 +2554,16 @@ fn copy_whole f ref Func, s ref Builder, imports ref Imports, t ref types.Table,
 }
 
 fn fill_stack f ref Func, s ref Builder, imports ref Imports, home int, stride int, source int, length int, from_view bool -> str = {
-  put s (aggregate.literal f s (home - 1))
-  put s (aggregate.literal f s (if source == 0 then 1 else 0))
-  if !invoke f s imports.stack 2 layout.FIRST then return "call capacity"
-  if source == 0 then aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0) else {
+  put s (aggregate.home f s (home - 1))
+  if source == 0 then {
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "call capacity"
+    aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
+  } else {
     put s source
     put s length
     put s (aggregate.literal f s stride)
     put s (aggregate.literal f s (if from_view then 0 else 1))
-    if !invoke f s imports.stackcopy 5 layout.FIRST then return "call capacity"
+    if !aggregate.claim f s imports.fill 5 layout.FIRST then return "call capacity"
   }
   ""
 }
@@ -2643,7 +2647,7 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let count = if seq.kind == types.Bound then aggregate.checked_count f s header (int seq.b) else aggregate.read f s header INT
     let base = aggregate.address f s header 8
     let addr = emit f s { op = (if seq.kind == types.Bound then ELEMENT else NEXT), ty = PTR, a = base, b = count, imm = stride }
-    if imports.claim != 0 && seq.kind == types.Buffer then {
+    if seq.kind == types.Buffer then {
       put s addr
       put s (aggregate.literal f s stride)
       if !invoke f s imports.claim 2 input.UNIT then return "push capacity"
@@ -2739,9 +2743,8 @@ fn value_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
       if !aggregate.transfer_bytes f s result 0 (offset + width) imports.clear imports.move then return "decode capacity"
     }
   } else {
-    put s (aggregate.literal f s (imports.base + home - 1))
-    put s (aggregate.literal f s 0)
-    if !invoke f s imports.stack 2 layout.FIRST then return "encode capacity"
+    put s (aggregate.home f s (imports.base + home - 1))
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "encode capacity"
     result = take s
     aggregate.store_value f s result (aggregate.literal f s 0)
   }
@@ -3016,9 +3019,8 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
     if !holder.local f s imports.desc imports.place imports.message_type imports.base 0 then return 0
     dst = take s
   } else if imports.message_size != 0 then dst = aggregate.slot f s imports.message_size else {
-    put s (aggregate.literal f s imports.base)
-    put s (aggregate.literal f s 0)
-    if !invoke f s imports.stack 2 layout.FIRST then return 0
+    put s (aggregate.home f s imports.base)
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return 0
     dst = take s
     aggregate.store_value f s dst (aggregate.literal f s 0)
   }
@@ -3245,6 +3247,8 @@ fn return_value f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     value = dst
   }
   if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+  let owner = if dst != 0 then imports.parts else value != 0 && f.values[value].ty >= PTR
+  if !aggregate.leave f s imports.leave (if owner then value else 0) (if owner && dst != 0 then bytes / 8 else 0) then return false
   finish f s RETURN value 0 0
   true
 }
@@ -4756,7 +4760,7 @@ fn children f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
   for id in 2..imports.plans.len {
     let plan = imports.plans[id]
     if plan.child == 0 then continue
-    var sig = input.Signature { stacks = plan.stacks, task_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
+    var sig = input.Signature { child_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
     var slots = plan.slots
     if !tasks.dispatch f s imports.start boot id sig plan.width slots then return false
     if plan.child > input.CHILD_NAMED && imports.rootread != 0 then {
@@ -4839,7 +4843,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     return ""
   }
   let dst = aggregate.slot f s 16
-  var sig = input.Signature { task_name = plan.name, reads = plan.reads }
+  var sig = input.Signature { child_name = plan.name, reads = plan.reads }
   var slots = plan.slots
   if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.width slots then return "cell spawn capacity"
   ""
@@ -4879,9 +4883,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   if count > 8 then return "coroutine argument capacity"
   var args = arr 8 u32
   var widths = arr 8 int
-  var destinations = arr 8 int
   var records = arr 8 int
-  var arrays = 0
   var arg = call.b
   var p = t.items[int signature].a
   var slots = count
@@ -4894,13 +4896,9 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       let element = stride_of t (instance.outer t formal.a)
       if element == 0 then return "unsupported coroutine array"
       widths[i] = element
-      destinations[i] = arrays
-      arrays = arrays + 1
     } else if stack_record t (instance.outer t formal.a) then {
       records[i] = int imports.descriptors[int (instance.outer t formal.a).plain]
       if records[i] < layout.FIRST then return "missing task record"
-      destinations[i] = arrays
-      arrays = arrays + 1
     } else if owns_fields t (instance.outer t formal.a) || optional_handle t (instance.outer t formal.a) || optional_record t (instance.outer t formal.a) then {
       let size = inline_size imports tree t (instance.outer t formal.a)
       if size == 0 then return "unsupported coroutine owner"
@@ -4924,9 +4922,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let stride = if result.kind == types.Array then stride_of t result else if width == 0 then 0 else -1 - slots
   let owners = tasks.drops f s imports.plans[target].drops
   let first = if direct then take s else aggregate.literal f s 0
-  let plan = imports.plans[target]
-  var sig = input.Signature { stacks = plan.stacks, task_name = plan.name }
-  let task = tasks.launch f s imports.newtask sig target first owners stride width imports.task_bytes
+  let task = tasks.launch f s imports.newtask target first owners stride width imports.task_bytes
   if task == 0 then return "coroutine capacity"
   if parts then {
     let tuple = t.items[int result.plain]
@@ -4954,13 +4950,13 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let size = widths[count - 1 - i]
     if size == 0 && s.extra[s.count] != 0 then {
       slots = slots - 1
-      if !tasks.bind_word f s imports.taskarg task slots s.extra[s.count] 0 0 then return "coroutine argument capacity"
+      if !tasks.bind_word f s imports.taskarg task slots s.extra[s.count] 0 then return "coroutine argument capacity"
     }
     slots = slots - 1
     let j = count - 1 - i
     if records[j] != 0 then {
-      if !tasks.bind_record f s imports.taskrecord task slots value destinations[j] imports.desc records[j] then return "coroutine record capacity"
-    } else if !tasks.bind_word f s imports.taskarg task slots value destinations[j] size then return "coroutine argument capacity"
+      if !tasks.bind_record f s imports.taskrecord task slots value imports.desc records[j] then return "coroutine record capacity"
+    } else if !tasks.bind_word f s imports.taskarg task slots value size then return "coroutine argument capacity"
   }
   put s task
   ""
@@ -4994,8 +4990,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         put s (aggregate.address f s dst 8)
         put s (aggregate.literal f s (0 - width))
         put s (aggregate.literal f s (int ((u64 1 << u64 count) - 1)))
-        put s (aggregate.literal f s (imports.base + start - 1))
-        if !invoke f s imports.awaitparts 5 BOOL then return "await tuple capacity"
+        put s (aggregate.home f s (imports.base + start - 1))
+        if !aggregate.claim f s imports.awaitparts 5 BOOL then return "await tuple capacity"
         aggregate.store_value f s dst (take s)
         put s dst
       } else if result.kind == types.Array then {
@@ -5010,9 +5006,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
           }
         }
         if start == 0 then return "missing task array stack"
-        put s (aggregate.literal f s (imports.base + start - 1))
-        put s (aggregate.literal f s 1)
-        if !invoke f s imports.stack 2 layout.FIRST then return "task stack capacity"
+        put s (aggregate.home f s (imports.base + start - 1))
+        if !aggregate.claim f s imports.stack 1 layout.FIRST then return "task stack capacity"
         let dst = take s
         aggregate.store_value f s (aggregate.address f s dst 8) (aggregate.literal f s 0)
         put s (aggregate.address f s dst 8)
@@ -5613,7 +5608,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     if why.len != 0 then return why
     locals = locals + 1
     homes[locals] = byte targets[int step.node]
-    if imports.base >= input.STACKS && item.kind == types.Buffer && init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "buffer" then imports.offers[locals] = byte (imports.base - input.STACKS + int homes[locals])
+    if item.kind == types.Buffer && init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "buffer" then imports.offers[locals] = homes[locals]
     lastset[locals] = int (writes[int n.a] & ADDRESS - 1)
     s.path.slots[locals] = take s
     if handle_buffer t item then retain f s imports locals item.plain
@@ -5649,13 +5644,12 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
 -- At a statement boundary the block cannot lend its result.
 -- Offer only private growable buffers created by the block itself.
 fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table, locals int, keep int, result u32 -> bool = {
-  if imports.base < input.STACKS then return true
   let idle = s.path.current != 0 && result != 0 && (instance.outer t result).kind == types.Unit
   for local in keep + 1..locals + 1 {
     let offer = imports.offers[local]
     imports.offers[local] = 0
     if offer == 0 || !idle then continue
-    put s (aggregate.literal f s (int offer - 1))
+    put s (aggregate.home f s (imports.base + int offer - 1))
     if !invoke f s imports.idle 1 input.UNIT then return false
   }
   true
@@ -5704,6 +5698,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     }
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  s.globals = input.STACKS
+  if entry == 0 && imports.homes != 0 then aggregate.places f s imports.homes
   if borrowed != 0 then {
     var param = t.items[int signature].a
     while param != 0 {
@@ -5728,8 +5724,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var fields = buffer u32
   var open = 0
   let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
+  let output = int (instance.outer t output_type).plain
+  imports.parts = output_type != 0 && output < t.layouts.len && t.layouts[output].parts != 0
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
+  var first_value = f.nv + 1
   if ready != 0 then {
     let startup = memory.startup f s imports.builtin
     if startup.len != 0 then return startup
@@ -5869,7 +5868,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         for block in first_initializer..f.nb + 1 {
           if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
         }
+        claims f first_value (name * 256 + length)
         first_initializer = f.nb + 1
+        first_value = f.nv + 1
       }
       parse.String => {
         if entry != 0 then return "unsupported runtime expression"
@@ -6289,7 +6290,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
         if head.kind != types.Cell then {
           if !endpoint head then return "unsupported select handle"
           let payload = instance.outer t head.a
-          if array_message t head then {
+          if array_message t head || payload.kind == types.Buffer && sized_message t payload then {
             if arm.b != 0 then {
               if !sequence_source tree t inferred targets writes arm.b then return "expected select array copy"
             }
@@ -6318,7 +6319,7 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
         depth = instance.save stack (copy depth) (int arm.b)
         let arg = tree.nodes[int arm.b]
         let copied = arg.kind == parse.Prefix && tree.input.tokens[int arg.token].kind == lex.Copy
-        if (stack_record t (instance.outer t head.a) || array_message t head && !copied) && arg.kind != parse.Call && (arg.kind != parse.Construct || sized_message t (instance.outer t head.a)) then depth = instance.save stack (copy depth) (tree.nodes.len + int id_case)
+        if (stack_record t (instance.outer t head.a) || (array_message t head || (instance.outer t head.a).kind == types.Buffer) && !copied) && arg.kind != parse.Call && (arg.kind != parse.Construct || sized_message t (instance.outer t head.a)) then depth = instance.save stack (copy depth) (tree.nodes.len + int id_case)
       }
     }
     id_case = arm.next
@@ -6408,11 +6409,15 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
         readers[int node] = u32 value
         if handle_role (instance.outer t head.a) != 0 then op = input.SELECT_CAP else {
           let payload = instance.outer t head.a
-          let slot = if sized_message t payload || array_message t head && (instance.outer t payload.a).kind == types.Byte then imports.base + int targets[int node] - 1 else -1
-          put s (aggregate.literal f s slot)
+          let slot = if sized_message t payload || array_message t head && (instance.outer t payload.a).kind == types.Byte then aggregate.home f s (imports.base + int targets[int node] - 1) else aggregate.literal f s (-1)
+          put s slot
           op = input.SELECT_TYPED
         }
       }
+    }
+    if op == input.SELECT_TYPED then {
+      if !aggregate.claim f s imports.builtin[op] 2 input.UNIT then return 0, "select capacity"
+      continue
     }
     if !invoke f s imports.builtin[op] (if op == input.SELECT_RECV || op == input.SELECT_CELL || op == input.SELECT_CAP then 1 else 2) input.UNIT then return 0, "select capacity"
   }
@@ -6899,11 +6904,13 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   "missing inline target"
 }
 
+-- A growable buffer stays on the stack its expression filled, since a copy into the
+-- frame would hold only its length.
 fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes view u32, step Step, n parse.Node -> str = {
   let payload = if n.b == 0 then types.Type { } else instance.outer t (select_port t inferred[int n.a]).a
   if step.phase != 0 then {
     var home = 0
-    if n.b != 0 && (payload.kind == types.Array || stack_record t payload) then {
+    if n.b != 0 && (payload.kind == types.Array || payload.kind == types.Buffer || stack_record t payload) then {
       let arg = tree.nodes[int n.b]
       home = int targets[int step.node]
       if home == 0 then home = int (if arg.kind == parse.Prefix then targets[int n.b] else writes[int n.b] & ADDRESS - 1)
@@ -6935,6 +6942,12 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
       let home = int targets[int step.node]
       if home != 0 && (instance.outer t inferred[int n.a]).kind != types.Optional && !place_record f s imports payload home (take s) then return "record offer placement"
       if owns_fields t payload && (instance.outer t inferred[int n.a]).kind != types.Optional then consume_owner f s tree tree.nodes[int n.b]
+    } else if payload.kind == types.Buffer then {
+      let home = int targets[int step.node]
+      if home != 0 then {
+        let header = take s
+        return fill_stack f s imports (imports.base + home) (stride_of t payload) header (aggregate.read f s header INT) false
+      }
     } else if handle_role payload == 0 then {
       let issue = capture_offer f s imports tree t inferred n
       if issue.len != 0 then return issue
@@ -6971,9 +6984,8 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.
     if message_owner t payload && s.path.current != 0 then consume_owner f s tree tree.nodes[int n.b]
     other f s s.frames[s.top - 1]
     if home != 0 then {
-      put s (aggregate.literal f s (imports.base + home - 1))
-      put s (aggregate.literal f s 0)
-      if !invoke f s imports.stack 2 layout.FIRST then return false
+      put s (aggregate.home f s (imports.base + home - 1))
+      if !aggregate.claim f s imports.stack 1 layout.FIRST then return false
       aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
     } else if ty == PTR then {
       let empty = aggregate.slot f s size
@@ -7056,9 +7068,8 @@ fn receive_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     let option = types.intern t types.Optional item.plain 0
     if !place_record f s imports (instance.outer t option) (home - imports.base) 0 then return "array receive destination"
   } else {
-    put s (aggregate.literal f s (home - 1))
-    put s (aggregate.literal f s 0)
-    if !invoke f s imports.stack 2 layout.FIRST then return "array stack capacity"
+    put s (aggregate.home f s (home - 1))
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "array stack capacity"
     aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
   }
   let dst = take s
@@ -7093,9 +7104,8 @@ fn receive_sized f ref Func, s ref Builder, imports ref Imports, tree ref types.
   let width, _, _ = field_layout imports tree t item t.items[int item.plain].count
   let bytes = if optional_array t item then 16 else if item.kind == types.Buffer then 8 else width
   if home <= 0 || bytes == 0 then return "missing sized receive layout"
-  put s (aggregate.literal f s (imports.base + home - 1))
-  put s (aggregate.literal f s 0)
-  if !invoke f s imports.stack 2 layout.FIRST then return "receive capacity"
+  put s (aggregate.home f s (imports.base + home - 1))
+  if !aggregate.claim f s imports.stack 1 layout.FIRST then return "receive capacity"
   let dst = take s
   put s (aggregate.address f s dst offset)
   put s (aggregate.literal f s bytes)

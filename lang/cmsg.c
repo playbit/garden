@@ -1103,7 +1103,7 @@ void emit_msg_table(struct emitter* em) {
         "\n"
         "static inline void g_msg_take(uint32_t tag, void* dst, const void* src, int64_t n) {\n"
         "    if (g_msgs[tag].take) g_msgs[tag].take(dst, src);\n"
-        "    else memcpy(dst, src, (size_t)n);\n"
+        "    else g_copy(dst, src, n);\n"
         "}\n\n"
         "static int g_msg_ok(uint32_t tag, const uint8_t* p, int64_t n) {\n"
         "    switch (tag) {\n");
@@ -1421,7 +1421,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
     }
     out_check(em, t, src, "encode: a link in the value lands on no value of its type");
     eline(em, "%s->len = %s;", dst, sz);
-    eline(em, "memcpy(%s + 1, %s, (size_t)%s->len);", dst, src, dst);
+    eline(em, "g_copy(%s + 1, %s, %s->len);", dst, src, dst);
 }
 
 void xmemcopy(struct emitter* em, uint32_t n, char* out, const char* right) {

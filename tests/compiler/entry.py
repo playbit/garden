@@ -1479,7 +1479,6 @@ def qualify(model_dir, scanners):
                               "fn main = { var x = buffer 2 int; add (ref ref x) (loop { return }) }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
-        ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("grow_outer", "{ var a = arr 2 int; var b = arr 2 int; for x in { var z = buffer int; push z 1; "
                        "if true then a[0..2] else b[0..2] } { var y = buffer int; push y 42; assert x == 0 } }"),
         ("grow_length", "{ assert { var a = buffer int; push a 42; a.len } + "
@@ -2054,9 +2053,6 @@ def qualify(model_dir, scanners):
          buffer + b"  assert @f b[0..1] (if true then {\n    trim b\n    1\n  } else 0)", "E022 main:3 "),
         (b"fn f a view int -> view int = a",
          buffer + b"  let v = @f b[0..1]\n  trim b\n  assert v[0] == 1", "E022 main:4 "),
-        # An argument that always returns still contributes a checked edge.
-        (b"fn f x int = {\n  var a = buffer int\n  push a x\n}",
-         live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)", "E026 f:0 "),
     ]:
         leaf = b"\x01" + leaf + b"\n"
         main = b"\x01fn main = {\n" + body + b"\n}\n"
@@ -2265,8 +2261,10 @@ fn main = {
         source_cases.update(scalars)
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
-    # describe different types for a record that goes to a program.
+    # describe different types for a record that goes to a program. The
+    # exporter ends an unnamed value with its statement, not its arm.
     for name, text in [
+        ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
                        'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),

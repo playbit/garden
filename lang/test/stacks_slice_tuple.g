@@ -1,7 +1,6 @@
 -- expect: ok
 -- only: main
--- stacks: stacks 5
--- stacks: fn main 0..4 v=0 held=1 tmp=2 tmp=3 tmp=4
+-- stacks: fn main 5 v=0 held=1 tmp=2 tmp=3 tmp=4
 -- stacks: fn both none
 -- stacks: fn one T=opt int, ref Row none
 -- stacks: fn one T=int none

@@ -3,7 +3,6 @@ $ check a.main
 E033 lib.k:0 Persist a.lib.k and lib.k are both kept as lib.k
 $ check b.main
 = 0
-stacks 0
 fn b.main none
 $ cc b.main
 = 0

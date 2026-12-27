@@ -1,15 +1,12 @@
 $ check app.main
 = 0
-stacks 0
 fn app.main none
 fn lib.sum none
 $ check k.size
 = 0
-stacks 0
 fn k.size none
 $ check j.size
 = 0
-stacks 0
 fn j.size none
 $ hash app.main
 = 0

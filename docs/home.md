@@ -186,9 +186,8 @@ This gives up three things a cell provided:
 
 It did not widen access: each cell already held all of Personal.
 
-Its coroutine takes 4 of Home's 64 data stacks for as long as Home runs.
-With six drawings open Home holds 53. A coroutine that finds too few free
-side by side ends it. [Measurements](measurements/home-documents.md)
+Its coroutine holds a data stack only for [each value it
+has](stacks.md#5-which-stack-a-value-takes). [Measurements](measurements/home-documents.md)
 
 #### The Clock document
 
