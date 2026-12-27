@@ -187,6 +187,23 @@ fn apart b ref buffer C = {
   maybe z
   c.a = c.a + 1
 }
+-- A buffer that a call returned beside another result.
+fn made n int -> int, buffer C = {
+  var b = buffer C
+  for i in 0..n { push b C { i } }
+  n, b
+}
+fn returned n int = {
+  let status, y = made n
+  var x = y
+  for i in 0..x.len {
+    let c = ref x[i]
+    c.a = c.a + status
+  }
+  assert x[1].a == 3
+  trim x
+  assert x.len == 0 && y.len == 2
+}
 -- One field through a reference that a branch or a block gave.
 fn branches h ref Two, k int = {
   let c = ref h.more[0]
@@ -268,6 +285,7 @@ fn main = {
   push shared C { 1 }
   push b C { 14 }
   apart b
+  returned 2
   var two = Two { }
   push two.more C { 15 }
   push two.items C { 1 }
