@@ -183,18 +183,18 @@ fn stay root ref std.fs.Root, s ref std.fs.Session = {
   whole (ref trunk) "Forecast" 1
 }
 
--- Ben, still away, gives a file on Draft a type. That says nothing about its
--- contents, which somebody else wrote. Then he puts Draft in the place of
--- Notes. He has the files, so Dora can read the new Notes, though she never
--- could read either of the two.
+-- Ben, still away, adds an empty file with a type to Draft, and gives the
+-- large one there a type. That says nothing about its contents, which somebody
+-- else wrote. Then he puts Draft in the place of Notes. He has the files, so
+-- Dora can read the new Notes, though she never could read either of the two.
 fn replace root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   var files = entered root s "Draft"
-  let f = fs_client.opened (ref files) "Notes" fs.WRITE (fs.any ())
-  assert (fs.setinfo (ref files) f (fs_aliases.kind "text/plain")).status == fs.Ok
-  let typed = fs.close (ref files) f fs.SYNC (request 2)
-  assert typed.status == fs.Ok
-  fs_peer_left.author typed.info
+  for i in 0..2 {
+    let info = fs_aliases.metadata (ref files) (if i == 0 then "Blank" else "Notes") (if i == 0 then fs.WRITE else fs.EDIT_INFO) (fs_aliases.kind "text/plain") (u64 (9002 + i))
+    assert load int info.descriptor 8 == (if i == 0 then 0 else SIZE)
+    fs_peer_left.author info
+  }
   let draft = fs_moves.reader s "Draft"
   let top = fs.lookup s 1
   let made = fs.copyat s draft top "Notes" 0 (request 1)
