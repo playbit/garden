@@ -37,7 +37,7 @@ fn moved v int = {
   assert (views.node outer).parent == inner && (views.node inner).parent == whole
   assert (views.node inner).listing == views.Unlisted && (views.node whole).state == sys.home.data.Unasked
   folder v whole 201
-  assert views.child whole 0 == inner && views.child inner 0 == outer
+  assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner 0 == outer
 }
 
 -- A listing with more new files than the table has room for leaves the
@@ -50,8 +50,9 @@ fn crowded v int = {
   push views.staged home.files.Entry { view = v, id = 300 }
   push views.staged home.files.Entry { view = v, id = 301 }
   views.listed true
-  let first = views.child whole 0
-  assert first != 0 && (views.node whole).state == home.data.Filled
+  let first = views.place views.Target { v, 300 }
+  let second = views.place views.Target { v, 301 }
+  assert first != 0 && second != 0 && (views.node whole).state == home.data.Filled
   while views.nodes.len < views.NODES - 1 {
     push views.nodes views.Node { view = v, kind = views.File, listing = views.Gone }
   }
@@ -60,13 +61,17 @@ fn crowded v int = {
   for id in 298..302 { push views.staged home.files.Entry { view = v, id = id } }
   views.listed true
   assert (views.node whole).state == home.data.Refused
-  assert views.child whole 0 == first && (views.node first).entry.id == 300
-  assert (views.node (views.child whole (views.index first + 1))).entry.id == 301
+  assert (views.node first).listing == views.Listed && (views.node second).listing == views.Listed
+  assert views.place views.Target { v, 298 } == 0
 }
 
 -- Cut anywhere, it is no link or names a project Home does not have.
 fn main = {
-  use sys.home.views sys.home sys.home.links sys.home.files std.fs std.ap
+  use sys.home.views sys.home sys.home.links sys.home.files sys.home.data std.fs std.ap
+  data.live = false
+  data.begin ()
+  data.branch "main" ""
+  data.branch "stable" ""
   let project = try decode arr 16 byte "identity-project"
   let revision = sha256 "R100"
   let grants, _ = channel fs.Attach 1
@@ -89,7 +94,7 @@ fn main = {
   assert files.attached (files.personal 100) == -1
   let unread = views.visit views.Target { draft, 100 } "Deep link"
   assert views.place views.Target { draft, 100 } == unread && views.place views.Target { main, 100 } == 0
-  assert views.child (views.node unread).parent 0 == 0
+  assert (views.node unread).listing == views.Unlisted && (views.node unread).parent == views.top draft
   assert ap.equal (views.caption views.Target { draft, 100 }) "Deep link   ·   Draft"
   var long = buffer 255 byte
   for _ in 0..80 { for b in "é" { push long b } }
@@ -104,7 +109,14 @@ fn main = {
   let first = links.text views.Target { draft, 100 }
   let _ = std.ui.set (ref pane.field) pane.input first
   assert links.open pane == fs.Ok && files.choice.view == draft && files.choice.id == 100
+  assert data.discuss project 12 "Weather" "Draft" "make the sky grey"
+  let t = data.talk project 12
+  assert t >= 0 && views.open t
+  let _ = views.admit { filesystem = project, branch = 12 } "Climate" "Draft" fs.Root { clone grants }
+  views.recall ()
+  assert data.same data.threads[t].project "Climate"
   views.withdraw draft
+  assert !views.open t
   assert links.open pane == fs.Missing
   let other = views.admit { filesystem = project, branch = 13 } "Weather" "Draft" fs.Root { clone grants }
   assert other == 4 && links.open pane == fs.Missing

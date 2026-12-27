@@ -315,11 +315,13 @@ struct agent_thread {
                        /* has answered them yet */
     char name[64];
     char summary[256];
-    char ref[64];     /* the source graph's ref it names (docs/source.md) */
+    char ref[64];     /* the source graph's ref it names (docs/source.md); empty for the */
+                      /* conversation of a project's branch, which is in no source graph */
     char session[64]; /* the session its work goes into before a commit, which Home reads */
                       /* while it is open: "thread-<n>-work"; empty for main and stable */
     char origin[64];  /* the ref it was started from, which its ref is branched from: */
-                      /* "main" or "stable"; empty for main and stable themselves */
+                      /* "main" or "stable"; empty for main and stable themselves; for a */
+                      /* project's branch the first 63 bytes of its name */
 };
 #define AGENT_THREAD_BRANCH    1 /* main or stable */
 #define AGENT_THREAD_OPEN      2
