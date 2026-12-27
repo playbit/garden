@@ -97,7 +97,10 @@
 #define LINUX_CLONE_THREAD      0x10000
 #define LINUX_CLONE_SYSVSEM     0x40000
 #define LINUX_CLONE_SETTLS      0x80000 /* TPIDR_EL0 of the child = the tls argument */
-#define LINUX_ENOENT            2       /* <asm-generic/errno-base.h> */
+#define LINUX_THREAD_FLAGS                                                     \
+    (LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND \
+     | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS)
+#define LINUX_ENOENT        2  /* <asm-generic/errno-base.h> */
 #define LINUX_ENXIO         6  /* <asm-generic/errno-base.h>: a console port that is the console */
 #define LINUX_EAGAIN        11 /* <asm-generic/errno-base.h> */
 #define LINUX_EPIPE         32 /* <asm-generic/errno-base.h> */

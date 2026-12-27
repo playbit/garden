@@ -302,6 +302,9 @@ The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+The KMS image sets `max_framebuffers=0` so firmware skips HDMI
+display setup even with a KVM attached. Use the Debug Probe for
+early logs. The standalone installer applies this only to Garden.
 
 For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
 warnings and errors on serial along with the Garden logs. Set
@@ -2295,6 +2298,14 @@ The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
 
+Run `python3 -Bu tests/compiler/discard.py` after `gmake` for a
+[development start](lang.md#a-type-that-changed) on roots of another form.
+It builds each program with the G compiler and the C path, and boots all
+four pairs of old and new program on disposable disks. It checks every
+warning, the values after an exit with and without a commit, and the
+objects left in the store. [rootseed](../tests/rootseed.c) puts entries
+and objects into a version 1 form and damages one entry between boots.
+
 Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
@@ -2792,7 +2803,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone, lookup and combined trials](bedrock_plan.md#lookup-and-clone-rights-together)
+[clone trials through Space admission](bedrock_plan.md#space-clone-admission)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2800,6 +2811,7 @@ timings without a compiler or Garden instance, run
 _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2812,6 +2824,16 @@ stale handles, then `clone_check comparison passed` after the timings.
 It checks a valid and a stale handle for each row of the rights trace
 and times the valid handles. The two tick columns cover the same calls,
 with first runner alternating.
+
+The fourth trial checks the reservation decision at every table size,
+then compares the resulting slots, receiver records, charges and refusal
+counters with the fixture. Look for separate timings for a free slot
+(`free`), machine memory refusal (`room`) and one step of table growth
+(`grow`). The same executable continues through Space admission. It
+checks exact fits, payer and parent shortfalls, a busy stack owner,
+Memory clones that skip the check and retries after growth. Look for
+`admit` (exact fit), `short` (payer one byte short) and `grown_short`
+(parent one byte short after growth), then `reserve comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the

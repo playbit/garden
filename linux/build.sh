@@ -355,6 +355,9 @@ initramfs garden.cpio followkernel
 EOF
   level=7
   if [ "${2-}" = kms ]; then
+    # Linux KMS owns the DSI panel. Skip the firmware HDMI framebuffer
+    # and EDID read even with a monitor or KVM attached.
+    echo "max_framebuffers=0" >> "$OUT/boot/tryboot.txt"
     # Compress the compiler and system assets too. Keep the cached GPU
     # runtime in its own compressed stream so a new Home needn't recompress it.
     # Avoid backing up the 115200 baud console during probing.
