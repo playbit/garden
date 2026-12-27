@@ -119,7 +119,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -407,6 +407,11 @@ def observe(elf, expected):
     return output(log, expected, bounds, control=elf.stem.endswith(".control"))
 
 
+# The child's last send or drop is what main waits for, so main can exit
+# and stop it before its own exit.
+LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok"
+
+
 def output(log, expected, main_bounds=None, *, control=False, source=False):
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
@@ -442,6 +447,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
             (54, 54, 17, 17, 51, 51) + ((70 if source else 71),) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
+        "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
@@ -546,7 +552,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text
@@ -562,7 +568,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts == ("vault",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok")):
+        if starts == ("vault",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest

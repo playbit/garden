@@ -2,7 +2,12 @@
 #include "bedrock/linux.h"
 #include "bedrock/print.h"
 
-/* One thread. Use Bedrock's ordinary console operations. */
+/* One thread and one console. A record needs neither the live
+ * console lock nor the simulator's output observer. */
+int64_t write_record(int64_t fd, const void* buf, uint64_t n) {
+    return write_all(fd, buf, n);
+}
+
 struct print_line* bedrock_print_line(void) {
     static struct print_line line;
     return &line;

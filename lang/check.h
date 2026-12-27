@@ -225,6 +225,7 @@ struct gnode {
     uint32_t chain;                 /* the next gnode in the same hash bucket */
     uint32_t init_call;             /* first initializer to call it, including implicit calls */
     uint8_t  init;                  /* called or started by any initializer */
+    uint8_t  init_coro;             /* started by an initializer's spawn coro */
     uint8_t  spawns_program;        /* its child may require a name at run time */
     uint32_t reads, writes;         /* storage namespaces reached in this cell */
     uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
@@ -570,6 +571,8 @@ uint32_t names_lookup(struct checker* ck, uint32_t tok);
 uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
 /* The definition with the full name s, "tests.hello.main"; 0 for none. */
 uint32_t names_full(struct checker* ck, const char* s);
+/* The same, or a constructor by its namespace and name. */
+uint32_t names_any(struct checker* ck, const char* s);
 /* The definition that is the entry named s of namespace ns: what
  * names_find gives, or in the root the declaration of the builtin s, which
  * is an entry of the prelude and among no names (lang/names.c declare).

@@ -170,6 +170,8 @@ struct ginfo {
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
     uint8_t  dynamic;  /* reached on a coroutine's own stacks */
+    uint8_t  home;     /* reached in main's own cell, not only in one that spawn cell starts */
+    uint8_t  task;     /* reached on the stacks of a coroutine that main's own cell starts */
     uint8_t  fixed;    /* also or only reached on the static stacks */
     uint32_t items;    /* head and tail of its item list */
     uint32_t items_tail;

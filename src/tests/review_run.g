@@ -3,6 +3,10 @@
 -- tests/review-run.py boots it and reads what the programs print.
 const APP str = "const ICON str = blob \"./weather/icon.svg\"\n\nfn main startup std.start.Grants = {\n  print \"app: \" (weather.read () + weather.trend ()) \" \" ICON.len \"\\n\"\n  var held = startup\n  if let rx = held.scenein then for _ in rx { }\n}\n"
 
+-- A program that starts another of the same project. Init prepares both
+-- before the first one runs.
+const PAIR str = "fn child rx rchan int = { for n in rx { print \"pair: child \" n \"\\n\" } }\n\nfn main startup std.start.Grants = {\n  let tx, rx = channel int 1\n  let made = spawn prog child rx\n  let _ = send tx 1\n  print \"pair: \" (if let _ = made then \"started\" else \"alone\") \"\\n\"\n  var held = startup\n  if let scene = held.scenein then for _ in scene { }\n}\n"
+
 -- Weather 100 has a program, trend 1 and a small icon. Anna made the trend
 -- 2. Ben made the reading 20 and drew a larger icon.
 fn weather side int, bindings str, read str, trend str, icon str = {
@@ -10,6 +14,7 @@ fn weather side int, bindings str, read str, trend str, icon str = {
   var set = buffer byte
   review.add (ref set) "app.g" APP
   review.add (ref set) "bindings" bindings
+  review.add (ref set) "pair.g" PAIR
   var body = buffer byte
   review.put (ref body) "fn read -> int = "
   review.put (ref body) read
@@ -71,19 +76,19 @@ fn ask g ref std.gateway.Gateway, text str = {
   }
 }
 
-fn run g ref std.gateway.Gateway, set str -> Answer = {
+fn run g ref std.gateway.Gateway, program str, set str -> Answer = {
   let digest = sha256 set
   var sent = 0
   loop {
-    let r = tell g (std.gateway.preview "app.main" set digest sent)
+    let r = tell g (std.gateway.preview program set digest sent)
     sent = std.gateway.next sent set.len
     if sent == set.len then return r
     assert r.status == std.gateway.SOURCE_CONTINUE
   }
 }
 
-fn started g ref std.gateway.Gateway, set str = {
-  let r = run g set
+fn started g ref std.gateway.Gateway, program str, set str = {
+  let r = run g program set
   if r.status < 0 || r.incarnation == 0 then {
     print "review: not started, status " r.status "\n" sys.review.said[0..sys.review.said.len]
     panic "no run"
@@ -94,7 +99,8 @@ fn started g ref std.gateway.Gateway, set str = {
 fn checked g ref std.gateway.Gateway, out ref buffer byte = {
   use sys.review
   ask g (review.request (source_review.none ()))
-  assert review.outcome == review.Compared && review.same review.programs[0..review.programs.len] "app.main\n"
+  if review.outcome != review.Compared then print review.said[0..review.said.len]
+  assert review.outcome == review.Compared && review.same review.programs[0..review.programs.len] "app.main\npair.main\n"
   let set = review.sets[review.CANDIDATE]
   trim out
   review.put out review.revisions[set.start..set.end]
@@ -186,26 +192,27 @@ fn main startup rchan std.gateway.Boot = {
   weather review.CANDIDATE bindings "20" "2" LARGE
   var reviewed = buffer byte
   checked g (ref reviewed)
-  started g reviewed
+  started g "app.main" reviewed
   revisions bindings
   weather review.CANDIDATE bindings "20" "5" LARGE
-  started g reviewed
+  started g "app.main" reviewed
   var edited = buffer byte
   checked g (ref edited)
-  started g edited
+  started g "app.main" edited
+  started g "pair.main" edited
   print "review: ran the result and its edit\n"
   var large = buffer byte
   review.put (ref large) edited
   var filler = buffer byte
   for _ in 0..1200000 { push filler 122 }
   review.add (ref large) "zz.txt" filler
-  started g large
+  started g "app.main" large
   refusals g reviewed large
   alone bindings
   var main = buffer byte
   checked g (ref main)
   assert review.items.len == 0
-  started g main
+  started g "app.main" main
   revisions bindings
   weather review.CANDIDATE bindings "true" "5" LARGE
   ask g (review.request (source_review.none ()))
@@ -213,7 +220,7 @@ fn main startup rchan std.gateway.Boot = {
   let broken = review.sets[review.CANDIDATE]
   var bad = buffer byte
   review.put (ref bad) review.revisions[broken.start..broken.end]
-  let r = run g bad
+  let r = run g "app.main" bad
   assert r.status < 0 && r.incarnation == 0 && lines review.said == 1
   weather review.CANDIDATE bindings "10\n\nfn odd a Lost = {}" "5" LARGE
   ask g (review.request (source_review.none ()))

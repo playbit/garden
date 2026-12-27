@@ -215,15 +215,17 @@ fn reclaim cursor ref int -> bool = {
   false
 }
 
+-- Cached copies go first. They can be fetched again.
 fn retry action (fn -> int) -> int = {
   var cursor = oldest
-  var enabled = inventoried
+  var closed = 0
+  var enabled = inventoried || collection.active
   loop {
     let prior = recordretry (if enabled then 1 else 0)
     let result = action ()
     let _ = recordretry prior
     if result != -9 then return result
-    enabled = reclaim cursor
+    enabled = inventoried && reclaim cursor || retention.reclaim closed
   }
 }
 
@@ -232,8 +234,30 @@ fn editread slot int, off int, dst view byte -> int = retry { recordeditread slo
 fn stage size int -> int = retry { recordstage size }
 fn adopt slot int, size int -> int = retry { recordadopt slot size }
 fn write off int, bytes str -> int = retry { recordwrite off bytes }
-fn finish key str -> int = retry { recordfinish key }
-fn publish key str -> int = retry { recordpublish key }
+
+-- Whether everything published so far is durable. An owner that has just
+-- started cannot tell what the one before it left queued.
+global settled bool
+
+fn finish key str -> int = {
+  let n = retry { recordfinish key }
+  if n > 0 then settled = true
+  n
+}
+
+fn publish key str -> int = {
+  let n = retry { recordpublish key }
+  if n > 0 then settled = false
+  n
+}
+
+-- Wait for the queued publications. A flush costs as much as a save.
+fn settle = {
+  if settled then return
+  assert recordfinish "" >= 0
+  settled = true
+}
+
 fn readstage off int, dst view byte -> int = retry { recordread "" off dst }
 
 fn hashstep slot int, key str, off int, size int, state view byte -> int = retry {
