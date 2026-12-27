@@ -5,9 +5,10 @@ EL0 cells. Other builds kept the Mac at a load of 40 to 120, so compare
 the columns and not the absolute times. Today is Home at 704969027, where the Clock,
 the Appearance document and the open theme each have a cell. The branch
 keeps all three in one coroutine of Home. "Borrowed arguments" is a compiler
-under development at the time, which passes a call's values in place
-instead of copying them. It is read from an uncommitted tree, so count
-again with the version that lands.
+that was not on main yet, which reads a call's values where the caller has
+them instead of copying them. The slots were counted again with that
+compiler at 55e44b5bd and the branch merged with main at 4960d00f1, and were the
+same.
 
 ## Data stacks
 
@@ -84,6 +85,9 @@ did these, on the branch:
 
 - F12 faulted Home twice. The clock and theme came back both times, and
   the next save worked.
+- A document was closed and opened again while its earlier choice was
+  read, with that read slowed to 500 ms. The version before the second
+  review lost its text there.
 - Today's Home made both documents. The branch took over its disk, found
   both, saved, started again, and today's Home then read the same files.
   This found that a root's name depends on the entry's namespace, so only
