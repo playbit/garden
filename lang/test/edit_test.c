@@ -810,6 +810,12 @@ static void shadowed(void) {
     assert(item_of(EDIT_KIND_REBOUND, "x.sub.m.e") && group.count == 1);
     expect_file("x/sub.g", nearer[1].text);
     struct fixture fixed[] = { old[0], caller[1], nearer[1], { NULL, NULL } };
+    /* The question is about the caller, whichever sides are compared. */
+    uint8_t key[32];
+    memcpy(key, item_of(EDIT_KIND_REBOUND, "x.sub.m.e")->item.key, 32);
+    struct edit_snapshot turned[3] = { pins[0], pins[2], pins[1] };
+    assert(check_review(turned, fixed) && asks() == 1);
+    assert(!memcmp(item_of(EDIT_KIND_REBOUND, "x.sub.m.e")->item.key, key, 32));
     fixed[1].text = "fn  e -> int = a () -- the nearer one\n";
     assert(check_review(pins, fixed));
     assert(item_of(EDIT_KIND_REBOUND, "x.sub.m.e")); /* layout settles nothing */
