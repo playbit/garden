@@ -1,0 +1,8 @@
+# A publication of a revision without a save that the branch shows is refused,
+# also when its author reviewed the current one.
+0 look Main r0
+0 fork Dee r0
+0 save Dee a 1
+0 look Dee r1
+0 publish Dee r1 r0
+1 sync 0 0

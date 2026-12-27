@@ -17,19 +17,20 @@ fn sendbytes reply wchan arr byte, bytes str = {
   }
 }
 
--- Installation and drop both borrow a private record of two u64
--- and twelve u32 fields. Check all offsets and scalar arguments.
+-- Release has four leading u64 fields, installation and drop two.
+-- Each then has twelve u32 fields. Check every offset and scalar.
 fn record_signature sig ref sys.compiler.input.Signature, t ref sys.compiler.layout.Table -> bool = {
   use sys.compiler.input sys.compiler.layout
-  if sig.stacks != 0 || sig.n != 3 && sig.n != 4 || sig.result != input.UNIT then return false
+  if sig.stacks != 0 || sig.n < 2 || sig.n > 4 || sig.result != input.UNIT then return false
   for i in 1..sig.n { if sig.params[i] != input.U32 then return false }
   let arg = t.types[sig.params[0]]
   if arg.kind != layout.REF then return false
   let record = t.types[t.fields[arg.first].ty]
-  if record.kind != layout.RECORD || record.size != 64 || record.count != 14 then return false
-  for i in 0..14 {
+  let wide = if sig.n == 2 then 4 else 2
+  if record.kind != layout.RECORD || record.size != wide * 8 + 48 || record.count != wide + 12 then return false
+  for i in 0..record.count {
     let field = t.fields[record.first + i]
-    if field.ty != (if i < 2 then input.U64 else input.U32) || field.offset != (if i < 2 then i * 8 else 8 + i * 4) then return false
+    if field.ty != (if i < wide then input.U64 else input.U32) || field.offset != (if i < wide then i * 8 else (wide + i) * 4) then return false
   }
   true
 }
@@ -49,7 +50,7 @@ fn leaf_symbol sig ref sys.compiler.input.Signature -> str = {
 -- The checker takes a program. Emit only its one ordinary function,
 -- with no startup, trap handler, support symbols or runtime bindings.
 -- The function name is only used in trap reports.
--- Keep all verified arithmetic guards. For the two record functions
+-- Keep all verified arithmetic guards. For record functions
 -- their failure exits return without the final completion store.
 -- The only writes are to a disposable record. Scalar leaves still
 -- reject every trap and no leaf links a trap handler.
@@ -60,7 +61,7 @@ fn leaf data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compiler.
   if why.len != 0 then return why
   if p.count != 2 || p.ng != 0 || p.assets != 0 || p.tasks then return "expected one stateless leaf"
   let record = record_signature p.functions[2] p.table
-  let symbol = if !record then leaf_symbol p.functions[2] else if p.functions[2].n == 3 then "g_clone_install" else "g_cap_drop"
+  let symbol = if !record then leaf_symbol p.functions[2] else if p.functions[2].n == 2 then "g_object_release" else if p.functions[2].n == 3 then "g_clone_install" else "g_cap_drop"
   if symbol.len == 0 then return "wrong leaf signature"
   var f = ssa.Func { }
   let err = ssa.lower f data p pool 2 false

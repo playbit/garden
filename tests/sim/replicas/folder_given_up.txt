@@ -1,0 +1,16 @@
+# fails: late work gone
+# Device 0 closes Anna and gives back what only she had. Device 1 hears of that
+# before the close. It shows d without contents and still shows e. It can't
+# list what is in d, but can work there. The end meets late_without.txt.
+0 look Main r0
+0 fork Anna r0
+0 save Anna d 3
+0 save Anna e 2
+0 close Anna
+0 collect
+1 send 0 0
+1 send 0 0
+1 send 0 0
+1 save Anna d 5
+1 save Anna d/a 8
+1 remove Anna d/a
