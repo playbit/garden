@@ -2740,6 +2740,16 @@ only if good held another root to reach when the slot was chosen, and
 powers off otherwise. For a source boot it checks good again at exit.
 If good holds the running build, the system can finish immediately after
 reporting readiness without a restart.
+
+On the installed Pi panel, a counted source trial with a fallback
+also restarts if still unconfirmed after 20 seconds. Each restart
+closes the SD store and stops the local services before executing
+Bedrock again. After both attempts, init running good can restore
+its own checked header to current on readiness. This requires the
+same foundation, exhausted current and a live display. The trial
+slot, previous build and source refs stay intact. An explicit
+`system=` boot never performs this repair.
+
 A life that made the GPU ring (`gpu=` or a source root with a GPU
 port) first has `vzrun` give the ring back,
 since the next life's pool is on the memory `vzrun` maps (docs/m7.md

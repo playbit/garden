@@ -1434,6 +1434,9 @@
 /* An automatic boot of current: init may confirm the source build on readiness. */
 #define SYS_BOOT_WORDS_PROMOTE  4
 #define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
+/* Installed panel trial with a fallback. Require a live display before
+ * confirming current or restoring good after the last failed attempt. */
+#define SYS_BOOT_WORDS_PANEL    16
 #define SYS_BOOT_WORDS_AP_SETUP 2 /* explicitly enable AP provisioning through the agent */
 #define SYS_BOOT_WORDS_ROOT     1 /* WORDS: a boot from the boot space; cell is the slot */
 
