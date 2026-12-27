@@ -65,7 +65,8 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    for name in ("home_views", "home_projects", "home_review", "fs-store/fs_prefix_fork"):
+    for name in ("home_views", "home_projects", "home_review", "home_apart", "fs-store/fs_prefix_fork",
+                 "fs-store/fs_branch_offline", "fs-store/fs_project_branches", "fs-store/fs_branch_merge"):
         shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
@@ -378,9 +379,11 @@ def scenario(shot):
     third(link, shot)
 
 
-def run(doc, name, scenario, own=("programs/sketch/window.g.bin",)):
+def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
     """Start Home on one disk, again after every yield of the scenario.
-    own names the programs that only this scenario starts."""
+    own names the programs that only this scenario starts, and cells those of
+    the fixture beside its launcher."""
+    cells = cells or ("home_views.project", name + ".person")
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
     args = parser.parse_args()
@@ -404,12 +407,12 @@ def run(doc, name, scenario, own=("programs/sketch/window.g.bin",)):
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, (name + ".main", "home_views.project", name + ".person", "home_projects.main"))
+                built = pool.map(compile, (name + ".main", "home_projects.main", *cells))
                 prepare(Path(tmp))
-                launcher, project, person, lists = built
+                launcher, lists, *others = built
             log = subprocess.run(["./run.sh", "incognito=1", lists], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
             assert "home_projects: ok" in log, log[-2000:]
-            programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", project.removeprefix("_build/"), person.removeprefix("_build/"),
+            programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", *(p.removeprefix("_build/") for p in others),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)

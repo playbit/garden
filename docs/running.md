@@ -2643,6 +2643,20 @@ newer save must still be outstanding.
 `./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
 on for the cells that review and run. Expect `home_relay: ok`.
 
+### Settling saves made apart in Home
+
+After `gmake`, run `python3 tests/home-apart.py --out /tmp/apart` for
+[files with several versions](home.md#several-versions-of-one-project) and
+for saves that reach a closed branch. [The fixture](../tests/fixtures/home_apart.g)
+writes the saves of four computers into journals of their own and brings
+their records together while Home runs, which no peer connection does here.
+Two texts, a file in a folder, a file that is no text and a drawing are each
+settled by keeping one version or by a save in the text editor. A third
+version arrives after the person chose, and that older choice must not
+replace it. The branch must then be read for a run and reviewed. After a
+restart the late saves must still be reported, and no more once a branch has
+them.
+
 ### A project on an installed Garden
 
 After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It

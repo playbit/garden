@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Settle what four computers saved apart, in the real Home.
+
+The project Harbour has the branches Anna, Ben and Summer. Two computers
+changed the same files on Anna while apart, and only one of them changed Ben.
+A third had changed one of those files too, and its save arrives while Home
+shows the first two. A fourth saved on Summer, which is closed here before
+that save arrives.
+
+    python3 tests/home-apart.py --out _build/home-apart
+"""
+from importlib import import_module
+import re
+import time
+
+views = import_module("home-views")
+home, garden, wait, click, keys, outline = views.home, views.garden, views.wait, views.click, views.keys, views.outline
+select_window = views.select_window
+
+FILES = ("Cove", "docs/plan.txt", "notes.txt", "stamp.bin")
+
+
+def page(version, name):
+    """Open one file from its version's page, through the list of files with
+    several versions."""
+    outline(version)
+    wait(f'"Harbour   /   {version}"[\\s\\S]*"{name}"[\\s\\S]*"Several versions"')
+    click(name)
+    wait(f'"Harbour   /   {version}"[\\s\\S]*"\\d versions of this file"')
+
+
+def press(label, beside):
+    """Press a version's button: the one in the column of the text beside."""
+    box = r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) [\d.]+x[\d.]+ color \w+ "'
+    tree = wait(box + re.escape(beside)).string
+    x = max(float(m[0]) for m in re.findall(box + re.escape(beside), tree))
+    hits = [(float(a), float(b)) for a, b in re.findall(box + re.escape(label) + '"', tree)]
+    left, y = min(hits, key=lambda at: abs(at[0] - x))
+    home.tap(round(left + 20), round(y + 6))
+
+
+def scenario(shot):
+    outline("File Systems", "Harbour", "Anna")
+    wait('"These files have more than one version"')
+    tree = garden("tree")
+    for name in FILES:
+        assert f'"{name}"' in tree, name
+    # Two people saved the same bytes here.
+    assert tree.count('"Several versions"') >= len(FILES) and '"Run"' not in tree
+    shot("branch")
+
+    # A review stops at the first of them and leads there.
+    click("Review...")
+    wait('"Show File"', timeout=60)
+    shot("stopped")
+    click("Show File")
+    wait('"\\d versions of this file"')
+    print("A review led to the file that stopped it", flush=True)
+
+    page("Anna", "notes.txt")
+    tree = garden("tree")
+    for text in ("Meet at the bridge", "Bring a map", "Meet at the harbour", "Bring rope"):
+        assert f'"{text}"' in tree, text
+    assert '"Open"' not in tree and tree.count('"Keep This..."') == tree.count('"Edit This..."') == 2
+    shot("two")
+
+    # A save arrives after the person chose from what was on screen.
+    press("Keep This...", "Meet at the bridge")
+    wait('"Keep the marked version[?]"')
+    shot("keep")
+    click("Cancel")
+    press("Edit This...", "Meet at the harbour")
+    wait('"notes.txt   ·   Anna"[\\s\\S]*"Not saved yet[^"]*"')
+    wait('"Bring rope"')
+    shot("editor")
+    views.start("Main", "Cleo", "Harbour")
+    home.wait_console("apart: the third computer is back")
+    select_window(garden, "notes.txt   ·   Anna")
+    wait('"People saved this file apart[^"]*"')
+    time.sleep(.3)
+    keys("and a kite")
+    views.command(31)
+    time.sleep(1)
+    wait('"People saved this file apart[^"]*"')
+    shot("refused")
+    select_window(garden, "My Garden")
+    page("Anna", "notes.txt")
+    wait('"3 versions of this file"')
+    assert '"Meet at the lighthouse"' in garden("tree")
+    shot("three")
+    print("A save that arrived meanwhile stopped the older choice and showed", flush=True)
+
+    # The draft stays until the person says so, and then it settles all three.
+    press("Edit This...", "Meet at the lighthouse")
+    wait('"The version you chose in Home"')
+    shot("draft")
+    click("Keep draft")
+    wait('"Not saved yet[^"]*"')
+    views.command(31)
+    wait('"Saved"')
+    select_window(garden, "My Garden")
+    wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
+    assert '"3 versions of this file"' not in garden("tree")
+    print("One save from the editor settled three versions", flush=True)
+
+    # The other files still wait, though the branch has one last save again.
+    outline("Anna")
+    wait('"docs/plan.txt"')
+    click("Run")
+    wait('"Show File"', timeout=60)
+    shot("run")
+    page("Anna", "stamp.bin")
+    wait('"This is no text, and Home cannot show what is in it."')
+    shot("binary")
+    press("Keep This...", "7 bytes")
+    click("Keep Version")
+    wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
+    page("Anna", "docs/plan.txt")
+    press("Keep This...", "Paint the boat")
+    click("Keep Version")
+    wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
+    click("Open")
+    wait('"plan.txt   ·   Anna"[\\s\\S]*"Paint the boat"')
+    shot("kept")
+    select_window(garden, "My Garden")
+    page("Anna", "Cove")
+    shot("drawings")
+    click("Look at It", first=True)
+    wait('"This revision never changes."')
+    click("Preview")
+    wait(r'visible \d+,\d+ 360x360 image')
+    shot("look")
+    page("Anna", "Cove")
+    click("Keep This...", first=True)
+    click("Keep Version")
+    wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
+    print("Every kind of file was settled by keeping one version", flush=True)
+
+    outline("Anna")
+    time.sleep(3)
+    assert '"Several versions"' not in garden("tree")
+    click("Run")
+    wait('"This version has no program that opens a window."', timeout=60)
+    shot("runs")
+    click("Review...")
+    wait('"Harbour   /   Review of Anna"[\\s\\S]*"(?:Nothing here needs an answer|\\d+ questions are open|One question is open|Every question is answered)[^"]*"', timeout=60)
+    shot("review")
+    print("The settled branch was read for a run and reviewed", flush=True)
+
+    # The fourth computer never heard that Summer is closed.
+    outline("Summer")
+    click("Close...")
+    wait('"Close this branch for everyone[?]"')
+    click("Close Branch")
+    wait('"This branch is closed')
+    home.wait_console("apart: the fourth computer is back")
+    outline("Harbour")
+    wait('"Summer was closed[^"]*"')
+    shot("late")
+    yield
+
+    outline("File Systems")
+    wait('"Late saves"')
+    outline("Harbour")
+    wait('"A branch was closed[^"]*does not know[^"]*"')
+    shot("late-again")
+    # The page's own button comes after the outline and before no other.
+    click("New Branch...")
+    wait('"New branch from what is saved here"')
+    shot("from-late")
+    keys("Swims\n")
+    wait('"Harbour   /   Swims"[\\s\\S]*"notes.txt"')
+    click("notes.txt")
+    wait('"Status"')
+    click("Open")
+    wait('"Swim at noon"')
+    shot("swims")
+    select_window(garden, "My Garden")
+    outline("Harbour")
+    time.sleep(3)
+    assert '"A branch was closed' not in garden("tree")
+    outline("File Systems")
+    assert '"Late saves"' not in garden("tree")
+    shot("gone")
+    yield
+
+    outline("File Systems", "Harbour")
+    wait('"Swims"')
+    time.sleep(3)
+    assert '"A branch was closed' not in garden("tree")
+    outline("Anna")
+    wait('"notes.txt"')
+    time.sleep(1)
+    assert '"Several versions"' not in garden("tree")
+    print("Late saves of a closed branch have a branch, and nothing asks again after a restart", flush=True)
+
+
+if __name__ == "__main__":
+    views.run(__doc__, "home_apart", scenario,
+              ("programs/sketch/window.g.bin", "programs/sys/home/review/worker.g.bin", "programs/sys/home/versions/worker.g.bin"),
+              ("home_apart.project",))
