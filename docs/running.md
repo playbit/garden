@@ -3526,6 +3526,12 @@ merges two branches across a rename and a lost reply. In
 devices work apart and take each other's records in opposite orders.
 [fs_branch_records](../tests/fixtures/fs-store/fs_branch_records.g) offers
 the service malformed, hostile and concurrent records.
+[fs_branch_collect](../tests/fixtures/fs-store/fs_branch_collect.g) saves
+more on closed branches than its disk holds, then fills the disk and
+closes more. [fs_branch_prefix](../tests/fixtures/fs-store/fs_branch_prefix.g)
+sweeps a project that an older local branch shares files with.
+[fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
+what refused saves and copies leave behind.
 `tests/fs-peer.py` mounts an existing project through Init. For one
 fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
