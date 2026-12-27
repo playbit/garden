@@ -1,6 +1,9 @@
 -- expect: ok
 -- stacks: stacks 1
+-- stacks: fn main none
+-- stacks: fn child none
 -- stacks: fn hold 0..0 ys=0
+-- stacks: fn worker none
 -- stacks: fn scribble 0..0 zs=0
 -- A spawned cell has data stacks of its own, and no main waits there
 -- (lang.md 3, "Data stacks"). What its coroutines call begins at the
