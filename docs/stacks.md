@@ -87,8 +87,14 @@ needs no call to Bedrock. It keeps the pages under its fixed part and
 write that could go farther claims its end first, with compare-and-exchange.
 Those writes are an append into a new page, `encode`, and any copy or received
 value that ends past the kept pages. Where it ends counts, since an option's
-tag comes before its value. A value that keeps slices behind it has writers
-that do not claim, so taking a stack for one unmaps those pages instead.
+tag comes before its value.
+
+A value that keeps slices behind it has writers that do not claim. Taking a
+stack for one withdraws the offer, which needs no call to Bedrock, and unmaps
+only the pages past the ones it keeps. A buffer of such values has its
+elements at the start of the stack and what their slices hold from the
+middle, 1 GiB further up. The runtime tracks where the pages of each half
+end, and keeps 16 pages in the second half as well.
 Explicit `trim` revokes at once.
 
 ## 5) Which stack a value takes
@@ -187,7 +193,8 @@ The charge is conservative for adjacent pages, which can share records
 and tables. Counting every alias alike lets Bedrock keep one count
 per cell. For example, a 1 MiB grant reserves 4 MiB
 of the slot’s share for aliases in addition to its backing RAM. An
-untouched tail is charged until trim, eviction or exit. This can reduce the room
+untouched tail is charged until trim, eviction or exit. A buffer of values
+with slices can have one in each half. This can reduce the room
 available for other work in the same share. When only part of a grant
 fits, Bedrock grants that prefix. A trim releases the charge for
 each page the kernel actually unmapped. Ending the cell releases the
@@ -246,3 +253,5 @@ evicting a live buffer’s unused suffix.
 whole-buffer offer when a worker parks after its local buffer dies.
 [Stacks for live values](measurements/live-data-stacks.md) compares claiming
 at run time with placement by the compiler.
+[Buffers of records with slices](measurements/held-stack-reuse.md) measures
+warm pages in both halves of a stack.

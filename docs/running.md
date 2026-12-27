@@ -647,6 +647,63 @@ This procedure reserves one candidate. It refuses to replace an existing
 Back up and inspect both before moving them aside. A paired B contains
 debug access just like a paired A. Keep the development board private.
 
+### Sharing edits between two Pi foundations
+
+Use this supervised path for a kernel or presenter change with identical
+build grants, C owner, Source, toolchain and compatible writers. Keep
+[isolated upgrades](#trying-a-new-pi-foundation) for changes to any of
+those contracts. Use two trusted installed KMS boot directories built
+against this checkout. Keep paired archives private. The staging Mac
+temporarily holds a copy of the profile and its compiler key.
+
+```mermaid
+flowchart LR
+  P[Pi OS] -->|tryboot A| A[Kernel A]
+  P -->|tryboot B| B[Kernel B]
+  subgraph S[One shared profile]
+    A -->|image digest| RA[A current, good, trial, previous]
+    B -->|image digest| RB[B current, good, trial, previous]
+    RA --> D[Live Source refs, drafts and files]
+    RB --> D
+    RA --> C[Retained binaries and assets]
+    RB --> C
+  end
+```
+
+Start in Pi OS with the original Garden default and its Pi OS recovery
+marker intact. Choose the **source** profile explicitly. Here `b` means
+copy `/garden-dev-b` once. Use `a` for `/garden-dev`. Do this with the
+current confirmed main desktop, no pending trial, and a card backup.
+There is no merge of two profiles that have already diverged.
+
+```sh
+python3 host/pi5/shared.py stage b /path/to/first/boot /path/to/second/boot
+python3 host/pi5/shared.py b
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+# Edit on B, then restart into Pi OS.
+python3 host/pi5/shared.py a
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+# Check the edit on A. Back in Pi OS, restore the prior one-shot setting.
+python3 host/pi5/shared.py restore
+```
+
+Staging creates `/garden-shared` on ext4 and puts the images in
+`garden-shared-a` and `garden-shared-b` on the firmware partition.
+It refuses occupied paths. Both images
+start with the same confirmed desktop. Installing a new desktop on B
+changes B's launch choice alone. Returning to A starts A's Home and
+shows the latest source, including a change that A hasn't installed.
+Selecting an image never copies a profile or rolls back a ref. The
+selector verifies the chosen image independently of the other one.
+
+These are one-shot trials. Neither `config.txt` nor the original profiles
+change. A normal boot still uses the original, isolated profile.
+`restore` leaves the shared data in place. Keep both images and the
+shared profile together. Never strip its [header](store.md#shared-pi-desktops)
+or open the inner volume with an older collector. To exercise the bank
+transitions in disposable Mac guests after building, run
+`python3 tests/pi5-shared.py`.
+
 ### Pi 5 serial console
 
 With the Pi powered off and the Raspberry Pi Debug Probe unplugged,
@@ -2063,7 +2120,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
-| A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. |
+| A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It fills one disk before the first cache listing and checks that init survives the refusal. On a second disk it unpins two names of the same binary after all write capacity is consumed and verifies collection after the last unpin. On a fresh disk it forces two write preparations to fail, reads the previous graph, unpins an absent name and tries to stage a missing boot binary. It checks another writer can prepare a block before any extra space is freed, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
@@ -3061,7 +3118,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through mailbox reachability](bedrock_plan.md#bounded-mailbox-reachability)
+[capability trials through mailbox discard](bedrock_plan.md#from-reachability-to-discard)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3120,7 +3177,10 @@ the second endpoint must leave both entries intact. Look for `space`
 The sixth trial compares the order of mailbox effects and the resulting
 queues, records, holds and charges. It checks wraparound, previously
 listed cycles, pending sends, loan return requests and rejected steps.
-Look for `buffered` and `cascade` (8,192 messages each), then
+It also runs reachability through discard with earlier work on the
+stack, repeated walks and malformed candidates. Look for `buffered`
+and `cascade` (8,192 messages each), then `orphan` and `kept` (one
+512-endpoint cycle without and with a dormant receiver), followed by
 `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates

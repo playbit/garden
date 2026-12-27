@@ -663,7 +663,7 @@ static void give_words(const char** envp, uint32_t binaries, uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.code = binaries;
-    m.flags = flags | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
+    m.flags = flags | boot_desktop_flags() | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
     uint64_t n = 0;
     for (uint32_t i = 0; i < ROLE_WORDS; i++) {
         const char* v = env_value(envp, role_words[i]);
@@ -759,7 +759,7 @@ static void give_line(uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.flags = flags | SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
-    m.flags |= boot_root_flags(port_review);
+    m.flags |= boot_root_flags(port_review) | boot_desktop_flags();
     m.cell = (uint32_t)boot_root_slot();
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
@@ -828,6 +828,8 @@ static void give_init(
         sha256(object_at(c->binary_object)->host, c->binary_size, digest);
         if (!memcmp(digest, build_grants[1], sizeof digest))
             build = port_open(PORT_BUILD);
+        else if (boot_desktop_flags())
+            bedrock_die("boot: shared desktop requires the verified first cell");
         else
             print_str(
                 BEDROCK_STDERR, "bedrock: build port withheld: init differs from boot manifest\n");
@@ -3281,6 +3283,8 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_build_check();
     boot_words_check(argc > 1);
+    if (boot_desktop_requested() && argc > 1 && !env_value(envp, "first="))
+        bedrock_die("boot: shared desktop requires an owner");
     const char* gpu = env_value(envp, "gpu=");
     sim_open(envp, argc > 1, gpu == NULL ? -1 : (int64_t)parse_u64(gpu, "gpu="));
     boot_foundation_check(argc, argv);

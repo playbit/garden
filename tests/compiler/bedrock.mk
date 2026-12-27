@@ -4,6 +4,7 @@ TRIAL := $(B)/native/bedrock
 TRIAL_FLAGS := $(BEDROCK_FLAGS) -ffunction-sections -fdata-sections -I$(TRIAL)
 TRIAL_SRC := bedrock/print.c tests/compiler/abi.S
 $(TRIAL)/reserve.o: bedrock/mailbox.c
+$(TRIAL)/discard.o $(TRIAL)/reach.o: bedrock/test/reach.h
 $(TRIAL)/discard.o: TRIAL_FLAGS += -fno-jump-tables
 $(TRIAL)/discard.o $(TRIAL)/reach.o $(TRIAL)/release.o: bedrock/cap.c
 $(TRIAL)/clone.o $(TRIAL)/clone_check.o: $(TRIAL)/clone.inc bedrock/test/clone_trace.h
@@ -14,7 +15,7 @@ $(TRIAL)/%.o: bedrock/test/%.c bedrock/test/trial.h $(BEDROCK_TEST_H) tests/comp
 	$(CC) $(TRIAL_FLAGS) -fstack-usage -c $< -o $@
 
 $(TRIAL)/reach.cpio: $(TRIAL)/reach.o $(TRIAL)/mailbox_reach.o
-$(TRIAL)/discard.cpio: $(TRIAL)/discard.o $(TRIAL)/mailbox_discard.o
+$(TRIAL)/discard.cpio: $(TRIAL)/discard.o $(TRIAL)/mailbox_reach.o $(TRIAL)/mailbox_handoff.o $(TRIAL)/mailbox_discard.o
 $(TRIAL)/release.cpio: $(TRIAL)/release.o $(TRIAL)/object_release.o
 $(TRIAL)/clone.cpio: $(TRIAL)/clone.o $(TRIAL)/clone_rights.o
 $(TRIAL)/lookup.cpio: $(TRIAL)/lookup.o $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o
