@@ -217,6 +217,7 @@ static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem gr
  * of its Channel to the GPU's cell until its grant carries it (start_gpu,
  * start_llm). */
 static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu;
+static int64_t home_peer; /* the peer port of a boot whose peer= names Home */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Only that launch owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -1702,7 +1703,7 @@ static void roles(void) {
     /* The AP client keeps its credential in the account compartment. */
     if (ap_client && vault == NONE)
         fail("the Garden AP client needs vault=");
-    int64_t plain_peer = peer_cell == source_cell ? NONE : peer_cell;
+    int64_t plain_peer = peer_cell == source_cell || peer_cell == home_cell ? NONE : peer_cell;
     int64_t r[ROLES] = {
         display_owner, gateway,   plain_peer, replicator, gpu_cell, source_cell, quic,
         quic_client,   clipboard, fs,         fs_client,  vault,    store_owner, llm_cell
@@ -1727,7 +1728,7 @@ static void roles(void) {
         fail("filesystem invitation needs its own port and vault");
     if (fs_pair[0].scope && fs_branched)
         fail("fsids=: branches are local");
-    if (fs_pair[0].scope && (peer_cell == source_cell || ap_client))
+    if (fs_pair[0].scope && (peer_cell == source_cell || peer_cell == home_cell || ap_client))
         fail("filesystem pair needs its own port");
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
@@ -1745,6 +1746,12 @@ static void roles(void) {
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
     {
         fail("a role without its port");
+    }
+    if (home_cell != NONE && peer_cell == home_cell) {
+        say_cell(peer_cell, "is Home and holds the peer port");
+        home_peer = peer;
+        peer = 0;
+        peer_cell = NONE;
     }
 }
 
@@ -2477,7 +2484,7 @@ static void start_clipboard(void) {
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
- * the vault's control channel and the llm cell's channel.
+ * the vault's control channel, the llm cell's channel and the peer port.
  * A packaged Home gets the reader at start. A source Home holds the
  * checked private reader and waits for Input after these grants. */
 static void send_home_boot(int64_t mine, int64_t end, int direct) {
@@ -2523,6 +2530,12 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
     if (home_llm != 0) {
         tell_or_fail(mine, SYS_BOOT_CLIENT, llm_cell, SYS_BOOT_CLIENT_LLM, NULL, home_llm);
         home_llm = 0;
+    }
+    if (home_peer != 0) {
+        /* Home links the projects it mounts itself. A clone, for the next Home. */
+        int64_t port = cell_cap_clone(
+            home_peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+        tell_or_fail(mine, SYS_BOOT_CLIENT, NONE, SYS_BOOT_CLIENT_PEER, NULL, port);
     }
     drop(mine);
 }
@@ -6267,6 +6280,10 @@ static void role_ended(const struct cell* c, int64_t code) {
                 ? "was the source cell: it ended badly, and the run ends"
                 : "was the replicator: it ended badly, and the run ends");
         leave(1);
+    }
+    if (k == home_cell) {
+        drop(home_peer);
+        home_peer = 0;
     }
     if (role == ROLE_COMPOSITOR) {
         drop(to_display);

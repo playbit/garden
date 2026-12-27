@@ -32,7 +32,9 @@ flowchart LR
   capability, the way two cells hold the boot Channel; the other end is
   the port's, held by no cell. When `peer=` names the `source=` cell,
   init sends that endpoint to the source owner in a `SYS_BOOT_PEER`
-  message before giving the gateway its source channel.
+  message before giving the gateway its source channel. When it names Home,
+  init sends Home a clone of the endpoint in a `SYS_BOOT_CLIENT` message, for
+  a link of the project that Home mounts.
   Bytes from the port become messages of up to `SYS_MSG_MAX` bytes; a
   message sent is written to the port whole; the port's buffer is the
   back-pressure. Bedrock copies bytes and knows no frame. This is
