@@ -1419,8 +1419,8 @@ or just the files of Main ([running](running.md#projects-with-branches)).
 
 `std.fs.branch(root, file)` opens a session on one branch's files, and
 `std.fs.exact(root, digest)` a read-only session on one exact revision.
-The digest is the SHA-256 of the bytes of one save, or of a body that an
-entry has had. Fork a joined revision first. Both take the
+The digest is the SHA-256 of a revision's bytes: one that names a single
+save, or one that an entry has had. Fork a joined revision first. Both take the
 place of `session`; use `connect` with `branchview(file)` to narrow a
 branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
 that such a session shows, ready to be an entry's body, and
@@ -1480,7 +1480,29 @@ sequenceDiagram
   take its place, so a reader that must not switch keeps the digest it
   chose.
 - **An entry retains everything its revision contains.** To pin a
-  revision, give it an entry. A copied digest retains nothing.
+  revision, give it an entry. A copied digest retains nothing. When the
+  disk is full the service removes file bodies that no entry's revision
+  contains and no open session shows. An entry or an exact view for a
+  revision that lost one returns `Missing`. Work that was published to
+  another branch stays, also after its own branch is closed. A project
+  whose first record is from before projects had Main gives nothing back.
+- **What was saved together can be found again.** The record of each save
+  stays for good. It names every file it changed by File ID, with the size
+  and digest of new contents. The save's revision gives the names, and
+  shows the project as its author left it, also when a concurrent save now
+  shows beside it. So a person can open either of two alternatives whole,
+  or go on from it on a new branch. That needs their contents: once a full
+  disk has given them back, `exact` returns `Missing`. Keep an entry for a
+  revision that must stay readable. A program can compare two revisions.
+  It can't yet ask which files one save changed, or what that save
+  followed.
+- **A full disk can close a branch.** The service sets 2 MiB aside for that
+  when a project is mounted. A close can
+  use it. Everything else returns `Full` until enough is given back. A write that
+  finds the disk full removes what it needs before it returns, and the
+  project's other sessions wait meanwhile. The
+  1,024 saves and 9,216 file changes that a project's journal can hold are
+  a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on.
 - **Closing a branch leaves open sessions reading.** Their saves and
@@ -1491,7 +1513,9 @@ sequenceDiagram
   `std.fs.late(catalogue, after)` returns the first closed branch with such
   saves whose File ID follows `after`, and the revision they make up. Read it with
   `exact`. Create an entry with that body to go on from it, which also ends its place
-  in this list. More than three concurrent saves come in parts, one after another. To give it up, close that entry too.
+  in this list. More than three concurrent saves come in parts, one after another.
+  `exact` returns `Missing` where a full disk has given back files that the
+  save follows. Its author's device still has them. To give it up, close that entry too.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. A branch holds up to 4,096 files and folders, and all open views
   together the same number. The catalogue has room of its own for 1,024 entries
