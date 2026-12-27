@@ -198,7 +198,8 @@ def check_projects(tmp):
     def transfer(disk, epoch, ids, **options):
         pair(owner, disk, epoch, ids, scope=1, allocations=(project, project), wire=wire, **options)
 
-    seed = fs_local.boot(owner, project + ":100-199", program="fs_project")
+    # The project is from before every project had Main.
+    seed = fs_local.boot(owner, project + ":100-199", program="fs_project", service="/tests/fs_older_project.g.bin")
     assert "fspeer: filesystem " + filesystem.hex() in seed, seed[-3200:]
     transfer(seeded, author(seed), "100-199")
     # Both sides of the fork replace the same file with the same request.
@@ -226,10 +227,15 @@ def check_projects(tmp):
         assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
-    assert b"GRDNFIL8" in wire and b"Fahrenheit" in wire
+    assert b"GRDNFIL8" in wire and b"GRDNFIL9" in wire and b"Fahrenheit" in wire
     for allocation in (":300-399", ""):
         log = fs_local.boot(owner, project + allocation, program="fs_project_values")
         assert "mixed project values verified" in log, log[-3000:]
+    # Main has the project's history, and Init says whether its branches show.
+    whole, alone = "fs: Main kept the project", "fs: the mount shows Main alone"
+    for selected, said in ((":branches:400-499", whole), (":branches", whole), ("", alone)):
+        log = fs_local.boot(owner, project + selected, program="fs_branch_client")
+        assert said in log, log[-3000:]
     subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
     escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)

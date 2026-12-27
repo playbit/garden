@@ -20,7 +20,7 @@ type Boot = rec
 const GRANTS int = 8
 
 const PART int = 1024
-const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copy_wire.ROW_MAX) + 255
+const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.FILES * (8 + copy_wire.ROW_MAX) + 255
 
 -- Start(pass) resets the staged group. List(slot) finds the next record of
 -- that pass. Read(slot, offset), Begin(serial, digest, size), Append(offset,
@@ -88,7 +88,9 @@ fn description slot int -> Frame = {
   let n, hash = recordhash k 0 size
   if n != size then return Frame { op = -1 }
   item.digest = hash
-  if !blobs.same header "GRDNFIL8" then item.data[0] = 1
+  var form = arr 4 byte
+  if blobs.same header "GRDNFIL9" && recordread k (size - 4) form != size then return Frame { op = -1 }
+  if !blobs.same header "GRDNFIL8" && load u32 form 0 != 8 then item.data[0] = 1
   item
 }
 
@@ -112,18 +114,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
   }
   if history.len >= GENERATIONS then return fs.Full
   slot = history.len
-  if blobs.same bytes[0..8] "GRDNFIL8" then return group_wire.admit "" bytes.len g bytes
-  let stage = cache.stage bytes.len
-  if stage < 0 then return status (blobs.failure stage)
-  let wrote = cache.write 0 bytes
-  if wrote < 0 then {
-    assert recordfinish "" == 0
-    return status (blobs.failure wrote)
-  }
-  let before = publication.domains
-  let result = group_wire.admit "" bytes.len g ""
-  if result != fs.Ok then publication.domains = before
-  result
+  group_wire.receive g bytes
 }
 
 -- Contents travel only for a record that names them. The receiver takes only
@@ -154,7 +145,9 @@ fn lacking c ref publication.Command -> bool = {
 
 fn names slot int, id std.fs.Digest -> bool = {
   for g in publication.groups {
-    if !std.fs.same (publication.token g.edit.stamp) history[slot].stamp then continue
+    var author = publication.token g.edit.stamp
+    if collection.catalogued g.edit.stamp then author.serial = author.serial ^ collection.CATALOG
+    if !std.fs.same author history[slot].stamp then continue
     for f in publication.facts[g.start..g.start + g.count] {
       let bytes = f.fields.body.bytes
       if bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id then return true

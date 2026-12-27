@@ -1399,6 +1399,81 @@ flowchart LR
     C --> I[Install bindings and both indexes]
 ```
 
+### Branches of a project
+
+A project has a **catalogue**, an ordinary directory beside the project's
+files. It holds one file per line of work, and that file's body names an
+immutable revision. The existing operations on a file are therefore the
+operations on a branch. Every project has Main from the start, under the
+same File ID everywhere, `std.fs.MAIN`. A mount shows either the catalogue
+or just the files of Main ([running](running.md#projects-with-branches)).
+
+| To | Call on the catalogue's session |
+| --- | --- |
+| List or follow branches | `list`, `lookup`, `wait` |
+| Fork any revision | Create a file with that revision as its body |
+| Rename | `move`. The File ID is the branch's identity and stays |
+| Publish, fast-forward or combine | `replace` on condition of the entry's reviewed revision, with the new revision as the body |
+| Close for good | `delete`. Main refuses it with `Invalid` |
+| Find saves that a close had not seen | `std.fs.late` |
+
+`std.fs.branch(root, file)` opens a session on one branch's files, and
+`std.fs.exact(root, digest)` a read-only session on one exact revision.
+Take the digest from `info.descriptor[32..64]` of an entry. Both take the
+place of `session`; use `connect` with `branchview(file)` to narrow a
+branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
+that such a session shows, ready to be an entry's body. A mount of Main
+alone refuses both views with `Denied`. A file that is no branch and an
+all-zero digest return `Invalid`. A file or revision that is not there
+returns `Missing`.
+
+```mermaid
+sequenceDiagram
+    participant A as Anna · Weather/Anna
+    participant F as sys.fs
+    participant R as Review · catalogue
+    R->>F: wait(Anna's entry, its revision)
+    A->>F: close forecast in Anna's view
+    Note over F: one record: the file and Anna's entry
+    F-->>A: receipt
+    F-->>R: Ok, the entry differs
+    R->>F: exact(the entry's digest) and test it
+    R->>F: replace(Main's entry, reviewed revision) with Anna's revision
+    F-->>R: Ok, or Conflict if Main moved or would lose a save
+```
+
+- **A save derives from its own branch only.** It follows every save the
+  branch selects and nothing else, also when the same writer has just
+  saved on another branch.
+- **An entry only grows.** Replacing its body with a revision that lacks
+  one of its saves returns `Conflict`. Any installed saves can be given;
+  the entry keeps the maximal ones, at most three. An ordinary body, a
+  kind or an alias on an entry returns `Invalid`.
+- **An entry retains everything its revision contains.** To pin a
+  revision, give it an entry. A copied digest retains nothing.
+- **Files keep their File IDs across branches**, and new files get
+  distinct ones. Receipts belong to the branch the request was made on.
+- **Closing a branch leaves open sessions reading.** Their saves and
+  waits return `Missing`.
+- **A closed branch stays closed.** Its File ID never opens again, and a
+  new branch with the old name has another one. A save made elsewhere
+  before the close was known there is stored and passed on like any other.
+  `std.fs.late(catalogue, after)` returns the first closed branch with such
+  saves whose File ID follows `after`, and the revision they make up. Read it with
+  `exact`. Create an entry with that body to go on from it, which also ends its place
+  in this list. More than three concurrent saves come in parts, one after another. To give it up, close that entry too.
+- **Sessions on the same view share it.** Exact views take no `wait` or
+  `recover`. A branch holds up to 4,096 files and folders, and all open views
+  together the same number. The catalogue has room of its own for 1,024 entries
+  besides Main, closed ones included. Opening a view returns `Full` when its
+  files do not fit beside the others. A save that adds files can also return
+  `Full` while somebody else's view is open, and its handle is then gone. So
+  can a new branch, once merges have moved some thousand files in open views. Two different views of a
+  project with more than about 2,000 files cannot be open together.
+
+[The stored records](store.md#projects-with-branches-grdnfil9) ·
+[A complete example](../tests/fixtures/fs-store/fs_project_branches.g)
+
 ## 4. Aliases and backlinks
 
 An alias stores an optional immediate target `(fs_id, file_id)`. Absence

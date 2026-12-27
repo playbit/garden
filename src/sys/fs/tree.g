@@ -1,9 +1,21 @@
 -- A node has a stable slot and ID. A binding keeps its name and parent for
 -- its whole lifetime, including after retirement. Sorted sibling chains
 -- contain all versions so a list cursor can finish at its pinned generation.
-const NODES int = 4096
 
+-- The files and folders of a filesystem or of one branch, with its root.
+const FILES int = 4096
+
+-- A project's catalogue holds its root, Main and as many other entries as
+-- there can be records, closed ones included. An open branch takes no node of
+-- that part.
+const CATALOGUE int = GENERATIONS + 2
+
+const NODES int = FILES + CATALOGUE
+
+-- Each open view of the journal is a tree of its own in one shared pool.
+-- Its root has File ID 1. View zero is the mounted filesystem.
 type Node = rec
+  view int,
   id int,
   binding int,
   head int,
@@ -22,13 +34,79 @@ type Binding = rec
 
 global nodes buffer NODES Node
 
--- One initial binding per non-root node and at most one more per move.
+-- One initial binding per non-root node and one more per move. A merge that
+-- moves many files of an open branch can run out until a view closes.
 const BINDINGS int = NODES + GENERATIONS
 
 global bindings buffer BINDINGS Binding
 
-fn byid id int -> int = {
-  for i in 0..nodes.len { if nodes[i].id == id then return i }
+-- A closed view gives its slots back. A free node or binding has ID or
+-- node zero, and its binding or previous field links the next, plus one.
+type Free = rec
+  node int,
+  nodes int,
+  binding int,
+  bindings int
+
+global free Free
+
+-- The files and bindings that this view can still get. The catalogue of a
+-- project has its own part, and all open branches share the rest.
+fn spare view int -> int, int = {
+  let catalogue = if collection.active then used 0 else 0
+  let left = if collection.active && view == 0 then CATALOGUE - catalogue else FILES + catalogue - nodes.len + free.nodes
+  return left, BINDINGS - bindings.len + free.bindings
+}
+
+fn used view int -> int = {
+  var n = 0
+  for node in nodes { if node.id != 0 && node.view == view then n = n + 1 }
+  n
+}
+
+fn addnode view int, id int -> int = {
+  if free.node == 0 then {
+    push nodes Node { view = view, id = id }
+    return nodes.len - 1
+  }
+  let i = free.node - 1
+  free.node = nodes[i].binding
+  free.nodes = free.nodes - 1
+  nodes[i] = Node { view = view, id = id }
+  i
+}
+
+fn addbinding b ref Binding -> int = {
+  if free.binding == 0 then {
+    push bindings (copy b)
+    return bindings.len - 1
+  }
+  let i = free.binding - 1
+  free.binding = bindings[i].previous
+  free.bindings = free.bindings - 1
+  bindings[i] = copy b
+  i
+}
+
+fn dropnode node int = {
+  var b = nodes[node].binding
+  while b != 0 {
+    let next = bindings[b].previous
+    bindings[b] = Binding { previous = free.binding }
+    free.binding = b + 1
+    free.bindings = free.bindings + 1
+    b = next
+  }
+  nodes[node] = Node { binding = free.node }
+  free.node = node + 1
+  free.nodes = free.nodes + 1
+}
+
+fn byid id int -> int = byidin 0 id
+
+fn byidin view int, id int -> int = {
+  if id <= 0 then return -1
+  for i in 0..nodes.len { if nodes[i].id == id && nodes[i].view == view then return i }
   -1
 }
 
@@ -40,7 +118,7 @@ fn access scope int, node int -> std.fs.Status = {
   var within = false
   while i >= 0 {
     if i == scope then within = true
-    if i == 0 then return if within then fs.Ok else fs.Denied
+    if nodes[i].id == 1 then return if within then fs.Ok else fs.Denied
     let b = ref bindings[nodes[i].binding]
     if b.retired != 0 then return fs.Missing
     i = b.parent
@@ -48,6 +126,7 @@ fn access scope int, node int -> std.fs.Status = {
   fs.Missing
 }
 
+fn live node int -> std.fs.Status = access node node
 fn child parent int, name str -> int = childat parent name history.len
 
 fn childat parent int, name str, generation int -> int = {
@@ -134,17 +213,16 @@ fn infoat node int, generation int -> std.fs.FileInfo = {
   info
 }
 
-fn bind node int, parent int, name str = {
+fn bind node int, parent int, name str, generation int = {
   var prev = 0
   var next = nodes[parent].child
   while next != 0 && resolver.names.compare bindings[next].name name < 0 {
     prev = next
     next = bindings[next].sibling
   }
-  let index = bindings.len
-  var b = Binding { node = node, parent = parent, born = history.len + 1, previous = nodes[node].binding, sibling = next }
+  var b = Binding { node = node, parent = parent, born = generation, previous = nodes[node].binding, sibling = next }
   for c in name { push b.name c }
-  push bindings b
+  let index = addbinding b
   nodes[node].binding = index
   if prev == 0 then nodes[parent].child = index else bindings[prev].sibling = index
 }
@@ -154,7 +232,7 @@ fn bind node int, parent int, name str = {
 fn bindingcheck scope int, node int, parent int, occupied int, mode int -> std.fs.Status = {
   use std.fs
   if node < 0 then return fs.Missing
-  if node == 0 then return fs.Denied
+  if nodes[node].id == 1 then return fs.Denied
   let binding = ref bindings[nodes[node].binding]
   if binding.retired != 0 then return fs.Missing
   let source = access scope binding.parent
@@ -186,7 +264,7 @@ fn accessat scope int, node int, gen int -> std.fs.Status = {
   var within = false
   while n >= 0 {
     if n == scope then within = true
-    if n == 0 then return if within then fs.Ok else fs.Denied
+    if nodes[n].id == 1 then return if within then fs.Ok else fs.Denied
     var b = nodes[n].binding
     while b != 0 && bindings[b].born > gen { b = bindings[b].previous }
     if b == 0 || bindings[b].retired != 0 && bindings[b].retired <= gen then return fs.Missing
@@ -214,7 +292,7 @@ fn checktrace scope int, trace ref Trace, gen int -> std.fs.Status = {
       if visible nodes[node].child history.len != 0 then continue
       if let to = (infoat node history.len).alias then {
         if !blobs.same to.filesystem filesystem then return fs.Denied
-        let target = byid to.file
+        let target = byidin nodes[node].view to.file
         let access = access scope target
         if access != fs.Ok then return access
         if nodes[target].aliasversion > gen then return fs.Conflict
@@ -239,7 +317,7 @@ fn follow scope int, start int, gen int, trace ref Trace -> std.fs.Status, int =
       trace[word] = trace[word] | mask
       if visible nodes[node].child gen != 0 then return fs.Ok, node
       if !blobs.same to.filesystem filesystem then return fs.Denied, -1
-      node = byid to.file
+      node = byidin nodes[node].view to.file
       let allowed = accessat scope node gen
       if allowed == fs.Missing then return fs.DanglingAlias, -1
       if allowed != fs.Ok then return allowed, -1

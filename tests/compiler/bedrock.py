@@ -10,6 +10,7 @@ import test
 DIR = test.BUILD / "bedrock"
 LEAVES = [
     ("clone.g", "clone_rights 3 17 64"),
+    ("clone_admit.g", "clone_admit 3 1 1 0"),
     ("clone_reserve.g", "clone_reserve 0 128 1 1"),
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
@@ -35,6 +36,8 @@ def compile_leaves(peer):
     wrong = checked("fn lookup_index h u64, t u32 -> u64 = h", "lookup_index 1 1")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     wrong = checked("fn clone_reserve f u32, t u64, s int, r int -> int = 0", "clone_reserve 0 128 1 1")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("fn clone_admit k u32, c u64, l u64, p u32 -> int = 0", "clone_admit 3 1 1 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
@@ -108,6 +111,12 @@ def inspect_reserve(elf):
     inspect_frame(elf, "c_attempt", 48, ["cell_cap_grow"])
     inspect_frame(elf, "cell_cap_grow", 64, helpers)
     inspect_frame(elf, "shell_attempt", 80, leaves + helpers[:2] + ["g_clone_reserve"] * 2 + helpers[2:])
+    # Admission adds 80 bytes above either reservation path. The budget
+    # read and any reclaim check follow it and use at most 16 more.
+    inspect_frame(elf, "c_admit", 80, ["c_attempt"] + helpers[:2])
+    inspect_frame(elf, "shell_admit", 80, ["shell_attempt", "g_clone_admit", "share_chain_left",
+                                           "g_clone_admit"] + helpers[:2])
+    inspect(elf, "g_clone_admit")
     for name in ("share_chain_left", "share_own_fits", "chain_add"):
         inspect_frame(elf, name, 16, [])
     inspect_frame(elf, "cap_table_grow", 64, ["memset", "memset"])
@@ -144,7 +153,9 @@ def compare(name):
     if name == "clone":
         assert "Space SNAPSHOT: 0 with bit 63: -6" in log
     groups = re.findall(r"^(\w+ )?Hz (\d+) decisions (\d+)\n((?:ticks C G \d+ \d+\n)+)", log, re.M)
-    labels = ["free ", "room ", "grow "] if name == "reserve" else [""]
+    labels = [""]
+    if name == "reserve":
+        labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short "]
     assert [g[0] for g in groups] == labels
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
