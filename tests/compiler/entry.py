@@ -2279,6 +2279,10 @@ fn main = {
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    # The checked exporter takes its stack numbers from the C compiler.
+    # Only a program built from source runs on the ones native G assigns.
+    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.held_stacks.main")
+    source_cases["held_stacks"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -2481,6 +2485,7 @@ fn main = {
                           "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
                           "compiler.sized": b"typed queues: 42\n",
+                          "held_stacks": b"stacks: held\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
