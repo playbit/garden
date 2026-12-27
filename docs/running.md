@@ -2612,14 +2612,15 @@ walk through [several versions of one project](home.md#several-versions-of-one-p
 with screenshots. [The fixture](../tests/fixtures/home_views.g) gives the
 real Home the root of one project with a drawing, a note and two aliases,
 and holds each open in Draft for a second. Everything else happens in
-Home. The run copies a revision link, edits Main, opens that revision and
-starts Draft. It draws in Draft while Main is open, opens both of its
+Home. The run starts Draft from Main and opens Main's revision from a
+link. It draws in Draft while Main is open, opens both of its
 aliases, edits the note in both versions, then copies and opens links
 through Garden's session clipboard. A branch called Anna gets a file from
 another session, which its open page must show without a click.
 
 After a restart it renames Draft and the conversation, and compares every
-pixel and both notes. In the third boot it closes that branch and starts
+pixel and both notes. The revision link still opens, though no branch
+shows that revision any more. In the third boot it closes that branch and starts
 another called Draft. The old link must open nothing, the conversation
 must stay readable and never show on the new branch, and a drawing whose
 branch closes while it opens must not show a window. The run takes about

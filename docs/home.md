@@ -2030,9 +2030,9 @@ that directory and makes these changes. A slow project therefore keeps no
 other waiting while Home lists it. While one of its pages is on screen
 Home looks again every two seconds, because a wait covers one file and
 there is none for a directory. A project that has not answered yet is
-asked as often, and File Systems names it. Home shows 64 branches of a
-project, always with Main, four projects and 127 versions of all of them
-together. File Systems says when a project has more. A closed
+asked as often, and File Systems names it. Home shows four projects and
+127 versions of all of them together, and File Systems says when a
+project has more. A closed
 branch and an opened revision count until Home starts again.
 
 Open Cove in Main, then its alias First in Draft. Two drawings run, since

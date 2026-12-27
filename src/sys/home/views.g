@@ -7,16 +7,18 @@
 type Selector = rec filesystem arr 16 byte, branch int, revision arr 32 byte
 
 -- revision is the one a branch showed when Home last looked. apart says that
--- people saved there while they could not see each other's work. merged
--- says that the project's first branch has every save from here. The result
--- of a review is a branch too: review names it and source is the view of
--- the branch whose work it takes in (sys.home.review).
+-- people saved there while they could not see each other's work, and
+-- arrived that the look under way found it. merged says that Main has every
+-- save from here. The result of a review is a branch too: review names it
+-- and source is the view of the branch whose work it takes in
+-- (sys.home.review).
 type View = rec
   selector Selector,
   name buffer 64 byte,
   revision arr 32 byte,
   apart bool,
   closed bool,
+  arrived bool,
   merged bool,
   source int,
   review buffer 64 byte
@@ -110,6 +112,7 @@ fn add s Selector, project str, name str, source int -> int = {
     if parent == 0 then {
       parent = key nodes.len
       push nodes Node { parent = files.SYSTEMS, kind = Project, view = v, state = data.Filled, listing = Listed }
+      for b in project { push (node parent).entry.name b }
     }
     push nodes Node { parent = parent, kind = State, view = v, listing = Listed }
     nodes[nodes.len - 1].entry.id = 1
@@ -544,7 +547,7 @@ fn caption t Target -> buffer 64 byte = {
 
 fn state v int -> str = {
   if all[v].closed then return "This branch is closed. Its conversation can still be read."
-  if !granted v then return if projects.heard (filesystem v) then "You do not have access to this version." else "This project has not answered yet."
+  if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
   if all[v].source != PERSONAL then return "Everyone who has this project can open and edit this result."
   if all[v].apart then return "People saved here while apart. Both sets of saves are kept, and everyone who has this project can see them."
