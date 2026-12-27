@@ -66,7 +66,7 @@ static void check(bool seeded) {
         uint8_t b = (uint8_t)(i + seed);
         if (x[i] != b)
             mismatch("memcpy changed source", i);
-        if (edited && size == 31 && i == 8 && b == 103)
+        if (edited && size == 71 && i == 8 && b == 103)
             b = 71;
         if (y[i] != b)
             mismatch("memcpy destination", i);

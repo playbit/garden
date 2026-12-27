@@ -27,7 +27,7 @@ fn main = {
   count = count + 1
   commit count
   loop {
-    let b = copy "garden runtime sentinel"
+    let b = copy "garden runtime sentinel, longer than a copy made without a call"
     print "runtime visit " count " byte " (first b) "\\n"
     std.time.sleep 100ms
   }
