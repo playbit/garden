@@ -208,11 +208,34 @@ fn rules s ref std.fs.Session, root std.fs.Result = {
   fs_namespace.release s target.file
 }
 
+-- A delete of what was read, and of nothing that came since.
+fn exact s ref std.fs.Session, root std.fs.Result = {
+  use std.fs
+  let first = fs_client.save s "e" "first" 20
+  let held = reader s "e"
+  assert (fs.delete_exact s held.file (fs.any ()) (fs_client.id 21)).status == fs.Invalid
+  let saved = fs_client.save s "e" "second" 22
+  assert (fs.delete_exact s held.file first.revision (fs_client.id 21)).status == fs.Conflict
+  let named = fs.move s held root "f" 0 (fs_client.id 23)
+  assert named.status == fs.Ok
+  assert (fs.delete_exact s held.file saved.revision (fs_client.id 21)).status == fs.Conflict
+  let inner = fs_client.save s "f/inner" "inner" 24
+  assert (fs.delete_exact s held.file named.info.revision (fs_client.id 21)).status == fs.Occupied
+  check s "f" named.info "second"
+  let child = reader s "f/inner"
+  assert (fs.delete_exact s child.file inner.revision (fs_client.id 25)).status == fs.Ok
+  assert (fs.delete_exact s held.file named.info.revision (fs_client.id 21)).status == fs.Ok
+  missing s "f"
+  fs_namespace.release s child.file
+  fs_namespace.release s held.file
+}
+
 fn main endpointroot wchan std.fs.Attach = {
   var service = std.fs.Root { endpointroot }
   var s = fs_client.connected (ref service)
   let root = std.fs.lookup s 1
   drafts (ref service) (ref s) root
   rules (ref s) root
+  exact (ref s) root
   print "fs: move rules, observed delete and pinned entries verified\n"
 }

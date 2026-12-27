@@ -1216,7 +1216,9 @@ their IDs and bindings. Reject moving the root or moving under oneself or
 a descendant. A move to the same binding is a no-op in default mode.
 `move` accepts only `0` or `EXCLUSIVE`. Both `move` and `delete` operate on
 the named entry itself. Deleting the permanent root is refused. Section 7
-defines recursive delete.
+defines recursive delete. `delete_exact` takes the revision that was read
+and returns `Conflict` if the file was saved, moved or renamed since. It
+returns `Occupied` while something is inside.
 
 For both `move` and `copy`, resolve destination prefixes from the supplied
 parent handle and require them to exist. At publication, `EXCLUSIVE`
