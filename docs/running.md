@@ -3472,16 +3472,16 @@ A closed branch stays closed. While they are apart, Alice closes Anna and gives
 a new branch that name. Ben, who doesn't know, saves on the old one and renames
 it. Once they meet, the old one is closed on every disk, and a link to it leads
 nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
-goes on from it on a branch named Recovered. The shared README tells the
+saves on from it on a branch named Recovered. The shared README tells the
 others.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,
 to an owner that is sometimes busy and loses contents once. All three disks
-must then agree after a restart. Writers the operator did not name are neither
-offered nor admitted.
+must then hold the same records and show the same after a restart. Writers the
+operator did not name are neither offered nor admitted.
 
-The project test sends Weather to an empty recipient and to a peer with
+`tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
 name and epoch, sees an edit withheld for its missing parent, reconnects and
@@ -3492,8 +3492,8 @@ reopens the changed bytes and maps the original. It also covers empty, 32, 64,
 turns on one file while the link stays open. One of their saves is 700,000
 bytes.
 
-The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
-branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
+The rest of `tests/fs-peer.py` seeds a 256 MiB disk, forks it, and boots the
+two writable branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
 filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
@@ -3523,8 +3523,8 @@ grants. When both ends have nothing left to send, each transport prints
 keeps waiting follows a save whose writer no grant names, usually an earlier
 mount.
 
-The test boots both disks again with the ordinary filesystem protocol.
-It compares every visible row, conditional token, body head and index entry,
+`tests/fs-peer.py` boots both disks again with the ordinary filesystem
+protocol. It compares every visible row, conditional token, body head and index entry,
 checks both writers' bodies and opens the copied external alias with
 the target filesystem offline. For power cuts it builds a temporary copy of
 the same owner with stop points, kills the VM at the selected point, inspects
@@ -3545,7 +3545,7 @@ just the files of its branch Main, and no session there reaches another
 branch. Any boot can use either selector, for a new project and for one
 from before projects had branches. One File ID interval serves all
 branches. A [paired link](#paired-filesystem-sync) carries them to another
-disk, whichever selector each side uses.
+disk.
 
 `tests/fs-local.py` boots these fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
