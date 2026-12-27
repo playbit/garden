@@ -92,9 +92,12 @@ flowchart LR
 An [example outside Home](source.md#changing-constants-with-controls)
 does this for one file: the control and the text are one draft, the
 frontend gives the checked value and exact range, and a draft can be
-tried, saved against its base or merged with an update. Left are a
-project on a personal branch, using the kept revision in place of the
-running one, reopening after a restart, and Home.
+tried, saved against its base or merged with an update. In Home the
+[text editor](home.md#several-versions-of-one-project) has the same
+controls for a file on a branch, **Run** tries the saved revision and a
+review takes a branch's sizes into Main. Left are using a kept revision in
+place of the running one, and a way from a running program's window to the
+constant behind what it shows.
 
 The [host test](../lang/test/edit_test.c) already replaces a checked
 range in a pinned palette. [Project review](source.md#reviewing-two-revisions)

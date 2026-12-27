@@ -2170,7 +2170,10 @@ Home knows what it started until it starts again.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
-`bindings`, which names the [library](source.md) its files may use. That
+`bindings`, which names the [library](source.md) its files may use. The
+size of its text is a constant, `SIZE`. Any G file opens with a
+[control for each such number](source.md#changing-constants-with-controls)
+above the text. Changing one changes the file, and **Run** shows it. The
 library stays as it was when the project was made, so an update of Garden
 changes nothing in the project. Home keeps the list of its projects in
 its own store and starts one filesystem cell for each. Every cell has a

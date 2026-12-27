@@ -94,7 +94,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     started = Some result
     named = free ()
     waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, slot = named, reply = reply }
-    if !code || !real.queue real.AskOnDemand 1 "" (fs.shared.hex (sourceof compiler.constants.main)) "" then retained false
+    if !code || kept then begin code else if !real.queue real.AskOnDemand 1 "" (fs.shared.hex (sourceof compiler.constants.main)) "" then begin false
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
@@ -105,6 +105,9 @@ type Waiting = rec request opt starter.Request
 
 global waiting Waiting
 
+-- Source has the check's source. A preparation that fails asks it again.
+global kept bool
+
 fn next w ref Waiting -> opt starter.Request = {
   let request = w.request
   w.request = None
@@ -112,8 +115,13 @@ fn next w ref Waiting -> opt starter.Request = {
 }
 
 fn retained found bool = {
+  kept = found
+  begin found
+}
+
+fn begin check bool = {
   if let request = next (ref waiting) then {
-    job = Some (spawn coro run (if found then drawings.writer (ref drawings.preparer) else None) request)
+    job = Some (spawn coro run (if check then drawings.writer (ref drawings.preparer) else None) request)
   }
 }
 
@@ -133,7 +141,8 @@ fn cancel = {
 fn run service opt wchan arr byte, asked starter.Request -> bool = {
   var request = asked
   if let build = service then {
-    let _, check = checker build
+    let status, check = checker build
+    if status != 0 then kept = false
     request.check = check
   }
   if let worker = spawn prog starter.main request then {
