@@ -2803,7 +2803,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone trials through Space admission](bedrock_plan.md#space-clone-admission)
+[clone trials through installation](bedrock_plan.md#clone-installation-and-charging)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2833,7 +2833,15 @@ counters with the fixture. Look for separate timings for a free slot
 checks exact fits, payer and parent shortfalls, a busy stack owner,
 Memory clones that skip the check and retries after growth. Look for
 `admit` (exact fit), `short` (payer one byte short) and `grown_short`
-(parent one byte short after growth), then `reserve comparison passed`.
+(parent one byte short after growth).
+
+The last two groups, `snapshot` and `memory`, time complete clones.
+Each runner fills 32,766 slots, checking each handle and comparing
+the final state with an independent prediction. The trial also checks
+generation wrap, Channel counts and the receiver record, a Space READ
+charge, refusal after two charges and a checked counter overflow in the
+private G record. Look for `reserve comparison passed` after all eight
+groups.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -3464,21 +3472,21 @@ A closed branch stays closed. While they are apart, Alice closes Anna and gives
 a new branch that name. Ben, who doesn't know, saves on the old one and renames
 it. Once they meet, the old one is closed on every disk, and a link to it leads
 nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
-goes on from it on a branch named Recovered. The shared README tells the
+saves on from it on a branch named Recovered. The shared README tells the
 others.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,
 to an owner that is sometimes busy and loses contents once. All three disks
-must then agree after a restart. Writers the operator did not name are neither
-offered nor admitted.
+must then hold the same records and show the same after a restart. Writers the
+operator did not name are neither offered nor admitted.
 
 In another story Alice's disk is full and gives up the files of two branches she
 closed. Carol is new and still gets the project from her. Ben was away, had saved
 on one of the branches and published the other. Once he is back, Alice and Carol
 can read all that Main and Recovered show.
 
-The project test sends Weather to an empty recipient and to a peer with
+`tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
 name and epoch, sees an edit withheld for its missing parent, reconnects and
@@ -3489,8 +3497,8 @@ reopens the changed bytes and maps the original. It also covers empty, 32, 64,
 turns on one file while the link stays open. One of their saves is 700,000
 bytes.
 
-The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
-branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
+The rest of `tests/fs-peer.py` seeds a 256 MiB disk, forks it, and boots the
+two writable branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
 filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
@@ -3520,8 +3528,8 @@ grants. When both ends have nothing left to send, each transport prints
 keeps waiting follows a save whose writer no grant names, usually an earlier
 mount.
 
-The test boots both disks again with the ordinary filesystem protocol.
-It compares every visible row, conditional token, body head and index entry,
+`tests/fs-peer.py` boots both disks again with the ordinary filesystem
+protocol. It compares every visible row, conditional token, body head and index entry,
 checks both writers' bodies and opens the copied external alias with
 the target filesystem offline. For power cuts it builds a temporary copy of
 the same owner with stop points, kills the VM at the selected point, inspects
@@ -3542,7 +3550,7 @@ just the files of its branch Main, and no session there reaches another
 branch. Any boot can use either selector, for a new project and for one
 from before projects had branches. One File ID interval serves all
 branches. A [paired link](#paired-filesystem-sync) carries them to another
-disk, whichever selector each side uses.
+disk.
 
 `tests/fs-local.py` boots these fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)

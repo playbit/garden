@@ -66,6 +66,13 @@ fn main boot rchan sys.fs.Mount = {
     blobs.hex h.body.bytes
     print "\n"
   }
+  for i in 0..fs.history.len {
+    let record = fs.peer.description i
+    assert record.op == 0
+    print "RECORD "
+    blobs.hex record.digest
+    print "\n"
+  }
   print "fspeer: verified archive " fs.history.len " groups " fs.publication.groups.len "\n"
   fs.sessions (ref m) std.fs.Ok
 }

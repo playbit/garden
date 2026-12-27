@@ -234,10 +234,12 @@ and a session on the [filesystem owner](../src/sys/fs/peer.g). Both are duplex
 Mailboxes. Only the owner holds the archive and init's grants. The transport
 sees complete records of granted writers and nothing else.
 
-A record is one `GRDNFIL7`, or on explicit plain projects one
-[`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8), which carries its
-body. In a project with branches it is a `GRDNFIL9`, which has either form
-inside and says which. A send grant hands over the contents of every file its records name.
+A record is one `GRDNFIL7`. In a project a new record is a
+[`GRDNFIL9`](store.md#projects-with-branches-grdnfil9) with a v7 or v8 payload.
+A v8 payload carries the contents of its file. Records from before projects had
+branches travel unchanged, as `GRDNFIL7` or
+[`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8). A send grant hands
+over the contents of every file its records name.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,
@@ -282,7 +284,7 @@ wakes the transport for each. Nothing polls.
 | 12 `GONE` | slot u32 | The contents just asked for were given up here with a closed branch. |
 
 **Contents first.** A save becomes visible only when all of it can be read. A
-record of that form carries its contents. For any other the receiving owner
+v8 payload carries its contents. For any other record the receiving owner
 looks for each file's contents and asks for the first it lacks. The sender's
 owner reads them only if its grant allows the record, and the record or a save it
 builds on names them. The receiver checks them against their Blob ID and tries the record

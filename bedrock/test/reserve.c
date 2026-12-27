@@ -1,7 +1,7 @@
-/* CAP_CLONE through reservation and Space admission. Nothing
- * installs the grant. There is no running cell or concurrent writer. */
+/* CAP_CLONE through installation and charging. There is no running cell or concurrent writer. */
 #include "bedrock/cap.c"
 #include "bedrock/cell.c"
+#include "bedrock/mailbox.c"
 #include "bedrock/test/trial.h"
 #include "bedrock/test/lookup.h"
 #include "bedrock/test/clone_check.h"
@@ -9,7 +9,7 @@
 static struct fixture {
     struct bedrock_slot cells[2]; /* caller 1 charges slot 0 */
     struct share        parent;
-    struct object       object;
+    struct object       rows[2];
     struct sys_slot     request;
     struct cap          slots[SYS_CAP_SLOTS];
     struct receiver     records[CAP_RECORDS_MAX];
@@ -32,6 +32,25 @@ int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
     (void)va;
     (void)size;
     finish("unexpected stack eviction\n");
+}
+
+/* These hooks are reachable from mailbox.c for device holders. The
+ * isolated fixtures have no devices, scheduler or running tasks. */
+struct cell *bedrock_display_holder, *bedrock_input_holder, *bedrock_init_cell;
+void         bedrock_thread_policy(struct cell* c) {
+    (void)c;
+    finish("unexpected thread policy\n");
+}
+uint64_t bedrock_thread(void) {
+    finish("unexpected thread query\n");
+}
+void vm_kick(struct vm* vm) {
+    (void)vm;
+    finish("unexpected VM kick\n");
+}
+void input_holder_gone(const struct cell* c) {
+    (void)c;
+    finish("unexpected input handoff\n");
 }
 
 static bool     available;
@@ -152,6 +171,83 @@ static int64_t shell_admit(struct cell* c, const struct sys_slot* s, struct gran
     return 0;
 }
 
+/* An admitted clone gets a private copy of the fields G can change.
+ * No pointer to a table, object or share crosses the call. The shell
+ * publishes only a complete result, under the same lock as admission. */
+struct install {
+    uint64_t generation, handle;
+    uint32_t free, first, link, kind;
+    uint32_t holds, snapshots, senders, receivers;
+    uint32_t objects, charged, object, rights;
+};
+_Static_assert(sizeof(struct install) == 64, "clone_install.g Install");
+extern void g_clone_install(struct install* x, uint32_t object, uint32_t rights);
+
+/* dispatch checks flags before calling the production operation. */
+static int64_t c_install(struct cell* c, const struct sys_slot* s, struct grant* unused) {
+    (void)unused;
+    if (s->flags)
+        return SYS_E_INVALID;
+    int64_t h = op_cap_clone(c, s);
+    if (!h)
+        finish("missing clone handle\n");
+    return h;
+}
+
+static int64_t shell_install(struct cell* c, const struct sys_slot* s, struct grant* g) {
+    int64_t r = shell_admit(c, s, g);
+    if (r)
+        return r;
+    struct cap_table* t = &c->caps;
+    uint32_t          i = t->free_first;
+    if (!i || i >= t->top)
+        finish("missing reserved head\n");
+    struct cap* k = &t->slots[i];
+    if (k->generation || k->charged || k->object >= t->top)
+        finish("bad reserved slot\n");
+    struct share*  payer = cell_share(c);
+    struct object* o = object_at(g->source->object);
+    struct install x = {
+        .generation = t->next_generation,
+        .free = t->free,
+        .first = i,
+        .link = k->object,
+        .kind = g->kind,
+        .holds = o->holds,
+        .snapshots = o->snapshot_holds,
+        .senders = o->senders,
+        .receivers = o->receivers,
+        .objects = payer->objects,
+    };
+    g_clone_install(&x, g->source->object, g->rights);
+    if (!x.handle || x.handle > INT64_MAX || SYS_HANDLE_INDEX(x.handle) != i
+        || SYS_HANDLE_GENERATION(x.handle) != t->next_generation || x.first != k->object
+        || x.object != g->source->object || x.rights != g->rights
+        || x.charged != (g->kind == SYS_OBJ_SPACE))
+        finish("invalid clone installation\n");
+    t->free_first = x.first;
+    t->free = x.free;
+    t->next_generation = x.generation;
+    *k = (struct cap){
+        .generation = SYS_HANDLE_GENERATION(x.handle),
+        .object = x.object,
+        .rights = x.rights,
+        .charged = x.charged != 0
+    };
+    endpoint_enter(t, k, c->index);
+    holder_enter(c, k->object, k->rights);
+    cell_holder_enter(c, k->object, (int64_t)x.handle);
+    o->holds = x.holds;
+    o->snapshot_holds = x.snapshots;
+    o->senders = x.senders;
+    o->receivers = x.receivers;
+    if (x.charged) {
+        payer->objects = x.objects;
+        chain_add(payer->parent, objects_charge(1));
+    }
+    return (int64_t)x.handle;
+}
+
 /* Available bytes in the payer and its parent. Even the last step
  * must fit exactly, with room asked only after both shares agree. */
 struct sample {
@@ -159,9 +255,9 @@ struct sample {
     uint64_t payer, parent;
     bool     room;
     int      expected; /* reservation */
-    enum { RESERVE, ADMIT, SHORT, BUSY, MEMORY } admission;
+    enum { RESERVE, ADMIT, SHORT, BUSY, MEMORY, SPACE_READ, SEND, RECV, BOTH } admission;
 };
-enum { STALE = 4, DENIED = 5 };
+enum { STALE = 4, DENIED = 5, FLAGS = 6 };
 static const struct sample cases[] = {
     { CAP_STEP, 1, 0, 0, false, READY, RESERVE },
     { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, false, ROOM_FULL, RESERVE },
@@ -174,6 +270,7 @@ static const struct sample cases[] = {
     { SYS_CAP_SLOTS - CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, GROW, RESERVE },
     { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, STALE, RESERVE },
     { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, DENIED, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, FLAGS, RESERVE },
 };
 
 static void prepare(const struct sample* x) {
@@ -191,6 +288,7 @@ static void prepare(const struct sample* x) {
     for (uint32_t i = t->top - t->free; i + 1 < t->top; i++)
         t->slots[i].object = i + 1;
     for (uint32_t i = 1; i < t->top - t->free; i++) {
+        t->slots[i].object = 1;
         t->slots[i].generation = i;
         t->slots[i].rights = SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE;
     }
@@ -201,15 +299,30 @@ static void prepare(const struct sample* x) {
         memset(&t->slots[t->top], 0xa5, CAP_STEP * sizeof(struct cap));
         memset(&t->records[t->top - 1], 0xa5, CAP_STEP * sizeof(struct receiver));
     }
-    objects = &state.object;
-    object_made = 1;
-    state.object.kind = x->admission == MEMORY ? SYS_OBJ_MEMORY : SYS_OBJ_SPACE;
-    state.object.holds = t->top - 1 - t->free;
+    objects = state.rows;
+    object_made = 2;
+    state.rows[1].kind = x->admission == MEMORY ? SYS_OBJ_MEMORY : SYS_OBJ_SPACE;
+    state.rows[1].holds = t->top - 1 - t->free;
     state.request = (struct sys_slot){
         .op = SYS_OP_CAP_CLONE, .a = SYS_HANDLE(1ULL, 1), .b = SYS_RIGHT_SNAPSHOT
     };
-    if (x->admission == MEMORY)
+    if (x->admission == MEMORY || x->admission == SPACE_READ)
         state.request.b = SYS_RIGHT_READ;
+    if (x->admission == SEND || x->admission == RECV || x->admission == BOTH) {
+        state.rows[1].kind = SYS_OBJ_CHANNEL;
+        state.rows[1].senders = state.rows[1].receivers = 1;
+        state.request.b =
+            x->admission == SEND ? SYS_RIGHT_SEND
+            : x->admission == RECV
+                ? SYS_RIGHT_RECV
+                : SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+        t->slots[1].rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DUPLICATE;
+        endpoint_enter(t, &t->slots[1], c->index);
+    }
+    if (t->top == SYS_CAP_SLOTS)
+        t->next_generation = SYS_HANDLE_GENERATION_MAX;
+    if (x->expected == FLAGS)
+        state.request.flags = 1;
     if (x->expected == STALE)
         state.request.a = SYS_HANDLE(2ULL, 1);
     if (x->expected == DENIED)
@@ -217,6 +330,7 @@ static void prepare(const struct sample* x) {
 
     struct share* payer = &state.cells[0].cell.share;
     payer->limit = 8;
+    payer->objects = 3;
     payer->cap_bytes = cap_table_bytes(t);
     if (x->admission == BUSY) {
         c->in_task = true;
@@ -266,7 +380,7 @@ static void verify(const struct sample* x, uint64_t count) {
 }
 
 static int64_t outcome(const struct sample* x) {
-    if (x->expected == STALE)
+    if (x->expected == STALE || x->expected == FLAGS)
         return SYS_E_INVALID;
     if (x->expected == DENIED)
         return SYS_E_RIGHTS;
@@ -287,7 +401,7 @@ static void compare(const struct sample* x, attempt* run) {
         struct grant grant = { &state.slots[0], UINT32_MAX, UINT32_MAX };
         int64_t      got = probe_abi(&state.cells[1].cell, &state.request, &grant, run);
         if (got != result || grant.source != (result ? &state.slots[0] : &state.slots[1])
-            || grant.kind != (result ? UINT32_MAX : expected.object.kind)
+            || grant.kind != (result ? UINT32_MAX : expected.rows[1].kind)
             || grant.rights != (result ? UINT32_MAX : expected.request.b))
             finish("wrong clone result or source\n");
         verify(x, 1);
@@ -338,6 +452,139 @@ static void timings(const char* name, const struct sample* x, attempt* reference
     }
 }
 
+/* Predict a clone independently of either implementation. Pointers
+ * embedded in expected still point to the original fixture. */
+static uint64_t expect_install(void) {
+    struct cap_table* t = &expected.cells[1].cell.caps;
+    uint32_t          i = t->free_first;
+    struct cap*       k = &expected.slots[i];
+    t->free_first = k->object;
+    t->free--;
+    k->generation = t->next_generation;
+    if (++t->next_generation > SYS_HANDLE_GENERATION_MAX)
+        t->next_generation = 1;
+    k->object = expected.slots[1].object;
+    k->rights = (uint32_t)expected.request.b;
+    struct object* o = &expected.rows[k->object];
+    o->holds++;
+    if (o->kind == SYS_OBJ_SPACE) {
+        o->snapshot_holds += (k->rights & SYS_RIGHT_SNAPSHOT) != 0;
+        k->charged = true;
+        expected.cells[0].cell.share.objects++;
+        expected.parent.below += objects_charge(1);
+    } else if (o->kind == SYS_OBJ_CHANNEL) {
+        o->senders += (k->rights & SYS_RIGHT_SEND) != 0;
+        if (k->rights & SYS_RIGHT_RECV) {
+            o->receivers++;
+            k->receiver = expected.slots[1].receiver;
+            expected.records[k->receiver - 1].recv_held++;
+        }
+    }
+    return SYS_HANDLE(k->generation, (uint64_t)i);
+}
+
+static void installed(const struct sample* x, attempt* run) {
+    prepare(x);
+    if (x->expected == GROW)
+        expect_growth();
+    int64_t result = outcome(x);
+    if (!result)
+        result = (int64_t)expect_install();
+    struct grant grant;
+    struct cell* c = &state.cells[1].cell;
+    if (probe_abi(c, &state.request, &grant, run) != result)
+        finish("wrong installed handle or refusal\n");
+    verify(x, 1);
+    if (result > 0) {
+        uint64_t h = (uint64_t)result;
+        if (cap_lookup(&c->caps, h, state.rows[1].kind) != &state.slots[SYS_HANDLE_INDEX(h)]
+            || cap_lookup(&c->caps, h ^ (1ULL << SYS_HANDLE_INDEX_BITS), 0))
+            finish("installed handle lookup\n");
+    }
+}
+
+/* A nonsequential free list. Two charges exhaust both budgets, so the
+ * third head must stay free. The second handle uses generation one. */
+static void wrap_and_fill(attempt* run) {
+    uint64_t            room = objects_charge(2);
+    const struct sample x = { CAP_STEP, 3, room, room, false, READY, ADMIT };
+    prepare(&x);
+    struct cell* c = &state.cells[1].cell;
+    c->caps.next_generation = SYS_HANDLE_GENERATION_MAX;
+    c->caps.free_first = CAP_STEP - 1;
+    state.slots[CAP_STEP - 1].object = CAP_STEP - 3;
+    state.slots[CAP_STEP - 2].object = 0;
+    memcpy(&expected, &state, sizeof state);
+    for (uint32_t i = 0; i < 3; i++) {
+        struct grant grant;
+        int64_t      want = i == 2 ? SYS_E_FULL : (int64_t)expect_install();
+        if (probe_abi(c, &state.request, &grant, run) != want)
+            finish("wrong clone across generation wrap\n");
+        verify(&x, 1);
+    }
+}
+
+/* Fill the same free list once per runner. All clones accumulate,
+ * including every charge. Fixture setup and prediction are untimed. */
+__attribute__((noinline)) static uint64_t fill_slots(const struct sample* x, attempt* run) {
+    prepare(x);
+    for (uint32_t i = 0; i < x->free; i++)
+        (void)expect_install();
+    struct grant grant;
+    uint32_t     matches = 0;
+    uint64_t     start = ticks();
+    for (uint32_t i = 0; i < x->free; i++) {
+        uint64_t want = SYS_HANDLE((uint64_t)x->top + i, (uint64_t)x->top - x->free + i);
+        matches += (uint64_t)run(&state.cells[1].cell, &state.request, &grant) == want;
+    }
+    uint64_t elapsed = ticks() - start;
+    if (matches != x->free)
+        finish("wrong handle sequence\n");
+    verify(x, 1);
+    return elapsed;
+}
+
+static void install_timings(const char* name, const struct sample* x) {
+    print_str(BEDROCK_STDERR, name);
+    print_str(BEDROCK_STDERR, " ");
+    begin_samples(x->free);
+    for (uint32_t i = 0; i < 10; i++) {
+        uint64_t first = fill_slots(x, i & 1 ? shell_install : c_install);
+        uint64_t next = fill_slots(x, i & 1 ? c_install : shell_install);
+        print_pair(i, first, next);
+    }
+}
+
+static void installation(void) {
+    uint64_t            cost = objects_charge(1);
+    const struct sample tests[] = {
+        { SYS_CAP_SLOTS, 1, cost, cost, false, READY, ADMIT },
+        { CAP_STEP, 1, cost, cost, false, READY, SPACE_READ },
+        { CAP_STEP, CAP_STEP - 2, 0, 0, false, READY, SEND },
+        { CAP_STEP, CAP_STEP - 2, 0, 0, false, READY, RECV },
+        { CAP_STEP, CAP_STEP - 2, 0, 0, false, READY, BOTH },
+    };
+    for (uint32_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
+        installed(&tests[i], c_install);
+        installed(&tests[i], shell_install);
+    }
+    wrap_and_fill(c_install);
+    wrap_and_fill(shell_install);
+    /* A broken host invariant must never publish a partial result,
+     * even when a checked increment fails after earlier writes. */
+    struct install bad = {
+        .generation = 1, .free = 1, .first = 2, .kind = SYS_OBJ_SPACE, .objects = UINT32_MAX
+    };
+    g_clone_install(&bad, 1, SYS_RIGHT_READ);
+    if (bad.handle || bad.holds != 1 || bad.objects != UINT32_MAX)
+        finish("overflow published a clone\n");
+    enum { TOP = 32768, N = TOP - 2 };
+    const struct sample space = { TOP, N, N * cost, N * cost, false, READY, ADMIT };
+    const struct sample memory = { TOP, N, 0, 0, false, READY, MEMORY };
+    install_timings("snapshot", &space);
+    install_timings("memory", &memory);
+}
+
 static void admission(void) {
     uint64_t            cost = objects_charge(1);
     uint64_t            both = CAP_STEP_BYTES + cost;
@@ -355,6 +602,8 @@ static void admission(void) {
     for (uint32_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
         compare(&tests[i], c_admit);
         compare(&tests[i], shell_admit);
+        installed(&tests[i], c_install);
+        installed(&tests[i], shell_install);
     }
     if (g_clone_admit(SYS_OBJ_MEMORY, 0, 0, 0) != 0
         || g_clone_admit(SYS_OBJ_SPACE, 0, 0, 0) != ASK_BUDGET
@@ -383,11 +632,14 @@ _Noreturn void bedrock_main(uint64_t* sp) {
         if (cases[i].expected != READY && cases[i].expected != GROW) {
             compare(&cases[i], c_admit);
             compare(&cases[i], shell_admit);
+            installed(&cases[i], c_install);
+            installed(&cases[i], shell_install);
         }
     }
     timings("free", &cases[0], c_attempt, shell_attempt);
     timings("room", &cases[1], c_attempt, shell_attempt);
     timings("grow", &cases[2], c_attempt, shell_attempt);
     admission();
+    installation();
     finish("reserve comparison passed\n");
 }

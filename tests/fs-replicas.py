@@ -157,6 +157,7 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
         peers = [start(0), start(1)]
         logs = ["", ""]
         moved = time.monotonic()
+        done = False
         until = time.monotonic() + 60
         while time.monotonic() < until:
             logs = [console.read_text(errors="replace") for _, _, console in peers]
@@ -175,6 +176,9 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
                 continue
             ended = all(not part or "bedrock: cell 2: exit 0:" in log for part, log in zip(parts, logs))
             steps = [STEP.findall(log) for log in logs]
+            if ended and not done:
+                # What a program saved last may not have left yet.
+                done, moved = True, time.monotonic()
             if ended and all(steps) and not ahead and time.monotonic() >= moved + 1:
                 assert left is None or tuple(tuple(map(int, step[-1])) for step in steps) == left, (steps, left, [re.findall(r"fspeer: [grn].*", log) for log in logs])
                 assert cuts or not any("link restarted" in log for log in logs), logs
@@ -207,13 +211,16 @@ def forward(peers, people):
 
 
 def snapshot(person, programs, part=10):
-    """Every effective file, revision and selected body of the reopened project."""
+    """What the reopened project shows, and the digest of every record it holds."""
     log = attached(fs_peer.fs_local.boot, person.disk, f"fsids={PROJECT}", program=programs[part],
                    service="/tests/fs_peer_inspect.g.bin")
     count = re.search(r"fspeer: verified archive (\d+) groups (\d+)\r?\n", log)
     assert count, log[-4000:]
     subprocess.run([BUILD / "storeverify", person.disk], check=True, stdout=subprocess.DEVNULL)
-    return sorted(line for line in log.splitlines() if line.startswith(("ROW ", "HEAD ", "replica: "))), int(count[1])
+    lines = log.splitlines()
+    records = sorted(line for line in lines if line.startswith("RECORD "))
+    assert len(records) == int(count[1])
+    return sorted(line for line in lines if line.startswith(("ROW ", "HEAD ", "replica: "))), records
 
 
 def together(*jobs):
@@ -255,12 +262,12 @@ def story(tmp, programs, *, stops=None, **options):
     if not stops and not options:
         authority(tmp, programs, alice, ben, carol)
     logs += link(alice, ben, programs[11], None, **options)
-    for text in ("waits for an ancestor", "offers it again", "no room yet", "loses the contents") if options else ():
+    for text in ("waits for an ancestor", "offers it again", "is busy", "loses the contents") if options else ():
         assert any(text in log for log in logs), text
     ends = together(*[(snapshot, who, programs) for who in (alice, ben, carol)])
     # Alice's last save changed nothing. Carol was not there for its receipt.
     assert ends[0][0] == ends[1][0] == ends[2][0]
-    assert ends[0][1] == ends[1][1] == ends[2][1] + 1, [count for _, count in ends]
+    assert ends[0][1] == ends[1][1] and set(ends[2][1]) < set(ends[0][1]) and len(ends[2][1]) == len(ends[0][1]) - 1, ends
     rows = ends[0][0]
     # Clock stays with Alice: neither its name nor its writer was ever on a link.
     a, b = re.search(r"fspeer: author (\d+) (\d+)", private).groups()
@@ -279,7 +286,7 @@ def authority(tmp, programs, alice, ben, carol):
     others = set(ben.authors) - theirs
     assert theirs
     before = snapshot(alice, programs, 9)
-    count = snapshot(ben, programs, 9)[1] - before[1]
+    count = len(snapshot(ben, programs, 9)[1]) - len(before[1])
     assert count > 0
 
     def copies(name):
@@ -307,10 +314,10 @@ def authority(tmp, programs, alice, ben, carol):
         _, b = copies("ancestors")
         dora = Person(tmp, "dora", 4000)
         link(b, dora, None, None, only=({"send": theirs}, {"pull": theirs}), left=((count, 0), (0, 0)))
-        assert snapshot(dora, programs, 9)[1] == 0
+        assert not snapshot(dora, programs, 9)[1]
         names = list(b.authors)
         for i in range(0, len(names), 3):
-            # Init takes a short list, so name them oldest first in several links.
+            # Init takes a short list, so name them in several links.
             some = names[i:i + 3]
             link(b, dora, None, None, only=({"send": some}, {"pull": some}), left=None)
         assert snapshot(dora, programs, 9) == snapshot(b, programs, 9)
@@ -348,10 +355,10 @@ def collected(tmp, programs):
     link(alice, ben, None, None)
     link(alice, carol, None, None)
     ends = together(*[(snapshot, who, programs, 5) for who in (alice, ben, carol)])
-    assert ends[0] == ends[1] == ends[2], [count for _, count in ends]
+    assert ends[0] == ends[1] == ends[2], ends
     assert "replica: everything open can be read" in ends[0][0], ends[0][0]
     print(f"replicas: a full disk gave up closed branches, a new one took {given} records without their contents, "
-          f"and all three read what was published and recovered, in {ends[0][1]} records")
+          f"and all three read what was published and recovered, in {len(ends[0][1])} records")
 
 
 # This owner has all of a branch save, the fourth it gets, and stops there.
@@ -398,6 +405,7 @@ SHUFFLE = [
     ("sys/fs/peer.g", "type Stage = rec start", "global lost bool\nglobal tried arr GENERATIONS bool\n\ntype Stage = rec start"),
     ("sys/fs/peer.g", "  if history.len >= GENERATIONS then return fs.Full\n", """  if start.index % 5 == 0 && !tried[start.index] then {
     tried[start.index] = true
+    print "fspeer: is busy\\n"
     return fs.Busy
   }
   if history.len >= GENERATIONS then return fs.Full
@@ -428,9 +436,9 @@ def main():
             (lambda: story(tmp / "story-cuts", programs, stops=stops),),
             (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),),
             (collected, tmp / "story-collected", collecting))
-        for name, (rows, count) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
-            print(f"replicas: {name}: three disks agree on {count} records and {len(rows)} rows")
-        print(f"replicas: a boot named at most {max(named)} writers of the 8 that fit")
+        for name, (rows, records) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
+            print(f"replicas: {name}: three disks agree on {len(records)} records and {len(rows)} rows")
+        print(f"replicas: a boot named at most {max(named)} writers")
         print(f"replicas: done after {time.monotonic() - began:.0f} s")
 
 

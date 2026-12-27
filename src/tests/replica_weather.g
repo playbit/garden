@@ -279,7 +279,9 @@ fn old root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, closed int 
     assert entry.status == fs.Ok && entry.info.file != closed
     assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
     var files = branch root entry.info.file
-    assert sys.fs.blobs.same (saves (ref files)) (if i == 0 then "Celsius Fahrenheit Left Rankine " else "Celsius Delisle Kelvin Reaumur ")
+    assert sys.fs.blobs.same (saves (ref files)) (if i == 0 then "Celsius Fahrenheit Left Rankine " else "Celsius Delisle Kelvin Onward Reaumur ")
+    var view = heads root (ref files)
+    assert view.heads.len == 1 && sys.fs.blobs.same view.heads[0] (if i == 0 then "Left" else "Onward")
   }
   assert (fs.open s "Anna at sea" fs.READ (fs.any ())).status == fs.Missing
   let late, _, _ = fs.late s 0
@@ -289,7 +291,7 @@ fn old root ref std.fs.Root, s ref std.fs.Session, home arr 16 byte, closed int 
 
 -- The steps that edit the catalogue of branches itself.
 -- This revision lacks a save that Main has, so it cannot take its place.
--- Whoever has it open can still read it, and no more.
+-- Whoever has it open can save nothing on it.
 fn catalogue root ref std.fs.Root, s ref std.fs.Session, n int, step ref Step, seen std.fs.Token = {
   use std.fs
   let id = request n 0
@@ -320,6 +322,15 @@ fn catalogue root ref std.fs.Root, s ref std.fs.Session, n int, step ref Step, s
       var view = try grant
       assert sys.fs.blobs.same (saves (ref view)) "Celsius Delisle Kelvin Reaumur "
       store s "Recovered" late (fs.any ()) fs.SYNC (request n 1)
+    }
+    let entry = fs.open s "Recovered" fs.READ (fs.any ())
+    assert entry.status == fs.Ok
+    var files = branch root entry.info.file
+    assert (fs.close s entry.file 0 (fs_client.noid ())).status == fs.Ok
+    if (fs.recover (ref files) (request (n + 1) 1)).status != fs.Ok then {
+      if (fs.recover (ref files) (request (n + 1) 0)).status != fs.Ok then store (ref files) (path "Onward") "Onward" (fs.any ()) 0 (request (n + 1) 0)
+      let view = heads root (ref files)
+      fs_peer_left.author (store (ref files) "display" "Onward" view.display fs.SYNC (request (n + 1) 1))
     }
     let again, _, _ = fs.late s 0
     assert again == fs.Missing
