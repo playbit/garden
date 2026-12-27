@@ -35,15 +35,14 @@ G copied the elements and put what their slices hold behind what the old
 elements had held. The C path starts that half of the
 [data stack](../stacks.md) again. So 469,992 assignments took 0.79 of the
 service's 4.3 s with counters, mostly on fresh pages. A long run of them also
-ran a cell out of memory: `live_lifetimes` assigns 1.1 GiB in 100 turns and
-faulted.
+ran a cell out of memory: `live_lifetimes` puts 1.1 GiB of slices in each of
+two buffers in 100 turns and faulted.
 
 **Small copies.** Native G passed each record argument through `memmove`,
 which finds out whether the ranges overlap and then calls `memcpy`. Those two
 took 43 % of the samples, most of them for two 32-byte stamps that were then
 compared. The compiler now emits the loads and stores for a constant
-size of 8 or 16 to 64 bytes. The service's binary grew from 1,018,904 to
-1,039,688 bytes, 2 %.
+size of 8 or 16 to 64 bytes. That costs [code size](#code-size).
 
 **Looking for dependencies.** The open compared 125,374,249 stamps to find
 the groups of 374,749 dependencies, from the first group each time. A branch
@@ -55,6 +54,18 @@ now starts at the last match.
 buffer by walking a table of its type's layout. The table named every field,
 and a revision's one slice is inside a nested record. The compiler now leaves
 out fields without slices and names a nested record's only slice in its place.
+
+## Code size
+
+Flat native programs in bytes, before and with all four changes. Nearly all
+of it is from the inline copies.
+
+| Program | Before | After | |
+|---|---:|---:|---:|
+| `sys.fs` | 1,018,824 | 1,039,976 | +2.1 % |
+| Home | 2,390,108 | 2,414,556 | +1.0 % |
+| Home drawings | 2,573,852 | 2,603,132 | +1.1 % |
+| `sys.ap` | 451,268 | 454,916 | +0.8 % |
 
 ## What is left
 

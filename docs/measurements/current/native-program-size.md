@@ -1,5 +1,10 @@
 # Native G program size, M5 Max
 
+Copying small values without a call added 24,448 B to Home, 29,280 B to
+Home drawings and 3,648 B to `sys.ap`, about 1%.
+
+- [Dec 27, small copies inline](../native-project-open.md#code-size)
+
 Stacks claimed by live values took 0.2% off 326 programs. Home lost 68,932 B
 and `sys.ap` 174,240 B. Programs built through the C path grew by 2.5%.
 

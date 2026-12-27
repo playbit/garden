@@ -203,7 +203,7 @@ fn large n int -> buffer Note = {
 }
 
 -- An assignment leaves the space of the old value's slices to the new
--- value's. The 100 assignments of 11 MiB are more than a stack holds.
+-- value's. 100 assignments of 11 MiB are more than its half of a stack.
 fn assigned = {
   let a = large 0
   let b = large 5
