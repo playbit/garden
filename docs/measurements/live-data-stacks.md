@@ -3,7 +3,7 @@
 A value [takes its data stack when it is made](../stacks.md#5-which-stack-a-value-takes)
 and gives it back when its lifetime ends. Before, the compiler gave each
 variable a fixed stack and each coroutine a range of them for life. Both
-builds have the same programs. *Before* is `b72dcd545`, *after* the branch
+builds have the same programs. *Before* is `fca2cc28c`, *after* the branch
 that carries this entry.
 
 Times are from the [M5 Max Garden VM](README.md#november-2026-mac-setups)
@@ -16,6 +16,8 @@ rounds, with the builds taking turns. Sizes and Home are from a Mac mini.
 | Program | Reserved before | Most held at once |
 |---|---:|---:|
 | `sys.fs.main`, nine sessions waiting | 62 | 42 |
+| `sys.home.drawings.main`, six drawings, Clock and Appearance | 53 | 14 |
+| The same, highest while they open | 57 | 25 |
 | `tests.live_chain`, 65 functions with a buffer each | refused | 1 |
 | `tests.live_parked`, 65 workers waiting | refused | 3 |
 
@@ -24,10 +26,16 @@ out of reach, from either compiler. With 24 it ends at
 `snapshot:9 all 64 data stacks hold a value`.
 [tests.fs_tight](../../src/tests/fs_tight.g) keeps 16 out of reach.
 
+Home's counts are from a build that printed the bits set in
+`cell_stack_used` as `tests/home-settings.py` ran. The numbers before are
+[main's own](home-documents.md#data-stacks). Up to its first drawing,
+Home peaks at 18 stacks from the C path and 15 from the native compiler.
+
 ## Loops
 
 `tests.live_bench`, nanoseconds a turn, the least of eight boots of 15
-rounds. The claim is inline, a few instructions.
+rounds. Taking or giving back a stack is a call of about a nanosecond.
+Inline it made programs a tenth larger.
 
 | | C before | C after | G before | G after |
 |---|---:|---:|---:|---:|
@@ -72,4 +80,4 @@ python3 -B tests/fs-wait.py
 ```
 
 To compare with *before*, copy `src/tests/live_bench.g` into a checkout of
-`b72dcd545`. Its native programs need `tests/compiler/build.py` copied too.
+`fca2cc28c`. Its native programs need `tests/compiler/build.py` copied too.

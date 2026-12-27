@@ -156,7 +156,7 @@ def exercise(rows, directory):
             else:
                 log = subprocess.check_output(["./run.sh", "incognito=1", binary],
                                               text=True, stderr=subprocess.STDOUT, timeout=90)
-                suite.output(log, expected, row.get("entry"), source=True)
+                suite.output(log, expected, row.get("entry"))
             row["status"] = "ran"
         except (AssertionError, subprocess.SubprocessError) as problem:
             row.update(status="failed", reason=str(problem))

@@ -410,7 +410,7 @@ def observe(elf, expected):
 LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
 
 
-def output(log, expected, main_bounds=None, *, control=False, source=False):
+def output(log, expected, main_bounds=None, *, control=False):
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
