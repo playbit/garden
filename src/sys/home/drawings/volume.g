@@ -1,20 +1,31 @@
 -- Run the existing filesystem against this named program's private
 -- record store. No invitation, network, vault or device grants. branches
--- makes it a project: its root is then the catalogue of its branches.
+-- makes it a project: its root is then the catalogue of its branches. Only
+-- a project that the person shares gets anything on links (sys.home.link).
 type Start = rec
   root rchan std.fs.Attach,
   id arr 16 byte,
   first int,
   epoch std.fs.Epoch,
   branches bool,
-  requests rchan Request
+  requests rchan Request,
+  links rchan fs.peer.Ends
 
 fn main start Start = {
   var m = fs.Mount { root = clone start.root, filesystem = start.id, first = start.first, last = start.first + fs.tree.FILES - 1, epoch = start.epoch, error = (if start.branches then fs.MOUNT_COLLECTION else 0) }
   let status = fs.restore (ref m) std.fs.Ok
   let requests = clone start.requests
   let _ = spawn coro serve requests
+  let links = clone start.links
+  let _ = spawn coro attach links status
   fs.sessions (ref m) status
+}
+
+-- One transport at a time. The next one gets its turn when that has ended.
+fn attach links rchan fs.peer.Ends, status std.fs.Status = {
+  if status != std.fs.Ok then return
+  fs.peer.whole = true
+  for ends in links { fs.peer.attend (arr fs.peer.GRANTS fs.peer.Grant) ends }
 }
 
 -- Only the owner of this private volume gets this port. A file grant

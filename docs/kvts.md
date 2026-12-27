@@ -33,8 +33,10 @@ flowchart LR
   the port's, held by no cell. When `peer=` names the `source=` cell,
   init sends that endpoint to the source owner in a `SYS_BOOT_PEER`
   message before giving the gateway its source channel. When it names Home,
-  init sends Home a clone of the endpoint in a `SYS_BOOT_CLIENT` message, for
-  a link of the project that Home mounts.
+  or in a root boot with no other use for the port, init sends Home a clone
+  of the endpoint in a `SYS_BOOT_CLIENT` message, and in a root boot again to
+  each Home that the supervisor starts. Home links the
+  [projects that a person shares](#projects-on-one-port) over it.
   Bytes from the port become messages of up to `SYS_MSG_MAX` bytes; a
   message sent is written to the port whole; the port's buffer is the
   back-pressure. Bedrock copies bytes and knows no frame. This is
@@ -250,9 +252,10 @@ then 2, 4 and so on up to about 8 minutes, and at once when the peer calls. The 
 ID and the requester's. Each attempt has a new ID, the mount epoch combined
 with an attempt number. An end discards bytes until a ready echoes its ID, and
 then answers with a ready for the other. A restart interrupts any partial
-read, unless it repeats the request answered last. Data bytes 253 through 255
-travel as 255 followed by 0 through 2, so a control wins over a truncated
-escape. The host forwards the stream unread.
+read, unless it repeats the request answered last. Data bytes 252 through 255
+travel as 255 followed by 0 through 3, so a control wins over a truncated
+escape. Raw byte 252 is for [several projects on one port](#projects-on-one-port).
+The host forwards the stream unread.
 
 **Greet.** Each end sends its mount epoch and filesystem ID. An end that
 reads another filesystem starts over. The owner hears the other mount's epoch,
@@ -334,8 +337,9 @@ stay, since other records can follow them.
 - A small save does not hold back the ones behind it. If `WANT` answers one of
   those, the sender offers it again and waits this time.
 
-A sender has at most 512 KiB of parts without credit. This keeps one large
-record from filling the 1 MiB port behind it. It offers a waiting record again
+A sender has at most 512 KiB of parts without credit, or 64 KiB if it shares
+the port with other projects. This keeps large records from filling the 1 MiB
+port behind them. It offers a waiting record again
 after the next one the peer accepts, a `LATER` one after 30 seconds, then
 60 and so on up to an hour, and all of them on every connection. A refused record stays with its writer. Its
 descendants wait, and everything else continues. An end that is owed an answer for five seconds opens a new connection, as does
@@ -389,6 +393,57 @@ sequenceDiagram
     B->>A: ACCEPT
     Note over A,B: If either restarts, connect and compare again
 ```
+
+### Projects on one port
+
+A Garden has one port to another Garden, and Home may share up to eight
+projects. [A cell of its own](../src/sys/home/link.g) holds the port and
+starts one [transport](../src/sys/home/link/wire.g) for each. That transport
+writes to the port itself. In front of every message it puts a mark, raw byte
+252 and the 16-byte filesystem ID as nibbles. The mark holds for all bytes up
+to the next one, since the port keeps no message bounds. The link cell reads
+the port, takes the marks out and hands the bytes on.
+
+```mermaid
+flowchart LR
+  subgraph Anna["Anna's Garden"]
+    HA[Home] -- "share Weather" --> LA[link cell]
+    WA[Weather's cell] <--> TA[transport]
+    LA -- "bytes marked Weather" --> TA
+  end
+  TA -- "mark Weather, record" --> P((port))
+  LA -- "mark zero, names" --> P
+  P --> LB
+  subgraph Ben["Ben's Garden"]
+    LB[link cell] -- "Weather is offered" --> HB[Home]
+    LB -- "bytes marked Weather" --> TB[transport]
+    TB <--> WB[Weather's cell]
+  end
+```
+
+Bytes behind a mark of zeros are between the two link cells. `ASK` and `LIST`
+both carry the sender's list, eight filesystem IDs with their names, as
+nibbles. `ASK` is answered with `LIST`. A link cell asks when it starts, again
+after 1, 2, 4 seconds and so on until the other has answered, and when bytes
+come for a project that it doesn't carry. It sends `LIST` when its own list
+changes. A garbled list is dropped. If a cut loses the start of a mark, the
+bytes behind it reach the project before it. They don't fit there, so that
+transport starts over, and a record is taken only if its digest is right. Home
+checks the names and IDs before it
+shows them.
+
+A project that takes its bytes slowly holds up the ones behind it on the port.
+If a transport ends, the link cell starts another a second later. The
+filesystem owner serves one at a time.
+
+**Who may read and write.** Sharing a project gives it whole to whoever is at
+the other end, every branch and its history, and takes records of any writer
+from there. `fs.peer.whole` says so in the project's own cell. The one
+exception is a new record in the name of this mount. The other Garden is not
+identified. Whoever runs `garden link` on the Mac chooses it, and it can name
+any writer in what it sends. This is a paired link between Gardens that trust
+each other, not [membership](file_system.md). A project that is not shared is
+never named and gets no transport. Personal cannot be shared.
 
 ## 6) Programs
 

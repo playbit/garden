@@ -217,7 +217,7 @@ static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem gr
  * of its Channel to the GPU's cell until its grant carries it (start_gpu,
  * start_llm). */
 static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu;
-static int64_t home_peer; /* the peer port of a boot whose peer= names Home */
+static int64_t home_peer; /* the peer port, which every Home gets a clone of */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Only that launch owns it. */
 #define VAULT_CLIENTS 4 /* sys.vault.PROGRAM_SLOTS */
@@ -3262,8 +3262,13 @@ static void wire_session(void) {
         drop(input_read);
         display = input_read = 0;
     }
-    if (system_root.replies)
+    if (system_root.replies) {
         home_cell = display_owner = NONE; /* Waiting for the G supervisor's start. */
+        if (!fs_consent[0]) {
+            home_peer = peer; /* An installed Home links the projects a person shares. */
+            peer = 0;
+        }
+    }
     drop(build_port);
     build_port = 0;
     drop(input_write);
@@ -6281,7 +6286,7 @@ static void role_ended(const struct cell* c, int64_t code) {
                 : "was the replicator: it ended badly, and the run ends");
         leave(1);
     }
-    if (k == home_cell) {
+    if (k == home_cell && !system_root.replies) { /* The G supervisor starts another. */
         drop(home_peer);
         home_peer = 0;
     }
