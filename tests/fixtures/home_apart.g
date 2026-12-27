@@ -36,7 +36,7 @@ fn computer n int = {
     }
     2 => {
       save root "Anna" "notes.txt" "Meet at the lighthouse\n"
-      save root "Anna" "pair.txt" "pair\n"
+      save root "Anna" "pair.txt" "odd\n"
     }
     3 => save root "Summer" "notes.txt" "Swim at noon\n"
     4 => save root "Ben" "crowd.txt" "Two\n"

@@ -121,7 +121,8 @@ def scenario(shot):
     page("Anna", "notes.txt")
     wait('"3 versions of this file"')
     assert '"Meet at the lighthouse"' in garden("tree")
-    # The first two of three saves are equal, and the last one is not.
+    # The first and the last of three saves are equal here, and the one
+    # between them is not.
     agent.refused("the file's page in Home shows every version", "thread_file", thread=thread, path="pair.txt")
     shot("three")
     print("A save that arrived meanwhile stopped the older choice and showed", flush=True)
@@ -225,8 +226,9 @@ def scenario(shot):
     wait('"Close this branch for everyone[?]"')
     click("Close Branch")
     wait('"This branch is closed')
-    outline("Ben", "crowd.txt")
-    wait('"Status"')
+    outline("Ben")
+    click("crowd.txt")
+    wait('"Harbour   /   Ben"[\\s\\S]*"Status"')
     assert "versions of this file" not in garden("tree")
     shot("closed-file")
     print("A file with too many versions is shown and not settled", flush=True)
