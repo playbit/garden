@@ -74,8 +74,9 @@ fn script who int, start int -> buffer Do = {
 -- one place here. Every step first reads what Main, Anna's branch and Ben's
 -- show on this disk. Last prints what a finished review left there, which
 -- must be the same on both, and also after a cut. Finished follows Moved. The
--- record that came before Ben published has a join, and the finished one has none.
--- A plan that Source made file by file, or that doesn't check, says so.
+-- record that came before Ben published has a join, and the finished one has
+-- none. An Unread item means that Source planned file by file, or that its plan
+-- doesn't check. Neither may happen here.
 fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session, steps view Do = {
   var seen = buffer 80 byte
   for step in steps {
