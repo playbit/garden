@@ -156,9 +156,9 @@ fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.sce
     return
   }
   files.stage = files.Reading
-  document.volume.tx = Some (clone root.tx)
-  clock.link.child = spawn prog document.main "clock" (document.begin (ref clock.link) std.fs.Root { clone root.tx } "")
-  appearance.begin std.fs.Root { clone root.tx }
+  document.start std.fs.Root { clone root.tx }
+  document.begin (ref clock.link) document.CLOCK
+  appearance.begin ()
   serve actions notify out (ref root) session
 }
 
@@ -231,12 +231,16 @@ fn sceneid -> u32 = {
 
 -- Give the input stream its own end. The compositor keeps accepting
 -- redraws until the view has finished the pointer messages preceding
--- Close. A buffered receive takes priority over the stop signal.
+-- Close. A buffered receive takes priority over the stop signal. A view
+-- cannot start without the first message, so pass that on before stopping.
 fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> int = {
-  if let info = recv feed then { if !send down info then return 0 } else return 0
+  for info in feed {
+    if !send down info then return 0
+    break
+  }
   loop {
     select {
-      recv feed message => if let m = message then { if !send down m then return 0 } else return 0
+      recv feed message => if message then { if !send down message then return 0 } else return 0
       recv stop _ => return 0
     }
   }

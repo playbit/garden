@@ -145,21 +145,50 @@ From window `0x1E1E1E` and text `0xF0F0F0`, Anna changes text to
 pass alone. Together they check as G but give contrast 1. Keep the
 last usable palette and show the candidate for repair.
 
-#### Document workers in Home
+#### Home's documents
 
-Today each [worker](../src/sys/home/document.g) has a cell partly for
-its data stack allowance. As a [trial](lang_plan.md#data-stacks-for-live-values),
-run Clock inside Home beside open drawings, then Appearance and a theme.
-Keep each worker's state and watch independent. Preserve existing file
-choices, pending creation receipts and restart behavior under the
-[storage contract](store.md). Dropping a task requests cancellation.
-Check the old wait gives back its session before the next save.
+One [coroutine in Home](../src/sys/home/document.g) keeps the desktop's
+Clock document, its Appearance document and the theme on screen. It
+serves one request at a time. Between requests it holds a read-only
+session for each file with a wait already asked for, and receives the
+replies beside the next request. A held wait uses no data stacks, so
+following three files costs no more than following one.
 
-Compare peak slots, memory, cells and input latency while editing,
-receiving another writer's save and recovering the display. Remove
-worker launches and forwarding that serve only storage limits if the
-trial succeeds. Keep isolation where sharing a cell would widen access
-or lose necessary failure containment. Keep the document formats below.
+```mermaid
+sequenceDiagram
+    participant P as Date & Time page
+    participant K as Home's document coroutine
+    participant F as Filesystem
+    K->>F: wait for Clock to change
+    P->>K: save UTC-08:00, made from edition 3
+    K->>F: give back the waiting session
+    K->>F: replace the revision last read
+    F-->>K: saved
+    K-->>P: edition 4
+    K->>F: wait for the new revision
+```
+
+Each document has its own text, revision and turn numbers. Home keeps
+which file each one is, or the request of a creation whose receipt it has
+yet to read, in one persistent table under the [storage
+contract](store.md). Each document used to have a cell with a store of
+its own. The first time a document is opened, Home starts a small program
+to read that choice, then uses its own table.
+
+This gives up three things a cell provided:
+
+- A fault in this code ends Home, which init starts again. So does a
+  commit that fails, as when the store is full. Home already commits at
+  every start.
+- Making a document, opening another theme and each document's first
+  opening commit in Home's cell, which stops its loop. A new document's first save stopped it for 10 to 18 ms.
+- The three documents wait for each other's requests.
+
+It did not widen access: each cell already held all of Personal.
+
+Its coroutine takes 4 of Home's 64 data stacks for as long as Home runs.
+With six drawings open Home holds 53. A coroutine that finds too few free
+side by side ends it. [Measurements](measurements/home-documents.md)
 
 #### The Clock document
 
@@ -176,13 +205,12 @@ are ignored. So are blank lines and lines starting with `#`. Lines end
 with LF. A document that says anything else, repeats the setting or
 omits it is refused whole. Saved documents keep this meaning.
 
-A small [program](../src/sys/home/document.g) in a cell of its own
-remembers the document by its file identity in the desktop's persistent
-state and does the reading and saving. [Home](../src/sys/home/clock.g)
-alone knows what the text means. The first change creates
+Home remembers the document by its file identity in its persistent
+state. Only [the clock](../src/sys/home/clock.g) knows what the text
+means. The first change creates
 `Settings/Clock` in Personal, or the next free name up to `Clock 9`.
-After that the file can be renamed or moved. A second desktop runs its
-own and chooses its own document.
+After that the file can be renamed or moved. A second desktop
+chooses its own document.
 
 - **Another editor's save** shows as soon as it lands. Home waits on the
   revision it read with a read-only session, and gives that session back
