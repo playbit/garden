@@ -2140,7 +2140,9 @@ and answering some shows the next.
 Two things stop a review: an alias among the project's files, and a file
 with several versions in one branch. The page names the file and the
 version that has it. **Show File** leads to such a file's page. A review cannot be discarded yet. After Anna's
-branch was closed its unfinished reviews are under **Closed branch**.
+branch was closed its unfinished reviews stay under its row. A Home that
+never saw the branch open calls it **Closed branch 12**, by the number that
+it has on every computer.
 
 **Run** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in
@@ -2213,8 +2215,8 @@ meanwhile. No branch has them, so the project's page says so and File
 Systems notes **Late saves**. **New Branch...** there opens the revision
 that holds them and starts a branch from it. After that the notice is
 gone. Nothing else ends it. Home names the closed branch if it showed it
-since it started, or if the branch has a conversation, and otherwise says
-that it does not know the name. It shows eight such branches of a project
+since it started, or if the branch has a conversation, and otherwise gives
+only its number. It shows eight such branches of a project
 at a time.
 
 **New Project...** on File Systems' page takes a name and opens the

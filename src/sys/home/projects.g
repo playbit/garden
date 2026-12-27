@@ -628,7 +628,7 @@ fn arrive i int, e ref Event = {
   if e.reviews != 0 then {
     if v < 0 && e.merged then return
     var source = views.find { filesystem = e.filesystem, branch = e.reviews }
-    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name UNKNOWN views.PERSONAL
+    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name (nameless e.reviews) views.PERSONAL
     if source < 0 then {
       p.more = true
       return
@@ -644,6 +644,10 @@ fn arrive i int, e ref Event = {
   views.all[v].merged = e.merged
   views.all[v].arrived = true
 }
+
+-- A closed branch whose name Home never saw. Its number stays its own, on
+-- every computer that has the project.
+fn nameless branch int -> buffer 64 byte = look.num "Closed branch " branch
 
 fn gone v int = {
   if v < 0 || views.all[v].closed then return
@@ -807,8 +811,6 @@ fn late v int -> bool = {
   i >= 0 && all[i].late.len > 0
 }
 
-const UNKNOWN str = "Closed branch"
-
 -- On the project's page. Home knows a closed branch's name only when it
 -- showed the branch before it was closed or keeps its conversation.
 fn lates pane ref files.Browser, v int = {
@@ -818,11 +820,14 @@ fn lates pane ref files.Browser, v int = {
     use std.ui
     let one = all[i].late[k]
     let known = views.find { filesystem = all[i].filesystem, branch = one.branch }
-    let named = known >= 0 && !data.same views.all[known].name UNKNOWN
+    let named = known >= 0 && !data.same views.all[known].name (nameless one.branch)
     var text = buffer 512 byte
     data.addtext (ref text) (if named then views.all[known].name else "A branch")
     data.addtext (ref text) " was closed, and saves made in it while apart arrived afterwards. They are in no branch. Start one from them to go on with that work."
-    if !named then data.addtext (ref text) " Home does not know the closed branch's name."
+    if !named then {
+      data.addtext (ref text) " Home does not know the closed branch's name, only its number, "
+      data.addtext (ref text) (look.num2 one.branch ".")
+    }
     ui.key (200 + k)
     ui.box { w = ui.FILL, pad = 12, gap = 8, color = look.colors.button, radius = 6 } {
       ui.para text look.colors.text
