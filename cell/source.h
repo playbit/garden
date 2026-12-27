@@ -202,8 +202,9 @@ _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
  * A plan is read with every side's assets, and the caller merges those. So
  * review the plan itself, as the candidate it becomes, before trusting it.
  * DONE: 0, 1 when the candidate does not check and ERR says why, 2 when
- * an input could not be read here, SOURCE_UNLIKE when these files cannot
- * be compared by definition, and a caller compares them whole. */
+ * a side names what is not here, SOURCE_UNLIKE when these files cannot be
+ * compared by definition, or their base cannot be read any more, and a
+ * caller compares them whole. */
 enum { SOURCE_REVIEW_BASE, SOURCE_REVIEW_TARGET, SOURCE_REVIEW_SOURCE, SOURCE_REVIEW_CANDIDATE };
 struct source_review {
     uint32_t sets[4]; /* bytes of each set, zero for no candidate */

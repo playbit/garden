@@ -24,7 +24,7 @@ type Line = rec
   want int
 
 const CANDIDATE int = 4
-const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  Absent Repair Bare   "
+const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  Absent Repair Bare   Spoil  "
 
 fn who i int -> str = {
   if i <= CANDIDATE then return review_restart.who i
