@@ -1350,7 +1350,7 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
-  if branch.mode == branch.FORK then return branch.create branch.id
+  if branch.mode == branch.FORK then return if collection.older then branch.create branch.id else fs.Denied
   journal.replay ()
 }
 

@@ -3504,7 +3504,8 @@ fixture alone, build and boot `/tests/fs_project_branches.g.bin` with a fresh
 
 These are the branches a disk could have before projects had
 [branches in one history](#projects-with-branches). Use `/apps/fsbranch.g.bin`
-as the filesystem owner with an **existing** standalone project. For the first boot choose a fresh random branch ID
+as the filesystem owner with an **existing** standalone project. A fork needs
+one whose first record is from that time and is `Denied` on any other. For the first boot choose a fresh random branch ID
 (32 lowercase hex digits, excluding the all-zero ID) and pass
 `fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
