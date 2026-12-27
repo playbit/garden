@@ -65,9 +65,11 @@ fn deliver serial int, bytes str -> std.fs.Status = {
   var author = arr 2 u64
   author[0] = AUTHOR
   author[1] = 1
-  let g = sys.fs.peer.Grant { author, 1, 1000, 1999, 1 }
+  var grants = arr sys.fs.peer.GRANTS sys.fs.peer.Grant
+  grants[0] = sys.fs.peer.Grant { author, 1, 1000, 1999, 1 }
   var start = sys.fs.peer.Frame { index = serial, size = bytes.len, digest = sha256 bytes }
-  sys.fs.peer.publish g (ref start) bytes
+  var slot = 0
+  sys.fs.peer.publish grants (ref start) bytes slot
 }
 
 fn none -> buffer std.fs.Token = buffer std.fs.Token
@@ -388,6 +390,9 @@ fn unordered = {
   let x = std.fs.blobinfo 1 5 6 (sha256 "x")
   let bytes = sys.fs.revision.single (token 44)
   let d = std.fs.blobinfo 32 5 6 (sha256 bytes)
+  -- The records' author has sent these contents ahead.
+  assert sys.fs.blobs.begin 32 == sys.fs.blobs.Ok && sys.fs.blobs.append bytes == sys.fs.blobs.Ok
+  assert sys.fs.blobs.same (sys.fs.blobs.finish 5 6 true).pin.id (sha256 d)
   for i in 0..2 {
     let n = 60 + 10 * i
     assert deliver n (large n (1011 + i) 1 3 (none ()) x (if i == 0 then "early" else "late") "k") == std.fs.Ok

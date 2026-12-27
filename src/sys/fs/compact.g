@@ -21,7 +21,6 @@ fn eligible f ref Handle, info ref std.fs.FileInfo, first int -> bool = {
 
 -- Every mounted group's known set already contains all its ancestors.
 -- Visiting stamps newest first excludes redundant parents in either direction.
-
 fn include seen view u64, i int -> bool = {
   let g = ref publication.groups[i]
   let bit = u64 1 << u64 (i % 64)
@@ -150,7 +149,7 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
 
 -- Pinned readers can still name an overwritten or deleted file's old body.
 -- A save that advanced a branch also owns that entry's body, in the slots
--- from GENERATIONS on.
+-- from GENERATIONS on. The slot after those is Main's before its first save.
 fn find id std.fs.Digest -> int = {
   if !project || blobs.same id (arr 32 byte) then return -1
   for j in 0..history.len {
@@ -158,17 +157,18 @@ fn find id std.fs.Digest -> int = {
     if history[i].bodyoffset > 0 && blobs.same history[i].info.blob id then return i
     if history[i].branch != 0 && blobs.same history[i].entryblob id then return GENERATIONS + i
   }
-  -1
+  if blobs.same id collection.unsaved.id then 2 * GENERATIONS else -1
 }
 
 fn pinof i int -> blobs.Pin = {
+  if i == 2 * GENERATIONS then return collection.unsaved
   if i >= GENERATIONS then return blobs.Pin { history[i - GENERATIONS].entryblob, history[i - GENERATIONS].entry, false }
   blobs.Pin { history[i].info.blob, history[i].info.descriptor, false }
 }
 
 fn read i int, offset int, dest view byte -> blobs.Status = {
   if i >= GENERATIONS then {
-    let body = revision.single history[i - GENERATIONS].stamp
+    let body = if i == 2 * GENERATIONS then revision.encode (buffer revision.TIPS std.fs.Token) else revision.single history[i - GENERATIONS].stamp
     if offset < 0 || offset > body.len || dest.len > body.len - offset then return blobs.Integrity
     std.blit dest body[offset..offset + dest.len]
     return blobs.Ok

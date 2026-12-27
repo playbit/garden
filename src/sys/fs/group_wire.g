@@ -89,6 +89,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
 
 -- Mounted groups have no missing dependencies. Each ancestor must
 -- precede its descendant on the wire, even after a different replay order.
+-- Missing names a received group whose ancestor has yet to arrive.
 fn unpack k str, size int, extent int, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   var header = arr HEADER byte
@@ -240,6 +241,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   let decoded = if small then compact.unpack packet[0..payload] c saved ctx else unpack k payload size c saved ctx
   let receiving = k.len == 0
   if receiving && packet.len == 0 then { assert recordfinish "" == 0 }
+  if decoded == fs.Missing && !receiving then return fs.Damaged
   if decoded != fs.Ok then return decoded
   if receiving then {
     if grant.pulling != 1 || saved.grant != grant.scope || c.stamp.epoch[0] != grant.author[0] || c.stamp.epoch[1] != grant.author[1] then return fs.Denied

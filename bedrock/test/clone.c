@@ -2,6 +2,7 @@
  * drops the rest of cell.c, including dispatch and all cell machinery. */
 #include "bedrock/cell.c"
 #include "bedrock/test/trial.h"
+#include "bedrock/test/clone_trace.h"
 
 typedef int64_t decision(uint32_t kind, uint64_t held, uint64_t request);
 extern decision g_clone_rights;
@@ -14,15 +15,6 @@ static int64_t c_clone_rights(uint32_t kind, uint64_t held, uint64_t request) {
     return clone_rights(kind, &k, &s);
 }
 
-static const struct sample {
-    uint32_t kind, held;
-    uint64_t request;
-    bool     allowed;
-} trace[] = {
-#include "clone.inc"
-};
-
-#define COUNT  (sizeof trace / sizeof trace[0])
 #define PASSES 8192
 
 static int64_t compare(uint32_t kind, uint32_t held, uint64_t request) {

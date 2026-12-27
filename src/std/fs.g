@@ -319,8 +319,9 @@ fn replace s ref Session, target FileRef, expected Token -> Result = result (cal
 -- Sleep until a lookup of this file would show another revision than the
 -- one last read. Ok means reread by identity: several changes can share one
 -- wake. Any other status ends the watch: Missing means that the file left
--- the grant or was deleted. The session is busy until the wait ends, and
--- canceling the caller closes it.
+-- the grant or was deleted. With any () for a file never read, sleep until
+-- it is there, as for a link to a file that a peer has yet to deliver. The
+-- session is busy until the wait ends, and canceling the caller closes it.
 fn wait s ref Session, target FileRef, seen Token -> Status = {
   let r = call s { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
   r.status

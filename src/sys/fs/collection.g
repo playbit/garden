@@ -185,6 +185,12 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   checked
 }
 
+-- Store the record, once this instance can read all that it names.
+fn record c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status = {
+  if peer.lacking c then return std.fs.Unavailable
+  group_wire.install c saved (buffer resolver.Stamp) sync
+}
+
 -- Project the accepted events, write the record and install every open view
 -- that they change. Every projection and limit is settled before the record
 -- is written, and nothing suspends. A local author saw all that its view
@@ -213,7 +219,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let nodes, links = tree.spare ()
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   if writing then {
-    let r = group_wire.install c saved (buffer resolver.Stamp) sync
+    let r = record c saved sync
     if r != fs.Ok then return r
   }
   let start = publication.groups[groups].start
@@ -259,10 +265,11 @@ fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, grou
   if status != fs.Ok then return status
   if publication.groups.len == groups then {
     if writing then {
-      let r = group_wire.install c saved (buffer resolver.Stamp) sync
+      let r = record c saved sync
       if r != fs.Ok then return r
     }
     push history (copy saved)
+    if writing then changed ()
     return fs.Ok
   }
   let result = settle c saved groups own writing sync
@@ -344,11 +351,15 @@ fn acceptremote ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref p
 -- event, which selects no saves. No record has serial zero.
 fn born -> std.fs.Token = std.fs.Token { try decode std.fs.Epoch filesystem, 0 }
 
+-- Main's body until its first save.
+global unsaved blobs.Pin
+
 fn giveMain = {
-  var none = buffer revision.TIPS std.fs.Token
+  let d = revision.describe (buffer revision.TIPS std.fs.Token) 0 0
+  unsaved = blobs.Pin { sha256 d, d, false }
   let e = event (born ()) (buffer resolver.Stamp) true
   var changes = buffer resolver.Fact
-  let body = resolver.Value { e.stamp, revision.describe none 0 0 }
+  let body = resolver.Value { e.stamp, d }
   push changes resolver.Fact { op = resolver.Birth, id = std.fs.MAIN, fields = resolver.Fields { body = body }, parent = 1, name = "Main", rank = 1, origin = e.stamp }
   assert resolver.receive publication.groups publication.facts e changes
 }

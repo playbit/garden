@@ -310,7 +310,7 @@ fn sketch pane ref files.Browser = {
     if files.opening then ui.text (devices.summary ()) look.colors.quiet else if n == 0 then ui.text "No drawings yet" look.colors.quiet else {
       ui.list 904 { w = ui.FILL, h = ui.min 328 (n * 82) } n 82 { i =>
         let row = ref files.rows[i]
-        let j = files.attached row.id
+        let j = files.attached (files.personal row.id)
         let p = ui.press (700 + i) { row = true, h = 78, w = ui.FILL, padx = 8, gap = 12, across = ui.Center, radius = 5, hover = look.colors.hover } {
           pictures.show row.id row.revision 64
           ui.box { w = ui.FILL, gap = 6 } {

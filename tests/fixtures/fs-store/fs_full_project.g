@@ -43,11 +43,22 @@ fn opened = {
   assert (std.fs.close trunk f std.fs.SYNC (fs_client.id 2001)).status == std.fs.Full
 }
 
+-- Nobody has saved, and a reader still finds Main and its body.
+fn unsaved = {
+  var s = fs_project_branches.catalogue ()
+  fs_project_branches.names s "Main "
+  fs_client.body s "Main" "GRDNREV2"
+  var trunk = fs_project_branches.view std.fs.MAIN
+  assert (std.fs.open trunk "a" std.fs.READ (std.fs.any ())).status == std.fs.Missing
+}
+
 fn main = {
   let stage = fs_project_branches.next 1
-  let kind = if stage == 0 then sys.fs.MOUNT_PROJECT else sys.fs.MOUNT_COLLECTION
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-is-full!") kind stage 5000
-  if stage == 0 then fill () else opened ()
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-is-full!") sys.fs.MOUNT_COLLECTION stage 5000
+  if stage == 0 then {
+    unsaved ()
+    fill ()
+  } else opened ()
   fs_project_branches.done stage 1
   drop worker
 }

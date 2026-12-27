@@ -885,8 +885,9 @@ type Turn = rec open opt wchan bool, ended opt rchan bool
 global turn Turn
 global changes int
 
--- Call after a change to the visible namespace, and to end the wait of a
--- canceled session, whose select would sleep on.
+-- Call after a change to the visible namespace or a new receipt, which a peer
+-- needs too, and to end the wait of a canceled session, whose select would
+-- sleep on.
 fn changed = {
   changes = changes + 1
   turn = Turn { }
@@ -910,9 +911,10 @@ type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
+-- With no revision seen, a missing file is one that has yet to arrive.
 fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
+  if w.file <= 0 then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
@@ -925,7 +927,7 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
   let branch = views.slots[view].branch
   if branch != 0 && !views.standing branch then return Some fs.Missing
   let node = tree.byidin view w.file
-  if tree.access (copy resolved) node != fs.Ok then return Some fs.Missing
+  if tree.access (copy resolved) node != fs.Ok then return if fs.same w.seen (fs.any ()) then None else Some fs.Missing
   var trace = tree.emptytrace ()
   let followed, target = tree.follow (copy resolved) node history.len trace
   if followed != fs.Ok then return Some followed
