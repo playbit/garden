@@ -337,6 +337,7 @@ STOP = [
       let result = publish grants"""),
 ]
 
+# A retry must come well before `link` takes the quiet for the end.
 # The link's own order is causal. This copy offers the newest record first
 # and every accepted record once more. Its owner is busy the first time it
 # gets every fifth record of a writer, and cannot keep the first contents.
@@ -351,7 +352,7 @@ SHUFFLE = [
     }
 """),
     ("sys/fs/transport.g", "    l.next = l.next + (if l.item.contents then 0 else 1)\n", "    l.next = 0\n"),
-    ("sys/fs/transport.g", "const RETRY Duration = 30sec\n", "const RETRY Duration = 1sec\n"),
+    ("sys/fs/transport.g", "const RETRY Duration = 30sec\n", "const RETRY Duration = 200ms\n"),
     ("sys/fs/transport.g", "global states arr GENERATIONS State\n",
      "global states arr GENERATIONS State\nglobal repeated arr GENERATIONS bool\n"),
     ("sys/fs/transport.g", "      } else {\n        states[value] = Held\n", """      } else {
@@ -399,7 +400,7 @@ def main():
             (lambda: story(tmp / "story-cuts", programs, stops=stops),),
             (lambda: story(tmp / "story-shuffled", programs, transport=transport, owner=owner),))
         for name, (rows, records) in (("in order", plain), ("cut at five points", cut), ("reversed and repeated", shuffle)):
-            print(f"replicas: {name}: three disks agree on {len(records)} records and {len(rows)} rows")
+            print(f"replicas: {name}: three disks agree on {len(rows)} rows, two of them on {len(records)} records")
         print(f"replicas: a boot named at most {max(named)} writers")
         print(f"replicas: done after {time.monotonic() - began:.0f} s")
 

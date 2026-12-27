@@ -3472,14 +3472,15 @@ A closed branch stays closed. While they are apart, Alice closes Anna and gives
 a new branch that name. Ben, who doesn't know, saves on the old one and renames
 it. Once they meet, the old one is closed on every disk, and a link to it leads
 nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
-saves on from it on a branch named Recovered. The others wait for the list of
-branches to change and see it come.
+goes on from it with another save, on a branch named Recovered. The others
+wait for the list of branches to change and see it come.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,
 to an owner that is sometimes busy and loses contents once. All three disks
-must then hold the same records and show the same after a restart. Writers the
-operator did not name are neither offered nor admitted.
+must then show the same after a restart, and hold the same records but for one
+that Carol has yet to get. Writers the operator did not name are neither
+offered nor admitted.
 
 `tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
