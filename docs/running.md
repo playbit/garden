@@ -3539,27 +3539,34 @@ from before projects had branches. One File ID interval serves all
 branches. A [paired link](#paired-filesystem-sync) carries them to another
 disk, whichever selector each side uses.
 
-`tests/fs-local.py` boots the [branch fixture](../tests/fixtures/fs-store/fs_project_branches.g)
-six times on one disk. One writer alternates between two branches, a pin
-and both views reopen cold, and a review publishes a tested revision.
-[Another fixture](../tests/fixtures/fs-store/fs_branch_records.g) offers
+`tests/fs-local.py` boots these fixtures, each over several cold starts of
+its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
+one writer alternates between two branches and a pin reopens. In
+[fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
+merges two branches across a rename and a lost reply. In
+[fs_branch_offline](../tests/fixtures/fs-store/fs_branch_offline.g) two
+devices work apart and take each other's records in opposite orders.
+[fs_branch_records](../tests/fixtures/fs-store/fs_branch_records.g) offers
 the service malformed, hostile and concurrent records.
-`tests/fs-peer.py` mounts an existing project through Init. For the
-fixture alone, build and boot `/tests/fs_project_branches.g.bin` with a fresh
-`disk=`.
+[fs_branch_collect](../tests/fixtures/fs-store/fs_branch_collect.g) saves
+more on closed branches than its disk holds, then fills the disk and
+closes more. [fs_branch_prefix](../tests/fixtures/fs-store/fs_branch_prefix.g)
+sweeps a project that an older local branch shares files with.
+[fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
+what refused saves and copies leave behind.
+`tests/fs-peer.py` mounts an existing project through Init. For one
+fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-These are the branches a disk could have before projects had
-[branches in one history](#projects-with-branches). Use `/apps/fsbranch.g.bin`
-as the filesystem owner with an **existing** standalone project. A fork needs
-one whose first record is from that time and is `Denied` on any other. For the first boot choose a fresh random branch ID
-(32 lowercase hex digits, excluding the all-zero ID) and pass
-`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+To open a branch that an older Garden forked, use `/apps/fsbranch.g.bin`
+as the filesystem owner and pass
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
 interval for a boot without births. Use one disjoint File ID ledger for
 the whole project across all branches and writable replicas. Keep the
 branch selector alongside any FileRef that must resolve on that branch.
+There is no way to make a new one. Give the project
+[branches](#projects-with-branches) instead.
 
 To read the original common state after either side advances, boot with
 `fsids=project:PROJECT:base:BRANCH` and the same branch owner. This
@@ -3567,20 +3574,16 @@ read-only mount selects exactly the verified trunk prefix. The original
 FileRefs, alternatives and receipts from that prefix remain available.
 WAIT and edits return Denied. Both histories have the same audience.
 
-The fork retains the verified trunk through the last complete publication.
-Each mount rebuilds the shared prefix and its own suffix. Creation commits
-before clients enter. If a reply is lost or the service dies during a
-fork boot, explicitly reopen that ID to check the result. A repeated fork
-refuses an occupied ID. A branch is local to the project audience. Use
-a separate filesystem when access differs. Paired sync, branch deletion
-and pruning are unavailable for these histories.
+Each mount rebuilds the shared prefix and the branch's own suffix. Paired
+sync, branch deletion and pruning are unavailable for these histories.
 
 `tests/fs-peer.py` selects both histories through Init and checks independent
 receipts for the same Weather replacement. `tests/fs-local.py` boots the
 [branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
-on one disk. It exercises simultaneous tips, an alias, separate births,
-orphan suffix and damaged prefix checks, and cold reads of the branch
-and its shared base after both histories advance.
+on one disk. It exercises simultaneous tips, an alias, separate births, a
+damaged prefix check, and cold reads of the branch and its shared base
+after both histories advance. Both make the fork with
+[fs_prefix_fork](../tests/fixtures/fs-store/fs_prefix_fork.g).
 
 `tests/fs-replica-timing.py` times an edit on one Garden until a program on
 another has read and checked it, in both directions. It runs both guests on

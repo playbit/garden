@@ -184,7 +184,63 @@ fn exact root ref Root, digest Digest -> Status, opt Session = {
 
 -- The bytes of the revision that a branch or exact session shows now.
 fn revision s ref Session -> Status, Revision = {
-  let r = call s { op = REVISION }
+  let status, bytes = revisionof (call s { op = REVISION })
+  return status, bytes
+}
+
+-- The revision holding every save that two revisions share, for a session
+-- on the whole catalogue. Full means that its bytes would name more than
+-- three saves.
+fn common s ref Session, a str, b str -> Status, Revision = {
+  var q = Request { op = REVISION, offset = a.len, count = a.len + b.len }
+  if a.len == 0 || b.len == 0 || q.count > CHUNK then return Invalid, buffer 80 byte
+  blit q.data[0..a.len] a
+  blit q.data[a.len..q.count] b
+  let status, bytes = revisionof (call s q)
+  return status, bytes
+}
+
+-- The bytes of the revision that a branch shows, by its entry's File ID on
+-- a catalogue session. Devices that worked apart can leave an entry several
+-- assignments. This joins them, and the entry's own digest names just one.
+-- Full means more than three saves, until the next save on the branch.
+fn selected s ref Session, file int -> Status, Revision = {
+  let status, bytes = revisionof (call s { op = REVISION, offset = file })
+  return status, bytes
+}
+
+-- Make a branch select next if it still shows the reviewed revision, named
+-- by the SHA-256 of its bytes. A rename or another change that leaves the
+-- selection alone does not stop it. After a lost reply recover the request:
+-- a second publish finds another selection and refuses.
+fn publish s ref Session, target FileRef, reviewed Digest, next str, request RequestId -> Result = {
+  if request.client == 0 || request.number == 0 then return Result { status = Invalid }
+  var last = any ()
+  loop {
+    let entry = lookup s target.file
+    if entry.status != Ok then return entry
+    let _ = close s entry.file 0 { }
+    let status, bytes = selected s target.file
+    if status != Ok then return Result { status = status }
+    let shown = sha256 bytes
+    for i in 0..32 { if shown[i] != reviewed[i] then return Result { status = Conflict } }
+    if same entry.info.revision last then return Result { status = Conflict }
+    last = entry.info.revision
+    let w = replace s target last
+    if w.status == Conflict then continue
+    if w.status != Ok then return w
+    let wrote, _ = write s w.file 0 next
+    if wrote != Ok then {
+      let _ = close s w.file DISCARD ({ })
+      return Result { status = wrote }
+    }
+    let done = close s w.file SYNC request
+    if done.status != Conflict then return done
+  }
+  Result { status = Offline }
+}
+
+fn revisionof r Reply -> Status, Revision = {
   var bytes = buffer 80 byte
   if r.count < 0 || r.count > 80 then return Damaged, bytes
   for b in r.data[0..r.count] { push bytes b }

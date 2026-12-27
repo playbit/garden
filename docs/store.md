@@ -1278,6 +1278,44 @@ included, is `Full` and is not stored, whether or not that branch is open.
 So is one after which the catalogue would have had more than 1,024 entries
 besides Main, closed ones included.
 
+A record is never removed. The external body of a file is, once the store
+refuses room for a write and nothing holds the body. These hold it:
+
+- A revision that a live branch entry selects, with every save it follows.
+- A late save, with every save it follows, until it is no longer late.
+- What an open view has shown since it opened, with every save it follows.
+- A body that a session has pinned, that a copy is reading, that is going
+  out to another device or that a running cell was started from.
+- What the record being written selects. The sweep runs inside the refused
+  write, without a suspension, so nothing can select a body between its
+  check and its removal.
+
+A project whose first record is from before projects had Main gives back no
+body. A [local branch](#local-project-branches-grdnbrn1) of that time can
+share any of them, and the project's mount can't see it. No other project
+has one, except for a branch that was taken from an empty project. That is
+not protected. It loses a file whose body the project also had and gave
+back. A copy between filesystems keeps the body, so both can have one.
+
+A save whose body is gone keeps its receipt and its place in the ancestry of
+others. A new entry or an exact view that would need such a body is refused
+with `Missing`. A late save can follow saves whose bodies this device gave
+back before it arrived. It is then recovered on a device that still has
+them, and its author's is one. Another device can also fork or publish a
+revision that this one has given up. That entry is admitted, and the files
+open with `Unavailable`. So a body that is absent and that no live entry
+contains was given up. One that a live entry contains was given up before
+another device named it, was not delivered or is damage.
+
+The record at SHA-256 of `GRDNROOM` and eight zero bytes is 2 MiB of room
+that closing a branch on a full disk gives back. A save rewrites up to
+three of the store's 2 MiB blocks and is refused before that many are
+free, so without it a full project could refuse the close that would empty
+it. The next record makes it again, and any but a close is refused with
+`Full` while it can't. Its bytes mean nothing. A refused save or copy
+removes the bodies it brought. A crash between a body's record and the
+save's can leave that body without a save, which no sweep finds.
+
 ```mermaid
 flowchart LR
   subgraph J["One journal"]
@@ -1294,13 +1332,11 @@ flowchart LR
 
 ### Local project branches (GRDNBRN1)
 
-A plain project mount can select one local branch for every session.
-The all-zero 16-byte ID selects the trunk. A fork requires a fresh
-nonzero ID chosen by the operator. Opening an absent ID fails. Repeating
-a fork returns `Occupied`. A project whose first record is a `GRDNFIL9`, or
-that has none, can't be forked this way (`Denied`). After a lost reply, open the same ID to check
-whether creation committed. Keep branch IDs unique across restored disks
-and replicas, as for File ID reservations above.
+Garden makes no more of these. New work uses a
+[project with branches](#projects-with-branches-grdnfil9). A plain
+project mount can still select one existing local branch for every
+session, read it and save on it. The all-zero 16-byte ID selects the
+trunk. Opening an absent ID fails.
 
 The mount selects the branch so an existing FileRef still resolves in the
 project, including through an alias. A durable reference to a particular
@@ -1324,8 +1360,7 @@ descriptor. Slots starting at one hold ordinary file publications.
 Start with 32 zero bytes. In increasing generation order, replace the
 digest by SHA-256 of the digest followed by SHA-256 of the complete
 publication record. This includes every receipt and concurrent tip.
-After checking the trunk projection, publish the descriptor with one
-synchronous finish. It shares existing records and blobs. Reopen verifies
+The descriptor shares existing records and blobs. Reopen verifies
 the entire prefix before replaying any branch publications. A missing or
 mismatched dependency fails the mount.
 
