@@ -70,7 +70,8 @@ let agentEffort = "high"
 // tool and argument that names a file or a directory of the Mac:
 // garden_src's import and export, garden_input's file, garden_screenshot's
 // save, push, load, stage and boot (mcp.swift, graphRefusal).
-let allowedTools = ["threads", "thread_read", "thread_say", "thread_set", "src", "apps", "cells", "caps", "spaces", "tree",
+let allowedTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file",
+                    "thread_save", "src", "apps", "cells", "caps", "spaces", "tree",
                     "console", "binaries", "roots", "instances", "start", "stop", "pause", "resume", "screenshot", "pixels", "input",
                     "build", "run"]
 let refusedTools = ["boot", "halt", "stage", "try", "activate", "good", "pin", "unpin", "collect", "push", "load",
@@ -174,6 +175,9 @@ func activityWords(_ tool: String, _ input: [String: Any]) -> String {
     case "thread_read": return "reading the thread"
     case "thread_say": return (input["note"] as? Bool ?? false) ? "adding a note" : "answering"
     case "thread_set": return "naming the thread"
+    case "thread_files": return "listing " + (s("path").isEmpty ? "the branch's files" : s("path"))
+    case "thread_file": return "reading " + s("path")
+    case "thread_save": return "saving " + s("path")
     case "src":
         let op = s("operation")
         // The words garden src takes: a where first, then the name, for most.
@@ -245,6 +249,25 @@ func agentPrompt(_ t: ThreadInfo, base: String) -> String {
         - An action on a running cell or on data takes effect at once. Unless the person asked for exactly that action, ask first in the thread and stop.
         - A message that begins "About <name>:" names what the person had selected in Home when they wrote it, a definition or a namespace by its full name, or a cell: that is what "this" in the message means.
         - When you understand what the thread is about, give it a short name and a one-sentence summary with garden_thread_set.
+        - If you cannot do what is asked, say so in the thread and say why.
+        """
+}
+
+// The prompt for thread n when it is the conversation of a project's
+// branch, whose files are in no source graph.
+func projectPrompt(_ t: ThreadInfo) -> String {
+    let n = t.number
+    return """
+        A person is writing to you in Garden Home, in the conversation of a branch of their project, thread \(n) (\(t.name)). The person watches Home while you work.
+
+        Read the thread with garden_thread_read (thread \(n)). Its last messages from the person are waiting for you: do what they ask, and answer in the thread with garden_thread_say (thread \(n), author "\(agentName)"). Your answer on the output is not shown to the person; only what you say in the thread is.
+
+        - The branch is a version of the project's files with saves of its own. The person lets agents edit this one branch and can stop that at any time. Three tools reach its files, all with thread \(n): garden_thread_files lists a folder, garden_thread_file reads a file and its revision, garden_thread_save saves a whole file with the revision you read, or a new one without. Nothing else reaches them. garden_src is another tree, Garden's own source.
+        - A save shows on the person's page at once, and they may be editing the same file. If a save is refused as a conflict, read the file again, make your change in what it says now, and save that. Never put an older text back.
+        - Change only what was asked for and keep the rest of each file as it is. A file that ends in .g is written in G, Garden's language. garden_src shows Garden's own source as an example.
+        - You cannot build or run these files, so do not say that you did. Say what you changed and that you have not run it.
+        - Home shows the person what you are doing as you go, from the tools you use. Keep what you say in the thread short and plain: a few sentences. Name the files you saved.
+        - If a tool says that the person does not let agents edit, or that the branch is closed, stop, and say in the thread what you did and did not do.
         - If you cannot do what is asked, say so in the thread and say why.
         """
 }
@@ -442,7 +465,7 @@ final class AgentService {
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: harness.path!)
-        p.arguments = ["-p", agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
+        p.arguments = ["-p", t.ref.isEmpty ? projectPrompt(t) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
                        "--mcp-config", state + "/mcp.json", "--strict-mcp-config",
                        "--tools", "", "--allowedTools", allowedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--disallowedTools", refusedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
