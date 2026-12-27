@@ -4262,6 +4262,19 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       aggregate.store_value f s ptr value
       return ""
     }
+    if owning_option t item then {
+      let size = inline_size imports tree t item
+      if size == 0 then return "unsupported owner assignment"
+      let addr = s.path.slots[local]
+      let saved = aggregate.slot f s size
+      if !aggregate.transfer_bytes f s saved value size imports.clear imports.move then return "owner copy capacity"
+      if target.kind == types.Ref then {
+        if !release_value f s imports tree t item addr then return "owner release capacity"
+      } else if !release_fields f s imports tree t local addr s.path.slots[local + input.LOCALS] then return "owner release capacity"
+      if !aggregate.transfer_bytes f s addr saved size imports.clear imports.move then return "owner assignment capacity"
+      if target.kind != types.Ref then retain f s imports local item.plain
+      return ""
+    }
     if owns_fields t item then {
       let size = inline_size imports tree t item
       if size == 0 then return "unsupported owner assignment"
@@ -4317,7 +4330,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   } else {
     let member = compiler.fold.declaration tree place
     if member < 0 || imports.offsets[member].offset == 0 then return "unsupported application global"
-    if owns_fields t item then {
+    if owns_fields t item || owning_option t item then {
       let previous, _ = global_place f s imports.offsets[member] false
       let size = inline_size imports tree t item
       if size == 0 then return "unsupported owner assignment"
@@ -7266,6 +7279,9 @@ fn makes_record tree ref types.Source, n parse.Node -> bool = {
 }
 
 fn optional_record t ref types.Table, item types.Type -> bool = item.kind == types.Optional && owns_fields t (instance.outer t item.a)
+
+-- An option in place whose task or record needs a release.
+fn owning_option t ref types.Table, item types.Type -> bool = optional_record t item || item.kind == types.Optional && (instance.outer t item.a).kind == types.Task
 
 -- Collect sequence results of blocks and branches in reverse evaluation
 -- order. All of its calls copy to the same binding before leaving

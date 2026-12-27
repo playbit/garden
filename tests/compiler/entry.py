@@ -896,6 +896,25 @@ def qualify(model_dir, scanners):
                          'fn sendone tx wchan int -> int = { var b = buffer byte; push b 42; try send tx (int b[0]); 0 }\n'
                          'fn main = { var q = Queue { }; let tx, rx = channel int; '
                          'for _ in 0..96 { q.worker = Some (spawn coro sendone (clone tx)); assert try recv rx == 42 } }'),
+        # More turns than a cell has coroutines. The task that was replaced
+        # must be canceled, and the one put in must run.
+        *(("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
+           'fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+           'if let v = recv port then try send out (v + b[0]); 0 }\n'
+           'fn main = { let gate, port = channel int 1; let out, input = channel int 1; ' + first +
+           'for i in 0..300 { let old = spawn coro work (clone port) (clone out) 1000; ' + store.replace("NEW", "old") +
+           ' yield (); let new = spawn coro work (clone port) (clone out) i; ' + store.replace("NEW", "new") +
+           ' try send gate 1; assert try recv input == i + 1 }' + last + ' }')
+          for name, before, first, store, last in (
+              ("global", "global x opt task int\n", "", "x = Some NEW;", "; x = None"),
+              ("local", "", "var x = Some (spawn coro work (clone port) (clone out) 0); ", "x = Some NEW;",
+               "; assert if x then true else false"),
+              ("ref", "global x opt task int\nfn put p ref opt task int, t opt task int = { p = t }\n", "",
+               "put (ref x) (Some NEW);", ""),
+              ("record", "global x opt R\n", "", "x = Some R { i, Some NEW };", "; x = None"))),
+        ("option_retire", 'type R = rec n int, reply opt wchan int\nglobal x opt R\n'
+                          'fn main = { let tx, rx = channel int; x = Some R { 1, Some tx }; x = Some R { 2, None }; '
+                          'if let _ = recv rx then panic "open" }'),
         ("record_retire", 'type R = rec reply opt wchan int\n'
                           'type State = rec r R\n'
                           'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
