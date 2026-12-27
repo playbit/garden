@@ -25,11 +25,10 @@ fn trailer link ref collection.Link, form int -> buffer byte = {
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
   if let body = c.inlinebody then return compact.install c saved ctx body sync
   var deps = buffer std.fs.Token
-  var tail = buffer byte
   let tagged = collection.active && !c.link.plain
+  let tail = if tagged then trailer (ref c.link) 7 else buffer byte
   if collection.active then {
     for k in 0..c.deps.len { push deps c.deps[c.deps.len - 1 - k] }
-    if tagged then tail = trailer (ref c.link) 7
   } else for dep in ctx {
     push deps (publication.token dep)
   }
