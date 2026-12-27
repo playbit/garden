@@ -2138,8 +2138,8 @@ that on. The page has room for at most 48 rows. Open questions come first,
 and answering some shows the next.
 
 Two things stop a review: an alias among the project's files, and a file
-with two unmerged saves in one version. The page names the file and the
-version that has it. A review cannot be discarded yet. After Anna's
+with several versions in one branch. The page names the file and the
+version that has it. **Show File** leads to such a file's page. A review cannot be discarded yet. After Anna's
 branch was closed its unfinished reviews are under **Closed branch**.
 
 **Run** on a version's page looks once more, so that a save from a moment
@@ -2167,6 +2167,46 @@ Home gave that one file, and only the review writes to Main. Finishing a
 review replaces no running program. Choosing one as the replacement for
 an installed program is a separate step that Home does not have yet.
 Home knows what it started until it starts again.
+
+Ann and Ben change `notes.txt` on one branch while they cannot reach each
+other. Once they meet again the project has both saves and the file has no
+text of its own. The branch's page lists every such file, also one in a
+folder, and **Run** and a review stop at it. The file's page shows each
+version with its time and size, in the same room and with the same buttons.
+Home does not say which is newer or better. Their order comes from their
+bytes, so it is the same for everybody.
+
+```mermaid
+sequenceDiagram
+  participant H as Home
+  participant P as Project's cell
+  participant F as Project
+  H->>P: the versions of notes.txt on Anna
+  P->>F: every current save of the file
+  P-->>H: Ann's text, Ben's text, and revision R that has both
+  Note over F: Cleo's save arrives
+  H->>P: keep Ben's, if the file still is at R
+  F-->>P: it is not
+  P-->>H: somebody saved since
+  H->>P: the versions of notes.txt
+  P-->>H: three texts, and revision S
+```
+
+- **Keep This...** saves that version again, whatever kind of file it is.
+- **Edit This...** opens the text editor with that text. Saving there
+  settles the file even if the text is unchanged. When the file is already
+  open there, the editor asks whether to keep the draft.
+
+Either is one save that names the versions it was shown, so it replaces
+those and no others. The rest stay in the project's history. A drawing can
+be looked at first as the one save that it was. Of any other file that is
+no text the page says so, and shows its time, size and the beginning of its
+hash. People who saved the same bytes made one version. Home shows up to
+four versions and settles no file that has more.
+
+A branch can also be apart when nobody changed the same file. Then the
+next save in any of its files joins the two sets of saves. Until then it
+cannot run.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and

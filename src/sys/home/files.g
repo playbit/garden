@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20 | NewBranch#21 | RenameBranch#22 | CloseBranch#23 | NewProject#24
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20 | NewBranch#21 | RenameBranch#22 | CloseBranch#23 | NewProject#24 | KeepVersion#25
 
 type Entry = rec
   view int,
@@ -251,7 +251,7 @@ fn measure = {
   }
 }
 
-fn branching action Action -> bool = action == NewBranch || action == RenameBranch || action == CloseBranch
+fn branching action Action -> bool = action == NewBranch || action == RenameBranch || action == CloseBranch || action == KeepVersion
 
 fn ask pane ref Browser, action Action = {
   if busy || opening && action != Browse then return
@@ -664,6 +664,7 @@ fn editor pane ref Browser = {
     NewBranch => "New branch from what is saved here"
     RenameBranch => "Rename this branch for everyone"
     CloseBranch => "Close this branch for everyone?"
+    KeepVersion => "Keep the marked version?"
     _ => "Rename"
   }
   ui.box { row = true, w = ui.FILL, padx = 10, pady = 8, gap = 10, across = ui.Center, color = look.colors.window } {
@@ -691,7 +692,7 @@ fn editor pane ref Browser = {
     if frame.front () == pane.window then for i in 0..ui.keyn {
       if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true
     }
-    let submit = if pane.editing == CloseBranch then {
+    let submit = if pane.editing == CloseBranch || pane.editing == KeepVersion then {
       ui.rect { w = ui.FILL }
       false
     } else ui.latin.field 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = 2 } look.colors.text (if pane.editing == OpenLink then "Paste a link (Command-V)" else "Name") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
@@ -703,7 +704,7 @@ fn editor pane ref Browser = {
       if requester == pane.window then status = std.fs.Ok
       ui.letgo ()
       ui.again ()
-    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == CloseBranch then "Close Branch" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
+    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == CloseBranch then "Close Branch" else if pane.editing == KeepVersion then "Keep Version" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
   }
 }
 

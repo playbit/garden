@@ -24,10 +24,12 @@ type Start = rec
 
 -- The three digests name the revisions the report is about. rows says how
 -- many rows are in the memory, their texts after them. stopped names what
--- stopped the review, and there the version that has it.
+-- stopped the review, file is its ID when it is a file with several versions,
+-- and there the version that has it.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
+  file int,
   there Version,
   memory opt cap Memory,
   size int,
@@ -345,7 +347,10 @@ fn report root ref std.fs.Root, status std.fs.Status -> Report = {
   var e = Report { status = status, candidate = current.candidate, rows = rows.len, more = more, finished = over }
   let stopped = review.project.stopped[0..review.project.stopped.len]
   for b in stopped[0..look.fit stopped 128] { push e.stopped b }
-  if status == fs.Conflict then e.there = holder ()
+  if status == fs.Conflict then {
+    e.there = holder ()
+    e.file = apart.stopper stopped
+  }
   if current.source.size > 0 then e.source = sha256 (review.record.bytes current.source)
   if over then {
     let one, main = branch.showing root current.target.file

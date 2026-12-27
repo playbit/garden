@@ -560,7 +560,7 @@ fn info id int -> str = {
   let n = node id
   if n.listing == Gone then return "No longer in this version"
   if !granted n.view then return "No access"
-  if n.entry.conflict then return "Two saved versions"
+  if n.entry.conflict then return "Several versions"
   if exact n.view then return "Read only"
   let i = files.attached (files.target n.entry)
   if i >= 0 then return if files.sheets[i].unsaved then "Unsaved" else if files.sheets[i].scene != 0 then "Open" else "Running"
@@ -582,7 +582,8 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
-      review.standing n.view
+      if granted n.view then apart.standing pane n.view
+      review.standing pane n.view
       versions.runlist pane n.view
     }
   }
@@ -638,8 +639,13 @@ fn previewing -> bool = {
 fn file pane ref files.Browser, id int, w int = {
   use std.ui
   let n = node id
+  if !n.entry.desktop then apart.check pane n.view n.entry.id
+  let several = apart.several pane n.view n.entry.id
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
-    if looked id then {
+    if several then {
+      apart.view pane w
+      files.rule ()
+    } else if looked id then {
       if !seen.drawing then ui.box { w = ui.FILL, pad = 20, gap = 12 } {
         ui.para seen.text[0..seen.shown] look.colors.text
         if seen.size > seen.shown then ui.para "Only the beginning is shown here." look.colors.quiet
@@ -665,7 +671,7 @@ fn file pane ref files.Browser, id int, w int = {
     }
     ui.box { w = ui.FILL, padx = 20, gap = 8 } {
       ui.para (state n.view) look.colors.quiet
-      launch.refusal pane.window
+      if !several then launch.refusal pane.window
     }
   }
 }

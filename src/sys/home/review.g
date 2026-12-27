@@ -210,7 +210,7 @@ fn filled r ref worker.Report -> bool = {
 fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v].merged && !views.all[v].closed && !job.working && target v >= 0
 
 -- Whether the first branch has what this one saved.
-fn standing v int = {
+fn standing pane ref files.Browser, v int = {
   let main = target v
   if views.exact v || !views.granted v || main < 0 || main == v || views.all[v].source != views.PERSONAL then return
   var text = buffer 512 byte
@@ -219,10 +219,10 @@ fn standing v int = {
   std.ui.para text look.colors.text
   if waits v then std.ui.para "Comparing the two versions..." look.colors.quiet
   if job.source != v || job.view != 0 then return
-  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble views.all[main].name views.all[v].name
+  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble pane views.all[main].name views.all[v].name
 }
 
-fn trouble into str, branch str = {
+fn trouble pane ref files.Browser, into str, branch str = {
   use std.fs std.ui
   let r = ref job.report
   if r.status == fs.Ok then return
@@ -238,7 +238,7 @@ fn trouble into str, branch str = {
   if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then try again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => "Somebody saved this file meanwhile, or it has two saved versions. If it has two, open it there and save the one to keep. Then try again."
+    fs.Conflict => "This file has more than one version, or somebody saved it a moment ago. Its page shows what is there. Settle it if it has several, then try again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
@@ -248,6 +248,12 @@ fn trouble into str, branch str = {
     _ => "The project did not answer. Try again to go on from where it was."
   })
   ui.para text look.colors.text
+  if r.status == fs.Conflict then apart.lead pane 7 (match r.there {
+    worker.Main => target job.source
+    worker.Source => job.source
+    worker.Result => job.view
+    _ => -1
+  }) r.file r.stopped
 }
 
 -- ---- The review's page ----
@@ -328,7 +334,7 @@ fn page pane ref files.Browser, v int, w int = {
       ui.para "Comparing..." look.colors.quiet
       return
     }
-    trouble into branch
+    trouble pane into branch
     status v into branch
     for pass in 0..2 {
       var any = false
