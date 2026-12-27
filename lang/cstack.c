@@ -503,9 +503,13 @@ static void vemit_call(struct emitter* em, uint32_t n, const char* dst, uint32_t
             return;
         }
     }
+    em->kept_call = 0;
     xcall(em, n, p); /* the result, on a stack of the callee (lang.md 3) */
     if (p[0] != 0) {
         copy_line(em, want, dst, p);
+        if (em->kept_call == n) {
+            eline(em, "g_give(g_kept);");
+        }
     }
 }
 

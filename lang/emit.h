@@ -172,7 +172,8 @@ struct emitter {
     uint32_t     level_count;
     uint32_t     statement; /* the innermost of each kind */
     uint32_t     scope;
-    uint32_t     bind_node;          /* the node lang/roots.c keyed the next binding's item by */
+    uint32_t     kept_call; /* the call whose result's stacks are in g_kept, yet to be owned */
+    uint32_t     bind_node; /* the node lang/roots.c keyed the next binding's item by */
     uint32_t     seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
     uint8_t      dropfn[TYPES_MAX];  /* g_drop: 1 visiting, 2 declared or defined */
     uint8_t      okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */

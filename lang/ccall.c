@@ -218,8 +218,7 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
     }
     temp_init(em, r, call, out);
     if (result_slots(em, r)) {
-        char var[CX_MAX];
-        eline(em, "%s |= g_kept;", level_var(em, em->statement, var));
+        em->kept_call = n;
     }
 }
 

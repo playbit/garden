@@ -79,8 +79,8 @@ identical input. The [host driver](../lang/main.c) and the
 Every variable-size value [takes its data stack when it is
 made](stacks.md#5-which-stack-a-value-takes). What it left to do:
 
-- Give back a call's result when the caller has copied it, not when the
-  statement ends. A statement of several such calls holds both copies now.
+- Give back a tuple result's stacks when the caller has copied it, not when
+  the statement ends, as the C path does for any other result.
 - In native G, give back temporaries and arrays before the function returns,
   as the C path does. A coroutine that waits holds them until then.
 - Move a result to its owner in the C path instead of copying it. Native G

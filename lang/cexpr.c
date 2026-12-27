@@ -1423,7 +1423,12 @@ static void xraw(struct emitter* em, uint32_t n, char* out) {
                 xnew(em, n, out); /* a new value: a result, Some, or an empty buffer */
                 return;
             }
+            em->kept_call = 0;
             xcall(em, n, out);
+            if (em->kept_call == n) {
+                char var[CX_MAX];
+                eline(em, "%s |= g_kept;", level_var(em, em->statement, var));
+            }
             return;
         case N_CONS:
             if (varsize(em, t)) {
