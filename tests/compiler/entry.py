@@ -2013,7 +2013,6 @@ def qualify(model_dir, scanners):
     stored += ("records",)
     frozen(catalog.FIRST, Path("src"), "tests.compiler.device.main")
     frozen(catalog.LOANS, Path("src"), "tests.display_lend.main")
-    frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("job_caller", Path("src"), "tests.compiler.job.main")
     frozen("funded_parent", Path("src"), "tests.funded_parent.main")
@@ -2255,10 +2254,12 @@ fn main = {
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
 
-    # The source and checked paths number the Packet and Event
-    # descriptors differently. Compare whole images across stages.
-    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
-    source_cases = {"compiler.sized": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
+    # The source and checked paths number some descriptors of these
+    # differently. Compare whole images across stages.
+    source_cases = {}
+    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main")):
+        root, pack, _, _ = snapshot.freeze(Path("src"), program)
+        source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
         source_cases.update(scalars)
@@ -2275,6 +2276,7 @@ fn main = {
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("global_record", Path("tests/compiler/global_record.g").read_text()),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2397,7 +2399,7 @@ fn main = {
                 assert binary == expected["hello", target]
 
         test.session(rebuild, parent=driver, batch=True)
-        del cases["driver"]
+        del source_cases["driver"]
         print("source-built driver linked hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = home / "job_caller.bin"
@@ -2482,6 +2484,7 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
+                          "global_record": b"record: 1 7 5, 2 7 1\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
