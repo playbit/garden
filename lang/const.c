@@ -748,6 +748,73 @@ static void check_const_rec(struct checker* ck, uint32_t d, uint32_t t) {
     def->type = t;
 }
 
+/* ---- a value as text ---------------------------------------------------- */
+
+static void scalar_text(const struct checker* ck, uint32_t t, uint64_t bits, struct out* out) {
+    uint32_t s = type_scalar(ck, t);
+    if (type_is_float(s)) {
+        double v;
+        char   text[NUM_G17_MAX];
+        memcpy(&v, &bits, sizeof v);
+        num_shortest(v, s == TY_F32, text);
+        out_put(out, text);
+    } else if (s == TY_BOOL) {
+        out_put(out, bits ? "true" : "false");
+    } else if (type_is_unsigned(s)) {
+        out_printf(out, "%llu", (unsigned long long)bits);
+    } else {
+        out_printf(out, "%lld", (long long)bits);
+    }
+}
+
+static void node_text(const struct checker* ck, uint32_t n, struct out* out) {
+    uint32_t tok = at(ck, n)->tok;
+    out_bytes(out, tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
+}
+
+static void field_text(struct checker* ck, uint32_t t, uint64_t v, struct out* out) {
+    char name[DEF_STR_MAX];
+    switch (const_field(ck, t)) {
+        case CF_SCALAR: scalar_text(ck, t, v, out); break;
+        case CF_BOUND:
+            if (v == 0) {
+                out_put(out, "\"\"");
+            } else {
+                node_text(ck, (uint32_t)v, out);
+            }
+            break;
+        case CF_PROG:
+            out_put3(out, "prog", v ? " " : "", v ? def_str(ck, ck->gnodes[v].def, name) : "");
+            break;
+        default: break; /* check_const_rec passes no other */
+    }
+}
+
+bool const_text(struct checker* ck, uint32_t d, struct out* out) {
+    const struct def* def = &ck->defs[d];
+    if (def->kind != D_CONST || def->state != DS_DONE || !def->type || def->type == TY_ERR) {
+        return false;
+    }
+    if (ck->types[def->type].kind == TY_REC) {
+        const uint64_t* v = &ck->cfields[def->value];
+        const char*     before = "{ ";
+        for (uint32_t f = rec_fields(ck, def->type); f != 0; f = at(ck, f)->next, before = ", ") {
+            out_put(out, before);
+            node_text(ck, f, out);
+            out_put(out, " = ");
+            field_text(ck, field_type(ck, f), *v++, out);
+        }
+        out_put(out, before[0] == ',' ? " }" : "{ }");
+    } else if (is_str_type(ck, def->type)) {
+        uint32_t n = (uint32_t)def->value;
+        out_put(out, at(ck, n)->kind == N_BLOB ? "blob " : "");
+        node_text(ck, n, out);
+    } else {
+        scalar_text(ck, def->type, def->value, out);
+    }
+    return true;
+}
+
 /* ---- the definition ----------------------------------------------------- */
 
 /* The constant's type, then its value typed against it as any expression

@@ -162,6 +162,10 @@ static struct checker* review_proposed(void* context, const struct edit_group* g
     return p->g->ck;
 }
 
+_Static_assert(
+    (int)EDIT_KIND_WRITTEN == SOURCE_REVIEW_WRITTEN && (int)EDIT_KIND_VALUE == SOURCE_REVIEW_VALUE,
+    "Source sends these kinds as lang numbers them");
+
 /* ---- items --------------------------------------------------------------- */
 
 static void review_put(
@@ -469,6 +473,13 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     if (review_read(&p, DIRECTORY_CHECKED))
         return graph_end(g, 1);
     review_programs(g, p.first_file);
+    edit_values(
+        (struct edit_snapshot[4]){
+            pins[0], pins[1], pins[2], { .ck = g->ck, .first_file = p.first_file } },
+        g->passes,
+        review_emit,
+        NULL,
+        review_work.group);
     if (review_read(&p, DIRECTORY_UNRESOLVED)
         || run_tree(g->ck, g->passes, &(struct out){ review_quiet, NULL }))
         return graph_end(g, 1);

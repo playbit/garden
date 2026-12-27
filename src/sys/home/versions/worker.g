@@ -1,0 +1,102 @@
+-- One version of a project, run from exactly its files. The cell reads
+-- them, asks Source for the programs among them, and starts one. Nothing
+-- is saved, published or installed.
+type Start = rec
+  root std.fs.Root,
+  revision std.fs.Digest,
+  program buffer 128 byte,
+  line relay.Line,
+  reports wchan Report
+
+-- status is of reading the files, and stopped names the one that stopped
+-- it. programs has the program that ran, or a full name a line when a
+-- person has to choose.
+type Report = rec
+  status std.fs.Status,
+  stopped buffer 128 byte,
+  ran bool,
+  programs buffer 1024 byte,
+  said buffer 1024 byte
+
+fn main start Start = {
+  var s = start
+  let _ = send s.reports (run (ref s))
+}
+
+fn run start ref Start -> Report = {
+  use std.fs sys.review.project
+  let status, grant = fs.exact (ref start.root) start.revision
+  if status != fs.Ok then return Report { status = status }
+  var s = try grant
+  var files = buffer byte
+  let read = project.read (ref s) true (ref files)
+  if read != fs.Ok then return stopped read
+  var port = if let p = relay.open (ref start.line) then p else return Report { status = fs.Full }
+  var program = start.program
+  if program.len == 0 then {
+    var plain = buffer byte
+    let again = project.read (ref s) false (ref plain)
+    if again != fs.Ok then return stopped again
+    let found = programs (ref port) plain
+    if found.programs.len == 0 then return found
+    let line = first found.programs
+    if line == 0 || line + 1 < found.programs.len then return found
+    program = buffer 128 byte
+    for b in found.programs[0..line] { push program b }
+  }
+  var r = Report { }
+  let digest = sha256 files
+  var sent = 0
+  loop {
+    let answer = relay.ask (ref port) (std.gateway.preview program files digest sent)
+    sent = std.gateway.next sent files.len
+    if sent == files.len then {
+      r.ran = answer >= 0
+      if r.ran then for b in program {
+        push r.programs b
+      } else note (ref r) (if sys.review.said.len > 0 then sys.review.said else refused answer)
+      return r
+    }
+    if answer != std.gateway.SOURCE_CONTINUE then return Report { status = fs.Unavailable }
+  }
+}
+
+-- The files were built and the program was not started. A desktop whose
+-- gateway cannot start programs answers INVALID.
+fn refused answer int -> str = {
+  if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and run again." else "This was built, but it could not be started. Run again to retry."
+}
+
+fn stopped status std.fs.Status -> Report = {
+  var r = Report { status = status }
+  let name = sys.review.project.stopped[0..sys.review.project.stopped.len]
+  for b in name[0..look.fit name 128] { push r.stopped b }
+  r
+}
+
+fn note r ref Report, text str = { for b in text[0..look.fit text 1024] { push r.said b } }
+
+fn first names str -> int = {
+  for i in 0..names.len { if names[i] == 10 then return if i <= 128 then i else 0 }
+  0
+}
+
+-- A version against itself has no questions, and Source names its programs.
+fn programs port ref relay.Port, files str -> Report = {
+  use sys.review
+  review.reset ()
+  for side in 0..4 { review.give side files }
+  if !relay.compare port { } then return Report { status = std.fs.Unavailable }
+  var r = Report { }
+  if review.outcome == review.Compared then {
+    var pos = 0
+    while pos < review.programs.len {
+      let n = first review.programs[pos..review.programs.len]
+      if n == 0 || r.programs.len + n + 1 > 1024 then break
+      for b in review.programs[pos..pos + n + 1] { push r.programs b }
+      pos = pos + n + 1
+    }
+    if r.programs.len == 0 then note (ref r) "This version has no program that opens a window."
+  } else note (ref r) review.said
+  r
+}
