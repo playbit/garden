@@ -23,6 +23,9 @@ from desktop.recovery import caption_menu, select_window, show_home
 NAME = "draw" + uuid.uuid4().hex[:8]
 CONSOLE = BUILD / (NAME + ".console")
 HOME = "_build/programs/sys/home/drawings.g.bin"
+# The development image keeps its test programs in the guest's memory, over
+# 200 MiB that an installed Garden has for its compiler.
+MEMORY = "mem=2304"
 
 
 def garden(op, *args):
@@ -43,7 +46,7 @@ def wait_console(marker, timeout=155):
 
 
 def boot(launcher=HOME, *extra, fs="_build/apps/fs.g.bin"):
-    garden("boot", "offscreen=1", "network=0", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
+    garden("boot", "offscreen=1", MEMORY, "network=0", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
            "clipboard=4", "fs=5",
            *extra, launcher, "_build/apps/gateway.g.bin",
            "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin",
@@ -590,7 +593,7 @@ fn main = {{
     program(tree, "seed", home)
     label = str(home.relative_to(ROOT))
     volume = "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin"
-    garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1", volume,
+    garden("boot", "offscreen=1", MEMORY, "network=0", "service=0", "gateway=0", "source=1", volume,
            "_build/apps/gateway.g.bin", "_build/apps/source.bin", label)
     wait_console("seeded sessions", 15)
     garden("halt")
@@ -653,7 +656,7 @@ def run(out, tree, origin):
         pixel = png(path)
         return bytes(c for j in range(y, y+512) for i in range(x, x+512) for c in pixel(i, j))
 
-    garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
+    garden("boot", "offscreen=1", MEMORY, "network=0", "service=0", "gateway=0", "source=1",
            "_build/apps/gateway.g.bin", "_build/apps/source.bin")
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("c", "tests", ".base"))
     other_opener(tree)

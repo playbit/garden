@@ -1,4 +1,4 @@
--- run: garden:1/branch/7/100/E1q2BhfCHU9MojrfvT7uZu
+-- run: garden:1/branch/9223372036854775807/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: garden:1/branch/12/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: garden:1/revision/ELEP5yHwhGUtCdYZ9o3WocA3pUHMJciK6JCtckqu6ijS/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: home_links: ok
@@ -78,16 +78,16 @@ fn main = {
   let project = try decode arr 16 byte "identity-project"
   let revision = sha256 "R100"
   let grants, _ = channel fs.Attach 1
-  let main = views.admit { filesystem = project, branch = 7 } "Weather" "Main" fs.Root { clone grants }
+  let main = views.admit { filesystem = project, branch = fs.MAIN } "Weather" "Main" fs.Root { clone grants }
   let draft = views.admit { filesystem = project, branch = 12 } "Weather" "Draft" fs.Root { clone grants }
   let pin = views.admit { filesystem = project, revision = revision } "Weather" "R100" fs.Root { clone grants }
   assert main == 1 && draft == 2 && pin == 3 && views.exact pin && !views.exact draft
   for v in 1..4 {
-    let text = links.text views.Target { v, 100 }
+    let text = links.text views.all[v].selector 100
     print text "\n"
     if let link = links.parse text then {
       assert link.file == 100 && views.find link.selector == v
-      assert ap.equal (links.text views.Target { views.find link.selector, link.file }) text
+      assert ap.equal (links.text link.selector link.file) text
     } else panic "a link Home wrote was refused"
   }
   assert !views.equal views.Target { main, 100 } views.Target { draft, 100 }
@@ -109,7 +109,7 @@ fn main = {
   for _ in 0..4096 { push blank 10 }
   assert views.lines blank == views.LINES && views.lines "one\ntwo" == 7 && views.lines "" == 0
   let pane = files.bywindow home.frame.FILES
-  let first = links.text views.Target { draft, 100 }
+  let first = links.text views.all[draft].selector 100
   let _ = std.ui.set (ref pane.field) pane.input first
   assert links.open pane == fs.Ok && files.choice.view == draft && files.choice.id == 100
   assert data.discuss project 12 "Weather" "Draft" "make the sky grey"
@@ -125,7 +125,7 @@ fn main = {
   assert other == 4 && links.open pane == fs.Missing
   assert views.admit { filesystem = project, branch = 12 } "Weather" "Sensor fix" fs.Root { clone grants } == draft
   assert links.open pane == fs.Ok && files.choice.view == draft
-  let whole = links.text views.Target { main, 100 }
+  let whole = links.text views.all[main].selector 100
   for n in 0..whole.len {
     if let link = links.parse whole[0..n] then assert views.find link.selector < 0
   }

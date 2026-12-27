@@ -73,6 +73,7 @@ type Handle = rec
 -- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
 -- the revision chain from the publication. A save on a branch keeps that
 -- branch's File ID with the descriptor and blob of its entry's new body.
+-- A small body stays here, since a store lookup takes milliseconds.
 type Saved = rec
   info std.fs.FileInfo,
   request std.fs.RequestId,
@@ -82,7 +83,8 @@ type Saved = rec
   session int,
   closed std.fs.Token,
   sync bool,
-  bodyoffset int,
+  small bool,
+  body arr compact.LIMIT byte,
   branch int,
   entry std.fs.BlobInfo,
   entryblob std.fs.Digest
@@ -911,15 +913,24 @@ fn nextchange now ref Turn -> rchan bool = {
 }
 
 -- What a session keeps of its request while it waits.
-type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
+-- The listing is a handle of its own when it waits for the entries of a folder.
+type Wait = rec
+  filesystem arr 16 byte,
+  file int,
+  seen std.fs.Token,
+  listing std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
 -- With no revision seen, a missing file is one that has yet to arrive.
+-- A listing is looked up only after the access check, which can yield while a
+-- sweep releases the handles. Its wait also ends when an alias that led to the
+-- folder, or the folder itself, has another target.
 fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 then return Some fs.Invalid
-  if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
+  let entries = !fs.same w.listing (fs.any ())
+  if w.file < 0 || entries == (w.file > 0) then return Some fs.Invalid
+  if !entries && !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
   if access != fs.Ok then return Some access
@@ -930,6 +941,14 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
   }
   let branch = views.slots[view].branch
   if branch != 0 && !views.standing branch then return Some fs.Missing
+  if entries then {
+    let i = slot owner w.listing
+    if i < 0 || files[i].mode != fs.LIST then return Some fs.Invalid
+    let f = ref files[i]
+    if tree.access (copy resolved) f.node != fs.Ok then return Some fs.Missing
+    if tree.checktrace (copy resolved) f.chain f.generation != fs.Ok || tree.nodes[f.node].aliasversion > f.generation then return Some fs.Ok
+    return if tree.listsame f.node f.generation history.len then None else Some fs.Ok
+  }
   let node = tree.byidin view w.file
   if tree.access (copy resolved) node != fs.Ok then return if fs.same w.seen (fs.any ()) then None else Some fs.Missing
   var trace = tree.emptytrace ()
@@ -1029,7 +1048,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
           if pin then {
             if initial && port.access == fs.ReadOnly then snapshot = true else reply.status = fs.Denied
           } else if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else if request.op == fs.WAIT then {
-            asked = Wait { request.filesystem, request.offset, request.expected }
+            asked = Wait { request.filesystem, request.offset, request.expected, request.file }
             waits = true
             break
           } else reply = if request.op == fs.REVISION then if request.mode == fs.LATE then latereply view scope request else revisionreply view port.scope request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper

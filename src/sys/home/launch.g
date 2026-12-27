@@ -82,7 +82,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str 
     hash = sourceof text_editor.main
     let reply, result = channel starter.Started 1
     started = Some result
-    job = Some (spawn coro run { root = Some (clone root.tx), target = target, name = label, reply = reply })
+    job = Some (spawn coro run { root = Some (clone root.tx), view = views.scope view, target = target, name = label, reply = reply })
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }

@@ -1700,7 +1700,8 @@ void graph_attach(
     g->now_ms = now_ms;
     g->r0 = -1;
     g->r1 = -1;
-    kvt_attach(&g->t, s);
+    if (s)
+        kvt_attach(&g->t, s);
     g->unit_mem = work + l.unit;
     g->ck = (struct checker*)(void*)work;
     g->passes = (char*)(g->ck + 1);
@@ -1754,6 +1755,8 @@ int graph_valid(struct graph* g) {
 static int readers_begin(struct graph* g) {
     g->closure_kept = false;
     graph_source_begin(g);
+    if (!g->s)
+        return 1;
     g->r0 = kv_begin_read(g->s, 0);
     g->r1 = kv_begin_read(g->s, 1);
     if (g->r0 < 0 || g->r1 < 0) {
