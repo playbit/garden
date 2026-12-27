@@ -1501,6 +1501,17 @@ struct StageResult {
     let us: UInt64
 }
 
+// A request to init, asked again for a minute while it answers BUSY. It has
+// a program built for a cell then, and takes nothing of any other request.
+private func patientRequest(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws -> (records: [(type: UInt32, payload: [UInt8])], result: Int64) {
+    let until = portNow() + 60_000_000_000
+    while true {
+        let answer = try request(c, type, payload)
+        if answer.result != SYS_E_BUSY || portNow() >= until { return answer }
+        usleep(100_000)
+    }
+}
+
 // A root into the trial slot: Bedrock's and init's binaries and the roles'
 // (compositor, gateway, replicator, source, gpu, home; the gateway required), each a
 // hash in the cache or a file pushed first. The line is the roles in that
@@ -1513,7 +1524,7 @@ func stage(_ c: Connection, bedrock: String, initBinary: String, roles: [(key: S
     let line = Array(words.joined(separator: " ").utf8)
     if line.count >= BOOT_LINE_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_LINE_MAX - 1)") }
     let start = DispatchTime.now().uptimeNanoseconds
-    let (records, result) = try request(c, AGENT_STAGE, bedrockHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
+    let (records, result) = try patientRequest(c, AGENT_STAGE, bedrockHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOBINARY: throw Failure("the binary cache lacks a binary the root names: push it first")
@@ -1803,7 +1814,7 @@ func push(_ c: Connection, binary: String) throws -> PushResult {
     var at = 0
     while true {
         let end = min(at + piece, bytes.count)
-        let (records, result) = try request(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
+        let (records, result) = try patientRequest(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
         switch result {
         case INIT_E_TOOBIG: throw Failure("the running instance rejected \(binary) because \(bytes.count) bytes exceed its binary size limit")
         case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, or the store has no room for the bytes, so \(binary) has no room: garden unpin binaries, then garden collect")
