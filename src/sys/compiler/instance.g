@@ -2095,7 +2095,7 @@ fn printable t ref types.Table, tree ref types.Source, frame ref Frame, arg pars
     let source = stored_loan t tree value access
     if source != 0 then {
       let item = t.loans[int source - 1]
-      let alternatives = if item.prior == 0 || item.callee != 0 then u32 0 else print_places t tree frame.arg locals frame.held
+      let alternatives = if !chosen t source || item.callee != 0 then u32 0 else print_places t tree frame.arg locals frame.held
       frame.held = loan t { source = source, live = frame.held, first_closed = u16 (locals.len + 1), alternatives = alternatives, by_address = inline }
     }
   }
@@ -3269,6 +3269,13 @@ fn choice_result t ref types.Table, tree ref types.Source, value u32, access Acc
     }
   }
   yielded t tree value access
+}
+
+-- Whether several arms or results gave a loan. A field read in place
+-- keeps the choice it was read from.
+fn chosen t ref types.Table, source u32 -> bool = {
+  let item = t.loans[int source - 1]
+  item.prior != 0 || item.field != 0 && item.source != 0 && t.loans[int item.source - 1].prior != 0
 }
 
 -- A choice and a tuple keep the one common root, if any.
@@ -5576,8 +5583,7 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
       }
     } else if reference t value then {
       let source = stored_loan t tree value (copy access)
-      let root = if source == 0 then 0 else whole_root t locals source (pointee t value)
-      if root != 0 && root == int (access.root & PARTIAL - 1) then access.loan = loan t { source = source, field = byte position }
+      if source != 0 && whole_root t locals source (pointee t value) != 0 then access.loan = loan t { source = source, field = byte position }
     }
   }
   let _ = join_use t ty t.uses.len
