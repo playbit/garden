@@ -1,6 +1,7 @@
 /* List what a merge did and what it asks, against the candidate a person
  * may have edited since. Every comparison is of one definition's written
  * bytes and its resolved full form, never of what it reaches. */
+#include <stdio.h>
 #include <string.h>
 #include "lang/edit_review.h"
 #include "lib/sha256.h"
@@ -54,6 +55,11 @@ static struct edit_piece trimmed(const struct unit* u, uint32_t start, uint32_t 
     return (struct edit_piece){ u->src + start, end - start };
 }
 
+/* What a file has from an entry to the next. */
+static struct edit_piece entry_text(const struct unit* u, const struct file* f, uint32_t n) {
+    return trimmed(u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
+}
+
 /* The same bytes edit_merge moves, with the attached comments. */
 static struct edit_piece written(const struct review* r, uint32_t side, uint32_t d) {
     if (!d)
@@ -61,23 +67,56 @@ static struct edit_piece written(const struct review* r, uint32_t side, uint32_t
     const struct checker* ck = r->ck[side];
     const struct unit*    u = ck->u;
     const struct file*    f = &u->files[ck->defs[d].file];
-    uint32_t              n = ck->defs[d].node;
-    return trimmed(u, edit_start(u, f, n), edit_start(u, f, u->nodes[n].next));
+    return entry_text(u, f, ck->defs[d].node);
+}
+
+static const struct file* file_at(const struct review* r, uint32_t side, const char* path) {
+    if (!r->ck[side])
+        return NULL;
+    const struct unit* u = r->ck[side]->u;
+    for (uint32_t i = r->first[side]; i < u->file_count; i++) {
+        char own[DEF_STR_MAX + 10];
+        if (edit_path(own, u, u->files[i].ns) && !strcmp(own, path))
+            return &u->files[i];
+    }
+    return NULL;
+}
+
+/* The first entry after the leading comment. */
+static uint32_t entry(const struct unit* u, const struct file* f) {
+    uint32_t n = f->entries;
+    return n && u->nodes[n].kind == N_FREE ? u->nodes[n].next : n;
 }
 
 static struct edit_piece header(const struct review* r, uint32_t side, const char* path) {
-    if (!r->ck[side])
+    const struct file* f = file_at(r, side, path);
+    if (!f)
         return (struct edit_piece){ 0 };
     const struct unit* u = r->ck[side]->u;
-    for (uint32_t i = r->first[side]; i < u->file_count; i++) {
-        const struct file* f = &u->files[i];
-        char               own[DEF_STR_MAX + 10];
-        if (!edit_path(own, u, f->ns) || strcmp(own, path))
+    return trimmed(u, f->src_off, edit_start(u, f, entry(u, f)));
+}
+
+static bool same_piece(struct edit_piece a, struct edit_piece b) {
+    return a.len == b.len && (!a.len || !memcmp(a.bytes, b.bytes, a.len));
+}
+
+/* The copy of a heading in a side's file, counted from 1, or none. */
+static struct edit_piece heading(
+    const struct review* r,
+    uint32_t             side,
+    const char*          path,
+    struct edit_piece    text,
+    uint32_t             copy) {
+    const struct file* f = file_at(r, side, path);
+    if (!f)
+        return (struct edit_piece){ 0 };
+    const struct unit* u = r->ck[side]->u;
+    for (uint32_t n = entry(u, f); n; n = u->nodes[n].next) {
+        if (u->nodes[n].kind != N_FREE)
             continue;
-        uint32_t n = f->entries;
-        if (n && u->nodes[n].kind == N_FREE)
-            n = u->nodes[n].next;
-        return trimmed(u, f->src_off, edit_start(u, f, n));
+        struct edit_piece p = entry_text(u, f, n);
+        if (same_piece(p, text) && !--copy)
+            return p;
     }
     return (struct edit_piece){ 0 };
 }
@@ -118,7 +157,8 @@ static void send(struct review* r, struct sha256* key) {
     r->report(r->arg, &item);
 }
 
-/* The definition name, whose three states the caller has. */
+/* The definition name. Its states on the three sides are in the key, but
+ * for REBOUND. */
 static bool definition(
     struct review* r, enum edit_kind kind, const char* name, uint8_t states[3][32]) {
     struct sha256 key;
@@ -127,7 +167,8 @@ static bool definition(
     begin(&key);
     for (uint32_t s = 0; s < 3; s++) {
         item.piece[s] = written(r, s, find(r, s, name));
-        add(&key, states[s], 32);
+        if (states)
+            add(&key, states[s], 32);
     }
     uint32_t d = find(r, EDIT_CANDIDATE, name);
     item.piece[EDIT_CANDIDATE] = written(r, EDIT_CANDIDATE, d);
@@ -146,25 +187,41 @@ static bool alternatives(const struct review* r, const char* name, uint8_t state
 
 /* ---- conflicts ----------------------------------------------------------- */
 
-static bool conflict(struct review* r, const struct edit_conflict* c) {
-    if (!c->header) {
-        uint8_t states[3][32];
-        return alternatives(r, c->name, states)
-            && definition(r, EDIT_KIND_CONFLICT, c->name, states);
-    }
+/* A comment that is a file's own. copy is 0 for the leading one, and else
+ * tells apart headings with the same bytes. */
+static void comment(
+    struct review*          r,
+    enum edit_kind          kind,
+    const char*             path,
+    const struct edit_piece piece[4],
+    uint32_t                copy) {
     struct sha256 key, holds;
-    item = (struct edit_item){ .kind = EDIT_KIND_CONFLICT, .header = true };
-    strcpy(item.name, c->name);
+    item = (struct edit_item){ .kind = kind, .header = true };
+    strcpy(item.name, path);
     begin(&key);
+    if (copy)
+        add(&key, &copy, sizeof copy);
     sha256_init(&holds);
     for (uint32_t s = 0; s < 4; s++) {
-        struct edit_piece p = item.piece[s] = header(r, s, c->name);
+        struct edit_piece p = item.piece[s] = piece[s];
         uint8_t           present = p.bytes != NULL;
         add(s < 3 ? &key : &holds, &present, 1);
         add(s < 3 ? &key : &holds, p.bytes, p.len);
     }
     sha256_final(&holds, item.holds);
     send(r, &key);
+}
+
+static bool conflict(struct review* r, const struct edit_conflict* c) {
+    if (!c->header) {
+        uint8_t states[3][32];
+        return alternatives(r, c->name, states)
+            && definition(r, EDIT_KIND_CONFLICT, c->name, states);
+    }
+    struct edit_piece piece[4];
+    for (uint32_t s = 0; s < 4; s++)
+        piece[s] = header(r, s, c->name);
+    comment(r, EDIT_KIND_CONFLICT, c->name, piece, 0);
     return true;
 }
 
@@ -354,17 +411,151 @@ static bool same_words(const struct review* r, uint32_t a, uint32_t x, uint32_t 
     }
 }
 
-static bool same_piece(struct edit_piece a, struct edit_piece b) {
-    return a.len == b.len && !memcmp(a.bytes, b.bytes, a.len);
+/* A definition, a constructor or a builtin, which is there for everyone. */
+static bool stands(const struct review* r, uint32_t side, const char* name) {
+    return names_any(r->ck[side], name) || sys_lookup(name, (uint32_t)strlen(name));
+}
+
+static bool everywhere(const struct review* r, const char* name) {
+    for (uint32_t s = 0; s < 3; s++)
+        if (!stands(r, s, name))
+            return false;
+    return true;
+}
+
+static bool is_word(const struct unit* u, uint32_t i) {
+    return u->toks[i].kind == T_LOWER || u->toks[i].kind == T_UPPER;
+}
+
+/* Token b goes on with the name that token a is in: no space between. */
+static bool goes_on(const struct unit* u, uint32_t a, uint32_t b) {
+    return (u->toks[a].kind == T_DOT) != (u->toks[b].kind == T_DOT)
+        && u->toks[a].off + u->toks[a].len == u->toks[b].off
+        && (u->toks[a].kind == T_DOT ? is_word(u, b) : is_word(u, a));
+}
+
+struct tok_span {
+    uint32_t first, last;
+};
+
+/* The first and last token of the dotted name with token i. */
+static struct tok_span dotted(const struct unit* u, uint32_t i, uint32_t first, uint32_t end) {
+    struct tok_span s = { i, i };
+    while (s.first > first && goes_on(u, s.first - 1, s.first))
+        s.first--;
+    while (s.last + 1 < end && goes_on(u, s.last, s.last + 1))
+        s.last++;
+    if (u->toks[s.last].kind == T_DOT)
+        s.last--;
+    return s;
+}
+
+/* Whether some side has another answer for a name than what it means, in a
+ * namespace or one around it, and one of the two is not in every revision.
+ * The name can go on with fields, so each beginning of it counts. */
+static bool answered(
+    const struct review* r, uint32_t ns, const char* name, const char* meant, bool known) {
+    const struct unit* u = r->ck[EDIT_CANDIDATE]->u;
+    char               scope[DEF_STR_MAX], full[2 * DEF_STR_MAX];
+    ns_str(u, ns, scope, sizeof scope);
+    for (;;) {
+        int n = snprintf(full, sizeof full, "%s%s%s", scope, scope[0] ? "." : "", name);
+        for (char* end = full + n; end; end = strrchr(full + (size_t)n - strlen(name), '.')) {
+            *end = 0;
+            if (!strcmp(full, meant))
+                continue;
+            for (uint32_t s = EDIT_OURS; s <= EDIT_CANDIDATE; s++)
+                if (stands(r, s, full) && !(known && everywhere(r, full)))
+                    return true;
+        }
+        if (!scope[0])
+            return false;
+        char* dot = strrchr(scope, '.');
+        *(dot ? dot : scope) = 0;
+    }
+}
+
+/* Put the namespace that a use before token i binds to the first word of
+ * name in its place. *at is where that use stands, and the next search
+ * goes on before it, since a use can name an earlier one. */
+static bool used(const struct unit* u, uint32_t first, uint32_t* at, char* name, uint32_t max) {
+    uint32_t    found = 0, words = 0;
+    const char* dot = strchr(name, '.');
+    size_t      head = dot ? (size_t)(dot - name) : strlen(name);
+    for (uint32_t i = first; i < *at; i++) {
+        if (u->toks[i].kind == T_USE)
+            words = 1;
+        else if (
+            words && u->toks[i].kind != T_LOWER && u->toks[i].kind != T_DOT
+            && u->toks[i].kind != T_FULL)
+            words = 0;
+        if (!words || u->toks[i].kind != T_LOWER || u->toks[i].len != head
+            || memcmp(u->src + u->toks[i].off, name, head) || goes_on(u, i, i + 1))
+            continue;
+        found = i;
+    }
+    if (!found)
+        return false;
+    struct tok_span s = dotted(u, found, first, found + 1);
+    char            rest[DEF_STR_MAX];
+    uint32_t        start = u->toks[s.first].off;
+    snprintf(rest, sizeof rest, "%s", name + head);
+    int n = snprintf(
+        name,
+        max,
+        "%.*s%s",
+        (int)(u->toks[found].off + u->toks[found].len - start),
+        u->src + start,
+        rest);
+    *at = s.first;
+    return n > 0 && (uint32_t)n < max && !u->toks[s.first].full;
+}
+
+/* A person's own text says which definition it meant only by a name. Ask
+ * when the name has a second answer, which it may have meant when it was
+ * written. A full name has none. */
+static bool ambiguous(const struct review* r, uint32_t d) {
+    struct checker*    ck = r->ck[EDIT_CANDIDATE];
+    const struct unit* u = ck->u;
+    struct edit_piece  p = written(r, EDIT_CANDIDATE, d);
+    uint32_t           stop = (uint32_t)(p.bytes - u->src) + p.len;
+    uint32_t           first = u->nodes[ck->defs[d].node].tok, end = first;
+    while (end < u->tok_count && u->toks[end].off < stop)
+        end++;
+    for (uint32_t i = first + 1; i < end; i++) {
+        const struct tok* t = &u->toks[i];
+        uint32_t          x = u->tok_def[i];
+        struct tok_span   s = dotted(u, i, first + 1, end);
+        char              name[DEF_STR_MAX], meant[DEF_STR_MAX];
+        if (x >= ck->def_count || u->tok_local[i] || u->toks[s.first].full)
+            continue;
+        if (!x && (t->kind != T_LOWER || s.first != s.last || !sys_lookup(u->src + t->off, t->len)))
+            continue;
+        uint32_t start = u->toks[s.first].off,
+                 len = u->toks[s.last].off + u->toks[s.last].len - start;
+        if (len >= sizeof name)
+            continue;
+        memcpy(name, u->src + start, len);
+        name[len] = 0;
+        if (x)
+            def_str(ck, x, meant);
+        else
+            strcpy(meant, name);
+        bool     known = everywhere(r, meant);
+        uint32_t at = i;
+        do {
+            if (answered(r, ck->defs[d].ns, name, meant, known))
+                return true;
+        } while (used(u, first, &at, name, sizeof name));
+    }
+    return false;
 }
 
 /* A caller nobody edited can bind to a name the other side added. Compare
  * the candidate with the sides that wrote its exact text, and only when
- * there is none with those that wrote the same words. */
-static int rebound(struct review* r, const char* name) {
-    uint32_t d = find(r, EDIT_CANDIDATE, name);
-    if (!d)
-        return 0;
+ * there is none with those that wrote the same words. The rest is a
+ * person's own. */
+static int rebound(struct review* r, uint32_t d, const char* name) {
     struct edit_piece mine = written(r, EDIT_CANDIDATE, d);
     for (uint32_t exact = 1;; exact--) {
         bool wrote = false;
@@ -384,8 +575,66 @@ static int rebound(struct review* r, const char* name) {
                 return same < 0 ? -1 : 0;
             wrote = true;
         }
-        if (wrote || !exact)
-            return wrote;
+        if (wrote)
+            return true;
+        if (!exact)
+            return ambiguous(r, d);
+    }
+}
+
+/* The kind of a change that a merge takes without asking, or 0. */
+static enum edit_kind settled(bool ours, bool theirs, bool both) {
+    return ours && theirs ? (both ? EDIT_KIND_BOTH : 0)
+         : ours           ? EDIT_KIND_OURS
+         : theirs         ? EDIT_KIND_THEIRS
+                          : 0;
+}
+
+static void commented(
+    struct review* r, const char* path, const struct edit_piece piece[4], uint32_t copy) {
+    enum edit_kind kind = settled(
+        !same_piece(piece[EDIT_BASE], piece[EDIT_OURS]),
+        !same_piece(piece[EDIT_BASE], piece[EDIT_THEIRS]),
+        same_piece(piece[EDIT_OURS], piece[EDIT_THEIRS]));
+    if (kind)
+        comment(r, kind, path, piece, copy);
+}
+
+/* A file's leading comment and its headings, which are no definition's. */
+static void comments(struct review* r) {
+    for (uint32_t side = EDIT_BASE; side <= EDIT_THEIRS; side++) {
+        const struct unit* u = r->ck[side]->u;
+        for (uint32_t i = r->first[side]; i < u->file_count; i++) {
+            const struct file* f = &u->files[i];
+            char               path[DEF_STR_MAX + 10];
+            struct edit_piece  piece[4];
+            if (!edit_path(path, u, f->ns))
+                continue;
+            bool seen = false;
+            for (uint32_t s = 0; s < 4; s++) {
+                seen |= s < side && file_at(r, s, path);
+                piece[s] = header(r, s, path);
+                if (!piece[s].len)
+                    piece[s].bytes = NULL;
+            }
+            if (!seen)
+                commented(r, path, piece, 0);
+            for (uint32_t n = entry(u, f); n; n = u->nodes[n].next) {
+                if (u->nodes[n].kind != N_FREE)
+                    continue;
+                struct edit_piece text = entry_text(u, f, n);
+                uint32_t          copy = 1;
+                for (uint32_t k = entry(u, f); k != n; k = u->nodes[k].next)
+                    copy += u->nodes[k].kind == N_FREE && same_piece(entry_text(u, f, k), text);
+                seen = false;
+                for (uint32_t s = 0; s < 4; s++) {
+                    piece[s] = heading(r, s, path, text, copy);
+                    seen |= s < side && piece[s].bytes;
+                }
+                if (!seen)
+                    commented(r, path, piece, copy);
+            }
+        }
     }
 }
 
@@ -399,23 +648,24 @@ static bool changes(struct review* r) {
                 continue;
             if (!alternatives(r, name, states))
                 return false;
-            bool ours = memcmp(states[EDIT_BASE], states[EDIT_OURS], 32) != 0;
-            bool theirs = memcmp(states[EDIT_BASE], states[EDIT_THEIRS], 32) != 0;
-            bool both = memcmp(states[EDIT_OURS], states[EDIT_THEIRS], 32) == 0;
-            if ((ours != theirs || (ours && both))
-                && !definition(
-                    r,
-                    !theirs ? EDIT_KIND_OURS
-                    : !ours ? EDIT_KIND_THEIRS
-                            : EDIT_KIND_BOTH,
-                    name,
-                    states))
-                return false;
-            int other = rebound(r, name);
-            if (other < 0 || (other && !definition(r, EDIT_KIND_REBOUND, name, states)))
+            bool           ours = memcmp(states[EDIT_BASE], states[EDIT_OURS], 32) != 0;
+            bool           theirs = memcmp(states[EDIT_BASE], states[EDIT_THEIRS], 32) != 0;
+            bool           both = memcmp(states[EDIT_OURS], states[EDIT_THEIRS], 32) == 0;
+            enum edit_kind kind = settled(ours, theirs, both);
+            if (kind && !definition(r, kind, name, states))
                 return false;
         }
     }
+    struct checker* ck = r->ck[EDIT_CANDIDATE];
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        char name[DEF_STR_MAX];
+        if (!declared(r, EDIT_CANDIDATE, d))
+            continue;
+        int other = rebound(r, d, def_str(ck, d, name));
+        if (other < 0 || (other && !definition(r, EDIT_KIND_REBOUND, name, NULL)))
+            return false;
+    }
+    comments(r);
     return true;
 }
 

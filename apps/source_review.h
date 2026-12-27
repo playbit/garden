@@ -400,13 +400,23 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     if (!graph_begin(g))
         return graph_end(g, 2);
     static const char* const sides[] = { "base", "target", "source", "candidate" };
-    for (uint32_t i = 0; i < 3; i++) {
-        int status = review_pin(g, p.sets[i], i, &pins[i]);
-        if (status) {
-            out_printf(g->err, "source: the %s cannot be read by definition\n", sides[i]);
-            return graph_end(g, status == 2 || dependency_missing ? 2 : SOURCE_UNLIKE);
-        }
+    /* A side waits for what it names, also when another cannot be read.
+     * The base is history, which nobody can repair, so without it the files
+     * are compared whole. */
+    static const uint8_t order[] = { EDIT_OURS, EDIT_THEIRS, EDIT_BASE };
+    bool                 unlike = false;
+    for (uint32_t n = 0; n < 3; n++) {
+        uint32_t i = order[n];
+        int      status = review_pin(g, p.sets[i], i, &pins[i]);
+        if (!status)
+            continue;
+        out_printf(g->err, "source: the %s cannot be read by definition\n", sides[i]);
+        if (i != EDIT_BASE && (status == 2 || dependency_missing))
+            return graph_end(g, 2);
+        unlike = true;
     }
+    if (unlike)
+        return graph_end(g, SOURCE_UNLIKE);
     bool planned = !p.sets[SOURCE_REVIEW_CANDIDATE].len;
     p.candidate = p.sets[SOURCE_REVIEW_CANDIDATE];
     if (planned) {
