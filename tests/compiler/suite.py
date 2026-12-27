@@ -225,12 +225,10 @@ def layouts():
                 parts.append("  exit 0")
             parts.append("}")
         path.write_text("\n".join(parts) + "\n")
+        lines = tuple(f"{i} {i + 7}" for i in range(56, -1, -8))
         if extra:
-            error = "E026 nest7:0 Stacks 65 stacks, the limit is 64\n"
-            yield Case("layout.limit65", (path,), error=error, code=1)
-        else:
-            lines = tuple(f"{i} {i + 7}" for i in range(56, -1, -8))
-            yield Case("layout.limit64", (path,), lines)
+            lines = ("nest7:17 all 64 data stacks hold a value", FAULT)
+        yield Case(f"layout.limit{64 + extra}", (path,), lines)
 
 
 def access(elf):

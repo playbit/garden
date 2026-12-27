@@ -35,7 +35,7 @@ fn places f ref Func, s ref Builder, count int = {
 -- The runtime takes a global's number, or the address of a local place.
 fn home f ref Func, s ref Builder, k int -> int = {
   if k < s.globals then return literal f s k
-  let id = if k >= input.STACKS then k - input.STACKS else k
+  let id = k - s.globals
   if id < 0 || id >= s.homes then {
     s.failed = 4
     return 0
@@ -240,7 +240,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
     }
   }
   if dest > input.STACKS then put s (mapped f s p dest) else {
-    put s (home f s (s.private_base + dest - 1))
+    put s (home f s (dest - 1))
     if source < 0 then {
       put s (literal f s (if p.claim != 0 && p.table.types[ty].kind == layout.GROW then 1 else 0))
       if !claim f s p.stack 2 ty then return false
@@ -368,7 +368,7 @@ fn mapped f ref Func, s ref Builder, p ref input.Program, dest int -> int = {
 -- pointer to each owned buffer or array. Copy the header before
 -- changing pointers so the original binding remains usable.
 fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64, old int -> bool = {
-  copy_parts f s p.table p.tuple_part p.clear p.move s.private_base ty slots old
+  copy_parts f s p.table p.tuple_part p.clear p.move 0 ty slots old
 }
 
 fn copy_parts f ref Func, s ref Builder, table ref layout.Table, symbol int, clear int, move int, base int, ty int, slots u64, old int -> bool = {

@@ -30,7 +30,7 @@ fn place f ref Func, s ref Builder, p ref input.Program, ty int, dest int, src i
     put s ptr
     return true
   }
-  local f s p.desc p.place ty (s.private_base + dest - 1) src
+  local f s p.desc p.place ty (dest - 1) src
 }
 
 fn local f ref Func, s ref Builder, desc int, symbol int, ty int, slot int, src int -> bool = {

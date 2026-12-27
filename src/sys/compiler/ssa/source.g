@@ -162,7 +162,6 @@ type TaskPlan = rec
   member u32,
   owned_result int,
   drops int,
-  stacks int,
   name int,
   child int,
   payload u32,
@@ -4733,7 +4732,7 @@ fn children f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
   for id in 2..imports.plans.len {
     let plan = imports.plans[id]
     if plan.child == 0 then continue
-    var sig = input.Signature { stacks = plan.stacks, task_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
+    var sig = input.Signature { child_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
     var slots = plan.slots
     if !tasks.dispatch f s imports.start boot id sig plan.width slots then return false
     if plan.child > input.CHILD_NAMED && imports.rootread != 0 then {
@@ -4816,7 +4815,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     return ""
   }
   let dst = aggregate.slot f s 16
-  var sig = input.Signature { task_name = plan.name, reads = plan.reads }
+  var sig = input.Signature { child_name = plan.name, reads = plan.reads }
   var slots = plan.slots
   if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.width slots then return "cell spawn capacity"
   ""
@@ -4856,9 +4855,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   if count > 8 then return "coroutine argument capacity"
   var args = arr 8 u32
   var widths = arr 8 int
-  var destinations = arr 8 int
   var records = arr 8 int
-  var arrays = 0
   var arg = call.b
   var p = t.items[int signature].a
   var slots = count
@@ -4871,13 +4868,9 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       let element = stride_of t (instance.outer t formal.a)
       if element == 0 then return "unsupported coroutine array"
       widths[i] = element
-      destinations[i] = arrays
-      arrays = arrays + 1
     } else if stack_record t (instance.outer t formal.a) then {
       records[i] = int imports.descriptors[int (instance.outer t formal.a).plain]
       if records[i] < layout.FIRST then return "missing task record"
-      destinations[i] = arrays
-      arrays = arrays + 1
     } else if owns_fields t (instance.outer t formal.a) || optional_handle t (instance.outer t formal.a) || optional_record t (instance.outer t formal.a) then {
       let size = inline_size imports tree t (instance.outer t formal.a)
       if size == 0 then return "unsupported coroutine owner"
@@ -4901,9 +4894,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let stride = if result.kind == types.Array then stride_of t result else if width == 0 then 0 else -1 - slots
   let owners = tasks.drops f s imports.plans[target].drops
   let first = if direct then take s else aggregate.literal f s 0
-  let plan = imports.plans[target]
-  var sig = input.Signature { stacks = plan.stacks, task_name = plan.name }
-  let task = tasks.launch f s imports.newtask sig target first owners stride width imports.task_bytes
+  let task = tasks.launch f s imports.newtask target first owners stride width imports.task_bytes
   if task == 0 then return "coroutine capacity"
   if parts then {
     let tuple = t.items[int result.plain]
@@ -4931,13 +4922,13 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let size = widths[count - 1 - i]
     if size == 0 && s.extra[s.count] != 0 then {
       slots = slots - 1
-      if !tasks.bind_word f s imports.taskarg task slots s.extra[s.count] 0 0 then return "coroutine argument capacity"
+      if !tasks.bind_word f s imports.taskarg task slots s.extra[s.count] 0 then return "coroutine argument capacity"
     }
     slots = slots - 1
     let j = count - 1 - i
     if records[j] != 0 then {
-      if !tasks.bind_record f s imports.taskrecord task slots value destinations[j] imports.desc records[j] then return "coroutine record capacity"
-    } else if !tasks.bind_word f s imports.taskarg task slots value destinations[j] size then return "coroutine argument capacity"
+      if !tasks.bind_record f s imports.taskrecord task slots value imports.desc records[j] then return "coroutine record capacity"
+    } else if !tasks.bind_word f s imports.taskarg task slots value size then return "coroutine argument capacity"
   }
   put s task
   ""
@@ -6867,7 +6858,7 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   "missing inline target"
 }
 
--- A growable buffer stays on the stack its expression filled. A copy into the
+-- A growable buffer stays on the stack its expression filled, since a copy into the
 -- frame would hold only its length.
 fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes view u32, step Step, n parse.Node -> str = {
   let payload = if n.b == 0 then types.Type { } else instance.outer t (select_port t inferred[int n.a]).a

@@ -500,8 +500,6 @@ static uintptr_t reserve_fixed(struct task* t, size_t bytes) {
 
 int64_t app_coro_spawn(
     uint64_t            entry,
-    uint32_t            plan,
-    const char*         name,
     int64_t             stride,
     const struct drops* owners,
     uint32_t            width,
@@ -536,8 +534,6 @@ int64_t app_coro_spawn(
     *t = (struct task){
         .generation = t->generation + 1, .top = top, .canceled = tasks[current].canceled
     };
-    (void)plan;
-    (void)name;
     t->result_stride = stride;
     t->regs.sp = top;
     t->regs.x[0] = entry;
@@ -560,7 +556,7 @@ int64_t app_coro_spawn(
 
 /* A spawn cannot yield between creating the task and binding its
  * arguments. Copy each array before the caller can change it. */
-void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int64_t stride) {
+void app_coro_arg(int64_t h, uint32_t index, uint64_t value, int64_t stride) {
     struct task* t = task_of(h);
     cell_assert(t && t->state == READY && index < 8);
     if (!stride) {
@@ -574,7 +570,6 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int6
         t->regs.x[index + 1] = sp;
         return;
     }
-    (void)slot;
     t->regs.x[index + 1] = (uintptr_t)task_copy(&t->kept, (const int64_t*)(uintptr_t)value, stride);
 }
 
@@ -593,12 +588,10 @@ void app_task_record(
     int64_t              h,
     uint32_t             index,
     const void*          value,
-    uint32_t             slot,
     const struct layout* table,
     uint32_t             type) {
     struct task* t = task_of(h);
     cell_assert(t && t->state == READY && index < 8);
-    (void)slot;
     t->regs.x[index + 1] = (uintptr_t)task_place(&t->kept, table, type, value);
 }
 
@@ -2051,7 +2044,6 @@ int64_t app_child(
     uint64_t                    tag,
     uint64_t                    shape,
     uint64_t                    entry,
-    uint32_t                    plan,
     const char*                 name,
     const uint8_t*              schema,
     uint32_t                    length,
@@ -2108,7 +2100,6 @@ int64_t app_child(
     memcpy(args + after, payload + at * 8 + size, (n - after) * 8);
     cell_event_done();
     child_entry = entry;
-    (void)plan;
     child_name = name;
     return 1;
 }

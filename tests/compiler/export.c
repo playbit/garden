@@ -351,8 +351,7 @@ struct writer {
     uint32_t                   nglobals;
     uint32_t                   globals[GLOBALS];
     uint32_t                   graph[CALLEES];
-    uint32_t                   stack_plan[CALLEES], relative[CALLEES], rel_base;
-    uint32_t                   active;
+    uint32_t                   base, homes; /* of this body's values, and how many it numbers */
     uint32_t                   ntypes;
     uint32_t                   types[UNSUPPORTED];
     uint32_t                   ntuples;
@@ -948,17 +947,16 @@ static bool layout(struct writer* w) {
     return !ck->errors;
 }
 
-/* A nonzero destination is the checked data stack index plus one. The
- * checker gives each concrete instance its own base and assigns slots
- * to parameters, bindings and materialized temporaries. */
+/* A nonzero destination is a place plus one. The globals have the first
+ * places. A function numbers its own from there, and an inlined call
+ * numbers above its caller, as in src/sys/compiler/ssa/source.g. */
 static uint32_t destination(struct writer* w, uint32_t n) {
     if (!w->program)
         return 0;
     uint32_t i = stack_item(w->st, w->instance, n);
     if (!i || w->st->items[i].stack == NO_STACK)
         return 0;
-    uint32_t base = w->stack_plan[w->active] ? w->rel_base : w->st->ginfo[w->instance].base;
-    return base + w->st->items[i].stack + 1;
+    return w->st->globals + w->base + w->st->items[i].stack + 1;
 }
 
 /* lang/roots.c colors tuple leaves separately. Its bit set is in
@@ -968,7 +966,7 @@ static uint64_t tuple_slots(struct writer* w, uint32_t n, bool binding) {
     for (uint32_t i = info->items; i; i = w->st->items[i].next) {
         const struct item* it = &w->st->items[i];
         if (it->node == n && it->parts && (it->tok != 0) == binding) {
-            uint32_t base = w->stack_plan[w->active] ? w->rel_base : info->base;
+            uint32_t base = w->st->globals + w->base;
             if (base >= 64 || (base && it->parts >> (64 - base)))
                 return 0;
             return it->parts << base;
@@ -1151,7 +1149,7 @@ static bool record_binding(struct writer* w, const struct node* e, enum op op, e
     uint32_t dest = op == PARAM || op == LET ? destination(w, n) : 0;
     w->destination[w->ids] = dest;
     w->declared[w->ids] = type;
-    if (dest && w->stack_plan[w->active] && e->kind == N_LET && nodes[e->b].kind == N_CALL) {
+    if (dest && e->kind == N_LET && nodes[e->b].kind == N_CALL) {
         uint32_t t = w->ck->ntype[e->b], b = builtin_of(w->ck, e->b);
         if (b && sys_at(b)->special == SB_EMPTY && w->ck->types[t].kind == TY_VEC
             && !is_holder(w->st, t))
@@ -2068,30 +2066,13 @@ static bool send_raw(struct writer* w, const struct node* e) {
         && record(w, e, BUILTIN, BOOL, SEND_RAW, how * 65536u + wire_type(w, t));
 }
 
-static uint32_t callee(struct writer* w, uint32_t d, uint32_t g, enum op op) {
-    /* A suspended caller retains its own stack range. As in lang/co.c,
-     * an inlined call uses the following range. A non-suspending ordinary
-     * call still uses the graph's static base. A function can occur in
-     * both contexts, with different data-stack addresses. */
-    uint32_t plan = 0, relative = 0;
-    if (op == SPAWN || op == SPAWN_CELL) {
-        uint32_t need = w->st->co->rneed[g];
-        if (need)
-            plan = need * 256 + w->st->count;
-    } else if (w->stack_plan[w->active] && co_inlined(w->st->co, g)) {
-        plan = w->stack_plan[w->active];
-        relative = w->rel_base + w->st->ginfo[w->instance].need;
-    }
+static uint32_t callee(struct writer* w, uint32_t d, uint32_t g) {
     uint32_t i = 0;
-    while (i < w->nentry
-           && (w->entry[i] != d || w->graph[i] != g || w->stack_plan[i] != plan
-               || w->relative[i] != relative))
+    while (i < w->nentry && (w->entry[i] != d || w->graph[i] != g))
         i++;
     if (i == w->nentry) {
         if (!w->program || i == CALLEES)
             return 0;
-        w->stack_plan[i] = plan;
-        w->relative[i] = relative;
         w->graph[i] = g;
         w->entry[w->nentry++] = d;
     }
@@ -2127,7 +2108,7 @@ static bool prelude_print(struct writer* w, const struct node* e) {
         uint32_t d = names_find(ck, NS_ROOT, fn, (uint32_t)strlen(fn));
         if (!d || ck->defs[d].kind != D_FN)
             return false;
-        uint32_t id = callee(w, d, inst_of_def(w->em, d), CALL);
+        uint32_t id = callee(w, d, inst_of_def(w->em, d));
         if (!id)
             return false;
         if (i < count) {
@@ -2829,11 +2810,10 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     bool      nonlocal = w->return_from;
     if (!captured)
         check_instance(ck, g);
-    /* In a suspended root the callee and its callbacks use consecutive
-     * ranges above the caller's live values, as in lang/ccall.c. */
-    uint32_t relative = w->rel_base;
-    if (w->stack_plan[w->active])
-        w->rel_base += w->st->ginfo[saved].need;
+    uint32_t base = w->base;
+    w->base += w->st->ginfo[saved].need;
+    if (w->homes < w->base + w->st->ginfo[g].need)
+        w->homes = w->base + w->st->ginfo[g].need;
     w->instance = g;
     struct inline_frame frame = { w->caller, w->local, w->depth, w->inline_floor };
     w->caller = &frame;
@@ -2883,7 +2863,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     w->inline_floor = floor;
     w->inline_prepared = prepared;
     w->instance = saved;
-    w->rel_base = relative;
+    w->base = base;
     w->caller = frame.parent;
     w->inline_depth--;
     w->top = saved_top;
@@ -2910,7 +2890,7 @@ static bool direct(
     uint64_t           shape) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
-    uint32_t           id = callee(w, d, g, op);
+    uint32_t           id = callee(w, d, g);
     if (!id)
         return false;
     if (op == SPAWN_CELL) {
@@ -3351,7 +3331,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest, 
         return false;
     /* A unit block carries no storage out. Offer only private buffers
      * with no borrow hold or outstanding stored-tuple source. */
-    if (w->ck->ntype[n] == TY_UNIT && w->stack_plan[w->active])
+    if (w->ck->ntype[n] == TY_UNIT)
         for (uint32_t k = mark + 1; k <= w->depth; k++) {
             uint32_t id = w->local[k];
             if (w->offer[id] && !record(w, &nodes[n], STACK_IDLE, UNIT, 0, w->destination[id]))
@@ -4797,8 +4777,8 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     const struct node* fn = &ck->u->nodes[ck->defs[d].node];
     const struct type* sig = &ck->types[ck->defs[d].type];
     uint32_t           g = w->graph[id - 1];
-    w->active = id - 1;
-    w->rel_base = w->relative[w->active];
+    w->base = 0;
+    w->homes = w->st->ginfo[g].need;
     w->instance = g;
     if (ck->defs[d].nvars) {
         if (!g)
@@ -4819,8 +4799,9 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     w->top = fn->c;
     bool scrub = w->program && fn->flags == NF_SCRUB;
     if (!fn->c || (fn->flags && !scrub)
-        || !record(w, fn, FN, result, id, scrub ? 128 : w->stack_plan[id - 1]))
+        || !record(w, fn, FN, result, id, 0))
         return false;
+    uint32_t head = w->count - 1;
     if (w->program) {
         uint32_t tok = ck->defs[d].tok;
         if (!text(w, fn, NAME, STR, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
@@ -4871,6 +4852,12 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
          || (w->program && result == UNIT && w->bytes[8 + (w->count - 1) * 16] != RETURN))
         && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
         return false;
+    /* The places are known only once every inlined call is written. */
+    uint32_t places = w->st->globals + w->homes;
+    if (places > SYS_DATA_STACKS_MAX)
+        return false;
+    if (w->program)
+        put32(w->bytes + 8 + 16 * head + 8, places * 2 + scrub);
     return record(w, fn, END_FN, UNIT, 0, 0);
 }
 

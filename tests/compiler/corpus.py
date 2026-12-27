@@ -45,8 +45,7 @@ def freeze(case, scratch):
 
 # Build errors with a reachable main. The file checker can also diagnose
 # unrelated declarations outside the closure supplied to this compiler.
-REFUSALS = {"lang.build_lend_local", "lang.build_persist_prog", "lang.build_prog_bind",
-            "layout.limit65"}
+REFUSALS = {"lang.build_lend_local", "lang.build_persist_prog", "lang.build_prog_bind"}
 
 
 def fixtures(names):

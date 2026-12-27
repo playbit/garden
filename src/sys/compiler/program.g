@@ -600,11 +600,11 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       }
       pool.n = pool.n + sig.arg_len
     }
-    if sig.stacks == 0 && sig.child == 0 then continue
+    if sig.child == 0 then continue
     let marker = sig.start + 1
     let n = (input.read data marker).id
     ssa.extend pool n
-    sig.task_name = pool.n
+    sig.child_name = pool.n
     for j in 0..(n + 7) / 8 {
       store pool.bytes (pool.n + j * 8) (input.read data (marker + 1 + j)).imm
     }
@@ -944,11 +944,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let previous = catalog.records
     catalog.records = false
     let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
-    let output = instance.outer t (instance.result t item.signature)
-    if output.kind == types.Tuple && int output.plain < t.layouts.len then {
-      let parts = int t.layouts[int output.plain].parts
-      if parts > templates[index + 1].need then templates[index + 1].need = parts
-    }
     templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
@@ -1134,7 +1129,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
           if failure.len != 0 then return failure
         }
       }
-      if paths[i + 1].task || plan.child != 0 then {
+      if plan.child != 0 then {
         let def = tree.definitions[int functions[order[i]].member]
         let name = source.fault_name tree tree.nodes[int def.node]
         if !ssa.fits pool (name.len + 1) then return "literal pool capacity"
@@ -1143,7 +1138,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
         pool.bytes[pool.n + name.len] = 0
         plan.name = pool.n
         pool.n = pool.n + name.len + 1
-        if paths[i + 1].task then plan.stacks = 1
       }
       push plans plan
     }

@@ -136,7 +136,6 @@ type Frame = rec
   exit int
 
 type Builder = rec
-  private_base int,
   globals int,
   places int,
   homes int,
@@ -756,12 +755,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     }
     if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP || op.op == input.ENDINLINE then depth = depth - 1
   }
-  if p.functions[entry].stacks > 0 then {
-    s.private_base = input.STACKS
-  } else {
-    for g in p.globals[1..p.ng + 1] {
-      if g.slot >= 0 && layout.dynamic p.table g.ty then s.globals = s.globals + 1
-    }
+  for g in p.globals[1..p.ng + 1] {
+    if g.slot >= 0 && layout.dynamic p.table g.ty then s.globals = s.globals + 1
   }
   s.site = (input.read data (i - 1)).site
   let first = reserve f s 0 0
@@ -796,7 +791,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var boot = 0
   if p.general && entry == 1 then boot = emit f s { op = ARG, ty = PTR, imm = 0 }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
-  if p.stack != 0 then aggregate.places f s input.STACKS
+  if p.functions[entry].stacks > s.globals then aggregate.places f s (p.functions[entry].stacks - s.globals)
   if borrowed != 0 then {
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
@@ -901,7 +896,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
     } else if k == input.STACK_IDLE then {
-      put s (aggregate.home f s (s.private_base + op.imm - 1))
+      put s (aggregate.home f s (op.imm - 1))
       if !invoke f s p.idle 1 input.UNIT then return "stack offer"
     } else if k == input.TUPLE_COPY then {
       if !aggregate.tuple_copy f s p op.ty (input.slots op.imm) 0 then return "tuple placement"

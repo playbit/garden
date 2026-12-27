@@ -1229,7 +1229,7 @@ void slot_claim(struct emitter* em, int scope, const char* own, char* out) {
     snprintf(
         where,
         sizeof where,
-        "%.*s, statement %u",
+        "%.*s:%u",
         (int)tok_len(em->ck, tok),
         tok_text(em->ck, tok),
         em->ck->stmt);
@@ -1955,12 +1955,11 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n"
         "static void g_slots_out(const char* at) {\n"
-        "    static const char what[] = \"stacks: all 64 hold a value at \";\n"
+        "    static const char what[] = \" all 64 data stacks hold a value\\n\";\n"
         "    uint64_t n = 0;\n"
         "    while (at[n] != 0) n++;\n"
-        "    cell_write(what, sizeof what - 1);\n"
         "    cell_write(at, n);\n"
-        "    cell_write(\"\\n\", 1);\n"
+        "    cell_write(what, sizeof what - 1);\n"
         "    __asm__ volatile(\"brk #0\");\n"
         "    __builtin_unreachable();\n"
         "}\n"

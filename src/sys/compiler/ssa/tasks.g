@@ -54,7 +54,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
   let direct = sig.n == 1 && slots == 1 && !layout.dynamic p.table sig.params[0] && !layout.aggregate p.table sig.params[0]
   let first = if direct then take s else aggregate.literal f s 0
   let header = p.table.types[result]
-  let task = launch f s p.newtask sig op.id first owners stride header.size p.task_bytes
+  let task = launch f s p.newtask op.id first owners stride header.size p.task_bytes
   if task == 0 then return false
   if header.shape == 2 || header.shape == 3 && header.kind != layout.SIZED then {
     put s task
@@ -78,56 +78,47 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
       if f.values[value].op != DATA then return false
       let length = s.extra[s.count]
       slots = slots - 1
-      if !bind_word f s p.taskarg task slots length 0 0 then return false
+      if !bind_word f s p.taskarg task slots length 0 then return false
     }
     slots = slots - 1
     if !array && layout.dynamic p.table ty then {
-      if !bind_record f s p.taskrecord task slots value (sig.destinations[j] - 1) p.desc ty then return false
+      if !bind_record f s p.taskrecord task slots value p.desc ty then return false
       continue
     }
-    let destination = if array then sig.destinations[j] - 1 else 0
     let width = if array then p.table.types[layout.element p.table ty].size else if layout.aggregate p.table ty then -p.table.types[ty].size else 0
-    if !bind_word f s p.taskarg task slots value destination width then return false
+    if !bind_word f s p.taskarg task slots value width then return false
   }
   put s task
   true
 }
 
-fn bind_record f ref Func, s ref Builder, symbol int, task int, slot int, value int, destination int, desc int, ty int -> bool = {
+fn bind_record f ref Func, s ref Builder, symbol int, task int, slot int, value int, desc int, ty int -> bool = {
   put s task
   put s (aggregate.literal f s slot)
   put s value
-  put s (aggregate.literal f s destination)
   put s (emit f s { op = DATA, ty = PTR, imm = desc })
   put s (aggregate.literal f s ty)
-  invoke f s symbol 6 input.UNIT
-}
-
-fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value int, destination int, width int -> bool = {
-  put s task
-  put s (aggregate.literal f s slot)
-  put s value
-  put s (aggregate.literal f s destination)
-  put s (aggregate.literal f s width)
   invoke f s symbol 5 input.UNIT
 }
 
-fn launch f ref Func, s ref Builder, symbol int, sig ref input.Signature, target int, first int, owners int, stride int, width int, task_bytes int -> int = {
+fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value int, width int -> bool = {
+  put s task
+  put s (aggregate.literal f s slot)
+  put s value
+  put s (aggregate.literal f s width)
+  invoke f s symbol 4 input.UNIT
+}
+
+fn launch f ref Func, s ref Builder, symbol int, target int, first int, owners int, stride int, width int, task_bytes int -> int = {
   put s (emit f s { op = ENTRY, ty = PTR, imm = target })
-  plan f s sig
   put s (aggregate.literal f s stride)
   put s owners
   put s (aggregate.literal f s (if stride < 0 then width else 0))
   let size = emit f s { op = DATA, ty = PTR, imm = task_bytes }
   put s (aggregate.read f s size INT)
   put s first
-  if !invoke f s symbol 8 input.CAP then return 0
+  if !invoke f s symbol 6 input.CAP then return 0
   take s
-}
-
-fn plan f ref Func, s ref Builder, sig ref input.Signature = {
-  put s (aggregate.literal f s sig.stacks)
-  put s (if sig.stacks == 0 && sig.child == 0 then aggregate.literal f s 0 else emit f s { op = DATA, ty = PTR, imm = sig.task_name })
 }
 
 -- Read the cell's own table first, then just the namespaces named by
@@ -161,7 +152,7 @@ fn dispatch f ref Func, s ref Builder, symbol int, boot int, id int, sig ref inp
   put s (aggregate.literal f s id)
   put s (aggregate.literal f s (sig.child - 1))
   put s (emit f s { op = ENTRY, ty = PTR, imm = id })
-  plan f s sig
+  put s (emit f s { op = DATA, ty = PTR, imm = sig.child_name })
   if sig.arg_len == 0 then {
     let zero = aggregate.literal f s 0
     putwide s zero zero
@@ -171,7 +162,7 @@ fn dispatch f ref Func, s ref Builder, symbol int, boot int, id int, sig ref inp
     put s (aggregate.literal f s width)
   }
   attachments f s slots
-  invoke f s symbol 10 input.BOOL
+  invoke f s symbol 9 input.BOOL
 }
 
 -- Select only an entry supplied by a relocation. A matching child
@@ -255,7 +246,7 @@ fn fork f ref Func, s ref Builder, symbol int, op input.Op, dst int, sig ref inp
   put s (aggregate.literal f s mask)
   put s args
   putwide s word size
-  put s (emit f s { op = DATA, ty = PTR, imm = sig.task_name })
+  put s (emit f s { op = DATA, ty = PTR, imm = sig.child_name })
   put s (aggregate.literal f s width)
   attachments f s slots
   if !invoke f s symbol 9 input.STR then return false
@@ -359,7 +350,7 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   var slots = arr input.MESSAGE_FIELDS int
   if !input.tasks.grants p.table ty p.direction slots then return false
   if layout.dynamic p.table ty then {
-    if !aggregate.stack f s p ty sig.destinations[0] (-1) then return false
+    if !aggregate.stack f s p ty sig.message_home (-1) then return false
     s.path.slots[1] = take s
   } else s.path.slots[1] = aggregate.slot f s item.size
   put s boot
@@ -469,7 +460,7 @@ fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.slot f s 16)
     return invoke f s symbol 5 input.UNIT
   }
-  put s (aggregate.home f s (s.private_base + op.imm / input.TYPE_RADIX - 1))
+  put s (aggregate.home f s (op.imm / input.TYPE_RADIX - 1))
   put s (aggregate.literal f s 0)
   if !aggregate.claim f s p.stack 2 op.ty then return false
   let dst = take s
@@ -489,7 +480,7 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
   if op.id == input.SEND_RAW then return send_raw f s symbol p.unpack (op.imm / input.TYPE_RADIX)
   let result = p.table.types[op.ty]
   let offset = if result.kind == layout.SIZED then 0 else p.table.fields[result.first + 1].offset
-  receive_bytes f s symbol p.stack (if op.imm == 0 then 0 else s.private_base + op.imm) offset
+  receive_bytes f s symbol p.stack op.imm offset
 }
 
 -- A direct receive traps on failure. An optional receive places
@@ -567,7 +558,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return invoke f s symbol 3 input.UNIT
   }
   if op.id == input.SELECT_TYPED then {
-    put s (if op.imm == 1 then aggregate.literal f s (-1) else aggregate.home f s (s.private_base + op.imm - 2))
+    put s (if op.imm == 1 then aggregate.literal f s (-1) else aggregate.home f s (op.imm - 2))
     return invoke f s symbol 2 input.UNIT
   }
   if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
@@ -584,8 +575,12 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if !aggregate.transfer f s p op.ty dst 0 then return false
     put s (aggregate.address f s dst 8)
     put s (aggregate.literal f s (8 - size))
-    put s (aggregate.literal f s op.imm)
-    put s (aggregate.home f s s.private_base)
+    let slots = input.slots op.imm
+    var first = 0
+    while first < input.STACKS && slots >> u64 first & 1 == 0 { first = first + 1 }
+    if first == input.STACKS then return false
+    put s (aggregate.literal f s (int (slots >> u64 first)))
+    put s (aggregate.home f s first)
     if !invoke f s p.awaitparts 5 BOOL then return false
     aggregate.store_value f s dst (take s)
     put s dst

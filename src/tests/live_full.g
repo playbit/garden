@@ -1,7 +1,7 @@
 -- tests.live_full: 65 functions that hold a buffer over the next call. The
 -- 65th claim ends the cell and names its place.
 -- run: live_full: before
--- run: stacks: all 64 hold a value at f64, statement 1
+-- run: f64:1 all 64 data stacks hold a value
 -- run: (a fault record)
 
 fn main = {

@@ -58,7 +58,7 @@ its pages, with no call to Bedrock. The mapping protocol is unchanged
 **Running out.** The claim ends the cell and says where:
 
 ```text
-stacks: all 64 hold a value at f64, statement 1
+f64:1 all 64 data stacks hold a value
 ```
 
 It can come after visible effects. The compiler still refuses more than 64

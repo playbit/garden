@@ -169,17 +169,16 @@ def private_stacks(compile):
     path = BUILD / "task_arrays.in"
     subprocess.run([BUILD / "export", "--program", "tests/compiler/task_arrays.g", path], check=True)
     data = path.read_bytes()
-    # The private run includes the suspending helper. Its size is
-    # bounded by the cell stack count. A task parameter must be in it.
+    # A function record carries twice the number of its data stacks, and
+    # each parameter that needs one has its place among them.
     records = range(8, len(data), 16)
     fn = next(i for i in records if data[i] == 1 and data[i + 4] == 2)
     param = next(i for i in records if data[i] == 2)
-    for index, plan, reason in ((fn, 1, "bad coroutine stacks"),
-                                (fn, 65 * 256, "bad coroutine stacks"),
-                                (fn, 0, "bad checked operation"),
-                                (param, 64, "bad checked operation")):
+    for index, count, reason in ((fn, 65 * 2, "bad data stack count"),
+                                 (fn, 0, "bad parameter slot"),
+                                 (param, 64, "bad parameter slot")):
         bad = bytearray(data)
-        struct.pack_into("<Q", bad, index + 8, plan)
+        struct.pack_into("<Q", bad, index + 8, count)
         compile(bad, reason)
 
     # Two large tasks fit as siblings, but the same two frames nested

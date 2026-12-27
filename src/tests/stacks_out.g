@@ -4,7 +4,7 @@
 -- dropped. A hold takes its stacks when it runs. The buffer that finds none
 -- free ends the cell with its function and statement, then the fault record.
 -- run: stacks_out: 64 stacks
--- run: stacks: all 64 hold a value at hold, statement 3
+-- run: hold:3 all 64 data stacks hold a value
 -- run: (a fault record)
 
 fn hold src rchan int -> int = {
