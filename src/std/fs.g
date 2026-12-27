@@ -40,7 +40,13 @@ const SHARE_EXPORT_RANGE int = 43
 const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
 const SNAPSHOT int = 46
+const REVISION int = 47
+const LATE int = 1
 const PATH_MAX int = 4096
+
+-- The branch that every project has. It can be renamed and never closed.
+const MAIN int = 9223372036854775807
+
 const PART int = 2048
 const CHUNK int = 256
 const WINDOW int = 2097152
@@ -146,6 +152,55 @@ fn snapshot root ref Root, file int -> Status, opt Session = {
   let pinned = call (ref s) { op = SNAPSHOT }
   if pinned.status != Ok then return pinned.status, None
   Ok, Some s
+}
+
+-- A root whose project has branches names them in one ordinary directory,
+-- its catalogue. A session on it lists, renames and deletes branches as
+-- files. A new branch is a file whose body is a revision, and a review
+-- publishes by replacing the target's body with the revision it checked,
+-- on condition of the entry it compared. The service refuses a body that
+-- leaves out any save the branch already has.
+type Revision = buffer 80 byte
+
+-- What Attach.blob holds to show one branch's files, by its entry's File ID.
+-- The one keeps a failed lookup's zero ID from naming the whole catalogue.
+fn branchview file int -> Digest = {
+  var name = arr 32 byte
+  store name 0 file
+  store name 8 1
+  name
+}
+
+fn branch root ref Root, file int -> Status, opt Session = connect root Ordinary (branchview file) 1
+
+-- One immutable revision, by the digest in descriptor[32..64] of an entry.
+fn exact root ref Root, digest Digest -> Status, opt Session = {
+  var any = byte 0
+  for b in digest { any = any | b }
+  if any == 0 then return Invalid, None
+  let status, s = connect root ReadOnly digest 1
+  return status, s
+}
+
+-- The bytes of the revision that a branch or exact session shows now.
+fn revision s ref Session -> Status, Revision = {
+  let r = call s { op = REVISION }
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, bytes
+}
+
+-- The first closed branch after a File ID that has late saves, ones no close
+-- of it had seen, and the revision they make up. Missing says there is none.
+-- Start at zero and pass the last ID on. A closed branch stays closed: create
+-- another with this body to go on from it, which also ends its place here.
+fn late catalogue ref Session, after int -> Status, int, Revision = {
+  let r = call catalogue { op = REVISION, mode = LATE, offset = after }
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, 0, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, r.info.file, bytes
 }
 
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0

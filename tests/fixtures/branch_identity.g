@@ -148,6 +148,15 @@ fn join bytes slice byte, second bool -> int, sketch.drawing.Drawing = {
 -- The descriptor witnesses the same prefix in all three replicas.
 type Item = rec key std.fs.Digest, data buffer 3000 byte
 
+-- The local branches below (GRDNBRN1) can only be made from a project whose
+-- first saves are from before every project had Main.
+fn older = {
+  use sys.fs
+  fs.collection.retract 0 0
+  fs.collection.active = false
+  fs.views.remount ()
+}
+
 fn transfer out wchan Item, key std.fs.Digest = {
   var item = Item { key = key }
   var bytes = arr 3000 byte
@@ -528,6 +537,7 @@ fn trial named bool = {
   var m = fs.Mount { root = rx, filesystem = project, error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 first
   assert fs.restore m std.fs.Ok == std.fs.Ok
+  if d.stage == 0 then older ()
   let worker = spawn coro serve m
   views[MAIN].root = Some std.fs.Root { tx }
   var r = root MAIN

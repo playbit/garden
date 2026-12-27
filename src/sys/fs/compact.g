@@ -9,6 +9,7 @@ fn enabled -> bool = project && !membership.journal.current.pinned && !epoch_arc
 
 fn valid magic str, size int -> bool = {
   if blobs.same magic "GRDNFIL7" then return size >= group_wire.HEADER
+  if blobs.same magic "GRDNFIL9" then return enabled () && size >= HEADER + collection.TRAILER && size <= peer.MAX
   enabled () && size >= HEADER && size <= MAX && blobs.same magic "GRDNFIL8"
 }
 
@@ -47,9 +48,15 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   assert enabled () && copies.rows.len == 1 && c.flags == int archive.BODY && saved.op == 0
   let row = ref copies.rows[0]
   assert body.len <= LIMIT && blobs.same (sha256 body) row.info.descriptor[32..64]
-  let tips = parents ctx
+  var tips = buffer std.fs.Token
+  if collection.active then {
+    for t in c.deps { push tips t }
+  } else {
+    for t in parents ctx { push tips t }
+  }
   var header = arr HEADER byte
-  store header 0 (load u64 "GRDNFIL8" 0)
+  let tagged = collection.active && !c.link.plain
+  store header 0 (load u64 (if tagged then "GRDNFIL9" else "GRDNFIL8") 0)
   store header 8 saved.request
   store header 24 filesystem
   store header 40 c.stamp
@@ -70,6 +77,7 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   for b in row.name { push wire b }
   saved.bodyoffset = wire.len
   for b in body { push wire b }
+  if tagged then { for b in group_wire.trailer (ref c.link) 8 { push wire b } }
   let stage = cache.stage wire.len
   if stage < 0 then return status (blobs.failure stage)
   let wrote = cache.write 0 wire
@@ -83,8 +91,9 @@ fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp,
   std.fs.Ok
 }
 
--- Reject unknown, unordered or redundant tips. Expand only their closure,
--- leaving every other local edit concurrent with this one.
+-- Reject unordered or redundant tips. A tip that is not installed is only
+-- missing: its record can still arrive. Expand only their closure, leaving
+-- every other local edit concurrent with this one.
 fn expand bytes str, count int, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   var seen = arr group_wire.WORDS u64
@@ -105,25 +114,26 @@ fn expand bytes str, count int, ctx ref buffer resolver.Stamp -> std.fs.Status =
   fs.Ok
 }
 
+-- An edit can have seen Main's birth beside every record before its own.
 fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer resolver.Stamp -> std.fs.Status = {
   use std.fs
   if bytes.len < HEADER || bytes.len > MAX || !enabled () then return fs.Damaged
-  if !blobs.same bytes[0..8] "GRDNFIL8" || !blobs.same bytes[24..40] filesystem then return fs.Damaged
+  if !blobs.same bytes[0..8] "GRDNFIL8" && !blobs.same bytes[0..8] "GRDNFIL9" || !blobs.same bytes[24..40] filesystem then return fs.Damaged
   let count = int (load u16 bytes 104)
   let name = int bytes[106]
   let n = int bytes[107]
   let pos = HEADER + count * 24
   let offset = pos + name
-  if n > LIMIT || count > GENERATIONS || offset + n != bytes.len then return fs.Damaged
+  if n > LIMIT || offset + n != bytes.len then return fs.Damaged
   let parent = load int bytes 80
   let id = load int bytes 72
   if id < 1 || parent < 0 || (if parent == 0 then name != 0 else !resolver.names.component bytes[pos..offset]) then return fs.Damaged
-  let known = if count > publication.groups.len then fs.Missing else expand bytes[HEADER..pos] count ctx
+  let known = expand bytes[HEADER..pos] count ctx
   if known != fs.Ok then return known
   let stamp = try decode fs.Token bytes[40..64]
-  if stamp.serial <= u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
+  if stamp.serial < u64 ctx.len || stamp.epoch[0] | stamp.epoch[1] == 0 then return fs.Damaged
   for dep in ctx {
-    if dep.replica[0] == stamp.epoch[0] && dep.replica[1] == stamp.epoch[1] && dep.seq >= stamp.serial then return fs.Damaged
+    if dep.replica[0] == stamp.epoch[0] && dep.replica[1] == stamp.epoch[1] && dep.seq & collection.CATALOG - 1 >= stamp.serial then return fs.Damaged
   }
   var body = buffer LIMIT byte
   for b in bytes[offset..bytes.len] { push body b }
@@ -138,16 +148,31 @@ fn unpack bytes str, c ref publication.Command, saved ref Saved, ctx ref buffer 
 }
 
 -- Pinned readers can still name an overwritten or deleted file's old body.
+-- A save that advanced a branch also owns that entry's body, in the slots
+-- from GENERATIONS on. The slot after those is Main's before its first save.
 fn find id std.fs.Digest -> int = {
-  if !project then return -1
+  if !project || blobs.same id (arr 32 byte) then return -1
   for j in 0..history.len {
     let i = history.len - j - 1
     if history[i].bodyoffset > 0 && blobs.same history[i].info.blob id then return i
+    if history[i].branch != 0 && blobs.same history[i].entryblob id then return GENERATIONS + i
   }
-  -1
+  if blobs.same id collection.unsaved.id then 2 * GENERATIONS else -1
+}
+
+fn pinof i int -> blobs.Pin = {
+  if i == 2 * GENERATIONS then return collection.unsaved
+  if i >= GENERATIONS then return blobs.Pin { history[i - GENERATIONS].entryblob, history[i - GENERATIONS].entry, false }
+  blobs.Pin { history[i].info.blob, history[i].info.descriptor, false }
 }
 
 fn read i int, offset int, dest view byte -> blobs.Status = {
+  if i >= GENERATIONS then {
+    let body = if i == 2 * GENERATIONS then revision.encode (buffer revision.TIPS std.fs.Token) else revision.single history[i - GENERATIONS].stamp
+    if offset < 0 || offset > body.len || dest.len > body.len - offset then return blobs.Integrity
+    std.blit dest body[offset..offset + dest.len]
+    return blobs.Ok
+  }
   let start = history[i].bodyoffset
   let d = history[i].info.descriptor
   let size = load int d 8
@@ -155,17 +180,16 @@ fn read i int, offset int, dest view byte -> blobs.Status = {
   var bytes = arr LIMIT byte
   let n = recordread (key (i + 1)) start bytes[0..size]
   if n < 0 then return blobs.failure n
-  if n != start + size || !blobs.same (sha256 bytes[0..size]) d[32..64] then return blobs.Integrity
+  if n < start + size || !blobs.same (sha256 bytes[0..size]) d[32..64] then return blobs.Integrity
   std.blit dest bytes[offset..offset + dest.len]
   blobs.Ok
 }
 
 fn checked i int -> blobs.Result = {
-  let info = ref history[i].info
   var empty = arr 1 byte
   let loaded = read i 0 empty[0..0]
   if loaded != blobs.Ok then return blobs.Result { status = loaded }
-  blobs.Result { blobs.Ok, blobs.Pin { info.blob, info.descriptor, false } }
+  blobs.Result { blobs.Ok, pinof i }
 }
 
 -- A whole MAP grants a Space. Give only the descriptor and body, never
@@ -175,7 +199,7 @@ fn materialize id std.fs.Digest -> blobs.Status = {
   if i < 0 then return blobs.Ok
   let existing = blobs.verifyrecord id id
   if existing.status != blobs.Unavailable then return existing.status
-  let d = history[i].info.descriptor
+  let d = (pinof i).descriptor
   let n = load int d 8
   var bytes = arr LIMIT byte
   if n < 0 || n > LIMIT then return blobs.Integrity

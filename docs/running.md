@@ -3504,10 +3504,30 @@ fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
 
+### Projects with branches
+
+Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
+mount a project's catalogue. Without `:branches` the same project shows
+just the files of its branch Main, and no session there reaches another
+branch. Any boot can use either selector, for a new project and for one
+from before projects had branches. One File ID interval serves all
+branches.
+
+`tests/fs-local.py` boots the [branch fixture](../tests/fixtures/fs-store/fs_project_branches.g)
+six times on one disk. One writer alternates between two branches, a pin
+and both views reopen cold, and a review publishes a tested revision.
+[Another fixture](../tests/fixtures/fs-store/fs_branch_records.g) offers
+the service malformed, hostile and concurrent records.
+`tests/fs-peer.py` mounts an existing project through Init. For the
+fixture alone, build and boot `/tests/fs_project_branches.g.bin` with a fresh
+`disk=`.
+
 ### Local project branches
 
-Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
-standalone project. For the first boot choose a fresh random branch ID
+These are the branches a disk could have before projects had
+[branches in one history](#projects-with-branches). Use `/apps/fsbranch.g.bin`
+as the filesystem owner with an **existing** standalone project. A fork needs
+one whose first record is from that time and is `Denied` on any other. For the first boot choose a fresh random branch ID
 (32 lowercase hex digits, excluding the all-zero ID) and pass
 `fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and

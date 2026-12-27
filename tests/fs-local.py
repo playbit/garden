@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the local file protocol in Garden, stop its service, cut power, and fork its disk."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import hashlib
 import mmap
@@ -425,6 +426,29 @@ def main():
             assert f"fs: local branch stage {stage} " in log and "bedrock: cell 0: exit 0:" in log, log[-4000:]
         subprocess.run([BUILD / "storeverify", fork], check=True)
         print("Garden fs: fork retained competing tips, independent writes, receipts and aliases")
+
+        def project(program, last):
+            volume = tmp / f"{program}.img"
+            with volume.open("wb") as out:
+                out.truncate(256 << 20)
+            # A repeat of the last stage finds everything as that stage left it.
+            for stage in range(last + 2):
+                line = f"console=hvc0 driver_async_probe=virtio-pci cellshare=2 -- /tests/{program}.g.bin"
+                log = subprocess.check_output([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                               line, "2048", "4", f"disk={volume}"], cwd=ROOT,
+                                              stderr=subprocess.STDOUT, text=True, timeout=90)
+                assert f"fs: branches stage {min(stage, last)} " in log and "bedrock: cell 0: exit 0:" in log, log[-4000:]
+            subprocess.run([BUILD / "storeverify", volume], check=True)
+
+        with ThreadPoolExecutor() as pool:
+            for done, shown in [
+                (pool.submit(project, "fs_project_branches", 5), "two branches and a pinned revision reopened with their own files and receipts"),
+                (pool.submit(project, "fs_branch_records", 2), "hostile and concurrent branch records were refused or installed whole"),
+                (pool.submit(project, "fs_old_project", 3), "a project from before branches joined another device's older saves and opened again"),
+                (pool.submit(project, "fs_full_project", 2), "a project from before branches opened with its tree full"),
+            ]:
+                done.result()
+                print("Garden fs:", shown)
 
 
 if __name__ == "__main__":
