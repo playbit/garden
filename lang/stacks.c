@@ -1049,18 +1049,22 @@ static void raise_base(struct ginfo* gi, uint32_t base) {
 /* Which stacks each instance runs on: static, a coroutine's own, or both
  * when main's calls and a coroutine reach it. Every caller comes first.
  * What spawn cell starts has stacks of its own cell, where no main waits,
- * so only what spawn coro starts counts as a task. */
+ * so only a coroutine that main's cell starts counts as a task. */
 static void graph_marks(struct stacks* st) {
     struct checker* ck = st->ck;
     for (uint32_t i = st->order_count; i > 0; i--) {
         uint32_t      g = st->order[i - 1];
         struct ginfo* gi = &st->ginfo[g];
-        if (!gi->dynamic)
+        /* A block runs where its callers do, and nowhere if never called. */
+        if (!gi->dynamic && ck->gnodes[g].kind == G_FN)
             gi->fixed = 1;
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
             struct ginfo* to = &st->ginfo[ck->edges[e].to];
+            if (gi->home)
+                to->home = 1;
             if (ck->edges[e].go) {
-                to->task = 1;
+                if (gi->home)
+                    to->task = 1;
                 continue;
             }
             int inlined = co_inlined(st->co, ck->edges[e].to);
@@ -1121,7 +1125,8 @@ static void graph_bases(struct stacks* st) {
         /* Only ordinary initializer calls run on these static stacks. */
         int main = ck->gnodes[i].kind == G_FN && ck->gnodes[i].def == ck->root;
         st->ginfo[i].dynamic = st->co->root[i];
-        st->ginfo[i].task = 0;
+        st->ginfo[i].home = main || ck->gnodes[i].init;
+        st->ginfo[i].task = ck->gnodes[i].init && st->co->root[i];
         st->ginfo[i].fixed = ck->gnodes[i].init_call || (main && !st->co->root[i]);
         if (main && st->co->root[i])
             entry = 0; /* even the first invocation has its own stacks */
@@ -1138,13 +1143,14 @@ static void graph_bases(struct stacks* st) {
         struct ginfo* gi = &st->ginfo[g];
         if (gi->task && !gi->fixed)
             raise_base(gi, held_end);
-        uint32_t top = gi->base + (gi->fixed ? gi->need : 0);
+        int      dynamic = gi->dynamic && !gi->fixed;
+        uint32_t top = gi->base + (dynamic ? 0 : gi->need);
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
             struct ginfo* to = &st->ginfo[ck->edges[e].to];
             int           inlined = ck->edges[e].go || co_inlined(st->co, ck->edges[e].to);
             /* What starts or runs on a coroutine's stacks leaves the bases
              * that the same function has under main alone. */
-            if (inlined && to->fixed && (ck->edges[e].go || !gi->fixed))
+            if (inlined && to->fixed && (ck->edges[e].go || dynamic))
                 continue;
             raise_base(to, top);
             if (gi->task && !inlined)

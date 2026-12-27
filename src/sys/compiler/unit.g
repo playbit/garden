@@ -1333,6 +1333,7 @@ type Frame = rec
   inlined bool,
   root bool,
   dynamic bool,
+  home bool,
   task bool,
   fixed bool,
   base int,
@@ -1422,7 +1423,8 @@ fn coroutine frames view Frame, edges slice instance.Call, order slice u16, tree
 -- main and a coroutine reach it. Match graph_marks in lang/stacks.c. The
 -- order also has instances no program calls and their blocks, which run on
 -- neither, so a block is marked only through its callers. What spawn cell
--- starts has its own cell's stacks, where no main waits, and is no task.
+-- starts has its own cell's stacks, where no main waits, so only a
+-- coroutine that main's own cell starts is a task.
 fn marks frames view Frame, edges slice instance.Call, order slice u16, tree ref types.Source = {
   for k in 0..order.len {
     let index = int order[order.len - k - 1]
@@ -1432,8 +1434,14 @@ fn marks frames view Frame, edges slice instance.Call, order slice u16, tree ref
     while id != 0 {
       let edge = edges[int id - 1]
       id = edge.before
-      if tree.nodes[int edge.node].kind == parse.Prefix then continue
       let dest = ref frames[int edge.destination - 1]
+      let node = tree.nodes[int edge.node]
+      if node.kind == parse.Prefix && node.flags == 2 then continue
+      if frame.home then dest.home = true
+      if node.kind == parse.Prefix then {
+        if frame.home then dest.task = true
+        continue
+      }
       if frame.dynamic && dest.inlined then dest.dynamic = true
       if frame.task && dest.inlined then dest.task = true
       if frame.fixed || frame.dynamic && !dest.inlined then dest.fixed = true
@@ -1463,7 +1471,8 @@ fn held_stacks frames view Frame, edges slice instance.Call, order slice u16, tr
 }
 
 -- Function instances and their blocks share vertex numbering.
-fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16 = {
+-- Without a root there is no main to wait.
+fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16, rooted bool = {
   var frames = buffer Frame
   var blocks = buffer u32
   for _ in 0..q.count {
@@ -1483,8 +1492,9 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
       if tree.nodes[int e.node].kind == parse.Prefix then {
         frames[i].root = true
         frames[i].dynamic = true
-        if tree.nodes[int e.node].flags != 2 then frames[i].task = true
+        if e.caller == 0 && tree.nodes[int e.node].flags != 2 then frames[i].task = true
       }
+      if e.caller == 0 then frames[i].home = true
     }
   }
   var slots = buffer Slot
@@ -1497,6 +1507,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     frames[index].suspends = f.suspends
     frames[index].inlined = f.suspends || f.blocks[0] != 0
     frames[index].need = f.stacks
+    if rooted && int f.member == s.root then frames[index].home = true
     stack_items t f frames[0..frames.len] slots[0..slots.len]
   }
   for i in 0..slots.len {
@@ -1506,7 +1517,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     frame.last = u32 (i + 1)
   }
   marks frames[0..frames.len] edges order tree
-  let held = held_stacks frames[0..frames.len] edges order tree q.globals
+  let held = if rooted then held_stacks frames[0..frames.len] edges order tree q.globals else q.globals
   var count = q.globals
   for k in 0..order.len {
     let index = int order[order.len - k - 1]
@@ -2092,7 +2103,10 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     return 1
   }
   if out.len != 0 then return 1
-  if mode == Named || mode == Whole then report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
+  if mode == Named || mode == Whole then {
+    let rooted = mode == Named || (bind.lookup b s tree.input "main").owner != 0
+    report out s tree t q edges[0..edges.len] postorder[0..postorder.len] rooted
+  }
   0
 }
 
