@@ -1275,6 +1275,9 @@ sequenceDiagram
   with `Unavailable`, and the reply's `FileInfo` names the new revision.
   Keep showing the last contents. The arrival of bytes ends no wait: open
   the file again as after any `Unavailable`.
+- **A wake says visible, not durable.** Another program's queued save and a
+  peer's save can both be read before the disk has them, and a power cut then
+  takes them back. A synchronous save on top makes them durable with it.
 - **A wait follows an alias as `lookup` does.** On an alias it reports the
   target's edits and a new target. Pass the alias's own File ID with the
   revision that the lookup returned. A reference taken from the returned
