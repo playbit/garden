@@ -4,11 +4,9 @@ Garden VM on an M5 Max, macOS 27.2, 16 KiB host pages, 3 GiB and offscreen,
 EL0 cells. Other builds kept the Mac at a load of 40 to 120, so compare
 the columns and not the absolute times. Today is Home at 704969027, where the Clock,
 the Appearance document and the open theme each have a cell. The branch
-keeps all three in one coroutine of Home. "Borrowed arguments" is a compiler
-that was not on main yet, which reads a call's values where the caller has
-them instead of copying them. The slots were counted again with that
-compiler at 55e44b5bd and the branch merged with main at 4960d00f1, and were the
-same.
+keeps all three in one coroutine of Home. The data stacks were counted
+again on December 27 against main at baff24539, whose compiler [reads
+arguments in place](borrowed-arguments.md) and whose Home can open projects.
 
 ## Data stacks
 
@@ -16,19 +14,27 @@ Each coroutine reserves a consecutive run of its cell's 64 slots for
 as long as it lives. An instrumented runtime printed the reservation at
 every start and end. It agreed with the compiler's report in each state.
 
-| Reserved slots | Today | Today, borrowed | Branch, borrowed |
-|---|---:|---:|---:|
-| No drawing open | 49 | 43 | 46 |
-| Six drawings, Clock and theme | 61 | 55 | 58 |
-| Highest, reconciling while the sixth opens | ends Home | 58 | 61 |
+| Reserved slots | Main | Branch |
+|---|---:|---:|
+| No drawing open | 44 | 47 |
+| Six drawings, Clock and theme | 56 | 53 |
+| Highest, reconciling while the sixth opens | 59 | 57 |
+| Six drawings and four projects | 64 | 53 |
+| Six drawings and eight projects | ends Home | 53 |
+| Six drawings and a reply from Home's model, counted only | 61 | 58 |
 
-- **Today's Home can end here.** Listing the drawings reconciles one with
-  two unmerged versions in a coroutine of 7 slots. With five open and a
-  sixth opening, 59 are taken: `stacks: spawn coro recover needs 7, none
-  left`. A scratch build took this path for every drawing. No drawing with
-  two versions was made.
-- **The branch needs borrowed arguments.** On today's compiler it holds 64
-  slots with six drawings, and nothing else can start.
+- **The documents cost 3 slots.** Their coroutine takes 4, and the one that
+  starts it needs 1 less. Two other coroutines gave back more:
+  a drawing's input relay kept two copies of each message, and now keeps
+  one. The watch on a project's cell held 2 slots for its last message,
+  and now starts a coroutine to send it.
+- **Main's Home ends here.** With six drawings open, the fifth project
+  gives `stacks: spawn coro watch needs 2, none left`.
+- **The branch needs arguments read in place.** Without that and the two
+  savings it held 64 slots with six drawings, and nothing else could start.
+- Reconciling a drawing with two unmerged versions was forced by a scratch
+  build for every drawing. No drawing with two versions was made. No model
+  ran, so its reply is the compiler's count of 5 slots.
 - **Room in total is not enough.** A first version started a coroutine for
   each request and each wait. It ended Home with 56 slots taken and
   5 asked for, with no drawing open, since no 5 free ones were adjacent.
@@ -43,7 +49,7 @@ every start and end. It agreed with the compiler's report in each state.
 | Channels in Home, six drawings and a theme | 75 | 73 |
 | Memory held, no drawing | 202.8 MiB | 192.8 MiB |
 | Memory held, six drawings | 413.7 MiB | 404.5 MiB |
-| Home's binary | 3,096,428 | 3,053,188 |
+| Home's binary, December 27 | 3,191,420 | 3,166,404 |
 | Program built on the device | 173,432 | 114,824, run once a document |
 
 The source did not shrink. `document.g` went from 323 to 412 lines of
@@ -88,6 +94,8 @@ did these, on the branch:
 - A document was closed and opened again while its earlier choice was
   read, with that read slowed to 500 ms. The version before the second
   review lost its text there.
+- A project's cell was stopped. Home started it again and its page still
+  listed the project's files.
 - Today's Home made both documents. The branch took over its disk, found
   both, saved, started again, and today's Home then read the same files.
   This found that a root's name depends on the entry's namespace, so only

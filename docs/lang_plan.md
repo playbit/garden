@@ -150,7 +150,8 @@ Retire conservative `E026` refusals based on adding unrelated peaks.
 2. Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change)
    independently. Less reservation can still leave needless copying.
 3. Run six drawings beside [Home's documents](home.md#homes-documents).
-   With one coroutine for all three, borrowed arguments were enough.
+   With one coroutine for all three, arguments read in place and two
+   smaller coroutines were enough.
    Short-lived coroutines also failed for want of a consecutive run.
    [Measurements](measurements/home-documents.md)
 

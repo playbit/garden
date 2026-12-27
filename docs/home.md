@@ -186,9 +186,9 @@ This gives up three things a cell provided:
 
 It did not widen access: each cell already held all of Personal.
 
-It relies on the compiler passing arguments by borrow. Without that, six
-drawings leave Home no free data stack, and the next coroutine ends it.
-[Measurements](measurements/home-documents.md)
+Its coroutine takes 4 of Home's 64 data stacks for as long as Home runs.
+With six drawings open Home holds 53, and a coroutine that finds none free
+ends it. [Measurements](measurements/home-documents.md)
 
 #### The Clock document
 
