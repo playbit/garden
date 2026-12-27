@@ -17,11 +17,11 @@ fn sendbytes reply wchan arr byte, bytes str = {
   }
 }
 
--- Release has four leading u64 fields, installation and drop two.
+-- Release has four leading u64 fields, the other trials two.
 -- Each then has twelve u32 fields. Check every offset and scalar.
 fn record_signature sig ref sys.compiler.input.Signature, t ref sys.compiler.layout.Table -> bool = {
   use sys.compiler.input sys.compiler.layout
-  if sig.stacks != 0 || sig.n < 2 || sig.n > 4 || sig.result != input.UNIT then return false
+  if sig.stacks != 0 || sig.n < 2 || sig.n > 5 || sig.result != input.UNIT then return false
   for i in 1..sig.n { if sig.params[i] != input.U32 then return false }
   let arg = t.types[sig.params[0]]
   if arg.kind != layout.REF then return false
@@ -61,7 +61,7 @@ fn leaf data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compiler.
   if why.len != 0 then return why
   if p.count != 2 || p.ng != 0 || p.assets != 0 || p.tasks then return "expected one stateless leaf"
   let record = record_signature p.functions[2] p.table
-  let symbol = if !record then leaf_symbol p.functions[2] else if p.functions[2].n == 2 then "g_object_release" else if p.functions[2].n == 3 then "g_clone_install" else "g_cap_drop"
+  let symbol = if !record then leaf_symbol p.functions[2] else if p.functions[2].n == 2 then "g_object_release" else if p.functions[2].n == 3 then "g_clone_install" else if p.functions[2].n == 4 then "g_cap_drop" else "g_mailbox_discard"
   if symbol.len == 0 then return "wrong leaf signature"
   var f = ssa.Func { }
   let err = ssa.lower f data p pool 2 false
