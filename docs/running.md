@@ -2935,7 +2935,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through object release](bedrock_plan.md#final-object-release)
+[capability trials through mailbox discard](bedrock_plan.md#bounded-mailbox-discard)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2945,6 +2945,7 @@ _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/discard.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2988,6 +2989,12 @@ Memory clearing and a deferred unmap request. A short reservation on
 the second endpoint must leave both entries intact. Look for `space`
 (16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
 `release comparison passed`.
+
+The sixth trial compares the order of mailbox effects and the resulting
+queues, records, holds and charges. It checks wraparound, previously
+listed cycles, pending sends, loan return requests and rejected steps.
+Look for `buffered` and `cascade` (8,192 messages each), then
+`discard comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
