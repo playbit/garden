@@ -34,7 +34,8 @@ type Binding = rec
 
 global nodes buffer NODES Node
 
--- One initial binding per non-root node and at most one more per move.
+-- One initial binding per non-root node and one more per move. A merge that
+-- moves many files of an open branch can run out until a view closes.
 const BINDINGS int = NODES + GENERATIONS
 
 global bindings buffer BINDINGS Binding

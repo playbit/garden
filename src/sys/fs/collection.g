@@ -232,12 +232,13 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   for f in publication.facts[publication.groups[groups].start..publication.facts.len] {
     let branch = if c.link.branch != 0 then c.link.branch else f.id
     var selected = views.pending count
-    if !revision.markentry heads branch selected || !crowded selected then continue
-    let shown = views.packed selected
-    if blobs.same (encode shown) (encode fits) then continue
-    fits = shown
-    if !views.project count selected viewrows viewheads then return fs.Damaged
-    if viewrows.len > tree.FILES then return fs.Full
+    if revision.markentry heads branch selected && crowded selected then {
+      let shown = views.packed selected
+      if blobs.same (encode shown) (encode fits) then continue
+      fits = shown
+      if !views.project count selected viewrows viewheads then return fs.Damaged
+      if viewrows.len > tree.FILES then return fs.Full
+    }
     if c.link.branch != 0 then break
   }
   var ready = views.pending count
@@ -280,7 +281,6 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   }
   publication.rows = rows
   projection.currentheads = heads
-  if history.len == 0 then older = c.link.plain
   push history (copy saved)
   changed ()
   fs.Ok
@@ -300,6 +300,7 @@ fn remember group int, c ref publication.Command, op int = {
 fn commit status std.fs.Status, c ref publication.Command, saved ref Saved, groups int, facts int, own bool, writing bool, sync bool -> std.fs.Status = {
   use std.fs
   if status != fs.Ok then return status
+  if history.len == 0 then older = c.link.plain
   if publication.groups.len == groups then {
     if writing then {
       let r = record c saved sync
