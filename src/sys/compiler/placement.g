@@ -1013,14 +1013,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 
 -- A trim through a returned reference has its root only now. A
 -- global has its own check. Without a single root, refuse the trim
--- if another reference is live. The callee's fields may be those of
--- a nested record, so its trim counts for the whole root.
+-- if another reference is live. A callee's trim counts for the field
+-- the reference is in. Without one, the callee's fields may be those
+-- of a nested record, so its trim counts for the whole root.
 fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, item ref instance.Loan = {
   let root = t.loans[int item.shrink_root - 1]
   item.shrink_root = 0
   item.root_name = root.root_name
   item.field = root.field
-  item.wide = item.when_called != 0
+  item.wide = item.when_called != 0 && root.field == 0
   if !root.wide && !root.far && root.local != 0 && root.local != instance.PARTIAL && root.sources == 0 then {
     item.shrink = root.local
     item.outer_count = root.local - 1
@@ -1104,7 +1105,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         let callee = q.functions[int item.when_called - 1]
         if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then continue
       }
-      if mask != 0 || definition != 0 && (!types.recovering t || item.when_called == 0) then {
+      if mask != 0 || definition != 0 then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
         let live = global_overlap t tree mask definition item.live 0 item.receiver
         let held = if mask == 0 then u32 0 else global_overlap t tree mask definition item.held item.source 0

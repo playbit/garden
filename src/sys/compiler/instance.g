@@ -242,7 +242,7 @@ fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Acces
 fn undivided t ref types.Table, source u32, mutable bool -> u32 = {
   if source == 0 then return 0
   let item = t.loans[int source - 1]
-  loan t { source = source, whole = mutable, undivided = true, sources = item.sources, definition = item.definition, shrinking = item.shrinking, static_data = item.static_data, far = item.far }
+  loan t { source = source, field = (if mutable then byte 0 else item.field), whole = mutable, undivided = true, sources = item.sources, definition = item.definition, shrinking = item.shrinking, static_data = item.static_data, far = item.far }
 }
 
 fn join_loan t ref types.Table, prior u32, source u32 -> u32 = {
@@ -4110,7 +4110,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       if types.recovering t then input.token = frame.arg
       if formal.kind == types.Ref || types.recovering t && formal.kind == types.View && contains t tree formal.a Handles then {
         let ty = (outer t formal.a).kind
-        if ty == types.Buffer || ty == types.Bound || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
+        let trimmed = frame.local_call && (contains t tree formal.a VariableSize || contains t tree formal.a Mapping)
+        if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
           input.receiver = receiver tree tree.nodes[int frame.arg] access
           if access.loan != 0 && input.receiver == 0 then {
             input.field = t.loans[int access.loan - 1].field
@@ -4119,8 +4120,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
           let base = reference_base t tree locals tree.nodes[int frame.arg]
           if base != 0 then input.receiver = base
           if input.receiver == 0 && access.root != 0 then input.receiver = access.root & PARTIAL - 1
-          if ty == types.Buffer || ty == types.Bound || types.recovering t then input.shrink_root = access.loan
-          if frame.local_call then input.writable = ty == types.Buffer || ty == types.Bound || contains t tree formal.a Mapping
+          input.shrink_root = access.loan
+          if frame.local_call then input.writable = trimmed
         }
       }
       frame.held = loan t { source = input.source, local = input.local, live = frame.held, token = frame.node, argument = input.argument }
@@ -4399,8 +4400,10 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
 -- A call with no borrowing arguments can still return static data.
 -- Joining the returned arguments happens at the call, even
 -- when a following projection throws away the borrow.
--- A block may shrink any buffer passed by reference. Other
--- arguments stay live in either order. Its result borrows the
+-- A block may shrink what it is passed by reference if that
+-- grows or holds a mapping. This function shrinks it for its
+-- caller, whatever the block does. Other arguments stay live
+-- in either order. Its result borrows the
 -- block binding, independently of these argument checks.
 fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, edges ref buffer Call, locals view Local -> u32 = {
   if frame.expected != 0 && (outer t frame.expected).kind != types.Unit then {
@@ -4431,8 +4434,8 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     var arg = frame.access.loan
     while arg != 0 {
       let input = t.loans[int arg - 1]
-      if input.shrink_root != 0 && (!types.recovering t || input.writable) then {
-        shrink t tree locals (int input.receiver) 0 0 frame.held input.held 0
+      if input.shrink_root != 0 && input.writable then {
+        shrink t tree locals (int input.receiver) 0 0 frame.held input.held input.field
         if q.has_globals then global_shrink t tree locals input.shrink_root 0 0 frame.held input.held input.receiver false
       }
       arg = input.prior
@@ -4495,7 +4498,12 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       }
       if !start && target != 0 && q.has_globals && input.shrink_root != 0 then {
         global_shrink t tree locals input.shrink_root (u16 target) input.argument frame.held input.held input.receiver false
-        if t.recording_body then t.loans[t.loans.len - 1].operation = frame.node
+        if t.recording_body then {
+          t.loans[t.loans.len - 1].operation = frame.node
+          let path = tree.nodes[int input.token]
+          let site = ref t.uses[t.uses.len - 1]
+          if path.kind == parse.Field || path.kind == parse.Index then site.ordinal = input.token else if input.receiver != 0 then site.token = locals[int input.receiver - 1].token
+        }
       }
       arg = input.prior
     }
@@ -5010,16 +5018,19 @@ fn late_shrink t ref types.Table, tree ref types.Source, locals view Local, sour
 -- A mutable reference can retarget anywhere within its root.
 -- A reference returned by a call is left to placement. A trim that
 -- gets no check here is left to the guard in infer.
+-- A block's parameter is its own root. The call that runs the block
+-- shrinks what the parameter refers to (finish_call).
 fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int, callee u16, argument byte, held u32, own u32, field byte = {
   if !t.recording_body || slot == 0 || slot > locals.len then return
   var root = slot
   var part = field
   var wide = false
   let binding = locals[slot - 1]
-  if !binding.parameter && (outer t binding.ty).kind == types.View && binding.loan != 0 then {
+  let passed = binding.binding == BlockParam
+  if !passed && !binding.parameter && (outer t binding.ty).kind == types.View && binding.loan != 0 then {
     let base = holds.root t binding.loan
     if base != 0 && base < slot then root = base
-  } else if (outer t binding.ty).kind == types.Ref || borrows t binding.ty && binding.parameter then {
+  } else if !passed && ((outer t binding.ty).kind == types.Ref || borrows t binding.ty && binding.parameter) then {
     root = int (binding.target & PARTIAL - 1)
     if root == 0 && binding.loan != 0 then {
       let source = t.loans[int binding.loan - 1]
@@ -5035,10 +5046,10 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
     if owner_type.kind != sequence.kind || owner_type.a != sequence.a then {
       if binding.loan != 0 then part = t.loans[int binding.loan - 1].field else if !(borrows t locals[root - 1].ty && locals[root - 1].parameter) then return
     }
-    wide = binding.binding == Var
+    wide = binding.binding == Var || callee != 0 && part == 0 && binding.loan != 0 && t.loans[int binding.loan - 1].undivided
   }
   let target = locals[root - 1]
-  let param = (outer t target.ty).kind == types.Ref || borrows t target.ty && target.parameter
+  let param = target.binding != BlockParam && ((outer t target.ty).kind == types.Ref || borrows t target.ty && target.parameter)
   if param && (root > 32 || target.loan == 0 || t.loans[int target.loan - 1].sources != u32 1 << u32 (root - 1)) then return
   let live = active_loans t tree locals
   let site = loan t { shrink = u16 root, field = part, wide = wide, outer_count = target.outer_count, statement = t.statement, when_called = callee, argument = argument, through_parameter = param, receiver = u16 slot, live = live, held = held, source = own }

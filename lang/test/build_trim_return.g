@@ -132,9 +132,52 @@ fn parts = {
       trim h.items
       c.a = 2
     }
-    None => {}
+    None => { }
   }
   assert h.more[0].a == 2 && h.items.len == 0
+}
+fn run p ref Pool, f (fn ref Pool) = f p
+fn four p ref buffer 4 C, f (fn ref buffer 4 C) = f p
+fn lends = {
+  var p = Pool { }
+  var o = Two { }
+  push p.more C { 1 }
+  push p.items C { 1 }
+  push o.items C { 1 }
+  let c = ref o.items[0]
+  run p { r =>
+    let m = ref r.more[0]
+    trim r.items
+    clear r.items
+    m.a = 2
+  }
+  c.a = 3
+  assert p.more[0].a == 2 && p.items.len == 0
+  run p { r =>
+    let x = ref r.more
+    trim x
+  }
+  assert p.more.len == 0
+}
+fn chosen = {
+  var o = Two { }
+  push o.items C { 1 }
+  let b = ref o.items
+  four o.items { r => trim r }
+  assert b.len == 0
+}
+fn picked = {
+  var o = Two { }
+  push o.items C { 1 }
+  match Some (ref o.items) {
+    Some q => {
+      let n = ref o.more
+      trim q
+      push n C { 4 }
+    }
+    None => { }
+  }
+  assert o.more[0].a == 4 && o.items.len == 0
 }
 fn main = {
   var b = buffer C
@@ -191,6 +234,9 @@ fn main = {
   assert b.len == 0
   walks ()
   parts ()
+  lends ()
+  chosen ()
+  picked ()
   print "trim ok\n"
   exit 0
 }
