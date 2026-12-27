@@ -302,6 +302,9 @@ The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+The KMS image sets `max_framebuffers=0` so firmware skips HDMI
+display setup even with a KVM attached. Use the Debug Probe for
+early logs. The standalone installer applies this only to Garden.
 
 For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
 warnings and errors on serial along with the Garden logs. Set

@@ -54,7 +54,8 @@ def firmware(base, garden):
     require(garden == [
         "arm_64bit=1", "enable_uart=1", "dtparam=cooling_fan=on",
         "kernel=garden8.img", "cmdline=garden.txt", "initramfs garden.cpio followkernel",
-        "display_auto_detect=0", "disable_fw_kms_setup=1", "dtoverlay=vc4-kms-v3d",
+        "max_framebuffers=0", "display_auto_detect=0", "disable_fw_kms_setup=1",
+        "dtoverlay=vc4-kms-v3d",
         "dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy",
     ], "Expected the KMS tryboot.txt from linux/build.sh")
     extra = [s for s in garden if s not in lines]
