@@ -20,7 +20,7 @@
 -- run: a generic function's block 1 91 9
 -- run: tried 1
 -- run: a reference in a tuple 1
--- run: in an initializer 1
+-- run: in an initializer 2
 -- A variable-size argument is read where its caller has it, unless the
 -- call can change it there first (docs/lang.md 3, "Data stacks"): through
 -- a reference to it, in a block, or as a global. Its caller copies those,
@@ -100,8 +100,12 @@ fn through v Row, pair opt T -> int = {
   r.n = n
   v.n
 }
-global direct_row Row = row 1
-global kept_direct int = seen direct_row (ref direct_row)
+fn cleared xs buffer int, r ref buffer int -> int = {
+  r = buffer int
+  xs.len
+}
+global source buffer int = list 1
+global kept_direct int = cleared source (ref source)
 fn main = {
   var v = row 1
   let a = referenced v (ref v)
@@ -191,6 +195,6 @@ fn main = {
   v = row 1
   let pair = Some (both 2 (ref v))
   print "a reference in a tuple " (through v pair) "\n"
-  assert direct_row.n == 5
+  assert source.len == 0
   print "in an initializer " kept_direct "\n"
 }
