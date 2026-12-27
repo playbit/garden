@@ -8,7 +8,8 @@ The starter already chooses a root's data.
 **Next, [model the state behind a clone](#a6-model-the-operation-stream).**
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
 [Moving Bedrock to G](#track-c-the-core-in-g) has isolated trials for
-[clone rights](#a-freestanding-rights-check) and [lookup](#bounded-capability-lookup).
+[clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup)
+and [the two together](#lookup-and-clone-rights-together).
 
 ## Track A. The core under test
 
@@ -128,7 +129,7 @@ timings](measurements/sv-c0-cap-pair.md) include ring traffic only for C.
 The [G decision](../bedrock/test/clone.g) covers the same part of
 `CAP_CLONE` as [Lean](../bedrock/spec/Clone.lean). Run the
 [comparison](running.md#bedrock-conformance-and-proofs) on the Mac.
-Only the test executable links this object. The live core still uses C.
+Only test executables link this object. The live core still uses C.
 [Paired timings and frame sizes](measurements/bedrock-clone.md)
 
 ```mermaid
@@ -169,7 +170,7 @@ accounting and installation stay outside the decision.
 The [second executable](../bedrock/test/lookup.c) compares two G
 functions and their C caller with the production [cap_lookup](../bedrock/cap.c).
 Only the caller touches Bedrock storage. The live lookup stays in C.
-[Run both comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Lookup timings and stack](measurements/bedrock-lookup.md)
 
 ```mermaid
@@ -208,7 +209,45 @@ Bedrock lock through both calls and use of the slot. A release would
 require a fresh lookup. Direct table access in G still needs a bounded
 borrow with a known layout and lifetime, and bounds failures that return
 without a trap. Calling the shell from G needs explicit imports and a
-stack bound across the call chain. Neither trial changes cell authority.
+stack bound across the call chain. The trials leave cell authority unchanged.
+
+### Lookup and clone rights together
+
+The [combined trial](../bedrock/test/clone_check.c) starts with a
+`CAP_CLONE` submission and stops before `cell_cap_reserve`. The C path
+calls production `cap_lookup`, `object_at` and `clone_rights`. The other
+path calls the same two G lookup functions as the lookup trial, with
+requested kind zero. Only on a match does the shell read the object kind
+and pass it, the slot's rights and the full request to G. No pointer
+crosses into G.
+
+```mermaid
+flowchart TD
+  S["CAP_CLONE · slot 3, generation 7 · SNAPSHOT"] --> V["Shell checks flags and arguments"]
+  V -->|Valid| L["G checks index, generation and dormancy"]
+  V -->|Malformed| I["SYS_E_INVALID"]
+  L -->|Missing or stale| I
+  L -->|"Space · READ + DUPLICATE"| R["G checks all 64 request bits"]
+  R -->|SNAPSHOT| A["Compare source and rights before reservation"]
+  R -->|"SNAPSHOT plus bit 63"| D["SYS_E_RIGHTS"]
+```
+
+Both paths use the shell's check for flags, unused arguments and a
+nonzero request. On success the trial compares the source slot, kind
+and narrowed rights. Zero means the request may proceed to reservation.
+It promises no new handle. A refusal leaves the output empty. Neither
+path allocates, charges a share or changes the table.
+
+The [ring trace](running.md#bedrock-conformance-and-proofs) starts
+after lookup. The trial gives each row a synthetic handle and also
+tries a stale generation. Lean checks the rights answers for the
+original rows. The fixture supplies the expected invalid cases.
+It also reuses slot 3 for a Clipboard and checks that only the new
+handle can clone WRITE. The single thread keeps the source stable
+from lookup through the decision. Reservation, installation and any
+lock release remain outside the trial.
+
+[Combined timings and stack](measurements/bedrock-clone-check.md)
 
 ### C1. Lean from G
 
