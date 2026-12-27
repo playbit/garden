@@ -423,6 +423,8 @@ static void initializer_call(struct checker* ck, uint32_t g, int start) {
         return;
     struct gnode* gn = &ck->gnodes[g];
     gn->init = 1;
+    if (start == 1)
+        gn->init_coro = 1;
     if (!start
         && (!gn->init_call
             || ck->defs[ck->def].program_index < ck->defs[gn->init_call].program_index))
