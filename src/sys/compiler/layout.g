@@ -16,8 +16,8 @@ const OPTIONAL_PACK int = 12
 const OWNED_OPT int = 13
 const FIRST int = 16
 
--- Home drawing review reaches 1,027 aggregate layouts plus 16 reserved IDs.
-const TYPES int = 1280
+-- Home drawing review reaches 1,309 aggregate layouts plus 16 reserved IDs.
+const TYPES int = 1536
 
 type Field = rec ty int, offset int, alignment int
 
