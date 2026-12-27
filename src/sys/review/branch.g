@@ -186,15 +186,17 @@ fn has c ref std.fs.Session, all str, part str -> std.fs.Status, bool = {
 -- when judging. Everything is read here, so an input that is missing or has
 -- two versions of a file stops a review before the candidate changes. In a
 -- join after the first, mine, the candidate is what takes something in.
+-- Every join is judged against the candidate that the first one read.
 fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine bool, judging bool -> std.fs.Status = {
   use std.fs
-  reset ()
+  let joins = judging && loaded > 0 && sets[CANDIDATE].present
+  if !joins then reset ()
   let known, base = fs.common c target source
   if known != fs.Ok then return stop "base" known
   if base.len <= 8 then return stop "base" fs.Missing
-  for i in 0..5 {
-    if i > SOURCE && !judging then break
-    let side = if i > CANDIDATE || i == TARGET && mine then CANDIDATE else if i == SOURCE && !same source (record.bytes record.current.source) then TARGET else i
+  for i in 0..4 {
+    if i > SOURCE && (!judging || joins) then break
+    let side = if i == TARGET && mine then CANDIDATE else if i == SOURCE && !same source (record.bytes record.current.source) then TARGET else i
     let what = if side == BASE then "base" else if side == TARGET then "target" else if side == SOURCE then "source" else "candidate"
     var bytes = buffer byte
     if i == BASE then put (ref bytes) base else if i == TARGET then put (ref bytes) target else if i == SOURCE then put (ref bytes) source else put (ref bytes) checked
@@ -204,13 +206,16 @@ fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine
     if status != fs.Ok then return stop what status
     var s = try grant
     var set = buffer byte
-    let read = project.read s (i > CANDIDATE) (ref set)
     stopped_in = side
+    let read = project.read s false (ref set)
     if read != fs.Ok then return read
-    if i <= CANDIDATE then give i set else {
-      trim whole
-      put (ref whole) set
-    }
+    give i set
+    if i < CANDIDATE then continue
+    var bodies = buffer byte
+    let all = project.read s true (ref bodies)
+    if all != fs.Ok then return all
+    trim whole
+    put (ref whole) bodies
   }
   fs.Ok
 }

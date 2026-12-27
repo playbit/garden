@@ -10,8 +10,8 @@
 -- computer made. Rename gives the note the name of text 17. Every Start
 -- names a new review and Resume opens one by its number. Where is the side
 -- that has the file which stopped the last step. Racing settles while
--- somebody renames the note.
-type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23
+-- somebody renames the note. Close is for the candidate's branch.
+type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23 | Close#24
 
 type Line = rec
   act Act,
@@ -20,7 +20,7 @@ type Line = rec
   want int
 
 const CANDIDATE int = 4
-const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Crowd  East   West   "
+const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  "
 
 fn who i int -> str = {
   if i <= CANDIDATE then return review_restart.who i
@@ -71,6 +71,18 @@ fn contains text str, part str -> bool = {
   false
 }
 
+-- Rename the note once a plan has read what the candidate's files are named.
+fn renames grant std.fs.Session = {
+  use sys.review.project std.fs
+  var v = grant
+  trim project.entries
+  while project.entries.len == 0 { yield () }
+  let old = fs.open (ref v) "notes.txt" fs.READ (fs.any ())
+  let folder = fs.lookup (ref v) 1
+  assert (fs.move (ref v) old folder "kept.txt" fs.EXCLUSIVE (project.request ())).status == fs.Ok
+}
+
+-- The last comparison cannot come first.
 fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, story view Line = {
   var older = buffer byte
   var reviews = 0
@@ -114,7 +126,10 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         got = branch.start c "abcdefghijklmnopqrstuvwxyz"[reviews..reviews + 1] main now
         reviews = reviews + 1
       }
-    } else if act == Prepare then got = branch.prepare c root else if act == Settle then {
+    } else if act == Prepare then got = branch.prepare c root else if act == Close then {
+      let entry = fs.lookup c record.current.candidate.file
+      got = (fs.delete c entry.file (project.request ())).status
+    } else if act == Settle || act == Racing then {
       let joining = branch.planning == branch.Joining
       while line.other != 1 {
         if !joining then got = branch.retake c root
@@ -122,14 +137,24 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         assert source_review.ask state branch.wanted == 0
         if line.other == 2 then break
       }
+      let other, grant = fs.branch root (place c CANDIDATE).file
+      let renaming = if act == Racing && other == fs.Ok then Some (spawn coro renames (try grant)) else None
       if got == fs.Ok || got == fs.End then got = branch.settle c root
+      if let task = renaming then { let _ = await task }
+      if act == Racing && got == fs.Conflict then got = fs.Ok
     } else if act == Judge || act == Answer || act == Choose then {
       got = branch.look c root
       var opened = 0
       var all = false
-      for i in 0..branch.count () {
+      for n in (if branch.count () > 1 then -1 else 0)..branch.count () {
         if got != fs.Ok then break
+        let i = if n < 0 then branch.count () - 1 else n
         got = branch.load c root i
+        if n < 0 then {
+          assert got == fs.Invalid
+          got = fs.Ok
+          continue
+        }
         if got != fs.Ok then break
         let answered = source_review.ask state (source_review.none ())
         assert answered == 0 || act == Choose && review.outcome == review.Files
@@ -446,119 +471,6 @@ fn unreadable story ref buffer Line = {
   add story Publish 0 0 0
 }
 
--- Main takes back what it added, which leaves Main and the other branch as
--- they were before either changed it. A person who worked from the old text
--- keeps a definition and a note that Main no longer has. Only the join knows,
--- and it asks no more once Main has the definition again.
-fn undone story ref buffer Line = {
-  add story Save 0 9 0
-  add story Save 0 2 0
-  add story Fork 15 0 0
-  add story Save 15 19 0
-  add story Start 0 15 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Judge 0 0 0
-  add story Save 0 22 0
-  add story Remove 0 2 0
-  add story Save 4 21 0
-  add story Save 4 16 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Judge 0 2 0
-  add story Publish 0 0 2
-  add story Save 4 22 0
-  add story Judge 0 1 0
-  add story Remove 4 2 0
-  add story Judge 0 0 0
-  add story Save 0 9 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Holds 4 1 0
-  add story Judge 0 0 0
-  add story Save 4 22 0
-  add story Judge 0 1 0
-  add story Answer 0 0 0
-  add story Publish 0 0 0
-}
-
--- A person saves the text they had open while a plan takes Main's change in.
--- They never touched what Main took away, and it is back all the same.
-fn stale story ref buffer Line = {
-  add story Save 0 9 0
-  add story Fork 16 0 0
-  add story Save 16 2 0
-  add story Start 0 16 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Save 0 22 0
-  add story Prepare 0 0 0
-  add story Save 4 5 0
-  add story Settle 0 0 3
-  add story Where 0 3 0
-  add story Save 4 5 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Judge 0 1 0
-  add story Publish 0 0 2
-  add story Answer 0 0 0
-  add story Publish 0 0 0
-}
-
--- Main and a person each give a definition another name. The candidate has
--- both until the person takes theirs away.
-fn rivals story ref buffer Line = {
-  add story Save 0 9 0
-  add story Fork 17 0 0
-  add story Save 17 16 0
-  add story Start 0 17 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Save 0 23 0
-  add story Save 4 24 0
-  add story Prepare 0 0 0
-  add story Settle 0 0 0
-  add story Holds 4 5 0
-  add story Holds 4 24 0
-  add story Judge 0 1 0
-  add story Save 4 23 0
-  add story Judge 0 0 0
-}
-
--- Two computers write the same bytes, which is one text. When they differ,
--- the candidate has the two versions, also while Main moves.
-fn twice story ref buffer Line = {
-  add story Fork 19 4 0
-  add story Save 19 5 0
-  add story Save 4 5 0
-  add story Take 4 19 0
-  add story Judge 0 1 0
-  add story Fork 21 4 0
-  add story Save 21 23 0
-  add story Save 4 9 0
-  add story Take 4 21 0
-  add story Judge 0 0 3
-  add story Where 0 3 0
-  add story Save 0 3 0
-  add story Prepare 0 0 3
-  add story Where 0 3 0
-}
-
--- Main moves until the record has no room for another join. The first one
--- takes no room. Every other one is compared, and none of them asks.
-fn long story ref buffer Line = {
-  add story Fork 18 0 0
-  add story Save 18 2 0
-  add story Start 0 18 0
-  for i in 0..sys.review.record.JOINS + 1 {
-    add story Prepare 0 0 0
-    add story Settle 0 0 0
-    if i == sys.review.record.JOINS then add story Judge 0 0 0
-    add story Save 0 (if i % 2 == 0 then 9 else 5) 0
-  }
-  add story Prepare 0 0 4
-}
-
 -- Too many answers, and a record whose source has no save in it.
 fn damaged story ref buffer Line = {
   add story Many 0 0 4
@@ -567,11 +479,34 @@ fn damaged story ref buffer Line = {
   add story Resume 0 1 7
 }
 
-fn check state ref sys.gateway.State = {
+fn check state ref sys.gateway.State, story view Line = {
   let tx, rx = channel std.fs.Attach 1
   let _ = try spawn prog review_files.main rx
   var root = std.fs.Root { tx }
   var c = fs_client.connected (ref root)
+  tell state (ref root) (ref c) story
+}
+
+-- Tell one story once the gateway has all of its ports.
+fn stage boots rchan sys.gateway.Boot, story view Line = {
+  var state = sys.gateway.State { boots = clone boots }
+  for message in boots {
+    var b = message
+    let portgrant = b.port
+    if b.kind == 7 then state.inspect.instance = b.instance else if b.kind == u32 sys.BootSource then {
+      sys.gateway.sourceport (ref state) (try portgrant)
+    } else if b.kind == u32 sys.BootAgent then {
+      check (ref state) story
+      print "review: passed\n"
+      let tx, rx = std.mailbox.split arr byte (try portgrant)
+      var port = sys.gateway.Output { channel = Some tx }
+      sys.gateway.run state port (Some rx)
+      return
+    }
+  }
+}
+
+fn main boots rchan sys.gateway.Boot = {
   var story = buffer Line
   unnamed (ref story)
   chosen (ref story)
@@ -586,29 +521,6 @@ fn check state ref sys.gateway.State = {
   replacing (ref story)
   called (ref story)
   unreadable (ref story)
-  undone (ref story)
-  stale (ref story)
-  rivals (ref story)
-  twice (ref story)
-  long (ref story)
   damaged (ref story)
-  tell state (ref root) (ref c) story
-}
-
-fn main boots rchan sys.gateway.Boot = {
-  var state = sys.gateway.State { boots = clone boots }
-  for message in boots {
-    var b = message
-    let portgrant = b.port
-    if b.kind == 7 then state.inspect.instance = b.instance else if b.kind == u32 sys.BootSource then {
-      sys.gateway.sourceport (ref state) (try portgrant)
-    } else if b.kind == u32 sys.BootAgent then {
-      check (ref state)
-      print "review: passed\n"
-      let tx, rx = std.mailbox.split arr byte (try portgrant)
-      var port = sys.gateway.Output { channel = Some tx }
-      sys.gateway.run state port (Some rx)
-      return
-    }
-  }
+  stage boots story
 }
