@@ -252,6 +252,14 @@ fn supply c ref Command, taking ref sys.fs.peer.Stage = {
   finish grants taking
 }
 
+-- The peer gave those contents up, so the record comes without them.
+fn without c ref Command, taking ref sys.fs.peer.Stage = {
+  use sys.fs.peer
+  var grants = pulls c
+  assert (peer.request grants peer.LIVE ({ op = 12 }) taking).op == 0
+  finish grants taking
+}
+
 -- The other end: offer the record in a slot, or open contents it names.
 fn offer c ref Command = {
   use sys.fs.peer
@@ -263,7 +271,14 @@ fn offer c ref Command = {
     print r.op " " r.offset "\n"
     return
   }
-  var r = peer.request grants peer.LIVE ({ op = 7, index = c.a, digest = try decode std.fs.Digest c.data[0..32] }) (ref stage)
+  let ask = peer.Frame { op = 7, index = c.a, digest = try decode std.fs.Digest c.data[0..32] }
+  var r = peer.request grants peer.LIVE ask (ref stage)
+  -- An earlier save can have brought them. The operator names every writer.
+  for i in 0..sys.fs.history.len {
+    if r.op != peer.REFUSED then break
+    grants[1] = peer.Grant { sys.fs.history[i].stamp.epoch, sys.fs.history[i].grant, 0, 0, 0 }
+    r = peer.request grants peer.LIVE ask (ref stage)
+  }
   print r.op " 0 "
   if r.op == 0 then {
     revision r.data[0..64]
@@ -438,6 +453,7 @@ fn run c ref Command, taking ref sys.fs.peer.Stage = {
     18 | 22 => offer c
     23 => deliver c taking
     24 => supply c taking
+    25 => without c taking
     19 => show ()
     20 => {
       let status, port = catalogue ()

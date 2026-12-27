@@ -1,7 +1,6 @@
-# fails: missing for good
 # Device 0 closes Anna, and its full disk gives back the file saved there.
-# Device 1 never had that save. It is refused the file and so the save, the
-# close and every branch made after them: Ben never arrives.
+# Device 1 never had that save. It takes the save without the file, and so the
+# close and Ben, which was made after them.
 0 look Main r0
 0 fork Anna r0
 0 save Anna a 1
