@@ -19,7 +19,7 @@ type Line = rec
 
 const CANDIDATE int = 4
 
-fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else if i == 7 then "Other" else if i == 8 then "Apart" else if i == 9 then "Nested" else if i == 10 then "Taken" else if i == 11 then "Named" else if i == 12 then "Called" else "Broken"
+fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else if i == 7 then "Other" else if i == 8 then "Apart" else if i == 9 then "Nested" else if i == 10 then "Taken" else if i == 11 then "Named" else if i == 12 then "Called" else if i == 13 then "Broken" else "Moved"
 
 fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
   if i == CANDIDATE then return sys.review.record.current.candidate
@@ -34,6 +34,7 @@ fn path i int -> str = if i == 2 || i == 16 then "notes.txt" else if i == 17 the
 fn words i int -> buffer byte = {
   use sys.review
   if i == 2 then return review_restart.text "later\n"
+  if i == 17 then return review_restart.text "kept\n"
   if i == 18 then return review_restart.text "fn read -> int = 10\n\nfn trend -> int = 2\n"
   if i == 19 then return review_restart.text "fn show -> int = trend ()\n"
   if i == 20 then return review_restart.text "fn = (\n"
@@ -47,7 +48,7 @@ fn words i int -> buffer byte = {
   out
 }
 
-fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 16 then "much later" else if i == 17 then "" else if i == 19 then "trend" else if i > 13 then "more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
+fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 16 then "much later" else if i == 17 then "later" else if i == 19 then "trend" else if i > 13 then "more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
 
 fn contains text str, part str -> bool = {
   for i in 0..text.len - part.len + 1 {
@@ -370,6 +371,24 @@ fn renamed story ref buffer Line = {
   add story Holds 4 2 0
 }
 
+-- A person takes one note away and gives another one its name. What they
+-- put there stays, although both notes came from the join.
+fn replacing story ref buffer Line = {
+  add story Save 0 17 0
+  add story Fork 14 0 0
+  add story Save 14 3 0
+  add story Start 0 14 0
+  add story Prepare 0 0 0
+  add story Settle 0 0 0
+  add story Save 0 9 0
+  add story Prepare 0 0 0
+  add story Remove 4 17 0
+  add story Rename 4 2 0
+  add story Settle 0 0 0
+  add story Holds 4 17 0
+  add story Holds 4 2 1
+}
+
 -- Main gains a nearer trend than the one a person called. That is asked
 -- when the call came after the plan was read, by both comparisons, and when
 -- the record forgot that Main moved.
@@ -434,6 +453,7 @@ fn check state ref sys.gateway.State = {
   nested (ref story)
   taken (ref story)
   renamed (ref story)
+  replacing (ref story)
   called (ref story)
   unreadable (ref story)
   damaged (ref story)
