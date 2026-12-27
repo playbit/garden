@@ -15,6 +15,8 @@ import re
 import time
 from types import SimpleNamespace
 
+from desktop import recovery
+
 views = import_module("home-views")
 agents = import_module("home-agents")
 home, garden, wait, click, keys, outline = views.home, views.garden, views.wait, views.click, views.keys, views.outline
@@ -132,7 +134,8 @@ def scenario(shot):
     wait('"Saved"')
     select_window(garden, "My Garden")
     wait('"Harbour   /   Anna"[\\s\\S]*"Open"')
-    assert '"3 versions of this file"' not in garden("tree")
+    # The page reads the file again just after its row has changed.
+    recovery.wait(lambda: "versions of this file" not in garden("tree"), "the settled file's page")
     print("One save from the editor settled three versions", flush=True)
 
     # The other files still wait, though the branch has one last save again.
