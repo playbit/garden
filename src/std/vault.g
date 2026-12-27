@@ -313,17 +313,35 @@ fn fsreply bytes str -> Status, arr byte = {
   Closed, copy ""
 }
 
-fn fscall v ref Link, op FsOp, role FsRole, name str, to str, context ref fs_wrap.Context, data str, commitment str -> Status, arr byte = {
-  if name.len == 0 != (op == AccountFs || op == AttestFs) || name.len > NAME_MAX || to.len > NAME_MAX || data.len > 1216 then return Invalid, copy ""
-  if op == ImportFs && commitment.len != 32 || op != ImportFs && commitment.len != 0 then return Invalid, copy ""
+-- These readers do not suspend, so the record and the stack it is copied
+-- through are gone before a caller waits again.
+fn fsstatus bytes str -> Status = {
+  let status, _ = fsreply bytes
+  status
+}
+
+-- A reply that must fill out exactly.
+fn fsvalue bytes str, out view byte -> Status = {
+  let status, data = fsreply bytes
+  if status != Ok then return status
+  if data.len != out.len then return Damaged
+  blit out data
+  Ok
+}
+
+-- The encoded reply, or none when the vault is gone.
+fn fscall v ref Link, op FsOp, role FsRole, name str, to str, context ref fs_wrap.Context, data str, commitment str -> arr byte = {
+  if name.len == 0 != (op == AccountFs || op == AttestFs) || name.len > NAME_MAX || to.len > NAME_MAX || data.len > 1216 then return encode FsReply { status = Invalid }
+  if op == ImportFs && commitment.len != 32 || op != ImportFs && commitment.len != 0 then return encode FsReply { status = Invalid }
   let id = fssubmit v op role name to context data commitment
-  fsreply (correlated v id true)
+  correlated v id true
 }
 
 -- Only the dedicated filesystem channel may ask about the confirmed account.
 fn fsaccount v ref Link -> Status, FsAccount = {
   var context = fs_wrap.Context { }
-  let status, bytes = fscall v AccountFs OwnerKey "" "" context "" ""
+  var bytes = arr 48 byte
+  let status = fsvalue (fscall v AccountFs OwnerKey "" "" context "" "") bytes
   if status != Ok then return status, FsAccount { }
   if let account = decode FsAccount bytes then return Ok, account
   Damaged, FsAccount { }
@@ -333,7 +351,8 @@ fn fsaccount v ref Link -> Status, FsAccount = {
 -- The filesystem obtains the account and device from the verified keys first.
 fn fsstamp v ref Link, account arr 16 byte, writer str, recipient str -> Status, FsStamp = {
   var context = fs_wrap.Context { }
-  let status, bytes = fscall v StampFs WriterKey writer recipient context account ""
+  var bytes = arr 64 byte
+  let status = fsvalue (fscall v StampFs WriterKey writer recipient context account "") bytes
   if status != Ok then return status, FsStamp { }
   if let stamp = decode FsStamp bytes then return Ok, stamp
   Damaged, FsStamp { }
@@ -345,54 +364,45 @@ fn fsattest v ref Link, expected FsAccount, purpose FsProof, digest arr 32 byte 
   store data 0 expected
   data[48] = byte purpose
   store data 49 digest
-  let status, bytes = fscall v AttestFs OwnerKey "" "" context data ""
-  if status != Ok then return status, arr 64 byte
-  if let signature = decode arr 64 byte bytes then return Ok, signature
-  Damaged, arr 64 byte
+  var signature = arr 64 byte
+  let status = fsvalue (fscall v AttestFs OwnerKey "" "" context data "") signature
+  status, signature
 }
 
 fn fsgenerate v ref Link, name str, role FsRole -> Status = {
   var context = fs_wrap.Context { }
-  let status, _ = fscall v GenerateFs role name "" context "" ""
-  status
+  fsstatus (fscall v GenerateFs role name "" context "" "")
 }
 
 -- The encoded public key, or the commitment for an epoch secret.
 fn fspublic v ref Link, name str, role FsRole -> Status, arr byte = {
   var context = fs_wrap.Context { }
-  fscall v PublicFs role name "" context "" ""
+  fsreply (fscall v PublicFs role name "" context "" "")
 }
 
 fn fssign v ref Link, name str, role FsRole, digest str -> Status, arr byte = {
   var context = fs_wrap.Context { }
-  fscall v SignFs role name "" context digest ""
+  fsreply (fscall v SignFs role name "" context digest "")
 }
 
-fn fsenvelope v ref Link, epochname str, recipientkey str, context ref fs_wrap.Context -> Status, arr byte = fscall v WrapFs EpochKey epochname "" context recipientkey ""
+fn fsenvelope v ref Link, epochname str, recipientkey str, context ref fs_wrap.Context -> Status, arr byte = fsreply (fscall v WrapFs EpochKey epochname "" context recipientkey "")
 
 -- Verify the signed epoch commitment before publishing the recovered secret.
-fn fsimport v ref Link, recipientname str, epochname str, context ref fs_wrap.Context, wrapped str, commitment str -> Status = {
-  let status, _ = fscall v ImportFs RecipientKey recipientname epochname context wrapped commitment
-  status
-}
+fn fsimport v ref Link, recipientname str, epochname str, context ref fs_wrap.Context, wrapped str, commitment str -> Status = fsstatus (fscall v ImportFs RecipientKey recipientname epochname context wrapped commitment)
 
 fn fsworking v ref Link, epochname str, usage FsUse -> Status, arr 32 byte = {
   var context = fs_wrap.Context { }
   var input = arr 1 byte
   input[0] = byte usage
-  let status, data = fscall v WorkingFs EpochKey epochname "" context input ""
   var key = arr 32 byte
-  if status != Ok then return status, key
-  if data.len != 32 then return Invalid, key
-  blit key data
-  Ok, key
+  let status = fsvalue (fscall v WorkingFs EpochKey epochname "" context input "") key
+  status, key
 }
 
 -- Only an enrollment nonce can cross this boundary. The HPKE context
 -- distinguishes these messages from envelopes carrying an epoch secret.
 fn fschallenge v ref Link, name str, context ref fs_wrap.Context, wrapped str -> Status, arr 32 byte = {
-  let status, bytes = fscall v OpenChallengeFs RecipientKey name "" context wrapped ""
-  if status != Ok then return status, arr 32 byte
-  if let nonce = decode arr 32 byte bytes then return Ok, nonce
-  Damaged, arr 32 byte
+  var nonce = arr 32 byte
+  let status = fsvalue (fscall v OpenChallengeFs RecipientKey name "" context wrapped "") nonce
+  status, nonce
 }

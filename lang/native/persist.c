@@ -3,6 +3,7 @@
  * before publishing its replacement. No checked key is a process pointer. */
 #include "cell/cell.h"
 #include "cell/obj.h"
+#include "lib/civil.h"
 #include "lib/schema.h"
 #include "lib/sha256.h"
 
@@ -36,6 +37,21 @@ static _Noreturn void invalid(const char* key, const char* message) {
     fail(message);
 }
 
+void app_print_bytes(const uint8_t*, int64_t);
+void app_print_uint(uint64_t);
+void app_print_flush(void);
+
+static int64_t length(const char* text) {
+    int64_t n = 0;
+    while (text[n])
+        n++;
+    return n;
+}
+
+static void say(const char* text) {
+    app_print_bytes((const uint8_t*)text, length(text));
+}
+
 static uint32_t padded(uint32_t n) {
     return (n + 7u) & ~7u;
 }
@@ -47,41 +63,137 @@ static void check_program(const uint8_t* schema, uint32_t n, uint32_t size, uint
     cell_assert(root->size == size && !root->var && root->slices == !!slot);
 }
 
+static bool discards(void) {
+    return (((const struct sys_boot_info*)SYS_BOOT_INFO_IPA)->flags & SYS_CELL_DISCARD) != 0;
+}
+
+/* A recognized form that this program cannot read. Every other start
+ * ends the cell. A development start (docs/lang.md 3, "A type that
+ * changed") warns and gives the root its zero value or an empty object.
+ * Damage never gets here, its reader ends the cell under both.
+ * The compiler puts two texts after its schema, the root's type and the
+ * definition's full name, each with a zero at its end. */
+static void drop(const char* key, uint32_t len, const char* label, bool owned, const char* reason) {
+    if (!discards())
+        invalid(key, reason);
+    if (owned)
+        invalid(key, "cannot discard a document with owned fields");
+    int64_t      now = (int64_t)(cell_time() / 1000000000u), second = now % 86400;
+    struct civil day = civil_from_days(now / 86400);
+    int64_t      parts[6] = {
+        day.year, day.month, day.day, second / 3600, second / 60 % 60, second % 60
+    };
+    for (uint32_t i = 0; i < 6; i++) {
+        if (parts[i] < 10)
+            app_print_bytes((const uint8_t*)"0", 1);
+        app_print_uint((uint64_t)parts[i]);
+        app_print_bytes((const uint8_t*)&"--T::Z"[i], 1);
+    }
+    const char* name = label + length(label) + 1;
+    say(": ");
+    say(name);
+    say(": warning: dropping incompatible data of type ");
+    say(label);
+    say(" for persist ");
+    app_print_bytes((const uint8_t*)key, len);
+    say(" (dev mode): ");
+    say(reason);
+    say("\n");
+    app_print_flush();
+}
+
 struct document {
     const uint8_t* value;
     uint32_t       size;
-    bool           retain;
+    bool           retain, owned;
 };
 
-/* A tree value can start on any byte. Check the declared lengths
- * before deriving an offset. The schema walk also validates links. */
-static struct document lookup(int64_t txn, const char* key, uint32_t len) {
-    struct kvt_entry old;
-    int64_t          got = kvt_get(&table, txn, (const uint8_t*)key, len, &old);
-    if (got == KV_E_NOTFOUND)
-        return (struct document){ 0 };
-    const uint8_t* b = old.value;
-    if (got < HEAD || (b[0] != ROOT_VERSION && b[0] != ROOT_OWNED) || b[1] != 0)
-        invalid(key, "its entry is not a fixed value\n");
-    uint32_t n = b[2] | ((uint32_t)b[3] << 8);
-    uint32_t size;
+/* Check an entry's version, kind and schema bounds. Return why a
+ * recognized entry has another form, or NULL. */
+static const char* entry_head(const char* key, const struct kvt_entry* e, uint8_t kind) {
+    const uint8_t* b = e->value;
+    if (e->value_len < HEAD)
+        invalid(key, "its entry is shorter than its header");
+    if (b[0] == 1)
+        return "its entry is of version 1, which this program does not read";
+    if (b[0] != ROOT_VERSION && b[0] != ROOT_OWNED)
+        invalid(key, "its entry's version is none a program writes");
+    uint32_t n = b[2] | ((uint32_t)b[3] << 8), size;
     memcpy(&size, b + 4, sizeof size);
-    if (!n || n > SCHEMA_BYTES_MAX || HEAD + padded(n) > old.value_len
-        || size != old.value_len - HEAD - padded(n))
-        invalid(key, "its entry holds another size\n");
+    if (!n || n > SCHEMA_BYTES_MAX || padded(n) > e->value_len - HEAD)
+        invalid(key, "its entry's schema runs past it");
+    if (b[1] > 1)
+        invalid(key, "its entry's kind is none a program writes");
+    if (size != e->value_len - HEAD - padded(n) || (b[1] == 1 && size != 16))
+        invalid(
+            key, b[1] ? "its entry's object id is not 16 bytes" : "its entry holds another size");
     uint8_t digest[SHA256_SIZE];
     sha256(b + HEAD, n, digest);
     if (memcmp(digest, b + 8, sizeof digest))
-        invalid(key, "its entry's schema hash is not its schema's\n");
-    if (schema_parse(&stored, b + HEAD, n) || stored.nodes[1].var)
-        invalid(key, "its entry's schema cannot be read\n");
-    uint32_t more;
-    if (schema_compare(&stored, &program, key, "entry", why, &more))
-        invalid(key, why);
+        invalid(key, "its entry's schema hash is not its schema's");
+    if (b[1] == kind)
+        return NULL;
+    return kind ? "its entry names no object"
+                : "its entry names an object, and the root is fixed-size";
+}
+
+/* A tree value can start on any byte. Check the declared lengths
+ * before deriving an offset. The schema walk also validates links. */
+static const char* lookup(
+    int64_t txn, const char* key, uint32_t len, struct document* d, struct kvt_entry* old) {
+    *d = (struct document){ 0 };
+    int64_t got = kvt_get(&table, txn, (const uint8_t*)key, len, old);
+    if (got == KV_E_NOTFOUND)
+        return NULL;
+    if (got < 0)
+        invalid(key, "its entry cannot be read");
+    const uint8_t* b = old->value;
+    d->owned = old->value_len && b[0] == ROOT_OWNED;
+    const char* other = entry_head(key, old, 0);
+    if (other)
+        return other;
+    uint32_t       n = b[2] | ((uint32_t)b[3] << 8), more;
     const uint8_t* value = b + HEAD + padded(n);
+    uint32_t       size = old->value_len - HEAD - padded(n);
+    if (schema_parse(&stored, b + HEAD, n) || stored.nodes[1].var)
+        invalid(key, "its entry's schema cannot be read");
     if (schema_check(&stored, value, size))
-        invalid(key, "its entry is not a value of its type\n");
-    return (struct document){ value, size, (more & SCHEMA_MORE_FROM) != 0 };
+        invalid(key, "its entry is not a value of its type");
+    if (schema_compare(&stored, &program, key, "entry", why, &more))
+        return why;
+    d->value = value;
+    d->size = size;
+    d->retain = (more & SCHEMA_MORE_FROM) != 0;
+    return NULL;
+}
+
+/* Form the schema that keeps the fields this program does not know. */
+static const char* unite(const char* key) {
+    int64_t n = schema_union(&stored, &program, schema_bytes, sizeof schema_bytes);
+    if (n < 0)
+        return "its entry's form and the program's need a schema past 4096 bytes";
+    if (!n || schema_parse(&merged, schema_bytes, (uint32_t)n) || merged.nodes[1].var)
+        invalid(key, "cannot form retained entry");
+    return NULL;
+}
+
+/* A commit must be able to write back what startup accepted. Convert
+ * into the entry buffer, which has no other use before the first commit. */
+static const char* retainable(const char* key, struct document old) {
+    const char* other = unite(key);
+    if (other)
+        return other;
+    struct schema_conv result;
+    int64_t            r = schema_convert(
+        &stored, old.value, old.size, &merged, NULL, INT64_MAX, 0, key, why, &result);
+    if (!r && HEAD + padded(merged.len) + result.end > KVT_VALUE_MAX)
+        return "its entry's form and the program's together are larger than an entry";
+    if (!r)
+        r = schema_convert(
+            &stored, old.value, old.size, &merged, entry, result.end, 0, key, why, &result);
+    if (r && r != SCHEMA_E_UNKNOWN)
+        invalid(key, "its value cannot be retained");
+    return r ? why : NULL;
 }
 
 /* Read bound keys from one committed revision after the cell's own
@@ -140,6 +252,7 @@ struct object {
     uint8_t        hash[32], prior[32];
     struct header* base;
     bool           found, sliced, publish, bound, owns;
+    bool           owned, dropped; /* the stored entry owns fields, or has another form */
     char           name[8 + 255];
 };
 static struct object objects[CELL_RUNS_MAX / 2];
@@ -184,17 +297,37 @@ static void inspect(
     int64_t          got = kvt_get(&table, reader, (const uint8_t*)key, len, &e);
     if (got == KV_E_NOTFOUND)
         return;
-    if (got < HEAD || (e.value[0] != ROOT_VERSION && e.value[0] != ROOT_OWNED) || e.value[1] != 1)
-        invalid(key, "its entry is not an object");
-    uint32_t s = e.value[2] | ((uint32_t)e.value[3] << 8), size;
-    memcpy(&size, e.value + 4, 4);
-    if (!s || s > SCHEMA_BYTES_MAX || size != 16 || e.value_len != HEAD + padded(s) + 16)
-        invalid(key, "its entry's object id is not 16 bytes");
-    sha256(e.value + HEAD, s, o->prior);
-    if (memcmp(o->prior, e.value + 8, 32))
-        invalid(key, "its entry's schema hash is not its schema's");
-    memcpy(o->id, e.value + HEAD + padded(s), 16);
+    if (got < 0)
+        invalid(key, "its entry cannot be read");
+    o->owned = e.value_len && e.value[0] == ROOT_OWNED;
+    const char* other = entry_head(key, &e, 1);
+    if (other) {
+        drop(key, len, (const char*)shape + n, o->owned, other);
+        o->dropped = true;
+        return;
+    }
+    memcpy(o->prior, e.value + 8, 32);
+    memcpy(o->id, e.value + e.value_len - 16, 16);
     o->found = true;
+}
+
+/* An object an entry of this table named. Retire it with the commit that
+ * replaces the entry, if a cell created it. Return 0 for one that is not
+ * on this machine or that carries no authority to retire. */
+static int64_t previous(const char* key, const uint64_t id[2]) {
+    int64_t h = cell_space_open(cell_store_handle(), id);
+    if (h == SYS_E_INVALID)
+        return 0;
+    struct sys_space_info info;
+    uint64_t              va = h < 0 ? 0 : cell_space_reserve(h, 1);
+    if (!va || cell_space_map_at(h, 0, 1, va, &info) < 0)
+        invalid(key, "its superseded object cannot be opened");
+    if (info.flags & SYS_SPACE_DELETABLE) {
+        cell_space_unmap(h);
+        return h;
+    }
+    cell_assert(!cell_space_close(h));
+    return 0;
 }
 
 static void validate(struct object* o, const struct header* b, bool source) {
@@ -228,7 +361,7 @@ static void initialize(struct object* o, struct header* b) {
         struct arena* a = (struct arena*)((uint8_t*)b + b->offset) - 1;
         a->split = (uint32_t)(o->room / 2 - b->offset);
     }
-    o->publish = !o->bound;
+    o->publish = !o->bound && !o->dropped; /* a dropped root's entry waits for its commit */
 }
 
 static void make_space(struct object* o, uint64_t blocks) {
@@ -239,11 +372,13 @@ static void make_space(struct object* o, uint64_t blocks) {
         invalid(o->key, "Bedrock refused to make its object");
 }
 
+/* NULL if the slots are taken. The value may fit a program with fewer roots. */
+static const char SLOTS[] = "its object and its rewrite need more of the space slots than are free";
 static struct header* window(
     struct object* o, int64_t handle, uint64_t blocks, struct sys_space_info* info, bool source) {
     uint64_t va = cell_space_reserve(handle, blocks);
     if (!va)
-        invalid(o->key, "its object and its rewrite need more of the space slots than are free");
+        return NULL;
     if ((source && o->bound ? cell_space_snapshot_at : cell_space_map_at)(
             handle, 0, blocks, va, info)
         < 0)
@@ -251,9 +386,6 @@ static struct header* window(
     return (struct header*)(uintptr_t)va;
 }
 
-void        app_print_bytes(const uint8_t*, int64_t);
-void        app_print_uint(uint64_t);
-void        app_print_flush(void);
 static void report(struct object* o, const struct schema_conv* result, uint64_t start) {
     uint64_t us = (cell_ticks() - start) * 1000000 / cell_ticks_per_second();
     app_print_bytes((const uint8_t*)o->name, 8 + o->len);
@@ -308,7 +440,8 @@ static uint64_t check_slices(
     return a->allocated - live;
 }
 
-/* Map the old value through the last byte the conversion reads. */
+/* Map the old value through the last byte the conversion reads. Return
+ * its size, or 0 if the slots cannot hold it. No stored value is empty. */
 static uint64_t source_size(
     struct object* o, struct header** base, struct sys_space_info* info, bool copy) {
     uint64_t       generation = info->generation;
@@ -339,6 +472,8 @@ static uint64_t source_size(
         blocks = (end + b->offset + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
         cell_space_unmap(o->handle);
         b = window(o, o->handle, blocks, info, true);
+        if (!b)
+            return 0;
         if (o->bound && info->generation != generation)
             invalid(o->key, "its committed object changed during startup");
         validate(o, b, true);
@@ -347,18 +482,27 @@ static uint64_t source_size(
     invalid(o->key, "its object's schema cannot be read");
 }
 
+static const char FIRST[] = "its object is of version 1, which this program does not read";
+static const char LARGER[] =
+    "its object in this program's form is larger than its run of the space slots";
+
 /* A bound object of identical shape is a private byte copy. Keep even
  * inactive opt payloads and dead slice allocations, leaving sparse
  * blocks between the live headers and the arena untouched. */
-static void snapshot_copy(struct object* o, const struct header* old, uint64_t n) {
+static const char* snapshot_copy(struct object* o, const struct header* old, uint64_t n) {
     uint32_t off = old->offset;
     if (n > o->room - off)
-        invalid(o->key, "its value is larger than its run of the space slots");
+        return LARGER;
     int64_t  prior = o->handle;
     uint64_t blocks = (off + n + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     make_space(o, blocks);
     struct sys_space_info info;
     struct header*        b = window(o, o->handle, blocks, &info, false);
+    if (!b) {
+        cell_assert(!cell_space_close(o->handle));
+        o->handle = prior;
+        return SLOTS;
+    }
     initialize(o, b);
     const uint8_t* src = (const uint8_t*)old + off;
     uint8_t*       dst = (uint8_t*)b + off;
@@ -382,12 +526,19 @@ static void snapshot_copy(struct object* o, const struct header* old, uint64_t n
         memcpy(dst, src, n);
     cell_space_unmap(o->handle);
     cell_assert(!cell_space_close(prior));
+    return NULL;
 }
 
-static void rewrite(struct object* o) {
+/* Replace the object with one of this program's form. Otherwise return why
+ * its form cannot be read, with the old object's id and handle unchanged. */
+static const char* rewrite(struct object* o) {
     uint64_t              start = cell_ticks();
     struct sys_space_info info;
     struct header*        old = window(o, o->handle, 1, &info, true);
+    if (!old)
+        return SLOTS;
+    if (old->version == 1)
+        return FIRST;
     validate(o, old, true);
     if (schema_parse(&stored, (const uint8_t*)(old + 1), old->len) || !stored.nodes[1].var
         || stored.nodes[1].slices != (old->kind == 2))
@@ -395,39 +546,45 @@ static void rewrite(struct object* o) {
     cell_assert(!schema_parse(&program, o->shape, o->n));
     uint32_t more;
     if (schema_compare(&stored, &program, o->key, "object", why, &more))
-        invalid(o->key, why);
+        return why;
     if (more & SCHEMA_MORE_FROM)
-        invalid(o->key, "its object is of a later form than this program's");
-    bool           copy = o->bound && !memcmp(o->hash, o->prior, 32);
-    uint64_t       n = source_size(o, &old, &info, copy);
+        return "its object is of a later form than this program's";
+    bool     copy = o->bound && !memcmp(o->hash, o->prior, 32);
+    uint64_t n = source_size(o, &old, &info, copy);
+    if (!n)
+        return SLOTS;
     const uint8_t* src = (const uint8_t*)old + old->offset;
     uint32_t       off = offset(o->n, o->sliced);
     uint64_t       split = o->sliced ? o->room / 2 - off : 0;
-    if (copy) {
-        snapshot_copy(o, old, n);
-        return;
-    }
+    if (copy)
+        return snapshot_copy(o, old, n);
     if (o->sliced) {
         uint64_t rows;
         memcpy(&rows, src, 8);
         if (rows > (split - 8) / program.nodes[program.nodes[1].child].size)
-            invalid(o->key, "its converted rows exceed the buffer region");
+            return "its converted rows exceed the buffer region";
     }
     struct schema_conv m;
     int64_t            r = schema_convert_tail(
         &stored, src, n, &program, NULL, o->room - off, split, SCHEMA_LOOSE, o->key, why, &m);
     if (r == SCHEMA_E_UNKNOWN)
-        invalid(o->key, why);
+        return why;
     if (r == SCHEMA_E_LIMIT)
-        invalid(
-            o->key, "its object in this program's form is larger than its run of the space slots");
+        return LARGER;
     if (r)
         invalid(o->key, "its object is not a value of its schema");
     bool     retire = !o->bound && (info.flags & SYS_SPACE_DELETABLE);
     int64_t  prior = o->handle;
+    uint64_t id[2] = { o->id[0], o->id[1] };
     uint64_t blocks = (off + m.end + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     make_space(o, blocks);
     struct header* b = window(o, o->handle, blocks, &info, false);
+    if (!b) {
+        cell_assert(!cell_space_close(o->handle)); /* no commit names it, so it is gone */
+        o->handle = prior;
+        memcpy(o->id, id, sizeof id);
+        return SLOTS;
+    }
     initialize(o, b);
     uint8_t* value = (uint8_t*)b + off;
     uint64_t room = blocks * SYS_BLOCK_SIZE - off;
@@ -448,6 +605,29 @@ static void rewrite(struct object* o) {
     memcpy(o->prior, o->hash, 32);
     if (!o->bound)
         report(o, &m, start);
+    return NULL;
+}
+
+/* Open a named object and bring it to this program's form. One of an
+ * equal schema can still be of version 1, which only a development start
+ * has a use for telling from damage. mount refuses both. */
+static const char* convert(struct object* o) {
+    o->handle = cell_space_open(o->bound ? binding : cell_store_handle(), o->id);
+    if (o->handle == SYS_E_INVALID)
+        return "its object is not on this machine";
+    if (o->handle < 0)
+        invalid(o->key, "its object cannot be opened");
+    if (o->bound || memcmp(o->hash, o->prior, 32))
+        return rewrite(o);
+    if (!discards())
+        return NULL;
+    struct sys_space_info info;
+    struct header*        b = window(o, o->handle, 1, &info, true);
+    if (!b)
+        return SLOTS;
+    uint8_t version = b->version;
+    cell_space_unmap(o->handle);
+    return version == 1 ? FIRST : NULL;
 }
 
 static void mount(struct object* o, uint64_t slots) {
@@ -536,6 +716,15 @@ static void finish(uint32_t flags) {
     ntx = nret = 0;
 }
 
+static void retire(int64_t* old) {
+    if (!*old)
+        return;
+    if (nret == SYS_TX_DELETES_MAX)
+        fail("commit: too many objects to retire in one commit");
+    retired[nret++] = *old;
+    *old = 0;
+}
+
 static void stage(struct object* o) {
     if (!writing)
         begin();
@@ -556,11 +745,49 @@ static void stage(struct object* o) {
         invalid(o->key, "the table refused its commit");
     cell_assert(ntx + 1 < SYS_TX_SPACES_MAX);
     tx[++ntx] = o->handle;
-    if (o->old) {
-        cell_assert(nret < SYS_TX_DELETES_MAX);
-        retired[nret++] = o->old;
-        o->old = 0;
+    retire(&o->old);
+}
+
+/* Fixed-size roots a development start dropped. The first commit of each
+ * replaces its entry without reading it and retires an object it named. */
+static struct {
+    const uint8_t* place;
+    int64_t        old;
+} dropped[1024]; /* input.Program.globals */
+static uint32_t drops;
+
+static void drop_entry(
+    const char*             key,
+    uint32_t                len,
+    const char*             label,
+    const struct document*  d,
+    const struct kvt_entry* e,
+    const uint8_t*          place,
+    const char*             other) {
+    drop(key, len, label, d->owned, other);
+    if (binding)
+        return; /* never committed here */
+    cell_assert(drops < sizeof dropped / sizeof dropped[0]);
+    dropped[drops].place = place;
+    if (e->value[0] == ROOT_VERSION && e->value[1] == 1) {
+        uint64_t id[2];
+        memcpy(id, e->value + e->value_len - 16, sizeof id);
+        dropped[drops].old = previous(key, id);
     }
+    drops++;
+}
+
+/* Whether this is the first commit of a dropped root. */
+static bool replace_entry(const uint8_t* place) {
+    for (uint32_t i = 0; i < drops; i++) {
+        if (dropped[i].place != place)
+            continue;
+        retire(&dropped[i].old);
+        dropped[i] = dropped[--drops];
+        dropped[drops].old = 0;
+        return true;
+    }
+    return false;
 }
 
 static void startup(void) {
@@ -579,13 +806,16 @@ static void startup(void) {
         o->room = (slots - o->guard) * SYS_BLOCK_SIZE;
         if (!o->found)
             continue;
-        o->handle = cell_space_open(o->bound ? binding : cell_store_handle(), o->id);
-        if (o->handle == SYS_E_INVALID)
-            invalid(o->key, "its object is not on this machine");
-        if (o->handle < 0)
-            invalid(o->key, "its object cannot be opened");
-        if (o->bound || memcmp(o->hash, o->prior, 32))
-            rewrite(o);
+        const char* other = convert(o);
+        if (!other)
+            continue;
+        drop(o->key, o->len, (const char*)o->shape + o->n, o->owned, other);
+        if (o->handle > 0)
+            cell_assert(!cell_space_close(o->handle));
+        if (!o->bound)
+            o->old = previous(o->key, o->id);
+        o->found = false;
+        o->dropped = true;
     }
     if (binding && objects[object_count - 1].bound && !empty) {
         struct sys_space_info end;
@@ -657,17 +887,33 @@ void app_root_read(
     if (slot == UINT32_MAX)
         inspect(place, key, len, schema, n);
     else if (!empty) {
-        struct document old = lookup(reader, key, len);
+        struct document  old;
+        struct kvt_entry e;
+        const char*      other = lookup(reader, key, len, &old, &e);
+        uint32_t         used = size;
         if (old.value) {
             struct schema_conv result;
             uint64_t           cap = slot ? KVT_VALUE_MAX - HEAD - padded(n) : size;
-            if (schema_convert(
-                    &stored, old.value, old.size, &program, place, cap, 0, key, why, &result)
-                || schema_check(&program, place, result.end))
-                invalid(key, "its entry is not a value of its type\n");
-            if (slot)
-                ((uint64_t*)place)[-1] = (uintptr_t)place + padded((uint32_t)result.end);
+            int64_t            r = schema_convert(
+                &stored, old.value, old.size, &program, place, cap, 0, key, why, &result);
+            if (r == SCHEMA_E_UNKNOWN)
+                other = why;
+            else if (r == SCHEMA_E_LIMIT)
+                other = "its converted value exceeds its holder";
+            else if (r || schema_check(&program, place, result.end))
+                invalid(key, "its entry is not a value of its type");
+            else {
+                used = (uint32_t)result.end;
+                other = old.retain ? retainable(key, old) : NULL;
+            }
         }
+        if (other) {
+            drop_entry(key, len, (const char*)schema + n, &old, &e, place, other);
+            memset(place, 0, size);
+            used = size;
+        }
+        if (slot)
+            ((uint64_t*)place)[-1] = (uintptr_t)place + padded(used);
     }
     if (left <= 0 && table.s && kv_end_read(table.s, reader))
         fail("persist: the table's reader does not end\n");
@@ -703,10 +949,9 @@ static uint32_t pack(const char* key, const uint8_t* place, uint64_t used, struc
     const uint8_t*       src = place;
     int64_t              handle = -1;
     if (old.retain) {
-        int64_t n = schema_union(&stored, &program, schema_bytes, sizeof schema_bytes);
-        if (n <= 0 || schema_parse(&merged, schema_bytes, (uint32_t)n)
-            || merged.nodes[1].size > KVT_VALUE_MAX)
-            invalid(key, "cannot form retained entry\n");
+        const char* other = unite(key);
+        if (other)
+            invalid(key, other);
         target = &merged;
         uint64_t capacity = 2u * (uint64_t)KVT_VALUE_MAX;
         handle = cell_mem_create((capacity + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * SYS_PAGE_SIZE);
@@ -806,7 +1051,14 @@ void app_commit(
         invalid(key, "a link in it lands on no value of its type: nothing committed\n");
     if (!writing)
         begin();
-    uint32_t total = pack(key, place, used, lookup(KV_WRITER, key, len));
+    struct document  old = { 0 };
+    struct kvt_entry stale;
+    if (!replace_entry(place)) {
+        const char* other = lookup(KV_WRITER, key, len, &old, &stale);
+        if (other)
+            invalid(key, other);
+    }
+    uint32_t total = pack(key, place, used, old);
     int64_t  e = kvt_put(&table, KV_WRITER, (const uint8_t*)key, len, entry, total);
     if (e != 0) {
         cell_write("persist ", 8);

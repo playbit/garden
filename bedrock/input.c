@@ -86,8 +86,7 @@ _Static_assert(sizeof(struct port_pointer) == 32, "Mac pointer report");
 static struct device     devices[INPUT_DEVICES_MAX];
 static uint32_t          count;
 static uint8_t           opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
-static int64_t           scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
-static uint32_t          scans;        /* looks so far */
+static int64_t           scan_fd = -1; /* timer owned by discover after input_thread_start */
 static int               keyboard;     /* found */
 static int               pointer;
 static uint32_t          width; /* the display's, for the scaling */
@@ -253,6 +252,21 @@ static void contacts_restore(struct device* d) {
     t->blocked = t->lifted = t->count != 0;
 }
 
+/* The scanner owns the next unused slot. Publish the initialized device
+ * before epoll can wake the main thread. No slot is ever reused. */
+static void publish(struct device* d) {
+    bedrock_lock();
+    if (count >= INPUT_DEVICES_MAX || d != &devices[count])
+        bedrock_die("input: invalid discovery slot");
+    __atomic_store_n(&count, count + 1, __ATOMIC_RELEASE);
+    bedrock_watch(d->fd);
+    if (d->port) {
+        caret_fd = d->fd;
+        caret_flush();
+    }
+    bedrock_unlock();
+}
+
 /* Event node i, if it is there and is something a person presses: opened,
  * watched, said. */
 static void look(uint32_t i) {
@@ -319,8 +333,7 @@ static void look(uint32_t i) {
         }
     }
     say_device(i, name, d);
-    count++;
-    bedrock_watch(fd);
+    publish(d);
 }
 
 /* The port of the console device vzrun writes the Mac's events to, if
@@ -347,10 +360,7 @@ static void look_port(void) {
     print_str(BEDROCK_STDERR, ": the Mac's keyboard and pointer, over the console port\n");
     keyboard = 1;
     pointer = 1;
-    count++;
-    bedrock_watch(fd);
-    caret_fd = fd;
-    caret_flush();
+    publish(d);
 }
 
 /* The Touch Display 2 overlay on DSI1 puts the GT911 on I2C 11.
@@ -398,35 +408,59 @@ void input_probe_panel(void) {
 
 /* The Mac port is complete on arrival. On hardware a USB mouse and
  * keyboard can both precede the panel's touch controller. */
-static void scan(void) {
-    if (!bedrock_locked())
-        bedrock_die("input: device discovery outside the Bedrock lock");
-    if (!keyboard) {
+static bool scan(void) {
+    if (!keyboard)
         look_port();
-    }
-    for (uint32_t i = 0; i < INPUT_DEVICES_MAX; i++) {
-        if (!opened[i]) {
+    for (uint32_t i = 0; i < INPUT_DEVICES_MAX && count < INPUT_DEVICES_MAX; i++) {
+        if (!opened[i])
             look(i);
-        }
     }
-    scans++;
-    if ((count && devices[0].port) || count == INPUT_DEVICES_MAX || scans > INPUT_SCAN_TRIES) {
-        struct linux_itimerspec off;
-        memset(&off, 0, sizeof off);
-        if (linux_timerfd_settime(scan_fd, &off) < 0) {
-            bedrock_die("input: timerfd_settime failed");
-        }
-        if (!keyboard || !pointer) {
-            print_str(BEDROCK_STDERR, "bedrock: input: ");
-            print_str(
-                BEDROCK_STDERR,
-                count == 0 ? "no devices"
-                : keyboard ? "no pointer"
-                           : "no keyboard");
-            print_str(BEDROCK_STDERR, " after 3 s\n");
-        }
-        scan_fd = -1;
+    return (count && devices[0].port) || count == INPUT_DEVICES_MAX;
+}
+
+static void discovery_report(void) {
+    if (keyboard && pointer)
+        return;
+    print_str(BEDROCK_STDERR, "bedrock: input: ");
+    if (!keyboard && !pointer)
+        print_str(BEDROCK_STDERR, count ? "no keyboard or pointer" : "no devices");
+    else
+        print_str(BEDROCK_STDERR, keyboard ? "no pointer" : "no keyboard");
+    print_str(
+        BEDROCK_STDERR, count == INPUT_DEVICES_MAX ? " (device table full)\n" : " after 3 s\n");
+}
+
+/* Linux usbhid_open can sleep 50 ms per interface. Neither a cell
+ * nor the main thread delivering GPU wakeups should wait for it. */
+static void discover(void* arg) {
+    (void)arg;
+    for (uint32_t i = 0; i < INPUT_SCAN_TRIES; i++) {
+        uint64_t expiries;
+        if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries)
+            bedrock_die("input: the scan's tick could not be read");
+        if (scan())
+            break;
     }
+    if (linux_close(scan_fd) < 0)
+        bedrock_die("input: cannot close the discovery timer");
+    discovery_report();
+    /* An armed retry can still supply the first input source, even
+     * between ticks. Recheck waiters once that possibility is gone. */
+    bedrock_lock();
+    scan_fd = -1;
+    if (!count)
+        bedrock_cell_stopped();
+    bedrock_unlock();
+}
+
+void input_thread_start(void) {
+    static uint8_t stack[32768] __attribute__((aligned(16)));
+    if (scan_fd < 0)
+        return;
+    if (linux_clone_thread(
+            LINUX_THREAD_FLAGS, stack + sizeof stack, BEDROCK_THREAD_INPUT, discover, NULL)
+        < 0)
+        bedrock_die("input: cannot start device discovery");
 }
 
 void input_open(const struct display_mode* mode) {
@@ -435,6 +469,12 @@ void input_open(const struct display_mode* mode) {
     pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says
                                          (docs/m5.md 3) */
     pointer_y = (int32_t)(height / 2);
+    /* Setup is single-threaded. Discover the panel and power button
+     * before launching cells, and avoid a thread for a ready Mac port. */
+    if (scan()) {
+        discovery_report();
+        return;
+    }
     scan_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
     if (scan_fd < 0) {
         bedrock_die("input: timerfd_create failed");
@@ -446,8 +486,6 @@ void input_open(const struct display_mode* mode) {
     if (linux_timerfd_settime(scan_fd, &its) < 0) {
         bedrock_die("input: timerfd_settime failed");
     }
-    bedrock_watch(scan_fd);
-    scan();
 }
 
 void input_pointer_set(int32_t x, int32_t y) {
@@ -1163,21 +1201,13 @@ int input_script_readable(int64_t fd); /* bedrock/input_script.c */
 int input_script_pending(void);
 
 int input_pending(void) {
-    return count != 0 || input_script_pending();
+    return scan_fd >= 0 || count != 0 || input_script_pending();
 }
 
 int input_readable(int64_t fd, uint32_t signals) {
-    if (fd == scan_fd) {
-        uint64_t expiries;
-        if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries) {
-            bedrock_die("input: the scan's tick could not be read");
-        }
-        bedrock_lock();
-        scan();
-        bedrock_unlock();
-        return 1;
-    }
-    for (uint32_t i = 0; i < count; i++) {
+    /* Match publish before inspecting any new slot without the lock. */
+    uint32_t n = __atomic_load_n(&count, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < n; i++) {
         if (devices[i].fd == fd) {
             if (devices[i].port) {
                 /* HUP/ERR: retire this watch; they fire even with a zero mask. */
