@@ -239,7 +239,8 @@ A record is one `GRDNFIL7`. In a project a new record is a
 A v8 payload carries the contents of its file. Records from before projects had
 branches travel unchanged, as `GRDNFIL7` or
 [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8). A send grant hands
-over the contents of every file its records name.
+over the contents of every file its records name, and in a project those of the
+saves they build on, whoever wrote them.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,
@@ -299,10 +300,15 @@ stay, since other records can follow them.
 
 - Carol is new and gets the project from Alice. She asks for the files of the
   first save on Notes, and Alice answers `GONE`. Carol takes the save without
-  them. She learns of the close a few records later. Until then a file of
-  Notes that she opens returns `Unavailable`.
+  them. She learns of the close a few records later. Until then Notes is open
+  on her disk and its files return `Unavailable`. She can't publish it or
+  start a branch from it (`Missing`), and can't pass its saves on. If the link
+  ends there for good, or no grant names who closed Notes, that is how it
+  stays until she closes it herself or meets somebody with the files.
 - Alice never says `GONE` about a file that an open branch needs. That is
   damage, and she refuses to send the record. Somebody else may have it.
+- Carol never believes it of Main, which can't be closed. She refuses such a
+  record, and can still get it from somebody who has the files.
 - Ben was away. He still has the files, saved more on Notes, and goes on with
   that on a new branch. When the new branch reaches Alice, her owner finds
   that it needs files she gave up, and asks Ben for them with `WANT` before it
