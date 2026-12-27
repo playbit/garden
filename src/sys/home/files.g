@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20 | NewBranch#21 | RenameBranch#22 | CloseBranch#23
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20 | NewBranch#21 | RenameBranch#22 | CloseBranch#23 | NewProject#24
 
 type Entry = rec
   view int,
@@ -261,6 +261,7 @@ fn ask pane ref Browser, action Action = {
     updateclock ()
   }
   if branching action then return projects.submit pane action
+  if action == NewProject then return projects.create pane
   requester = pane.window
   offer = None
   if action != Close then working = if action == CheckDrawings || action == UpdateDrawings then -1 else current pane
@@ -659,6 +660,7 @@ fn editor pane ref Browser = {
     Alias => "Desktop alias"
     Duplicate => "Private copy of the last save"
     OpenLink => "Open a link to a file"
+    NewProject => "New project on this computer"
     NewBranch => "New branch from what is saved here"
     RenameBranch => "Rename this branch for everyone"
     CloseBranch => "Close this branch for everyone?"
@@ -675,6 +677,9 @@ fn editor pane ref Browser = {
     ui.para pane.note look.colors.text
   } else if branching pane.editing then ui.box { w = ui.FILL, padx = 10, pady = 6, color = look.colors.window } {
     ui.para (projects.warning pane.editing (views.node pane.place.id).view) look.colors.quiet
+  }
+  if pane.editing == NewProject && pane.note.len == 0 then ui.box { w = ui.FILL, padx = 10, pady = 6, color = look.colors.window } {
+    ui.para "It starts with a branch called Main and a small window to change. It stays on this computer." look.colors.quiet
   }
   ui.key 80
   ui.box { row = true, w = ui.FILL, h = 44, padx = 10, gap = 6, across = ui.Center, color = look.colors.window } {
@@ -698,7 +703,7 @@ fn editor pane ref Browser = {
       if requester == pane.window then status = std.fs.Ok
       ui.letgo ()
       ui.again ()
-    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch then "Create" else if pane.editing == CloseBranch then "Close Branch" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
+    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == CloseBranch then "Close Branch" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
   }
 }
 
@@ -1513,7 +1518,9 @@ fn detail pane ref Browser, w int = {
       }
     } else if pane.editing == Browse && ready () && i >= 0 then {
       if button 49 "Open in New Window" ui.icons.Window false then separate pane
-    } else if pane.editing == Browse && ready () && (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0 then newdrawing pane
+    } else if pane.editing == Browse && ready () && (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0 then newdrawing pane else if pane.editing == Browse && ready () && id == SYSTEMS then {
+      if button 62 "New Project..." ui.icons.Plus true then edit pane NewProject ""
+    }
   }
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.colors.window, clip = true } {
