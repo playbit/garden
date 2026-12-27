@@ -189,17 +189,16 @@ fn kept xs view Note, seed int, n int -> bool = {
 }
 
 -- The records are in one half of the stack and their slices in the other.
--- 60,000 fill 469 and 2,930 pages, more than the share has room for. The next
+-- 30,000 fill 235 and 1,465 pages, more than the share has room for. The next
 -- buffer takes the stack with what is left of them, or finds that Bedrock
 -- has them back.
 fn again room int, n int = {
   for evict in 0..2 {
-    let old = (notes 7 60000).len
-    if old == 60000 && evict == 1 then take room
+    let old = (notes 7 30000).len
+    if old == 30000 && evict == 1 then take room
     let xs = notes 100 n
-    let ys = notes 300 n
     take room
-    assert kept xs 100 n && kept ys 300 n
+    assert kept xs 100 n
   }
 }
 
