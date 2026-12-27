@@ -106,7 +106,7 @@ class Person:
 
     def alone(self, part, ids=None):
         log = attached(fs_peer.fs_local.boot, self.disk, f"fsids={PROJECT}:{ids or self.take()}", program=part)
-        assert re.search(r"replica: part \d done", log), log[-3000:]
+        assert re.search(r"replica: part \d+ done", log), log[-3000:]
         self.wrote(log)
         return log
 
