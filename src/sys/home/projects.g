@@ -31,6 +31,8 @@ type Order = rec
 -- because its saves made apart cannot be joined. merged says that Main has every
 -- save from here. reviews is the branch whose work a review's result takes
 -- in, and name is then the review's. answer has a file's versions.
+-- late says that branch was closed, and that revision has the saves that came
+-- to it afterwards.
 type Event = rec
   project int,
   kind OrderKind,
@@ -46,7 +48,8 @@ type Event = rec
   made int,
   file int,
   window int,
-  answer apart.Answer
+  answer apart.Answer,
+  late bool
 
 type Start = rec
   project int,
@@ -162,7 +165,14 @@ fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status =
       if closed.status != fs.Ok then return closed.status
     }
   }
-  fs.Ok
+  var last = 0
+  loop {
+    let more, id, bytes = fs.late (ref s) last
+    if more == fs.Missing then return fs.Ok
+    if more != fs.Ok then return more
+    if !send events Event { project = project, branch = id, revision = sha256 bytes, late = true } then return fs.Offline
+    last = id
+  }
 }
 
 fn has s ref std.fs.Session, bytes str -> bool = {
@@ -242,7 +252,16 @@ type Project = rec
   more bool,
   stale bool,
   partial bool,
-  bare bool
+  bare bool,
+  late buffer LATES Late,
+  later buffer LATES Late
+
+-- Saves that reached a closed branch and that no close of it had seen. No
+-- branch has them until somebody starts one from revision. A look collects
+-- them in later, and its end shows them.
+type Late = rec branch int, revision std.fs.Digest
+
+const LATES int = 8
 const LIMIT int = 8
 
 -- A counted buffer cannot hold channels, so count says how many there are.
@@ -582,9 +601,11 @@ fn settle i int, whole bool = {
   if whole then {
     p.heard = true
     p.partial = p.more
+    p.late = p.later
     if p.mine == kept.len && maker != 0 then welcome p
   }
   p.more = false
+  trim p.later
   for v in views.PERSONAL + 1..views.all.len {
     if views.exact v || !std.ap.equal views.all[v].selector.filesystem p.filesystem then continue
     if whole && !views.all[v].arrived then gone v
@@ -596,6 +617,10 @@ fn settle i int, whole bool = {
 -- come first, so an unfinished review without one is of a closed branch.
 fn arrive i int, e ref Event = {
   let p = ref all[i]
+  if e.late then {
+    if p.later.len < LATES then push p.later Late { e.branch, e.revision }
+    return
+  }
   p.filesystem = e.filesystem
   let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
   var v = views.find s
@@ -603,7 +628,7 @@ fn arrive i int, e ref Event = {
   if e.reviews != 0 then {
     if v < 0 && e.merged then return
     var source = views.find { filesystem = e.filesystem, branch = e.reviews }
-    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name "Closed branch" views.PERSONAL
+    if source < 0 then source = views.show { filesystem = e.filesystem, branch = e.reviews } p.name UNKNOWN views.PERSONAL
     if source < 0 then {
       p.more = true
       return
@@ -773,4 +798,42 @@ fn found e ref Event = {
   if reveal e.project s.revision < 0 then return tell pane "Home shows as many versions as it can. It can open this after a restart."
   if files.busy then return tell pane "Home is busy. Try again."
   files.ask pane files.OpenLink
+}
+
+-- ---- Saves that came after a close ----
+
+fn late v int -> bool = {
+  let i = find (views.filesystem v)
+  i >= 0 && all[i].late.len > 0
+}
+
+const UNKNOWN str = "Closed branch"
+
+-- On the project's page. Home knows a closed branch's name only when it
+-- showed the branch before it was closed or keeps its conversation.
+fn lates pane ref files.Browser, v int = {
+  let i = find (views.filesystem v)
+  if i < 0 then return
+  for k in 0..all[i].late.len {
+    use std.ui
+    let one = all[i].late[k]
+    let known = views.find { filesystem = all[i].filesystem, branch = one.branch }
+    let named = known >= 0 && !data.same views.all[known].name UNKNOWN
+    var text = buffer 512 byte
+    data.addtext (ref text) (if named then views.all[known].name else "A branch")
+    data.addtext (ref text) " was closed, and saves made in it while apart arrived afterwards. They are in no branch. Start one from them to go on with that work."
+    if !named then data.addtext (ref text) " Home does not know the closed branch's name."
+    ui.key (200 + k)
+    ui.box { w = ui.FILL, pad = 12, gap = 8, color = look.colors.button, radius = 6 } {
+      ui.para text look.colors.text
+      if files.button 1 "New Branch..." ui.icons.Branch false && pane.editing == files.Browse then {
+        let made = reveal i one.revision
+        if made < 0 then launch.note pane.window "Home shows as many versions as it can. It can open this after a restart." else {
+          files.reveal pane (views.top made)
+          files.edit pane files.NewBranch ""
+        }
+      }
+    }
+  }
+  if all[i].late.len > 0 then launch.refusal pane.window
 }

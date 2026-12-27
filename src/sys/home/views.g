@@ -589,6 +589,7 @@ fn view pane ref files.Browser, w int = {
   }
   if n.state == data.Unasked then want id
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
+    if n.kind == Project then projects.lates pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
     var found = 0
     var row = child id 0

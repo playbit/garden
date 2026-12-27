@@ -2208,6 +2208,15 @@ A branch can also be apart when nobody changed the same file. Then the
 next save in any of its files joins the two sets of saves. Until then it
 cannot run.
 
+A laptop that was offline can bring saves for a branch that was closed
+meanwhile. No branch has them, so the project's page says so and File
+Systems notes **Late saves**. **New Branch...** there opens the revision
+that holds them and starts a branch from it. After that the notice is
+gone. Nothing else ends it. Home names the closed branch if it showed it
+since it started, or if the branch has a conversation, and otherwise says
+that it does not know the name. It shows eight such branches of a project
+at a time.
+
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
 `bindings`, which names the [library](source.md) its files may use. That

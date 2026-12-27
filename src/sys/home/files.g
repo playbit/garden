@@ -1430,7 +1430,7 @@ fn category pane ref Browser, id int, w int = {
     if id == SYSTEMS then {
       link pane PERSONAL (devices.summary ()) "Local"
       for i in 0..views.nodes.len {
-        if views.nodes[i].kind == views.Project then link pane (views.key i) "Project" ""
+        if views.nodes[i].kind == views.Project then link pane (views.key i) "Project" (if projects.late views.nodes[i].view then "Late saves" else "")
       }
       projects.waiting ()
     } else if id == PERSONAL then {
