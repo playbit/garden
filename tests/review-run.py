@@ -54,6 +54,8 @@ def exercise(tmp):
         assert ran == ["22 12", "22 12", "25 12", "25 12", "12 7"], ran
         cells = re.findall(r"^cell (\d+): (preview-\w+),", garden("cells"), re.M)
         assert len(cells) == len(set(label for _, label in cells)) == 5, cells
+        # An ordinary start would have taken an application pin.
+        assert "app/" not in garden("binaries"), garden("binaries")
         for slot, _ in cells:
             caps = garden("caps", slot)
             # Its artwork is memory that it can read and nothing else.

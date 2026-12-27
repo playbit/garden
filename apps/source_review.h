@@ -368,10 +368,19 @@ static uint32_t review_external(
     return used;
 }
 
-/* A checked candidate's programs that a window can run. */
+static void review_quiet(void* arg, const char* bytes, uint32_t len) {
+    (void)arg;
+    (void)bytes;
+    (void)len;
+}
+
+/* The candidate's programs that a window can run. The check that follows
+ * reports what is wrong with a signature. */
 static void review_programs(struct graph* g, uint32_t first) {
     static const struct edit_piece none[4];
     char                           name[DEF_STR_MAX];
+    struct out*                    err = g->u.err;
+    g->u.err = &(struct out){ review_quiet, NULL };
     for (uint32_t d = 1; d < g->ck->def_count; d++) {
         if (g->ck->defs[d].kind != D_FN || g->ck->defs[d].file < first || !argument_type(g, d, name)
             || strcmp(name, "std.start.Grants"))
@@ -379,15 +388,10 @@ static void review_programs(struct graph* g, uint32_t first) {
         def_str(g->ck, d, name);
         review_put(SOURCE_REVIEW_PROGRAM, name, none, false, NULL, NULL);
     }
+    g->u.err = err;
 }
 
 /* ---- the operation ------------------------------------------------------- */
-
-static void review_quiet(void* arg, const char* bytes, uint32_t len) {
-    (void)arg;
-    (void)bytes;
-    (void)len;
-}
 
 static int review(struct graph* g, const struct source_request* q, struct files f) {
     struct source_review h;
