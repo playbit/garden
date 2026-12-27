@@ -52,6 +52,9 @@ static uint32_t stack_high[SYS_DATA_STACKS_MAX];
 static uint8_t         buffer_value[SYS_DATA_STACKS_MAX];
 static uint32_t* const offers = ((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_offer;
 
+uint64_t cell_stack_used;
+uint64_t cell_stack_freed;
+
 static uint32_t stack_offer(uint32_t k) {
     return __atomic_load_n(&offers[k], __ATOMIC_ACQUIRE);
 }
@@ -213,6 +216,7 @@ static void make_pool_room(uint32_t need) {
     if (pool_backs >= need || (next < end && end - next >= need - pool_backs)) {
         return;
     }
+    cell_stack_offer_free();
     for (uint32_t n = 0; n < cell_stack_count && pool_backs < need; n++) {
         uint32_t victim = cell_stack_count;
         for (uint32_t k = 0; k < cell_stack_count; k++) {
@@ -442,6 +446,15 @@ void cell_stack_idle(uint32_t k) {
     buffer_value[k] = 0;
 }
 
+void cell_stack_offer_free(void) {
+    uint64_t idle = cell_stack_freed & ~cell_stack_used;
+    cell_stack_freed = 0;
+    while (idle != 0) { /* Bound: SYS_DATA_STACKS_MAX */
+        cell_stack_idle((uint32_t)__builtin_ctzll(idle));
+        idle &= idle - 1;
+    }
+}
+
 /* The range operation preserves queued application calls on internal trims.
  * Keep the old offer published until the kernel answers. A stopped-task
  * eviction can then cut below our requested page, including all the way to 0. */
@@ -467,12 +480,18 @@ static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
     }
 }
 
+/* What a value made at once keeps of the last one's pages: enough for a
+ * small buffer to come back with no call to Bedrock, and little enough
+ * that 64 small values over the tails of large ones hold 1 MiB. */
+#define WARM_PAGES 4u
+
 void* cell_stack_activate(uint32_t k, int header) {
     cell_assert(k < cell_stack_count);
-    if (buffer_value[k] || stack_offer(k)) {
-        trim_pages(k, header && groups[k][0] && groups[k][0][0] ? 1 : 0, 1);
-        buffer_value[k] = 0;
+    uint32_t keep = !header ? 0 : stack_high[k] < WARM_PAGES ? stack_high[k] : WARM_PAGES;
+    if (stack_offer(k) || (buffer_value[k] && keep < stack_high[k])) {
+        trim_pages(k, keep, 1); /* with nothing to unmap, only withdraws the offer */
     }
+    buffer_value[k] = 0;
     return cell_stack_base(k);
 }
 

@@ -757,6 +757,16 @@ uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node) {
     return 0;
 }
 
+uint32_t bind_item(const struct stacks* st, uint32_t g, uint32_t node) {
+    uint32_t found = 0;
+    for (uint32_t i = st->ginfo[g].items; i != 0; i = st->items[i].next) {
+        if (st->items[i].node == node && (found == 0 || st->items[i].tok != 0)) {
+            found = i;
+        }
+    }
+    return found;
+}
+
 int stack_held(const struct stacks* st, uint32_t item, uint32_t site) {
     if (st->items[item].holds == UINT32_MAX) {
         return 1;
@@ -928,7 +938,7 @@ static uint32_t bind_new(
         && tinfo_get(st, type, 0)->tuple_parts)
     {
         wb->parts = tuple_take(st, type, 0);
-        item_add(st, tok, node, NO_STACK, wb->parts);
+        wb->item = item_add(st, tok, node, NO_STACK, wb->parts);
     }
     /* Bindings own their sized fields, but a borrowed field may still
      * point to a buffer. Conservatively retain candidate sources when
@@ -964,10 +974,7 @@ static uint32_t bind_new(
     wb->root = has_root(st, type) ? root_of(R_BIND, b) : root_of(R_NONE, 0);
     if (is_varsize(st, type) && type != TY_ERR) {
         wb->stack = st->bind_stack != NO_STACK ? st->bind_stack : stack_take(st, 0);
-        uint32_t item = item_add(st, tok, node, wb->stack, 0);
-        if (st->co->conc && ty(st, type)->kind == TY_VEC && !is_holder(st, type)) {
-            wb->item = item;
-        }
+        wb->item = item_add(st, tok, node, wb->stack, 0);
     }
     st->bind_stack = NO_STACK;
     return b;

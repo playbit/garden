@@ -1161,12 +1161,16 @@ static void graph_bases(struct stacks* st) {
             st->count_at = g;
         }
     }
-    if (st->count > STACKS_MAX) {
-        uint32_t g = st->count_at;
-        ck->def = ck->gnodes[g].kind == G_FN ? ck->gnodes[g].def : st->ginfo[g].bdef;
-        ck->stmt = 0;
-        check_error(ck, E_STACKS, "Stacks", "%u stacks, the limit is %u", st->count, STACKS_MAX);
+    if (st->globals > STACKS_MAX) {
         ck->def = 0;
+        ck->stmt = 0;
+        check_error(
+            ck,
+            E_STACKS,
+            "Stacks",
+            "%u globals on stacks, the limit is %u",
+            st->globals,
+            STACKS_MAX);
     }
 }
 

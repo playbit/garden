@@ -94,32 +94,10 @@ static void root_params(struct emitter* em, uint32_t g) {
     for (uint32_t p = fn->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b, k++) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
         type_refused(em, t);
-        if (varsize(em, t)) {
-            continue;
-        }
         snprintf(name, sizeof name, "p%u", k);
         snprintf(cname, sizeof cname, "fr->%s", name);
-        frame_field(em, ctype(em, t, cb), name);
+        frame_field(em, ctype_val(em, t, cb), name);
         bind_local(em, at(em, p)->tok, NULL, t, cname);
-    }
-}
-
-/* At the root's start: a variable-size parameter's pointer to its stack,
- * and the moved flag of every parameter that owns a handle. */
-static void root_params_init(struct emitter* em, uint32_t g, uint32_t mark) {
-    struct checker*     ck = em->ck;
-    const struct gnode* gn = &ck->gnodes[g];
-    const struct node*  fn = at(em, ck->defs[gn->def].node);
-    uint32_t            l = ty(em, ck->defs[gn->def].type)->a;
-    char                v[CX_MAX];
-    for (uint32_t p = fn->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b) {
-        uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
-        if (varsize(em, t)) {
-            declare_stack_local(em, at(em, p)->tok, NULL, t, p, STACK_HEADER, v);
-        }
-    }
-    for (uint32_t b = mark; b < em->bind_count; b++) {
-        flag_declare(em, b);
     }
 }
 
@@ -147,6 +125,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     em->temps = 0;
     em->labels = 0;
     em->loops = 0;
+    em->level_count = em->statement = em->scope = 0;
     em->co_root = g;
     em->co_state = 0;
     em->co_dups = 0;
@@ -156,9 +135,6 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->gnode = g;
     fr->def = d;
-    /* A spawned root needs its own stacks even when it is also main. */
-    fr->dyn = em->co->root[g];
-    fr->rel_base = 0;
     fr->label = label_new(em);
     uint32_t s = ck->defs[d].type;
     fr->result = type_subst(ck, type_results(ck, ty(em, s)->b), gn->bindings);
@@ -178,13 +154,18 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     eline(em, "(void)fr;");
     eline(em, "switch (co->state) {");
     eline(em, "case 0:;");
-    root_params_init(em, g, mark);
-    struct offers result = { .outer = em->statement };
-    em->statement = &result;
+    /* its arguments' stacks are in co->slots from the start */
+    level_push(em, 0);
+    em->levels[em->level_count].root = 1;
+    em->levels[em->level_count].var = 1;
+    level_push(em, 1);
+    for (uint32_t b = mark; b < em->bind_count; b++) {
+        flag_declare(em, b);
+    }
     emit_body(em, g, is_unit(fr->result) ? NULL : fr->dest);
-    buffer_drops(em, em->bind_count, result.outer, fr->dest, fr->result, 0);
-    em->statement = result.outer;
     handle_drops(em, fr->mark);
+    frame_leave(em, fr, fr->dest);
+    level_pop(em);
     if (fr->label_used) {
         eline(em, "L%u:;", fr->label);
     }
@@ -198,9 +179,23 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
         eline(em, "return;");
         eclose(em);
     }
-    if (parts) {
-        finish_tuple(em, fr->result, fr->dest);
+    /* Only the stacks its result lies on outlast it, until the await that
+     * copies the result, or the drop, gives them back (g_co_release). */
+    if (result_slots(em, fr->result)) {
+        char keep[CX_MAX];
+        if (parts) {
+            finish_tuple(em, fr->result, fr->dest, "co->slots");
+        }
+        temp_c(em, "uint64_t", "0", keep);
+        slots_keep(em, fr->result, fr->dest, keep);
+        eline(em, "%s &= co->slots;", keep);
+        eline(em, "g_give(co->slots & ~%s);", keep);
+        eline(em, "co->slots = %s;", keep);
+    } else {
+        eline(em, "g_give(co->slots);");
+        eline(em, "co->slots = 0;");
     }
+    level_pop(em);
     eline(em, "return;");
     eline(em, "default:;");
     eline(em, "G_FAIL(\"%.*s: no such coroutine state\\n\");", len, name);
@@ -294,10 +289,10 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
         xas(em, a, pt, v);
         temp_init(em, pt, v, vals[k]);
         if (tuple_arg_snapshot(em->st, pt, at(em, a)->next)) {
-            local_tuple_parts(em, frame_top(em), a, 0, pt, vals[k]);
+            tuple_parts(em, 0, NULL, pt, vals[k]);
         }
     }
-    snprintf(init, sizeof init, "g_co_new(%u, %u)", tag, em->co->rneed[g]);
+    snprintf(init, sizeof init, "g_co_new(%u)", tag);
     temp_c(em, "int32_t", init, slot);
     l = ty(em, ck->defs[d].type)->a;
     k = 0;
@@ -305,36 +300,23 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
          p = at(em, p)->next, a = at(em, a)->next, k++)
     {
         if (!varsize(em, pts[k])) {
-            char dst[CX_MAX], base[CX_MAX];
+            char dst[CX_MAX], own[CX_MAX];
             snprintf(dst, sizeof dst, "g_cos[%s].u->fr_%s.p%u", slot, rn, k);
-            snprintf(base, sizeof base, "g_cos[%s].sbase", slot);
+            snprintf(own, sizeof own, "g_cos[%s].slots", slot);
             eline(em, "%s = %s;", dst, vals[k]);
-            copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
+            tuple_parts(em, 0, own, pts[k], dst);
         } else {
-            /* onto the root's own stack, as a call copies onto a parameter's */
-            uint32_t s = item_stack(em, g, p);
-            char     dst[CX_MAX];
-            char     sz[CX_MAX];
-            if (s == NO_STACK) {
-                check_error(ck, E_STACKS, "Stacks", "a parameter of a root has no stack");
-                continue;
-            }
-            if (is_holder(em->st, pts[k])) {
-                /* the record and its live elements, behind its own top */
-                char kx[CX_MAX];
-                char p[CX_MAX];
-                snprintf(kx, sizeof kx, "g_cos[%s].sbase + %u", slot, s);
-                stack_ptr(em, pts[k], kx, STACK_HEADER, dst);
-                temp_c(em, "void*", dst, p);
-                ctype(em, pts[k], sz);
-                snprintf(dst, sizeof dst, "((%s*)%s)", sz, p);
-                held_init(em, pts[k], dst);
-                copy_line(em, pts[k], dst, vals[k]);
-            } else {
-                snprintf(dst, sizeof dst, "g_stack(g_cos[%s].sbase + %u, 1)", slot, s);
-                size_expr(em, pts[k], vals[k], sz);
-                eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
-            }
+            /* onto a stack of the coroutine's own, as a call copies onto a parameter's */
+            char own[CX_MAX], claim[CX_MAX], ptr[CX_MAX], cb[CX_MAX], dst[CX_MAX];
+            snprintf(own, sizeof own, "g_cos[%s].slots", slot);
+            slot_claim(em, 0, own, claim);
+            stack_ptr(em, pts[k], claim, STACK_HEADER, ptr);
+            ctype(em, pts[k], cb);
+            strcat(cb, "*");
+            temp_c(em, cb, ptr, dst);
+            held_init(em, pts[k], dst);
+            copy_line(em, pts[k], dst, vals[k]);
+            eline(em, "g_cos[%s].u->fr_%s.p%u = %s;", slot, rn, k, dst);
         }
         if (!type_borrows(ck, pts[k])) {
             consume(em, a); /* the coroutine holds it now */
@@ -674,7 +656,7 @@ static void await_fixed(struct emitter* em, uint32_t a, uint32_t rt, char* out) 
         em->indent++;
         char value[CX_MAX];
         snprintf(value, sizeof value, "%s.v", out);
-        local_tuple_parts(em, frame_top(em), a, 0, elem, value);
+        tuple_parts(em, 0, NULL, elem, value);
         eline(em, "g_task_release(%s);", h);
         eclose(em);
     }
@@ -984,25 +966,18 @@ void send_then(struct emitter* em, uint32_t block, uint32_t s, int last) {
 
 /* Whether a data stack is given back between the send em->then_send
  * names and its recv, asked where the send's call is written, its value
- * emitted: a stack this statement's operands finished with, idle once the
- * statement ends, or, when the send ends a turn of for v in r, the stack
- * of a buffer the turn bound, idle at the turn's end (lang/cexpr.c
- * buffer_drops). A cell that slept in the send would sleep with those
- * pages not yet offered to Bedrock, which takes an idle stack's pages from a
- * stopped cell when its share needs the room (bedrock/cell.c cell_share_fits);
- * the send unridden offers them before the recv's WAIT. The first check
- * never fires today: a buffer is bound by a statement of a block, which
- * send_then passes, and that unmarks the send whose operand the block
- * is. It is kept so that the ride does not rest on that. */
+ * emitted: one this statement claimed or, when the send ends a turn of
+ * for v in r, one the turn's scopes did. A cell that slept in the send
+ * would sleep with those pages not yet offered to Bedrock, which takes an
+ * idle stack's pages from a stopped cell when its share needs the room
+ * (bedrock/cell.c cell_share_fits); the send unridden offers them before
+ * the recv's WAIT. */
 static int stack_between(struct emitter* em) {
-    if (em->statement != NULL && em->statement->slots != 0) {
-        return 1;
-    }
-    if (em->then_turn != 0) {
-        for (uint32_t i = em->then_turn - 1; i < em->bind_count; i++) { /* Bound: EBINDS_MAX */
-            if (em->binds[i].buffer != 0) {
-                return 1;
-            }
+    uint32_t from =
+        em->then_turn != 0 && em->loops != 0 ? em->loop_levels[em->loops - 1] + 1 : em->statement;
+    for (uint32_t i = from; i <= em->level_count; i++) { /* Bound: LEVELS_MAX */
+        if (em->levels[i].var != 0) {
+            return 1;
         }
     }
     return 0;
@@ -1349,10 +1324,11 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     xemit(em, e->a, v);
     temp_init(em, ct, v, c);
     em->loop_marks[em->loops] = mark;
-    em->loop_statement[em->loops] = em->statement;
+    em->loop_levels[em->loops] = em->level_count;
     eline(em, "for (;;) {");
     em->indent++;
     uint32_t body_mark = scope_mark(em);
+    level_push(em, 0);
     if (varsize(em, elem)) {
         declare_stack_local(
             em,
@@ -1372,6 +1348,7 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     park_glue(em, r, "g_recv_resume(co)");
     eline(em, "if (%s == 0) {", r);
     em->indent++;
+    levels_leave(em, em->level_count - 1, NULL, 0);
     eline(em, "break;");
     eclose(em);
     if (!varsize(em, elem)) {
@@ -1392,6 +1369,8 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     snprintf(em->chan_recv, sizeof em->chan_recv, "%s", chan_recv);
     em->loops--;
     handle_drops(em, body_mark); /* v's handles, each turn */
+    levels_leave(em, em->level_count - 1, NULL, 0);
+    level_pop(em);
     scope_release(em, mark);
     eclose(em);
 }
@@ -1638,6 +1617,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         uint32_t           k = cs->a == 0 ? ndef + 1 : case_until(em, cs) ? ndef : count;
         eline(em, "%sif (%s == %u) {", i == 0 ? "" : "} else ", f, k);
         em->indent++;
+        level_push(em, 0);
         if (cs->a != 0 && !case_until(em, cs)) {
             uint32_t    t = ntype(em, cs->d);
             const char* value = cs->b == 0 ? vals[count] : ok;

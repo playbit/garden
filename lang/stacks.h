@@ -343,6 +343,8 @@ int      has_any_link(struct stacks* st, uint32_t t); /* a link at any depth */
 int      has_handle(struct stacks* st, uint32_t t);
 uint32_t place_root(const struct stacks* st, uint32_t n);
 uint32_t consumed_name(const struct stacks* st, uint32_t n);
+/* The item of a binding made for node, a tuple's of variable-size parts included. */
+uint32_t bind_item(const struct stacks* st, uint32_t g, uint32_t node);
 uint32_t stack_item(const struct stacks* st, uint32_t g, uint32_t node);
 int      stack_held(const struct stacks* st, uint32_t item, uint32_t site);
 int      is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */

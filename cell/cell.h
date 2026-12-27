@@ -578,8 +578,16 @@ void                  cell_stack_trim(uint32_t k, uint64_t top);
 /* Offer a coroutine stack whose value is dead for reclaim. Activate it when
  * the next value needs its base. Keep the first page for an immediate
  * header write; a destination saved for a later write keeps no pages. */
-void  cell_stack_idle(uint32_t k);
-void* cell_stack_activate(uint32_t k, int header);
+void cell_stack_idle(uint32_t k);
+/* One bit a stack, for a program whose values claim stacks as they need
+ * them: the stacks that hold a value, and those given back since the last
+ * cell_stack_offer_free, which offers the pages of every such stack that
+ * still holds none. Giving a stack back is only a change of these words.
+ * A cell calls it before it sleeps, and the pool before it asks for RAM. */
+extern uint64_t cell_stack_used;
+extern uint64_t cell_stack_freed;
+void            cell_stack_offer_free(void);
+void*           cell_stack_activate(uint32_t k, int header);
 /* A buffer with inline elements initialized empty can retain the old suffix. Claim the
  * exclusive end before writing into a new page. An untracked writer gives
  * up the unused suffix first. */
