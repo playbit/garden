@@ -260,26 +260,25 @@ fn named s ref std.fs.Session, path str -> int = {
   held.info.file
 }
 
--- Make a candidate hold a planned set. It starts from the target and the
--- source together, so a file that only one side changed is there already
--- and one that both changed has two versions until it is saved. A save
--- that is neither side's and not the plan's is a person's. That file
+-- Make a candidate hold a planned set. It starts from both, the target
+-- and the source together, so a file that only one side changed is there
+-- already and one that both changed has two versions until it is saved. A
+-- save that both lacks and that is not the plan's is a person's. That file
 -- stays, and stops the plan with Conflict where it has another version
 -- too. Writing the same plan again finishes one that was interrupted.
 --
--- A name that neither has is a person's, as after a rename, and so is
--- removing one. Two files that the sides gave one name are the exception:
--- the plan has one of them, and the other goes.
+-- A name that has another file than in both, or none, is a person's work,
+-- as after a rename. Two files that the sides gave one name have a name
+-- each in both. The plan has one of them, and the other goes.
 --
 -- Files go last to first, so a file's own children go before it. Occupied
 -- means that one stays, and deleting its parent would take it along.
-fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref std.fs.Session, joined bool -> std.fs.Status = {
+fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   use std.fs
   let status = walk s
   if status != fs.Ok then return status
   var pos = 0
   var n = 0
-  var twins = buffer int
   loop {
     var path = buffer byte
     var id = 0
@@ -300,31 +299,19 @@ fn write s ref std.fs.Session, plan str, target ref std.fs.Session, source ref s
       if let _ = find plan path then continue
       id = e.file
     } else break
+    if named both path != id then continue
     var have = Mark { status = fs.Missing }
     var hash = arr 32 byte
     if want.present then hash = if text path then sha256 plan[want.start..want.end] else try decode arr 32 byte plan[want.start..want.end]
-    let ours = named target path
-    let theirs = if joined then named source path else 0
-    var known = ours != 0 || theirs != 0
-    if want.present then {
-      if id != 0 then {
-        if ours != 0 && ours != id then push twins ours
-        if theirs != 0 && theirs != id then push twins theirs
-      }
-    } else for i in twins {
-      if i == id then known = true
-    }
-    if known == (id == 0) then continue
     if id != 0 then {
       have = mark s id
       if have.status != fs.Ok then return refuse path have.status
       if want.present && have.count == 1 && same have.saves[0].id hash then continue
-      var a = mark target id
-      var b = mark source id
+      var known = mark both id
       var person = false
       for i in 0..have.count {
         let save = have.saves[i]
-        if !has (ref a) save.at_ && !has (ref b) save.at_ && !(want.present && same save.id hash) then person = true
+        if !has (ref known) save.at_ && !(want.present && same save.id hash) then person = true
       }
       if person && have.count > 1 then return refuse path fs.Conflict
       if person then continue

@@ -850,6 +850,77 @@ static void deleted(void) {
     expect_file("x.g", "fn b = 1\nfn c -> int = a ()\n");
 }
 
+/* Only a person wrote the caller, so no side can say what it meant. A
+ * second answer to its name asks, whatever was lost about its history. */
+static void own_caller(void) {
+    struct fixture old[] = {
+        { "w.g", "fn trend -> int = 1\n" }, { "w/s.g", "fn read -> int = 2\n" }, { NULL, NULL }
+    };
+    struct fixture ours[] = {
+        old[0], { "w/s.g", "fn read -> int = 2\nfn trend -> int = 3\n" }, { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, ours), pin(2, 3, old) };
+    struct fixture       own[] = {
+        old[0], ours[1], { "w/s/deep.g", "fn show -> int = trend ()\n" }, { NULL, NULL }
+    };
+    assert(check_review(pins, own) && asks() == 1);
+    const struct seen* c = item_of(EDIT_KIND_REBOUND, "w.s.deep.show");
+    assert(c && !strcmp(c->text[1], "absent"));
+    uint8_t key[32], holds[32];
+    memcpy(key, c->item.key, 32);
+    memcpy(holds, c->item.holds, 32);
+    /* The next comparison asks the same question. */
+    struct edit_snapshot joined[3] = { pins[0], pins[2], pins[1] };
+    assert(check_review(joined, own) && asks() == 1);
+    c = item_of(EDIT_KIND_REBOUND, "w.s.deep.show");
+    assert(!memcmp(c->item.key, key, 32) && !memcmp(c->item.holds, holds, 32));
+    /* The target dropped the one it could have meant. */
+    struct fixture dropped[] = { ours[1], { NULL, NULL } };
+    struct fixture left[] = { ours[1], own[2], { NULL, NULL } };
+    pins[1] = pin(1, 4, dropped);
+    assert(check_review(pins, left) && item_of(EDIT_KIND_REBOUND, "w.s.deep.show"));
+    pins[1] = pin(1, 2, ours);
+    /* A part of a name and a local have no second answer, and neither does
+     * a full name. */
+    own[2].text = "fn show -> int = s.trend ()\nfn local trend int -> int = trend\n";
+    assert(check_review(pins, own) && !asks());
+    own[2].text = "fn show -> int = w.trend ()\n";
+    assert(check_review(pins, own) && !asks());
+    own[2].text = "fn show -> int = read ()\n";
+    assert(check_review(pins, own) && !asks());
+    /* Both were there all along. */
+    struct edit_snapshot same[3] = { pins[1], pins[1], pins[1] };
+    own[2].text = "fn show -> int = trend ()\n";
+    assert(check_review(same, own) && !asks());
+}
+
+/* A comment that is no definition's is a change like any other. */
+static void file_comments(void) {
+    struct fixture old[] = { { "w.g", "fn a = 1\n\n-- Old\n\nfn b = 2\n" }, { NULL, NULL } };
+    struct fixture ours[] = {
+        { "w.g", "-- About\n\nfn a = 1\n\n-- New\n\nfn b = 2\n\n-- New\n\nfn c = 3\n" },
+        { NULL, NULL }
+    };
+    struct edit_snapshot pins[3] = { pin(0, 1, old), pin(1, 2, ours), pin(2, 3, old) };
+    struct fixture       kept[] = {
+        { "w.g", "fn a = 1\n\nfn b = 2\n\n-- New\n\nfn c = 3\n" }, { NULL, NULL }
+    };
+    assert(check_review(pins, kept) && !asks());
+    uint32_t lost = 0, found = 0, gone = 0;
+    for (uint32_t i = 0; i < seen_count; i++) {
+        if (!seen[i].item.header)
+            continue;
+        assert(seen[i].item.kind == EDIT_KIND_OURS && !strcmp(seen[i].item.name, "w.g"));
+        gone += !strcmp(seen[i].text[0], "-- Old") && !strcmp(seen[i].text[1], "absent")
+             && !strcmp(seen[i].text[3], "absent");
+        lost += strcmp(seen[i].text[1], "absent") && !strcmp(seen[i].text[3], "absent");
+        found += !strcmp(seen[i].text[1], "-- New") && !strcmp(seen[i].text[3], "-- New");
+        for (uint32_t k = 0; k < i; k++)
+            assert(memcmp(seen[k].item.key, seen[i].item.key, 32));
+    }
+    assert(gone == 1 && lost == 2 && found == 1);
+}
+
 /* What a selection binds is read before the project and is never merged,
  * even when the two sides reach different definitions of it. */
 static void bound(void) {
@@ -884,6 +955,8 @@ void edit_test(struct graph* g, struct out* err) {
     shadowed();
     respaced();
     deleted();
+    own_caller();
+    file_comments();
     bound();
     appearance();
     placement(

@@ -16,7 +16,7 @@ enum edit_kind {
     EDIT_KIND_BOTH,      /* the same change on both */
     EDIT_KIND_CONFLICT,  /* asks */
     EDIT_KIND_COMPETING, /* asks: both dropped a name and each added its own */
-    EDIT_KIND_REBOUND,   /* asks: the written definition now means something else */
+    EDIT_KIND_REBOUND,   /* asks: the written definition may now mean something else */
     EDIT_KIND_MOVE,      /* a possible move. No edit follows from it */
 };
 
@@ -28,13 +28,15 @@ struct edit_piece {
 
 /* key covers the kind, the name and every alternative with its resolved
  * meaning. holds covers what the candidate has there. A decision keeps
- * both, and stands only while a review reports both again. For COMPETING
+ * both, and stands only while a review reports both again. For REBOUND
+ * key has the name alone and holds has the meaning, so one answer serves
+ * every comparison in which the candidate means that. For COMPETING
  * and MOVE each piece lists names, a line each: those dropped, then what
  * each side added. The candidate's are the dropped names it still has and
  * where they went, which for COMPETING is every name new to it. */
 struct edit_item {
     enum edit_kind    kind;
-    bool              header; /* name is the file whose leading comment this is */
+    bool              header; /* name is a file, and this is a comment of its own */
     char              name[DEF_STR_MAX + 10];
     struct edit_piece piece[4];
     uint8_t           key[32];

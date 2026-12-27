@@ -219,7 +219,7 @@ struct source_review {
 struct source_review_item {
     uint32_t bytes; /* this header and what follows it */
     uint32_t kind;
-    uint32_t header; /* the name is a file's, whose leading comment this is */
+    uint32_t header; /* the name is a file's, and this is a comment of its own */
     uint32_t name;
     uint32_t pieces[4]; /* base, target, source, candidate */
     uint8_t  key[32];

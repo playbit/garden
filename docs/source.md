@@ -366,8 +366,14 @@ flowchart LR
   they want.
 - **Questions come from the inputs.** Judging compares the target as it is
   now with the source, and both with the candidate. A change that only one
-  of them made is a question too when the candidate lacks it, so work that
-  a save dropped is seen whatever the record remembers.
+  of them made is a question too when the candidate lacks it, whatever the
+  record remembers. That covers definitions, bindings, other files and the
+  comments that belong to a file. The order of definitions in a file is not
+  compared.
+- **Code that a person wrote** is a question when a name in it could mean
+  another definition of the target, the source or the candidate, and one of
+  the two is not in every revision. The answer holds for the text with the
+  meaning it has then, in each comparison that asks.
 - **The record** names the target, the candidate and the exact source, and
   has the answers. A later save by Ben changes nothing in it. If two
   computers saved it apart, one copy counts, and answers in the other are
@@ -375,11 +381,15 @@ flowchart LR
 - **When the target moves**, publishing returns `Conflict`. `prepare` plans
   what the target gained into the candidate, where a conflict leaves the
   person's bytes in place and asks. The record keeps each such join until
-  the review is published, to ask where a caller that a person wrote now
-  means something else. It has room for 16. A longer review goes on as a
+  the review is published. Only a join still knows what a caller meant
+  when the definition is gone from the target, the source and the
+  candidate. If two computers saved the record apart, the joins of one
+  count. It has room for 16. A longer review goes on as a
   new one with the candidate's revision as its source.
 - **One question can go to a side.** `take` gives it Main's or Ben's text
-  and leaves the other edits in the candidate.
+  and leaves the other edits in the candidate, which is then judged again.
+  While the candidate's own file does not parse, it has no side to take and
+  waits for an edit.
 - **A review stops** when the two revisions share no save, when a save is
   missing here, or when a file in an input or in what they share has two
   versions. `sys.review.project.stopped` names the input or file. Nothing

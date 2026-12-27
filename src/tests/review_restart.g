@@ -56,8 +56,6 @@ fn entry c ref std.fs.Session, name str -> std.fs.FileRef = {
   fs.FileRef { f.info.filesystem, f.info.file }
 }
 
--- One script per start. G copies a function that waits into each place
--- that calls it, so each has one place here.
 -- Install the reviewed files' program. Its hash is all a launch needs.
 fn derive state ref sys.gateway.State, set str -> arr 32 byte = {
   var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceDerive, text = u32 set.len, base = sha256 set }
@@ -97,7 +95,6 @@ fn expect status std.fs.Status, wanted std.fs.Status = {
   }
 }
 
--- Nothing is planned yet, and no plan is not an empty project.
 -- Weather 100 on Main, and each person's work on a branch of their own.
 fn seed root ref std.fs.Root, c ref std.fs.Session = {
   var first = buffer byte
@@ -119,6 +116,8 @@ fn seed root ref std.fs.Root, c ref std.fs.Session = {
   }
 }
 
+-- One script per start. G copies a function that waits into each place
+-- that calls it, so each has one place here.
 fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, script view Do = {
   for action in script {
     use sys.review.branch sys.review std.fs sys.review.project
