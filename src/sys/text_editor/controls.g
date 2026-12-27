@@ -1,0 +1,247 @@
+-- A G file's constants as controls, beside the file as text. Both change
+-- one draft, sys.text_editor.document. A control replaces the bytes of
+-- one checked number and nothing else. The compiler checks the draft
+-- after each change, in a program of its own (sys.compiler.constants).
+--
+-- The caller opens the document with a session on the project that a
+-- person let this program change. It runs drafts and brings updates.
+const ROWS int = 24
+
+type Rows = buffer ROWS compiler.constants.Constant
+
+-- What the compiler said of one text. Fault says why there are no rows.
+type Checked = rec rows Rows, fault buffer 256 byte, more bool
+
+-- The last check, of the field's text at this version. Offsets hold for
+-- that text alone, so an older check shows values and changes nothing.
+global now Checked
+
+global version u64
+global any bool
+global busy bool
+
+-- The file as the project's source has it, which Restore puts back.
+global original buffer document.LIMIT byte
+
+global first Checked
+
+-- The names that have had a control. One that is gone from the file keeps
+-- its line, and nothing puts the definition back but its author.
+global names buffer ROWS buffer 64 byte
+
+fn same a str, b str -> bool = std.ap.equal a b
+fn draft -> str = document.text[0..document.field.len]
+fn current -> bool = any && !busy && version == document.field.version && now.fault.len == 0
+
+fn find c ref Checked, name str -> int = {
+  for i in 0..c.rows.len { if same c.rows[i].name name then return i }
+  -1
+}
+
+-- ---- Checking ----
+
+fn check path str, source str -> Checked = {
+  var c = Checked { }
+  let out, answers = channel compiler.constants.Constant 4
+  if let child = compiler.constants.start path source out then {
+    for row in answers {
+      if row.name.len == 0 then c.fault = row.why else if c.rows.len < ROWS then push c.rows row else c.more = true
+    }
+    if let status = await child then if status == 0 then return c
+  }
+  trim c.rows
+  trim c.fault
+  for b in "The compiler could not check this text." { push c.fault b }
+  c
+}
+
+-- One check at a time. The draft can change while it runs.
+fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
+  for _ in asks {
+    var text = buffer document.LIMIT byte
+    for b in draft () { push text b }
+    let was = document.field.version
+    let c = check path text
+    if !any then for b in text { push original b }
+    if !any then first = c
+    now = c
+    version = was
+    any = true
+    busy = false
+    for row in c.rows {
+      var known = false
+      for name in names { if same name row.name then known = true }
+      if !known && names.len < ROWS then push names row.name
+    }
+    step ()
+    if !send done true then return
+  }
+}
+
+fn stale -> bool = document.loaded && !busy && !(any && version == document.field.version)
+
+-- The project's source is another text from now on.
+fn rebase path str, text str = {
+  trim original
+  for b in text { push original b }
+  first = check path text
+}
+
+-- ---- Changing the draft ----
+
+-- A press on a control before the last change is checked waits for the
+-- check, and applies to the value found then.
+global waiting buffer 64 byte
+
+global by int
+
+fn step = {
+  use compiler.constants
+  if by == 0 || !current () then return
+  let i = find (ref now) waiting
+  let n = by
+  by = 0
+  if i < 0 || now.rows[i].form != constants.Literal then return
+  let c = now.rows[i]
+  let limit = if c.kind == constants.U32 then 4294967295 else 9223372036854775807
+  let least = if c.kind == constants.U32 then 0 else -limit - 1
+  if n > 0 && c.value > limit - n || n < 0 && c.value < least - n then return
+  var text = buffer 20 byte
+  decimal (ref text) (c.value + n)
+  replace c.first c.end text
+}
+
+fn press name buffer 64 byte, n int = {
+  if by != 0 && !same waiting name then return
+  waiting = name
+  by = by + n
+  step ()
+}
+
+-- The field's own edit, so undo takes it back. The new bytes stay
+-- selected, which shows the place in the source.
+fn replace start int, end int, text str = {
+  if document.field.len - (end - start) + text.len > document.LIMIT then return
+  mark start end
+  if std.ui.paste (ref document.field) document.text text then mark start (start + text.len)
+}
+
+fn mark start int, end int = {
+  document.field.anchor = start
+  document.field.caret = end
+  std.ui.again ()
+}
+
+fn decimal out ref buffer 20 byte, value int = {
+  var digits = arr 20 byte
+  var start = digits.len
+  var left = value
+  loop {
+    let digit = left % 10
+    start = start - 1
+    digits[start] = byte (48 + (if digit < 0 then -digit else digit))
+    left = left / 10
+    if left == 0 then break
+  }
+  if value < 0 then push out 45
+  for b in digits[start..digits.len] { push out b }
+}
+
+-- ---- The window's part ----
+
+global source bool
+global show bool
+
+-- The computed constant whose expression a person may be about to give up.
+global giving buffer 64 byte
+
+fn controls = {
+  use std.ui
+  ui.box { w = ui.FILL, gap = 6 } {
+    for i in 0..names.len {
+      ui.key (1000 + i)
+      ui.box { w = ui.FILL, pad = 10, gap = 6, radius = 6, color = PAPER } { control names[i] }
+    }
+    if now.fault.len > 0 then ui.para now.fault INK
+    if now.more then ui.text "This file has more constants than fit here." DIM
+  }
+}
+
+fn control name buffer 64 byte = {
+  use std.ui compiler.constants
+  let i = find (ref now) name
+  if i < 0 then {
+    ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+      ui.box { w = 150 } { ui.cut name DIM ui.Start }
+      if now.fault.len == 0 then ui.text "No longer in this file" DIM
+    }
+    return
+  }
+  let c = now.rows[i]
+  let able = current ()
+  ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+    ui.box { w = 150 } { ui.cut name INK ui.Start }
+    if c.form == constants.Literal && now.fault.len == 0 && button 1 "-" false then press name (-1)
+    var value = buffer 20 byte
+    if c.form != constants.Refused then decimal (ref value) c.value
+    ui.box { w = 60, across = ui.Center } { ui.text value (if able then INK else DIM) }
+    if c.form == constants.Literal && now.fault.len == 0 && button 2 "+" false then press name 1
+    if c.form == constants.Computed && able && button 3 "Replace..." false then {
+      giving = name
+      ui.again ()
+    }
+    ui.box { w = ui.FILL } { }
+    restore c able
+    if able && button 5 "View Source" false then {
+      source = true
+      show = true
+      mark c.start c.end
+    }
+  }
+  if c.form == constants.Refused then ui.para c.why DIM
+  if c.form == constants.Computed && able then {
+    ui.box { row = true, gap = 6 } {
+      ui.text "Worked out from" DIM
+      ui.text (draft ())[c.first..c.end] INK
+    }
+    if same giving name then give c
+  }
+}
+
+-- A number in place of an expression is the author's choice alone.
+fn give c compiler.constants.Constant = {
+  use std.ui
+  var value = buffer 20 byte
+  decimal (ref value) c.value
+  ui.box { row = true, gap = 8, across = ui.Center } {
+    ui.text "Replace the expression with the number" INK
+    ui.text value INK
+    if button 6 "Replace" false then {
+      trim giving
+      replace c.first c.end value
+    }
+    if button 7 "Keep" false then {
+      trim giving
+      ui.again ()
+    }
+  }
+}
+
+fn restore c compiler.constants.Constant, able bool = {
+  let i = find (ref first) c.name
+  if i < 0 || !able then return
+  let old = first.rows[i]
+  let text = original[old.first..old.end]
+  if same text (draft ())[c.first..c.end] then return
+  if button 4 "Restore" false then replace c.first c.end text
+}
+
+-- The definition is selected when the text appears, and has the keys.
+fn code = {
+  if !source then return
+  if show then {
+    std.ui.grab ()
+    show = false
+  }
+  edit ()
+}
