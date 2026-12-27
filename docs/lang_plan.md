@@ -76,16 +76,89 @@ identical input. The [host driver](../lang/main.c) and the
 
 ### Data stacks for live values
 
-Every variable-size value [takes its data stack when it is
-made](stacks.md#5-which-stack-a-value-takes). What it left to do:
+Each independent owner [takes a stack when its storage is
+made](stacks.md#5-which-stack-a-value-takes). In native G, release
+temporaries and arrays at their protected lifetime ends. Some now last
+until the function returns, including across a wait. In C, release a
+tuple result's stacks as soon as the caller has finished copying the
+fields and their borrows permit it. Check [all exits](../src/tests/live_lifetimes.g)
+and [values held across a wait](../src/tests/held_stacks.g).
 
-- Give back a tuple result's stacks when the caller has copied it, not when
-  the statement ends, as the C path does for any other result.
-- In native G, give back temporaries and arrays before the function returns,
-  as the C path does. A coroutine that waits holds them until then.
-- Move a result to its owner in the C path instead of copying it. Native G
-  already takes it over.
-- Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change).
+### Passing and returning values
+
+**A5/A6b and N8.4 target.** Adding a forwarding function should cost
+no payload copy. Preserve [G value semantics](lang.md#binding-and-references).
+An ordinary value behaves as if independently copied. References still
+alias and owned handles still move once. Use the same callee however
+the caller supplies the bytes. Avoid new source annotations, runtime
+ownership flags, reference counts and copy-on-write checks.
+
+Today both compilers [read stable arguments in place](measurements/borrowed-arguments.md).
+Keep that path. Close the gap where the caller protects against an
+alias and the callee separately protects against a write to its parameter.
+In [this call](measurements/private-arguments.md), both arguments name
+the same buffer. One private snapshot suffices.
+
+```mermaid
+flowchart LR
+    A["xs holds 7"] -->|"capture old"| B["Private snapshot holds 7"]
+    B -->|"then write through dst"| C["Write 99 to xs"]
+    C --> D["Read old and save 7"]
+    D --> E["Write 42 to old"]
+    E --> F["Return 7 · xs still holds 99"]
+```
+
+For an ordinary call, decide **once** how to supply each parameter.
+Keep the [capture point](lang.md#the-order-of-evaluation). Evaluate
+operands left to right. A variable-size operand may still name a place
+that a later operand changes. Take any required snapshot of that place
+after the last operand runs and before the body starts.
+
+| What the call needs | Where the bytes come from |
+|---|---|
+| Stable read throughout the call | Lend the existing address and keep its owner alive. |
+| Private value produced here | Construct once in suitable argument storage. |
+| Private value already available | Reuse a caller snapshot or transfer a compatible whole value at its last use. |
+| Independence still needed or proof missing | Make a private copy of the live contents at capture. |
+
+Start with direct calls. If the callee already copies the parameter
+on entry before any effect, the caller can omit its snapshot. That
+still copies fresh values. Compare requiring the caller to supply
+private storage whenever the parameter can be written. Switch a
+parameter to that convention only when every entry path meets it.
+
+An incoming address can be borrowed. A forwarding function may pass
+that loan along for stable reads, but cannot give away its backing.
+The last use of a name alone cannot establish exclusive ownership.
+Check surviving roots, writable views, other arguments, blocks, globals,
+suspension and destinations such as `x = f x`. Never transfer a field's
+enclosing stack just because the field is dead.
+
+Keep the stack claimed throughout. A caller can remain
+responsible for releasing its scratch storage. If ownership outlives
+the caller's use, transfer that responsibility exactly once. Preserve
+the cleanup of handles inside the value independently. Reuse the
+existing copy operation when a value needs new backing or a new layout.
+
+**Next, results.** Let an eligible result become a binding, argument
+or enclosing result directly. In `let xs = make 7`, let `xs` take the
+stack of the buffer built inside `make`. Skip the claim for an empty
+`xs`, the copy and the release after copying. Native G can already
+take over a returned stack when its destination is empty. Compare C
+on [the same loops](measurements/live-data-stacks.md#loops).
+Preserve old borrows, self-assignment, option tags and each tuple field.
+Then test taking over a completed same-cell task's private result on
+successful `await`. Keep it live until collection or disposal, including
+when cancellation races completion. Keep spawn and cross-cell transfer
+rules unchanged during the ordinary-call work.
+
+Delete redundant caller or entry copies, claims, moves between temporary
+homes and matching cleanup as each case lands. Require the read-only
+chain to stay copy-free, the alias example to need one snapshot, and a
+fresh buffer returned through helpers to reach its consumer in one
+stack. Count bytes copied, peak live slots, binary size and time in
+both compilers. Treat [Channel packing](file_system_plan.md#waiting-for-a-file-to-change)
+as a separate cost.
 
 ### Zero initialization
 
