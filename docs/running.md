@@ -647,6 +647,63 @@ This procedure reserves one candidate. It refuses to replace an existing
 Back up and inspect both before moving them aside. A paired B contains
 debug access just like a paired A. Keep the development board private.
 
+### Sharing edits between two Pi foundations
+
+Use this supervised path for a kernel or presenter change with identical
+build grants, C owner, Source, toolchain and compatible writers. Keep
+[isolated upgrades](#trying-a-new-pi-foundation) for changes to any of
+those contracts. Use two trusted installed KMS boot directories built
+against this checkout. Keep paired archives private. The staging Mac
+temporarily holds a copy of the profile and its compiler key.
+
+```mermaid
+flowchart LR
+  P[Pi OS] -->|tryboot A| A[Kernel A]
+  P -->|tryboot B| B[Kernel B]
+  subgraph S[One shared profile]
+    A -->|image digest| RA[A current, good, trial, previous]
+    B -->|image digest| RB[B current, good, trial, previous]
+    RA --> D[Live Source refs, drafts and files]
+    RB --> D
+    RA --> C[Retained binaries and assets]
+    RB --> C
+  end
+```
+
+Start in Pi OS with the original Garden default and its Pi OS recovery
+marker intact. Choose the **source** profile explicitly. Here `b` means
+copy `/garden-dev-b` once. Use `a` for `/garden-dev`. Do this with the
+current confirmed main desktop, no pending trial, and a card backup.
+There is no merge of two profiles that have already diverged.
+
+```sh
+python3 host/pi5/shared.py stage b /path/to/first/boot /path/to/second/boot
+python3 host/pi5/shared.py b
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+# Edit on B, then restart into Pi OS.
+python3 host/pi5/shared.py a
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+# Check the edit on A. Back in Pi OS, restore the prior one-shot setting.
+python3 host/pi5/shared.py restore
+```
+
+Staging creates `/garden-shared` on ext4 and puts the images in
+`garden-shared-a` and `garden-shared-b` on the firmware partition.
+It refuses occupied paths. Both images
+start with the same confirmed desktop. Installing a new desktop on B
+changes B's launch choice alone. Returning to A starts A's Home and
+shows the latest source, including a change that A hasn't installed.
+Selecting an image never copies a profile or rolls back a ref. The
+selector verifies the chosen image independently of the other one.
+
+These are one-shot trials. Neither `config.txt` nor the original profiles
+change. A normal boot still uses the original, isolated profile.
+`restore` leaves the shared data in place. Keep both images and the
+shared profile together. Never strip its [header](store.md#shared-pi-desktops)
+or open the inner volume with an older collector. To exercise the bank
+transitions in disposable Mac guests after building, run
+`python3 tests/pi5-shared.py`.
+
 ### Pi 5 serial console
 
 With the Pi powered off and the Raspberry Pi Debug Probe unplugged,

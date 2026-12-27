@@ -41,7 +41,7 @@ def selection(text, root, running):
 
 
 @contextmanager
-def machine(profile, installed=False):
+def machine(profile, installed=False, desktop=None):
     # Own the child directly. Even a candidate without a working gateway
     # cannot leave a detached Mac VM holding the private profile open.
     name = "piupdate" + uuid.uuid4().hex[:10]
@@ -50,6 +50,9 @@ def machine(profile, installed=False):
     console = profile / "console"
     socket = build.resolve() / (name + ".sock")
     line = "console=hvc0 share=garden driver_async_probe=virtio-pci"
+    if desktop is not None:
+        require(re.fullmatch(sha, desktop), "Expected a desktop identity")
+        line += " desktop=" + desktop
     if not installed:
         line += (" gateway=0 source=1 first=2 -- /garden/_build/apps/gateway.g.bin"
                  " /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
@@ -59,9 +62,9 @@ def machine(profile, installed=False):
             f"share={Path.cwd()}", f"disk={profile}/disk.img", f"agent={socket}",
             f"peer={profile}/peer", f"vault={profile}/vault", "gpu=1"]
 
-    def garden(command, *args):
+    def garden(command, *args, stdin=None):
         return subprocess.check_output([build / "garden", command, "-n", name, *args],
-                                       env=env, text=True, timeout=600).strip()
+                                       env=env, text=True, input=stdin, timeout=600).strip()
 
     with console.open("wb") as log, subprocess.Popen(
             args, stdout=log, stderr=subprocess.STDOUT, env=env) as vm:
@@ -70,6 +73,11 @@ def machine(profile, installed=False):
             while not socket.exists() or subprocess.run(
                     [build / "garden", "ping", "-n", name], capture_output=True, env=env, timeout=10).returncode:
                 require(vm.poll() is None and time.monotonic() < deadline, "Profile VM failed to start")
+                time.sleep(0.1)
+            # The gateway answers ping before the installed desktop has
+            # finished wiring its operator and accepting root queries.
+            while installed and "init: G root ready" not in console.read_text(errors="replace"):
+                require(vm.poll() is None and time.monotonic() < deadline, "Desktop did not start")
                 time.sleep(0.1)
             yield garden, console
             garden("halt")
@@ -105,7 +113,7 @@ def preflight(profile, selected):
         inspect(probe, selected, probe=True)
 
 
-def migrate(profile):
+def migrate(profile, allow_current=False):
     def root():
         return garden("src", "hash", "main", "sys.garden.main").split()[0]
 
@@ -123,6 +131,8 @@ def migrate(profile):
         garden("src", "abort", name)
         garden("src", "merge", "main", release, name)
         new = root()
+        if allow_current and new == old["root"]:
+            return old
         require(new != old["root"], "No change to the desktop root")
         garden("stage", new)
         garden("activate", new)

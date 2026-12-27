@@ -10,7 +10,7 @@ void cell_main(const struct sys_boot_info* boot) {
     read_boot();
     cell_assert(slots_map() != NULL);
     struct sys_boot_slot previous;
-    int64_t              r = previous_read(&previous);
+    int64_t              r = previous_read(bank, &previous);
     cell_assert(r == 0 || r == KV_E_NOTFOUND);
     const struct sys_boot_slot* target = r ? slot_at(SYS_BOOT_SLOT_GOOD) : &previous;
     cell_assert(target->program_count == 3 && target->has_catalog);

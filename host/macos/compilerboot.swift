@@ -30,7 +30,7 @@ private func buildLine(_ line: String) -> Bool {
             guard word.hasPrefix("/"), word.utf8.allSatisfy({ ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || [45,46,47,95].contains($0) }) else { return false }
         } else if word == "--" { paths = true }
         else if !fixed.contains(word) {
-            if let eq = word.firstIndex(of: "="), ["system", "fspayload"].contains(String(word[..<eq])) {
+            if let eq = word.firstIndex(of: "="), ["system", "fspayload", "desktop"].contains(String(word[..<eq])) {
                 let hex = word[word.index(after: eq)...]
                 guard hex.utf8.count == 64,
                       hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),

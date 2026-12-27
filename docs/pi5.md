@@ -185,6 +185,12 @@ The separate one-shot image may use that same store. Do not replace
 its profile or mix builds with a different Bedrock or compiler.
 Switching images ends the running session. A RAM store loses its changes.
 
+For [shared foundation trials](running.md#sharing-edits-between-two-pi-foundations),
+both images use `store=/sd/garden-shared/store`. Check the `desktop=` digest
+against the UART line `bedrock: shared desktop`. Use `host/pi5/shared.py`
+to select either image or restore the saved trial. The original development
+profiles do not receive edits made on this copy.
+
 1. To return to Pi OS from paired Garden, run
    `python3 host/pi5/debug.py reboot`. If control is unavailable on
    the standalone setup, briefly press and release the Pi's board
