@@ -218,16 +218,17 @@ fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
   retention.intact next
 }
 
--- The earlier saves that an edit newly brings into an open branch. What the
--- branch had before is here, and so is all of Main, which never closes. A
--- closed one has no heads left.
+-- The earlier saves that an edit newly brings into an open branch. A save
+-- counts what its branch had before as here. An edit of the catalogue counts
+-- only Main, which never closes, since it can put one branch in the place of
+-- another. A closed one has no heads left.
 fn joined heads view resolver.Head, changes view resolver.Fact, branch int, groups int -> views.Groups = {
   var before = views.pending publication.groups.len
   var after = views.pending publication.groups.len
   let _ = revision.markentry projection.currentheads std.fs.MAIN before
   for i in 0..(if branch != 0 then 1 else changes.len) {
     let id = if branch != 0 then branch else changes[i].id
-    let _ = revision.markentry projection.currentheads id before
+    if branch != 0 then { let _ = revision.markentry projection.currentheads id before }
     let _ = revision.markentry heads id after
   }
   for i in 0..after.len {

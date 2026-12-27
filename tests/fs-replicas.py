@@ -333,12 +333,18 @@ UNCLOSED = [("sys/fs/peer.g", "!allowed grants (if pass == PULL then 1 else 0) i
 WRONG = [("sys/fs/peer.g", "  if found.status != blobs.Ok then return\n", "  if true then {\n    r.op = GONE\n    return\n  }\n")]
 
 
-def halfway(tmp, alice, programs, unclosed):
-    """Dora doesn't know yet that branches are closed. She can't go on from one whose files she lacks."""
+def halfway(tmp, alice, ben, programs, unclosed):
+    """Dora doesn't know yet that branches are closed. She can't go on from one whose files she lacks.
+
+    Ben doesn't know either, and still has the files. She asks him for those that a new branch needs."""
     dora = Person(tmp, "dora", 5000)
     logs = link(dora, Person(tmp, "alice-unclosed", 6000, copy=alice), None, None, stops=unclosed, left=None)
     assert "comes without contents that were given up" in logs[0], logs[0][-3000:]
     dora.alone(programs[7])
+    away = Person(tmp, "ben-away", 9000, copy=ben)
+    away.alone(programs[9])
+    link(dora, away, None, None, left=None)
+    dora.alone(programs[10])
 
 
 def damaged(tmp, alice, programs, wrong):
@@ -368,7 +374,7 @@ def collected(tmp, programs, unclosed, wrong):
 
     # Someone new gets the project from the full disk.
     carol = Person(tmp, "carol", 3000)
-    logs, _, _ = together((link, alice, carol, None, None), (halfway, tmp, alice, programs, unclosed), (damaged, tmp, alice, programs, wrong))
+    logs, _, _ = together((link, alice, carol, None, None), (halfway, tmp, alice, ben, programs, unclosed), (damaged, tmp, alice, programs, wrong))
     given = logs[1].count("comes without contents that were given up")
     assert given > 0, logs[1][-3000:]
 
@@ -451,7 +457,7 @@ def main():
         shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
         stopping = copy_source(tmp, "src-stopping", STOP)
         *programs, unclosed, wrong, transport, owner, stops = together(*[(part, n) for n in range(12)],
-                                        *[(part, n, "replica_collected") for n in range(9)],
+                                        *[(part, n, "replica_collected") for n in range(11)],
                                         *[(compile_program, tmp, copy_source(tmp, f"src-{name}", edits), name, "sys.fs.peer.main")
                                           for name, edits in (("unclosed", UNCLOSED), ("wrong", WRONG))],
                                         (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),

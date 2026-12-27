@@ -166,6 +166,16 @@ fn stay root ref std.fs.Root, s ref std.fs.Session = {
   whole (ref trunk) "Forecast" 1
 }
 
+-- Ben, still away, puts Draft in the place of Notes. He has the files, so
+-- Dora can read the new Notes, though she never could read either of the two.
+fn replace s ref std.fs.Session = {
+  let draft = fs_moves.reader s "Draft"
+  let top = std.fs.lookup s 1
+  let made = std.fs.copyat s draft top "Notes" 0 (request 1)
+  assert made.status == std.fs.Ok && made.info.file != draft.info.file
+  fs_peer_left.author made.info
+}
+
 fn check root ref std.fs.Root, s ref std.fs.Session = {
   var trunk = replica_weather.branch root std.fs.MAIN
   whole (ref trunk) "Forecast" 1
@@ -182,7 +192,10 @@ fn check root ref std.fs.Root, s ref std.fs.Session = {
 fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var s = fs_client.connected (ref root)
-  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else if PART == 6 then ballast (ref s) else if PART == 7 then stay (ref root) (ref s) else {
+  if PART == 0 then begin (ref root) (ref s) else if PART == 1 then fill (ref root) (ref s) else if PART == 2 then away (ref root) (ref s) else if PART < 5 then recover (ref root) (ref s) else if PART == 5 then check (ref root) (ref s) else if PART == 6 then ballast (ref s) else if PART == 7 then stay (ref root) (ref s) else if PART == 9 then replace (ref s) else if PART == 10 then {
+    var notes = entered (ref root) (ref s) "Notes"
+    whole (ref notes) "Notes" 2
+  } else {
     var trunk = replica_weather.branch (ref root) std.fs.MAIN
     whole (ref trunk) "Forecast" 1
   }

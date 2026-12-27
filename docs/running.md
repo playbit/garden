@@ -3485,7 +3485,9 @@ offered nor admitted.
 In another story Alice's disk is full and gives up the files of two branches she
 closed. Carol is new and still gets the project from her. Ben was away, had saved
 on one of the branches and published the other. Once he is back, Alice and Carol
-can read all that Main and Recovered show.
+can read all that Main and Recovered show. Dora gets the project from Alice too,
+but the link ends before the closes, and Erin's peer wrongly says that Main's files
+were given up. Neither can end up with a Main that can't be read.
 
 `tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem

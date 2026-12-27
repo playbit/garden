@@ -305,6 +305,10 @@ stay, since other records can follow them.
   start a branch from it (`Missing`), and can't pass its saves on. If the link
   ends there for good, or no grant names who closed Notes, that is how it
   stays until she closes it herself or the close reaches her another way.
+  A peer that has the files doesn't repair the open branch by itself. Carol
+  asks for them when a new branch or Main takes up those saves.
+- A record is refused if it builds on 4,096 given-up contents or more. That
+  takes several imports of thousands of files on closed branches.
 - Alice never says `GONE` about a file that an open branch needs. That is
   damage, and she refuses to send the record. Somebody else may have it.
 - Carol never believes it of Main, which can't be closed. She refuses such a
