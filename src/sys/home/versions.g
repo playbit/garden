@@ -136,7 +136,7 @@ fn runlist pane ref files.Browser, v int = {
   use std.ui
   if waits v then ui.para "Building..." look.colors.quiet
   if job.view == v then {
-    if job.busy then ui.para "Building..." look.colors.quiet else if !waits v && !job.report.ran then trouble v
+    if job.busy then ui.para "Building..." look.colors.quiet else if !waits v && !job.report.ran then trouble pane v
   }
   for i in 0..running.len {
     let r = ref running[i]
@@ -167,9 +167,11 @@ fn source pane ref files.Browser, i int = {
   if made >= 0 then files.reveal pane (views.top made)
 }
 
-fn trouble v int = {
-  use std.ui std.fs
+-- A save after the run stopped at a file may have settled that file.
+fn trouble pane ref files.Browser, v int = {
+  use std.fs std.ui
   let r = ref job.report
+  if r.status == fs.Conflict && !std.ap.equal (revision v) begun then return
   if r.status != fs.Ok then {
     var text = buffer 512 byte
     if r.stopped.len > 0 then {
@@ -177,12 +179,14 @@ fn trouble v int = {
       data.addtext (ref text) ": "
     }
     data.addtext (ref text) (match r.status {
-      fs.Conflict => "This file has two saved versions. Open it, save the one to keep, and run again."
+      fs.Conflict => "This file has more than one version. Settle it on its page, then run again."
       fs.Missing => "Some of these files are not on this computer yet."
       fs.Full => "There is no room to build this."
       _ => "This could not be built now. Run again to retry."
     })
-    return ui.para text look.colors.text
+    ui.para text look.colors.text
+    if r.status == fs.Conflict then apart.lead pane 2 v r.file r.stopped
+    return
   }
   if r.said.len > 0 then return ui.para r.said look.colors.text
   if r.programs.len == 0 then return

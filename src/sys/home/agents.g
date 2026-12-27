@@ -105,7 +105,7 @@ fn finish g ref std.gateway.Gateway, result int = {
 -- What the project's cell says about files. A person may stop agents during
 -- a read. Nothing more goes out then. A save that was already under way is
 -- answered as it ended.
-fn take g ref std.gateway.Gateway, e projects.Event = {
+fn take g ref std.gateway.Gateway, e ref projects.Event = {
   let p = if let p = pending then p else return
   if p.project != e.project then return
   if e.kind == projects.Ended then return finish g std.gateway.FILES_OFFLINE

@@ -424,7 +424,7 @@ struct agent_thread_file {
 #define AGENT_FILES_MISSING  (-303)
 #define AGENT_FILES_CONFLICT (-304) /* the file is no longer at that revision */
 #define AGENT_FILES_EXISTS   (-305) /* a new file's name is taken */
-#define AGENT_FILES_APART    (-306) /* people saved it while apart, so it has two versions */
+#define AGENT_FILES_APART    (-306) /* people saved it while apart, so it has several versions */
 #define AGENT_FILES_KIND     (-307) /* a folder for a file, or a file for a folder */
 #define AGENT_FILES_LARGE    (-308) /* a longer file, or more entries, than these limits */
 #define AGENT_FILES_FULL     (-309) /* the project has no room */

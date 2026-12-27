@@ -67,7 +67,8 @@ fn list s ref std.fs.Session, path str, project int, events wchan Event -> int =
       info = f.info
       if f.status == fs.Ok then { let _ = fs.close s f.file 0 { } }
     }
-    let e = Event { project = project, kind = Piece, folder = info.file != 0 && !fs.hasblob info, size = (if fs.hasblob info then load int info.descriptor 8 else 0), text = row.data[0..row.count] }
+    var e = Event { project = project, kind = Piece, folder = info.file != 0 && !fs.hasblob info, size = (if fs.hasblob info then load int info.descriptor 8 else 0) }
+    for b in row.data[0..row.count] { push e.text b }
     if !send events e then return gateway.FILES_OFFLINE
     let closed = fs.close s row.file 0 { }
     if closed.status != fs.Ok then return refused closed.status
@@ -75,15 +76,16 @@ fn list s ref std.fs.Session, path str, project int, events wchan Event -> int =
   gateway.FILES_LARGE
 }
 
--- One handle reads it all, so every piece is of the same revision.
+-- One handle reads it all, so every piece is of the same revision. Only
+-- different texts saved apart wait for a person, as on the file's page.
 fn read s ref std.fs.Session, path str, project int, events wchan Event -> int = {
   use std.fs std.gateway
   let f = fs.open s path fs.READ (fs.any ())
   if f.status != fs.Ok then return refused f.status
   if !fs.hasblob f.info then return gateway.FILES_KIND
-  let more, _ = fs.head s f.file 1
-  if more == fs.Ok then return gateway.FILES_APART
-  if more != fs.End then return refused more
+  let one = text_editor.document.alone s f
+  if one == fs.Conflict then return gateway.FILES_APART
+  if one != fs.Ok then return refused one
   let size = load int f.info.descriptor 8
   if size > gateway.THREAD_FILE_MAX then return gateway.FILES_LARGE
   var offset = 0
@@ -96,7 +98,9 @@ fn read s ref std.fs.Session, path str, project int, events wchan Event -> int =
       if status != fs.Ok || count <= 0 then return refused status
       n = n + count
     }
-    if !send events Event { project = project, kind = Piece, token = f.info.revision, size = size, text = piece[0..n] } then return gateway.FILES_OFFLINE
+    var e = Event { project = project, kind = Piece, token = f.info.revision, size = size }
+    for b in piece[0..n] { push e.text b }
+    if !send events e then return gateway.FILES_OFFLINE
     offset = offset + n
     if offset == size then return size
   }

@@ -14,6 +14,7 @@ type Job = rec
   orders opt wchan worker.Order,
   working bool,
   report worker.Report,
+  stood arr 32 byte,
   tried arr 32 byte,
   picked int
 
@@ -167,6 +168,8 @@ fn take event opt worker.Report = {
   let whole = filled (ref r)
   job.report = r
   if !whole then job.report.status = std.fs.Unavailable
+  let v = held job.report.there
+  if v >= 0 then job.stood = views.all[v].revision
   choose ()
   if job.view == 0 && job.report.candidate.file != 0 then opened ()
 }
@@ -207,27 +210,56 @@ fn filled r ref worker.Report -> bool = {
 
 -- ---- On a branch's page ----
 
-fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v].merged && !views.all[v].closed && !job.working && target v >= 0
+fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v].merged && !views.all[v].closed && !job.working && target v >= 0 && target v != v && blocked v < 0
+
+-- The branch that keeps this one's review from going on, because more was
+-- saved apart there than one revision can join. A review that has begun
+-- keeps the revision it takes in, so its source does not count. Nothing
+-- holds up what Main has already.
+fn blocked v int -> int = {
+  let main = target v
+  if views.all[v].merged then -1 else if main >= 0 && views.all[main].crowded then main else if views.all[v].crowded then v else -1
+}
+
+fn crowd v int = {
+  var text = buffer 512 byte
+  data.addtext (ref text) "More saves were made apart in "
+  data.addtext (ref text) views.all[v].name
+  data.addtext (ref text) " than a review can join. The next save there, in any file, joins them."
+  std.ui.para text look.colors.text
+}
 
 -- Whether the first branch has what this one saved.
-fn standing v int = {
+fn standing pane ref files.Browser, v int = {
   let main = target v
-  if views.exact v || !views.granted v || main < 0 || main == v || views.all[v].source != views.PERSONAL then return
+  if views.exact v || !views.granted v || main < 0 || views.all[v].source != views.PERSONAL then return
+  if blocked v >= 0 then return crowd (blocked v)
+  if main == v then return
   var text = buffer 512 byte
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
   std.ui.para text look.colors.text
   if waits v then std.ui.para "Comparing the two versions..." look.colors.quiet
   if job.source != v || job.view != 0 then return
-  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble views.all[main].name views.all[v].name
+  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble pane views.all[main].name views.all[v].name
 }
 
-fn trouble into str, branch str = {
+fn held there worker.Version -> int = match there {
+  worker.Main => target job.source
+  worker.Source => job.source
+  worker.Result => job.view
+  _ => -1
+}
+
+-- A save after a file stopped the review may have settled it.
+fn trouble pane ref files.Browser, into str, branch str = {
   use std.fs std.ui
   let r = ref job.report
   if r.status == fs.Ok then return
+  let v = held r.there
+  if r.status == fs.Conflict && v >= 0 && !std.ap.equal views.all[v].revision job.stood then return
   var text = buffer 512 byte
-  if r.stopped.len > 0 then {
+  if r.stopped.len > 0 && r.status != fs.Full then {
     data.addtext (ref text) r.stopped
     if r.there != worker.Unknown then {
       data.addtext (ref text) " in "
@@ -238,16 +270,17 @@ fn trouble into str, branch str = {
   if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then try again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => "Somebody saved this file meanwhile, or it has two saved versions. If it has two, open it there and save the one to keep. Then try again."
+    fs.Conflict => if r.stopped.len == 0 then "Somebody saved here a moment ago. Try again." else "This file has more than one version, or somebody saved it a moment ago. Its page shows what is there. Settle it if it has several, then try again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review."
+    fs.Full => "There is no room for this review. Closing a window of this project can help."
     fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
   })
   ui.para text look.colors.text
+  if r.status == fs.Conflict then apart.lead pane 7 v r.file r.stopped
 }
 
 -- ---- The review's page ----
@@ -258,7 +291,7 @@ fn stale v int -> bool = {
   main >= 0 && !job.report.finished && !views.all[v].merged && !std.ap.equal views.all[main].revision job.report.main
 }
 
-fn current v int -> bool = job.view == v && !job.working && job.report.status == std.fs.Ok
+fn current v int -> bool = job.view == v && !job.working && job.report.status == std.fs.Ok && blocked v < 0
 
 -- Whether another window shows the review that is worked on. One window
 -- must not take it from the other unless a person asks.
@@ -275,7 +308,7 @@ fn elsewhere pane ref files.Browser -> bool = {
 -- Begin or go on with the review when its page is shown. The result is
 -- judged again after a save in it, once for each revision that Home sees.
 fn refresh pane ref files.Browser, v int = {
-  if views.all[v].merged && job.view != v || job.working || !views.granted v then return
+  if views.all[v].merged && job.view != v || job.working || !views.granted v || blocked v >= 0 then return
   if job.view != v then {
     let taken = if let _ = asked then true else elsewhere pane
     if !taken then want v views.all[v].source pane.window
@@ -315,7 +348,10 @@ fn page pane ref files.Browser, v int, w int = {
   let into = views.all[main].name
   let branch = views.all[views.all[v].source].name
   ui.box { w = ui.FILL, padx = 8, pady = 6, gap = 10 } {
+    let stuck = if job.view == v && job.report.finished then -1 else blocked v
+    if stuck >= 0 then crowd stuck
     if job.view != v then {
+      if stuck >= 0 then return
       if views.all[v].merged then {
         var text = buffer 512 byte
         data.addtext (ref text) into
@@ -328,8 +364,10 @@ fn page pane ref files.Browser, v int, w int = {
       ui.para "Comparing..." look.colors.quiet
       return
     }
-    trouble into branch
-    status v into branch
+    if stuck < 0 then {
+      trouble pane into branch
+      status v into branch
+    }
     for pass in 0..2 {
       var any = false
       for i in 0..rows.len {
@@ -350,7 +388,7 @@ fn status v int, into str, branch str = {
   if r.finished || views.all[v].merged then {
     data.addtext (ref text) into
     data.addtext (ref text) " has this result. Programs that were running keep running as they were."
-  } else if job.working then data.addtext (ref text) "Comparing again..." else if stale v then {
+  } else if job.working then data.addtext (ref text) "Comparing again..." else if r.status == std.fs.Ok && stale v then {
     data.addtext (ref text) into
     data.addtext (ref text) " changed since this was compared. Compare again to take that in. Your answers are kept."
   } else if r.status == std.fs.Ok then {
@@ -401,6 +439,17 @@ fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   out
 }
 
+-- A row to press. Without a note it leads to another page.
+fn line key int, icon std.ui.icons.Icon, name str, note str, filled bool -> bool = {
+  use std.ui
+  let p = ui.press key { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if filled then look.colors.button else 0) } {
+    look.icon icon look.colors.text
+    ui.cuttitle name look.colors.text ui.Start
+    if note.len > 0 then ui.label note look.colors.quiet 11 false else look.icon ui.icons.ChevronRight look.colors.text
+  }
+  p.clicked
+}
+
 fn item i int, into str, branch str, w int = {
   use std.ui
   let row = ref rows[i]
@@ -408,15 +457,10 @@ fn item i int, into str, branch str, w int = {
   ui.key i
   ui.box { w = ui.FILL, gap = 6 } {
     use sys.review
-    let p = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if open then look.colors.button else 0) } {
-      look.icon (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) look.colors.text
-      var name = buffer 160 byte
-      for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
-      if row.header then for b in ", its comments" { push name b }
-      ui.cuttitle name look.colors.text ui.Start
-      ui.label (says rows[i..i + 1] into branch) look.colors.quiet 11 false
-    }
-    if p.clicked then {
+    var name = buffer 160 byte
+    for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
+    if row.header then for b in ", its comments" { push name b }
+    if line 1 (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) name (says rows[i..i + 1] into branch) open then {
       job.picked = if open then -1 else i
       ui.again ()
     }
@@ -489,6 +533,7 @@ fn footer pane ref files.Browser, v int = {
     if files.button 61 label icons.Branch true then files.reveal pane (views.top main)
     return
   }
+  if blocked v >= 0 then return
   let ok = job.report.status == std.fs.Ok
   if ok && stale v && files.button 58 "Compare Again" icons.Reload true then { let _ = tell { } }
   if !ok && files.button 58 "Try Again" icons.Reload false then want v views.all[v].source pane.window

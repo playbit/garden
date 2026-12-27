@@ -12,13 +12,14 @@ type Request = rec
   view std.fs.Digest,
   target std.fs.FileRef,
   name buffer 255 byte,
+  begin text_editor.document.Version,
   reply wchan Started
 
 type Started = rec
   child opt cell,
   down opt wchan std.scene.Msg,
   up opt rchan std.scene.host.Up,
-  request opt wchan bool,
+  asks opt wchan text_editor.Ask,
   status std.fs.Status
 
 fn main supplied Request = {
@@ -39,10 +40,14 @@ fn main supplied Request = {
     }
     let grant = try access
     let watch = try observer
-    let close, closing = channel bool 1
-    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, closing }
+    let ask, asks = channel text_editor.Ask 1
+    let begin = ref request.begin
+    if !std.fs.same begin.revision (std.fs.any ()) then {
+      let _ = send ask text_editor.Ask { false, text_editor.document.Version { begin.revision, begin.size, begin.text } }
+    }
+    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, asks }
     if let child = spawn prog text_editor.main file then {
-      let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, request = Some close }
+      let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, asks = Some ask }
     }
   }
 }
