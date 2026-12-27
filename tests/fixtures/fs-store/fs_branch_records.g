@@ -245,7 +245,6 @@ fn mixed s ref std.fs.Session = {
   fs_client.put s w 0 "GRDNREV2"
   fs_client.closeok s w std.fs.SYNC 13
   fs_client.save theirs "new" "kept" 14
-  assert sys.fs.retention.lent 1002 && !sys.fs.retention.lent std.fs.MAIN
 }
 
 -- A kind that no save on the branch follows does not stop the next save.

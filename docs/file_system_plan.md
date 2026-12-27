@@ -57,6 +57,7 @@ it alone at `c2d905eb7` and adding up the report as `tests/fs-wait.py` does.
 | [`group_wire`](../src/sys/fs/group_wire.g) reads a trailer in two steps, `trailerof` and `link` | One function returns the trailer and its parents | 0, and 1 in the peer |
 | [`epochs.settle`](../src/sys/fs/epochs.g) is apart from `project` | It is part of `project` | 0 |
 | [`collection.remember`](../src/sys/fs/collection.g) fills buffers of `settle` | It has its own | 0 |
+| The peer's [`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that needs more is refused | It grows | 1 in the peer |
 | [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it | not counted |
 | A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits | not counted |
 
