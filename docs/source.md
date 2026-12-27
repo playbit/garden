@@ -422,7 +422,8 @@ flowchart LR
   other knew goes unasked. A join made while a file could not be read by
   definition went file by file. It asks about each G file it took that the
   candidate has otherwise by now, and older joins then ask about their
-  definitions again. A join can also ask about a caller that means the same
+  definitions again. It cannot ask about a caller or a competing name that
+  only it knew. A join can also ask about a caller that means the same
   in Main by now, when Main gave a name in it another meaning after that
   join. One answer settles each.
 - **A target that cannot be planned**, such as one that binds a definition
@@ -433,7 +434,7 @@ flowchart LR
   that cannot be planned. Then start a review with another name, from the
   candidate's revision.
 - **A shared revision that cannot be read any more** has the files compared
-  whole. Nobody can repair it, so the review does not wait for it.
+  whole. A person cannot repair it, so the review does not wait for it.
 - **A side without files** is compared file by file, so an emptied candidate
   asks about every file that either side changed.
 - **The record has room for 16 joins.** Then `prepare` returns `Full`.
