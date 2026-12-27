@@ -3,11 +3,11 @@
 -- and rename, and record is what sys.review.record says. A file named by a
 -- hash keeps one joined input.
 --
--- What is asked never depends on what the record remembers. It comes from
--- the target as it is now, the source and the candidate, so a change of
--- either side that the candidate lacks is always a question. The record
--- adds the answers, and the joins that can change what a person's own code
--- means.
+-- What is asked comes from the target as it is now, the source and the
+-- candidate, so a change of either side that the candidate lacks is always
+-- a question. So is a person's own code when a name in it has a second
+-- answer on any of them. The record adds the answers, and the joins, which
+-- alone still know a meaning that is gone from all three.
 --
 -- start or resume. Then while prepare says Ok, ask Source with wanted and
 -- settle. To judge, look, then for each of count () load, ask Source and
@@ -88,8 +88,8 @@ fn name id str -> std.fs.Status = {
   std.fs.Ok
 }
 
--- Save the record whatever it held. Another copy of it can only lose
--- answers, which are then asked again.
+-- Save the record whatever it held. Another copy of it can lose answers,
+-- which are then asked again, and joins.
 fn keep c ref std.fs.Session -> std.fs.Status = {
   use std.fs
   if decisions.len > record.DECISIONS then return stop "record" fs.Full
@@ -149,11 +149,29 @@ fn joined a str, b str -> buffer byte = {
 fn pin c ref std.fs.Session, bytes str -> std.fs.Status = {
   use std.fs
   if bytes.len <= 32 then return fs.Ok
+  let made = (project.saved c (pinned bytes) (fs.any ()) bytes).status
+  if made == fs.Occupied then fs.Ok else made
+}
+
+fn pinned bytes str -> buffer byte = {
   var leaf = buffer byte
   put (ref leaf) "/"
   hex (ref leaf) (sha256 bytes)
-  let made = (project.saved c (inside leaf) (fs.any ()) bytes).status
-  if made == fs.Occupied then fs.Ok else made
+  inside leaf
+}
+
+-- What pin saved, as the filesystem reduced it.
+fn reduced c ref std.fs.Session, root ref std.fs.Root, bytes str -> std.fs.Status, buffer 80 byte = {
+  use std.fs
+  if bytes.len <= 32 then {
+    var one = buffer 80 byte
+    for b in bytes { push one b }
+    return fs.Ok, one
+  }
+  let entry = fs.open c (pinned bytes) fs.READ (fs.any ())
+  if entry.status != fs.Ok then return entry.status, buffer 80 byte
+  let _ = fs.close c entry.file 0 { }
+  return showing root entry.info.file
 }
 
 -- Whether a revision has every save of another.
@@ -277,7 +295,8 @@ fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
 
 -- The comparisons that a candidate is judged by. The first is of the target
 -- and the source, and asks everything. The others are its joins, which only
--- ask about code that means something else since.
+-- ask about code that means something else since. Several can ask about one
+-- caller. The question then has one key, and one answer settles it.
 fn count -> int = 1 + record.joins.len
 
 -- Give sys.review one comparison to ask about.
@@ -302,7 +321,7 @@ fn judged -> bool = {
 
 -- Give a question of the first comparison to the target or the source.
 -- Only a conflict has a side to take. The answer stands once the candidate
--- has that side's text.
+-- has that side's text, so look again before publish.
 fn take item Item, choice Choice -> std.fs.Status = {
   if planning != Nothing || checked.len == 0 || loaded != 0 || choice == Accepted || item.kind != Conflict && item.kind != Whole then return stop "choice" std.fs.Invalid
   decide item (if choice == Source then Target else Source)
@@ -310,13 +329,16 @@ fn take item Item, choice Choice -> std.fs.Status = {
   decide item choice
   later = picks ()
   trim plans
+  trim passed
   chosen = choice
   planning = Other
   std.fs.Ok
 }
 
 -- Load what Source has to answer next with wanted. End means that settle
--- can write the plan.
+-- can write the plan. Invalid means that the side has nothing to give, as
+-- for a whole file that only the candidate made unreadable: the plans go by
+-- definition, and a person edits that file.
 fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   use std.fs
   if planning == Taken then return fs.End
@@ -328,6 +350,10 @@ fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   }
   if planning != Other then {
     put (ref plans) planned
+    if planning == Merge && same plans[0..half] plans[half..plans.len] then {
+      planning = Nothing
+      return stop "choice" fs.Invalid
+    }
     if planning == This then half = plans.len
     if planning == This then wanted = later else wanted = Picks { }
   }
@@ -365,16 +391,23 @@ fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   }
   let here, mine = fs.branch root record.current.candidate.file
   if here != fs.Ok then return stop "candidate" here
+  var start = buffer byte
+  if joining then put (ref start) (joined had took) else put (ref start) had
+  let kept, both_sides = reduced c root start
+  if kept != fs.Ok then return stop "candidate" kept
+  let all, untouched = fs.exact root (sha256 both_sides)
+  if all != fs.Ok then return stop "candidate" all
   let one, ours = fs.exact root (sha256 had)
   if one != fs.Ok then return stop "target" one
   let two, theirs = fs.exact root (sha256 took)
   if two != fs.Ok then return stop "source" two
   var work = try mine
+  var both = try untouched
   var target = try ours
   var source = try theirs
   var plan = buffer byte
   put (ref plan) planned
-  let written = project.write work plan target source joining
+  let written = project.write work plan both target source
   unchecked ()
   forget ()
   if written != fs.Ok || !joining then return written
