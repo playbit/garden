@@ -148,8 +148,8 @@ last usable palette and show the candidate for repair.
 #### Document workers in Home
 
 Today each [worker](../src/sys/home/document.g) has a cell partly for
-its data stack allowance. As a [trial](lang_plan.md#data-stacks-for-live-values),
-run Clock inside Home beside open drawings, then Appearance and a theme.
+the data stacks that starting one used to reserve. A waiting worker now
+[holds only its live values'](stacks.md#5-which-stack-a-value-takes). Run Clock inside Home beside open drawings, then Appearance and a theme.
 Keep each worker's state and watch independent. Preserve existing file
 choices, pending creation receipts and restart behavior under the
 [storage contract](store.md). Dropping a task requests cancellation.
