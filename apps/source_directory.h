@@ -186,6 +186,7 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
         graph_end(g, 0);
         if (walked != SHARE_OK || (closure.assets.count && !hold_directory_assets(&closure.assets)))
             return 2;
+        memcpy(previewed, root, sizeof previewed);
         return source_build(g, q, NULL, root);
     }
 
