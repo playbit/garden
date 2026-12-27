@@ -82,9 +82,12 @@ fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
   }
 }
 
--- Whether the draft needs a check. One runs at a time, and the draft can
--- change meanwhile. The caller then sends asks, or drops the answer.
+-- Make a press that waited, then say whether the draft needs a check.
+-- One runs at a time, and the draft can change meanwhile. The window's
+-- loop calls this each time round, since an undo can bring back the
+-- checked draft with no check to come. It then sends asks.
 fn ask -> bool = {
+  step ()
   if !document.loaded || busy || checked () then return false
   trim asked
   for b in draft () { push asked b }
@@ -105,7 +108,6 @@ fn take = {
   }
   any = true
   if c.fault.len == 0 then name ()
-  step ()
 }
 
 -- A text that does not parse has no rows, and the lines stay.
@@ -165,13 +167,14 @@ fn apply p Press = {
 }
 
 fn press name buffer 64 byte, n int = {
+  var known = false
   for i in 0..presses.len {
     if same presses[i].name name then {
       presses[i].by = presses[i].by + n
-      return
+      known = true
     }
   }
-  push presses Press { name, n }
+  if !known then push presses Press { name, n }
   step ()
 }
 
