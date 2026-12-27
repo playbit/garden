@@ -546,7 +546,7 @@ fn caption t Target -> buffer 64 byte = {
 }
 
 fn state v int -> str = {
-  if all[v].closed then return "This branch is closed. Its conversation can still be read."
+  if all[v].closed then return if spoken v > 0 then "This branch is closed. Its conversation can still be read." else "This branch is closed."
   if !granted v then return if projects.silent v then "This project has not answered yet." else "You do not have access to this version."
   if exact v then return "This revision never changes."
   if all[v].source != PERSONAL then return if projects.local v then "This result is only on this computer. You can open and edit it." else "Everyone who has this project can open and edit this result."
@@ -588,6 +588,7 @@ fn view pane ref files.Browser, w int = {
     }
   }
   if n.state == data.Unasked then want id
+  let closed = n.kind != Project && all[n.view].closed
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
     if n.kind == Project then projects.lates pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
@@ -597,7 +598,7 @@ fn view pane ref files.Browser, w int = {
       if n.kind == Project || inside row then found = found + 1
       row = child id (index row + 1)
     }
-    if found > 0 && n.state == data.Refused then ui.box { pad = 8 } {
+    if found > 0 && n.state == data.Refused && !closed then ui.box { pad = 8 } {
       ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
     row = child id 0
@@ -605,10 +606,15 @@ fn view pane ref files.Browser, w int = {
       files.link pane row (note row) ""
       row = child id (index row + 1)
     }
-    if found == 0 then ui.box { pad = 8 } {
+    if found == 0 && !closed then ui.box { pad = 8 } {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
+}
+
+fn spoken v int -> int = {
+  let t = thread v
+  if t < 0 then 0 else data.count t
 }
 
 fn note id int -> buffer 64 byte = {
@@ -616,8 +622,7 @@ fn note id int -> buffer 64 byte = {
   if n.kind == Folder then return buffer 64 byte
   if n.kind == File then return look.words (if n.entry.desktop then "Alias" else info id)
   if n.kind == Talk then {
-    let t = thread n.view
-    let count = if t < 0 then 0 else data.count t
+    let count = spoken n.view
     if count > 1 then return look.num2 count " messages"
     return look.words (if count == 0 then "No messages yet" else "1 message")
   }
