@@ -1532,7 +1532,7 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             || memcmp(now.bytes, registers[a[1]].bytes, now.len)
             || !set_within(&covers, &contained[a[2]]))
             may |= CONFLICT;
-        return may ? may : OK;
+        return may ? may : gave_up(r) ? OK | MISSING : OK;
     }
     int64_t file = file_at(s, n, paths[a[1]]);
     if (!file)
