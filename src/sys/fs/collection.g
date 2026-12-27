@@ -267,7 +267,8 @@ fn crowded selected ref views.Selection -> bool = {
 -- shows, so that view also gives the new files their revisions. A save
 -- changes one view, and an edit of the catalogue seldom several.
 -- Only a closed branch gives contents up, so where some are gone the close is
--- on its way. A save would then be late without all that it follows.
+-- on its way. A save there would be late without all that it follows, and is
+-- refused.
 fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writing bool, sync bool -> std.fs.Status = {
   use std.fs
   var rows = buffer resolver.Row
