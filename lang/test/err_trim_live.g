@@ -27,6 +27,11 @@
 -- expect: E022 placed:5 Shrunk bags[] under c
 -- expect: E022 part:3 Shrunk s[] under c
 -- expect: E022 unseen:1 Shrunk pool in a block, which the function it is given to does not see
+-- expect: E022 boxed:3 Shrunk s[] under c
+-- expect: E022 lentview:6 Shrunk s[].items under c
+-- expect: E022 branched:5 Shrunk z under c
+-- expect: E022 matched:5 Shrunk z.items under c
+-- expect: E022 paired:5 Shrunk s[] under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -252,3 +257,53 @@ fn sliced rows ref buffer C = {
 fn clear p ref buffer C = trim p
 fn once n int, f (fn int) = f n
 fn unseen rows ref buffer C = once rows.len { _ => clear pool.items }
+type Box = rec n int, bags buffer Bag
+fn boxed b ref Box = {
+  let c = ref b.bags[0].items[0]
+  let s = b.bags[0..1]
+  drain s[0]
+  c.a = 1
+}
+fn boxes rows ref buffer C = {
+  var b = Box { n = rows.len }
+  boxed b
+}
+fn slice bags view Bag -> view Bag = bags
+fn lentview rows ref buffer C = {
+  var bags = buffer Bag
+  push bags Bag { n = rows.len }
+  push bags[0].items C { 1 }
+  let c = ref bags[0].items[0]
+  let s = slice bags[0..1]
+  trim s[0].items
+  c.a = 1
+}
+fn flush p ref Pool = trim p.items
+fn branched rows ref buffer C = {
+  var h = Nest { k = rows.len }
+  push h.pool.items C { 1 }
+  let c = ref h.pool.items[0]
+  let z = if h.k == 1 then ref h.pool else ref h.pool
+  flush z
+  c.a = 1
+}
+fn matched rows ref buffer C = {
+  var h = Pool { }
+  push h.more C { rows.len }
+  let c = ref h.more[0]
+  let z = match rows.len {
+    1 => ref h
+    _ => ref h
+  }
+  trim z.items
+  c.a = 1
+}
+type Twin = rec n int, two arr 2 Bag
+fn paired rows ref buffer C = {
+  var w = Twin { n = rows.len }
+  push w.two[0].items C { 1 }
+  let c = ref w.two[0].items[0]
+  let s = slice w.two[0..1]
+  drain s[0]
+  c.a = 1
+}

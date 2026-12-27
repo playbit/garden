@@ -215,7 +215,7 @@ fn stored_loan t ref types.Table, tree ref types.Source, value u32, access Acces
 -- even when the caller immediately consumes the returned view.
 fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool, before_scope u32 -> u32 = {
   if source == 0 || !scope_end && !reference t value then return source
-  let site = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), statement = t.statement, scope_end = scope_end, rank = 3 * t.scope }
+  let site = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), statement = t.statement, scope_end = scope_end, rank = 3 * t.scope, undivided = t.loans[int source - 1].undivided }
   push t.uses (use_site site value LoanCheck)
   site
 }
@@ -3298,7 +3298,9 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   if t.items[int value].kind != types.Never then {
     let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
     let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t tree value access else access.loan
-    if source != 0 then frame.access.loan = loan t { prior = frame.access.loan, source = source }
+    let earlier = frame.access.loan
+    let whole = tree.nodes[int frame.node].kind == parse.Match || earlier != 0 && t.loans[int earlier - 1].undivided
+    if source != 0 then frame.access.loan = loan t { prior = earlier, source = source, undivided = whole || t.loans[int source - 1].undivided }
     if access.expires && frame.access.token == 0 then frame.access.token = access.token
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
@@ -5040,11 +5042,38 @@ fn parameter_root source Loan -> int = {
   0
 }
 
+-- The binding that every branch and block a reference came through
+-- refers to the whole of, which has type ty. Zero leaves the
+-- reference to placement.
+-- Branches can share a source, so the steps are bounded.
+fn whole_root t ref types.Table, locals view Local, source u32, ty types.Type -> int = {
+  var pending = buffer u32
+  var depth = save pending 0 source
+  var root = 0
+  for _ in 0..64 {
+    if depth == 0 then return if same_type (pointee t locals[root - 1].ty) ty then root else 0
+    depth = depth - 1
+    let item = t.loans[int pending[depth] - 1]
+    if item.far || item.whole || item.undivided || item.field != 0 || item.callee != 0 || item.definition != 0 || item.static_data || item.block_result != 0 || item.callback then return 0
+    if item.prior != 0 then depth = save pending depth item.prior
+    if item.source != 0 then depth = save pending depth item.source else {
+      let one = if item.sources != 0 then parameter_root item else int item.local
+      if one == 0 || one > locals.len || root != 0 && one != root then return 0
+      root = one
+    }
+  }
+  0
+}
+
+fn same_type a types.Type, b types.Type -> bool = a.kind == b.kind && a.a == b.a
+
 -- The receiver itself is exempt. Other live references and
 -- earlier operands stay live through the call. Check only
 -- after the callee's parameter effects are known.
 -- A let reference to a field or element keeps the ordinal of the
--- top-level field it is in. Zero is the whole root.
+-- top-level field it is in. Zero is the whole root. A callee's
+-- fields are those of its parameter's type. A reference inside a
+-- record, in a field not known here, is left to placement too.
 -- A mutable reference can retarget anywhere within its root.
 -- A reference returned by a call is left to placement. A trim that
 -- gets no check here is left to the guard in infer.
@@ -5060,21 +5089,36 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if !passed && !binding.parameter && (outer t binding.ty).kind == types.View && binding.loan != 0 then {
     var base = holds.root t binding.loan
     if base == 0 then base = parameter_root t.loans[int binding.loan - 1]
-    if base != 0 && base < slot then root = base
+    let owner = if base == 0 then types.Type { } else pointee t locals[base - 1].ty
+    let inside = part == 0 && t.loans[int binding.loan - 1].field == 0 && !(sized owner.kind && owner.a == (outer t binding.ty).a)
+    if base == 0 || inside then {
+      late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
+      return
+    }
+    if base < slot then root = base
   } else if !passed && borrows t binding.ty then {
     root = int (binding.target & PARTIAL - 1)
     if root == 0 && binding.loan != 0 then {
       let source = t.loans[int binding.loan - 1]
       root = parameter_root source
       if root == 0 && source.sources == 0 && source.callback && !source.far then root = int source.local
+      if root == 0 && !binding.parameter then {
+        root = whole_root t locals[0..slot - 1] binding.loan (pointee t binding.ty)
+      }
     }
     if root == 0 && binding.loan != 0 && !binding.parameter then late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
     if root == 0 || root > slot then return
     let owner_type = pointee t locals[root - 1].ty
     let sequence = pointee t binding.ty
     if binding.loan != 0 && t.loans[int binding.loan - 1].far then return
-    if owner_type.kind != sequence.kind || owner_type.a != sequence.a then {
-      if binding.loan != 0 then part = t.loans[int binding.loan - 1].field else if !(borrows t locals[root - 1].ty && locals[root - 1].parameter) then return
+    if !same_type owner_type sequence then {
+      if binding.loan != 0 then {
+        part = t.loans[int binding.loan - 1].field
+        if part == 0 && !binding.parameter then {
+          late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
+          return
+        }
+      } else if !(borrows t locals[root - 1].ty && locals[root - 1].parameter) then return
     }
     wide = binding.binding == Var || callee != 0 && part == 0 && binding.loan != 0 && t.loans[int binding.loan - 1].undivided
   }
@@ -5375,8 +5419,8 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let kind = (outer t value).kind
       let field = t.loans[int access.loan - 1].field
       var base = tree.nodes[int dst.a]
-      while base.kind == parse.Field { base = tree.nodes[int base.a] }
-      let slot = local_slot tree locals base
+      while base.kind == parse.Field || base.kind == parse.Index { base = tree.nodes[int base.a] }
+      let slot = if base.kind == parse.Name then local_slot tree locals base else -1
       if slot >= 0 && (kind == types.Buffer || kind == types.Bound && (field != 0 || reference t locals[slot].ty)) then {
         let before = t.uses.len
         shrink t tree locals (slot + 1) 0 0 frame.held 0 field
@@ -5479,7 +5523,7 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   }
 }
 
-fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, calls ref buffer u32, facts slice Narrowing, value u32, access ref Access, base Place -> u32, Place = {
+fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, calls ref buffer u32, facts slice Narrowing, locals view Local, value u32, access ref Access, base Place -> u32, Place = {
   var place = base
   if (outer t value).kind == types.Ref then {
     if place != Temporary then place = Rooted
@@ -5505,7 +5549,7 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
     let name = types.operand tree tree.nodes[int node].a
     if name.kind == parse.Name && tree.refs[int name.token] > 0x80000000 then {
       let source = stored_loan t tree ty (copy access)
-      if source != 0 && !t.loans[int source - 1].undivided && (access.loan == 0 || t.loans[int source - 1].sources != 0 || t.loans[int source - 1].local != 0 && t.loans[int source - 1].field == 0) then {
+      if source != 0 && !t.loans[int source - 1].undivided && (access.loan == 0 || t.loans[int source - 1].sources != 0 || t.loans[int source - 1].local != 0 && t.loans[int source - 1].field == 0 || whole_root t locals source (pointee t value) != 0) then {
         access.loan = loan t { source = source, field = byte position }
       }
     }
@@ -6245,7 +6289,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         value = types.intern t types.Never 0 0
       }
       parse.Field => {
-        let ty, location = read_field q t tree frame.node calls facts[0..narrowed] value access place
+        let ty, location = read_field q t tree frame.node calls facts[0..narrowed] locals[0..count] value access place
         value = ty
         place = location
       }

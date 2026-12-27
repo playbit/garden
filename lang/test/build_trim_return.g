@@ -187,6 +187,24 @@ fn apart b ref buffer C = {
   maybe z
   c.a = c.a + 1
 }
+-- One field through a reference that a branch or a block gave.
+fn branches h ref Two, k int = {
+  let c = ref h.more[0]
+  let z = if k == 1 then Some (ref h) else None
+  assert z
+  wipe z.items
+  c.a = c.a + 1
+}
+fn block h ref Two = {
+  let c = ref h.more[0]
+  let y = {
+    let q = ref h
+    q
+  }
+  trim y.items
+  c.a = c.a + 1
+}
+fn wipe rows ref buffer 4 C = trim rows
 fn main = {
   var b = buffer C
   push b C { a = 1 }
@@ -250,6 +268,14 @@ fn main = {
   push shared C { 1 }
   push b C { 14 }
   apart b
+  var two = Two { }
+  push two.more C { 15 }
+  push two.items C { 1 }
+  branches two 1
+  assert two.items.len == 0
+  push two.items C { 1 }
+  block two
+  assert two.items.len == 0 && two.more[0].a == 17
   assert b[0].a == 15 && shared.len == 1
   print "trim ok\n"
   exit 0
