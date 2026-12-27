@@ -93,6 +93,8 @@ fn review = {
   let b = fs_project_branches.selected his
   let found, common = fs.common s a b
   assert found == fs.Ok && sys.fs.blobs.same common seed
+  let unnamed, _ = fs.common s "" ""
+  assert unnamed == fs.Invalid
 
   -- Main takes Anna's work. The reply is lost, and the receipt shows it.
   main = fs_project_branches.entry s "Main"
