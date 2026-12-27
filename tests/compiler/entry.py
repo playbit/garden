@@ -2295,6 +2295,16 @@ fn main = {
                   'for i in 0..300 { var a = late (clone port) (clone out) i; a = same a; a = a; let b, n = pair a i; '
                   'a = None; var c = b; if let t = c then put (ref x) (Some t); c = None; yield (); '
                   'try send gate 1; assert try recv input == n + 1; assert if a then false else true }; x = None }'))
+    # A record that holds a ref to an option does not take what the option owns.
+    tasks.append(("option_borrow", work + 'type One = rec p ref opt task int\n'
+                  'type Two = rec n int, p ref opt task int\ntype C = rec n int, tx wchan int, s str\n'
+                  'type Three = rec n int, p ref opt C\nfn look p ref opt task int = { }\nfn see p ref opt C = { }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; for i in 0..150 { '
+                  'var x = Some (spawn coro work (clone port) (clone out) i); yield (); let a = One { ref x }; '
+                  'look a.p; let b = Two { i, ref x }; look b.p; yield (); try send gate 1; '
+                  'assert try recv input == i + 1; assert if x then true else false; '
+                  'let tx, rx = channel int 1; var y = Some C { i, tx, "abc" }; let c = Three { i, ref y }; see c.p; '
+                  'assert if y then true else false; y = None; if let _ = recv rx then panic "open" } }'))
     # A ref writes to the name itself. Match and a field give up a task.
     tasks.append(("task_places", work + 'type R = rec n int, worker opt task int\n'
                   'fn none -> opt task int = None\n'

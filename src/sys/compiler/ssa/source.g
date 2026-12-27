@@ -3568,7 +3568,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         return ""
       }
       let argument = store.kind == parse.Call && tree.refs[int tree.nodes[int store.a].token] != 0 && writes[int id] != BORROW_HANDLE
-      if store.kind == parse.Construct || store.kind == parse.Multi || argument || store.kind == parse.Assign && store.b == id && (owning_option t item || optional_handle t item && tree.nodes[int store.a].kind == parse.Field) then {
+      if writes[int id] != BORROW_HANDLE && (store.kind == parse.Construct || store.kind == parse.Multi) || argument || store.kind == parse.Assign && store.b == id && (owning_option t item || optional_handle t item && tree.nodes[int store.a].kind == parse.Field) then {
         let bytes = option_size t item
         if bytes == 0 then return "missing option size"
         let saved = aggregate.slot f s bytes
