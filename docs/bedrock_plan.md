@@ -14,8 +14,9 @@ The starter already chooses a root's data.
 [Space clone admission](#space-clone-admission),
 [installation and charging](#clone-installation-and-charging),
 [drop and uncharging](#capability-drop-and-uncharging),
-[final object release](#final-object-release) and
-[bounded mailbox discard](#bounded-mailbox-discard).
+[final object release](#final-object-release),
+[bounded mailbox discard](#bounded-mailbox-discard) and
+[bounded mailbox reachability](#bounded-mailbox-reachability).
 
 ## Track A. The core under test
 
@@ -484,6 +485,46 @@ passes stay outside the comparison. The live path stays in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-discard.md)
+
+### Bounded mailbox reachability
+
+The [seventh trial](../bedrock/test/reach.c) compares the step before
+discard with [`reach_unreached`](../bedrock/cap.c). When a cell ends,
+two queues can still hold each other’s last RECV. Counting holders alone
+would keep both alive even when no cell can take either message.
+
+```mermaid
+flowchart LR
+  A["Table holds RECV on 2"] --> B["Mark 2"]
+  B --> C["Queue 2 carries RECV on 4"]
+  C --> D["Mark 4"]
+  E["6 and 8 hold each other's RECV"] --> F["No path from a root"]
+  F --> G["Return 6 and 8 for discard"]
+```
+
+[G](../bedrock/test/mailbox_reach.g) scans the object table for Channel
+endpoints with a receiver record or a dormant reservation. Each becomes
+a root. In discovery order it follows RECV grants in queued messages,
+including pending sends. Each newly marked endpoint joins the list once.
+A queued SEND alone cannot keep a cycle reachable. A final table scan
+reports unmarked endpoints with receivers in index order, skipping those
+already listed for discard.
+
+The shell checks indices and supplies one row or attachment at a time in
+a private 80-byte record. G advances the cursors and requests each mark
+or report. For a table prefix of N rows the limit is 147N + 3 calls.
+Two scans take 2N turns. Each reached queue takes at most one end check
+and 16 messages of eight grants and an end check each. Three more calls
+change phases and finish.
+
+The fixture holds 4,096 rows and 4,096 message records. Only a completed
+walk publishes counts. A bad index, excessive count or exhausted budget
+returns `UINT32_MAX` from the shell and invalidates the scratch lists.
+The trial never discards a message. Live reachability and discard stay
+in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-reach.md)
 
 ### C1. Lean from G
 
