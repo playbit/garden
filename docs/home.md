@@ -2772,7 +2772,7 @@ shows the committed definition.
 
 1. Edit `memcmp`, `memcpy` or `memset` in the namespace editor.
    You can test your draft without committing it to `main`.
-   Programs built by native G copy values of 8, or 16 to 64, bytes
+   Native G copies values whose size is fixed at 8, or 16 to 64, bytes
    without calling `memcpy`.
 2. **Build runtime** saves any changes and builds that tree inside Garden.
    If another editor changed the draft, reopen it before saving. A build
