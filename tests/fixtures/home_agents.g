@@ -164,7 +164,7 @@ fn next port ref std.gateway.Gateway -> int = {
 fn hear g ref std.gateway.Gateway, kind sys.home.projects.OrderKind, made int = {
   var e = sys.home.projects.Event { kind = kind, made = made }
   sys.home.agents.take g (ref e)
-  sys.home.projects.take (Some e)
+  sys.home.projects.take (ref e)
 }
 
 fn id -> arr 16 byte = {
@@ -186,7 +186,10 @@ fn one branch int, name str = {
   var e = sys.home.projects.Event { branch = branch, filesystem = id () }
   e.revision[0] = 1
   for b in name { push e.name b }
-  sys.home.projects.take (Some e)
+  sys.home.projects.take (ref e)
 }
 
-fn whole = sys.home.projects.take (Some sys.home.projects.Event { filesystem = id (), listed = true })
+fn whole = {
+  var e = sys.home.projects.Event { filesystem = id (), listed = true }
+  sys.home.projects.take (ref e)
+}

@@ -593,11 +593,7 @@ fn shown v int = {
   soon AGAIN
 }
 
-fn take event opt Event = {
-  var e = if let value = event then value else {
-    events = None
-    return
-  }
+fn take e ref Event = {
   let p = ref all[e.project]
   if e.kind == Ended then return ended e.project
   if e.kind == Begin then return begun e.project e.status
@@ -605,11 +601,11 @@ fn take event opt Event = {
   if e.kind == Files || e.kind == Piece then return
   if e.kind == Versions then {
     p.reading = false
-    return apart.take (ref e)
+    return apart.take e
   }
-  if e.branch != 0 then return arrive e.project (ref e)
+  if e.branch != 0 then return arrive e.project e
   if e.kind == List then p.looking = false else p.acting = false
-  if e.kind == Find then return found (ref e)
+  if e.kind == Find then return found e
   p.done = p.done + 1
   std.ui.again ()
   p.stale = !e.listed

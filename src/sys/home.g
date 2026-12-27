@@ -257,8 +257,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           if let heard = event then {
             var e = heard
             agents.take g (ref e)
-            projects.take (Some e)
-          } else projects.take None
+            projects.take (ref e)
+          } else projects.events = None
         }
         recv review.reports report => review.take report
         recv relay.slots[0].asks question => relay.take 0 question

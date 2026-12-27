@@ -60,7 +60,8 @@ fn refused kind sys.home.projects.OrderKind, why str = {
   let pane = files.bywindow projects.all[0].window
   pane.editing = if kind == projects.Fork then files.NewBranch else files.CloseBranch
   pane.ticket = projects.all[0].ticket
-  projects.take (Some projects.Event { kind = kind, filesystem = id (), listed = true, status = std.fs.Full, made = FIRST + 6 })
+  var e = projects.Event { kind = kind, filesystem = id (), listed = true, status = std.fs.Full, made = FIRST + 6 }
+  projects.take (ref e)
   assert data.same pane.note why
 }
 
@@ -90,7 +91,7 @@ fn one branch int, name str, revision byte = {
   var e = sys.home.projects.Event { branch = branch, filesystem = id () }
   e.revision[0] = revision
   for b in name { push e.name b }
-  sys.home.projects.take (Some e)
+  sys.home.projects.take (ref e)
 }
 
 fn many revision byte = {
@@ -98,4 +99,7 @@ fn many revision byte = {
   one std.fs.MAIN "Main" revision
 }
 
-fn done kind sys.home.projects.OrderKind, made int, whole bool = sys.home.projects.take (Some sys.home.projects.Event { kind = kind, filesystem = id (), listed = whole, made = made })
+fn done kind sys.home.projects.OrderKind, made int, whole bool = {
+  var e = sys.home.projects.Event { kind = kind, filesystem = id (), listed = whole, made = made }
+  sys.home.projects.take (ref e)
+}
