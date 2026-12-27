@@ -33,24 +33,26 @@ static _Noreturn void stop(const char* what) {
 void* cell_stack_base(uint32_t k) {
     return (void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE);
 }
-void* cell_stack_activate(uint32_t k, int header) {
-    (void)header;
-    return cell_stack_base(k);
-}
-void* cell_stack_buffer(uint32_t k) {
-    return cell_stack_base(k);
-}
 void cell_stack_trim(uint32_t k, uint64_t top) {
     (void)k, (void)top;
-}
-void cell_stack_idle(uint32_t k) {
-    (void)k;
 }
 void cell_stack_claim(const void* end) {
     (void)end;
 }
-void cell_stack_unoffer(const void* address) {
-    (void)address;
+
+/* Nothing here takes a stack's pages back, so none is ever stale. */
+uint64_t cell_stack_used;
+uint64_t cell_stack_stale;
+void*    cell_stack_activate(uint32_t k, uint64_t size) {
+    (void)k, (void)size;
+    stop("a stale stack");
+}
+void* cell_stack_held(uint32_t k, uint64_t size) {
+    (void)k, (void)size;
+    stop("a stale stack");
+}
+void cell_stack_offer_free(void) {
+    stop("a stale stack");
 }
 void* cell_pool_run(uint32_t pages) {
     void* p = mmap(
@@ -353,6 +355,10 @@ static int64_t print(const uint8_t* bytes, uint64_t n) {
     memcpy(dev->answer + dev->answer_size, bytes, n);
     dev->answer_size += (uint32_t)n;
     return (int64_t)n;
+}
+
+void cell_write(const void* p, uint64_t n) {
+    print(p, n);
 }
 
 static uint64_t draw(void) {

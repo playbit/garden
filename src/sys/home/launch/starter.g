@@ -12,6 +12,9 @@ type Request = rec
   view std.fs.Digest,
   target std.fs.FileRef,
   name buffer 255 byte,
+  check opt cap prog compiler.constants.Start,
+  path buffer 255 byte,
+  slot int,
   begin text_editor.document.Version,
   reply wchan Started
 
@@ -45,10 +48,24 @@ fn main supplied Request = {
     if !std.fs.same begin.revision (std.fs.any ()) then {
       let _ = send ask text_editor.Ask { false, text_editor.document.Version { begin.revision, begin.size, begin.text } }
     }
-    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, asks }
-    if let child = spawn prog text_editor.main file then {
+    let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, asks, request.check, request.path }
+    if let child = editor request.slot file then {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, asks = Some ask }
     }
+  }
+}
+
+-- An editor starts the check, so it has a name, which no two open ones can
+-- share and the source has to spell out. Each window has its own.
+fn editor slot int, file text_editor.Open -> opt cell = {
+  match slot {
+    0 => spawn prog text_editor.main "editor-1" file
+    1 => spawn prog text_editor.main "editor-2" file
+    2 => spawn prog text_editor.main "editor-3" file
+    3 => spawn prog text_editor.main "editor-4" file
+    4 => spawn prog text_editor.main "editor-5" file
+    5 => spawn prog text_editor.main "editor-6" file
+    _ => None
   }
 }
 

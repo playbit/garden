@@ -459,7 +459,7 @@ fn begin pane ref files.Browser, p ref Page, row Row = {
   let memory = if let m = made then m else return
   if words.len > 0 && !memwrite memory 0 words then return
   let target = views.Target { p.view, p.file }
-  if let root = views.root p.view then launch.edit pane.window p.view root std.fs.FileRef { views.filesystem p.view, p.file } (views.caption target) text_editor.document.Version { p.revision, words.len, Some memory }
+  if let root = views.root p.view then launch.edit pane.window p.view root std.fs.FileRef { views.filesystem p.view, p.file } (views.caption target) (views.path target) text_editor.document.Version { p.revision, words.len, Some memory }
 }
 
 -- One save by itself is a revision, and its page shows a drawing.

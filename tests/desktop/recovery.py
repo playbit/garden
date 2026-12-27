@@ -50,7 +50,7 @@ def press(garden, find, what):
     raise RuntimeError(what + " did not come to rest")
 
 
-def select_window(garden, label):
+def window_menu(garden):
     # The + button after each window is as wide as the caption is tall.
     pattern = r'box at [\d.]+,(\d+) \1x\d+ visible ([\d.]+),\1 \1x(\d+) color 0+ \[input\]'
 
@@ -60,6 +60,11 @@ def select_window(garden, label):
                 return float(x) + int(width) / 2, int(width) + int(height) / 2
 
     press(garden, plus, "rail + button")
+    wait(lambda: " surface at " in garden("tree"), "the + button's menu")
+
+
+def select_window(garden, label):
+    window_menu(garden)
 
     # Restrict hits to the menu surface. A caption can have the same name.
     def entry(tree):
