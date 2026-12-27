@@ -11,7 +11,9 @@ private struct CompilerBootError: Error, CustomStringConvertible {
 
 private let fm = FileManager.default
 private func privateDir(_ parent: URL) throws -> URL {
-    let url = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    // The process id says whose it is. A leftover of an earlier process with
+    // the same id has another UUID.
+    let url = parent.appendingPathComponent("vzrun-\(getpid())-\(UUID().uuidString)", isDirectory: true)
     try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     return url
 }
@@ -109,13 +111,16 @@ final class CompilerBoot {
     let root, kernel, initrd: URL
     private let cacheKey: Data
     private let pipe = Pipe()
+    private let stopLock = NSLock() // stop() is called on the VM queue and, by an exit, on others
 
     var attachment: VZSerialPortAttachment {
         VZFileHandleSerialPortAttachment(fileHandleForReading: pipe.fileHandleForReading,
                                          fileHandleForWriting: FileHandle(forWritingAtPath: "/dev/null"))
     }
     func provision() { pipe.fileHandleForWriting.write(cacheKey) }
-    func stop() { try? fm.removeItem(at: root) }
+    // Removes the private copies: once the VM has started, whose helper process
+    // then holds both files open, or at an exit before that.
+    func stop() { stopLock.withLock { try? fm.removeItem(at: root) } }
 
     static func prepare(kernel: URL, initrd: URL, line: String) -> CompilerBoot? {
         guard buildLine(line) else { return nil }
