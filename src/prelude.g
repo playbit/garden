@@ -293,7 +293,8 @@ fn recordhashstep slot int, key str, off int, size int, state view byte -> int
 -- duplicate key or a failure of the store. An empty key discards the stage
 -- and gives 0. The stage is gone in each of these cases. A key of another
 -- length, or a call with no stage, gives a negative error and leaves the
--- stage as it was.
+-- stage as it was. After recordmount, an empty key with no stage instead
+-- waits until every earlier recordpublish is durable.
 fn recordfinish key str -> int
 
 -- As recordfinish, with an ordinary local commit, which is not yet durable

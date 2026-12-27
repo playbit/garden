@@ -2578,8 +2578,16 @@ int graph_cache_object(struct graph* g, const uint8_t* value, uint32_t size, uin
     return n == size && !memcmp(found, value, size);
 }
 
-int graph_derive(
-    struct graph* g, const char* name, graph_loader load, void* arg, uint8_t root[32]) {
+/* A directory selection beside the definitions its bindings name, which
+ * directory_read left in the model. Those come first: external and names
+ * receive the unit's files and namespaces before the selection's own. */
+int graph_directory(
+    struct graph*        g,
+    graph_loader         load,
+    void*                arg,
+    enum directory_depth depth,
+    uint32_t*            external,
+    uint32_t*            names) {
     if (g->m->bound_defs) {
         if (graph_read_loaded(g, 1) || !unit_make(g))
             return 2;
@@ -2587,15 +2595,30 @@ int graph_derive(
         graph_unit(g, 1);
         tree_begin(&g->u);
     }
-    uint32_t external = g->u.file_count;
+    *external = g->u.file_count;
+    *names = g->u.ns_count;
     if (!load(&g->u, arg))
         return 2;
     if (parse(&g->u) || check_begin(g->ck, &g->u))
         return 1;
+    if (depth == DIRECTORY_UNRESOLVED)
+        return 0;
     if (!graph_source_resolve(g))
         return g->ck->errors ? 1 : 2;
-    if (external && (!graph_source_store(g, SOURCE_BOUND, 0) || verify_bindings(g)))
+    /* A nearer name in the selection must not change what an external
+     * definition means. */
+    if (depth == DIRECTORY_CHECKED && *external
+        && (!graph_source_store(g, SOURCE_BOUND, 0) || verify_bindings(g)))
         return 2;
+    return 0;
+}
+
+int graph_derive(
+    struct graph* g, const char* name, graph_loader load, void* arg, uint8_t root[32]) {
+    uint32_t external, names;
+    int      status = graph_directory(g, load, arg, DIRECTORY_CHECKED, &external, &names);
+    if (status)
+        return status;
 
     files_of(g);
     uint32_t d = names_full(g->ck, name);

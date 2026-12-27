@@ -10,10 +10,11 @@ fn main tx wchan std.fs.Attach = {
   if l.status == fs.Ok && r.status == fs.Ok then {
     let bundle = fs.open t "bundle" fs.READ (fs.any ())
     let report = fs.open t "Drafts/report" fs.READ (fs.any ())
-    assert bundle.status == fs.Ok && report.status == fs.Unavailable || bundle.status == fs.Unavailable && report.status == fs.Ok
-    if bundle.status == fs.Ok then fs_client.reads (ref t) bundle.file "bundle" else fs_client.reads (ref t) report.file "right report"
+    assert bundle.status == fs.Ok && report.status == fs.Ok
+    fs_client.reads (ref t) bundle.file "bundle"
+    fs_client.reads (ref t) report.file "right report"
     assert (fs.open t "bundle/external" fs.READ (fs.any ())).status == fs.Denied
-    print "fspeer: retained and unavailable bodies, offline external alias verified\n"
+    print "fspeer: both writers' bodies, offline external alias verified\n"
   }
   if (fs.recover t (fs_client.id 18)).status == fs.Ok && (fs.recover t (fs_client.id 27)).status == fs.Ok then {
     let chosen = fs_aliases.inspect (ref t) common.file "body"
