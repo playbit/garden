@@ -2091,6 +2091,84 @@ flowchart LR
   N["Draft, branch 19"] -.->|"no thread yet"| E["Empty conversation"]
 ```
 
+Anna's page says whether Main has everything that was saved there.
+**Review...** looks once more, then compares exactly those saves with Main
+and opens a row under Anna, the review. The review is stored in the project
+([sys.review](source.md)), so it is there after a restart and on every
+computer that has the project. Home keeps only what is on screen.
+
+- **Questions** are what both sides changed. Each shows Main's text,
+  Anna's and the result's. **Use Main** and **Use Anna** put that side's
+  text into the result. **Keep Result** answers with exactly the text
+  shown. An edit since then asks again.
+- **Changes that need no answer** are already in the result.
+- **The result** is a branch. Its files open, run and save like those of
+  any other version. A save there is judged again by itself.
+- **Compare Again** takes in what somebody saved in Main meanwhile. The
+  earlier answers stay.
+- **Finish Review** makes Main show the result that was judged. It needs
+  every question answered and a Main that has not moved. A save in the
+  result that has not been judged yet is judged first, and the person
+  finishes again. Programs that run, and the installed system, stay as
+  they are.
+
+```mermaid
+sequenceDiagram
+  participant B as Ben, in Home
+  participant W as Review's cell
+  participant S as Source
+  participant P as Project
+  B->>W: Review Anna as of A3
+  W->>P: keep A3, Main and their common start by revision
+  W->>S: compare the three, through Home
+  S-->>W: plan and questions
+  W->>P: write the result, a branch
+  W-->>B: 2 questions
+  Note over P: Anna saves A4. The review still names A3
+  B->>W: Use Anna for one, Keep Result for the other
+  B->>W: Finish Review
+  W->>P: Main shows the result, if Main is still what was compared
+  B->>B: Anna's page: Main does not have the latest saves from here
+```
+
+A cell of its own runs the one review that Home works on. When another
+window shows it, **Compare Here** moves the work to this window's review.
+The cell has the project's root and no way to Source. Home copies each of
+its questions, checks that the copy is one whole comparison and passes
+that on. The page has room for at most 48 rows. Open questions come first,
+and answering some shows the next.
+
+Two things stop a review: an alias among the project's files, and a file
+with two unmerged saves in one version. The page names the file and the
+version that has it. A review cannot be discarded yet. After Anna's
+branch was closed its unfinished reviews are under **Closed branch**.
+
+**Run** on a version's page looks once more, so that a save from a moment
+ago counts, then builds exactly those files and starts the program in
+them. With several programs it asks which.
+Main, Anna and a review's result can run side by side. A later save
+changes none of them, and the page then says that an earlier save is
+running. **Its Files** opens the exact revision a running program was
+built from. **New Branch...** there starts a copy of your own with the
+project's history behind it, as [an update](source_plan.md#editing-a-constant-in-one-file)
+needs later.
+
+```mermaid
+flowchart LR
+  A["Anna, revision A3"] -->|Run| P["Running program"]
+  P -->|Its Files| R["Revision A3, read-only"]
+  R -->|New Branch| M["My copy"]
+  M -->|Run| Q["Tried beside the first"]
+  M -->|Review| T["Main"]
+```
+
+A program started this way gets a window and temporary storage. It gets
+no access to the project it came from. The person edits in a program that
+Home gave that one file, and only the review writes to Main. Finishing a
+review replaces no running program. Choosing one as the replacement for
+an installed program is a separate step that Home does not have yet.
+Home knows what it started until it starts again.
+
 ##### Agents in a project's branch
 
 **Let Agents Edit** on a branch's page lets agents list, read and save the
@@ -2144,7 +2222,8 @@ in memory and replaces the file at once after the last piece, so one that
 is cut off changes nothing. A file is at most 256 KiB. A file that people
 saved while apart has two versions, and an agent cannot read it until
 they are joined. An agent cannot build or run these files, delete one,
-or make or close a branch.
+or make, close or review a branch. The person presses **Run** and
+**Review...** for that.
 
 An agent that the service starts for such a conversation has these three
 tools, the conversation's own and `garden_src`. It cannot press buttons
@@ -2167,13 +2246,13 @@ computer only, and cannot delete or rename one or send it to anybody yet.
 The pages of such a project say that its saves stay on this computer, and
 where agents may edit, that what they read does not.
 
-[One scenario](running.md#a-project-on-an-installed-garden) makes a project
-on an installed Garden and starts Garden again. The one for
-[versions](running.md#two-versions-of-a-project-in-home) gives Home the
-root of a project that somebody else also uses.
+[One scenario](running.md#a-project-on-an-installed-garden) goes through
+all of this on an installed Garden, with a restart in the middle. Those
+for [versions](running.md#two-versions-of-a-project-in-home) and
+for [a review](running.md#reviewing-a-branch-in-home) give Home the root
+of a project that somebody else also uses.
 
-Home cannot run a version or compare it with Main yet. Opening a file and
-reading a folder still take Home's
+Opening a file and reading a folder still take Home's
 one file worker, so a project that is slow to open also holds up
 Personal.
 

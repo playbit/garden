@@ -230,6 +230,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       h.clipboard = Some port
     } else clip.unavailable ()
     trial.advance ()
+    review.advance ()
+    versions.advance ()
     sharing.advance ()
     devices.advance ()
     llm.pump ()
@@ -255,6 +257,10 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           if let e = event then agents.take g e
           projects.take event
         }
+        recv review.reports report => review.take report
+        recv relay.slots[0].asks question => relay.take 0 question
+        recv relay.slots[1].asks question => relay.take 1 question
+        recv versions.reports report => versions.take report
         recv clock.link.answers done => clock.answered done
         recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
         recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done

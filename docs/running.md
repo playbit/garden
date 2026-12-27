@@ -2629,13 +2629,28 @@ two minutes, is offscreen and leaves the Mac's clipboard alone.
 `./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
 cut short and every second spelling of a number. Expect `home_links: ok`.
 
+### Reviewing a branch in Home
+
+After `gmake`, run `python3 tests/home-review.py --out /tmp/review` for
+[a review](home.md#several-versions-of-one-project) of Anna's branch into
+Main, with screenshots. [The fixture](../tests/fixtures/home_review.g) is
+a project where both changed `weather.SCALE` and `notes.txt`. Anna saves
+again once the review exists, which must not change it. One question is
+answered before a restart. After it the note is edited in the result,
+Main changes, the review compares again and Main gets the result. Anna's
+newer save must still be outstanding.
+
+`./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
+on for the cells that review and run. Expect `home_relay: ok`.
+
 ### A project on an installed Garden
 
 After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
 installs Garden on a disk of its own and then only presses and types in
-Home. It makes a project, starts a branch and edits a function there and
-in Main. It restarts Garden and expects each version to have its own
-text. The run is offscreen and stops at any fault.
+Home. It makes a project, starts a branch, edits a function in it and in
+Main, and runs both versions side by side. It opens a review with one
+question, restarts Garden, answers, runs the result, finishes the review
+and runs Main. The run is offscreen and stops at any fault.
 
 With `--package _build/release/Garden.app`, the disk is the one that
 Garden.app gives a person. Make it with `host/macos/package.sh`. Otherwise

@@ -19,7 +19,8 @@ fn find filesystem arr 16 byte, branch int -> int = {
 fn allowed v int -> bool = v != views.PERSONAL && find views.all[v].selector.filesystem views.all[v].selector.branch >= 0
 
 -- Main is what everybody starts from, so an agent works on a branch of it.
-fn offered v int -> bool = v != views.PERSONAL && views.granted v && !views.exact v && !views.all[v].closed && views.all[v].selector.branch != std.fs.MAIN
+-- A review's result has no conversation.
+fn offered v int -> bool = v != views.PERSONAL && views.all[v].source == views.PERSONAL && views.granted v && !views.exact v && !views.all[v].closed && views.all[v].selector.branch != std.fs.MAIN
 
 fn allow v int = {
   if !offered v || allowed v || granted.len == LIMIT then return
