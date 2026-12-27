@@ -2935,7 +2935,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through drop](bedrock_plan.md#capability-drop-and-uncharging)
+[capability trials through object release](bedrock_plan.md#final-object-release)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2944,6 +2944,7 @@ _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 q
 _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2974,12 +2975,19 @@ generation wrap, Channel counts and the receiver record, a Space READ
 charge, refusal after two charges and a checked counter overflow in the
 private G record.
 
-The final groups, `drop_snapshot` and `drop_memory`, drop 32,766 clones
-in index order. The fixture checks the reversed free list, remaining
-source and share counts. Directed cases also cover dropping a stale
+The last two groups in this trial, `drop_snapshot` and `drop_memory`,
+drop 32,766 clones in index order. The fixture checks the reversed free
+list, remaining source and share counts. Directed cases cover a stale
 handle before and after reuse, dormant reservations, last writers and
 Channel close signals. Look for `reserve comparison passed` after all
 ten groups.
+
+The fifth trial compares final object release, including a held peer,
+two endpoints in one bitmap word or across words, entry reuse, pooled
+Memory clearing and a deferred unmap request. A short reservation on
+the second endpoint must leave both entries intact. Look for `space`
+(16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
+`release comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
