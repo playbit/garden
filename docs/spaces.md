@@ -60,20 +60,19 @@ roots. Keep ordinary folders within a collection in the same history.
 ### Settings as documents
 
 **A setting is an input to a program. A settings editor edits that
-input.** I duplicate Appearance, call the copy Evening, try different
-colors and send it to a friend. We can preview it with different
-editors. Choosing **Use this appearance** copies the reviewed values
-into my active file, preserving its identity. Later edits to Evening
-leave my desktop alone. Following a shared file is a separate choice.
+input.** Choose where it lives by what should change together.
 
-Keep together what people edit, validate, apply, share and restore
-together. A palette can be one file. A complete replacement switches
-all its colors at once. Use ordinary data the consumer understands.
-Try [G constants](lang_plan.md#reading-checked-constants-as-data) where
-people want named expressions and definition-level merges. A private
-file stays private. Checking it runs no received code. Keep history,
-sharing, sync and rollback with the file. Publishing immutable source
-is a separate action.
+- For behavior I customize in my copy of a program, start with
+  [ordinary G source](source_plan.md#editing-a-constant-in-one-file).
+  A control can edit the same definition as the source editor. My
+  shortcut and font changes travel through the same upstream review.
+  Sharing that source shares the preferences it contains.
+- For a choice I can change, share or restore independently, use an
+  ordinary document. I duplicate Appearance, call it Evening and send
+  it to a friend. **Use on This Desktop** copies the reviewed colors
+  into my active file. Later edits to Evening leave my desktop alone.
+- For a deployment, let the root supply the chosen values. The same
+  program can draw two maps in different languages.
 
 | Where I keep it | Who selects it |
 |---|---|
@@ -84,8 +83,8 @@ is a separate action.
 The [caller supplies the selection](system.md#what-a-program-needs).
 Use ordinary filesystem grants and membership for access and sync.
 There is no reserved path, automatic inheritance between
-scopes, settings registry or separate replication protocol. Sharing a
-project leaves my personal preferences behind.
+scopes, settings registry or separate replication protocol. Keep
+personal documents outside a project shared with others.
 
 Save against the revision opened. Preserve a draft after a conflicting
 save. For offline conflicts use the [ordinary alternatives](file_system_plan.md#editing-and-resolving).

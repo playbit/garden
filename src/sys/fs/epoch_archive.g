@@ -24,8 +24,6 @@ type Limits = rec
   domains int
 
 global kept Limits
-global stagedrows buffer resolver.Row
-global stagedheads buffer resolver.Head
 
 type Candidate = rec
   bytes str,
@@ -213,7 +211,7 @@ fn committedmember s ref epochs.Save -> bool = {
 fn completedprefix choice ref epochs.Selection -> bool = {
   var end = closes.len - 1
   while end > 0 && !blobs.same closes[end - 1].head selected.head {
-    if epochs.project 1 first closes[0..end] saves publication.facts false choice stagedrows stagedheads == epochs.Applied then return true
+    if epochs.project 1 first closes[0..end] saves publication.facts false choice projection.otherrows projection.otherheads == epochs.Applied then return true
     end = end - 1
   }
   false
@@ -224,6 +222,7 @@ fn prepare bytes str -> std.fs.Status = {
   if bytes.len < 96 || bytes.len > epoch_wire.BYTES then return fs.Damaged
   let h = try decode epoch_wire.Header bytes[0..96]
   if h.magic != load u64 "GRDNEPC1" 0 || !blobs.same h.fs filesystem then return fs.Damaged
+  if collection.active then return fs.Denied
   if candidate.bytes.len != 0 then discard ()
   kept = Limits { closes.len, saves.len, publication.facts.len, publication.domains.len }
   let added = extend h bytes[96..bytes.len]
@@ -232,14 +231,14 @@ fn prepare bytes str -> std.fs.Status = {
     return added
   }
   var choice = epochs.Selection { }
-  let chain = epochs.project 1 first closes saves publication.facts true choice stagedrows stagedheads
+  let chain = epochs.project 1 first closes saves publication.facts true choice projection.otherrows projection.otherheads
   let member = chain != epochs.Applied && h.kind == 2 && committedmember (ref saves[kept.saves])
   if chain == epochs.Invalid && !member then {
     discard ()
     return fs.Damaged
   }
   let publish = chain == epochs.Applied || member && completedprefix choice
-  if !room () || publish && !projection.room stagedrows then {
+  if !room () || publish && !projection.room projection.otherrows then {
     discard ()
     return fs.Full
   }
@@ -267,13 +266,13 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
         if !publication.covered publication.rows file row.file.id then continue
         if count >= s.count then return fs.Damaged
         let f = ref publication.facts[s.start + count]
-        if f.op != resolver.Delete || f.id != row.file.id || resolver.rowof stagedrows row.file >= 0 then return fs.Damaged
+        if f.op != resolver.Delete || f.id != row.file.id || resolver.rowof projection.otherrows row.file >= 0 then return fs.Damaged
         count = count + 1
       }
       if count == 0 || count != s.count then return fs.Damaged
       saved.info = tree.infoat node history.len
     } else if saved.op == fs.MOVE then {
-      if s.count == 0 || !publication.covered stagedrows saved.grant file then return fs.Damaged
+      if s.count == 0 || !publication.covered projection.otherrows saved.grant file then return fs.Damaged
       let move = publication.facts[s.start]
       let node = tree.byid file
       let parent = tree.byid move.parent
@@ -285,14 +284,14 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
       if proposal command saved k.digest bytes != fs.Ok || !blobs.same candidate.bytes bytes then return fs.Damaged
     } else if saved.op == fs.COPY then {
       let facts = publication.facts[s.start..s.start + s.count]
-      if !membership.importfacts publication.rows facts saved.grant || facts[0].id != file || !publication.covered stagedrows saved.grant file then return fs.Damaged
+      if !membership.importfacts publication.rows facts saved.grant || facts[0].id != file || !publication.covered projection.otherrows saved.grant file then return fs.Damaged
     } else {
       var subject = false
       for i in s.start..s.start + s.count {
         let f = ref publication.facts[i]
         if f.id == file && (f.op == resolver.Change || f.op == resolver.Birth) then subject = true
       }
-      if !subject || !publication.covered stagedrows saved.grant file then return fs.Damaged
+      if !subject || !publication.covered projection.otherrows saved.grant file then return fs.Damaged
     }
     saved.stamp = k.publication
   }
@@ -327,13 +326,13 @@ fn install saved ref Saved, writing bool -> std.fs.Status = {
     }
   }
   if local.grant != 0 && saved.op != fs.DELETE then {
-    let row = ref stagedrows[resolver.rowof stagedrows (publication.file local.file)]
+    let row = ref projection.otherrows[resolver.rowof projection.otherrows (publication.file local.file)]
     saved.info = publication.info row
-    saved.info.revision = revision row (projection.alternatives stagedheads row.file.id)
+    saved.info.revision = revision row (projection.alternatives projection.otherheads row.file.id)
   }
-  projection.install saved stagedrows stagedheads publication.groups.len
-  projection.currentheads = stagedheads
-  publication.rows = stagedrows
+  projection.install saved projection.otherrows projection.otherheads publication.groups.len
+  projection.currentheads = projection.otherheads
+  publication.rows = projection.otherrows
   fs.Ok
 }
 

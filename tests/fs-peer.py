@@ -104,6 +104,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
         peers = [start(0), start(1)]
         open_ports = [sock for _, sock, _ in peers]
         recovered = None
+        answers = b""
         until = time.monotonic() + 45
         while time.monotonic() < until:
             logs = [console.read_text(errors="replace") for _, _, console in peers]
@@ -112,6 +113,14 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             at_cut = len(queued) >= ready_size + 32 if inventory_cut else f"fspeer: power cut {cut}" in logs[cut_side]
             if cut is not None and recovered is None and at_cut:
                 vm, sock, _ = peers[cut_side]
+                if cut == 3 and cut_side == 1:
+                    # The writer has heard SHOWN and not ACCEPT. IDLE, or WANT for
+                    # the next record, can follow. The other way this side's own
+                    # records come between.
+                    while select.select([sock], [], [], .1)[0] and (data := sock.recv(65536)):
+                        answers = (answers + data)[-4096:]
+                    last = re.search(rb"([\x03\x0b])..\0\0(\x06\0{4}|\x09..\0\0.{32,64})*\Z", answers, re.DOTALL)
+                    assert last and last[1] == b"\x0b", answers[-40:]
                 vm.kill()
                 vm.wait()
                 open_ports.remove(sock)
@@ -147,11 +156,13 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
             # The merge waits in the sender's port until the observer is about to wait.
             held = observer and "fspeer: waiting for a merge" not in logs[1]
             ready = [sock for sock in open_ports if not held or sock is not peers[0][1]]
-            for sock in select.select(ready, [], [], .04)[0]:
+            for sock in select.select(ready, [], [], .04 if cut is None else .001)[0]:
                 data = sock.recv(65536)
                 if data:
                     if wire is not None and sock is peers[0][1]:
                         wire.extend(data)
+                    if sock is peers[cut_side][1]:
+                        answers = (answers + data)[-4096:]
                     other = peers[1] if sock is peers[0][1] else peers[0]
                     if inventory_cut and recovered is None and sock is peers[0][1]:
                         n = min(opening, len(data))
@@ -187,7 +198,8 @@ def check_projects(tmp):
     def transfer(disk, epoch, ids, **options):
         pair(owner, disk, epoch, ids, scope=1, allocations=(project, project), wire=wire, **options)
 
-    seed = fs_local.boot(owner, project + ":100-199", program="fs_project")
+    # The project is from before every project had Main.
+    seed = fs_local.boot(owner, project + ":100-199", program="fs_project", service="/tests/fs_older_project.g.bin")
     assert "fspeer: filesystem " + filesystem.hex() in seed, seed[-3200:]
     transfer(seeded, author(seed), "100-199")
     # Both sides of the fork replace the same file with the same request.
@@ -215,14 +227,15 @@ def check_projects(tmp):
         assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
-    assert b"GRDNFIL8" in wire and b"Fahrenheit" in wire
+    assert b"GRDNFIL8" in wire and b"GRDNFIL9" in wire and b"Fahrenheit" in wire
     for allocation in (":300-399", ""):
         log = fs_local.boot(owner, project + allocation, program="fs_project_values")
         assert "mixed project values verified" in log, log[-3000:]
-    # The project's owner turns it into one with branches. Main keeps its history.
-    for selected in (":branches:400-499", ":branches", ""):
+    # Main has the project's history, and Init says whether its branches show.
+    whole, alone = "fs: Main kept the project", "fs: the mount shows Main alone"
+    for selected, said in ((":branches:400-499", whole), (":branches", whole), ("", alone)):
         log = fs_local.boot(owner, project + selected, program="fs_branch_client")
-        assert "fs: Main kept the project" in log, log[-3000:]
+        assert said in log, log[-3000:]
     subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
     escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
@@ -430,8 +443,11 @@ def fault_service(tmp):
            "  if writing then tests.fspeerfault.projecting = true")
     insert(resolver, "names.assign out groups",
            "  if tests.fspeerfault.projecting then tests.fspeerfault.stop 2")
+    # Programs here can read the record, and the disk may not have it.
     insert(peer, "let result = publish grants (ref stage.start) stage.bytes slot",
-           "    if result == std.fs.Ok then tests.fspeerfault.stop 3")
+           "    if result == std.fs.Ok then tests.fspeerfault.stop 5")
+    # The record is durable here, and the writer has yet to hear so.
+    insert(peer, "if let _ = due then if cache.settled then {", "      tests.fspeerfault.stop 3")
     # The contents are here, and the record that names them is not.
     insert(peer, "  if received != size then return false",
            "  if tests.fspeerfault.selected == 3004 then { assert seal size (load int d 16) (load int d 24); tests.fspeerfault.stop 4 }")
@@ -497,10 +513,27 @@ def main():
             scratch = tmp / f"cut-{point}.img"
             copy_disk(disks[1], scratch)
             recovered = pair(disks[0], scratch, epochs[0], grants[0], service=instrumented, cut=point)
-            assert recovered == (complete_copy if point == 3 else before), boundary
+            # One barrier covers every record that arrived before it.
+            if point == 3 and recovered != complete_copy:
+                assert before[1] + 1 < recovered[1] <= snapshots[0][1], boundary
+            else:
+                assert recovered == (complete_copy if point == 3 else before), boundary
             assert inspect(disks[0]) == left
             assert inspect(scratch) == snapshots[0]
             print(f"fspeer: {boundary}: reopened generation {recovered[1]}, replayed to {snapshots[0][1]}")
+
+        # The record is published there and the disk may not have it. Bedrock's own
+        # flush starts within 10 ms, so only a quick cut takes the record back. Both
+        # are right.
+        lost = 0
+        for i in range(6):
+            scratch = tmp / f"visible-{i}.img"
+            copy_disk(disks[1], scratch)
+            recovered = pair(disks[0], scratch, epochs[0], grants[0], service=instrumented, cut=5)
+            assert recovered == before or before[1] < recovered[1] <= snapshots[0][1]
+            assert inspect(scratch) == snapshots[0]
+            lost += recovered == before
+        print(f"fspeer: visible: {lost} of 6 cuts took the record back, all replayed to {snapshots[0][1]}")
 
         # In the return direction the restarted receiver was the original sender.
         replicas = [tmp / f"return-{i}.img" for i in range(2)]
@@ -508,7 +541,7 @@ def main():
             copy_disk(src, dst)
         recovered = pair(*replicas, epochs[0], grants[0], back=(epochs[1], grants[1]),
                          service=instrumented, cut=3, cut_side=0)
-        assert recovered[1] == left[1] + 1
+        assert left[1] < recovered[1] <= snapshots[0][1]
         assert inspect(replicas[0]) == snapshots[0] == inspect(replicas[1])
         print("fspeer: return-direction receiver rebooted before ACK and both disks converged")
 

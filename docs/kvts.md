@@ -277,6 +277,7 @@ wakes the transport for each. Nothing polls.
 | 8 `LATER` | slot u32 | The owner had no room or was busy. Nothing was stored. |
 | 9 `WANT` | slot u32, Blob ID 32 bytes | These contents, named by the record, are missing. |
 | 10 `BODY` | 0, descriptor 64 bytes | Contents start. `PART`s follow, as for a record. |
+| 11 `SHOWN` | slot u32 | The record can be read here. `ACCEPT` follows once it is durable. |
 
 **Contents first.** A save becomes visible only when all of it can be read. A
 `GRDNFIL8` carries its contents. For any other record the receiving owner
@@ -284,7 +285,7 @@ looks for each file's contents and asks for the first it lacks. The sender's
 owner reads them only if that record names them and its grant allows the
 record. The receiver checks them against their Blob ID and tries the record
 again, or asks for its next contents. The sender holds back the records behind
-it until the answer. Contents whose record never lands stay on the
+it until it can be read there. Contents whose record never lands stay on the
 receiver's disk, so an admitted writer can fill it. A receiver that already
 has contents does not ask, which tells a peer that knows a descriptor so.
 
@@ -295,6 +296,17 @@ after the next one the peer accepts, a `LATER` one after 30 seconds, then
 descendants wait, and everything else continues. An end that is owed an answer for five seconds opens a new connection, as does
 one that reads a broken frame. After connections that fail before both ends
 are in step it pauses up to 8 seconds. An idle link has no deadline.
+
+**Visible, then durable, then accepted.** The receiving owner publishes a
+record without waiting for the disk, as it does a program's own queued save.
+Programs there can read it at once. A power cut in that moment takes the
+record and everything saved on top of it, and the sender still counts it as
+missing. The owner waits for the disk 25 ms later, when Bedrock's own flush
+has usually ended, or finds that a local synchronous save has already done
+so. It then tells the transport, which sends `ACCEPT` for every record that
+is now durable. `SHOWN` goes out at once, so a run of larger saves waits for
+one flush and not for one each. A record leaves its sender only once it is
+durable on the sender's own disk.
 
 After a cut both ends compare again. A record the receiver made durable before
 its `ACCEPT` was lost is then in both inventories. A record offered twice is
@@ -317,15 +329,18 @@ sequenceDiagram
     T->>T: Compare, then the same in the other direction
     T->>A: Read what Ben lacks, oldest first
     A->>B: GROUP and PARTs
-    B->>B: Check writer, scope and ancestors, resolve, commit
-    B->>A: ACCEPT, durable at Ben
+    B->>B: Check writer, scope and ancestors, resolve, publish
+    B->>B: Durable at Ben
+    B->>A: ACCEPT
     Note over A,B: Both wait. Alice now saves Weather.
     A->>A: Durable at Alice
     A->>T: CHANGED
     A->>B: GROUP and PARTs
     B->>A: WANT, if a file's contents are missing
     A->>B: BODY and PARTs
-    B->>B: Commit and wake the programs that wait for that file
+    B->>B: Publish and wake the programs that wait for that file
+    B->>A: SHOWN
+    B->>B: Durable at Ben
     B->>A: ACCEPT
     Note over A,B: If either restarts, connect and compare again
 ```

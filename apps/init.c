@@ -1550,7 +1550,7 @@ static void fs_selection(const char* p) {
             fs_branch_mode = FS_BASE;
         else
             fs_branch_mode = FS_REOPEN;
-        /* The service gives a project without branches its first one. */
+        /* Every project has branches. This makes their catalogue the root. */
         if (length(p, 8) == 8 && !memcmp(p, "branches", 8) && (!p[8] || (p[8] == ':' && p[9]))) {
             fs_collection = true;
             p += p[8] ? 9 : 8;

@@ -8,14 +8,16 @@
 #include "bedrock/bedrock.h"
 
 /* A slot's chunk is published before its thread starts and outlives it.
- * Diagnostics can also come from boot or from a flush outside bedrock_lock. */
+ * Boot, flush and input discovery can also print outside bedrock_lock. */
 struct print_line* bedrock_print_line(void) {
-    static struct print_line main_line, flush_line;
+    static struct print_line main_line, flush_line, input_line;
     uint64_t                 t = bedrock_thread();
     if (t == 0)
         return &main_line;
     if (t == BEDROCK_THREAD_FLUSH)
         return &flush_line;
+    if (t == BEDROCK_THREAD_INPUT)
+        return &input_line;
     return &bedrock_slot_at(t - 1)->diagnostic;
 }
 
@@ -155,13 +157,11 @@ static void thread_entry(void* arg) {
 }
 
 int64_t host_thread_start(struct cell* c) {
-    uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
-                   | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
     if (vm_refuse()) {
         return -LINUX_ENOMEM;
     }
     int64_t r = linux_clone_thread(
-        flags, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, thread_entry, c);
+        LINUX_THREAD_FLAGS, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, thread_entry, c);
     if (bedrock_sim && r >= 0) {
         sim_thread(1 + c->index); /* it waits for the turn, which this thread has */
     }

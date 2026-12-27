@@ -15,7 +15,8 @@ type Command = rec
   link collection.Link
 
 -- A save on a branch adds two groups, its own and its branch's advance.
-const GROUPS int = 2 * GENERATIONS
+-- The birth of Main is one more.
+const GROUPS int = 2 * GENERATIONS + 1
 
 global groups buffer resolver.Group
 global facts buffer resolver.Fact
@@ -86,7 +87,7 @@ fn subtree node int -> buffer int = {
     for f in resolver.edit.deletion rows root { push ids f.id }
   } else {
     views.show view
-    for f in resolver.edit.deletion views.rows root { push ids f.id }
+    for f in resolver.edit.deletion projection.otherrows root { push ids f.id }
   }
   ids
 }

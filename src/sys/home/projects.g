@@ -297,13 +297,8 @@ fn take event opt Event = {
 fn arrived i int = {
   let p = ref all[i]
   p.open = p.staged.len
-  for e in p.staged {
-    p.filesystem = e.filesystem
-    let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
-    var v = views.find s
-    if v < 0 || !views.granted v then if let root = lend i then v = views.admit s p.name e.name root
-    if v >= 0 then views.saved v e.name e.revision e.apart
-  }
+  for e in p.staged { if e.branch == std.fs.MAIN then arrive i e }
+  for e in p.staged { if e.branch != std.fs.MAIN then arrive i e }
   if p.more then return
   for v in views.PERSONAL + 1..views.all.len {
     let s = views.all[v].selector
@@ -334,10 +329,12 @@ fn busy v int -> bool = {
   i < 0 || all[i].acting
 }
 
--- A project keeps one branch at least.
-fn last v int -> bool = {
-  let i = find (views.filesystem v)
-  i < 0 || all[i].open < 2
+fn arrive i int, e Event = {
+  all[i].filesystem = e.filesystem
+  let s = views.Selector { filesystem = e.filesystem, branch = e.branch }
+  var v = views.find s
+  if v < 0 || !views.granted v then if let root = lend i then v = views.admit s all[i].name e.name root
+  if v >= 0 then views.saved v e.name e.revision e.apart
 }
 
 fn warning action files.Action, v int -> str = match action {
@@ -387,7 +384,6 @@ fn submit pane ref files.Browser, action files.Action = {
   var valid = text.len > 0 && text.len <= 64
   for b in text { if b == 47 || b < 32 then valid = false }
   if kind != Close && !valid then return tell pane (refusal std.fs.Invalid)
-  if kind == Close && last v then return tell pane "This is the last open branch, so it stays."
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
   data.add (ref o.name) text
   asks pane i o

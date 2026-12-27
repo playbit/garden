@@ -653,7 +653,7 @@ fn footer pane ref files.Browser = {
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
-        if !projects.last n.view && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
+        if all[n.view].selector.branch != std.fs.MAIN && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
       }
     }
     if n.kind == Project then {

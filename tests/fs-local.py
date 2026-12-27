@@ -442,10 +442,12 @@ def main():
 
         with ThreadPoolExecutor() as pool:
             for done, shown in [
-                (pool.submit(project, "fs_project_branches", 4), "two branches and a pinned revision reopened with their own files and receipts"),
+                (pool.submit(project, "fs_project_branches", 5), "two branches and a pinned revision reopened with their own files and receipts"),
                 (pool.submit(project, "fs_branch_merge", 3), "a reviewed merge landed across a rename, a lost reply and refused publications"),
                 (pool.submit(project, "fs_branch_offline", 6), "two devices that worked apart agree in either order of delivery"),
                 (pool.submit(project, "fs_branch_records", 2), "hostile and concurrent branch records were refused or installed whole"),
+                (pool.submit(project, "fs_old_project", 3), "a project from before branches joined another device's older saves and opened again"),
+                (pool.submit(project, "fs_full_project", 2), "a project from before branches opened with its tree full"),
             ]:
                 done.result()
                 print("Garden fs:", shown)

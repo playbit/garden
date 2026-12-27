@@ -302,6 +302,9 @@ The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+The KMS image sets `max_framebuffers=0` so firmware skips HDMI
+display setup even with a KVM attached. Use the Debug Probe for
+early logs. The standalone installer applies this only to Garden.
 
 For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
 warnings and errors on serial along with the Garden logs. Set
@@ -2295,6 +2298,14 @@ The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
 
+Run `python3 -Bu tests/compiler/discard.py` after `gmake` for a
+[development start](lang.md#a-type-that-changed) on roots of another form.
+It builds each program with the G compiler and the C path, and boots all
+four pairs of old and new program on disposable disks. It checks every
+warning, the values after an exit with and without a commit, and the
+objects left in the store. [rootseed](../tests/rootseed.c) puts entries
+and objects into a version 1 form and damages one entry between boots.
+
 Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
@@ -2796,7 +2807,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone, lookup and combined trials](bedrock_plan.md#lookup-and-clone-rights-together)
+[clone trials through Space admission](bedrock_plan.md#space-clone-admission)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2804,6 +2815,7 @@ timings without a compiler or Garden instance, run
 _build/vzrun _build/linux/Image _build/native/bedrock/clone.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/lookup.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/clone_check.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -2816,6 +2828,16 @@ stale handles, then `clone_check comparison passed` after the timings.
 It checks a valid and a stale handle for each row of the rights trace
 and times the valid handles. The two tick columns cover the same calls,
 with first runner alternating.
+
+The fourth trial checks the reservation decision at every table size,
+then compares the resulting slots, receiver records, charges and refusal
+counters with the fixture. Look for separate timings for a free slot
+(`free`), machine memory refusal (`room`) and one step of table growth
+(`grow`). The same executable continues through Space admission. It
+checks exact fits, payer and parent shortfalls, a busy stack owner,
+Memory clones that skip the check and retries after growth. Look for
+`admit` (exact fit), `short` (payer one byte short) and `grown_short`
+(parent one byte short after growth), then `reserve comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -3489,15 +3511,13 @@ the missing-role diagnostic and local client admission on a damaged archive.
 ### Projects with branches
 
 Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
-mount a project's catalogue. The first such boot gives a new or existing
-project the branch `Main`, which selects everything it has. It needs a
-free File ID, room for two more files and one more save, and at most
-three concurrent saves without a common successor. Otherwise the mount
-returns `Full`, and the plain selector still opens the project. Later
-boots can use the project's plain selector too. One File ID interval
-serves all branches. Paired sync of such a project is not qualified yet.
+mount a project's catalogue. Without `:branches` the same project shows
+just the files of its branch Main, and no session there reaches another
+branch. Any boot can use either selector, for a new project and for one
+from before projects had branches. One File ID interval serves all
+branches.
 
-`tests/fs-local.py` boots four fixtures, each over several cold starts of
+`tests/fs-local.py` boots these fixtures, each over several cold starts of
 its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
 one writer alternates between two branches and a pin reopens. In
 [fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
@@ -3511,8 +3531,10 @@ fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
-standalone project. For the first boot choose a fresh random branch ID
+These are the branches a disk could have before projects had
+[branches in one history](#projects-with-branches). Use `/apps/fsbranch.g.bin`
+as the filesystem owner with an **existing** standalone project. A fork needs
+one whose first record is from that time and is `Denied` on any other. For the first boot choose a fresh random branch ID
 (32 lowercase hex digits, excluding the all-zero ID) and pass
 `fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
@@ -3540,6 +3562,17 @@ receipts for the same Weather replacement. `tests/fs-local.py` boots the
 on one disk. It exercises simultaneous tips, an alias, separate births,
 orphan suffix and damaged prefix checks, and cold reads of the branch
 and its shared base after both histories advance.
+
+`tests/fs-replica-timing.py` times an edit on one Garden until a program on
+another has read and checked it, in both directions. It runs both guests on
+one Mac. For two Macs, build the same commit on each and name one address of
+the first. The relay between them is a plain TCP connection, so use a private
+network.
+
+```sh
+python3 -B tests/fs-replica-timing.py --listen 169.254.173.3:47200
+python3 -B tests/fs-replica-timing.py --join 169.254.173.3:47200
+```
 
 For the [branch identity comparison](measurements/branch-identity.md),
 run `gmake build _build/storeverify` and `python3 tests/branch-identity.py`.
