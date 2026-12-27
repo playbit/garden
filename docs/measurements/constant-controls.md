@@ -42,6 +42,31 @@ was left in one of 2 GiB, too little to compile the next draft. Reviews
 have [given that memory back](project-review-memory.md) since, and the
 test has passed in 2 GiB.
 
+## In Home
+
+An M5 Max, installed Garden in 2 GiB, `app.g` of a new project, from the
+press on **Open** to the controls or text in the scene. Seven openings of
+each after the first.
+
+| | |
+|---|--:|
+| The first G file, which builds the check | 0.92 s |
+| Later ones, median | 83 ms, longest 89 |
+| Another file, without the check, median | 43 ms, longest 49 |
+| Later ones when Home asks Source each time | 206 ms, longest 218 |
+
+| Bytes | Before | With the controls |
+|---|--:|--:|
+| Text editor, bytes | 377,132 | 403,228 |
+| Home's starter | 89,244 | 92,172 |
+| Home | 2,741,644 | 2,749,812 |
+
+**The check is not one of the desktop's own programs.** The native compiler
+checks a root and all programs it names as one unit, then of at most 4,096
+functions. The desktop had 4,002. With the check it had 4,682 and was
+refused, and with that limit doubled the installed root was refused for more
+than 16 entries. So Home has the check prepared by its source hash.
+
 ## What else could change a preference
 
 | | One place to change | A person's expression and comments | Effect seen | Cost |

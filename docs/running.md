@@ -2707,7 +2707,8 @@ them.
 After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
 installs Garden on a disk of its own and then only presses and types in
 Home. It makes a project, starts a branch, edits a function in it and in
-Main, and runs both versions side by side. It opens a review with one
+Main, makes the branch's text larger with a control, and runs both versions
+side by side. It opens a review with one
 question, restarts Garden, answers, runs the result, finishes the review
 and runs Main. The run is offscreen and stops at any fault.
 
@@ -2724,7 +2725,11 @@ After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
 installs Garden as above, makes a project and a branch, and acts as the
 [agent](home.md#agents-in-a-projects-branch) through `garden mcp project`,
 the tools that the agent service gives one. No model runs. Before the
-grant every request must be refused. After Let Agents Edit the test reads
+grant every request must be refused. Home must ignore Let Agents Edit when
+the test presses it as an agent, with `garden input`, and when the agent
+holds another button that leads a person's press there. The person's press
+comes from an `input=` script. Garden starts again for it, and the page has
+25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
 an open Text Editor, and moves files of one piece and of 256 KiB. The
 grant must outlive a rename and a restart, and end with Stop Agents and
@@ -2798,6 +2803,16 @@ The supplier checks the bytes before and after closing.
   prog1=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
 ```
+
+### Constants in the text editor
+
+After `gmake`, `python3 -B tests/editor-controls.py` opens a G file in the
+text editor with a [supplier](../src/tests/text_editor/source.g) in Home's
+place. It changes a number with a control and in the text, saves, and gets
+another person's version right after. At the end it begins from a version
+that a person chose. `--out` keeps screenshots.
+[A project on an installed Garden](#a-project-on-an-installed-garden) does
+the same through Home, where the check is built on demand.
 
 ### Changing a program's constants
 
@@ -3618,6 +3633,18 @@ attachment on both roots at once, with every session waiting for a held
 transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
 Add `--measure` for [close and wake times](measurements/fs-wait.md).
+
+### Record lookups and a project's mount
+
+```sh
+gmake
+python3 -B tests/record-lookup.py
+```
+
+A small program owns an archive as the filesystem does and
+[times lookups](measurements/record-lookup.md) as its index grows. After a
+cold start the test counts the blocks Bedrock loaded. It fails if a lookup
+loads the index again. A second disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 

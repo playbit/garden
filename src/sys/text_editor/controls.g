@@ -21,7 +21,8 @@ global now Checked
 global seen buffer document.LIMIT byte
 global any bool
 
--- The file as the project's source has it, which Restore puts back.
+-- What Restore puts back: the file as it was last read, or what the caller
+-- brings (rebase).
 global original buffer document.LIMIT byte
 
 global first Checked
@@ -54,10 +55,10 @@ fn find c ref Checked, name str -> int = {
 
 -- ---- Checking ----
 
-fn check path str, source str -> Checked = {
+-- What a started check says, or that there is none.
+fn collect started opt cell, answers rchan compiler.constants.Constant -> Checked = {
   var c = Checked { }
-  let out, answers = channel compiler.constants.Constant 4
-  if let child = compiler.constants.start path source out then {
+  if let child = started then {
     for row in answers {
       if row.name.len == 0 then c.fault = row.why else if c.rows.len < ROWS then push c.rows row else c.more = true
     }
@@ -75,11 +76,28 @@ global asked buffer document.LIMIT byte
 global busy bool
 global answer opt Checked
 
-fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
+-- The compiler's check, sys.compiler.constants.main, comes from the caller
+-- as a name or a prepared program.
+fn checker program P, path buffer 255 byte, asks rchan bool, done wchan bool = {
   for _ in asks {
-    answer = Some (check path asked)
+    let out, answers = channel compiler.constants.Constant 4
+    let child = if let q = compiler.constants.request path asked out then spawn prog program q else None
+    answer = Some (collect child answers)
     if !send done true then return
   }
+}
+
+-- The file was read, so Restore puts back what it has now, once that is
+-- checked. An answer on its way is about another text. A press that waits
+-- was for a draft that is gone when the draft is the file's text.
+global stale bool
+
+fn reopen = {
+  any = false
+  stale = busy
+  original = document.saved
+  first = Checked { }
+  if same original (draft ()) then trim presses
 }
 
 -- Make a press that waited, then say whether the draft needs a check.
@@ -90,22 +108,23 @@ fn ask -> bool = {
   step ()
   if !document.loaded || busy || checked () then return false
   trim asked
-  for b in draft () { push asked b }
+  for b in if any then draft () else original[0..original.len] { push asked b }
   busy = true
   true
 }
 
--- The first text is the original until the caller brings another.
+-- The first text is the original, whatever was typed meanwhile.
 fn take = {
   let c = try answer
   answer = None
   busy = false
+  if stale then {
+    stale = false
+    return
+  }
   now = c
   seen = asked
-  if !any then {
-    original = asked
-    first = c
-  }
+  if !any then first = c
   any = true
   if c.fault.len == 0 then name ()
 }
@@ -239,6 +258,12 @@ fn controls = {
     for i in 0..names.len {
       ui.key (key names[i])
       ui.box { w = ui.FILL, gap = 6 } { control names[i] }
+    }
+  }
+  for row in now.rows {
+    if row.form == compiler.constants.Refused then {
+      ui.text "Only this file was checked. What it uses from elsewhere may be fine there." DIM
+      break
     }
   }
   if now.fault.len > 0 then ui.para now.fault INK

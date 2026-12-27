@@ -126,9 +126,13 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   fs.Ok
 }
 
+-- How many times saved became a text that was read from the file.
+global taken int
+
 -- After comparison, keeping the draft advances the conditional base
 -- only to the version shown. A third writer can still win the race.
 fn keep = {
+  taken = taken + 1
   revision = newer
   saved = incoming
   joined = joins
