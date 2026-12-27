@@ -1299,7 +1299,6 @@ static void rt_sched(struct emitter* em) {
         "        g_timers(); /* a continuous stream of events must yield to deadlines */\n"
         "        return;\n"
         "    }\n"
-        "    cell_stack_offer_free();\n"
         "    int64_t until = g_until();\n"
         "    if (!until && !g_external_wait(state == G_BLOCKED)) {\n"
         "        /* Serve pushed pulls and check for completions before diagnosing a\n"

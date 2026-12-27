@@ -52,32 +52,40 @@ static uint32_t* const offers = ((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->sta
 /* A program that does not claim its stacks holds all of them. */
 uint64_t cell_stack_used = UINT64_MAX;
 uint64_t cell_stack_stale;
-/* The stacks with pages that are not offered. */
+/* The stacks with a page that is not offered. */
 static uint64_t mapped;
 
-/* What a value made at once keeps of the last one's pages. A value of up
- * to 64 KiB comes back with no call to Bedrock, where the faults would
- * cost more than writing it. 64 small values over the tails of larger
- * ones hold at most 4 MiB. */
+/* What a value keeps of the last one's pages, also where its maker waits
+ * before it writes. Unmapping them only for the next large value to fault
+ * them in again would cost more than writing it. A stack with up to
+ * WARM_PAGES comes back as it is, with no call. Beyond that, the values
+ * that live at once keep up to TAIL_PAGES together, so that small values
+ * over the tails of large ones hold at most 8 MiB. */
 #define WARM_PAGES 16u
+#define TAIL_PAGES 1024u
+static uint32_t tails[SYS_DATA_STACKS_MAX]; /* the pages counted so, by stack */
+static uint64_t tailed;                     /* the stacks counted */
 
 static uint32_t stack_offer(uint32_t k) {
     return __atomic_load_n(&offers[k], __ATOMIC_ACQUIRE);
-}
-
-/* After every change to stack k's pages or to its offer. */
-static void note_pages(uint32_t k) {
-    uint64_t bit = UINT64_C(1) << k;
-    int      offered = stack_offer(k) != 0;
-    int      stale = offered || stack_high[k] > WARM_PAGES;
-    cell_stack_stale = stale ? cell_stack_stale | bit : cell_stack_stale & ~bit;
-    mapped = !offered && stack_high[k] != 0 ? mapped | bit : mapped & ~bit;
 }
 
 static uint32_t keep_pages(uint32_t offer) {
     uint32_t word = offer & ~SYS_STACK_EVICTED;
     cell_assert(word > 0 && word <= PAGES_PER_STACK);
     return word - 1;
+}
+
+/* After every change to stack k's pages or to its offer. A buffer that
+ * reuses a stack offers only the last value's tail, so a stack is done
+ * with offering once its offer starts at the first page. */
+static void note_pages(uint32_t k) {
+    uint64_t bit = UINT64_C(1) << k;
+    uint32_t offer = stack_offer(k);
+    int      stale = offer != 0 || stack_high[k] > WARM_PAGES;
+    int      kept = offer != 0 ? keep_pages(offer) != 0 : stack_high[k] != 0;
+    cell_stack_stale = stale ? cell_stack_stale | bit : cell_stack_stale & ~bit;
+    mapped = kept ? mapped | bit : mapped & ~bit;
 }
 
 static void trim_pages(uint32_t k, uint32_t first, int private_slot);
@@ -497,9 +505,30 @@ static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
     note_pages(k);
 }
 
-void* cell_stack_activate(uint32_t k, int header) {
+/* The pages that a new value may keep on stack k. */
+static uint32_t warm_pages(uint32_t k) {
+    uint64_t bit = UINT64_C(1) << k;
+    uint32_t left = TAIL_PAGES;
+    uint32_t keep = stack_high[k];
+    tailed &= cell_stack_used & ~bit;
+    if (keep <= WARM_PAGES) {
+        return keep;
+    }
+    for (uint64_t live = tailed; live != 0; live &= live - 1) { /* Bound: SYS_DATA_STACKS_MAX */
+        left -= tails[__builtin_ctzll(live)];
+    }
+    if (left <= WARM_PAGES) {
+        return WARM_PAGES;
+    }
+    keep = keep < left ? keep : left;
+    tails[k] = keep;
+    tailed |= bit;
+    return keep;
+}
+
+void* cell_stack_activate(uint32_t k) {
     cell_assert(k < cell_stack_count);
-    uint32_t keep = !header ? 0 : stack_high[k] < WARM_PAGES ? stack_high[k] : WARM_PAGES;
+    uint32_t keep = warm_pages(k);
     if (stack_offer(k) || keep < stack_high[k]) {
         trim_pages(k, keep, 1); /* with nothing to unmap, only withdraws the offer */
     }
@@ -509,7 +538,7 @@ void* cell_stack_activate(uint32_t k, int header) {
 void* cell_stack_buffer(uint32_t k) {
     cell_assert(k < cell_stack_count);
     if (!groups[k][0] || !groups[k][0][0]) {
-        cell_stack_activate(k, 0); /* a sparse predecessor has no header */
+        trim_pages(k, 0, 1); /* a sparse predecessor has no header */
     } else {
         offer_tail(k, stack_offer(k), 1);
     }

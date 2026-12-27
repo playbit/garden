@@ -580,7 +580,7 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int6
     }
     cell_assert(slot < t->need);
     const int64_t* src = (const int64_t*)(uintptr_t)value;
-    void*          dst = cell_stack_activate(t->base + slot, 1);
+    void*          dst = cell_stack_activate(t->base + slot);
     t->regs.x[index + 1] = (uintptr_t)app_stack_copy(dst, src, *src, stride, 1);
 }
 
@@ -612,7 +612,7 @@ static void save_parts(struct task* t) {
         cell_assert(slot < t->need);
         occupied_slots |= UINT64_C(1) << slot;
         const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-        void*          dst = cell_stack_activate(t->base + slot, 1);
+        void*          dst = cell_stack_activate(t->base + slot);
         t->header[i] = (uintptr_t)app_stack_copy(dst, src, *src, t->strides[i], 1);
     }
 }
@@ -655,7 +655,7 @@ _Noreturn void app_coro_done(uint64_t word) {
         const int64_t* src = (const int64_t*)(uintptr_t)word;
         uint32_t       slot = app_task_slot(0);
         if (src != cell_stack_base(slot)) {
-            void* dst = cell_stack_activate(slot, 1);
+            void* dst = cell_stack_activate(slot);
             word = (uintptr_t)app_stack_copy(dst, src, *src, t->result_stride, 1);
         }
     }

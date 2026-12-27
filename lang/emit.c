@@ -840,7 +840,7 @@ static void slice_decl(struct emitter* em) {
         "    r.hi |= (uint64_t)n << 56;\n"
         "    return r;\n"
         "}\n"
-        "#define G_HELD(k, header) ((void*)((uint8_t*)g_stack(k, header) + 8))\n"
+        "#define G_HELD(k) ((void*)((uint8_t*)g_stack(k) + 8))\n"
         "#define G_HELD_SPLIT (SYS_DATA_STACK_SIZE / 2)\n"
         "static inline __attribute__((unused)) void g_held_init(void* p, uint64_t top) {\n"
         "#ifdef G_SLICE_OBJECTS\n"
@@ -1926,9 +1926,8 @@ static void emit_prologue(struct emitter* em) {
         "    return (void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)k * SYS_DATA_STACK_STRIDE);\n"
         "}\n"
         "\n"
-        "static inline __attribute__((unused)) void* g_stack(uint32_t k, int header) {\n"
-        "    if (header && !(cell_stack_stale >> k & 1)) return g_home(k);\n"
-        "    return cell_stack_activate(k, header);\n"
+        "static inline __attribute__((unused)) void* g_stack(uint32_t k) {\n"
+        "    return cell_stack_stale >> k & 1 ? cell_stack_activate(k) : g_home(k);\n"
         "}\n"
         "\n"
         "static inline __attribute__((unused)) void* g_buffer(uint32_t k) {\n"
@@ -2102,7 +2101,7 @@ static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
     if (varsize(em, arg)) {
         char key[CX_MAX], ptr[CX_MAX], p[CX_MAX], cb[CX_MAX];
         slot_claim(em, 0, "g_cos[slot].slots", key);
-        stack_ptr(em, arg, key, STACK_HEADER, ptr);
+        stack_ptr(em, arg, key, STACK_VALUE, ptr);
         eline(em, "if (!boot->entry) {");
         em->indent++;
         ctype(em, arg, cb);

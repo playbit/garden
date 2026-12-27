@@ -81,14 +81,7 @@ void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use
         snprintf(out, CX_MAX, "(%s*)g_buffer(%s)", cb, k);
         return;
     }
-    snprintf(
-        out,
-        CX_MAX,
-        "(%s*)%s(%s, %d)",
-        cb,
-        is_holder(em->st, t) ? "G_HELD" : "g_stack",
-        k,
-        use == STACK_HEADER);
+    snprintf(out, CX_MAX, "(%s*)%s(%s)", cb, is_holder(em->st, t) ? "G_HELD" : "g_stack", k);
 }
 
 void held_init(struct emitter* em, uint32_t t, const char* p) {
@@ -104,7 +97,7 @@ void held_init(struct emitter* em, uint32_t t, const char* p) {
 
 static void tuple_field_copy(struct emitter* em, uint32_t t, const char* value, const char* k) {
     char init[CX_MAX], cb[CX_MAX], dst[CX_MAX];
-    stack_ptr(em, t, k, STACK_HEADER, init);
+    stack_ptr(em, t, k, STACK_VALUE, init);
     ctype(em, t, cb);
     strcat(cb, "*");
     temp_c(em, cb, init, dst);
@@ -308,7 +301,7 @@ void param_copy(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    declare_stack_local(em, tok, word, type, node, STACK_HEADER, v);
+    declare_stack_local(em, tok, word, type, node, STACK_VALUE, v);
     held_init(em, type, v);
     copy_line(em, type, v, src);
 }
@@ -412,7 +405,7 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     }
     char init[CX_MAX * 2];
     ctype(em, t, cb);
-    stack_ptr(em, t, k, is_holder(em->st, t) || !may_wait(em, n), init);
+    stack_ptr(em, t, k, STACK_VALUE, init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     held_init(em, t, out);

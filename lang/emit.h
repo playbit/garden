@@ -415,7 +415,6 @@ void read_into(struct emitter* em, uint32_t t, const char* dst, const char* plac
  * what an operand evaluated before it names (lang.md 2, "The order of
  * evaluation"). */
 int may_run(struct emitter* em, uint32_t n);
-int may_wait(struct emitter* em, uint32_t n);
 int is_builtin_call(struct emitter* em, uint32_t n, const char* name);
 int may_run_list(struct emitter* em, uint32_t n);
 /* xemit of an operand evaluated before others: with later_runs, when one
@@ -479,7 +478,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst);
 /* A new variable-size value in a value position: built on the temporary
  * stack lang/stacks.c gave the node; out names the pointer. */
 void xnew(struct emitter* em, uint32_t n, char* out);
-enum stack_use { STACK_DEFERRED, STACK_HEADER, STACK_BUFFER };
+enum stack_use { STACK_VALUE, STACK_BUFFER };
 
 /* A variable-size local on its stack, bound; its pointer name into out.
  * node is what lang/stacks.c keyed its item by. A new holder's top is its

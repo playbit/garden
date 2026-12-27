@@ -2487,7 +2487,7 @@ uint32_t emit_roots(struct emitter* em) {
         root_cnames(em, d, place, hash);
         ebuf_printf(
             &em->decls,
-            "    %s = G_HELD(%u, 1);\n"
+            "    %s = G_HELD(%u);\n"
             "    g_held_init(%s, (uintptr_t)(%s + 1));\n"
             "    g_kepts[%u].top = ((uint64_t*)%s) - 1;\n",
             place,
@@ -2598,7 +2598,7 @@ void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out) {
             }
             ctype(em, t, type);
             strcat(type, "*");
-            stack_ptr(em, t, k, is_holder(em->st, t) || !may_run(em, b), init);
+            stack_ptr(em, t, k, STACK_VALUE, init);
             temp_c(em, type, init, cb);
             held_init(em, t, cb);
             vemit(em, b, cb, t);

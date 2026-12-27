@@ -14,7 +14,7 @@ void* app_stack(int64_t slot, int buffer) {
     if (slot >= SYS_DATA_STACKS_MAX) {
         cell_assert(slot < 2 * SYS_DATA_STACKS_MAX);
         uint32_t k = app_task_slot((uint32_t)slot - SYS_DATA_STACKS_MAX);
-        return buffer ? cell_stack_buffer(k) : cell_stack_activate(k, 1);
+        return buffer ? cell_stack_buffer(k) : cell_stack_activate(k);
     }
     cell_assert((uint64_t)slot < cell_stack_count);
     return cell_stack_base((uint32_t)slot);
@@ -72,7 +72,7 @@ void* app_tuple_part(
         prior = cell_stack_base((uint32_t)slot);
         if (!present || prior == src)
             return prior;
-        prior = cell_stack_activate((uint32_t)slot, 1);
+        prior = cell_stack_activate((uint32_t)slot);
     }
     /* A sized option owns the tag and the trailing sequence in one slot. */
     cell_assert(prefix <= SYS_DATA_STACK_SIZE - 8 && stride > 0);
