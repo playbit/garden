@@ -126,8 +126,10 @@ global lacks std.fs.Digest
 
 -- What the peer answered when asked for this record's contents. It sent them,
 -- or gave them up with a closed branch. Later saves follow the record, so it
--- is taken without those, as it is there. A record names no more than fit. The
--- rest can come for saves that it builds on, and a sweep could take one again.
+-- is taken without those, as it is there. Fixed in size, as the peer has no data
+-- stack left for one that grows (tests/fs-wait.py). A record names no more than
+-- fit. The rest can come for saves it builds on, and are asked for again if a
+-- sweep takes them meanwhile.
 global answered buffer tree.FILES std.fs.Digest
 
 fn answer id std.fs.Digest = { if answered.len < tree.FILES then push answered id }
