@@ -1,0 +1,62 @@
+# 2026-12-27, saves and copies the replica explorer had never seen refused
+
+[Lines reached](replica-exploration.md#coverage) said that the
+[replica explorer](../sim.md#replicas) covered 73 to 92 % of the code for
+branches. The lines it did not reach were mostly the ones that refuse. Counted
+that way, no save of an open file had ever been refused, because the explorer
+opened and saved in one step. It now also keeps files open while others save,
+and copies files between branches.
+
+The filesystem is that of `ed21884b9`. No VM and no cell. "Before" is the
+explorer of the same commit. The Macs were shared.
+
+## Outcomes reached
+
+The same clang coverage as before, with one counter shared by all devices, so
+that one whose power goes still counts (`%c` in `LLVM_PROFILE_FILE`). An outcome
+is a place in the emitted C that returns or picks a status. The run is the
+build's.
+
+| | Before | Now |
+|---|---:|---:|
+| `checkclose`, which decides on a save of an open file | 5 of 26 | 11 of 26 |
+| Functions of the service that never ran | 188 of 493 | 184 of 493 |
+
+What is left in `checkclose` is about accounts, links to other files and limits.
+Of the functions that never ran, most are for accounts, private contents and
+files larger than one block.
+
+## Planted bugs
+
+Each was put into a copy of the source. A copy without one passed. The
+explorer finds 44 of 46, up from 34 of 36.
+
+| New bug | Found by 1,000 seeds | By a kept scenario |
+|---|---|---|
+| A file changed since it was opened is saved over | yes | yes |
+| A new file is saved over another of its name | yes | yes |
+| `EXCLUSIVE` is forgotten | yes | yes |
+| A new file ignores a folder made on its way | no | yes |
+| An open file is saved over a save that lost to the one shown | yes | yes |
+| Any save since the file was opened is a conflict | yes | yes |
+| A copy between branches loses the file's kind | yes | yes |
+| A copy replaces a folder that has files | yes | no |
+| A copy is acknowledged before it is durable | yes | yes |
+| A refused copy takes away contents that other files share | no | yes |
+
+The two that it does not find are [as before](replica-exploration.md#planted-bugs).
+
+## Cost
+
+| Mac mini, M4 Pro, mostly idle | Time |
+|---|---:|
+| Kept scenarios, each order and a stop at each write: 9,231 scenarios | 28.9 s, 226 s CPU |
+| `explore 1 1000` | 5.0 s, 35 s CPU |
+| `explore`, 200,000 new seeds, half on each of two minis, at the lowest priority | 9 min 14 s and 8 min 7 s |
+
+Nothing failed in the 200,000. They are 5,505,579 operations with 72,496 power
+cuts. Of the saves of open files, 45,179 succeeded, 12,371 were a `Conflict`,
+2,242 `Occupied` and 1,966 `Missing`.
+
+The same machine and flags as [the first entry](replica-exploration.md), whose
+6,512 kept scenarios took 23.1 s.
