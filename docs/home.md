@@ -145,6 +145,22 @@ From window `0x1E1E1E` and text `0xF0F0F0`, Anna changes text to
 pass alone. Together they check as G but give contrast 1. Keep the
 last usable palette and show the candidate for repair.
 
+#### Document workers in Home
+
+Today each [worker](../src/sys/home/document.g) has a cell partly for
+its data stack allowance. As a [trial](lang_plan.md#data-stacks-for-live-values),
+run Clock inside Home beside open drawings, then Appearance and a theme.
+Keep each worker's state and watch independent. Preserve existing file
+choices, pending creation receipts and restart behavior under the
+[storage contract](store.md). Dropping a task requests cancellation.
+Check the old wait gives back its session before the next save.
+
+Compare peak slots, memory, cells and input latency while editing,
+receiving another writer's save and recovering the display. Remove
+worker launches and forwarding that serve only storage limits if the
+trial succeeds. Keep isolation where sharing a cell would widen access
+or lose necessary failure containment. Keep the document formats below.
+
 #### The Clock document
 
 A Clock document is a text file of at most 2,048 bytes with one setting:

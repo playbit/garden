@@ -66,6 +66,7 @@ def build(tmp):
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
     shutil.copyfile(ROOT / "tests/fixtures/home_views.g", tree / "tests/home_views.g")
+    shutil.copyfile(ROOT / "tests/fixtures/fs-store/fs_prefix_fork.g", tree / "tests/fs_prefix_fork.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
     def compile(name):

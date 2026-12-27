@@ -10,8 +10,9 @@ The starter already chooses a root's data.
 [Moving Bedrock to G](#track-c-the-core-in-g) has isolated trials for
 [clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup),
 [the two together](#lookup-and-clone-rights-together),
-[slot reservation](#reserving-one-clone-slot) and
-[Space clone admission](#space-clone-admission).
+[slot reservation](#reserving-one-clone-slot),
+[Space clone admission](#space-clone-admission) and
+[installation and charging](#clone-installation-and-charging).
 
 ## Track A. The core under test
 
@@ -156,9 +157,9 @@ and takes a signed result in `x0`. Only the shell prints. No pointer
 crosses this call.
 
 The C caller widens the 32-bit mask. [SSA conversion](../src/sys/compiler/ssa.g)
-currently emits an overflow check even for unsigned widening. The test
-driver rejects any trap block, reference needing relocation or frame over
-64 bytes. That limit is for this leaf alone. It says nothing about the
+currently emits an overflow check even for unsigned widening. For scalar leaves
+the test driver rejects any trap block, reference needing relocation or
+frame over 64 bytes. That limit is for this leaf alone. It says nothing about the
 remaining space on a live service thread's 64 KiB stack.
 
 For example, a Space with READ and DUPLICATE can grant SNAPSHOT. Adding
@@ -321,13 +322,53 @@ flowchart TD
   F -->|"Retry with a free slot"| C
 ```
 
-The grant reaches the caller only on success. Neither path installs
-a handle or charges for a new Space capability. That next step needs
-a bounded way to update the slot, generation, object holds and share
-accounting under the same lock. The live path stays in C.
+This comparison stops at admission. The grant reaches the caller only
+on success, before installing the handle or paying for the capability.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-admit.md)
+
+### Clone installation and charging
+
+The [fourth trial](../bedrock/test/reserve.c) now goes through the
+return from `op_cap_clone`. That production operation is the C reference.
+After the same lookup, rights, reservation and admission checks, the
+shell passes [G](../bedrock/test/clone_install.g) a reference to a private
+64-byte record, the source object index and the granted rights. No
+pointer to Bedrock storage goes in the record.
+
+```mermaid
+flowchart TD
+  A["SNAPSHOT admitted · slot 127 free"] --> B["Shell copies head and counts into 64 bytes"]
+  B --> C["G consumes slot 127 and advances generation"]
+  C --> D["G adds a hold, a snapshot hold and a Space charge"]
+  D -->|"Handle written last"| E["Shell installs slot and updates ancestors"]
+  D -->|"Checked increment fails"| F["Discard record and stop the trial"]
+  E --> H["Compare handle and fixture with C"]
+```
+
+G takes the free-list head, forms the handle and advances the 47-bit
+generation, wrapping to one. It records the object and rights, adds a
+hold and counts SNAPSHOT, SEND and RECV where applicable. Only a Space
+sets the slot's charge bit and adds one to the payer's object count.
+The shell checks the completed handle and grant, writes the slot and
+counts, calls the usual endpoint and holder hooks and adds the object
+cost to each ancestor. The same lock must cover all of this in Bedrock.
+
+The [test compiler driver](../src/tests/compiler.g) checks the reference
+type, field widths and offsets. Arithmetic guards in this one function
+return on failure instead of calling a cell trap handler. G writes the
+handle last. A zero handle after admission is a broken invariant, so the
+shell discards the record and stops the trial. A refused request never
+reaches the installer. Table growth already paid for stays in place.
+
+Tests include an existing Channel receiver record, uncharged Memory,
+Space READ and SNAPSHOT, the largest handle, and two charges across
+generation wrap followed by refusal with a free slot. The trial has
+one writer and no devices. The live path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-install.md)
 
 ### C1. Lean from G
 

@@ -293,26 +293,10 @@ fn done stage int, last int = {
   print "fs: branches stage " stage " groups " fs.publication.groups.len " records " fs.history.len "\n"
 }
 
--- An older Garden's local branch (GRDNBRN1) can't be made from this project.
-fn forked = {
-  use sys.fs
-  let _, rx = channel std.fs.Attach 1
-  var m = fs.Mount { root = rx, filesystem = name (), error = fs.MOUNT_PROJECT, first = 502, last = 601 }
-  m.epoch[0] = 6
-  fs.branch.id = name ()
-  fs.branch.mode = fs.branch.FORK
-  assert fs.restore m std.fs.Ok == std.fs.Denied
-}
-
 fn name -> arr 16 byte = try decode arr 16 byte "weather-branches"
 
 fn main = {
-  let stage = next 5
-  if stage == 5 then {
-    forked ()
-    done stage 5
-    return
-  }
+  let stage = next 4
   let kind = if stage == 0 then sys.fs.MOUNT_PROJECT else sys.fs.MOUNT_COLLECTION
   let worker = mount (name ()) kind stage 100
   match stage {
@@ -322,6 +306,6 @@ fn main = {
     3 => together ()
     _ => finished ()
   }
-  done stage 5
+  done stage 4
   drop worker
 }

@@ -5,6 +5,9 @@ capacity on each store. Each data stack has a fixed address and a guard.
 A touch outside the current grants asks Bedrock for backing RAM.
 Within a grant, Linux handles page faults directly. The value layout and the compiler's stack assignment are described
 in [docs/lang.md](lang.md), section 3.
+The [live-value proposal](lang_plan.md#data-stacks-for-live-values)
+changes when a cell assigns a stack number. It keeps the mapping and
+reclamation rules below.
 
 ## 1) The layout
 
