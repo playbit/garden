@@ -38,7 +38,7 @@ their history was 33 records longer. How much of the difference that
 explains was not measured. Each fork and save ends with SYNC and
 two to three flushes.
 
-A project's first branch also sets 2 MiB aside once, so that a branch can
+A project's first mount also sets 2 MiB aside once, so that a branch can
 be closed on a full disk.
 
 A prefix fork needs a boot of its own. It wrote about 176 KiB more than an
@@ -95,6 +95,9 @@ Flushes and bytes come from a Bedrock with two added counters, in the loop
 of `ostore_host_write` and in `ostore_host_sync`. The bytes of an idle boot
 are taken off. They are what Garden asks Linux to write, not what the Mac's
 SSD writes. The counters are not in the tree.
+
+To repeat all three ways, check out `d3e0594f9`. Later commits have no
+project without branches, and no Garden from then on makes a prefix fork.
 
 ```sh
 gmake build _build/storeverify
