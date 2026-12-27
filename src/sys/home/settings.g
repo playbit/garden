@@ -111,7 +111,7 @@ fn date pane ref files.Browser, narrow bool = {
     if drafting && failed then ui.para "Your offset has not been saved." look.colors.quiet
     ui.box { row = true, gap = 6 } {
       if clock.link.now.status != fs.Missing && look.button 9 "Try Again" true then document.reread (ref clock.link)
-      if !clock.link.now.unsettled && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.link.now.status == fs.Missing) then clock.recreate ()
+      if !document.unsettled (ref clock.link.now) && look.button 7 (joined "Create New With " (zone (wish ()))) (clock.link.now.status == fs.Missing) then clock.recreate ()
       if drafting && look.button 8 "Discard" false then clock.discard ()
     }
     return

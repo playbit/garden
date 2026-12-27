@@ -151,6 +151,12 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   }
 }
 
+fn settled done document.Answer = match done.which {
+  document.CLOCK => clock.answered done
+  document.COLORS => appearance.answered appearance.OURS done
+  _ => appearance.answered appearance.THEME done
+}
+
 fn selection h ref std.gateway.Home, services ref Services, event opt bool = {
   if event then {
     if let link = h.clipboard then {
@@ -253,6 +259,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         }
         recv w.inbox m => ui.handle (try m)
         recv files.answers result => files.answer result
+        recv document.volume.answers done => settled (try done)
         recv projects.events event => {
           if let heard = event then {
             var e = heard
@@ -264,9 +271,6 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv relay.slots[0].asks question => relay.take 0 question
         recv relay.slots[1].asks question => relay.take 1 question
         recv versions.reports report => versions.take report
-        recv clock.link.answers done => clock.answered done
-        recv appearance.sheets[0].link.answers done => appearance.answered appearance.OURS done
-        recv appearance.sheets[1].link.answers done => appearance.answered appearance.THEME done
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
