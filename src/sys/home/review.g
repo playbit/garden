@@ -216,14 +216,14 @@ fn trouble into str, branch str = {
     data.addtext (ref text) r.stopped
     if r.there != worker.Unknown then {
       data.addtext (ref text) " in "
-      data.addtext (ref text) (if r.there == worker.Main then into else if r.there == worker.Source then branch else "this result")
+      data.addtext (ref text) (if r.there == worker.Result then "this result" else whose r.there into branch)
     }
     data.addtext (ref text) ": "
   }
   if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then compare again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => "This file has two saved versions. Open it there, save the one to keep, and compare again."
+    fs.Conflict => "Somebody saved this file meanwhile, or it has two saved versions. If it has two, open it there and save the one to keep. Then compare again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Compare again in a moment."
@@ -347,12 +347,18 @@ fn status v int, into str, branch str = {
 
 fn part p worker.Piece -> str = texts[p.start..p.end]
 
+fn whose v worker.Version, into str, branch str -> str = match v {
+  worker.Main => into
+  worker.Source => branch
+  _ => "This result"
+}
+
 fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   use sys.review
   var out = buffer 128 byte
   let k = row[0].kind
-  let mine = if row[0].first then into else "This result"
-  let theirs = if row[0].first then branch else into
+  let mine = whose row[0].mine into branch
+  let theirs = whose row[0].theirs into branch
   if row[0].asks && row[0].settled then {
     data.add128 (ref out) "Answered"
     return out
@@ -387,8 +393,8 @@ fn item i int, into str, branch str, w int = {
       ui.again ()
     }
     if !open then return
-    let mine = if row.first then into else "This result before"
-    let theirs = if row.first then branch else into
+    let mine = if row.first then into else "Before"
+    let theirs = whose row.theirs into branch
     if row.kind == u32 review.Unread then {
       ui.para (part row.pieces[review.CANDIDATE]) look.colors.text
       ui.para "Open the file below and correct it." look.colors.quiet

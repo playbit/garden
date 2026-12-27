@@ -665,6 +665,10 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str, gate ref members
   }
   let allowed = tree.bindingcheck scope node parent occupied q.mode
   if allowed != fs.Ok then return fs.Reply { status = allowed }
+  if q.op == fs.DELETE && !fs.same q.expected (fs.any ()) then {
+    if !fs.same q.expected (tree.infoat node history.len).revision then return fs.Reply { status = fs.Conflict }
+    if tree.visible tree.nodes[node].child history.len != 0 then return fs.Reply { status = fs.Occupied }
+  }
   if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
   let name = path[start..path.len]
   if journal.current.pinned then {

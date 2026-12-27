@@ -370,10 +370,12 @@ flowchart LR
   record remembers. That covers definitions, bindings, other files and the
   comments that belong to a file. The order of definitions in a file is not
   compared.
-- **Code that a person wrote** is a question when a name in it could mean
-  another definition of the target, the source or the candidate, and one of
-  the two is not in every revision. The answer holds for the text with the
-  meaning it has then, in each comparison that asks.
+- **Code that a person wrote** is a question when a name in it, also one
+  that goes through a `use`, could mean another definition, constructor or
+  builtin of the target, the source or the candidate, and one of the two is
+  not in every revision. A name that starts with `@` has one meaning. The
+  answer holds for the text with the meaning it has then, in each
+  comparison that asks.
 - **The record** names the target, the candidate and the exact source, and
   has the answers. A later save by Ben changes nothing in it. If two
   computers saved it apart, one copy counts, and answers in the other are
@@ -381,19 +383,24 @@ flowchart LR
 - **When the target moves**, publishing returns `Conflict`. `prepare` plans
   what the target gained into the candidate, where a conflict leaves the
   person's bytes in place and asks. The record keeps each such join until
-  the review is published. Only a join still knows what a caller meant
-  when the definition is gone from the target, the source and the
-  candidate. If two computers saved the record apart, the joins of one
-  count. It has room for 16. A longer review goes on as a
-  new one with the candidate's revision as its source.
+  the review is published. Judging compares them too, newest first, for
+  what the first comparison cannot see. That is a change which the target
+  took back and the candidate still has, two names that the candidate has
+  for one definition, and what a caller meant when that definition is gone
+  from the target, the source and the candidate. If two computers saved the
+  record apart, the joins of one count, and only what the joins of the
+  other knew goes unasked. The record has room for 16. A longer review goes
+  on as a new one with the candidate's revision as its source. Settle every
+  question first, because the new review does not have them.
 - **One question can go to a side.** `take` gives it Main's or Ben's text
   and leaves the other edits in the candidate, which is then judged again.
   While the candidate's own file does not parse, it has no side to take and
   waits for an edit.
 - **A review stops** when the two revisions share no save, when a save is
   missing here, or when a file in an input or in what they share has two
-  versions. `sys.review.project.stopped` names the input or file. Nothing
-  joins the candidate then.
+  versions with different bytes. `sys.review.project.stopped` names the
+  input or file, and `sys.review.branch.stopped_in` the side to settle the
+  file on. Nothing joins the candidate then.
 - **Merging the same revision again** finds that the target has it.
 - **The result can run first.** `branch.whole` is the candidate as it was
   read for judging, artwork included. Home

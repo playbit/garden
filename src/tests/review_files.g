@@ -20,7 +20,7 @@ fn main inbox rchan std.fs.Attach = {
   let stage = started ()
   let near = stage % 2 == 0
   fs.journalbase = if near then 0 else FAR
-  var m = fs.Mount { root = inbox, filesystem = try decode arr 16 byte "weather-reviewed", error = (if stage == 1 then fs.MOUNT_PROJECT else fs.MOUNT_COLLECTION), first = 2 + 1000 * stage, last = 1001 + 1000 * stage }
+  var m = fs.Mount { root = inbox, filesystem = try decode arr 16 byte "weather-reviewed", error = fs.MOUNT_COLLECTION, first = 2 + 1000 * stage, last = 1001 + 1000 * stage }
   m.epoch[0] = u64 (stage + 1)
   let mounted = fs.restore m std.fs.Ok
   assert mounted == std.fs.Ok

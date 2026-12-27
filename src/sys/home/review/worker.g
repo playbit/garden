@@ -50,11 +50,14 @@ type Piece = rec
   start int,
   end int
 
--- One item. In the first comparison the two sides are what the target and
--- the reviewed branch have. A later one only asks what a name means now, and
--- its sides are the result as it was and what the target became.
+-- One item. mine and theirs say whose text its two sides are. In the first
+-- comparison they are what the target and the reviewed branch have, and
+-- either can be taken. Another one asks about what the result took in
+-- before.
 type Row = rec
   first bool,
+  mine Version,
+  theirs Version,
   header bool,
   kind u32,
   asks bool,
@@ -209,8 +212,11 @@ fn clear = {
 -- claim on its room, and one that finds none still counts as open. Several
 -- comparisons can have the same question.
 fn gather root ref std.fs.Root, i int = {
+  use sys.review sys.review.record
+  let j = joined i
+  let mine = if j.first then Main else Result
+  let theirs = if std.ap.equal (record.bytes j.took) (record.bytes record.current.source) then Source else Main
   for pass in 0..2 {
-    use sys.review
     for item in review.items {
       let asks = review.asks item
       if asks != (pass == 0) || !asks && i > 0 || asks && known item.key then continue
@@ -219,7 +225,7 @@ fn gather root ref std.fs.Root, i int = {
         more = more + 1
         continue
       }
-      var row = Row { first = i == 0, header = item.header, kind = u32 item.kind, asks = asks, settled = !asks || review.settled item, key = item.key, holds = item.holds }
+      var row = Row { first = i == 0, mine = mine, theirs = theirs, header = item.header, kind = u32 item.kind, asks = asks, settled = !asks || review.settled item, key = item.key, holds = item.holds }
       row.name = keep path true
       let bytes = item.kind == review.Whole && !review.text path
       for side in 0..4 {
@@ -255,12 +261,19 @@ fn file root ref std.fs.Root, i int, side int, path str, out ref Piece = {
   out.end = kept.end
 }
 
+-- What comparison i is of. The first has the inputs as they are now, and
+-- after it come the joins, newest first.
+fn joined i int -> sys.review.record.Join = {
+  use sys.review.record
+  if i > 0 then record.joins[record.joins.len - i] else record.Join { true, record.named sys.review.branch.main, record.current.source }
+}
+
 -- The revision that comparison i has on a side.
 fn selected i int, side int -> buffer 80 byte = {
   use sys.review.record sys.review
   if side == review.CANDIDATE then return record.bytes (record.named review.branch.checked)
-  if i > 0 then return record.bytes (if side == review.TARGET then record.joins[i - 1].had else record.joins[i - 1].took)
-  record.bytes (if side == review.TARGET then record.named review.branch.main else record.current.source)
+  let j = joined i
+  record.bytes (if side == review.TARGET then j.had else j.took)
 }
 
 fn plain bytes str -> bool = {
@@ -319,13 +332,10 @@ fn lent bytes str -> opt cap Memory = {
   if memwrite memory 0 bytes then Some memory else None
 }
 
--- later join has the result and what the target or the source became.
-fn holder -> Version = {
-  use sys.review sys.review.branch sys.review.record
-  let side = branch.stopped_in
-  if side == review.CANDIDATE then return Result
-  let first = if branch.loaded >= 0 then branch.loaded == 0 else record.joins.len == 0 || record.joins[record.joins.len - 1].first
-  if side == review.TARGET then return if first then Main else Result
-  if side == review.SOURCE then return if first then Source else Main
-  Unknown
+-- The version that has the file which stopped the review.
+fn holder -> Version = match sys.review.branch.stopped_in {
+  sys.review.TARGET => Main
+  sys.review.SOURCE => Source
+  sys.review.CANDIDATE => Result
+  _ => Unknown
 }

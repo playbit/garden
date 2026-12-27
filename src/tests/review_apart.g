@@ -8,8 +8,10 @@
 -- the record as another window has it, and with 1 saves it. Regret asks for
 -- a side that the candidate lacks. Other is a candidate that another
 -- computer made. Rename gives the note the name of text 17. Every Start
--- names a new review and Resume opens one by its number.
-type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21
+-- names a new review and Resume opens one by its number. Where is the side
+-- that has the file which stopped the last step. Racing settles while
+-- somebody renames the note. Close is for the candidate's branch.
+type Act = enum#byte Seed#0 | Save#1 | Take#2 | Fork#3 | Start#4 | Prepare#5 | Settle#6 | Judge#7 | Answer#8 | Publish#9 | Resume#10 | Holds#11 | Lacks#12 | Older#13 | Remove#14 | Regret#15 | Hostile#16 | Many#17 | Empty#18 | Other#19 | Choose#20 | Rename#21 | Where#22 | Racing#23 | Close#24
 
 type Line = rec
   act Act,
@@ -18,8 +20,14 @@ type Line = rec
   want int
 
 const CANDIDATE int = 4
+const NAMES str = "Side   Middle Other  Apart  Nested Taken  Named  Called Broken Moved  Undone Stale  Rival  Long   Twice  Raced  Again  East   West   Crowd  "
 
-fn who i int -> str = if i < CANDIDATE then review_restart.who i else if i == 5 then "Side" else if i == 6 then "Middle" else if i == 7 then "Other" else if i == 8 then "Apart" else if i == 9 then "Nested" else if i == 10 then "Taken" else if i == 11 then "Named" else if i == 12 then "Called" else if i == 13 then "Broken" else "Moved"
+fn who i int -> str = {
+  if i <= CANDIDATE then return review_restart.who i
+  var end = 7 * (i - 4)
+  while NAMES[end - 1] == 32 { end = end - 1 }
+  NAMES[7 * (i - 5)..end]
+}
 
 fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
   if i == CANDIDATE then return sys.review.record.current.candidate
@@ -28,7 +36,8 @@ fn place c ref std.fs.Session, i int -> std.fs.FileRef = {
 
 -- Texts 2 and 16 are a note, 17 is a note renamed, and 14 and 15 belong
 -- inside one. 18 is a new sensor, 19 a caller below it, and 20 is no G.
--- Every other one is weather.g.
+-- 21 is 5 with another value of extra, and 22 to 24 are 5 without extra,
+-- and alone, with more or with first. Every other one is weather.g.
 fn path i int -> str = if i == 2 || i == 16 then "notes.txt" else if i == 17 then "kept.txt" else if i == 14 || i == 15 then "notes.txt/more.txt" else if i == 18 then "weather/sensor.g" else if i == 19 then "weather/sensor/deep.g" else "weather.g"
 
 fn words i int -> buffer byte = {
@@ -38,6 +47,11 @@ fn words i int -> buffer byte = {
   if i == 18 then return review_restart.text "fn read -> int = 10\n\nfn trend -> int = 2\n"
   if i == 19 then return review_restart.text "fn show -> int = trend ()\n"
   if i == 20 then return review_restart.text "fn = (\n"
+  if i > 20 then {
+    var some = review_restart.anna "5"
+    review.put (ref some) (if i == 21 then "\nfn extra -> int = 8\n" else if i == 23 then "\nfn more -> int = 8\n" else if i == 24 then "\nfn first -> int = 9\n" else "")
+    return some
+  }
   if i > 13 then return review_restart.text (if i == 14 then "more\n" else if i == 15 then "still more\n" else "much later\n")
   var out = if i == 1 then review_restart.settled () else if i >= 6 && i <= 8 then review_restart.ben () else review_restart.anna (if i == 3 then "6" else if i == 4 then "7" else if i == 9 || i == 5 then "5" else "8")
   if i < 6 || i > 8 then review.put (ref out) "\nfn extra -> int = 7\n"
@@ -48,7 +62,7 @@ fn words i int -> buffer byte = {
   out
 }
 
-fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 16 then "much later" else if i == 17 then "later" else if i == 19 then "trend" else if i > 13 then "more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
+fn sought i int -> str = if i == 1 then "fn extra" else if i == 2 then "later" else if i == 5 then "fn more" else if i == 16 then "much later" else if i == 17 then "later" else if i == 19 then "trend" else if i == 21 then "extra -> int = 8" else if i > 13 && i < 24 then "more" else if i == 12 then "SCALE int = 3" else if i == 13 then "SCALE int = 2" else "fn first"
 
 fn contains text str, part str -> bool = {
   for i in 0..text.len - part.len + 1 {
@@ -57,11 +71,23 @@ fn contains text str, part str -> bool = {
   false
 }
 
+-- Rename the note once a plan has read what the candidate's files are named.
+fn renames grant std.fs.Session = {
+  use sys.review.project std.fs
+  var v = grant
+  trim project.entries
+  while project.entries.len == 0 { yield () }
+  let old = fs.open (ref v) "notes.txt" fs.READ (fs.any ())
+  let folder = fs.lookup (ref v) 1
+  assert (fs.move (ref v) old folder "kept.txt" fs.EXCLUSIVE (project.request ())).status == fs.Ok
+}
+
+-- The last comparison cannot come first.
 fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session, story view Line = {
   var older = buffer byte
   var reviews = 0
   for line in story {
-    use sys.review sys.review.branch std.fs sys.review.project sys.review.record
+    use sys.review.branch sys.review std.fs sys.review.project sys.review.record
     let act = line.act
     print "review: act " (int (byte act)) " " line.branch " " line.other "\n"
     var got = fs.Ok
@@ -97,10 +123,13 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         got = branch.select_more c entry was (branch.joined was now)
       } else {
         let main = place c line.branch
-        got = branch.start c "abcdefghijkl"[reviews..reviews + 1] main now
+        got = branch.start c "abcdefghijklmnopqrstuvwxyz"[reviews..reviews + 1] main now
         reviews = reviews + 1
       }
-    } else if act == Prepare then got = branch.prepare c root else if act == Settle then {
+    } else if act == Prepare then got = branch.prepare c root else if act == Close then {
+      let entry = fs.lookup c record.current.candidate.file
+      got = (fs.delete c entry.file (project.request ())).status
+    } else if act == Settle || act == Racing then {
       let joining = branch.planning == branch.Joining
       while line.other != 1 {
         if !joining then got = branch.retake c root
@@ -108,14 +137,24 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         assert source_review.ask state branch.wanted == 0
         if line.other == 2 then break
       }
+      let other, grant = fs.branch root (place c CANDIDATE).file
+      let renaming = if act == Racing && other == fs.Ok then Some (spawn coro renames (try grant)) else None
       if got == fs.Ok || got == fs.End then got = branch.settle c root
+      if let task = renaming then { let _ = await task }
+      if act == Racing && got == fs.Conflict then got = fs.Ok
     } else if act == Judge || act == Answer || act == Choose then {
       got = branch.look c root
       var opened = 0
       var all = false
-      for i in 0..branch.count () {
+      for n in (if branch.count () > 1 then -1 else 0)..branch.count () {
         if got != fs.Ok then break
+        let i = if n < 0 then branch.count () - 1 else n
         got = branch.load c root i
+        if n < 0 then {
+          assert got == fs.Invalid
+          got = fs.Ok
+          continue
+        }
         if got != fs.Ok then break
         let answered = source_review.ask state (source_review.none ())
         assert answered == 0 || act == Choose && review.outcome == review.Files
@@ -141,7 +180,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       }
       saving = got == fs.Ok
     } else if act == Publish then got = branch.publish c root else if act == Resume then {
-      got = branch.resume c "abcdefghijkl"[line.other..line.other + 1]
+      got = branch.resume c "abcdefghijklmnopqrstuvwxyz"[line.other..line.other + 1]
     } else if act == Older then {
       if line.other == 0 then older = record.write () else {
         assert record.read older
@@ -151,6 +190,8 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       for item in review.items { if review.asks item then review.decide item review.Source }
     } else if act == Other then {
       record.current.candidate = place c line.other
+    } else if act == Where then {
+      assert branch.stopped_in == line.other
     } else if act == Hostile then {
       record.current.source.size = 0
       saving = true
@@ -296,6 +337,7 @@ fn ambiguous story ref buffer Line = {
   add story Save 2 8 0
   add story Take 0 6 0
   add story Prepare 0 0 3
+  add story Where 0 0 0
   add story Start 3 0 0
   add story Prepare 0 0 3
   add story Resume 0 2 0
@@ -437,11 +479,34 @@ fn damaged story ref buffer Line = {
   add story Resume 0 1 7
 }
 
-fn check state ref sys.gateway.State = {
+fn check state ref sys.gateway.State, story view Line = {
   let tx, rx = channel std.fs.Attach 1
   let _ = try spawn prog review_files.main rx
   var root = std.fs.Root { tx }
   var c = fs_client.connected (ref root)
+  tell state (ref root) (ref c) story
+}
+
+-- Tell one story once the gateway has all of its ports.
+fn stage boots rchan sys.gateway.Boot, story view Line = {
+  var state = sys.gateway.State { boots = clone boots }
+  for message in boots {
+    var b = message
+    let portgrant = b.port
+    if b.kind == 7 then state.inspect.instance = b.instance else if b.kind == u32 sys.BootSource then {
+      sys.gateway.sourceport (ref state) (try portgrant)
+    } else if b.kind == u32 sys.BootAgent then {
+      check (ref state) story
+      print "review: passed\n"
+      let tx, rx = std.mailbox.split arr byte (try portgrant)
+      var port = sys.gateway.Output { channel = Some tx }
+      sys.gateway.run state port (Some rx)
+      return
+    }
+  }
+}
+
+fn main boots rchan sys.gateway.Boot = {
   var story = buffer Line
   unnamed (ref story)
   chosen (ref story)
@@ -457,23 +522,5 @@ fn check state ref sys.gateway.State = {
   called (ref story)
   unreadable (ref story)
   damaged (ref story)
-  tell state (ref root) (ref c) story
-}
-
-fn main boots rchan sys.gateway.Boot = {
-  var state = sys.gateway.State { boots = clone boots }
-  for message in boots {
-    var b = message
-    let portgrant = b.port
-    if b.kind == 7 then state.inspect.instance = b.instance else if b.kind == u32 sys.BootSource then {
-      sys.gateway.sourceport (ref state) (try portgrant)
-    } else if b.kind == u32 sys.BootAgent then {
-      check (ref state)
-      print "review: passed\n"
-      let tx, rx = std.mailbox.split arr byte (try portgrant)
-      var port = sys.gateway.Output { channel = Some tx }
-      sys.gateway.run state port (Some rx)
-      return
-    }
-  }
+  stage boots story
 }
