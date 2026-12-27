@@ -40,7 +40,13 @@ const SHARE_EXPORT_RANGE int = 43
 const SHARE_INSTALL_RANGE int = 44
 const WAIT int = 45
 const SNAPSHOT int = 46
+const REVISION int = 47
+const LATE int = 1
 const PATH_MAX int = 4096
+
+-- The branch that every project has. It can be renamed and never closed.
+const MAIN int = 9223372036854775807
+
 const PART int = 2048
 const CHUNK int = 256
 const WINDOW int = 2097152
@@ -148,6 +154,111 @@ fn snapshot root ref Root, file int -> Status, opt Session = {
   Ok, Some s
 }
 
+-- A root whose project has branches names them in one ordinary directory,
+-- its catalogue. A session on it lists, renames and deletes branches as
+-- files. A new branch is a file whose body is a revision, and a review
+-- publishes by replacing the target's body with the revision it checked,
+-- on condition of the entry it compared. The service refuses a body that
+-- leaves out any save the branch already has.
+type Revision = buffer 80 byte
+
+-- What Attach.blob holds to show one branch's files, by its entry's File ID.
+-- The one keeps a failed lookup's zero ID from naming the whole catalogue.
+fn branchview file int -> Digest = {
+  var name = arr 32 byte
+  store name 0 file
+  store name 8 1
+  name
+}
+
+fn branch root ref Root, file int -> Status, opt Session = connect root Ordinary (branchview file) 1
+
+-- One immutable revision, by the digest in descriptor[32..64] of an entry.
+fn exact root ref Root, digest Digest -> Status, opt Session = {
+  var any = byte 0
+  for b in digest { any = any | b }
+  if any == 0 then return Invalid, None
+  let status, s = connect root ReadOnly digest 1
+  return status, s
+}
+
+-- The bytes of the revision that a branch or exact session shows now.
+fn revision s ref Session -> Status, Revision = {
+  let status, bytes = revisionof (call s { op = REVISION })
+  return status, bytes
+}
+
+-- The revision holding every save that two revisions share, for a session
+-- on the whole catalogue. Full means that its bytes would name more than
+-- three saves.
+fn common s ref Session, a str, b str -> Status, Revision = {
+  var q = Request { op = REVISION, offset = a.len, count = a.len + b.len }
+  if a.len == 0 || b.len == 0 || q.count > CHUNK then return Invalid, buffer 80 byte
+  blit q.data[0..a.len] a
+  blit q.data[a.len..q.count] b
+  let status, bytes = revisionof (call s q)
+  return status, bytes
+}
+
+-- The bytes of the revision that a branch shows, by its entry's File ID on
+-- a catalogue session. Devices that worked apart can leave an entry several
+-- assignments. This joins them, and the entry's own digest names just one.
+-- Full means more than three saves, until the next save on the branch.
+fn selected s ref Session, file int -> Status, Revision = {
+  let status, bytes = revisionof (call s { op = REVISION, offset = file })
+  return status, bytes
+}
+
+-- Make a branch select next if it still shows the reviewed revision, named
+-- by the SHA-256 of its bytes. A rename or another change that leaves the
+-- selection alone does not stop it. After a lost reply recover the request:
+-- a second publish finds another selection and refuses.
+fn publish s ref Session, target FileRef, reviewed Digest, next str, request RequestId -> Result = {
+  if request.client == 0 || request.number == 0 then return Result { status = Invalid }
+  var last = any ()
+  loop {
+    let entry = lookup s target.file
+    if entry.status != Ok then return entry
+    let _ = close s entry.file 0 { }
+    let status, bytes = selected s target.file
+    if status != Ok then return Result { status = status }
+    let shown = sha256 bytes
+    for i in 0..32 { if shown[i] != reviewed[i] then return Result { status = Conflict } }
+    if same entry.info.revision last then return Result { status = Conflict }
+    last = entry.info.revision
+    let w = replace s target last
+    if w.status == Conflict then continue
+    if w.status != Ok then return w
+    let wrote, _ = write s w.file 0 next
+    if wrote != Ok then {
+      let _ = close s w.file DISCARD ({ })
+      return Result { status = wrote }
+    }
+    let done = close s w.file SYNC request
+    if done.status != Conflict then return done
+  }
+  Result { status = Offline }
+}
+
+fn revisionof r Reply -> Status, Revision = {
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, bytes
+}
+
+-- The first closed branch after a File ID that has late saves, ones no close
+-- of it had seen, and the revision they make up. Missing says there is none.
+-- Start at zero and pass the last ID on. A closed branch stays closed: create
+-- another with this body to go on from it, which also ends its place here.
+fn late catalogue ref Session, after int -> Status, int, Revision = {
+  let r = call catalogue { op = REVISION, mode = LATE, offset = after }
+  var bytes = buffer 80 byte
+  if r.count < 0 || r.count > 80 then return Damaged, 0, bytes
+  for b in r.data[0..r.count] { push bytes b }
+  return r.status, r.info.file, bytes
+}
+
 fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0
 
 -- Only one caller takes the endpoints. An ambiguous send or receive drops
@@ -169,7 +280,21 @@ fn exchange s ref Session, q Request, prefix str -> Reply = {
   Reply { status = (if s.busy then Busy else Offline) }
 }
 
-fn call s ref Session, q Request -> Reply = exchange s q ""
+-- Most calls have no prefix. Sending directly keeps each one small.
+fn call s ref Session, q Request -> Reply = {
+  if q.op == PATH_PREFIX then return Reply { status = Invalid }
+  if let tx = s.tx then if let rx = s.rx then {
+    s.busy = true
+    if send tx q then if let reply = recv rx then {
+      s.tx = Some tx
+      s.rx = Some rx
+      s.busy = false
+      return reply
+    }
+    s.busy = false
+  }
+  Reply { status = (if s.busy then Busy else Offline) }
+}
 
 type Result = rec status Status, file Token, info FileInfo
 
@@ -255,6 +380,12 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
 }
 
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s { op = DELETE, file = file, request = request })
+
+-- Delete a file that still is at the revision that was read, by its bytes,
+-- place and name. Conflict means that it changed. A recursive delete would
+-- take what is inside along, so Occupied refuses that.
+fn delete_exact s ref Session, file Token, expected Token, request RequestId -> Result = if same expected (any ()) then Result { status = Invalid } else result (call s { op = DELETE, file = file, expected = expected, request = request })
+
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s { op = LOOKUP, offset = id })
 
@@ -272,7 +403,28 @@ fn wait s ref Session, target FileRef, seen Token -> Status = {
   r.status
 }
 
+-- Ask for the wait and leave its reply to the caller, who may receive it
+-- beside other things. Give it a session that nothing else uses, and take the
+-- reply from s.rx before any other call, which would take it for its own.
+fn follow s ref Session, target FileRef, seen Token -> bool = {
+  if let tx = s.tx then {
+    s.busy = send tx Request { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
+    s.tx = Some tx
+  }
+  s.busy
+}
+
 fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file = parent })
+
+-- Sleep until list would give other entries than this open listing does: a
+-- file came, left, or has another name. An edit to a file here ends no wait,
+-- and neither does anything deeper down. An alias that led to this folder and
+-- has another target now ends it too. Ok means list again. Missing means that
+-- the folder is gone. Otherwise the same as wait.
+fn waitlist s ref Session, iterator Token -> Status = {
+  let r = call s { op = WAIT, file = iterator }
+  r.status
+}
 
 -- Reverse lookup pins the physical entries representing this blob within the
 -- session grant. Use next and close just as for a directory listing.

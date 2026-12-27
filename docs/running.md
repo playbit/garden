@@ -1960,6 +1960,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2347,8 +2348,8 @@ restarts, migrations, model admission and Home. It compares normalized
 benchmark and model output, panel checks, frame hashes and Sketch pixels
 across targets. See the separate reports in
 `_build/native/corpus/{,web/}results.json`. Executed cases also count as
-linked. Four build refusals compare complete diagnostics for a loan
-across cells, two persistent program launches and the 65th stack.
+linked. Three build refusals compare complete diagnostics for a loan
+across cells and two persistent program launches.
 The raw frontend comparison below covers check-only inputs.
 
 Both profiles use the Mac runner. The web runs use the private browser
@@ -2638,19 +2639,83 @@ including windows offscreen.
 After `gmake`, run `python3 tests/home-views.py --out /tmp/views` for a
 walk through [several versions of one project](home.md#several-versions-of-one-project)
 with screenshots. [The fixture](../tests/fixtures/home_views.g) gives the
-real Home the Main, Draft and exact revision that
-`tests/branch-identity.py` checks without a display. Draft answers a
-second late. The run draws in Draft while Main is open, opens both of
-its aliases, edits the note in both versions, then copies and opens
-links through Garden's session clipboard. After a restart it compares every
-pixel and both notes. In the third boot a new branch has the name Draft.
-The old link must open nothing, and an open that outlives its grant must
-not show a window. A message written on Draft must be there after the
-restart renames the branch and the conversation, stay readable once the
-branch is gone, and never show on the branch that took its name. It runs offscreen and leaves the Mac's clipboard alone.
+real Home the root of one project with a drawing, a note and two aliases,
+and holds each open in Draft for a second. Everything else happens in
+Home. The run starts Draft from Main and opens Main's revision from a
+link. It draws in Draft while Main is open, opens both of its
+aliases, edits the note in both versions, then copies and opens links
+through Garden's session clipboard. A branch called Anna gets a file from
+another session, which its open page must show without a click.
+
+After a restart it renames Draft and the conversation, and compares every
+pixel and both notes. The revision link still opens, though no branch
+shows that revision any more. In the third boot it closes that branch and starts
+another called Draft. The old link must open nothing, the conversation
+must stay readable and never show on the new branch, and a drawing whose
+branch closes while it opens must not show a window. The run takes about
+two minutes, is offscreen and leaves the Mac's clipboard alone.
 
 `./run.sh incognito=1 _build/tests/home_links.g.bin` checks every link
 cut short and every second spelling of a number. Expect `home_links: ok`.
+
+### Reviewing a branch in Home
+
+After `gmake`, run `python3 tests/home-review.py --out /tmp/review` for
+[a review](home.md#several-versions-of-one-project) of Anna's branch into
+Main, with screenshots. [The fixture](../tests/fixtures/home_review.g) is
+a project where both changed `weather.SCALE` and `notes.txt`. Anna saves
+again once the review exists, which must not change it. One question is
+answered before a restart. After it the note is edited in the result,
+Main changes, the review compares again and Main gets the result. Anna's
+newer save must still be outstanding.
+
+`./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
+on for the cells that review and run. Expect `home_relay: ok`.
+
+### Settling saves made apart in Home
+
+After `gmake`, run `python3 tests/home-apart.py --out /tmp/apart` for
+[files with several versions](home.md#several-versions-of-one-project) and
+for saves that reach a closed branch. [The fixture](../tests/fixtures/home_apart.g)
+writes the saves of four computers into journals of their own and brings
+their records together while Home runs, which no peer connection does here.
+Two texts, a file in a folder, a file that is no text and a drawing are each
+settled by keeping one version or by a save in the text editor. A third
+version arrives after the person chose, and that older choice must not
+replace it. The branch must then be read for a run and reviewed. After a
+restart the late saves must still be reported, and no more once a branch has
+them.
+
+### A project on an installed Garden
+
+After `gmake`, run `python3 tests/home-project.py --out /tmp/project`. It
+installs Garden on a disk of its own and then only presses and types in
+Home. It makes a project, starts a branch, edits a function in it and in
+Main, and runs both versions side by side. It opens a review with one
+question, restarts Garden, answers, runs the result, finishes the review
+and runs Main. The run is offscreen and stops at any fault.
+
+With `--package _build/release/Garden.app`, the disk is the one that
+Garden.app gives a person. Make it with `host/macos/package.sh`. Otherwise
+the scenario builds this checkout's desktop on the disk first, in 4 GiB.
+Home runs in the 2 GiB that Garden.app has. The disk lies outside the
+checkout, as a normal profile does. One inside it gets no lasting build
+key, and Garden then starts no program that it built.
+
+### An agent in a project's branch
+
+After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
+installs Garden as above, makes a project and a branch, and acts as the
+[agent](home.md#agents-in-a-projects-branch) through `garden mcp project`,
+the tools that the agent service gives one. No model runs. Before the
+grant every request must be refused. After Let Agents Edit the test reads
+`app.g`, has a stale save refused, saves over the person's newer one in
+an open Text Editor, and moves files of one piece and of 256 KiB. The
+grant must outlive a rename and a restart, and end with Stop Agents and
+with the branch.
+
+`tests/home-views.py` runs [the checks of the grant
+alone](../tests/fixtures/home_agents.g).
 
 ### Editing a supplied text file
 
@@ -2673,7 +2738,7 @@ and paste stay within this window.
 
 The [supplier](../src/tests/text_editor/window.g) creates the file and passes
 two sessions rooted there, its filesystem and file IDs, a display name, the
-scene connection and a close channel to
+scene connection and a channel for what it asks of the editor to
 [`sys.text_editor.main`](../src/sys/text_editor.g). The filesystem grant
 also covers descendants. Only supply a file whose subtree may be shared.
 One session handles reads and conditional writes. A second, read-only
@@ -2684,9 +2749,11 @@ the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
 
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
-tabs and LF. It refuses aliases, concurrent content heads, binary data,
-CRLF and oversized files. A successful save means the synchronous close
-succeeded. After disconnection reopen to check the outcome.
+tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
+file with several saved versions opens with the one that its supplier
+passes, and a save replaces the versions that were there then. A successful
+save means the synchronous close succeeded. After disconnection reopen to
+check the outcome.
 
 Run the [two-program test](../src/tests/text_editor.g) without a display.
 
@@ -2831,7 +2898,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[clone, lookup, combined and reservation trials](bedrock_plan.md#reserving-one-clone-slot)
+[capability trials through drop](bedrock_plan.md#capability-drop-and-uncharging)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -2857,7 +2924,25 @@ The fourth trial checks the reservation decision at every table size,
 then compares the resulting slots, receiver records, charges and refusal
 counters with the fixture. Look for separate timings for a free slot
 (`free`), machine memory refusal (`room`) and one step of table growth
-(`grow`), followed by `reserve comparison passed`.
+(`grow`). The same executable continues through Space admission. It
+checks exact fits, payer and parent shortfalls, a busy stack owner,
+Memory clones that skip the check and retries after growth. Look for
+`admit` (exact fit), `short` (payer one byte short) and `grown_short`
+(parent one byte short after growth).
+
+The `snapshot` and `memory` groups time complete clones.
+Each runner fills 32,766 slots, checking each handle and comparing
+the final state with an independent prediction. The trial also checks
+generation wrap, Channel counts and the receiver record, a Space READ
+charge, refusal after two charges and a checked counter overflow in the
+private G record.
+
+The final groups, `drop_snapshot` and `drop_memory`, drop 32,766 clones
+in index order. The fixture checks the reversed free list, remaining
+source and share counts. Directed cases also cover dropping a stale
+handle before and after reuse, dormant reservations, last writers and
+Channel close signals. Look for `reserve comparison passed` after all
+ten groups.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the
@@ -3033,10 +3118,49 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
-Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions)
-in one boot. A test gateway gives the Source cell Weather 100, A3 and B2.
-It checks the plan, the question about the scale, a decision that lapses
-when the candidate changes, and candidates that do not check or parse.
+Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions).
+A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
+plan, the question about the scale, a decision that lapses when the
+candidate changes, and candidates that do not check or parse. One project
+shows every kind of item a review can list. The machine has
+2,048 MiB. After the reviews the test imports `src/` and builds a program,
+which needs the memory that they used.
+
+Four more starts share a disk. Two computers hold the same project and
+meet through its records alone. The first plans a review of B2 on a
+candidate branch and loses power. The second finds the same questions,
+settles them, is refused because Main moved, compares again and
+publishes. Main then follows both sides, also after a second review that
+keeps its own bytes. The last start has no filesystem and launches the
+reviewed program by hash with Ben's edited icon. No Mac directory is read.
+
+Run `python3 tests/review-run.py` for
+[running a result before it is published](m6.md#running-files-that-home-sends).
+A test program in Home's place reviews Ben's work through the shipped
+gateway, Source and init. It runs the result, edits the candidate, runs the
+same bytes again and then the edited ones, also as a selection of two
+pieces. Main as it is runs beside them. A program whose own code does not
+check cannot run. Source's main, sessions, installed roots and pins stay
+as they were, and what Home may not ask for is refused.
+
+[Another program](../src/tests/review_apart.g) tells what can go wrong as
+a list of acts: people who save meanwhile or remove a file, a change that
+a save dropped, questions given to one side, an older copy of the record,
+power lost between two saves, a candidate from another computer and inputs
+that cannot be compared. It writes the other computer's files itself.
+[A second list](../src/tests/review_joins.g) has what only a join still
+knows, a file renamed while a plan is being written and a Main that cannot
+be planned. [A third](../src/tests/review_long.g) has more joins than a
+review can keep, and goes on in a new review.
+
+Run `python3 -B tests/review-gardens.py` to begin a review on one Garden and
+finish it on another. Each has a disk of its own, and Ben's starts empty. A
+stand-in for Home mounts the project on its own records and links it over the
+peer port that `peer=` gives it. Only that link carries anything between the
+two. Anna plans the review, and it reaches Ben. Both are cut. While they are
+apart Ben answers the questions and Main moves on Anna's side. When they meet
+again Ben is refused, compares once more and publishes. Reopened without a link,
+both disks show the same Main, the same files and the same finished review.
 
 Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
 Three boots use one disposable disk and no NIC. Install two Source pins,
@@ -3438,11 +3562,13 @@ python3 -B tests/fs-wait.py
 A second cell with a read-only grant follows a file while the first saves
 it, saves a burst, renames it, deletes it and creates another at its name.
 Another wait follows an alias through an edit and a new target.
+Waits on folders end when an entry comes, leaves, gets another name or goes
+with its folder, and when an alias leads to another folder.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
-a wait in each of the other nine sessions. The test first adds up the
-compiler's stack report, since a session without a data stack would end
-the service. It then brings a page fault for every installed inbox and an
+a wait in each of the other nine sessions. A session that finds no data
+stack would end the service, so [this one](../src/tests/fs_tight.g) keeps 16
+of the 64 out of reach. The test also brings a page fault for every installed inbox and an
 attachment on both roots at once, with every session waiting for a held
 transfer, as running out of channel records would end it too. `tests/fs-peer.py` covers a
 merge from another machine and `tests/vault-membership.py` sign-out.
@@ -3456,6 +3582,8 @@ On an Apple silicon Mac, run from the repository root.
 gmake
 gmake _build/storeverify
 python3 -B tests/fs-peer.py
+python3 -B tests/fs-replicas.py
+python3 -B tests/fs-together.py
 ```
 
 For a new plain project choose a random nonzero 16-byte selector once
@@ -3472,7 +3600,54 @@ and transport at both ends. Nothing on it proves who wrote a record, so it is
 not a shared project with several enrolled writers. That needs the signed
 [membership](file_system.md#membership-and-epochs-step-7-design) flow.
 
-The project test sends Weather to an empty recipient and to a peer with
+`tests/fs-replicas.py` is the acceptance test for people working on the same
+project. Alice's disk has Weather, with [branches](file_system.md#branches-of-a-project) Main, Anna
+and Ben, and a private Clock. Ben starts with an empty disk. Carol's is a copy
+of his. All branches arrive over one link.
+
+The programs wait for files and never poll. They cover one writer alternating
+between two branches, two offline advances of Main, a resolution, Carol's edit
+that arrives after it through Ben, and an outdated revision offered for Main.
+A program reads each save whole before it goes on. It compares the list of
+saves with what the branch's revision follows, whatever else the disk holds.
+
+A closed branch stays closed. While they are apart, Alice closes Anna and gives
+a new branch that name. Ben, who doesn't know, saves on the old one and renames
+it. Once they meet, the old one is closed on every disk, and a link to it leads
+nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
+goes on from it with another save, on a branch named Recovered. The others
+wait for the list of branches to change and see it come.
+
+The story runs three times: in order, with a guest cut at five points, and
+with a transport that offers the newest record first and every record twice,
+to an owner that is sometimes busy and loses contents once. All three disks
+must then show the same after a restart, and hold the same records but for one
+that Carol has yet to get. Writers the operator did not name are neither
+offered nor admitted.
+
+In another story Alice's disk is full and gives up the files of branches she
+closed, one of them renamed by Ben while she saved on it. Carol is new and
+still gets the project from her. Ben was away, had saved on one of the branches
+and published the other. Once he is back, Alice and Carol can read all that
+Main and Recovered show. Dora gets the project from Alice too, but the link
+ends before the closes, and Erin's peer wrongly says that Main's files were
+given up. Neither can end up with a Main that can't be read.
+
+`tests/fs-together.py` checks [what must stay together](file_system_plan.md#what-must-stay-together)
+when three people work apart on one weather station. No link has the station's
+own program beside it. The program runs later, on one device at a time.
+
+| Case | What every disk must show |
+|---|---|
+| Alice moves the station, Carol renames the file with its position, and all three pick a color | The move and the rename both hold. The colors compete, in the same order everywhere. |
+| Each publishes a calibration of two files | A reader takes the selection that the entry shows, whole. Carol's late one has a lower clock than Ben's choice and doesn't replace it. The others can still be read, also after one was chosen. Joined file by file they would make a calibration that nobody measured, and the test shows that too. |
+| Alice renames a unit, and the others add rules with its old name | No file conflicts and the rules are wrong until the program compares the revisions, corrects the rules and publishes. |
+
+Carol's work arrives late, before the merge on Alice's disk and after it on
+Ben's. The story runs in order, with a guest cut while it receives, and
+reversed with every record repeated.
+
+`tests/fs-peer.py` sends Weather to an empty recipient and to a peer with
 its first two edits. The owner also writes Clock to the default filesystem
 using the same File ID and request number. It checks the wire for Clock's
 name and epoch, sees an edit withheld for its missing parent, reconnects and
@@ -3483,8 +3658,8 @@ reopens the changed bytes and maps the original. It also covers empty, 32, 64,
 turns on one file while the link stays open. One of their saves is 700,000
 bytes.
 
-The remaining harness seeds a 256 MiB disk, forks it, and boots the two writable
-branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
+The rest of `tests/fs-peer.py` seeds a 256 MiB disk, forks it, and boots the
+two writable branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
 filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
@@ -3508,14 +3683,15 @@ pulling. Name an earlier mount, or a third person whose edits this link
 relays, by those digits on both sides. The value holds 231 bytes. Use fresh
 disjoint birth ranges on writable boots. Only the receiving end checks the
 range: a send grant hands over every record of its writer in the scope, with
-the contents that the record names. The trusted host chooses both ports and
+the contents that the record brought. The trusted host chooses both ports and
 grants. When both ends have nothing left to send, each transport prints
 `fspeer: in step` with the records that wait and those refused. A record that
 keeps waiting follows a save whose writer no grant names, usually an earlier
-mount.
+mount. A refused one can need contents of such a save, after a full disk
+[gave them up](kvts.md#paired-filesystem-link). Name the writer on both ends then.
 
-The test boots both disks again with the ordinary filesystem protocol.
-It compares every visible row, conditional token, body head and index entry,
+`tests/fs-peer.py` boots both disks again with the ordinary filesystem
+protocol. It compares every visible row, conditional token, body head and index entry,
 checks both writers' bodies and opens the copied external alias with
 the target filesystem offline. For power cuts it builds a temporary copy of
 the same owner with stop points, kills the VM at the selected point, inspects
@@ -3528,16 +3704,44 @@ fixture derives every conditional revision and names the original assignment
 for every body head. Additional boots exercise full-width writable grants,
 the missing-role diagnostic and local client admission on a damaged archive.
 
+### Projects with branches
+
+Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
+mount a project's catalogue. Without `:branches` the same project shows
+just the files of its branch Main, and no session there reaches another
+branch. Any boot can use either selector, for a new project and for one
+from before projects had branches. One File ID interval serves all
+branches. A [paired link](#paired-filesystem-sync) carries them to another
+disk.
+
+`tests/fs-local.py` boots these fixtures, each over several cold starts of
+its own disk. In [fs_project_branches](../tests/fixtures/fs-store/fs_project_branches.g)
+one writer alternates between two branches and a pin reopens. In
+[fs_branch_merge](../tests/fixtures/fs-store/fs_branch_merge.g) a review
+merges two branches across a rename and a lost reply. In
+[fs_branch_offline](../tests/fixtures/fs-store/fs_branch_offline.g) two
+devices work apart and take each other's records in opposite orders.
+[fs_branch_records](../tests/fixtures/fs-store/fs_branch_records.g) offers
+the service malformed, hostile and concurrent records.
+[fs_branch_collect](../tests/fixtures/fs-store/fs_branch_collect.g) saves
+more on closed branches than its disk holds, then fills the disk and
+closes more. [fs_branch_prefix](../tests/fixtures/fs-store/fs_branch_prefix.g)
+sweeps a project that an older local branch shares files with.
+[fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
+what refused saves and copies leave behind.
+`tests/fs-peer.py` mounts an existing project through Init. For one
+fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
+
 ### Local project branches
 
-Use `/apps/fsbranch.g.bin` as the filesystem owner with an **existing**
-standalone project. For the first boot choose a fresh random branch ID
-(32 lowercase hex digits, excluding the all-zero ID) and pass
-`fsids=project:PROJECT:fork:BRANCH:first-last`. For later boots use
+To open a branch that an older Garden forked, use `/apps/fsbranch.g.bin`
+as the filesystem owner and pass
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
 interval for a boot without births. Use one disjoint File ID ledger for
 the whole project across all branches and writable replicas. Keep the
 branch selector alongside any FileRef that must resolve on that branch.
+There is no way to make a new one. Give the project
+[branches](#projects-with-branches) instead.
 
 To read the original common state after either side advances, boot with
 `fsids=project:PROJECT:base:BRANCH` and the same branch owner. This
@@ -3545,20 +3749,16 @@ read-only mount selects exactly the verified trunk prefix. The original
 FileRefs, alternatives and receipts from that prefix remain available.
 WAIT and edits return Denied. Both histories have the same audience.
 
-The fork retains the verified trunk through the last complete publication.
-Each mount rebuilds the shared prefix and its own suffix. Creation commits
-before clients enter. If a reply is lost or the service dies during a
-fork boot, explicitly reopen that ID to check the result. A repeated fork
-refuses an occupied ID. A branch is local to the project audience. Use
-a separate filesystem when access differs. Paired sync, branch deletion
-and pruning are unavailable for these histories.
+Each mount rebuilds the shared prefix and the branch's own suffix. Paired
+sync, branch deletion and pruning are unavailable for these histories.
 
 `tests/fs-peer.py` selects both histories through Init and checks independent
 receipts for the same Weather replacement. `tests/fs-local.py` boots the
 [branch fixture](../tests/fixtures/fs-store/fs_local_branch.g) five times
-on one disk. It exercises simultaneous tips, an alias, separate births,
-orphan suffix and damaged prefix checks, and cold reads of the branch
-and its shared base after both histories advance.
+on one disk. It exercises simultaneous tips, an alias, separate births, a
+damaged prefix check, and cold reads of the branch and its shared base
+after both histories advance. Both make the fork with
+[fs_prefix_fork](../tests/fixtures/fs-store/fs_prefix_fork.g).
 
 `tests/fs-replica-timing.py` times an edit on one Garden until a program on
 another has read and checked it, in both directions. It runs both guests on

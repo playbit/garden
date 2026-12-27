@@ -57,15 +57,15 @@ fn parserow wire str, fsid arr 16 byte, unnamed bool -> bool = {
 
 fn readrow wire str, fsid arr 16 byte -> bool = parserow wire fsid false
 
-fn loadrow k str, pos int, size int, unnamed bool -> std.fs.Status, int = {
+fn loadrow k str, pos int, size int, extent int, unnamed bool -> std.fs.Status, int = {
   use std.fs
   var wire = arr ROW_MAX byte
   if size - pos < ROW then return fs.Damaged, 0
-  let fixed = archive.readexact k pos wire[0..ROW] size
+  let fixed = archive.readexact k pos wire[0..ROW] extent
   if fixed != fs.Ok then return fixed, 0
   let n = ROW + int (load u16 wire 136) + int (load u16 wire 138)
   if n > ROW_MAX || n > size - pos then return fs.Damaged, 0
-  let variable = archive.readexact k (pos + ROW) wire[ROW..n] size
+  let variable = archive.readexact k (pos + ROW) wire[ROW..n] extent
   if variable != fs.Ok then return variable, 0
   if !parserow wire[0..n] filesystem unnamed then return fs.Damaged, 0
   return fs.Ok, n
@@ -87,20 +87,21 @@ fn replay k std.fs.Digest, size int -> std.fs.Status = {
   let first = load int header 88
   let mode = load int header 96
   if request.client == 0 || request.number == 0 || receipt grant request != 0 || stamp.serial != u64 (history.len + 1) then return fs.Damaged
-  if count < 1 || count > tree.NODES - tree.nodes.len || first < 2 || count - 1 > 9223372036854775807 - first then return fs.Damaged
+  let spare, _ = tree.spare 0
+  if count < 1 || count > spare || first < 2 || count - 1 > 9223372036854775807 - first then return fs.Damaged
   if scope < 0 || parent < 0 || !copies.modevalid mode || u64 mode & u64 fs.COPY_SHALLOW != 0 && count != 1 then return fs.Damaged
   let last = first + (count - 1)
   for node in tree.nodes { if node.id >= first && node.id <= last then return fs.Damaged }
   trim copies.rows
   var pos = HEADER
   for i in 0..count {
-    let result, n = loadrow k pos size false
+    let result, n = loadrow k pos size size false
     if result != fs.Ok then return result
     if copies.rows[i].info.file != first + i then return fs.Damaged
     copies.rows[i].info.revision = stamp
     pos = pos + n
   }
-  if pos != size || !copies.room first count 9223372036854775807 then return fs.Damaged
+  if pos != size || !copies.room 0 first count 9223372036854775807 then return fs.Damaged
   let occupied = tree.child parent copies.rows[0].name
   if copies.destcheck scope parent occupied mode != fs.Ok then return fs.Damaged
   var saved = Saved { grant = grant, op = fs.COPY, request = request }

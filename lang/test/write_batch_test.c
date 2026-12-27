@@ -143,9 +143,17 @@ void cell_msg_recv(int64_t endpoint, uint64_t credits) {
     fail("unexpected receive", __LINE__);
 }
 
-void cell_stack_idle(uint32_t k) {
+uint64_t cell_stack_used;
+uint64_t cell_stack_stale;
+
+void* cell_stack_activate(uint32_t k, uint64_t size) {
     (void)k;
-    fail("unexpected stack release", __LINE__);
+    (void)size;
+    fail("unexpected use of a stale stack", __LINE__);
+}
+
+void cell_stack_offer_free(void) {
+    fail("unexpected offer of free stacks", __LINE__);
 }
 
 static void check_payload(void) {

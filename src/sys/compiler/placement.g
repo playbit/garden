@@ -822,6 +822,14 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> u32 = {
   earliest
 }
 
+-- What encloses a block being placed: its stacks have their own numbers,
+-- and a temporary it holds to its end is none of the outer statement's.
+type Outside = rec
+  site int,
+  used u64,
+  peak int,
+  held int
+
 -- An initializer joins its global before entering statement one.
 -- Only a temporary stack already lasts through the statement.
 -- A named stack cannot be held for an indirect borrow.
@@ -834,7 +842,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   var depth = 0
   var pending = buffer u64
   var held = 0
-  var boundary = 0
+  var outside = arr 64 Outside
+  var nested = 0
   for i in int first - 1..t.uses.len {
     let site = t.uses[i]
     t.statement = site.statement
@@ -843,20 +852,35 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     match site.kind {
       instance.Suspension => { }
       instance.EnterBlock => {
-        t.uses[i].stacks = used
-        t.uses[i].ordinal = u32 boundary
-        t.uses[i].ty = u16 (copy peak)
-        boundary = i + 1
+        outside[nested] = Outside { i, used, copy peak, held }
+        nested = nested + 1
         used = 0
         peak = 0
+        var name = tree.nodes[int site.ordinal].a
+        var list = t.items[int id].a
+        while list != 0 {
+          let part = t.items[int list]
+          let kept = lending.kept tree (if name != 0 then name else site.ordinal)
+          if kept && !instance.borrows t part.a then {
+            layout t tree fields values part.a
+            if t.error.len != 0 then return
+            if values[int part.a].shape != FIXED then {
+              used = used | u64 1 << u64 (copy peak)
+              peak = copy peak + 1
+            }
+          }
+          name = tree.nodes[int name].next
+          list = part.b
+        }
       }
       instance.LeaveBlock => {
-        if boundary != 0 then {
-          let saved = t.uses[boundary - 1]
-          t.uses[boundary - 1].stacks = u64 (copy peak)
-          used = saved.stacks
-          peak = int saved.ty
-          boundary = int saved.ordinal
+        if nested != 0 then {
+          nested = nested - 1
+          let outer = outside[nested]
+          t.uses[outer.site].stacks = u64 (copy peak)
+          for j in outer.held..held { pending[j] = 0 }
+          used = outer.used
+          peak = outer.peak
         }
       }
       instance.Inplace => types.detail t 13 "unbound temporary handle" 0 0 (u32 site.ty)
@@ -1239,10 +1263,14 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
+    let copies = instance.copies_parameters q f
     var peak = 0
+    var formal = tree.nodes[int tree.definitions[int f.member].node].a
     var param = signature.a
     while param != 0 {
       let item = t.items[int param]
+      let kept = copies || lending.kept tree formal
+      formal = tree.nodes[int formal].next
       layout t tree fields values item.a
       if t.error.len == 0 then channels t tree fields values seen item.a
       if t.error.len != 0 then {
@@ -1250,7 +1278,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
         param = item.b
         continue
       }
-      if values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
+      if kept && values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
     if index == 0 then q.entry_stacks = peak
@@ -1263,37 +1291,16 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
   }
 }
 
--- Static calls run above all stacks used by their callers.
--- The graph limit is diagnosed at the deepest function, after
--- checking the individual binding sites in every body.
--- With only global stacks there is no offending function.
-fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, graph slice instance.Vertex, order slice u16, sites slice instance.Call = {
-  var peak = 0
-  var member = types.NO_MEMBER
-  var initial = 0
-  if q.functions.len != 0 && graph[int q.functions[0].vertex - 1].effects & instance.SUSPENDS == 0 then initial = q.entry_stacks
-  for i in 0..order.len {
-    let index = int order[order.len - 1 - i]
-    let f = q.functions[index]
-    let v = graph[int f.vertex - 1]
-    q.functions[index].suspends = v.effects & instance.SUSPENDS != 0
-    if f.started || v.effects & instance.SUSPENDS != 0 then continue
-    let base = if v.initializer != 0 && f.base < initial then initial else f.base
-    let top = base + f.stacks
-    if top > peak then {
-      peak = top
-      member = f.member
-    }
-    for edge in sites[f.first..f.end] {
-      if edge.target == 0 || u32 edge.caller != f.vertex || tree.nodes[int edge.node].kind == parse.Prefix then continue
-      let target = ref q.functions[int edge.target - 1]
-      if target.base < top then target.base = top
-    }
+-- Values take their data stacks as the program runs. Only the globals,
+-- which hold theirs from the start, are counted for the whole program.
+fn finish q ref instance.Queue, t ref types.Table, graph slice instance.Vertex = {
+  for i in 0..q.functions.len {
+    q.functions[i].suspends = graph[int q.functions[i].vertex - 1].effects & instance.SUSPENDS != 0
   }
-  if q.globals + peak > input.STACKS then {
-    t.member = member
+  if q.globals > input.STACKS then {
+    t.member = types.NO_MEMBER
     t.statement = 0
-    t.subject = u32 (q.globals + peak)
-    types.reject t 26 "program needs more than 64 data stacks"
+    t.subject = u32 q.globals
+    types.reject t 26 "more than 64 globals on stacks"
   }
 }

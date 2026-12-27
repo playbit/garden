@@ -1,14 +1,16 @@
 -- Run the existing filesystem against this named program's private
--- record store. No invitation, network, vault or device grants.
+-- record store. No invitation, network, vault or device grants. branches
+-- makes it a project: its root is then the catalogue of its branches.
 type Start = rec
   root rchan std.fs.Attach,
   id arr 16 byte,
   first int,
   epoch std.fs.Epoch,
+  branches bool,
   requests rchan Request
 
 fn main start Start = {
-  var m = fs.Mount { root = clone start.root, filesystem = start.id, first = start.first, last = start.first + fs.tree.NODES - 1, epoch = start.epoch }
+  var m = fs.Mount { root = clone start.root, filesystem = start.id, first = start.first, last = start.first + fs.tree.FILES - 1, epoch = start.epoch, error = (if start.branches then fs.MOUNT_COLLECTION else 0) }
   let status = fs.restore (ref m) std.fs.Ok
   let requests = clone start.requests
   let _ = spawn coro serve requests

@@ -262,6 +262,11 @@ fn waiting grant std.fs.Session, info std.fs.FileInfo -> std.fs.Status = {
   std.fs.wait s std.fs.FileRef { info.filesystem, info.file } info.revision
 }
 
+fn listening grant std.fs.Session, l std.fs.Token -> std.fs.Status = {
+  var s = grant
+  std.fs.waitlist s l
+}
+
 -- No service request wakes the old sessions after sign-out. Those asleep in
 -- a wait are refused and the idle ones close. Then reacquire every file
 -- handle from the new selection.
@@ -275,7 +280,11 @@ fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
     var session = try fresh
     let file = fs.lookup session 1
     assert file.status == fs.Ok && (fs.info session file.file).info.file == 1
-    if i % 2 == 0 then sessions[i] = Some session else waits[i] = Some (spawn coro waiting session file.info)
+    if i % 2 == 0 then sessions[i] = Some session else if i % 4 == 1 then {
+      let l = fs.list session file.file
+      assert l.status == fs.Ok
+      waits[i] = Some (spawn coro listening session l.file)
+    } else waits[i] = Some (spawn coro waiting session file.info)
   }
   yield ()
   let full, _ = fs.session root

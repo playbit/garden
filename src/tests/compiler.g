@@ -17,13 +17,31 @@ fn sendbytes reply wchan arr byte, bytes str = {
   }
 }
 
--- Each trial has a distinct scalar calling convention.
+-- Installation and drop both borrow a private record of two u64
+-- and twelve u32 fields. Check all offsets and scalar arguments.
+fn record_signature sig ref sys.compiler.input.Signature, t ref sys.compiler.layout.Table -> bool = {
+  use sys.compiler.input sys.compiler.layout
+  if sig.stacks != 0 || sig.n != 3 && sig.n != 4 || sig.result != input.UNIT then return false
+  for i in 1..sig.n { if sig.params[i] != input.U32 then return false }
+  let arg = t.types[sig.params[0]]
+  if arg.kind != layout.REF then return false
+  let record = t.types[t.fields[arg.first].ty]
+  if record.kind != layout.RECORD || record.size != 64 || record.count != 14 then return false
+  for i in 0..14 {
+    let field = t.fields[record.first + i]
+    if field.ty != (if i < 2 then input.U64 else input.U32) || field.offset != (if i < 2 then i * 8 else 8 + i * 4) then return false
+  }
+  true
+}
+
+-- Each trial has a distinct calling convention.
 fn leaf_symbol sig ref sys.compiler.input.Signature -> str = {
   use sys.compiler.input
   if sig.stacks != 0 then return ""
   if sig.n == 3 && sig.params[0] == input.U32 && sig.params[1] == input.U64 && sig.params[2] == input.U64 && sig.result == input.INT then return "g_clone_rights"
   if sig.n == 2 && sig.params[0] == input.U64 && sig.params[1] == input.U64 && sig.result == input.U64 then return "g_lookup_index"
   if sig.n == 4 && sig.params[0] == input.U32 && sig.params[1] == input.U32 && sig.params[2] == input.INT && sig.params[3] == input.INT && sig.result == input.INT then return "g_clone_reserve"
+  if sig.n == 4 && sig.params[0] == input.U32 && sig.params[1] == input.U64 && sig.params[2] == input.U64 && sig.params[3] == input.U64 && sig.result == input.INT then return "g_clone_admit"
   if sig.n == 5 && sig.params[0] == input.U64 && sig.params[1] == input.U64 && sig.params[2] == input.U32 && sig.params[3] == input.U32 && sig.params[4] == input.U32 && sig.result == input.INT then return "g_lookup_match"
   ""
 }
@@ -31,18 +49,28 @@ fn leaf_symbol sig ref sys.compiler.input.Signature -> str = {
 -- The checker takes a program. Emit only its one ordinary function,
 -- with no startup, trap handler, support symbols or runtime bindings.
 -- The function name is only used in trap reports.
+-- Keep all verified arithmetic guards. For the two record functions
+-- their failure exits return without the final completion store.
+-- The only writes are to a disposable record. Scalar leaves still
+-- reject every trap and no leaf links a trap handler.
 fn leaf data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compiler.ssa.Pool -> str = {
   use sys.compiler.ssa sys.compiler.arm64.object sys.compiler.input
   var p = input.Program { }
   let why = input.discover data p
   if why.len != 0 then return why
   if p.count != 2 || p.ng != 0 || p.assets != 0 || p.tasks then return "expected one stateless leaf"
-  let symbol = leaf_symbol p.functions[2]
+  let record = record_signature p.functions[2] p.table
+  let symbol = if !record then leaf_symbol p.functions[2] else if p.functions[2].n == 3 then "g_clone_install" else "g_cap_drop"
   if symbol.len == 0 then return "wrong leaf signature"
   var f = ssa.Func { }
   let err = ssa.lower f data p pool 2 false
   if err.len != 0 then return err
-  for i in 1..f.nb + 1 { if f.blocks[i].term == ssa.TRAP then return "leaf can trap" }
+  for i in 1..f.nb + 1 {
+    if f.blocks[i].term != ssa.TRAP then continue
+    let reason = f.reasons[i] % 256
+    if !record || reason != 1 && reason != 4 && reason != 5 then return "leaf can trap"
+    f.blocks[i].term = ssa.RETURN
+  }
   if object.symbol obj symbol != 1 || !object.add obj f 1 then return "leaf encoding failed"
   if obj.nr != 0 || pool.n != f.length || obj.frame > 64 then return "leaf needs support or a larger stack"
   pool.n = 0

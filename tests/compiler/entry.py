@@ -896,6 +896,9 @@ def qualify(model_dir, scanners):
                          'fn sendone tx wchan int -> int = { var b = buffer byte; push b 42; try send tx (int b[0]); 0 }\n'
                          'fn main = { var q = Queue { }; let tx, rx = channel int; '
                          'for _ in 0..96 { q.worker = Some (spawn coro sendone (clone tx)); assert try recv rx == 42 } }'),
+        ("option_retire", 'type R = rec n int, reply opt wchan int\nglobal x opt R\n'
+                          'fn main = { let tx, rx = channel int; x = Some R { 1, Some tx }; x = Some R { 2, None }; '
+                          'if let _ = recv rx then panic "open" }'),
         ("record_retire", 'type R = rec reply opt wchan int\n'
                           'type State = rec r R\n'
                           'fn main = { let tx, rx = channel int; var s = State { R { Some tx } }; s.r = R { }; '
@@ -1479,7 +1482,6 @@ def qualify(model_dir, scanners):
                               "fn main = { var x = buffer 2 int; add (ref ref x) (loop { return }) }"),
         ("grow_disjoint", "{ var b = buffer int; var a = buffer int; push a 42; let xs = a[0..1]; "
                           "push b 1; trim b; assert xs[0] == 42 && b.len == 0 }"),
-        ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("grow_outer", "{ var a = arr 2 int; var b = arr 2 int; for x in { var z = buffer int; push z 1; "
                        "if true then a[0..2] else b[0..2] } { var y = buffer int; push y 42; assert x == 0 } }"),
         ("grow_length", "{ assert { var a = buffer int; push a 42; a.len } + "
@@ -2013,7 +2015,6 @@ def qualify(model_dir, scanners):
     stored += ("records",)
     frozen(catalog.FIRST, Path("src"), "tests.compiler.device.main")
     frozen(catalog.LOANS, Path("src"), "tests.display_lend.main")
-    frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("job_caller", Path("src"), "tests.compiler.job.main")
     frozen("funded_parent", Path("src"), "tests.funded_parent.main")
@@ -2055,9 +2056,6 @@ def qualify(model_dir, scanners):
          buffer + b"  assert @f b[0..1] (if true then {\n    trim b\n    1\n  } else 0)", "E022 main:3 "),
         (b"fn f a view int -> view int = a",
          buffer + b"  let v = @f b[0..1]\n  trim b\n  assert v[0] == 1", "E022 main:4 "),
-        # An argument that always returns still contributes a checked edge.
-        (b"fn f x int = {\n  var a = buffer int\n  push a x\n}",
-         live + b"  var last = buffer int\n  push last 1\n  @f (if true then return else return)", "E026 f:0 "),
     ]:
         leaf = b"\x01" + leaf + b"\n"
         main = b"\x01fn main = {\n" + body + b"\n}\n"
@@ -2255,16 +2253,91 @@ fn main = {
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
 
-    # The source and checked paths number the Packet and Event
-    # descriptors differently. Compare whole images across stages.
-    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
-    source_cases = {"compiler.sized": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
+    # The source and checked paths number some descriptors of these
+    # differently. Compare whole images across stages.
+    source_cases = {}
+    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main")):
+        root, pack, _, _ = snapshot.freeze(Path("src"), program)
+        source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
         source_cases.update(scalars)
+    # Each turn replaces a waiting task, more often than a cell has
+    # coroutines. The old one must be canceled and the new one must run.
+    tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
+              'fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+              'if let v = recv port then try send out (v + b[0]); 0 }\n'
+              'fn main = { let gate, port = channel int 1; let out, input = channel int 1; ' + first +
+              'for i in 0..300 { let old = spawn coro work (clone port) (clone out) 1000; ' + store.replace("NEW", "old") +
+              ' yield (); let new = spawn coro work (clone port) (clone out) i; ' + store.replace("NEW", "new") +
+              ' try send gate 1; assert try recv input == i + 1 }' + last + ' }')
+             for name, before, first, store, last in (
+                 ("global", "global x opt task int\n", "", "x = Some NEW;", "; x = None"),
+                 ("local", "", "var x = Some (spawn coro work (clone port) (clone out) 0); ", "x = Some NEW;",
+                  "; assert if x then true else false"),
+                 ("ref", "global x opt task int\nfn put p ref opt task int, t opt task int = { p = t }\n", "",
+                  "put (ref x) (Some NEW);", ""),
+                 ("record", "global x opt R\n", "", "x = Some R { i, Some NEW };", "; x = None"))]
+    # A task that moved out of a name must not be canceled there.
+    work = ('fn work port rchan int, out wchan int, n int -> int = { var b = buffer int; push b n; '
+            'if let v = recv port then try send out (v + b[0]); 0 }\n')
+    tasks.append(("task_moves", work +
+                  'global x opt task int\nfn same v opt task int -> opt task int = v\n'
+                  'fn pair v opt task int, n int -> opt task int, int = v, n\n'
+                  'fn put p ref opt task int, t opt task int = { p = t }\n'
+                  'fn late port rchan int, out wchan int, n int -> opt task int = { '
+                  'let t = Some (spawn coro work port out n); yield (); t }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..300 { var a = late (clone port) (clone out) i; a = same a; a = a; let b, n = pair a i; '
+                  'a = None; var c = b; if let t = c then put (ref x) (Some t); c = None; yield (); '
+                  'try send gate 1; assert try recv input == n + 1; assert if a then false else true }; x = None }'))
+    # A record that holds a ref to an option does not take what the option owns.
+    tasks.append(("option_borrow", work + 'type One = rec p ref opt task int\n'
+                  'type Two = rec n int, p ref opt task int\ntype C = rec n int, tx wchan int, s str\n'
+                  'type Three = rec n int, p ref opt C\nfn look p ref opt task int = { }\nfn see p ref opt C = { }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; for i in 0..150 { '
+                  'var x = Some (spawn coro work (clone port) (clone out) i); yield (); let a = One { ref x }; '
+                  'look a.p; let b = Two { i, ref x }; look b.p; yield (); try send gate 1; '
+                  'assert try recv input == i + 1; assert if x then true else false; '
+                  'let tx, rx = channel int 1; var y = Some C { i, tx, "abc" }; let c = Three { i, ref y }; see c.p; '
+                  'assert if y then true else false; y = None; if let _ = recv rx then panic "open" } }'))
+    # A ref writes to the name itself. Match and a field give up a task.
+    tasks.append(("task_places", work + 'type R = rec n int, worker opt task int\n'
+                  'fn none -> opt task int = None\n'
+                  'fn put p ref opt task int, t opt task int = { p = t }\n'
+                  'fn look p ref opt task int -> bool = true\n'
+                  'fn take r ref R -> opt task int, int = r.worker, r.n\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..300 { var x = none (); put (ref x) (Some (spawn coro work (clone port) (clone out) 1000)); '
+                  'yield (); assert look (ref x); assert if x then true else false; put (ref x) None; assert if x then false else true; '
+                  'let p = ref x; p = Some (spawn coro work (clone port) (clone out) i); yield (); '
+                  'var y = none (); match x { Some t => y = Some t; None => panic "lost" }; '
+                  'var r = R { i, y }; y = None; match r.worker { None => panic "lost"; _ => { } }; let z, n = take (ref r); r.worker = None; yield (); '
+                  'try send gate 1; assert try recv input == n + 1; assert if z then true else false } }'))
+    # An optional record with a string keeps its value in a data stack.
+    tasks.append(("task_replace_text", work + 'type R = rec n int, worker opt task int, text str\n'
+                  'global x opt R\nfn make port rchan int, out wchan int, n int -> opt R = '
+                  'Some R { n, Some (spawn coro work port out n), "abc" }\n'
+                  'fn put p ref opt R, port rchan int, out wchan int, n int = { p = make port out n }\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..150 { x = make (clone port) (clone out) 1000; yield (); '
+                  'put (ref x) (clone port) (clone out) 1000; yield (); '
+                  'var y = make (clone port) (clone out) 1000; yield (); y = None; x = None; '
+                  'y = make (clone port) (clone out) i; yield (); try send gate 1; '
+                  'assert try recv input == i + 1; if y then { }; '
+                  'let t = Some (spawn coro work (clone port) (clone out) i); let q = R { i, t, "abc" }; yield (); '
+                  'try send gate 1; assert try recv input == q.n + 1 } }'))
+    # The record is built apart from the option that it goes into.
+    tasks.append(("option_wraps", 'type C = rec n int, text str\nfn make n int -> opt C = Some C { n, "abc" }\n'
+                  'global g opt C\nfn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; g = C { i, "wxyz" }; '
+                  'if let c = x then assert c.n == i && c.text.len == 4 else panic "none"; '
+                  'if let c = g then assert c.n == i && c.text.len == 4 else panic "none" } }'))
     # Match lowers the channel placement differently and the checked
-    # exporter cannot describe a byte enum in a packed record.
+    # exporter cannot describe a byte enum in a packed record. The routes
+    # describe different types for a record that goes to a program. The
+    # exporter ends an unnamed value with its statement, not its arm.
     for name, text in [
+        ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
                        'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
@@ -2273,12 +2346,20 @@ fn main = {
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
+        ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
+        *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
+            (tree / "prelude.g").write_text(prelude)
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    # The checked exporter takes its stack numbers from the C compiler.
+    # Only a program built from source runs on the ones native G assigns.
+    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.held_stacks.main")
+    source_cases["held_stacks"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -2309,7 +2390,7 @@ fn main = {
             assert len(actual) > 2**21 and actual == first
             for name, request in source_cases.items():
                 actual = test.exchange(peer, request + target + lex.unit(page) + sdk, linker.PROGRAM_MAX)
-                assert actual and images.setdefault((name, target), actual) == actual
+                assert actual and images.setdefault((name, target), actual) == actual, (name, target)
         for i, (raw, error) in enumerate(refusals):
             for target, sdk, page in profiles:
                 why = test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
@@ -2390,7 +2471,7 @@ fn main = {
                 assert binary == expected["hello", target]
 
         test.session(rebuild, parent=driver, batch=True)
-        del cases["driver"]
+        del source_cases["driver"]
         print("source-built driver linked hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = home / "job_caller.bin"
@@ -2474,6 +2555,8 @@ fn main = {
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
+                          "kept_channels": b"kept: true true 42\n",
+                          "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
@@ -2481,6 +2564,7 @@ fn main = {
                           "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
                           "compiler.sized": b"typed queues: 42\n",
+                          "held_stacks": b"stacks: held\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",

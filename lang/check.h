@@ -200,7 +200,7 @@ enum bind_kind {
 struct bind {
     uint32_t    unused_stmt; /* declaration statement until the local is used, otherwise zero */
     uint8_t     kind;
-    uint32_t    tok;  /* the name, or 0 when word names it */
+    uint32_t    tok;  /* the name, or the block's token when word names it */
     const char* word; /* a name no token spells: "it", a block's implicit parameter */
     uint32_t    type;
     uint32_t
@@ -225,6 +225,8 @@ struct gnode {
     uint32_t chain;                 /* the next gnode in the same hash bucket */
     uint32_t init_call;             /* first initializer to call it, including implicit calls */
     uint8_t  init;                  /* called or started by any initializer */
+    uint8_t  init_args;             /* called in an initializer or a block of one */
+    uint8_t  init_coro;             /* started by an initializer's spawn coro */
     uint8_t  spawns_program;        /* its child may require a name at run time */
     uint32_t reads, writes;         /* storage namespaces reached in this cell */
     uint32_t spawns; /* head of the list of what its body spawns, edges of their own */
@@ -304,6 +306,7 @@ struct checker {
     struct bind* scope; /* bindings of the current definition */
     uint32_t     scope_len;
     uint8_t      unused_reported[LEX_TOKENS_MAX / 8]; /* once per declaration across instances */
+    uint8_t kept[LEX_TOKENS_MAX / 8]; /* by its token, a parameter written through (param_keep) */
     struct frame frames[FRAMES_MAX];
     uint32_t     frame_count;
     uint8_t      loops[PARSE_DEPTH_MAX]; /* one per enclosing loop: whether a break targets it */
@@ -474,10 +477,11 @@ void     type_error(struct checker* ck, uint32_t expected, uint32_t got);
 void     immutable_error(struct checker* ck, const struct place* pl);
 /* A write of a place through a field that is not written, said: a
  * deprecated one (E037), or an in field or the handle one names (E014). */
-void field_write(struct checker* ck, const struct place* pl);
+void field_write(struct checker* ck, uint32_t n, const struct place* pl);
 /* A value of type t at want, the place pl: an array or a buffer at a view,
- * or at an opt view as its Some, is lent to be written (E037). */
-void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl);
+ * or at an opt view as its Some, is lent to be written (E037). n is the
+ * expression, as for field_write. */
+void view_lent(struct checker* ck, uint32_t n, uint32_t want, uint32_t t, const struct place* pl);
 
 /* ---- lang/call.c ------------------------------------------------------ */
 
@@ -507,6 +511,11 @@ uint32_t    count_types(const struct checker* ck, uint32_t l);
 /* Checks a constant: its type, a scalar, an arr byte or a rec of what
  * const_field takes, and its value, folded. */
 void check_const(struct checker* ck, uint32_t d);
+/* A checked constant's value as text, or false and nothing when the check
+ * failed or did not come to it. A number is decimal, a string its literal,
+ * a rec its fields by name, a prog the full name it starts. Only the value
+ * is told, never the type. */
+bool const_text(struct checker* ck, uint32_t d, struct out* out);
 /* What a field of type t is to a constant of a rec: a scalar, a buffer n
  * byte or a prog T; CF_NONE for any other type, which waits for a constant
  * that needs one. */
@@ -570,6 +579,8 @@ uint32_t names_lookup(struct checker* ck, uint32_t tok);
 uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
 /* The definition with the full name s, "tests.hello.main"; 0 for none. */
 uint32_t names_full(struct checker* ck, const char* s);
+/* The same, or a constructor by its namespace and name. */
+uint32_t names_any(struct checker* ck, const char* s);
 /* The definition that is the entry named s of namespace ns: what
  * names_find gives, or in the root the declaration of the builtin s, which
  * is an entry of the prelude and among no names (lang/names.c declare).
@@ -594,7 +605,8 @@ const char* root_key(const struct checker* ck, uint32_t d, char* buf);
 int      def_is_prelude(const struct checker* ck, uint32_t d);
 uint32_t scope_find(struct checker* ck, uint32_t tok);
 uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t type, uint32_t node);
-uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type);
+uint32_t scope_bind_word(
+    struct checker* ck, uint8_t kind, uint32_t tok, const char* word, uint32_t type);
 void     scope_narrow(struct checker* ck, uint32_t bind, uint32_t type);
 void     scope_narrow_field(struct checker* ck, uint32_t field, uint32_t type);
 uint32_t scope_field_type(struct checker* ck, uint32_t field);
@@ -613,9 +625,10 @@ void program_add(struct checker* ck, uint32_t d);
 uint32_t program_reach(struct checker* ck, char* passes);
 /* Resolves every definition of the unit, for the renderers. */
 typedef void (*resolve_edge_fn)(void* arg, uint32_t from, uint32_t to);
-void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
-void resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg);
-int  source_fold(struct checker* ck, char* passes);
+void     resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
+void     resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg);
+uint64_t source_fold_bytes(void);
+int      source_fold(struct checker* ck, char* passes);
 /* Resolves d, a builtin's declaration or the type MonoTime, for the
  * builtins' signatures (lang/sys.c sys_init), and adds nothing to the
  * program: no program reaches these by it, and a later walk of d is a

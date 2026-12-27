@@ -43,13 +43,13 @@ fn mount -> opt std.fs.Root = {
     disk = Disk { id, 2 }
   }
   let first = disk.next
-  if first > 9223372036854775807 - fs.tree.NODES then return None
-  disk.next = first + fs.tree.NODES
+  if first > 9223372036854775807 - fs.tree.FILES then return None
+  disk.next = first + fs.tree.FILES
   commit disk
   let tx, rx = channel std.fs.Attach 1
   let ask, requests = channel volume.Request 1
   history = Some ask
-  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, requests } then {
+  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, false, requests } then {
     service = Some child
     return Some std.fs.Root { tx }
   }
@@ -65,6 +65,7 @@ global service opt cell
 -- installed entry below only inspects. Leave other tools unchanged.
 fn main boot rchan std.gateway.Boot = {
   running.manage = true
+  data.management = true
   var first = try recv boot
   preparer.tx = first.gpusend
   let input = first.control
@@ -155,9 +156,9 @@ fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.sce
     return
   }
   files.stage = files.Reading
-  document.volume.tx = Some (clone root.tx)
-  clock.link.child = spawn prog document.main "clock" (document.begin (ref clock.link) std.fs.Root { clone root.tx } "")
-  appearance.begin std.fs.Root { clone root.tx }
+  document.start std.fs.Root { clone root.tx }
+  document.begin (ref clock.link) document.CLOCK
+  appearance.begin ()
   serve actions notify out (ref root) session
 }
 
@@ -230,12 +231,16 @@ fn sceneid -> u32 = {
 
 -- Give the input stream its own end. The compositor keeps accepting
 -- redraws until the view has finished the pointer messages preceding
--- Close. A buffered receive takes priority over the stop signal.
+-- Close. A buffered receive takes priority over the stop signal. A view
+-- cannot start without the first message, so pass that on before stopping.
 fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> int = {
-  if let info = recv feed then { if !send down info then return 0 } else return 0
+  for info in feed {
+    if !send down info then return 0
+    break
+  }
   loop {
     select {
-      recv feed message => if let m = message then { if !send down m then return 0 } else return 0
+      recv feed message => if message then { if !send down message then return 0 } else return 0
       recv stop _ => return 0
     }
   }
@@ -461,7 +466,7 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
   }
   if testing && trial.cancelled then return fs.Busy
   if !views.granted view then return fs.Missing
-  let grant, access = fs.subtree root selected.target.file
+  let grant, access = fs.connect root fs.Ordinary (views.scope view) selected.target.file
   if grant != fs.Ok then return grant
   if !views.granted view then return fs.Missing
   if testing then {
@@ -718,7 +723,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
         var held = if owner.view == views.PERSONAL then Some fs.Root { clone root.tx } else views.root owner.view
         if let supplied = held then {
           var source = supplied
-          let grant, access = fs.subtree (ref source) target.file
+          let grant, access = fs.connect (ref source) fs.Ordinary (views.scope owner.view) target.file
           if grant != fs.Ok then return grant
           access
         } else return fs.Missing

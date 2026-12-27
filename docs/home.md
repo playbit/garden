@@ -145,6 +145,50 @@ From window `0x1E1E1E` and text `0xF0F0F0`, Anna changes text to
 pass alone. Together they check as G but give contrast 1. Keep the
 last usable palette and show the candidate for repair.
 
+#### Home's documents
+
+One [coroutine in Home](../src/sys/home/document.g) keeps the desktop's
+Clock document, its Appearance document and the theme on screen. It
+serves one request at a time. Between requests it holds a read-only
+session for each file with a wait already asked for, and receives the
+replies beside the next request. A held wait uses no data stacks, so
+following three files costs no more than following one.
+
+```mermaid
+sequenceDiagram
+    participant P as Date & Time page
+    participant K as Home's document coroutine
+    participant F as Filesystem
+    K->>F: wait for Clock to change
+    P->>K: save UTC-08:00, made from edition 3
+    K->>F: give back the waiting session
+    K->>F: replace the revision last read
+    F-->>K: saved
+    K-->>P: edition 4
+    K->>F: wait for the new revision
+```
+
+Each document has its own text, revision and turn numbers. Home keeps
+which file each one is, or the request of a creation whose receipt it has
+yet to read, in one persistent table under the [storage
+contract](store.md). Each document used to have a cell with a store of
+its own. The first time a document is opened, Home starts a small program
+to read that choice, then uses its own table.
+
+This gives up three things a cell provided:
+
+- A fault in this code ends Home, which init starts again. So does a
+  commit that fails, as when the store is full. Home already commits at
+  every start.
+- Making a document, opening another theme and each document's first
+  opening commit in Home's cell, which stops its loop. A new document's first save stopped it for 10 to 18 ms.
+- The three documents wait for each other's requests.
+
+It did not widen access: each cell already held all of Personal.
+
+Its coroutine holds a data stack only for [each value it
+has](stacks.md#5-which-stack-a-value-takes). [Measurements](measurements/home-documents.md)
+
 #### The Clock document
 
 A Clock document is a text file of at most 2,048 bytes with one setting:
@@ -160,13 +204,12 @@ are ignored. So are blank lines and lines starting with `#`. Lines end
 with LF. A document that says anything else, repeats the setting or
 omits it is refused whole. Saved documents keep this meaning.
 
-A small [program](../src/sys/home/document.g) in a cell of its own
-remembers the document by its file identity in the desktop's persistent
-state and does the reading and saving. [Home](../src/sys/home/clock.g)
-alone knows what the text means. The first change creates
+Home remembers the document by its file identity in its persistent
+state. Only [the clock](../src/sys/home/clock.g) knows what the text
+means. The first change creates
 `Settings/Clock` in Personal, or the next free name up to `Clock 9`.
-After that the file can be renamed or moved. A second desktop runs its
-own and chooses its own document.
+After that the file can be renamed or moved. A second desktop
+chooses its own document.
 
 - **Another editor's save** shows as soon as it lands. Home waits on the
   revision it read with a read-only session, and gives that session back
@@ -581,10 +624,11 @@ sequenceDiagram
   H-->>A: DONE#59; the message is in the panel
 ```
 
-- The gateway relays four requests from the port to the home and the
+- The gateway relays five requests from the port to the home and the
   home's answers back (docs/m6.md 3): the threads, a thread's messages
   from a cursor, a message appended (an agent's, or a note), and a
-  thread's name or summary set, or the agent or a thread's activity. `garden thread` and the `garden_thread`
+  thread's name or summary set, or the agent or a thread's activity, and
+  the [files of a project's branch](#agents-in-a-projects-branch). `garden thread` and the `garden_thread`
   tools of `garden mcp` are the Mac's side; `std.gateway` (src/std/gateway.g)
   the home's.
 - A person's message waits until an agent's message follows it in its
@@ -1500,8 +1544,8 @@ A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
 then a clipboard channel, an account channel, the vault's control
-channel and the [llm cell's](llm_plan.md) channel for each configured
-service.
+channel, the [llm cell's](llm_plan.md) channel and the
+[peer port](kvts.md) for each configured service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
@@ -1992,10 +2036,32 @@ sequenceDiagram
 #### Several versions of one project
 
 A project appears beside Personal under File Systems, with a row for
-each version Home was given. A version is a branch or one exact
-revision. Every version has its own files, though a file keeps its
-number in all of them, so Home names the version beside each file and
-in the title of each window.
+each version. A version is a branch or one exact revision. Every version
+has its own files, though a file keeps its number in all of them, so Home
+names the version beside each file and in the title of each window.
+
+**New Branch...** on a version's page starts from exactly what that
+version shows: the last save of a branch, or the revision itself. If
+somebody saved since Home last looked, no branch is made and the prompt
+asks the person to look first. Text not saved yet stays in its window,
+and the prompt says so. **Rename...**
+and **Close...** act for everybody who has the project. Saves of a closed
+branch stay in the project's history. Every project has Main, listed
+first, and it cannot be closed. The page says who sees a save, which is
+everybody who has the project, and names no one, since Home is given no
+list of people.
+
+A branch is an entry in the
+[project's own directory](file_system.md#branches-of-a-project), so Home
+keeps no list of its own. A cell for each project holds its root, reads
+that directory and makes these changes. A slow project therefore keeps no
+other waiting while Home lists it. While one of its pages is on screen
+Home looks again every two seconds, because a wait covers one file and
+there is none for a directory. A project that has not answered yet is
+asked as often, and File Systems names it. Home shows eight projects and
+127 versions of all of them together, and File Systems says when a
+project has more. A closed
+branch and an opened revision count until Home starts again.
 
 Open Cove in Main, then its alias First in Draft. Two drawings run, since
 an open window belongs to the pair of version and file. Opening Second,
@@ -2023,10 +2089,12 @@ garden:1/revision/<revision>/100/<project>
 ```
 
 **Open Link...** on the project's page takes either. A link grants
-nothing. Home looks only among the versions it holds, so a branch it was
-not given, one that was closed and one that never was give the same
+nothing. Home looks only in the projects it was given, so a branch it
+cannot open, one that was closed and one that never was give the same
 answer. A closed branch keeps its number, and a new branch that takes
-its name does not get its links.
+its name does not get its links. A revision link opens even when no
+branch shows that revision any more. Home asks the project for it first,
+and adds its row only when the project has it.
 
 An open keeps the version it was asked in and Home holds the selection
 until it finishes. Home checks its access again after each wait, before
@@ -2041,8 +2109,8 @@ is stored like any [thread](#3-threads) but has no ref and no session in
 the source graph, so nothing is derived from its number. It stays
 readable when access to the branch ends. A new branch that takes the
 name starts an empty one. Agents can read it, and write to it while Home
-may open the branch. They
-cannot edit a project's files yet, so none is told that a message waits.
+may open the branch. A message waits for one only while
+[agents may edit the branch](#agents-in-a-projects-branch).
 
 ```mermaid
 flowchart LR
@@ -2050,11 +2118,227 @@ flowchart LR
   N["Draft, branch 19"] -.->|"no thread yet"| E["Empty conversation"]
 ```
 
-An installed desktop does not hand Home a project yet. The
-[scenario](running.md#two-versions-of-a-project-in-home) supplies three
-real roots. Home cannot tell who receives the saves of a branch and says
-so on its page. Every request to a project takes Home's one file worker,
-so a project that is slow to answer also holds up Personal.
+Anna's page says whether Main has everything that was saved there.
+**Review...** looks once more, then compares exactly those saves with Main
+and opens a row under Anna, the review. The review is stored in the project
+([sys.review](source.md)), so it is there after a restart and on every
+computer that has the project. Home keeps only what is on screen.
+
+- **Questions** are what both sides changed. Each shows Main's text,
+  Anna's and the result's. **Use Main** and **Use Anna** put that side's
+  text into the result. **Keep Result** answers with exactly the text
+  shown. An edit since then asks again.
+- **Changes that need no answer** are already in the result.
+- **The result** is a branch. Its files open, run and save like those of
+  any other version. A save there is judged again by itself.
+- **Compare Again** takes in what somebody saved in Main meanwhile. The
+  earlier answers stay.
+- **Finish Review** makes Main show the result that was judged. It needs
+  every question answered and a Main that has not moved. A save in the
+  result that has not been judged yet is judged first, and the person
+  finishes again. Programs that run, and the installed system, stay as
+  they are.
+
+```mermaid
+sequenceDiagram
+  participant B as Ben, in Home
+  participant W as Review's cell
+  participant S as Source
+  participant P as Project
+  B->>W: Review Anna as of A3
+  W->>P: keep A3, Main and their common start by revision
+  W->>S: compare the three, through Home
+  S-->>W: plan and questions
+  W->>P: write the result, a branch
+  W-->>B: 2 questions
+  Note over P: Anna saves A4. The review still names A3
+  B->>W: Use Anna for one, Keep Result for the other
+  B->>W: Finish Review
+  W->>P: Main shows the result, if Main is still what was compared
+  B->>B: Anna's page: Main does not have the latest saves from here
+```
+
+A cell of its own runs the one review that Home works on. When another
+window shows it, **Compare Here** moves the work to this window's review.
+The cell has the project's root and no way to Source. Home copies each of
+its questions, checks that the copy is one whole comparison and passes
+that on. The page has room for at most 48 rows. Open questions come first,
+and answering some shows the next.
+
+Two things stop a review: an alias among the project's files, and a file
+with several versions in one branch. The page names the file and the
+version that has it. **Show File** leads to such a file's page. A review
+cannot be discarded yet. After Anna's branch was closed its unfinished
+reviews stay under its row. A Home that never saw the branch open calls it
+**Closed branch 12**, by the number that it has on every computer.
+
+**Run** on a version's page looks once more, so that a save from a moment
+ago counts, then builds exactly those files and starts the program in
+them. With several programs it asks which.
+Main, Anna and a review's result can run side by side. A later save
+changes none of them, and the page then says that an earlier save is
+running. **Its Files** opens the exact revision a running program was
+built from. **New Branch...** there starts a copy of your own with the
+project's history behind it, as [an update](source_plan.md#editing-a-constant-in-one-file)
+needs later.
+
+```mermaid
+flowchart LR
+  A["Anna, revision A3"] -->|Run| P["Running program"]
+  P -->|Its Files| R["Revision A3, read-only"]
+  R -->|New Branch| M["My copy"]
+  M -->|Run| Q["Tried beside the first"]
+  M -->|Review| T["Main"]
+```
+
+A program started this way gets a window and temporary storage. It gets
+no access to the project it came from. The person edits in a program that
+Home gave that one file, and only the review writes to Main. Finishing a
+review replaces no running program. Choosing one as the replacement for
+an installed program is a separate step that Home does not have yet.
+Home knows what it started until it starts again.
+
+Ann and Ben change `notes.txt` on one branch while they cannot reach each
+other. Once they meet again the project has both saves and the file has no
+text of its own. The branch's page lists every such file, also one in a
+folder, and **Run** and a review stop at it. The file's page shows each
+version with its time and size, in the same room and with the same buttons.
+Home does not say which is newer or better. Their order comes from their
+bytes, so it is the same for everybody.
+
+```mermaid
+sequenceDiagram
+  participant H as Home
+  participant P as Project's cell
+  participant F as Project
+  H->>P: the versions of notes.txt on Anna
+  P->>F: every current save of the file
+  P-->>H: Ann's text, Ben's text, and revision R that has both
+  Note over F: Cleo's save arrives
+  H->>P: keep Ben's, if the file still is at R
+  F-->>P: it is not
+  P-->>H: somebody saved since
+  H->>P: the versions of notes.txt
+  P-->>H: three texts, and revision S
+```
+
+- **Keep This...** saves that version again, whatever kind of file it is.
+- **Edit This...** opens the text editor with that text. Saving there
+  settles the file even if the text is unchanged. When the file is already
+  open there, the editor asks whether to keep the draft.
+
+Either is one save that names the versions it was shown, so it replaces
+those and no others. The rest stay in the project's history. A drawing can
+be looked at first as the one save that it was. Of any other file that is
+no text the page says so, and shows its time, size and the beginning of its
+hash. People who saved the same bytes made one version. Home shows up to
+four versions. Of a file with more it shows four of them in no set order,
+and it settles none.
+
+A branch can also be apart when nobody changed the same file. Then the
+next save in any of its files joins what was saved apart. Until then it
+cannot run. When more than three were made apart, it cannot be reviewed
+either, and in Main no branch can. The page then says which branch needs
+that save.
+
+A laptop that was offline can bring saves for a branch that was closed
+meanwhile. No branch has them, so the project's page says so and File
+Systems notes **Late saves**. **New Branch...** there opens the revision
+that holds them and starts a branch from it. After that the notice is
+gone. Nothing else ends it. Home names the closed branch if it showed it
+since it started, or if the branch has a conversation, and otherwise gives
+only its number. It shows eight such branches of a project
+at a time.
+
+##### Agents in a project's branch
+
+**Let Agents Edit** on a branch's page lets agents list, read and save the
+files of that one branch. Main and an exact revision do not offer it. The
+page says what follows from it. Garden's agent service runs Claude Code
+on this Mac, which sends what it reads to Anthropic, as another agent
+sends it to its own maker. Before the grant no file of a project leaves
+Garden this way, and neither do the name and the messages of its
+conversation.
+
+While the grant stands, a person's message in the branch's conversation
+waits, and the agent service starts the agent for it. The G model answers
+no project's conversation.
+
+```mermaid
+sequenceDiagram
+  participant B as Ben
+  participant H as Home
+  participant P as the project's cell
+  participant A as agent, on the Mac
+  B->>H: Let Agents Edit, on Evening
+  B->>H: "say Good night instead"
+  A->>H: threads
+  H-->>A: thread 2, 1 waiting
+  A->>H: read app.g, thread 2
+  Note over H: thread 2 belongs to Evening#59; is it still granted?
+  H->>P: read app.g in Evening
+  P-->>H: the text at revision r1
+  H-->>A: the text, r1
+  A->>H: save app.g over r1
+  Note over H: asked again
+  H->>P: save it if app.g is still at r1
+  P-->>H: r2, or a conflict
+  H-->>A: r2, or read it again
+  A->>H: say "It says Good night now"
+```
+
+An agent names only the conversation. Home looks up the project and the
+branch from it, and asks for the grant at every request, so **Stop
+Agents** works at the next one. During a read it also ends what has not
+gone out yet. A save that the project had already begun may still land. A
+grant is a project and a branch's ID, kept in Home's store. It
+survives a rename and a restart. It ends when Home sees that the branch
+was closed, and a new branch with the same name does not have it. Home
+keeps 64.
+
+The work runs in the project's own cell. Each path starts at the branch's
+root and cannot leave it. A save names the revision that the agent
+read, and with none it makes a new file. A new name that Source would
+refuse the whole project for is refused here, and so is the 61st file
+that is not G, since nobody could take the file away again. It arrives
+in pieces, is held in memory and replaces the file at once after the
+last piece, so one that is cut off changes nothing. A file is at most
+256 KiB. An agent cannot read a file with several versions until a person
+settles it on its page. An agent cannot build or run these files, delete
+one, or make, close or review a branch. The person presses **Run** and
+**Review...** for that.
+
+An agent that the service starts for such a conversation has these three
+tools, the conversation's own and `garden_src`, which only reads
+Garden's own source there (`garden mcp project`). It cannot press
+buttons or start programs. Without the grant the agent port says only
+that such a conversation exists and how many messages it has.
+
+**Debt:** in a conversation about Garden's own source the agent also has
+`garden_input`, with which it can press what a person can, **Let Agents
+Edit** included. So can any program on the Mac that may use the agent
+port. The grant does not hold against one that sets out to press it.
+
+**New Project...** on File Systems' page takes a name and opens the
+project's Main. It starts with `app.g`, a window that says hello, and
+`bindings`, which names the [library](source.md) its files may use. That
+library stays as it was when the project was made, so an update of Garden
+changes nothing in the project. Home keeps the list of its projects in
+its own store and starts one filesystem cell for each. Every cell has a
+name of its own, so no program but that one can open its store. A stopped
+start is done again at the next one. Home keeps eight projects, on this
+computer only, and cannot delete or rename one or send it to anybody yet.
+The pages of such a project say that it is not shared with anyone.
+
+[One scenario](running.md#a-project-on-an-installed-garden) goes through
+all of this on an installed Garden, with a restart in the middle. Those
+for [versions](running.md#two-versions-of-a-project-in-home) and
+for [a review](running.md#reviewing-a-branch-in-home) give Home the root
+of a project that somebody else also uses.
+
+Opening a file and reading a folder still take Home's
+one file worker, so a project that is slow to open also holds up
+Personal.
 
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,

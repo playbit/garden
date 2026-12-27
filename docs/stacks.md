@@ -3,8 +3,9 @@
 Compiled Garden code can grow a value without moving it or checking its
 capacity on each store. Each data stack has a fixed address and a guard.
 A touch outside the current grants asks Bedrock for backing RAM.
-Within a grant, Linux handles page faults directly. The value layout and the compiler's stack assignment are described
-in [docs/lang.md](lang.md), section 3.
+Within a grant, Linux handles page faults directly. The language's side,
+which values have a data stack and for how long, is in
+[docs/lang.md](lang.md#data-stacks).
 
 ## 1) The layout
 
@@ -76,31 +77,71 @@ for the reply before recycling any of the backing pages. The range
 can contain holes. The runtime then releases the mapped pages and
 returns each empty directory page.
 
-When a coroutine releases its stacks, it offers their whole mappings.
-A new coroutine reserves stack numbers without claiming the mappings.
-On first use, a growable buffer declared directly as an empty buffer
-can reuse the mapped suffix when its elements are stored inline. This
-includes records containing references. A buffer that owns slice storage
-uses the eager path. Before an append writes into a new page, it
-claims through the last byte of the new element. A write within an
-already claimed page needs no update. An ordinary whole-buffer overwrite
-first revokes the unused suffix. Other initializers and layouts use the
-eager path, keeping only an immediately written header page. A deferred
-destination releases the previous range. When an eligible coroutine-local
-buffer leaves scope, the cell offers its whole mapping by publishing a
-zero-page prefix in the ring. Publication needs no doorbell. A borrow
-or value still used by the enclosing statement keeps its storage through
-that use. When the checker joins several possible roots at one result,
-it can conservatively keep other in-scope buffers through that use.
-A stored tuple owns its variable-size fields. A borrowed field can still
-point into a buffer, including through another tuple or option. In a
-program that binds tuples carrying stack pointers, the compiler
-conservatively keeps possible source buffers until stack reuse or
-coroutine retirement, even when a field has been copied.
-A buffer returned on its own stays live until the awaiter copies it or
-the task is discarded. Explicit `trim` revokes at once.
+Every wait of the cell offers the pages of the stacks that hold no value,
+and so does the pool before it asks for RAM. Publishing an offer needs no
+doorbell. A freed stack that held a large value is offered at once.
 
-## 5) The API
+A new value takes a free stack with the last one's pages still mapped and
+needs no call to Bedrock. It keeps the pages under its fixed part and
+`CELL_STACK_WARM`, 16 pages, more. The rest stay mapped but on offer. A
+write that could go farther claims its end first, with compare-and-exchange.
+Those writes are an append into a new page, `encode`, and any copy or received
+value that ends past the kept pages. Where it ends counts, since an option's
+tag comes before its value. A value that keeps slices behind it has writers
+that do not claim, so taking a stack for one unmaps those pages instead.
+Explicit `trim` revokes at once.
+
+## 5) Which stack a value takes
+
+One word in the cell, `cell_stack_used`, has a bit for each of the 64 stacks.
+Making a variable-size value takes the lowest clear bit. The scope, statement
+or function that owns the value notes the stack and clears the bit on the way
+out, by whichever exit. Nothing saves and restores the word, since other
+coroutines change it during a wait.
+
+```mermaid
+sequenceDiagram
+    participant A as fn caller
+    participant W as cell_stack_used
+    participant B as fn make
+    Note over A: let xs = make 7
+    A->>W: claim for xs
+    W-->>A: stack 0
+    A->>B: make 7
+    B->>W: claim for its buffer
+    W-->>B: stack 1
+    B-->>A: pointer into stack 1, which it keeps
+    Note over A: copy into stack 0
+    A->>W: copied, give stack 1
+    Note over A: ... reads xs, waits, reads xs ...
+    A->>W: scope ends, give stack 0
+```
+
+A function's result keeps the stacks it lies on, and the caller owns them
+from then on. `spawn coro` claims only for the arguments it copies. A
+finished coroutine keeps only what its result lies on, until `await` copies
+it or the task is dropped. Globals on stacks hold theirs from the start.
+
+The two compilers record ownership in different places.
+
+| | [C path](../lang/cstack.c) | [Native G](../lang/native/stack.c) |
+|---|---|---|
+| Owner's record | A mask for each scope and statement | A byte for each value in the machine frame, 0 or the stack plus one |
+| Binding | Until its scope ends | A buffer until its scope ends, any other value until its function returns |
+| Temporary | Until its statement ends | Until its function returns or its byte is used again |
+| A call's result | Copied, and the callee's stack given back. A tuple's go with the statement | Taken over without a copy when the byte is empty |
+| Coroutine | Masks in its frame | Bytes on its own machine stack |
+
+So native G can hold more stacks at once than the C path for the same source.
+
+When all 64 hold a value, the claim ends the cell and names the function and
+its statement:
+
+```text
+f64:1 all 64 data stacks hold a value
+```
+
+## 6) The API
 
 - `cell_stack_count` is the number of stacks the program declares. The
   compiler supplies it. A C program can define it, with zero the default.
@@ -108,10 +149,20 @@ the task is discarded. Explicit `trim` revokes at once.
 - `cell_stack_trim(k, top)` keeps bytes below `top`, rounding up to a
   page. Passing zero releases the entire stack. A subsequent touch can
   map it again.
+- `cell_stack_used` has a bit for each stack that holds a value. The program
+  alone writes it. `cell_stack_stale` has a bit for each stack whose next
+  value must first call `cell_stack_activate(k, size)`, or
+  `cell_stack_held(k, size)` when its writers do not claim.
+- `cell_stack_claim(end)` keeps the pages below `end` from being reclaimed.
+- `cell_stack_claim_write(start, size)` claims the end of a write that goes
+  past the pages every value keeps.
+- `cell_stack_withdraw(k)` unmaps what stack `k` has on offer and keeps the
+  rest, for a value without claims that takes over a stack in use.
+- `cell_stack_offer_free()` offers the pages of every free stack.
 - `cell_pool_free()` counts pages the allocator can hand out, including
   RAM for which Bedrock will still have to grant room.
 
-## 6) The Bedrock boundary
+## 7) The Bedrock boundary
 
 Stack VAs and backing addresses are untrusted arguments. Bedrock
 validates the destination against the usable stack ranges and the source
@@ -156,18 +207,17 @@ pressure alone leaves the offers in place.
 
 ```mermaid
 stateDiagram-v2
-    Active --> Offered: coroutine releases its stack
-    Active --> Offered: buffer leaves scope and its value is dead
-    Offered --> Tail: next worker initializes an inline-element buffer
-    Tail --> Tail: append claims through its last page
+    Active --> Offered: its value is dead and the cell waits
+    Offered --> Tail: a new value takes the stack
+    Tail --> Tail: a far write claims through its end
     Tail --> Active: entire old range claimed or unused tail trimmed
-    Tail --> Offered: buffer leaves scope and its value is dead
+    Tail --> Offered: its value is dead and the cell waits
     Offered --> Evicted: stopped owner and share needs quota
     Tail --> Evicted: revoke only the unused suffix
     Evicted --> Active: owner recycles backing above the recorded cut
 ```
 
-## 7) Measurements
+## 8) Measurements
 
 `tests/stack` grows two independent stacks, checks their contents,
 trims and regrows them, and checks the pool counts. On the M5 Max, range grants reduced
@@ -190,3 +240,5 @@ warm appends on all three policies and measures the quota released by
 evicting a live buffer’s unused suffix.
 [Scope-exit offers](measurements/coroutine-buffer-scope.md) measures the
 whole-buffer offer when a worker parks after its local buffer dies.
+[Stacks for live values](measurements/live-data-stacks.md) compares claiming
+at run time with placement by the compiler.

@@ -148,6 +148,15 @@ fn join bytes slice byte, second bool -> int, sketch.drawing.Drawing = {
 -- The descriptor witnesses the same prefix in all three replicas.
 type Item = rec key std.fs.Digest, data buffer 3000 byte
 
+-- The local branches below (GRDNBRN1) can only be made from a project whose
+-- first saves are from before every project had Main.
+fn older = {
+  use sys.fs
+  fs.collection.retract 0 0
+  fs.collection.active = false
+  fs.views.remount ()
+}
+
 fn transfer out wchan Item, key std.fs.Digest = {
   var item = Item { key = key }
   var bytes = arr 3000 byte
@@ -157,15 +166,16 @@ fn transfer out wchan Item, key std.fs.Digest = {
   try send out item
 }
 
-fn replica supplied sys.fs.Mount, records rchan Item, id arr 16 byte, mode int, ready wchan sys.fs.branch.Descriptor = {
+fn replica supplied sys.fs.Mount, records rchan Item, id arr 16 byte, mode int, forks bool, ready wchan sys.fs.branch.Descriptor = {
   use sys.fs sys.fs.branch
   for item in records {
     assert fs.membership.journal.write item.key item.data true == std.fs.Ok
   }
   var m = supplied
-  branch.id = id
+  if !forks then branch.id = id
   branch.mode = mode
   assert fs.restore m std.fs.Ok == std.fs.Ok
+  if forks then tests.fs_prefix_fork.create m id
   try send ready branch.selected
   fs.sessions m std.fs.Ok
 }
@@ -178,14 +188,14 @@ fn replicate i int, d Directory, descriptor sys.fs.branch.Descriptor -> sys.fs.b
   let first = 100 + d.stage * 10
   var m = fs.Mount { root = rx, filesystem = project, error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 first
-  let mode = if i == PIN then branch.BASE else if d.stage == 0 || d.stage == 2 then branch.FORK else branch.REOPEN
-  let worker = if i == PIN then try spawn cell replica "fixed" m input original mode ready else try spawn cell replica "draft" m input d.branch mode ready
+  let forks = d.stage == 0 || d.stage == 2
+  let worker = if i == PIN then try spawn cell replica "fixed" m input original branch.BASE false ready else try spawn cell replica "draft" m input d.branch branch.REOPEN forks ready
   var port = out
   if d.stage == 0 then {
     for j in 0..fs.history.len {
       transfer (clone port) (fs.physicalkey (j + 1))
       let saved = ref fs.history[j]
-      if saved.bodyoffset == 0 && std.fs.hasblob saved.info then transfer (clone port) saved.info.blob
+      if !saved.small && std.fs.hasblob saved.info then transfer (clone port) saved.info.blob
     }
     if i == PIN then {
       var entry = Item { key = branch.key original 0 }
@@ -288,21 +298,24 @@ fn edittext mainlink slice byte, draftlink slice byte = {
   try await right
 }
 
-fn seed s ref std.fs.Session, r ref std.fs.Root = {
+fn seed s ref std.fs.Session, r ref std.fs.Root, view std.fs.Digest = {
   use std.fs std.session sketch.drawing
   let status, selected = session.create s "Cove" (sourceof sketch.open_file) (session.request ())
-  assert status == fs.Ok && selected.target.file == 2
-  let started, owner = sketch.file.start (fs_namespace.delegated r 2) selected
+  assert status == fs.Ok
+  let first = selected.target.file
+  let granted, grant = fs.connect r fs.Ordinary view first
+  assert granted == fs.Ok
+  let started, owner = sketch.file.start (try grant) selected
   assert started == fs.Ok
   var o = try owner
   try send o.book.edit drawing.Line { sketch_files.line 0 1 }
   let _ = sketch_files.lift (ref o) 1 fs.Ok
   sketch_files.close o
-  assert (fs_client.save s "Note" "seed" 1).file == 3
+  assert (fs_client.save s "Note" "seed" 1).file == first + 1
   for i in 0..2 {
     let path = if i == 0 then "First" else "Second"
     let alias = fs_aliases.metadata s path (fs.WRITE + fs.EXCLUSIVE) (fs.Alias { Some selected.target }) (u64 (2 + i))
-    assert alias.file == 4 + i
+    assert alias.file == first + 2 + i
   }
 }
 
@@ -407,7 +420,7 @@ fn collision s ref std.fs.Session = {
   var m = sys.fs.Mount { root = rx, first = 2, last = 2, error = sys.fs.MOUNT_PROJECT }
   m.filesystem[0] = 9
   m.epoch[0] = 2
-  let worker = try spawn cell replica "other" m input (arr 16 byte) sys.fs.branch.REOPEN ready
+  let worker = try spawn cell replica "other" m input (arr 16 byte) sys.fs.branch.REOPEN false ready
   let _ = try recv answer
   var r = fs.Root { tx }
   var other = fs_client.connected (ref r)
@@ -528,12 +541,13 @@ fn trial named bool = {
   var m = fs.Mount { root = rx, filesystem = project, error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 first
   assert fs.restore m std.fs.Ok == std.fs.Ok
+  if d.stage == 0 then older ()
   let worker = spawn coro serve m
   views[MAIN].root = Some std.fs.Root { tx }
   var r = root MAIN
   var s = fs_client.connected (ref r)
   if d.stage == 0 then {
-    seed (ref s) (ref r)
+    seed (ref s) (ref r) (arr 32 byte)
     let status, digest = fs.branch.prefix fs.history.len
     assert status == std.fs.Ok
     d.base = digest

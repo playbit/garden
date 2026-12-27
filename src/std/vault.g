@@ -173,9 +173,8 @@ fn open grants ref start.Grants -> opt Link = {
 fn share v ref Link -> Link = Link { clone v.out, clone v.inbox, clone v.give, clone v.take }
 
 -- A request out under the token, and its serial, or 0 with the token
--- given back. A cell has 64 data stacks and a coroutine holds its deepest
--- chain's for life, so the request's bytes stay in here: they are gone
--- from the caller's stacks before the reply needs one.
+-- given back. The request's bytes stay in here, so their data stack is free
+-- before the reply needs one.
 fn submit v ref Link, op Op, purpose Use, name str, to str, data str, info str -> u32 = {
   if !fits name to data info then return 0
   if let _ = recv v.take then {

@@ -169,17 +169,16 @@ def private_stacks(compile):
     path = BUILD / "task_arrays.in"
     subprocess.run([BUILD / "export", "--program", "tests/compiler/task_arrays.g", path], check=True)
     data = path.read_bytes()
-    # The private run includes the suspending helper. Its size is
-    # bounded by the cell stack count. A task parameter must be in it.
+    # A function record carries twice the number of its data stacks, and
+    # each parameter that needs one has its place among them.
     records = range(8, len(data), 16)
     fn = next(i for i in records if data[i] == 1 and data[i + 4] == 2)
     param = next(i for i in records if data[i] == 2)
-    for index, plan, reason in ((fn, 1, "bad coroutine stacks"),
-                                (fn, 65 * 256, "bad coroutine stacks"),
-                                (fn, 0, "bad checked operation"),
-                                (param, 64, "bad checked operation")):
+    for index, count, reason in ((fn, 65 * 2, "bad data stack count"),
+                                 (fn, 0, "bad parameter slot"),
+                                 (param, 64, "bad parameter slot")):
         bad = bytearray(data)
-        struct.pack_into("<Q", bad, index + 8, plan)
+        struct.pack_into("<Q", bad, index + 8, count)
         compile(bad, reason)
 
     # Two large tasks fit as siblings, but the same two frames nested
@@ -464,7 +463,7 @@ def global_limits(compile):
     checked = BUILD / "many_globals.in"
     for n in (1024, 1025):
         names = [f"item{i}" for i in range(n)]
-        # 1008 global arrays, 251 local arrays, 5 object layouts and 16 reserved IDs.
+        # 1008 global arrays, 507 local arrays, 5 object layouts and 16 reserved IDs.
         # Use each distinct type in an operand, including IDs above 255.
         lines = [f"global {name} arr {i + 1} byte" if i < 1008 else f"global {name} int"
                  for i, name in enumerate(names)]
@@ -475,8 +474,8 @@ def global_limits(compile):
         groups = []
         for i in range(0, n, 32):
             groups.append(f"(part{i} ())")
-            first = 1009 + (len(groups) - 1) * 8
-            shapes = [f"(arr {j} byte).len" for j in range(first, min(first + 8, 1260))]
+            first = 1009 + (len(groups) - 1) * 16
+            shapes = [f"(arr {j} byte).len" for j in range(first, min(first + 16, 1516))]
             lines.append(f"fn part{i} -> int = " + " + ".join(values[i:i + 32] + shapes))
         lines.append("fn main = { let _ = " + " + ".join(groups) + r"""
   newobj item1008.cover Child { 42 }
@@ -490,7 +489,7 @@ def global_limits(compile):
         if n == 1024:
             assert result.returncode == 0, result.stderr
             data = checked.read_bytes()
-            assert max(t for _, _, _, t, _ in struct.iter_unpack("<HHHHq", data[8:])) == 1279
+            assert max(t for _, _, _, t, _ in struct.iter_unpack("<HHHHq", data[8:])) == 1535
             # Both object builtins reach the persistence runtime with a high layout ID.
             payloads = [v & 65535 for op, _, i, _, v in struct.iter_unpack("<HHHHq", data[8:])
                         if op == 37 and i in (173, 174)]
@@ -500,8 +499,8 @@ def global_limits(compile):
             assert obj.read_bytes() == compile(data)
             suite.observe(hello.link(obj), ["payload: ok"])
             bad = bytearray(data)
-            last = max(i for i in range(8, len(data), 16) if struct.unpack_from("<H", data, i + 6)[0] == 1279)
-            struct.pack_into("<H", bad, last + 6, 1280)
+            last = max(i for i in range(8, len(data), 16) if struct.unpack_from("<H", data, i + 6)[0] == 1535)
+            struct.pack_into("<H", bad, last + 6, 1536)
             compile(bad, "unsupported program type")
             extra = struct.pack("<HHHHq", 71, 1, 1025, 1, 0)
             suffix = next(i for i in range(8, len(data), 16) if data[i] == 1)
@@ -533,9 +532,9 @@ def scrub(compile):
     subprocess.run([BUILD / "export", "--program", "lang/test/scrub.g", path], check=True)
     data = path.read_bytes()
     funcs = [8 + i * 16 for i in range(struct.unpack_from("<I", data, 4)[0]) if data[8 + i * 16] == 1]
-    assert [data[i + 8] for i in funcs] == [0, 128, 128]
-    for offset, value, reason in ((funcs[0] + 8, 128, "bad scrub signature"),
-                                  (funcs[1] + 8, 2, "bad coroutine stacks"),
+    assert [data[i + 8] for i in funcs] == [0, 1, 1]
+    for offset, value, reason in ((funcs[0] + 8, 1, "bad scrub signature"),
+                                  (funcs[1] + 8, 65 * 2, "bad data stack count"),
                                   (funcs[1] + 54, 1, "bad scrub parameter")):
         bad = bytearray(data)
         bad[offset] = value

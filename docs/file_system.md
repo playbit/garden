@@ -537,8 +537,9 @@ The file's old revision stays visible throughout the edit.
 
 On a plain project mount an eligible single-file close of up to 96 bytes
 stores the complete payload with the file revision and receipt in
-[one record](store.md#inline-plain-project-close-grdnfil8). Reads verify
-the bytes against the reconstructed descriptor.
+[one record](store.md#inline-plain-project-close-grdnfil8). The service
+keeps these bytes in memory from the close, or from the replay that
+hashed them, so a read takes no store lookup.
 
 Other buffered closes copy the payload into a flat private record.
 A spilled writer uses its checkpointed extents. When its body exceeds one
@@ -1120,6 +1121,7 @@ Logical interface, independent of the wire encoding:
 open(parent, path, mode, expected_revision?) -> File
 replace(resolved_file_ref, expected_revision) -> File
 wait(resolved_file_ref, revision_seen) -> Status
+waitlist(open_listing) -> Status
 read(file, offset, length, destination) -> count
 write(file, offset, bytes) -> count
 info(file) -> FileInfo
@@ -1216,7 +1218,9 @@ their IDs and bindings. Reject moving the root or moving under oneself or
 a descendant. A move to the same binding is a no-op in default mode.
 `move` accepts only `0` or `EXCLUSIVE`. Both `move` and `delete` operate on
 the named entry itself. Deleting the permanent root is refused. Section 7
-defines recursive delete.
+defines recursive delete. `delete_exact` takes the revision that was read
+and returns `Conflict` if the file was saved, moved or renamed since. It
+returns `Occupied` while something is inside.
 
 For both `move` and `copy`, resolve destination prefixes from the supplied
 parent handle and require them to exist. At publication, `EXCLUSIVE`
@@ -1282,6 +1286,18 @@ sequenceDiagram
   target's edits and a new target. Pass the alias's own File ID with the
   revision that the lookup returned. A reference taken from the returned
   `FileInfo` names the target, and a wait on that misses a new target.
+- **A folder has a wait of its own.** `waitlist s listing` takes a listing
+  that is still open. Read it to its end, wait, close it and list again.
+  `Ok` means that a file came, left or has another name since the listing was
+  opened, or that an alias on the way to the folder leads elsewhere, so
+  nothing is missed in between. The files are compared by File ID and name.
+  An edit to a file ends no such wait, nor does a change deeper down. That is
+  how a program learns of a branch it has never seen. `Missing` means that the
+  folder is gone. A closed listing and any other handle are `Invalid`.
+  A listing takes one of the service's sixteen handles for as long as it is
+  open, which a plain `wait` doesn't. Close the folder's own handle first.
+- **A save on a closed branch ends no wait.** It changes no entry. Ask
+  `late` for it, for example when the project opens.
 - **Handles stay pinned.** A reader opened before the wait keeps its bytes.
 - **One wait occupies its session.** Another call on it returns `Busy`. An
   editor that saves while it waits needs a second session. A read-only
@@ -1297,7 +1313,7 @@ its own coroutine, which sends what it read on a Channel. The follower in
 [fs_wait.g](../src/tests/fs_wait.g) shows the whole loop.
 
 All waits share one Channel. A publication closes it, and each waiting
-session compares its own file. There is no queue, timer or event record.
+session compares its own file or folder. There is no queue, timer or event record.
 
 ### Copy
 
@@ -1398,6 +1414,139 @@ flowchart LR
     B --> C[Commit GRDNFIL7 births and retry receipt]
     C --> I[Install bindings and both indexes]
 ```
+
+### Branches of a project
+
+A project has a **catalogue**, an ordinary directory beside the project's
+files. It holds one file per line of work, and that file's body names an
+immutable revision. The existing operations on a file are therefore the
+operations on a branch. Every project has Main from the start, under the
+same File ID everywhere, `std.fs.MAIN`. A mount shows either the catalogue
+or just the files of Main ([running](running.md#projects-with-branches)).
+
+| To | Call on the catalogue's session |
+| --- | --- |
+| List or follow branches | `list` and `waitlist`, `lookup` and `wait` |
+| Fork any revision | Create a file with that revision as its body |
+| Rename | `move`. The File ID is the branch's identity and stays |
+| Publish, fast-forward or combine | `publish` with the revision that was reviewed and the next one |
+| Close for good | `delete`. Main refuses it with `Invalid` |
+| Find saves that a close had not seen | `std.fs.late` |
+
+`std.fs.branch(root, file)` opens a session on one branch's files, and
+`std.fs.exact(root, digest)` a read-only session on one exact revision.
+The digest is the SHA-256 of a revision's bytes: one that names a single
+save, or one that an entry has had. Fork a joined revision first. Both take the
+place of `session`; use `connect` with `branchview(file)` to narrow a
+branch's grant to a subtree. `std.fs.revision(session)` returns the bytes
+that such a session shows, ready to be an entry's body, and
+`std.fs.selected(session, file)` those of a branch on a catalogue session.
+A mount of Main alone refuses both views with `Denied`. A file that is no
+branch and an all-zero digest return `Invalid`. A file or revision that is
+not there returns `Missing`.
+
+To review a merge, `common(session, a, b)` on a catalogue session returns
+the revision of every save that two revisions share. Fork the candidate
+with both revisions' saves in one body: `GRDNREV2`, then each 24-byte
+token. The entry keeps the maximal ones in order. Save a file there to
+resolve it. The save has both parents even if its bytes equal one side's.
+`publish(session, target, reviewed, next, request)` then makes the target
+select `next` only if the target still shows the revision whose digest is
+`reviewed`. It is a `replace` that tries again when something else about
+the entry changed, such as its name. After a lost reply, call `recover`
+with the request.
+
+```mermaid
+sequenceDiagram
+    participant A as Anna · Weather/Anna
+    participant F as sys.fs
+    participant R as Review · catalogue
+    R->>F: wait(Anna's entry, its revision)
+    A->>F: close forecast in Anna's view
+    Note over F: one record: the file and Anna's entry
+    F-->>A: receipt
+    F-->>R: Ok, the entry differs
+    R->>F: selected(Anna's entry), fork it and test it
+    R->>F: publish(Main's entry, reviewed revision, Anna's revision)
+    F-->>R: Ok, or Conflict if Main moved or would lose a save
+```
+
+- **A save derives from its own branch only.** It follows every save the
+  branch selects and nothing else, also when the same writer has just
+  saved on another branch.
+- **An entry only grows.** Replacing its body with a revision that lacks
+  one of its saves returns `Conflict`. Any installed saves can be given;
+  the entry keeps the maximal ones, and more than three return `Full`. An
+  ordinary body, a kind or an alias on an entry returns `Invalid`, and a
+  save this journal lacks `Missing`.
+- **Devices that work apart can leave an entry several assignments.** The
+  branch then shows all their saves together, resolved file by file.
+  `head` on the open entry returns each assignment, oldest first in event
+  order, which is the same on every device that has the same ones. The
+  `descriptor[32..64]` of an assignment is the digest of the revision it
+  selects, and equal ones select the same, as after the same fast-forward
+  on two devices. The entry's own `info` names only the last one, so
+  review what `selected` returns. The next save or publication there
+  replaces them all. With more than three saves to join, `selected` and
+  `publish` return `Full` until somebody saves on the branch.
+- **Files that are only right as a set need an entry of their own.** Read
+  the assignment that `info` names with `exact`, not the branch, which can
+  show one file from each author. An assignment made with knowledge of the
+  others comes after them. A concurrent one that arrives later can still
+  take its place, so a reader that must not switch keeps the digest it
+  chose.
+- **An entry retains everything its revision contains.** To pin a
+  revision, give it an entry. A copied digest retains nothing. When the
+  disk is full the service removes file bodies that no entry's revision
+  contains and no open session shows. An entry or an exact view for a
+  revision that lost one returns `Missing`. A device that still has the files
+  can make that entry, and [gives them back](kvts.md#paired-filesystem-link) to
+  the others with it. Work that was published to
+  another branch stays, also after its own branch is closed. A project
+  whose first record is from before projects had Main gives nothing back.
+- **What was saved together can be found again.** The record of each save
+  stays for good. It names every file it changed by File ID, with the size
+  and digest of new contents. The save's revision gives the names, and
+  shows the project as its author left it, also when a concurrent save now
+  shows beside it. So a person can open either of two alternatives whole,
+  or go on from it on a new branch. That needs their contents: once a full
+  disk has given them back, `exact` returns `Missing`. Keep an entry for a
+  revision that must stay readable. A program can compare two revisions.
+  It can't yet ask which files one save changed, or what that save
+  followed.
+- **A full disk can close a branch.** The service sets 2 MiB aside for that
+  when a project is mounted. A close can
+  use it. Everything else returns `Full` until enough is given back. A write that
+  finds the disk full removes what it needs before it returns, and the
+  project's other sessions wait meanwhile. The
+  1,024 saves and 9,216 file changes that a project's journal can hold are
+  a limit that closing branches does not lift.
+- **Files keep their File IDs across branches**, and new files get
+  distinct ones. Receipts belong to the branch the request was made on.
+- **Closing a branch leaves open sessions reading.** Their saves and
+  waits return `Missing`.
+- **A closed branch stays closed.** Its File ID never opens again, and a
+  new branch with the old name has another one. A save made elsewhere
+  before the close was known there is stored and passed on like any other.
+  `std.fs.late(catalogue, after)` returns the first closed branch with such
+  saves whose File ID follows `after`, and the revision they make up. Read it with
+  `exact`. Create an entry with that body to go on from it, which also ends its place
+  in this list. More than three concurrent saves come in parts, one after another.
+  `exact` returns `Missing` where a full disk has given back files that the
+  save follows. Its author's device still has them. To give it up, close that entry too.
+- **Sessions on the same view share it.** Exact views take no `wait` or
+  `recover`. A branch holds up to 4,096 files and folders, and all open views
+  together the same number. The catalogue has room of its own for 1,024 entries
+  besides Main, closed ones included. Opening a view returns `Full` when its
+  files do not fit beside the others. A save that adds files can also return
+  `Full` while somebody else's view is open, and its handle is then gone. So
+  can a new branch, once merges have moved some thousand files in open views. Two different views of a
+  project with more than about 2,000 files cannot be open together.
+
+[The stored records](store.md#projects-with-branches-grdnfil9) ·
+[Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
+[A reviewed merge](../tests/fixtures/fs-store/fs_branch_merge.g) ·
+[Two devices apart](../tests/fixtures/fs-store/fs_branch_offline.g)
 
 ## 4. Aliases and backlinks
 

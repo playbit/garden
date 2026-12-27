@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""A person lets agents edit one branch of a project, asks for a change there,
+and stops them again. The test acts as the agent, through the tools that
+Garden's agent service gives one. No model runs and nothing leaves the Mac."""
+from importlib import import_module
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from desktop.recovery import wait
+
+project = import_module("home-project")
+BUILD, ROOT = project.BUILD, project.ROOT
+project.CODES.update({",": (51, False), ".": (52, False)})
+STOPPED = "the person does not let agents edit this branch"
+
+
+class Agent:
+    def __init__(self, d):
+        self.p = subprocess.Popen([BUILD / "garden", "mcp", "project", "-n", d.name], cwd=ROOT, text=True,
+                                  env=dict(os.environ, GARDEN_PROFILE=str(d.profile)),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.count = 0
+        self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
+
+    def ask(self, method, params):
+        self.count += 1
+        print(json.dumps({"jsonrpc": "2.0", "id": self.count, "method": method, "params": params}), file=self.p.stdin, flush=True)
+        for line in self.p.stdout:
+            answer = json.loads(line)
+            if answer.get("id") == self.count:
+                return answer["result"]
+        raise AssertionError("garden mcp ended")
+
+    def __call__(self, tool, **args):
+        r = self.ask("tools/call", {"name": "garden_" + tool, "arguments": args})
+        assert not r.get("isError"), (tool, args, r)
+        return r.get("structuredContent")
+
+    def refused(self, why, tool, **args):
+        r = self.ask("tools/call", {"name": "garden_" + tool, "arguments": args})
+        assert r.get("isError") and why in r["content"][0]["text"], (tool, args, r)
+
+    def end(self):
+        self.p.stdin.close()
+        self.p.wait(10)
+
+    def waiting(self, thread):
+        return next(t["waiting"] for t in self("threads")["threads"] if t["number"] == thread)
+
+
+def nothing(agent, why, thread):
+    """No request about the branch's files gets through."""
+    agent.refused(why, "thread_files", thread=thread)
+    agent.refused(why, "thread_file", thread=thread, path="app.g")
+    agent.refused(why, "thread_save", thread=thread, path="late.txt", text="late")
+
+
+def page(d, name):
+    d.outline(name)
+    d.see(f'"Weather   /   {name}"')
+
+
+def write(d, text):
+    d.click("Conversation")
+    d.click("Write about this branch...")
+    d.keys(text + "\n")
+    d.see('"' + text)
+
+
+def first(d):
+    d.boot()
+    d.outline("File Systems")
+    d.click("New Project...")
+    d.see('"New project on this computer"')
+    d.keys("Weather\n")
+    d.see('"Weather   /   Main"[\\s\\S]*"app.g"')
+    assert "Let Agents Edit" not in d("tree")
+    d.click("New Branch...")
+    d.see('"New branch from what is saved here"')
+    d.keys("Evening\n")
+    d.see('"Weather   /   Evening"[\\s\\S]*"Let Agents Edit"')
+    d.shot("before")
+
+    page(d, "Evening")
+    write(d, "say Good night instead")
+    d.see('"Kept on this computer"')
+    agent = Agent(d)
+    talk = next(t for t in agent("threads")["threads"] if t["state"] == "open" and not t["ref"])
+    thread = talk["number"]
+    assert talk["waiting"] == 0 and not talk["name"] and not talk["origin"], talk
+    agent.refused("does not let agents in", "thread_read", thread=thread)
+    try:
+        agent.ask("resources/list", {})
+        raise SystemExit("the screen and the console are on offer")
+    except KeyError:
+        pass
+    nothing(agent, STOPPED, thread)
+    print("Before the grant no message waits and every request is refused", flush=True)
+
+    page(d, "Evening")
+    d.click("Let Agents Edit")
+    d.see('"This project is not shared with anyone."[\\s\\S]*"Stop Agents"')
+    d.shot("granted")
+    assert next(t for t in agent("threads")["threads"] if t["number"] == thread)["origin"] == "Evening"
+    assert agent.waiting(thread) == 1
+    d.click("Conversation")
+    d.see('"Saved here. Waiting for an agent."')
+    d.shot("waiting")
+
+    names = {f["name"]: f for f in agent("thread_files", thread=thread)["files"]}
+    assert not names["app.g"]["folder"] and names["app.g"]["size"] > 0, names
+    read = agent("thread_file", thread=thread, path="app.g")
+    assert 'fn greeting -> str = "Hello"' in read["text"], read
+
+    # A person has the file open and saves first.
+    d.edit("Evening", "Good evening")
+    changed = read["text"].replace('"Hello"', '"Good night"')
+    agent.refused("conflict", "thread_save", thread=thread, path="app.g", text=changed, revision=read["revision"])
+    read = agent("thread_file", thread=thread, path="app.g")
+    assert '"Good evening"' in read["text"], read
+    saved = agent("thread_save", thread=thread, path="app.g", text=read["text"].replace('"Good evening"', '"Good night"'),
+                  revision=read["revision"])
+    again = agent("thread_file", thread=thread, path="app.g")
+    assert '"Good night"' in again["text"] and again["revision"] == saved["revision"], again
+    d.see('"[^"]*Good night')
+    d.shot("editor")
+    print("The agent's stale save was refused, and its next one reached the open editor", flush=True)
+
+    # Several pieces, more than one message of Home's holds, and folders.
+    long = "".join(f"{n} grüße\n" for n in range(1500))
+    made = agent("thread_save", thread=thread, path="notes/long.txt", text=long)
+    got = agent("thread_file", thread=thread, path="notes/long.txt")
+    assert got["text"] == long and got["revision"] == made["revision"]
+    assert agent("thread_files", thread=thread, path="notes")["files"][0]["name"] == "long.txt"
+    assert agent("thread_save", thread=thread, path="empty.txt", text="") and agent("thread_file", thread=thread, path="empty.txt")["text"] == ""
+    largest = "x" * 0x40000
+    agent("thread_save", thread=thread, path="largest.txt", text=largest)
+    assert agent("thread_file", thread=thread, path="largest.txt")["text"] == largest
+    agent.refused("at most", "thread_save", thread=thread, path="larger.txt", text=largest + "x")
+    agent.refused("name exists", "thread_save", thread=thread, path="app.g", text="mine")
+    agent.refused("no such file", "thread_file", thread=thread, path="none.txt")
+    agent.refused("folder", "thread_file", thread=thread, path="notes")
+    agent.refused("folder", "thread_files", thread=thread, path="app.g")
+    agent.refused("not a revision", "thread_save", thread=thread, path="app.g", text="", revision="0" * 48)
+    for path in "../app.g", "/app.g", "notes//long.txt", "notes/../app.g", "./app.g":
+        agent.refused("", "thread_file", thread=thread, path=path)
+        agent.refused("", "thread_save", thread=thread, path=path, text="out")
+    agent.refused("folder", "thread_save", thread=thread, path="app.g/more.g", text="fn more -> int = 1\n")
+    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", "notes/.g", ".hidden", "notes/.hidden", "prelude/x.g", "prelude.g", "a" * 65 + ".g", "a/b/c/d/e/f/g/h/i.g":
+        agent.refused("Garden cannot build", "thread_save", thread=thread, path=path, text="fn more -> int = 1\n")
+    agent.refused("not served here", "src", operation="open", args=["main", "mine"])
+    agent("src", operation="list", args=["main", "std.session"])
+    # The longest names that Source takes, and as many other files.
+    agent("thread_save", thread=thread, path="a/b/c/d/e/f/g/" + "h" * 64 + ".g", text="fn more -> int = 1\n")
+    for n in range(57):
+        agent("thread_save", thread=thread, path=f"notes/{n}.txt", text=str(n))
+    agent.refused("no room", "thread_save", thread=thread, path="notes/57.txt", text="one too many")
+    agent.refused("name exists", "thread_save", thread=thread, path="notes/1.txt", text="again")
+    agent("thread_save", thread=thread, path="notes/more.g", text="fn more -> int = 1\n")
+    names = {f["name"] for f in agent("thread_files", thread=thread)["files"]}
+    assert names == {"a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
+    assert agent("thread_file", thread=thread, path="app.g")["revision"] == saved["revision"]
+    for other in 0, 1, 60:
+        agent.refused("not a project's conversation", "thread_files", thread=other)
+    print("Files of one piece, of many and of the largest size came back whole, and bad paths and names were refused", flush=True)
+
+    agent("thread_say", thread=thread, author="Claude", text="It says Good night now. I have not run it.")
+    assert agent.waiting(thread) == 0
+    page(d, "Evening")
+    d.see('"notes"')
+    d.shot("saved")
+    d.click("Run")
+    d.see('"Good night"')
+    d.shot("ran")
+    page(d, "Evening")
+    d.click("Conversation")
+    d.see('"It says Good night now.')
+    d.shot("answered")
+    page(d, "Main")
+    d.click("app.g")
+    d.click("Open")
+    d.see('"[^"]*Hello')
+
+    # The grant goes with the branch, whatever it is called.
+    page(d, "Evening")
+    d.click("Rename...")
+    d.see('"Rename this branch for everyone"')
+    d("input", "key 125 down", "key 30 down", "key 30 up", "key 125 up")
+    d.keys("Night\n")
+    d.see('"Weather   /   Night"')
+    agent("thread_files", thread=thread)
+    agent.end()
+    return thread
+
+
+def second(d, thread):
+    """Garden started again, and nobody has opened the project's page yet."""
+    d.boot()
+    agent = Agent(d)
+    wait(lambda: "app.g" in str(quiet(agent, thread)), "the grant after a restart")
+    d.outline("File Systems", "Weather")
+    page(d, "Night")
+    d.see('"Stop Agents"')
+    write(d, "thanks")
+    assert agent.waiting(thread) == 1
+    page(d, "Night")
+    d.click("Stop Agents")
+    d.see('"Let Agents Edit"')
+    d.shot("stopped")
+    nothing(agent, STOPPED, thread)
+    assert agent.waiting(thread) == 0
+    print("The grant outlived a rename and a restart, and stopping ended it at once", flush=True)
+
+    d.click("Let Agents Edit")
+    d.see('"Stop Agents"')
+    agent("thread_files", thread=thread)
+    d.click("Close...")
+    d.see('"Close this branch for everyone\\?"')
+    d.click("Close Branch")
+    d.see('"This branch is closed')
+    nothing(agent, "the branch is closed", thread)
+    page(d, "Main")
+    d.click("New Branch...")
+    d.see('"New branch from what is saved here"')
+    d.keys("Night\n")
+    d.see('"Weather   /   Night"[\\s\\S]*"Let Agents Edit"')
+    write(d, "hello")
+    new = max(t["number"] for t in agent("threads")["threads"])
+    assert new != thread
+    nothing(agent, STOPPED, new)
+    print("A closed branch refuses, and one that takes its name has no grant", flush=True)
+    agent.end()
+
+
+def quiet(agent, thread):
+    return agent.ask("tools/call", {"name": "garden_thread_files", "arguments": {"thread": thread}})
+
+
+def exercise(profile, shots):
+    d = project.Desktop(profile, shots)
+    try:
+        d.install(None)
+        thread = first(d)
+        assert ": fault" not in d.log(), d.log()[-3000:]
+        d.halt()
+        second(d, thread)
+        assert ": fault" not in d.log(), d.log()[-3000:]
+        d.halt()
+    except BaseException:
+        d.shot("failed")
+        raise
+    finally:
+        d("halt", ok=False)
+        d.link.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="keep screenshots here")
+    args = parser.parse_args()
+    out = args.out
+    if out:
+        out = out.resolve()
+        out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="garden-agents-") as tmp:
+        exercise(Path(tmp), out)

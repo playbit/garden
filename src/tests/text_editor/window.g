@@ -16,9 +16,9 @@ fn main startup std.start.Grants = {
   let target = fs.FileRef { file.filesystem, file.file }
   var name = buffer 255 byte
   for b in ICON { push name b }
-  let close, closing = channel bool 1
-  let child = try spawn prog sys.text_editor.main sys.text_editor.Open { grant, try watch, target, name, try out, try inbox, closing }
+  let ask, asks = channel sys.text_editor.Ask 1
+  let child = try spawn prog sys.text_editor.main sys.text_editor.Open { grant, try watch, target, name, try out, try inbox, asks }
   assert try await child == 0
-  drop close
+  drop ask
   drop service
 }

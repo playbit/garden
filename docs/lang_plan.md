@@ -49,7 +49,7 @@ flowchart LR
   P --> F["fmt#59; the canonical rendering"]
   P --> N["names#59; order-independent, content hashes"]
   N --> C["check#59; types, binding, narrowing, exhaustiveness, discard, no recursion"]
-  C --> S["stacks and roots#59; stack assignment, root inference, flatness"]
+  C --> S["stacks and roots#59; lifetimes, root inference, flatness"]
   S --> CO["coroutines#59; suspension inference, state machines"]
   CO --> E["emit#59; C11, the sys surface, the scheduler"]
   E --> CL["clang and lld, the cell flags"] --> B["name.bin"]
@@ -62,9 +62,9 @@ identical input. The [host driver](../lang/main.c) and the
 
 | Step cited in code | Implementation and contract |
 |---|---|
-| A1–A4 | Lexer, parser, canonical renderer, type checker, stack assignment and C emitter. [Syntax](lang.md#2-syntax) · [Compiler checks](lang.md#5-what-the-compiler-proves-and-says) |
+| A1–A4 | Lexer, parser, canonical renderer, type checker, lifetimes and C emitter. [Syntax](lang.md#2-syntax) · [Compiler checks](lang.md#5-what-the-compiler-proves-and-says) |
 | B1, A5 | Per-cell data stacks and growable values. [Runtime layout and grants](stacks.md) |
-| A6, A6b | Coroutine frames, task handles, local channels and per-coroutine stacks. [Coroutines](lang.md#coroutines) |
+| A6, A6b | Coroutine frames, task handles, and local channels. [Coroutines](lang.md#coroutines) |
 | A6c–A6e | Boot endpoints, flat messages, checked decoding, named construction and buffered printing. [Definitions](lang.md#definitions) · [Messages](lang.md#messages-are-flat) |
 | B2, A7 | Mailbox channels, capability transfer and same-binary workers. [Bedrock protocol](mailbox.md) · [Cells](lang.md#cells) |
 | A8a–A8c | Fixed and growable persistent roots, stored schemas and conversion. [Persistent roots](lang.md#persistent-roots) · [Schema changes](lang.md#a-type-that-changed) |
@@ -73,6 +73,19 @@ identical input. The [host driver](../lang/main.c) and the
 | A11, A12–A12c | Array types and slices in memory, in roots and across cells. [Types](lang.md#types) · [Slices](lang.md#slices) |
 
 ## 3) Remaining work
+
+### Data stacks for live values
+
+Every variable-size value [takes its data stack when it is
+made](stacks.md#5-which-stack-a-value-takes). What it left to do:
+
+- Give back a tuple result's stacks when the caller has copied it, not when
+  the statement ends, as the C path does for any other result.
+- In native G, give back temporaries and arrays before the function returns,
+  as the C path does. A coroutine that waits holds them until then.
+- Move a result to its owner in the C path instead of copying it. Native G
+  already takes it over.
+- Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change).
 
 ### Zero initialization
 

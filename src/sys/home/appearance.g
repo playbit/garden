@@ -177,10 +177,8 @@ global name buffer 48 byte
 
 global moved bool
 
--- The theme's program runs while its page is on screen or has unsaved
--- colors, since it takes a filesystem session to follow the file.
-global running opt task bool
-
+-- The theme is followed while its page is on screen or has unsaved
+-- colors, since that takes a filesystem session.
 global shown bool
 
 -- The last colors this desktop could use, which Home is drawn with.
@@ -192,30 +190,15 @@ fn reset = {
   for i in 0..2 { sheets[i].palette = worn }
 }
 
-fn begin root std.fs.Root = {
-  let l = ref sheets[OURS].link
-  l.child = spawn prog document.main "appearance" (document.begin l root "")
-}
-
-fn follow start document.Start -> bool = {
-  if let worker = spawn prog document.main "theme" start then {
-    let _ = await worker
-    return true
-  }
-  false
-}
+fn begin = { document.begin (ref sheets[OURS].link) document.COLORS }
 
 -- After each description of Home.
 fn tend = {
   let s = ref sheets[THEME]
   let wanted = shown || s.changed != 0 || s.link.saving
-  if wanted then {
-    if running then return
-    if let root = document.lend (ref document.volume) then running = Some (spawn coro follow (document.begin (ref s.link) root FOLDER))
-    return
-  }
-  if running then { } else return
-  running = None
+  if wanted == s.link.open || !document.ready () then return
+  if wanted then return document.begin (ref s.link) document.THEME
+  document.finish (ref s.link)
   s.link = document.Link { }
 }
 
@@ -395,7 +378,7 @@ fn open file int, called str = {
   document.open (ref t.link) file
 }
 
-fn answered i int, message opt document.State = {
+fn answered i int, message document.Answer = {
   let s = ref sheets[i]
   let saved = document.answered (ref s.link) message
   if saved && s.link.failure == std.fs.Ok then {

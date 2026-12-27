@@ -9,8 +9,11 @@ The starter already chooses a root's data.
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
 [Moving Bedrock to G](#track-c-the-core-in-g) has isolated trials for
 [clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup),
-[the two together](#lookup-and-clone-rights-together) and
-[slot reservation](#reserving-one-clone-slot).
+[the two together](#lookup-and-clone-rights-together),
+[slot reservation](#reserving-one-clone-slot),
+[Space clone admission](#space-clone-admission),
+[installation and charging](#clone-installation-and-charging) and
+[drop and uncharging](#capability-drop-and-uncharging).
 
 ## Track A. The core under test
 
@@ -155,9 +158,9 @@ and takes a signed result in `x0`. Only the shell prints. No pointer
 crosses this call.
 
 The C caller widens the 32-bit mask. [SSA conversion](../src/sys/compiler/ssa.g)
-currently emits an overflow check even for unsigned widening. The test
-driver rejects any trap block, reference needing relocation or frame over
-64 bytes. That limit is for this leaf alone. It says nothing about the
+currently emits an overflow check even for unsigned widening. For scalar leaves
+the test driver rejects any trap block, reference needing relocation or
+frame over 64 bytes. That limit is for this leaf alone. It says nothing about the
 remaining space on a live service thread's 64 KiB stack.
 
 For example, a Space with READ and DUPLICATE can grant SNAPSHOT. Adding
@@ -288,13 +291,123 @@ and payer occupy different slots in the fixture. A separate prediction
 of both free lists and charges checks the resulting bytes on each path.
 
 The trial owns its storage on one thread. It supplies a fixed machine
-memory answer and has no stack aliases to evict. A live caller must
-keep the Bedrock lock through the grant. Space object admission,
-installation and charging the new capability still follow reservation.
-The live core stays in C.
+memory answer. A live caller must keep the Bedrock lock through
+the grant.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-reserve.md)
+
+### Space clone admission
+
+The [same executable](../bedrock/test/reserve.c) also compares a longer
+prefix of `op_cap_clone`. After reservation, C calls `share_room` for a
+Space. [G](../bedrock/test/clone_admit.g) takes the object kind and three
+unsigned 64-bit values. A zero cost asks G whether the shell needs to
+read the budget. Other kinds pass immediately.
+
+For a Space the shell supplies `objects_charge(1)`, including side tables,
+`share_chain_left` starting at the payer, and the payer's stack page count.
+G admits a cost equal to or below the remaining bytes. On a shortfall
+it returns `SYS_E_FULL` unless the payer has stack aliases. In that case
+it asks the shell to run the ordinary `share_room` check, which can
+reclaim idle aliases. The fixture covers a busy owner that cannot yield
+a page. It never unmaps a stack.
+
+```mermaid
+flowchart TD
+  A["Reserve a slot for SNAPSHOT"] -->|"Grow by 128 slots"| B["Charge 13 KiB to the payer and its ancestors"]
+  B --> C["G asks for the Space budget"]
+  C --> D["Shell returns object cost and least room in the chain"]
+  D -->|"Parent one byte short, no stack aliases"| E["G returns SYS_E_FULL"]
+  E --> F["Keep the table and its charge · no grant"]
+  F -->|"Retry with a free slot"| C
+```
+
+This comparison stops at admission. The grant reaches the caller only
+on success, before installing the handle or paying for the capability.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-admit.md)
+
+### Clone installation and charging
+
+The [fourth trial](../bedrock/test/reserve.c) now goes through the
+return from `op_cap_clone`. That production operation is the C reference.
+After the same lookup, rights, reservation and admission checks, the
+shell passes [G](../bedrock/test/clone_install.g) a reference to a private
+64-byte record, the source object index and the granted rights. No
+pointer to Bedrock storage goes in the record.
+
+```mermaid
+flowchart TD
+  A["SNAPSHOT admitted · slot 127 free"] --> B["Shell copies head and counts into 64 bytes"]
+  B --> C["G consumes slot 127 and advances generation"]
+  C --> D["G adds a hold, a snapshot hold and a Space charge"]
+  D -->|"Handle written last"| E["Shell installs slot and updates ancestors"]
+  D -->|"Checked increment fails"| F["Discard record and stop the trial"]
+  E --> H["Compare handle and fixture with C"]
+```
+
+G takes the free-list head, forms the handle and advances the 47-bit
+generation, wrapping to one. It records the object and rights, adds a
+hold and counts SNAPSHOT, SEND and RECV where applicable. Only a Space
+sets the slot's charge bit and adds one to the payer's object count.
+The shell checks the completed handle and grant, writes the slot and
+counts, calls the usual endpoint and holder hooks and adds the object
+cost to each ancestor. The same lock must cover all of this in Bedrock.
+
+The [test compiler driver](../src/tests/compiler.g) checks the reference
+type, field widths and offsets. Both record functions return on a failed
+arithmetic guard without calling a cell trap handler. Installation writes
+the handle last. A zero handle after admission is a broken invariant, so the
+shell discards the record and stops the trial. A refused request never
+reaches the installer. Table growth already paid for stays in place.
+
+Tests include an existing Channel receiver record, uncharged Memory,
+Space READ and SNAPSHOT, the largest handle, and two charges across
+generation wrap followed by refusal with a free slot. The trial has
+one writer and no devices. The live path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-install.md)
+
+### Capability drop and uncharging
+
+The [fourth trial](../bedrock/test/reserve.c) follows a successful clone
+with a drop and another clone. `CAP_DROP` uses `cap_lookup_reserved`.
+A dormant lender can give up its reservation even though ordinary
+lookup refuses to use it. Invalid flags, extra arguments and stale
+handles return `SYS_E_INVALID` before any accounting changes.
+
+```mermaid
+flowchart TD
+  A["Drop SNAPSHOT at slot 127"] --> B["Check reserved handle and generation"]
+  B -->|Stale| C["SYS_E_INVALID · no change"]
+  B -->|Match| D["G refunds one charge and releases the snapshot hold"]
+  D --> E["G returns 127 as the free head and retires the generation"]
+  E --> F["Shell clears the slot and updates the share chain"]
+  F --> G["Clone into 127 with a new generation"]
+  G -->|"Drop old handle"| C
+```
+
+The C reference calls `cap_uncharge`, `cap_drop` and `object_release`.
+[G](../bedrock/test/cap_drop.g) works on a private 64-byte record as in
+installation. It refunds one object only for a charged slot, preserving
+the objects that pay for queues. It links the old free head behind the
+retired index, updates holds, writers and Channel counts, and reports
+which directions just closed. The table's next generation stays put.
+G writes the retired generation last. A failed check leaves that word
+zero, so the shell stops the trial without copying a partial result.
+
+The shell detaches the receiver record or cancels a dormant reservation,
+returns the charge up the share chain and clears the slot. A share that
+now holds nothing leaves its parent. The test compares the close mask
+and resulting bytes before any queue discard or object teardown. The
+fixture has no mappings, pending sends or revisions, borrower claims
+or waiting return notices. The live close path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-drop.md)
 
 ### C1. Lean from G
 

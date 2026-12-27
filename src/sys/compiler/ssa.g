@@ -1,7 +1,7 @@
 -- IDs begin at 1. A block owns values[first..end] in evaluation order,
 -- starting with its phis. Each phi pairs values a,b with edges p,q
 -- using predecessor IDs c,d. A loop's second predecessor is its latch.
-const BLOCKS int = 1536
+const BLOCKS int = 2048
 
 const LABELS int = BLOCKS + 1
 const WORDS int = (BLOCKS + 63) / 64
@@ -136,7 +136,9 @@ type Frame = rec
   exit int
 
 type Builder = rec
-  private_base int,
+  globals int,
+  places int,
+  homes int,
   path Path,
   site int,
   failed int,
@@ -563,6 +565,15 @@ fn invoke f ref Func, s ref Builder, callee int, n int, ty int -> bool = {
   true
 }
 
+-- A global's initializer names the global, not the function that runs it.
+-- One without an initializer has no name.
+fn claims f ref Func, first int, origin int = {
+  if origin == 0 then return
+  for i in first..f.nv + 1 {
+    if f.values[i].op == CALL && f.values[i].imm != 0 then f.values[i].imm = origin
+  }
+}
+
 fn overflow f ref Func, s ref Builder, value int, reason int = {
   let check = emit f s { op = OVERFLOW, ty = BOOL, a = value }
   guard f s check false reason
@@ -753,7 +764,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     }
     if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP || op.op == input.ENDINLINE then depth = depth - 1
   }
-  if p.functions[entry].stacks > 0 then s.private_base = input.STACKS
+  for g in p.globals[1..p.ng + 1] {
+    if g.slot >= 0 && layout.dynamic p.table g.ty then s.globals = s.globals + 1
+  }
   s.site = (input.read data (i - 1)).site
   let first = reserve f s 0 0
   enter f s first
@@ -787,6 +800,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var boot = 0
   if p.general && entry == 1 then boot = emit f s { op = ARG, ty = PTR, imm = 0 }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if p.functions[entry].stacks > s.globals then aggregate.places f s (p.functions[entry].stacks - s.globals)
   if borrowed != 0 then {
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
@@ -827,6 +841,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   }
   var captures = arr SLOTS bool
   var first_initializer = f.nb
+  var first_value = f.nv + 1
   for j in i..n {
     let op = input.read data j
     s.site = op.site
@@ -876,7 +891,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       for block in first_initializer..f.nb + 1 {
         if f.reasons[block] != 0 then f.origins[block] = g.name * 256 + g.length
       }
+      claims f first_value (g.name * 256 + g.length)
       first_initializer = f.nb + 1
+      first_value = f.nv + 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
       if addressed[op.id] then aggregate.fetch f s p.table s.path.slots[op.id] op.ty else putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
     } else if k == input.ADDR then put s s.path.slots[op.id] else if k == input.DEREF then aggregate.fetch f s p.table (take s) op.ty else if k == input.STORE_REF then {
@@ -891,7 +908,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
     } else if k == input.STACK_IDLE then {
-      put s (aggregate.literal f s (op.imm - 1))
+      put s (aggregate.home f s (op.imm - 1))
       if !invoke f s p.idle 1 input.UNIT then return "stack offer"
     } else if k == input.TUPLE_COPY then {
       if !aggregate.tuple_copy f s p op.ty (input.slots op.imm) 0 then return "tuple placement"
@@ -1021,6 +1038,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         result = resultaddr
       }
       if layout.wide p.table op.ty then f.lengths[s.path.current] = s.extra[s.count]
+      let owner = if resultaddr != 0 then p.table.types[op.ty].parts != 0 else op.ty != input.UNIT && f.values[result].ty >= PTR
+      if !aggregate.leave f s p.leave (if owner then result else 0) (if owner && resultaddr != 0 then p.table.types[op.ty].size / 8 else 0) then return "return capacity"
       finish f s RETURN result 0 0
       s.path.current = 0
     } else return "unsupported SSA operation"

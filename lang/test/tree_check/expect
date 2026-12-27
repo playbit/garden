@@ -3,7 +3,6 @@ $ check
 5 definitions, 2 programs
 $ check b.main
 = 0
-stacks 0
 fn b.main none
 $ fmt
 = 0

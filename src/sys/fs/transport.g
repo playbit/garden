@@ -235,6 +235,10 @@ type State = enum#u32 Unsent#0 | Sent#1 | Held#2 | Waiting#3 | Refused#4 | Block
 const RETRY Duration = 30sec
 
 global states arr GENERATIONS State
+
+-- Records that waited for contents, so the next one waits for their answer.
+global apart arr GENERATIONS bool
+
 global items buffer GENERATIONS Item
 global wants buffer GENERATIONS Key
 global wire arr std.kvts.FRAME_MAX byte
@@ -347,6 +351,7 @@ const LATER byte = 8
 const WANT byte = 9
 const BODY byte = 10
 const SHOWN byte = 11
+const GONE byte = 12
 const PARTED int = 5 + peer.PART
 const WINDOW int = 512 * 1024
 
@@ -409,7 +414,8 @@ fn again l ref Live, state State = {
   l.next = 0
 }
 
--- Take one frame. Only the owner's durable publication is accepted.
+-- Take one frame. Only the owner's durable publication is accepted. A record
+-- that lacks contents while others are on their way is offered again by itself.
 fn take p ref Port, owner ref Link, l ref Live -> End = {
   var head = arr 5 byte
   let got = read p head
@@ -498,11 +504,23 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       }
     }
     WANT => {
-      let more = read p l.wanted
+      var wanted = arr 32 byte
+      let more = read p wanted
       if more != Done then return more
-      if value >= GENERATIONS || value != l.alone || states[value] != Sent then return Lost
+      if value >= GENERATIONS || states[value] != Sent || value != l.alone && apart[value] then return Lost
       l.owed = l.owed - 1
-      states[value] = Lacking
+      if value == l.alone then {
+        l.wanted = wanted
+        states[value] = Lacking
+      } else {
+        apart[value] = true
+        states[value] = Unsent
+        if value < l.next then l.next = value
+      }
+    }
+    GONE => {
+      if l.size != 0 || (exchange owner { op = 12 }).op != 0 then return Lost
+      finish p owner l
     }
     SHOWN => if value == l.alone && states[value] == Sent then l.alone = -1
     IDLE => l.theirs = true
@@ -527,7 +545,7 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
       if states[item.slot] != Unsent then return true
       l.item = item
       l.sent = 0
-      if item.apart then l.alone = item.slot
+      if item.apart || apart[item.slot] then l.alone = item.slot
       var head = arr 49 byte
       head[0] = GROUP
       store head 1 (u32 item.slot)
@@ -552,15 +570,14 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
   l.window = l.window + part.size
   if l.sent == l.item.size then {
     l.item.size = 0
-    if l.item.contents then awaited l
-    l.next = l.next + (if l.item.contents then 0 else 1)
+    if l.item.contents then awaited l l.item.slot
   }
   true
 }
 
 -- The answer to a record comes after the contents that it was waiting for.
-fn awaited l ref Live = {
-  states[l.item.slot] = Sent
+fn awaited l ref Live, slot int = {
+  states[slot] = Sent
   l.owed = l.owed + 1
 }
 
@@ -568,10 +585,16 @@ fn awaited l ref Live = {
 fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   let slot = l.alone
   let found = exchange owner { op = 7, index = slot, digest = l.wanted }
+  if found.op == peer.GONE then {
+    if !owing l then l.heard = monotime ()
+    answer p GONE slot
+    awaited l slot
+    return true
+  }
   if found.op != 0 then {
     states[slot] = Refused
     l.refused = l.refused + 1
-    print "fspeer: the record in slot " (slot + 1) " names contents that are not here\n"
+    print "fspeer: the record in slot " (slot + 1) " needs contents that are not here or not granted\n"
     return true
   }
   var head = arr 69 byte
@@ -581,7 +604,7 @@ fn contents p ref Port, owner ref Link, l ref Live -> bool = {
   if !owing l then l.heard = monotime ()
   l.item = Item { slot = slot, size = found.size, contents = true }
   l.sent = 0
-  if found.size == 0 then awaited l
+  if found.size == 0 then awaited l slot
   true
 }
 
@@ -680,7 +703,10 @@ fn greet p ref Port, owner ref Link, root peer.Frame, first ref bool -> End = {
 }
 
 fn session p ref Port, owner ref Link, root peer.Frame -> End = {
-  for i in 0..GENERATIONS { states[i] = Unsent }
+  for i in 0..GENERATIONS {
+    states[i] = Unsent
+    apart[i] = false
+  }
   var first = false
   let met = greet p owner root first
   if met != Done then return met
@@ -691,13 +717,18 @@ fn session p ref Port, owner ref Link, root peer.Frame -> End = {
   live p owner
 }
 
--- Connections that keep failing are tried less often.
 fn main boots rchan Boot = {
   var b = try recv boots
   let device = b.port
   let service = b.owner
-  var p = Port { link = open (try device) }
-  var owner = open (try service)
+  run (open (try device)) (open (try service))
+}
+
+-- Whoever mounts a project itself has the two channels already.
+-- Connections that keep failing are tried less often.
+fn run device Link, service Link = {
+  var p = Port { link = device }
+  var owner = service
   let root = local owner { }
   connect p root.data[0..16]
   var pause = 0sec

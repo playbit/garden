@@ -695,6 +695,8 @@ fn argument p ref Buffer, l ref Layout, v ssa.Value, dst int = {
   }
 }
 
+-- A call that can take a data stack also gets the function's name and
+-- its statement, packed as app_stack in lang/native/stack.c reads them.
 fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
   for j in 0..v.b {
     let id = f.args[v.a + j]
@@ -703,6 +705,10 @@ fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
       let r = reload p l src 14
       word p (stack (8 * (j - 8)) r false)
     }
+  }
+  if v.imm != 0 then {
+    relocation p l 0 (if v.imm == 1 then f.name else v.imm / 256) v.b
+    constant p (v.b + 1) (v.site * 256 + (if v.imm == 1 then f.length else v.imm % 256))
   }
   relocation p l v.c 0 0
   if v.ty != ssa.MEM then extend p v.ty dst 0
@@ -750,7 +756,7 @@ fn app p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
     let v = f.values[i]
     if v.op == ssa.ARG && (v.imm < 0 || v.imm >= ARG_LIMIT) then return fail p BAD_FUNCTION
     if v.op == ssa.CALL then {
-      if v.c <= 0 || v.b < 0 || v.b > ARG_LIMIT || v.a < 0 || v.a > f.na - v.b then return fail p BAD_FUNCTION
+      if v.c <= 0 || v.b < 0 || v.b > ARG_LIMIT || v.a < 0 || v.a > f.na - v.b || v.imm != 0 && v.b > 6 then return fail p BAD_FUNCTION
       let out = 8 * (v.b - 8)
       if out > l.outgoing then l.outgoing = out
     }
