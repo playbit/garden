@@ -71,6 +71,9 @@ fn keep kept ref views.Groups, slot int = {
   for i in 0..g.known.len { kept.bits[i] = kept.bits[i] | g.known[i] }
 }
 
+-- Is this group part of the publication being written?
+fn written i int -> bool = writing != 0 && i >= writing - 1
+
 fn hold tips view std.fs.Token, kept ref views.Groups = {
   for t in tips {
     let slot = revision.slotof t
@@ -78,13 +81,14 @@ fn hold tips view std.fs.Token, kept ref views.Groups = {
   }
 }
 
--- Every save that something still selects. A closed branch keeps the saves
--- that no close had seen, and one that a session has open keeps what that
--- view has shown, each with all that it follows.
+-- Every save that something still selects, or that the publication being
+-- written does. A closed branch keeps the saves that no close had seen, and
+-- one that a session has open keeps what that view has shown, each with all
+-- that it follows.
 fn held -> views.Groups = {
   var kept = views.Groups { }
   for i in 0..publication.groups.len {
-    if collection.catalogued publication.groups[i].edit.stamp || writing != 0 && i >= writing - 1 then keep kept i
+    if collection.catalogued publication.groups[i].edit.stamp || written i then keep kept i
   }
   for i in 0..projection.currentheads.len {
     let h = ref projection.currentheads[i]
@@ -97,9 +101,9 @@ fn held -> views.Groups = {
     if !collection.catalogued g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
-      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || revision.assigned f.id then continue
+      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || !written i && revision.assigned f.id then continue
       let read, named = revision.recall f.fields.body
-      if let tips = named then if revision.latein f.id i tips then hold tips kept
+      if let tips = named then if written i || revision.latein f.id i tips then hold tips kept
       if !read then return all ()
     }
   }
@@ -109,7 +113,6 @@ fn held -> views.Groups = {
       kept.bits[j] = kept.bits[j] | v.seen.bits[j]
     }
   }
-  if writing != 0 then if let next = revision.recent then hold next.tips kept
   kept
 }
 
@@ -126,10 +129,34 @@ fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
   resolver.same f.fields.body.stamp g.edit.stamp && d.len == 64 && load int d 8 != 0
 }
 
+-- Has another device made or moved this entry by naming a revision? It can
+-- name a save whose body went before the record came.
+fn lent id int -> bool = {
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    var t = publication.token g.edit.stamp
+    if !collection.catalogued g.edit.stamp || peer.sameepoch t.epoch epoch then continue
+    t.serial = t.serial ^ collection.CATALOG
+    if revision.slotof t >= 0 then continue
+    for j in g.start..g.start + g.count {
+      let f = ref publication.facts[j]
+      if f.id != id || f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
+      if let tips = revision.named f.fields.body then if tips.len != 0 then return true
+    }
+  }
+  false
+}
+
 -- Can a new entry or view hold this revision? A sweep may have taken bodies
--- that nothing held until now. A small one is in its record.
+-- that nothing held until now. A live entry has held its own saves since they
+-- came, unless it is lent. The others are looked up, which takes 3 ms each on
+-- an M5 Max. A small body is in its record.
 fn intact next ref views.Groups -> bool = {
-  var kept = held ()
+  var kept = views.Groups { }
+  for i in 0..projection.currentheads.len {
+    let h = ref projection.currentheads[i]
+    if let tips = revision.named h.body then if !lent h.id then hold tips kept
+  }
   for i in 0..publication.groups.len {
     if !has next i || has (ref kept) i || has whole i then continue
     let g = ref publication.groups[i]
@@ -138,7 +165,7 @@ fn intact next ref views.Groups -> bool = {
       if !brought g f then continue
       let id = sha256 f.fields.body.bytes
       var none = arr 1 byte
-      if recordread id 0 none[0..0] < 0 && compact.find id < 0 then return false
+      if compact.find id < 0 && recordread id 0 none[0..0] < 0 then return false
     }
     set whole i true
   }
@@ -171,6 +198,7 @@ fn needed d str, id std.fs.Digest, kept ref views.Groups -> bool = {
     if let pinned = leases[i].payload then if blobs.same pinned id then return true
   }
   for program in cache.programs { if blobs.same program id then return true }
+  if peer.using id then return true
   let n = int (load u16 d 32)
   if bodies[n / 64] & u64 1 << u64 (n % 64) == 0 then return false
   for i in 0..publication.groups.len {
@@ -198,26 +226,35 @@ fn forgo d str = {
   }
 }
 
--- Drop bodies from the group at the cursor on, until a save has the room it
--- asks for. The caller runs without yielding, so nothing can select a body
--- between check and drop. An older local branch (GRDNBRN1) can have any of
--- these bodies too. This mount can't see one, so there only the reserve goes.
+-- A drop waits for the disk, and a small body gives little room. After this
+-- many the refused write tries again, in case that was enough.
+const DROPS int = 64
+
+-- Drop bodies from the file change at the cursor on, until a save has the
+-- room it asks for. The caller runs without yielding, so nothing can select a
+-- body between check and drop. An older local branch (GRDNBRN1) can have any
+-- of these bodies too. This mount can't see one, so there only the reserve
+-- goes.
 fn reclaim cursor ref int -> bool = {
   if !collection.active then return false
   if collection.older then return closing && spend ()
+  let first = copy cursor
   var kept = held ()
   mark kept
   var freed = 0
-  for i in copy cursor..publication.groups.len {
-    cursor = i
+  var drops = 0
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    let end = g.start + g.count
+    if end <= first then continue
     if has (ref kept) i then {
       set swept i false
       continue
     }
     if has swept i then continue
-    let g = ref publication.groups[i]
-    var left = false
-    for j in g.start..g.start + g.count {
+    let start = if first > g.start then first else g.start
+    var left = start != g.start
+    for j in start..end {
       let f = ref publication.facts[j]
       if !brought g f then continue
       let d = f.fields.body.bytes
@@ -228,13 +265,21 @@ fn reclaim cursor ref int -> bool = {
         continue
       }
       let dropped = recorddrop id
-      if dropped >= 0 then freed = freed + load int d 8 else if dropped != -66 then left = true
       forgo d
+      if dropped < 0 then {
+        if dropped != -66 then left = true
+        continue
+      }
+      freed = freed + load int d 8
+      drops = drops + 1
+      if freed >= 3 * RESERVE || drops == DROPS then {
+        cursor = j + 1
+        return true
+      }
     }
     if !left then set swept i true
-    if freed >= 3 * RESERVE then return true
   }
-  cursor = publication.groups.len
+  cursor = publication.facts.len
   freed != 0 || closing && spend ()
 }
 
