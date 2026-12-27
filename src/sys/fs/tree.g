@@ -151,6 +151,19 @@ fn visible start int, generation int -> int = {
   i
 }
 
+-- Do two generations list the same files by the same names? Both are in the
+-- order of the names, whatever became of an entry in between.
+fn listsame node int, a int, b int -> bool = {
+  var i = visible nodes[node].child a
+  var j = visible nodes[node].child b
+  while i != 0 && j != 0 {
+    if i != j && (bindings[i].node != bindings[j].node || !blobs.same bindings[i].name bindings[j].name) then return false
+    i = visible bindings[i].sibling a
+    j = visible bindings[j].sibling b
+  }
+  i == j
+}
+
 fn endof path str, start int -> int = {
   var end = start
   while end < path.len && path[end] != 47 { end = end + 1 }

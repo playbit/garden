@@ -419,8 +419,13 @@ merge again, up to 256 times, and Source answers nothing else meanwhile.
 The candidate also gets the ordinary whole-program check, which takes
 longer than the comparison in a large project.
 
-The three readings stay in one Memory object after the first review. It
-is promised whole, about 561 MiB, and backed only where a review writes.
+Each review runs in a cell of its own, forked from Source as the native
+compiler is. The cell holds the request's text and the source objects its
+bindings reach, both read-only, and a Channel for its one answer. It has
+no store. The readings are in data stacks, backed only where they are
+written, and all of that memory goes back when the cell ends. Source
+refuses a review whose cell faults or takes more than ten minutes, and
+serves the next request.
 
 ### Sharing source by hash
 
