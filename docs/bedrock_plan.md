@@ -9,8 +9,9 @@ The starter already chooses a root's data.
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
 [Moving Bedrock to G](#track-c-the-core-in-g) has isolated trials for
 [clone rights](#a-freestanding-rights-check), [lookup](#bounded-capability-lookup),
-[the two together](#lookup-and-clone-rights-together) and
-[slot reservation](#reserving-one-clone-slot).
+[the two together](#lookup-and-clone-rights-together),
+[slot reservation](#reserving-one-clone-slot) and
+[Space clone admission](#space-clone-admission).
 
 ## Track A. The core under test
 
@@ -288,13 +289,45 @@ and payer occupy different slots in the fixture. A separate prediction
 of both free lists and charges checks the resulting bytes on each path.
 
 The trial owns its storage on one thread. It supplies a fixed machine
-memory answer and has no stack aliases to evict. A live caller must
-keep the Bedrock lock through the grant. Space object admission,
-installation and charging the new capability still follow reservation.
-The live core stays in C.
+memory answer. A live caller must keep the Bedrock lock through
+the grant.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-reserve.md)
+
+### Space clone admission
+
+The [same executable](../bedrock/test/reserve.c) also compares a longer
+prefix of `op_cap_clone`. After reservation, C calls `share_room` for a
+Space. [G](../bedrock/test/clone_admit.g) takes the object kind and three
+unsigned 64-bit values. A zero cost asks G whether the shell needs to
+read the budget. Other kinds pass immediately.
+
+For a Space the shell supplies `objects_charge(1)`, including side tables,
+`share_chain_left` starting at the payer, and the payer's stack page count.
+G admits a cost equal to or below the remaining bytes. On a shortfall
+it returns `SYS_E_FULL` unless the payer has stack aliases. In that case
+it asks the shell to run the ordinary `share_room` check, which can
+reclaim idle aliases. The fixture covers a busy owner that cannot yield
+a page. It never unmaps a stack.
+
+```mermaid
+flowchart TD
+  A["Reserve a slot for SNAPSHOT"] -->|"Grow by 128 slots"| B["Charge 13 KiB to the payer and its ancestors"]
+  B --> C["G asks for the Space budget"]
+  C --> D["Shell returns object cost and least room in the chain"]
+  D -->|"Parent one byte short, no stack aliases"| E["G returns SYS_E_FULL"]
+  E --> F["Keep the table and its charge · no grant"]
+  F -->|"Retry with a free slot"| C
+```
+
+The grant reaches the caller only on success. Neither path installs
+a handle or charges for a new Space capability. That next step needs
+a bounded way to update the slot, generation, object holds and share
+accounting under the same lock. The live path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-admit.md)
 
 ### C1. Lean from G
 

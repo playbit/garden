@@ -43,8 +43,8 @@ fn mount -> opt std.fs.Root = {
     disk = Disk { id, 2 }
   }
   let first = disk.next
-  if first > 9223372036854775807 - fs.tree.NODES then return None
-  disk.next = first + fs.tree.NODES
+  if first > 9223372036854775807 - fs.tree.FILES then return None
+  disk.next = first + fs.tree.FILES
   commit disk
   let tx, rx = channel std.fs.Attach 1
   let ask, requests = channel volume.Request 1

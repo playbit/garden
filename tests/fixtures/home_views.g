@@ -21,6 +21,7 @@ fn project out wchan Supplied = {
   var m = fs.Mount { root = rx, filesystem = branch_identity.project, error = fs.MOUNT_PROJECT, first = first, last = first + 9 }
   m.epoch[0] = u64 first
   assert fs.restore m std.fs.Ok == std.fs.Ok
+  if d.stage == 0 then branch_identity.older ()
   let worker = spawn coro branch_identity.serve m
   branch_identity.views[branch_identity.MAIN].root = Some std.fs.Root { tx }
   var r = branch_identity.root branch_identity.MAIN
