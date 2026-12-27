@@ -302,6 +302,9 @@ The Pi desktop shows the Garden mark when Bedrock first activates
 the panel, before opening the store. Firmware, kernel startup and
 initramfs unpacking precede the mark. The build rasterizes the Mac
 icon's white SVG on black. The first desktop frame replaces it.
+The KMS image sets `max_framebuffers=0` so firmware skips HDMI
+display setup even with a KVM attached. Use the Debug Probe for
+early logs. The standalone installer applies this only to Garden.
 
 For [faster startup](measurements/pi5-v3d-boot.md), KMS prints kernel
 warnings and errors on serial along with the Garden logs. Set
@@ -2294,6 +2297,14 @@ run the same programs against the offline model in a private image.
 The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
+
+Run `python3 -Bu tests/compiler/discard.py` after `gmake` for a
+[development start](lang.md#a-type-that-changed) on roots of another form.
+It builds each program with the G compiler and the C path, and boots all
+four pairs of old and new program on disposable disks. It checks every
+warning, the values after an exit with and without a commit, and the
+objects left in the store. [rootseed](../tests/rootseed.c) puts entries
+and objects into a version 1 form and damages one entry between boots.
 
 Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive

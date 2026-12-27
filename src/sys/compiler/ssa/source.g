@@ -7386,7 +7386,8 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
     } else if instance.stack_sequence kind then {
       if !sequence_source tree t inferred targets writes arg then unsupported = true
     } else if kind == types.Ref then {
-      if (types.operand tree arg).kind == parse.Field then {
+      let place = (types.operand tree arg).kind
+      if place == parse.Field || place == parse.Index then {
         let _ = remember catalog t inferred[int arg]
       }
       let _ = remember catalog t param.a
