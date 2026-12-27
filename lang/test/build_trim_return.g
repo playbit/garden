@@ -221,6 +221,18 @@ fn block h ref Two = {
   trim y.items
   c.a = c.a + 1
 }
+-- The first branch says which record the reference is all of.
+fn mixed h ref Two, k int = {
+  let c = ref h.more[0]
+  let z = if k == 1 then ref h else match k {
+    2 => ref h
+    _ => ref h
+  }
+  strip z
+  trim z.items
+  c.a = c.a + 1
+}
+fn strip p ref Two = trim p.items
 fn wipe rows ref buffer 4 C = trim rows
 fn main = {
   var b = buffer C
@@ -294,6 +306,11 @@ fn main = {
   push two.items C { 1 }
   block two
   assert two.items.len == 0 && two.more[0].a == 17
+  push two.items C { 1 }
+  mixed two 1
+  push two.items C { 1 }
+  mixed two 2
+  assert two.items.len == 0 && two.more[0].a == 19
   assert b[0].a == 15 && shared.len == 1
   print "trim ok\n"
   exit 0

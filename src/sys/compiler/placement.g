@@ -1035,6 +1035,14 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
   }
 }
 
+-- A reference to all of its root keeps the field the trim named, or
+-- the callee's fields.
+fn whole_place item ref instance.Loan, root instance.Loan, part byte = {
+  if item.whole_of == 0 || item.whole_of != item.shrink || root.field != 0 then return
+  item.field = part
+  item.wide = false
+}
+
 -- A trim through a returned reference has its root only now. A
 -- global has its own check. Without a single root, refuse the trim
 -- if another reference is live. A callee's trim counts for the field
@@ -1052,11 +1060,13 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
   }
   item.shrink_root = 0
   item.root_name = if root.root_name != 0 then root.root_name else t.loans[int first - 1].root_name
+  let part = item.field
   item.field = root.field
   item.wide = item.when_called != 0 && root.field == 0
   if !root.wide && !root.far && root.local != 0 && root.local != instance.PARTIAL && root.sources == 0 then {
     item.shrink = root.local
     item.outer_count = root.local - 1
+    whole_place item root part
     return
   }
   if !root.wide && !root.far && root.local == 0 && root.sources != 0 && root.sources & root.sources - 1 == 0 then {
@@ -1064,6 +1074,7 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
     while root.sources != u32 1 << u32 (slot - 1) { slot = slot + 1 }
     item.shrink = slot
     item.through_parameter = true
+    whole_place item root part
     return
   }
   var trimmed = true

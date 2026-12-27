@@ -139,6 +139,7 @@ type Loan = rec
   holds_root bool,
   when_called u16,
   through_parameter bool,
+  whole_of u16,
   outer_count u16,
   last_local u16,
   last_fixed u16,
@@ -2510,7 +2511,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     }
     if borrows t item then {
       let source = stored_loan t tree item access
-      locals[count].loan = if mutable && reference t item then undivided t source true else source
+      locals[count].loan = if reference t item && (mutable || list != 0) then undivided t source mutable else source
     }
     if reference t item then {
       let slot = int (access.root & PARTIAL - 1)
@@ -3288,6 +3289,7 @@ fn join_root prior u16, root u16 -> u16 = {
 -- A payload-free alternative cannot turn a borrow into a local.
 -- Whichever arm supplies the view type, convert the array
 -- arm to a borrow before joining their possible roots.
+-- The first arm says whether the result is all of its root (lang/roots.c rtop).
 fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32, all_literal bool, access Access = {
   if t.recording_body && pinned t tree value access.origin then frame.access.origin = Component
   frame.access.local_array = frame.access.local_array || access.local_array
@@ -3298,9 +3300,12 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   if t.items[int value].kind != types.Never then {
     let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
     let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t tree value access else access.loan
-    let earlier = frame.access.loan
-    let whole = tree.nodes[int frame.node].kind == parse.Match || earlier != 0 && t.loans[int earlier - 1].undivided
-    if source != 0 then frame.access.loan = loan t { prior = earlier, source = source, undivided = whole || t.loans[int source - 1].undivided }
+    if source != 0 then {
+      let earlier = frame.access.loan
+      let first = if prior == 0 then source else earlier
+      let whole = tree.nodes[int frame.node].kind == parse.Match || first == 0 || t.loans[int first - 1].undivided
+      frame.access.loan = loan t { prior = earlier, source = source, undivided = whole }
+    }
     if access.expires && frame.access.token == 0 then frame.access.token = access.token
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
@@ -4127,7 +4132,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       var formal = outer t (subst t frame.call item.a)
       while formal.kind == types.Optional { formal = outer t formal.a }
       if types.recovering t then input.token = frame.arg
-      if formal.kind == types.Ref || types.recovering t && formal.kind == types.View && contains t tree formal.a Handles then {
+      if formal.kind == types.Ref || formal.kind == types.View then {
         let ty = (outer t formal.a).kind
         let trimmed = frame.local_call && (contains t tree formal.a VariableSize || contains t tree formal.a Mapping)
         if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
@@ -5042,27 +5047,22 @@ fn parameter_root source Loan -> int = {
   0
 }
 
--- The binding that every branch and block a reference came through
--- refers to the whole of, which has type ty. Zero leaves the
--- reference to placement.
--- Branches can share a source, so the steps are bounded.
+-- The binding of type ty that a reference which branches and blocks
+-- gave is all of, by the first branch. Placement confirms the others.
+-- No record holds its own type in place, so one of the same type in
+-- the same binding is the same record. Each loan is of an earlier one.
 fn whole_root t ref types.Table, locals view Local, source u32, ty types.Type -> int = {
-  var pending = buffer u32
-  var depth = save pending 0 source
-  var root = 0
-  for _ in 0..64 {
-    if depth == 0 then return if same_type (pointee t locals[root - 1].ty) ty then root else 0
-    depth = depth - 1
-    let item = t.loans[int pending[depth] - 1]
+  var id = source
+  var item = t.loans[int id - 1]
+  loop {
     if item.far || item.whole || item.undivided || item.field != 0 || item.callee != 0 || item.definition != 0 || item.static_data || item.block_result != 0 || item.callback then return 0
-    if item.prior != 0 then depth = save pending depth item.prior
-    if item.source != 0 then depth = save pending depth item.source else {
-      let one = if item.sources != 0 then parameter_root item else int item.local
-      if one == 0 || one > locals.len || root != 0 && one != root then return 0
-      root = one
-    }
+    id = if item.prior != 0 then item.prior else item.source
+    if id == 0 then break
+    item = t.loans[int id - 1]
   }
-  0
+  let root = if item.sources != 0 then parameter_root item else int item.local
+  if root == 0 || root > locals.len || !same_type (pointee t locals[root - 1].ty) ty then return 0
+  root
 }
 
 fn same_type a types.Type, b types.Type -> bool = a.kind == b.kind && a.a == b.a
@@ -5090,7 +5090,8 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
     var base = holds.root t binding.loan
     if base == 0 then base = parameter_root t.loans[int binding.loan - 1]
     let owner = if base == 0 then types.Type { } else pointee t locals[base - 1].ty
-    let inside = part == 0 && t.loans[int binding.loan - 1].field == 0 && !(sized owner.kind && owner.a == (outer t binding.ty).a)
+    if part == 0 then part = t.loans[int binding.loan - 1].field
+    let inside = part == 0 && !(sized owner.kind && owner.a == (outer t binding.ty).a)
     if base == 0 || inside then {
       late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
       return
@@ -5102,11 +5103,13 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
       let source = t.loans[int binding.loan - 1]
       root = parameter_root source
       if root == 0 && source.sources == 0 && source.callback && !source.far then root = int source.local
-      if root == 0 && !binding.parameter then {
-        root = whole_root t locals[0..slot - 1] binding.loan (pointee t binding.ty)
-      }
     }
-    if root == 0 && binding.loan != 0 && !binding.parameter then late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
+    if root == 0 && binding.loan != 0 && !binding.parameter then {
+      late_shrink t tree locals binding.loan (u16 slot) callee argument held own binding.token
+      let site = ref t.loans[t.loans.len - 1]
+      site.whole_of = u16 (whole_root t locals[0..slot - 1] binding.loan (pointee t binding.ty))
+      site.field = field
+    }
     if root == 0 || root > slot then return
     let owner_type = pointee t locals[root - 1].ty
     let sequence = pointee t binding.ty

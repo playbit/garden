@@ -32,6 +32,8 @@
 -- expect: E022 branched:5 Shrunk z under c
 -- expect: E022 matched:5 Shrunk z.items under c
 -- expect: E022 paired:5 Shrunk s[] under c
+-- expect: E022 viewed:5 Shrunk bags[] under c
+-- expect: E022 coupled:5 Shrunk z.items under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -306,4 +308,27 @@ fn paired rows ref buffer C = {
   let s = slice w.two[0..1]
   drain s[0]
   c.a = 1
+}
+fn cut v view Bag = {
+  let s = v[0..1]
+  trim s[0].items
+}
+fn viewed rows ref buffer C = {
+  var bags = buffer Bag
+  push bags Bag { n = rows.len }
+  push bags[0].items C { 1 }
+  let c = ref bags[0].items[0]
+  cut bags[0..1]
+  c.a = 1
+}
+fn coupled rows ref buffer C = {
+  var h = Pool { }
+  push h.more C { rows.len }
+  let c = ref h.more[0]
+  let z, n = {
+    let q = ref h
+    q, 1
+  }
+  trim z.items
+  c.a = n
 }
