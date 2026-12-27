@@ -2707,8 +2707,9 @@ editor releases both sessions.
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
 tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
 file with several saved versions opens with the one that its supplier
-passes, and a save replaces the versions that were there then. A successful save means the synchronous close
-succeeded. After disconnection reopen to check the outcome.
+passes, and a save replaces the versions that were there then. A successful
+save means the synchronous close succeeded. After disconnection reopen to
+check the outcome.
 
 Run the [two-program test](../src/tests/text_editor.g) without a display.
 

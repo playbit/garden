@@ -167,10 +167,10 @@ fn source pane ref files.Browser, i int = {
   if made >= 0 then files.reveal pane (views.top made)
 }
 
+-- A save after the run stopped at a file may have settled that file.
 fn trouble pane ref files.Browser, v int = {
   use std.fs std.ui
   let r = ref job.report
-  -- A save after the run stopped at a file may have settled it.
   if r.status == fs.Conflict && !std.ap.equal (revision v) begun then return
   if r.status != fs.Ok then {
     var text = buffer 512 byte

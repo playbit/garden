@@ -750,26 +750,27 @@ fn refusal status std.fs.Status -> str = {
   }
 }
 
--- Home stays where it is while a prompt is open.
+-- Home stays where it is while a prompt is open. A refused choice between
+-- versions was between others than the page shows now, so its prompt ends.
 fn answered i int, status std.fs.Status, made int = {
+  use std.fs std.ui
   let p = ref all[i]
   let pane = files.bywindow p.window
-  std.ui.again ()
+  ui.again ()
   if pane.ticket != p.ticket || pane.editing == files.Browse then return
-  if status == std.fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
-  if status == std.fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
+  if status == fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
+  if status == fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
   let chose = pane.editing == files.KeepVersion
-  -- The choice was between other versions than the page shows now.
-  if status == std.fs.Conflict && chose then {
+  if status == fs.Conflict && chose then {
     pane.editing = files.Browse
     return launch.note pane.window "Another save of this file arrived first, so nothing changed. Look at the versions that are here now, and choose again."
   }
-  if status != std.fs.Ok then return tell pane (refusal status)
+  if status != fs.Ok then return tell pane (refusal status)
   if chose then launch.note pane.window ""
   let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
   if v < 0 then return tell pane "The branch was made. Home will show it when it can."
   pane.editing = files.Browse
-  if frame.front () == p.window then std.ui.letgo ()
+  if frame.front () == p.window then ui.letgo ()
   if v > 0 then files.reveal pane (views.top v)
 }
 
