@@ -329,11 +329,14 @@ fn bare v int -> bool = {
 
 -- False when it has to be asked again. Init starts no program while it
 -- waits for one to be built.
+-- A mount that ended may have used any ID it was given, so no other
+-- mount gets one of those.
 fn mount i int -> bool = {
   var epoch = arr 16 byte
   if !randombytes epoch then return false
-  let start = drawings.reserve (ref kept[i].next)
-  if start == 0 then return false
+  let start = kept[i].next
+  if start > 9223372036854775807 - fs.tree.FILES then return false
+  kept[i].next = start + fs.tree.FILES
   commit kept
   let id = kept[i].id
   let tx, rx = channel std.fs.Attach 1
