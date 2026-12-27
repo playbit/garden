@@ -4088,6 +4088,9 @@ fn block_result t ref types.Table, param u32 -> u32 = result t (unnamed t t.item
 -- after evaluating every argument.
 -- The mapped view borrows the handle even though the
 -- formal parameter is a capability taken by value.
+-- A callee's fields are those of its parameter's type. An argument
+-- of another type than the binding it is in, in a field not known
+-- here, is left to placement.
 fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, locals slice Local = {
   let item = t.items[int frame.param]
   if frame.callbacks then {
@@ -4145,6 +4148,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
           let base = reference_base t tree locals tree.nodes[int frame.arg]
           if base != 0 then input.receiver = base
           if input.receiver == 0 && access.root != 0 then input.receiver = access.root & PARTIAL - 1
+          let apart = base == 0 && input.field == 0 && access.loan != 0 && input.receiver != 0 && int input.receiver <= locals.len
+          if apart && formal.kind == types.Ref && !same_type (outer t formal.a) (pointee t locals[int input.receiver - 1].ty) then input.receiver = 0
           input.shrink_root = access.loan
           if frame.local_call then input.writable = trimmed
         }
@@ -5569,6 +5574,9 @@ fn read_field q ref Queue, t ref types.Table, tree ref types.Source, node u32, c
       if source != 0 && !t.loans[int source - 1].undivided && (access.loan == 0 || t.loans[int source - 1].sources != 0 || t.loans[int source - 1].local != 0 && t.loans[int source - 1].field == 0 || whole_root t locals source (pointee t value) != 0) then {
         access.loan = loan t { source = source, field = byte position }
       }
+    } else if reference t value then {
+      let source = stored_loan t tree value (copy access)
+      if source != 0 && whole_root t locals source (pointee t value) != 0 then access.loan = loan t { source = source, field = byte position }
     }
   }
   let _ = join_use t ty t.uses.len

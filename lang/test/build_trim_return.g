@@ -234,6 +234,19 @@ fn mixed h ref Two, k int = {
 }
 fn strip p ref Two = trim p.items
 fn wipe rows ref buffer 4 C = trim rows
+-- One field through a reference that no name holds.
+type Part = rec j int, x int, items buffer 4 C
+type Parts = rec k int, w Part, v Part
+fn rinse p ref Part = trim p.items
+fn unnamed n ref Parts = {
+  let c = ref n.v.items[0]
+  rinse (if n.k == 1 then ref n.w else ref n.w)
+  push n.w.items C { 1 }
+  rinse (ref n).w
+  push n.w.items C { 1 }
+  trim (if n.k == 1 then ref n else ref n).w.items
+  c.a = c.a + 1
+}
 -- The option's own name is no other borrow.
 fn inner v opt view buffer 4 C = {
   if let s = v then {
@@ -326,6 +339,11 @@ fn main = {
   push bufs[0] C { 19 }
   inner bufs[0..1]
   assert bufs[0].len == 0
+  var n = Parts { k = 1 }
+  push n.w.items C { 1 }
+  push n.v.items C { 20 }
+  unnamed n
+  assert n.w.items.len == 0 && n.v.items[0].a == 21
   assert b[0].a == 15 && shared.len == 1
   print "trim ok\n"
   exit 0

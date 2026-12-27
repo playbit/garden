@@ -36,6 +36,8 @@
 -- expect: E022 coupled:5 Shrunk z.items under c
 -- expect: E022 slot:6 Shrunk s[] under c
 -- expect: E022 linked:4 Shrunk z.items is read out of h
+-- expect: E022 inline:4 Shrunk n under c
+-- expect: E022 inplace:2 Shrunk q.w under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -350,4 +352,30 @@ fn linked rows ref buffer C = {
   let z = if h.k == 1 then Some (ref h) else h.next
   assert z
   wash z.items
+}
+type Part = rec j int, x int, items buffer 4 C
+type Parts = rec k int, w Part, v Part
+fn rinse p ref Part = trim p.items
+fn inline rows ref buffer C = {
+  var n = Parts { k = rows.len }
+  push n.w.items C { 1 }
+  let c = ref n.w.items[0]
+  rinse (if n.k == 1 then ref n.w else ref n.w)
+  c.a = 1
+}
+type Late = rec
+  k int,
+  z int,
+  y int,
+  w Part,
+  v Part
+fn inplace q ref Late = {
+  let c = ref q.w.items[0]
+  rinse (ref q).w
+  c.a = 1
+}
+fn places rows ref buffer C = {
+  var n = Late { k = rows.len }
+  push n.w.items C { 1 }
+  inplace n
 }

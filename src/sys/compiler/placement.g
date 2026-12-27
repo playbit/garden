@@ -952,10 +952,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           if loan.shrinking then types.detail t 21 (if loan.joining && types.recovering t then "stored call result" else "stored borrow of a shrinkable global") loan.definition loan.token loan.caller_name
         } else if loan.shrink != 0 then {
           let shared = loan.shrink == instance.STATIC
+          let place = if named tree site.ordinal then site.ordinal else 0
           if !shared && loan.invalidated then types.detail t 22 "shrink read out" site.token 0 0
           var live = if shared then loan.live else overlaps t loan loan.live
           if live != 0 && (!shared || loan.invalidated) && t.loans[int live - 1].token == 0 && t.loans[int live - 1].by_address then {
-            if site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else types.detail t 22 "shrink under held reference" site.token 0 0
+            if place != 0 then types.detail t 22 "shrink under held place" place 0 0 else types.detail t 22 "shrink under held reference" site.token 0 0
             live = 0
           }
           let held_id = if shared then loan.held else overlaps t loan loan.held
@@ -966,7 +967,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
               let def = if conflict == 0 then loan.definition else t.loans[int conflict - 1].definition
               if def != 0 && (site.token == 0 || loan.callback && conflict == 0) then token = tree.nodes[int tree.definitions[int def - 1].node].token
             }
-            if live == 0 && held_id != 0 && t.loans[int held_id - 1].by_address && (t.loans[int held_id - 1].wide || t.loans[int held_id - 1].far) && !(t.loans[int held_id - 1].first_closed == 0 && t.loans[int held_id - 1].local == loan.shrink) then types.detail t 22 "shrink ambiguous hold" token 0 0 else if shared && loan.callback && live == 0 && held_id == 0 then types.detail t 22 "shrink in block" token 0 0 else if live == 0 && site.ordinal != 0 then types.detail t 22 "shrink under held place" site.ordinal 0 0 else if shared && loan.callback then types.detail t 22 "shrink in block" token 0 0 else if live != 0 && site.ordinal != 0 then types.detail t 22 "shrink through place" site.ordinal 0 t.loans[int live - 1].token else if live == 0 then {
+            if live == 0 && held_id != 0 && t.loans[int held_id - 1].by_address && (t.loans[int held_id - 1].wide || t.loans[int held_id - 1].far) && !(t.loans[int held_id - 1].first_closed == 0 && t.loans[int held_id - 1].local == loan.shrink) then types.detail t 22 "shrink ambiguous hold" token 0 0 else if shared && loan.callback && live == 0 && held_id == 0 then types.detail t 22 "shrink in block" token 0 0 else if live == 0 && place != 0 then types.detail t 22 "shrink under held place" place 0 0 else if shared && loan.callback then types.detail t 22 "shrink in block" token 0 0 else if live != 0 && place != 0 then types.detail t 22 "shrink through place" place 0 t.loans[int live - 1].token else if live == 0 then {
               if held_id != 0 && loan.operation != 0 && t.loans[int held_id - 1].token == loan.operation then types.detail t 22 "shrink under argument" token loan.caller_name (u32 t.loans[int held_id - 1].argument + 1) else types.detail t 22 "shrink under held reference" token 0 0
             } else types.detail t 22 "shrink under live reference" token loan.caller_name t.loans[int live - 1].token
           }
@@ -1034,6 +1035,16 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     if t.error.len != 0 && !types.collect t then return
     if site.last then return
   }
+}
+
+-- Whether a place starts from a name. Any other is reported by the
+-- name of its root (lang/roots.c shrunk_text).
+fn named tree ref types.Source, place u32 -> bool = {
+  var base = tree.nodes[int place]
+  while base.kind == parse.Field || base.kind == parse.Index || base.kind == parse.Prefix {
+    base = tree.nodes[int base.a]
+  }
+  base.kind == parse.Name
 }
 
 -- A reference to all of its root keeps the field the trim named, or
