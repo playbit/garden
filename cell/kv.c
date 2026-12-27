@@ -617,6 +617,25 @@ int64_t cell_kv_get_inline_snapshot(
     return r;
 }
 
+/* A load through a fault would end the cell on a block that cannot be
+ * read. Ask for each block first, which gives the error back. It costs one
+ * call when the block is resident. */
+static int64_t mapped_block(void* ctx, uint32_t block, uint8_t** bytes) {
+    struct kv* s = ctx;
+    cell_assert(block < s->blocks); /* the caller checks a page against the meta page's count */
+    uint8_t* at = s->base + (uint64_t)block * KV_BLOCK_SIZE;
+    int64_t  r = hcall(SYS_OP_SPACE_PREPARE, (uint64_t)(uintptr_t)at, SYS_RIGHT_READ, 0, 0, 0, 0);
+    if (r < 0)
+        return r;
+    *bytes = at;
+    return s->blocks;
+}
+
+int64_t cell_kv_get_inline(
+    struct kv* s, const uint8_t* key, uint32_t key_size, void* value, uint32_t size) {
+    return kv_get_inline_snapshot(mapped_block, s, key, key_size, value, size);
+}
+
 int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_info* info) {
     return open_view(handle, s, 1, 0, info);
 }

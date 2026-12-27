@@ -7,3 +7,5 @@ KiB against 173–198 KiB. Every project has had Main since these runs, so each
 save of a project costs what a branch's does. A reopen takes 43–47 ms at 65 records against
 39–42 ms, and 2.3–2.5 s at 513 against 2.2–4.2 s.
 [2026-12-26, branches of one history](../fs-branches.md)
+These reopens are of a program on its default store. The filesystem service
+now [opens 500 saves in 0.33 s](record-lookup.md).

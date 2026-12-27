@@ -38,8 +38,9 @@ int64_t record_owner(void) {
 int64_t cell_record_mount(int64_t handle) {
     if (handle < 0)
         return handle; /* Bedrock refused it the cell: SYS_E_FULL in its place, nothing to close */
-    /* Lookup clones a read snapshot of the index. Check that grant before
-     * opening or formatting the archive, so a refused mount can be retried. */
+    /* cell_record_grant clones a record's handle, which has this one's rights.
+     * Check that before opening or formatting the archive, so a refused mount
+     * can be retried. */
     int64_t r = used || mounted ? KV_E_BUSY : cell_cap_clone(handle, SYS_RIGHT_READ);
     if (r >= 0) {
         cell_assert(cell_space_close(r) == 0);
@@ -64,10 +65,16 @@ struct directory_entry {
 };
 _Static_assert(sizeof(struct directory_entry) == 40, "extended index entry");
 
+/* A mounted archive has one writer, this cell, and put_index leaves its
+ * mapping at the last committed index. A read of an unmounted archive must
+ * not open the default store, which formats an empty one. */
 static int64_t lookup(const uint8_t key[32], void* value, uint32_t size) {
     uint8_t index[33] = { 0 };
     memcpy(index + 1, key, 32);
-    return cell_kv_get_inline_snapshot(record_owner(), index, sizeof index, value, size);
+    int64_t owner = record_owner();
+    if (mounted)
+        return cell_kv_get_inline(&mounted_index, index, sizeof index, value, size);
+    return cell_kv_get_inline_snapshot(owner, index, sizeof index, value, size);
 }
 
 /* Old archives can hold an ordinary 24-byte record at this exact key. */
