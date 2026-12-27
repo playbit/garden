@@ -566,6 +566,81 @@ cannot select a row.
 Only a fresh Linux boot offers the menu. A local desktop restart skips
 it, including the automatic retries of an unconfirmed selection.
 
+### Trying a new Pi foundation
+
+Use this supervised procedure to test a matching kernel, Bedrock, init,
+compiler and desktop on an **installed editable** Pi 5. A is the working
+installation. B has its own copy of A's store and profile key. A reboot
+into A cannot see later writes to B, or vice versa. Keep a card backup.
+Use a trusted Mac, checkout and SSH connection. The Mac temporarily holds
+a complete private profile, including the compiler key.
+
+```mermaid
+flowchart TD
+  A["Default A · garden / garden-dev"] -->|reboot| OS[Raspberry Pi OS]
+  OS -->|copy halted profile over SSH| VM[Private Mac guest]
+  VM -->|merge upstream into main and confirm| B["Staged B · garden-b / garden-dev-b"]
+  B -->|tryboot| T[Test Home and compile on Pi]
+  T -->|reset with marker 71| OS
+  OS -->|normal start before adoption| A
+  OS -->|review trace and adopt exact copy| D[Default B]
+  D -->|reboot| OS
+```
+
+Start from [standalone Garden](#standalone-pi-5-and-recovery) with a
+confirmed `main`, no different prepared trial and the original development
+`tryboot.txt`. Save work and return to Pi OS. Keep at least 2 GiB free
+on the Pi OS partition. On the Mac, review the checkout including local
+edits. Stop other writers and builds. For a paired board run
+
+```sh
+gmake -j12 build pi5-kms PI5_STORE=installed PI5_DEBUG=1
+background=1 python3 host/pi5/upgrade.py stage debug
+```
+
+Omit both `PI5_DEBUG=1` and `debug` for an unpaired image. Set
+`PI5_HOST` to override `rpi5.local`. The offscreen guest merges the
+checkout through Source's upstream history, stages the merged root,
+activates it and checks the restarted management gateway. Conflicts stop
+the upgrade. Only the private copy sees the new writers. The Pi checks
+A again before publishing B in `tryboot.txt`. Its ordinary `config.txt`
+and `garden/pi-os.txt` stay in place.
+
+1. Start a [Debug Probe capture](pi5.md#debug-probe-and-kvm). Include
+   exactly one firmware start, from before the following command until
+   the sample Home opens. The firmware must log file loads on UART.
+   Run `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired
+   trial within three minutes.
+2. Check the actual desktop, personal edits and input. In **Sources →
+   Garden → Refs → main → sys → home → frame**, choose **Run Snapshot**.
+   Check that the sample opens inside a window. Keep the first trace
+   with a fresh native compile. A subsequent run may reuse its binary.
+   Stop capture before restarting. Save it privately as `trial.uart`.
+3. Briefly press the board button or use paired `debug.py reboot`.
+   The marker from B selects Pi OS through A's unchanged recovery
+   settings. A hang may need a reset. After recovery, stay in Pi OS
+   through review. A normal Garden boot can advance A and invalidate B.
+4. Run `background=1 python3 host/pi5/upgrade.py review trial.uart`.
+   This checks the observed firmware paths, running Bedrock, init, root,
+   G binary, first frames, sample build and the selected root on a fresh
+   copy. The UART record is operator evidence, not authenticated attestation.
+   Review prints a token covering the firmware receipt and post-trial store.
+   Only to make B the default, run
+   `background=1 python3 host/pi5/upgrade.py adopt trial.uart TOKEN` with
+   that exact token. Adoption repeats the checks, restores the development
+   trial, then publishes B's configuration. Reboot normally.
+
+From Pi OS, `python3 host/pi5/upgrade.py cancel` clears a pending upgrade
+or switches back to A after adoption. Both profiles stay on disk.
+The [permanent Pi OS restore command](#standalone-pi-5-and-recovery)
+also works if B is damaged. If the firmware partition itself is damaged,
+restore `garden/pi-os.txt` as `config.txt` from another machine.
+
+This procedure reserves one candidate. It refuses to replace an existing
+`/garden-dev-b` or `/boot/firmware/garden-b`, including a partial upload.
+Back up and inspect both before moving them aside. A paired B contains
+debug access just like a paired A. Keep the development board private.
+
 ### Pi 5 serial console
 
 With the Pi powered off and the Raspberry Pi Debug Probe unplugged,

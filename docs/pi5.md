@@ -5,6 +5,11 @@ opening the serial port or KVM, contacting the board or rebooting. Even
 a Garden ping confirms a trial boot. Ask which image and store are
 running, which checkout is paired, and which state to leave on exit.
 
+If `tryboot.txt` or `config.txt` names `garden-b/`, check the
+[upgrade handoff](running.md#trying-a-new-pi-foundation) before
+rebooting or replacing files. The two profiles diverge after staging.
+Starting A can invalidate a pending review of B.
+
 ## Connect from an existing Mac checkout
 
 Garden and Raspberry Pi OS run at different times on the same board.

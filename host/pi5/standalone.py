@@ -1,5 +1,7 @@
 """Run under Raspberry Pi OS after staging the four persistent KMS trial files."""
+import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -41,14 +43,7 @@ def publish(path, data):
     require(path.read_bytes() == data, f"Readback failed for {path}")
 
 
-def firmware(base, garden):
-    # Keep Pi OS settings verbatim. Reuse the existing KMS overlay.
-    lines = [line.strip() for line in base.decode().splitlines()
-             if line.strip() and not line.lstrip().startswith("#")]
-    require(lines.count("dtoverlay=vc4-kms-v3d") == 1 and "arm_64bit=1" in lines
-            and not any(s.startswith(("include ", "kernel=", "cmdline=", "initramfs ",
-                                      "set_reboot_", "[boot_", "os_prefix=", "kernel_watchdog_"))
-                        for s in lines), "Expected stock 64-bit Pi OS config.txt")
+def check_trial(garden):
     # A filter or include here could silently disable the recovery branch.
     require(garden == [
         "arm_64bit=1", "enable_uart=1", "dtparam=cooling_fan=on",
@@ -57,10 +52,21 @@ def firmware(base, garden):
         "dtoverlay=vc4-kms-v3d",
         "dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy",
     ], "Expected the KMS tryboot.txt from linux/build.sh")
+
+
+def firmware(base, garden, bank="garden"):
+    # Keep Pi OS settings verbatim. Reuse the existing KMS overlay.
+    lines = [line.strip() for line in base.decode().splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    require(lines.count("dtoverlay=vc4-kms-v3d") == 1 and "arm_64bit=1" in lines
+            and not any(s.startswith(("include ", "kernel=", "cmdline=", "initramfs ",
+                                      "set_reboot_", "[boot_", "os_prefix=", "kernel_watchdog_"))
+                        for s in lines), "Expected stock 64-bit Pi OS config.txt")
+    check_trial(garden)
     extra = [s for s in garden if s not in lines]
-    block = "\n".join(extra).replace("=garden8.img", "=garden/garden8.img")
-    block = block.replace("=garden.txt", "=garden/garden.txt")
-    block = block.replace("initramfs garden.cpio ", "initramfs garden/garden.cpio ")
+    block = "\n".join(extra).replace("=garden8.img", f"={bank}/garden8.img")
+    block = block.replace("=garden.txt", f"={bank}/garden.txt")
+    block = block.replace("initramfs garden.cpio ", f"initramfs {bank}/garden.cpio ")
     return base + f"""
 # Garden Pi 5. Restore garden/pi-os.txt as config.txt for permanent recovery.
 [all]
@@ -76,7 +82,7 @@ auto_initramfs=0
 """.encode()
 
 
-def standalone_command(line):
+def standalone_command(line, directory=Path("/garden-dev")):
     # With no binary list, Bedrock starts the desktop selected in the
     # store. Its compiler key stays beside the store on ext4.
     require(len(line.splitlines()) == 1, "Expected one kernel command line")
@@ -85,11 +91,10 @@ def standalone_command(line):
     stores = [s for s in args if s.startswith("store=")]
     require("--" not in args and "panel=2" in args and "buildworker=1" in args,
             "Expected a KMS desktop")
-    if stores == ["store=/sd/garden-dev/store"] and not sep:
+    if stores == [f"store=/sd{directory}/store"] and not sep:
         # Explicit trials and Bedrock's internal handoff bypass automatic selection.
         require('"' not in line and not any(s.startswith(("system=", "slot=", "restart=")) for s in args),
                 "Expected an automatic installed desktop boot")
-        directory = Path("/garden-dev")
         st = directory.lstat()
         require(st.st_mode == stat.S_IFDIR | 0o700 and st.st_uid == st.st_gid == 0,
                 "Expected a private installed profile")
@@ -99,7 +104,7 @@ def standalone_command(line):
                 "Expected the installed compiler key")
         store = directory / "store"
     else:
-        require(stores == ["store=/sd/garden.store"] and programs.strip(),
+        require(directory == Path("/garden-dev") and stores == ["store=/sd/garden.store"] and programs.strip(),
                 "Build pi5-kms with PI5_STORE=installed or PI5_STORE=1")
         store = Path("/garden.store")
     st = store.lstat()
@@ -137,17 +142,21 @@ def stage():
     print("Pi OS remains the default. Test once with sudo reboot '0 tryboot'.")
 
 
-def switch(enable):
-    # Recovery must still work if the kernel or initramfs was damaged.
+def check_saved(include_assets):
     files = [original, saved_trial, candidate]
-    if enable:
+    if include_assets:
         files.extend(slot / name for name in assets)
     checks = (slot / "checksums").read_text().splitlines()
     for path in files:
         require(f"{digest(path)}  {path.name}" in checks, f"Checksum failed for {path}")
+
+
+def switch(enable):
+    # Recovery must still work if the kernel or initramfs was damaged.
+    check_saved(enable)
     old, new = original.read_bytes(), candidate.read_bytes()
     saved = saved_trial.read_bytes()
-    development = saved.rstrip(b"\n") + f"\nset_reboot_arg1={marker}\n".encode()
+    development = development_trial()
     if enable:
         require(config.read_bytes() == old and trial.read_bytes() in (new, development),
                 "Unexpected boot settings. Refusing to enable.")
@@ -162,22 +171,176 @@ def switch(enable):
         publish(trial, development)
         publish(config, new)
     else:
-        require(config.read_bytes() in (new, old), "config.txt changed. Check garden/pi-os.txt manually.")
+        # Recovery from B must not need anything from B, even its receipt.
+        other = firmware(old, saved.decode().splitlines(), bank.name)
+        require(config.read_bytes() in (new, old, other),
+                "config.txt changed. Check garden/pi-os.txt manually.")
         publish(config, old)
-        if trial.exists() and trial.read_bytes() in (new, development):
+        if trial.exists() and trial.read_bytes() in (new, development, other):
             publish(trial, saved)
     print("Next boot:", "Garden" if enable else "Pi OS")
 
 
-if __name__ == "__main__":
+# Only one candidate. Keep the original firmware, profile and recovery
+# settings intact, even after a successful trial.
+a = Path("/garden-dev")
+b = Path("/garden-dev-b")
+bank = boot / "garden-b"
+proposed = bank / "standalone.txt"
+receipt = b / "upgrade.json"
+
+
+def development_trial():
+    return saved_trial.read_bytes().rstrip(b"\n") + f"\nset_reboot_arg1={marker}\n".encode()
+
+
+def check_original():
+    check_saved(True)
+    require(candidate.read_bytes() == firmware(original.read_bytes(), saved_trial.read_text().splitlines()),
+            "Unexpected standalone configuration")
+    command = (slot / "garden.txt").read_text()
+    require("store=/sd/garden-dev/store" in command.split() and standalone_command(command) == command,
+            "Expected an installed editable desktop")
+
+
+def unoccupied():
+    require(not os.path.lexists(bank) and not os.path.lexists(b), "Candidate already exists")
+    require(config.read_bytes() == candidate.read_bytes() and trial.read_bytes() == development_trial(),
+            "Unexpected default or pending trial")
+    require(shutil.disk_usage("/").free > 2 << 30, "Need 2 GiB free for an upgrade")
+
+
+def snapshot(directory):
+    # Only over the trusted SSH connection. No archive paths or file modes
+    # cross the wire. The profile key never enters the firmware directory.
+    with gzip.GzipFile(fileobj=sys.stdout.buffer, mode="wb", compresslevel=1) as stream:
+        stream.write((directory / "build-cache.key").read_bytes())
+        with (directory / "store").open("rb") as f:
+            shutil.copyfileobj(f, stream, 1 << 20)
+
+
+def receive(stream, path, size, expected):
+    with path.open("xb") as out:
+        while size:
+            data = stream.read(min(size, 1 << 20))
+            require(data, "Incomplete upgrade")
+            out.write(data)
+            size -= len(data)
+        out.flush()
+        os.fsync(out.fileno())
+    require(digest(path) == expected, f"Readback failed for {path}")
+
+
+def stage_upgrade():
+    unoccupied()
+    with gzip.GzipFile(fileobj=sys.stdin.buffer) as stream:
+        info = json.loads(stream.readline(4096))
+        files = info["files"]
+        require(set(files) == set(assets), "Unexpected boot files")
+        size = sum(files[name][0] for name in assets)
+        require(0 < size < shutil.disk_usage(boot).free - (1 << 20), "Check firmware space")
+        # Publish neither name to firmware until both directories are complete.
+        b.mkdir(mode=0o700)
+        shutil.copyfile(a / "build-cache.key", b / "build-cache.key")
+        receive(stream, b / "store", 1 << 30, info["copy"])
+        bank.mkdir()
+        for name in assets:
+            length, expected = files[name]
+            require(0 < length <= size, "Invalid asset size")
+            receive(stream, bank / name, length, expected)
+        require(not stream.read(1), "Trailing bytes in upgrade")
+    line = (bank / "garden.txt").read_text()
+    require(standalone_command(line, b) == line, "Expected installed upgrade command")
+    data = firmware(original.read_bytes(), saved_trial.read_text().splitlines(), bank.name)
+    proposed.write_bytes(data)
+    receipt.write_text(json.dumps(info))
+    os.sync()
+    require(verify_upgrade() == info, "Upgrade receipt readback failed")
+    require(trial.read_bytes() == development_trial(), "Another trial is pending")
+    publish(trial, data)
+    print("Candidate staged. The original desktop remains the default.")
+
+
+def verify_upgrade():
+    check_original()
+    info = json.loads(receipt.read_text())
+    require(config.read_bytes() == candidate.read_bytes()
+            and digest(slot / "checksums") == info["base"]
+            and digest(a / "store") == info["original"]
+            and digest(a / "build-cache.key") == digest(b / "build-cache.key") == info["key"],
+            "The original installation or compiler key changed")
+    for name in assets:
+        require(digest(bank / name) == info["files"][name][1], f"Changed {name}")
+    line = (bank / "garden.txt").read_text()
+    require(standalone_command(line, b) == line and proposed.read_bytes() ==
+            firmware(original.read_bytes(), saved_trial.read_text().splitlines(), bank.name),
+            "Unexpected upgrade settings")
+    return info
+
+
+def upgrade(action):
+    check_root()
+    os.umask(0o077)
+    if action == "snapshot":
+        check_original()
+        unoccupied()
+        print(digest(slot / "checksums"), flush=True)
+        snapshot(a)
+    elif action == "stage-upgrade":
+        check_original()
+        stage_upgrade()
+    elif action == "cancel":
+        # Do not depend on B's kernel, profile or receipts to return to A.
+        check_original()
+        data = firmware(original.read_bytes(), saved_trial.read_text().splitlines(), bank.name)
+        require(config.read_bytes() in (data, candidate.read_bytes())
+                and trial.read_bytes() in (data, development_trial()), "Unexpected boot settings")
+        if trial.read_bytes() == data:
+            publish(trial, development_trial())
+        if config.read_bytes() == data:
+            publish(config, candidate.read_bytes())
+        print("Original default restored. Both profiles retained.")
+    elif action in ("inspect", "adopt"):
+        info = verify_upgrade()
+        # A remains the default, so B's reset consumes the marker via A.
+        # Both configs are regenerated from identical Pi OS bytes and
+        # differ only in the three Garden paths in the argument-zero block.
+        require(trial.read_bytes() == proposed.read_bytes()
+                and (dt / "arg1").read_bytes() == marker.to_bytes(4, "big")
+                and (dt / "tryboot").read_bytes() == bytes(4),
+                "Return from the trial to Pi OS by a normal reset first")
+        if action == "inspect":
+            print(json.dumps([info["selection"], digest(receipt)]), flush=True)
+            snapshot(b)
+        else:
+            choice = json.loads(sys.stdin.buffer.readline(4096))
+            require(choice["receipt"] == digest(receipt) and choice["copy"] == digest(b / "store"),
+                    "Candidate changed since review")
+            publish(trial, development_trial())
+            publish(config, proposed.read_bytes())
+            print("Next boot uses the upgraded desktop. A retains pre-upgrade data only.")
+    else:
+        raise SystemExit("Unknown installation command")
+
+
+def check_board():
     require(os.geteuid() == 0 and boot.is_mount() and not (boot / "autoboot.txt").exists()
             and Path("/proc/device-tree/model").read_bytes().startswith(b"Raspberry Pi 5 Model B"),
             "Run as root on a Pi 5 with the regular Pi OS firmware partition")
-    require(len(sys.argv) == 2 and sys.argv[1] in ("stage", "enable", "restore"),
-            "Expected stage, enable or restore")
+
+
+def check_root():
+    require(subprocess.check_output(["findmnt", "-no", "SOURCE,FSTYPE", "/"]).split()
+            == [b"/dev/mmcblk0p2", b"ext4"], "Expected the Pi OS root on /dev/mmcblk0p2")
+
+
+if __name__ == "__main__":
+    check_board()
+    require(len(sys.argv) == 2, "Expected one installation command")
     if sys.argv[1] == "stage":
-        require(subprocess.check_output(["findmnt", "-no", "SOURCE,FSTYPE", "/"]).split()
-                == [b"/dev/mmcblk0p2", b"ext4"], "Expected the Pi OS root on /dev/mmcblk0p2")
+        check_root()
         stage()
-    else:
+    elif sys.argv[1] in ("enable", "restore"):
         switch(sys.argv[1] == "enable")
+    else:
+        upgrade(sys.argv[1])
