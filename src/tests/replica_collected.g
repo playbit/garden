@@ -189,8 +189,9 @@ fn stay root ref std.fs.Root, s ref std.fs.Session = {
 -- Ben, still away, gives the large file on Ideas a type. That says nothing
 -- about its contents, which somebody else wrote. It isn't on Draft, or Dora
 -- would fetch the contents of Notes for it, and the last step would no longer
--- need them. On Draft he adds an empty file with a type. Then he puts Draft in the place of Notes. He has the files, so
--- Dora can read the new Notes, though she never could read either of the two.
+-- need them. On Draft he adds an empty file with a type. Then he puts Draft in
+-- the place of Notes. He has the files, so Dora can read the new Notes, though
+-- she never could read either of the two.
 fn replace root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   for i in 0..2 {

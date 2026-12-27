@@ -327,8 +327,8 @@ stay, since other records can follow them.
   same holds for a `GONE`, and for files that Alice wrote herself on an earlier
   mount. Alice's grant has to name the writer too, or she refuses the records
   that Ben then offers again. It doesn't decide about the files. She asks only
-  for contents that a record names which she has taken or which her grant
-  allows, and checks them against its Blob ID.
+  for contents named by a record that she has taken or that her grant allows,
+  and checks them against its Blob ID.
 - A small save does not hold back the ones behind it. If `WANT` answers one of
   those, the sender offers it again and waits this time.
 
