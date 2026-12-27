@@ -42,27 +42,16 @@ fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
   use sys.review sys.gateway.service
   let body = review.request picks
   let digest = sha256 body
-  let whole = body.len <= review.TEXT
   var out = sys.gateway.Output { }
   let began = monotime ()
   var r = service.SourceReply { }
   var sent = 0
   loop {
-    let end = if whole then body.len else review.next sent body.len
-    var q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceReview, base = digest }
-    var piece = buffer byte
-    if whole then review.put (ref piece) body else {
-      q.flags = review.CHUNK
-      review.put (ref piece) (review.part body digest sent)
-    }
-    q.text = u32 piece.len
-    var payload = buffer byte
-    review.put (ref payload) (encode q)[8..1384]
-    review.put (ref payload) piece
-    r = service.source.call state out payload
-    sent = end
+    let payload = std.gateway.review body digest sent
+    r = service.source.call state out payload[8..payload.len]
+    sent = std.gateway.next sent body.len
     if sent == body.len then break
-    assert r.status == review.CONTINUE
+    assert r.status == std.gateway.SOURCE_CONTINUE
   }
   let spent = monotime () - began
   review.begin ()

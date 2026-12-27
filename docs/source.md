@@ -421,6 +421,12 @@ flowchart LR
   input or file, and `sys.review.branch.stopped_in` the side to settle the
   file on. Nothing joins the candidate then.
 - **Merging the same revision again** finds that the target has it.
+- **The result can run first.** `branch.whole` is the candidate as it was
+  read for judging, artwork included. Home
+  [starts a preview](m6.md#running-files-that-home-sends) from those bytes,
+  so a later save changes neither what is judged nor what runs, until the
+  next `look`. Running settles nothing and leaves Main alone. Source names
+  the candidate's programs that a window can run in `sys.review.programs`.
 
 Two computers that are apart when each starts the project's first review
 make two `reviews` folders. After they meet, the second has a

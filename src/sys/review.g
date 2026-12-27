@@ -44,7 +44,9 @@ type Decision = rec key Hash, holds Hash, choice Choice
 type Picks = rec names int, keys buffer byte
 
 -- Unasked: nothing was compared since the inputs last changed. Planned:
--- planned holds a candidate, which is a proposal until it is reviewed.
+-- planned holds a candidate, which is a proposal until it is reviewed. A
+-- file that both sides changed and that cannot be compared by definition is
+-- in it as the target has it. Its Whole item holds what the source has.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
 -- Source could read. Unavailable: a dependency is not here yet.
@@ -82,6 +84,10 @@ global planned buffer byte
 global changes buffer Item
 global said buffer byte
 
+-- The candidate's programs that a window can run, a full name a line. They
+-- count while the outcome is Compared.
+global programs buffer byte
+
 -- What the person accepted. The record in the project keeps these.
 global decisions buffer Decision
 
@@ -117,6 +123,7 @@ fn forget = {
   asked = None
   trim items
   trim changes
+  trim programs
   trim texts
 }
 
@@ -218,27 +225,6 @@ fn request picks Picks -> buffer byte = {
   out
 }
 
--- The most text one Source request carries (SOURCE_TEXT_MAX).
-const TEXT int = 1047200
-
--- One piece of a longer text, which goes with CHUNK set. Source answers
--- CONTINUE until the last. next is where the following piece starts.
-const CHUNK u32 = 8
-
-const CONTINUE int = 4
-const PIECE int = 40
-
-fn next offset int, total int -> int = if total - offset < TEXT - PIECE then total else offset + TEXT - PIECE
-
-fn part text str, digest Hash, offset int -> buffer byte = {
-  var out = buffer byte
-  word (ref out) offset
-  word (ref out) text.len
-  put (ref out) digest
-  put (ref out) text[offset..next offset text.len]
-  out
-}
-
 const OUT u32 = 115
 const ERR u32 = 116
 
@@ -274,7 +260,7 @@ fn listed bytes str -> bool = {
     if bytes.len - pos < ITEM then return false
     let size = int (load u32 bytes pos)
     let kind = load u32 bytes (pos + 4)
-    if size < ITEM || size > bytes.len - pos || kind > 7 then return false
+    if size < ITEM || size > bytes.len - pos || kind > 8 then return false
     var item = Item { kind = kinds (int kind), header = load u32 bytes (pos + 8) != 0 }
     var start = pos + ITEM
     var end = start + int (load u32 bytes (pos + 12))
@@ -291,7 +277,11 @@ fn listed bytes str -> bool = {
     std.blit item.key bytes[pos + 32..pos + 64]
     std.blit item.holds bytes[pos + 64..pos + 96]
     if kind == 0 then push changes item
-    if kind != 0 then push items item
+    if kind == 8 then {
+      put (ref programs) texts[item.name.start..item.name.end]
+      push programs 10
+    }
+    if kind != 0 && kind != 8 then push items item
     pos = pos + size
   }
   true
