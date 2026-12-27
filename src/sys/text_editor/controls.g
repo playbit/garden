@@ -99,7 +99,7 @@ fn ask -> bool = {
   step ()
   if !document.loaded || busy || checked () then return false
   trim asked
-  for b in (if any then draft () else document.saved[0..document.saved.len]) { push asked b }
+  for b in if any then draft () else document.saved[0..document.saved.len] { push asked b }
   busy = true
   true
 }

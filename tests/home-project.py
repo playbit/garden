@@ -122,6 +122,9 @@ class Desktop:
         time.sleep(.2)
         self.keys(text)
         self.see(re.escape(text))
+        self.save()
+
+    def save(self):
         # Another editor may say Saved already.
         saved = self("tree").count('"Saved"')
         self("input", "key 125 down", "key 31 down", "key 31 up", "key 125 up")
@@ -156,6 +159,11 @@ def begin(d):
     d.run("Evening", "Hello")
     d.edit("Evening", "Good evening")
     d.shot("edited")
+    before = d.height("Good evening")
+    d.press_beside("+", "SIZE", 8)
+    d.see('"const SIZE int = 40"')
+    d.shot("control")
+    d.save()
     d.edit("Main", "Good day")
     d.run("Main", "Good day")
     d.run("Evening", "Good evening")

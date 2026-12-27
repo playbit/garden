@@ -4,7 +4,6 @@
 const NAME str = "reader.g"
 
 const MINE str = "-- A page to read.\n\n-- In points.\nconst FONT_SIZE int = 14 -- try 20\n\nconst LINE_HEIGHT int = FONT_SIZE * 3 / 2\n\nconst MARGIN int = 32\nconst GAP int = other.SPACE\n"
-
 const THEIRS str = "-- A page to read.\n\n-- In points.\nconst FONT_SIZE int = 18 -- try 20\n\nconst LINE_HEIGHT int = FONT_SIZE * 3 / 2\n\nconst MARGIN int = 40\nconst GAP int = other.SPACE\n"
 
 fn contents s ref std.fs.Session, target std.fs.FileRef -> std.fs.Token = {
