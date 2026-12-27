@@ -115,8 +115,8 @@ native G can use more stacks at once than the C path does.
 
 1. **C path.** Done.
 2. **Compare every program** that both compilers build. Done for behavior.
-3. **Native G**, from source. Works. The checked route in
-   [export.c](../tests/compiler/export.c) is not converted.
+3. **Native G**, from source and from the checked form of
+   [export.c](../tests/compiler/export.c). Works.
 4. **Measure**: size, speed, stacks in use, pages, build time. *Under way.*
 5. **Switch**, and delete whole-graph placement, held-across-wait offsets,
    per-root needs, consecutive-run searches and relative bases together.

@@ -792,6 +792,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var boot = 0
   if p.general && entry == 1 then boot = emit f s { op = ARG, ty = PTR, imm = 0 }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if p.stack != 0 then aggregate.places f s input.STACKS
   if borrowed != 0 then {
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
@@ -1026,6 +1027,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         result = resultaddr
       }
       if layout.wide p.table op.ty then f.lengths[s.path.current] = s.extra[s.count]
+      let owner = if resultaddr != 0 || op.ty != input.UNIT && f.values[result].ty >= PTR then result else 0
+      if !aggregate.leave f s p.leave owner (if resultaddr != 0 then p.table.types[f.result].size / 8 else 0) then return "return capacity"
       finish f s RETURN result 0 0
       s.path.current = 0
     } else return "unsupported SSA operation"

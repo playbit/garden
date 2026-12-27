@@ -99,6 +99,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
         p.stack = object.symbol obj "app_stack"
         p.stackcopy = object.symbol obj "app_stack_copy"
         p.fill = object.symbol obj "app_fill"
+        p.leave = object.symbol obj "app_leave"
         p.tuple_part = object.symbol obj "app_tuple_part"
         p.idle = object.symbol obj "app_stack_idle"
         p.trim = object.symbol obj "app_stack_trim"
