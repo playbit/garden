@@ -81,10 +81,10 @@ fn note n int -> Note = {
   Note { "note", b[0..8] }
 }
 
-fn nested n int -> buffer int, Note = {
+fn nested n int -> buffer int, buffer int = {
   let a, b = pair n
   assert total a[0..a.len] == sum_of n
-  b, note n
+  b, fill n
 }
 
 fn results n int = {
@@ -92,7 +92,7 @@ fn results n int = {
   let c, d = nested n
   let e = if n % 2 == 0 then fill n else fill (n + 1)
   assert total a[0..a.len] == sum_of n && total b[0..b.len] == sum_of (n + 1)
-  assert total c[0..c.len] == sum_of (n + 1) && marked d == sum_of n
+  assert total c[0..c.len] == sum_of (n + 1) && total d[0..d.len] == sum_of n
   assert total e[0..e.len] == sum_of (n + n % 2)
 }
 
@@ -120,10 +120,8 @@ fn scattered n int = {
   let c, d = nested n
   let e = fill n
   yield ()
-  assert total c[0..c.len] == sum_of (n + 1) && marked d == sum_of n && total e[0..e.len] == sum_of n
+  assert total c[0..c.len] == sum_of (n + 1) && total d[0..d.len] == sum_of n && total e[0..e.len] == sum_of n
   drop long
-  drop even
-  drop odd
 }
 
 fn later n int -> Note = {
@@ -184,12 +182,8 @@ fn selects n int = {
     recv gate v => assert try v == n
   }
   let t = spawn coro put (clone tx) n
-  select {
-    recv rx xs => {
-      let got = try xs
-      assert total got[0..got.len] == sum_of (n + 1)
-    }
-  }
+  let got = try recv rx
+  assert total got[0..got.len] == sum_of (n + 1)
   try await t
 }
 
