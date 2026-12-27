@@ -3422,6 +3422,8 @@ python3 -B tests/fs-wait.py
 A second cell with a read-only grant follows a file while the first saves
 it, saves a burst, renames it, deletes it and creates another at its name.
 Another wait follows an alias through an edit and a new target.
+Waits on folders end when an entry comes, leaves, gets another name or goes
+with its folder, and when an alias leads to another folder.
 The test then drops 64 waiting tasks, ends 24 waiting cells and breaks 24
 exchanges, and checks that every session comes back. Last, one save wakes
 a wait in each of the other nine sessions. The test first adds up the
@@ -3473,8 +3475,8 @@ A closed branch stays closed. While they are apart, Alice closes Anna and gives
 a new branch that name. Ben, who doesn't know, saves on the old one and renames
 it. Once they meet, the old one is closed on every disk, and a link to it leads
 nowhere, not to the new branch. Ben finds his late save with `std.fs.late` and
-goes on from it with another save, on a branch named Recovered. The shared
-README tells the others.
+goes on from it with another save, on a branch named Recovered. The others
+wait for the list of branches to change and see it come.
 
 The story runs three times: in order, with a guest cut at five points, and
 with a transport that offers the newest record first and every record twice,
