@@ -269,6 +269,15 @@ fn loops k int = {
     assert c.a == k
   }
   assert o.items.len == 0
+  push o.items C { 3 }
+  either a b o k
+}
+fn either a ref Two, b ref Two, o ref Two, k int = {
+  for c in (if k == 1 then ref a else ref b).items {
+    trim o.items
+    assert c.a == k
+  }
+  assert o.items.len == 0
 }
 -- The option's own name is no other borrow.
 fn inner v opt view buffer 4 C = {

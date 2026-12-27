@@ -1286,7 +1286,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       }
     }
     if !item.static_data && item.definition == 0 && item.local == 0 && item.sources == 0 then item.wide = false
-    if item.local != 0 && item.sources != 0 then item.wide = true
+    if item.local != 0 && item.sources != 0 && !item.through_parameter then item.wide = true
     if (item.static_data || item.definition != 0) && (item.sources != 0 || item.local != 0) then {
       if item.callee != 0 || item.writable || item.definition != 0 then item.wide = true
       if item.shrinking then item.conflict = true

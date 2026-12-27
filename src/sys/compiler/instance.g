@@ -2036,6 +2036,8 @@ fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bi
 -- A wide print operand can still have a precise set of places.
 -- Follow projections through each choice to its named bindings.
 -- A call or a departed local leaves the conservative hold intact.
+-- A parameter keeps its binding beside what it refers to. They are
+-- one place, not two.
 fn print_places t ref types.Table, tree ref types.Source, first u32, locals slice Local, prior u32 -> u32 = {
   var result = prior
   var work = buffer u32
@@ -2078,7 +2080,7 @@ fn print_places t ref types.Table, tree ref types.Source, first u32, locals slic
         let slot = local_slot tree locals n
         if slot < 0 then return 0
         let local = locals[slot]
-        result = loan t { live = result, local = u16 (slot + 1), source = local.loan, root_name = local.token }
+        result = loan t { live = result, local = u16 (slot + 1), source = local.loan, root_name = local.token, through_parameter = true }
       }
     }
   }
