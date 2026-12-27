@@ -377,8 +377,14 @@ type Box = rec
 -- whether a press holds it, from the description that
 -- reads the button's down to the one that reads its up, through those
 -- between that read the keys typed meanwhile; and whether the click this
--- description reads is on it, the clicks after that one waiting.
-type Press = rec hovered bool, held bool, clicked bool
+-- description reads is on it, the clicks after that one waiting. written
+-- says that a program made some of that click, as an agent does, for a
+-- press that only a person may give.
+type Press = rec
+  hovered bool,
+  held bool,
+  clicked bool,
+  written bool
 
 -- What a program keeps of a field beside its text, which is bytes in an
 -- array of the program's own that it hands the field with this record
@@ -1437,7 +1443,7 @@ fn pressed k int, b Box -> Press = {
   els[current].press = true
   let me = els[current].key
   if hover == me || held == me || click == me || focus == me then memohot = true
-  Press { hovered = hover == me, held = held == me, clicked = click == me }
+  Press { hovered = hover == me, held = held == me, clicked = click == me, written = click == me && clickwritten }
 }
 
 -- ---- Menus (docs/scene.md 3.9) ----
@@ -3169,6 +3175,7 @@ fn readinputs = {
       } else {
         held = 0
         click = i.owner
+        clickwritten = i.written
         reading = false
       }
     }
@@ -3234,6 +3241,10 @@ fn flush w ref Window = {
 global hover u64 = 0
 global held u64 = 0
 global click u64 = 0
+
+-- Whether a program made some of click.
+global clickwritten bool = false
+
 global focus u64 = 0
 global grabbing bool = false
 
@@ -3270,6 +3281,9 @@ global keysread bool = false
 -- order from the inputs (readinputs).
 global down u64 = 0
 
+-- Whether a program made that press, or any that came before its release.
+global downwritten bool = false
+
 type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4 | ComposeInput#5
 
 -- What no description has read yet: a key, and its time by the key's
@@ -3277,7 +3291,8 @@ type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInpu
 -- in its box, in units, and clicks how many presses in a row this is,
 -- for a field; the pointer moved to x, y with the button held on a
 -- field, owner its key; the button up, owner the press's key when it
--- is a click, else 0; or a menu the compositor ended, owner its key.
+-- is a click, else 0, and written whether a program made some of it; or
+-- a menu the compositor ended, owner its key.
 type Input = rec
   kind InputKind,
   owner u64,
@@ -3286,7 +3301,8 @@ type Input = rec
   composition opt scene.Composition,
   x f32,
   y f32,
-  clicks int
+  clicks int,
+  written bool
 
 -- The inputs that wait for descriptions, in the order they came
 -- (readinputs). 128 of the buttons and the keys: two input writes of
@@ -3446,6 +3462,7 @@ fn pointer p scene.Pointer = {
     lasttime = p.time
     lastx = p.x
     lasty = p.y
+    downwritten = p.flags != 0 || down != 0 && downwritten
     let before = inputn
     enqueue { kind = PressInput, owner = owner, modifiers = modifiers, x = p.x, y = p.y, clicks = clicks } 2
     if inputn > before then down = owner
@@ -3453,7 +3470,7 @@ fn pointer p scene.Pointer = {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h
     let clicked = down == owner && inside
     down = 0
-    enqueue { kind = ReleaseInput, owner = (if clicked then owner else 0) } 1
+    enqueue { kind = ReleaseInput, owner = (if clicked then owner else 0), written = downwritten || p.flags != 0 } 1
   }
 }
 

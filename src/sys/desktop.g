@@ -1129,12 +1129,12 @@ fn chainkey r InputRecord -> bool = {
 fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
   let changed = !samehit h target
   if changed then {
-    if told then pointer c target std.scene.PointerLeave 0 0 time
+    if told then pointer c target std.scene.PointerLeave 0 0 time 0
     target = h
     told = target.slot >= 0 && !target.quiet && target.bar == 0
-    if told then pointer c target std.scene.PointerEnter 0 0 time
+    if told then pointer c target std.scene.PointerEnter 0 0 time 0
   } else target = h
-  if (motion || changed) && told then pointer c target std.scene.PointerMove 0 0 time
+  if (motion || changed) && told then pointer c target std.scene.PointerMove 0 0 time 0
   restate ()
   rebar ()
 }
@@ -1276,9 +1276,9 @@ fn mapinput = {
 fn localx h std.scene.host.Hit -> f32 = coordinate rawx h.ux h.scale displayw - h.ox
 fn localy h std.scene.host.Hit -> f32 = coordinate rawy h.uy h.scale displayh - h.oy
 
-fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
+fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64, flags u32 = {
   if h.slot < 0 || h.bar != 0 then return
-  tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time })
+  tellinput c h.slot (encode std.scene.Pointer { kind = std.scene.MsgPointer, what = what, node = h.node, button = button, x = localx h, y = localy h, value = value, buttons = buttonsheld, time = time, flags = flags })
 }
 
 -- Each physical key holds its logical modifier until that key goes up.
@@ -1636,7 +1636,7 @@ fn input c ref Caps, r InputRecord = {
         barpress ()
       }
       if grab.slot >= 0 then buttonstold = buttonstold | u32 1 << r.code
-      pointer c grab scene.PointerDown r.code 0 r.time
+      pointer c grab scene.PointerDown r.code 0 r.time r.gesture
       restate ()
       rebar ()
     } else {
@@ -1649,7 +1649,7 @@ fn input c ref Caps, r InputRecord = {
         return
       }
       if r.code == scene.BUTTON_LEFT then barheld = false
-      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time
+      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time r.gesture
       buttonstold = buttonstold & (0xFFFFFFFF ^ u32 1 << r.code)
       if buttonsheld == 0 then {
         grab = host.Hit { slot = -1 }
@@ -1694,7 +1694,7 @@ fn input c ref Caps, r InputRecord = {
       return
     }
     let h = if grab.slot >= 0 then grab else chained (host.pick pointerx pointery (-1))
-    pointer c h scene.PointerWheel r.code moved r.time
+    pointer c h scene.PointerWheel r.code moved r.time 0
     return
   }
   if r.kind == Key then {

@@ -171,7 +171,7 @@ struct scene_msg_frame {
     uint64_t tail;         /* the ring's bytes the compositor has read, free-running */
 };
 
-struct scene_msg_pointer { /* 40 bytes */
+struct scene_msg_pointer { /* 48 bytes */
     uint32_t kind;         /* SCENE_MSG_POINTER */
     uint32_t what;         /* SCENE_POINTER_* */
     uint32_t node;         /* the target */
@@ -180,6 +180,8 @@ struct scene_msg_pointer { /* 40 bytes */
     float    value;        /* WHEEL: how far, in units, positive away (docs/m5.md 4) */
     uint32_t buttons;      /* the buttons held, a bit per SYS_BUTTON_* */
     uint64_t time_ns;      /* Bedrock's time of the record */
+    uint32_t flags;        /* DOWN, UP: SYS_BUTTON_WRITTEN or zero */
+    uint32_t reserved;
 };
 
 struct scene_msg_key {  /* 72 bytes */
@@ -243,7 +245,7 @@ _Static_assert(
         && offsetof(struct scene_msg_client, caret) == 96,
     "client message keeps its object and reply slots before the caret");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
-_Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
+_Static_assert(sizeof(struct scene_msg_pointer) == 48, "a pointer message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 72, "a key message is 72 bytes");
 _Static_assert(sizeof(struct scene_caret) == 28, "a caret description is 28 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");

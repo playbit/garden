@@ -55,7 +55,9 @@ type PointerAction = enum#u32 PointerEnter#1 | PointerLeave#2 | PointerMove#3 | 
 const BUTTON_LEFT u32 = 1
 
 -- The pointer over a node of the client's: x
--- and y from the node's origin and a wheel's value, in units.
+-- and y from the node's origin and a wheel's value, in units. flags is
+-- sys.BUTTON_WRITTEN for a button that an agent or another program
+-- pressed or let go, not a person.
 type Pointer = rec
   kind MessageKind,
   what PointerAction,
@@ -65,7 +67,9 @@ type Pointer = rec
   y f32,
   value f32,
   buttons u32,
-  time u64
+  time u64,
+  flags u32,
+  reserved u32
 
 -- Slot bits in active describe this client's complete set on one
 -- device. began identifies fresh presses, including reused slots.

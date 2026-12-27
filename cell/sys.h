@@ -891,7 +891,8 @@
                                    /* a device would have said (docs/m6.md 4):   */
                                    /* Bedrock stamps the time, a move sets the pointer*/
                                    /* and the rest carry it, and the holder gets */
-                                   /* them in order. result = c; a record with a */
+                                   /* them in order, a button with               */
+                                   /* SYS_BUTTON_WRITTEN. result = c; a record with a */
                                    /* bad kind, code, value, pointer or time     */
                                    /* refuses them all with SYS_E_INVALID.       */
 #define SYS_OP_CELL_STOP 22        /* a = Instance handle (WRITE), b = a cell's   */
@@ -1514,9 +1515,10 @@
 #define SYS_WHEEL_MOMENTUM 5u
 #define SYS_INPUT_KEY      4 /* code: the kernel's KEY_*; value: 1 down, 0 up, 2 repeat */
 
-#define SYS_BUTTON_LEFT   1
-#define SYS_BUTTON_MIDDLE 2
-#define SYS_BUTTON_RIGHT  3
+#define SYS_BUTTON_LEFT    1
+#define SYS_BUTTON_MIDDLE  2
+#define SYS_BUTTON_RIGHT   3
+#define SYS_BUTTON_WRITTEN 1u /* button_flags: from INPUT_WRITE, not from a device or input= */
 
 #define SYS_INPUT_TOUCH       6 /* code: device; touches: one complete slot snapshot */
 #define SYS_INPUT_COMPOSITION 5 /* code: action; mark_generation, before, start/end and UTF-8 */
@@ -2022,6 +2024,7 @@ struct sys_input { /* 240 bytes */
     union {
         uint32_t paste_ticket;    /* one physical Paste, from the input port only */
         uint32_t wheel_phase;     /* wheel: SYS_WHEEL_* or zero */
+        uint32_t button_flags;    /* button: Bedrock's to say, a writer supplies zero */
         uint32_t mark_generation; /* composition: 0 for scripts, otherwise the holder's session */
     };
     uint64_t time_ns; /* CLOCK_MONOTONIC, source time for Mac pointer and wheel events */

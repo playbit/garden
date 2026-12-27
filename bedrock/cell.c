@@ -1798,7 +1798,8 @@ static int64_t op_input_caret(struct cell* c, const struct sys_slot* s) {
 /* INPUT_WRITE (docs/m6.md 4): c records at b, each checked whole before
  * any is taken, so that a bad one refuses them all; then each in order,
  * stamped with the clock, a move setting the pointer and the rest taking
- * it, to the Input's holder as a device's would go. */
+ * it, to the Input's holder as a device's would go. A button says that it
+ * was written, since a holder may want a person for what it does. */
 static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     if ((s->d | s->e | s->f) != 0 || s->c == 0 || s->c > SYS_INPUT_WRITE_MAX) {
         return SYS_E_INVALID;
@@ -1874,6 +1875,9 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
             input_pointer_set(r->x, r->y);
         } else {
             input_pointer(&r->x, &r->y);
+        }
+        if (r->kind == SYS_INPUT_BUTTON) {
+            r->button_flags = SYS_BUTTON_WRITTEN;
         }
         r->time_ns = bedrock_now_ns();
         input_inject(r);
