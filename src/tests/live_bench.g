@@ -48,7 +48,7 @@ fn main = {
 }
 
 fn keep least ref arr 7 int, i int, t Duration, n int = {
-  let ps = (t / 1ns) * 1000 / n
+  let ps = t / 1ns * 1000 / n
   if ps < least[i] then least[i] = ps
 }
 

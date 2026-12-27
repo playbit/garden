@@ -32,10 +32,11 @@ A reader can [wait for a revision to change](file_system.md#waiting-for-a-change
 and the last usable value with them.
 
 Trace `wait` through `call`, `exchange` and Channel packing in
-[std.fs](../src/std/fs.g). A wait supplies no path, yet the shared
-request owns a string. Count copies, bytes, frames and live slots before
-and during the wait. Compare borrowing or constructing directly in the
-destination with the same protocol. Keep the session exclusive across
+[std.fs](../src/std/fs.g). It takes
+[four slots](measurements/borrowed-arguments.md#one-pathless-wait) since
+arguments are read in place: the request, the unused path prefix and a packed
+message for each. Giving the prefix's request back once it is packed would
+save one more with the same protocol. Keep the session exclusive across
 both parts of a long path. Check [cancellation, lost replies and all
 ten sessions](running.md#waiting-for-a-file-to-change) under load.
 

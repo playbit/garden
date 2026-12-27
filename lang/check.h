@@ -200,7 +200,7 @@ enum bind_kind {
 struct bind {
     uint32_t    unused_stmt; /* declaration statement until the local is used, otherwise zero */
     uint8_t     kind;
-    uint32_t    tok;  /* the name, or 0 when word names it */
+    uint32_t    tok;  /* the name, or the block's token when word names it */
     const char* word; /* a name no token spells: "it", a block's implicit parameter */
     uint32_t    type;
     uint32_t
@@ -225,6 +225,7 @@ struct gnode {
     uint32_t chain;                 /* the next gnode in the same hash bucket */
     uint32_t init_call;             /* first initializer to call it, including implicit calls */
     uint8_t  init;                  /* called or started by any initializer */
+    uint8_t  init_args;             /* called in an initializer or a block of one */
     uint8_t  init_coro;             /* started by an initializer's spawn coro */
     uint8_t  spawns_program;        /* its child may require a name at run time */
     uint32_t reads, writes;         /* storage namespaces reached in this cell */
@@ -305,6 +306,7 @@ struct checker {
     struct bind* scope; /* bindings of the current definition */
     uint32_t     scope_len;
     uint8_t      unused_reported[LEX_TOKENS_MAX / 8]; /* once per declaration across instances */
+    uint8_t kept[LEX_TOKENS_MAX / 8]; /* by its token, a parameter written through (param_keep) */
     struct frame frames[FRAMES_MAX];
     uint32_t     frame_count;
     uint8_t      loops[PARSE_DEPTH_MAX]; /* one per enclosing loop: whether a break targets it */
@@ -475,10 +477,11 @@ void     type_error(struct checker* ck, uint32_t expected, uint32_t got);
 void     immutable_error(struct checker* ck, const struct place* pl);
 /* A write of a place through a field that is not written, said: a
  * deprecated one (E037), or an in field or the handle one names (E014). */
-void field_write(struct checker* ck, const struct place* pl);
+void field_write(struct checker* ck, uint32_t n, const struct place* pl);
 /* A value of type t at want, the place pl: an array or a buffer at a view,
- * or at an opt view as its Some, is lent to be written (E037). */
-void view_lent(struct checker* ck, uint32_t want, uint32_t t, const struct place* pl);
+ * or at an opt view as its Some, is lent to be written (E037). n is the
+ * expression, as for field_write. */
+void view_lent(struct checker* ck, uint32_t n, uint32_t want, uint32_t t, const struct place* pl);
 
 /* ---- lang/call.c ------------------------------------------------------ */
 
@@ -602,7 +605,8 @@ const char* root_key(const struct checker* ck, uint32_t d, char* buf);
 int      def_is_prelude(const struct checker* ck, uint32_t d);
 uint32_t scope_find(struct checker* ck, uint32_t tok);
 uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t type, uint32_t node);
-uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type);
+uint32_t scope_bind_word(
+    struct checker* ck, uint8_t kind, uint32_t tok, const char* word, uint32_t type);
 void     scope_narrow(struct checker* ck, uint32_t bind, uint32_t type);
 void     scope_narrow_field(struct checker* ck, uint32_t field, uint32_t type);
 uint32_t scope_field_type(struct checker* ck, uint32_t field);

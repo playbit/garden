@@ -1,8 +1,8 @@
 -- expect: ok
 -- stacks: fn items 1 b=0
--- stacks: fn show 2 o=0 g=1
+-- stacks: fn show 1 g=0
 -- stacks: fn user 2 tmp=1 tmp=0
--- stacks: fn named 1 u=0
+-- stacks: fn named none
 -- stacks: fn main 5 t=1 tmp=0 t=2 u=3 a=0 b=1 t=3 tmp=2 t=2 tmp=3 x=4 w=2 tmp=4 p=3
 -- run: some 100 2 0 1
 -- run: two 2 1

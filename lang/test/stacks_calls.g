@@ -3,18 +3,19 @@
 -- stacks: fn fill 1 tmp=0
 -- stacks: fn count none
 -- stacks: fn fetch 1 tmp=0
--- stacks: fn twice 2 a=0 b=1
--- stacks: fn main 5 xs=0 _=1 tmp=2 name=2 tmp=3 tmp=4
+-- stacks: fn twice none
+-- stacks: fn main 5 xs=0 _=1 tmp=2 name=2 tmp=3 tmp=4 tmp=3
 -- stacks: block main:6 none
--- stacks: fn each xs=buffer int {main:6} 1 xs=0
+-- stacks: fn each xs=buffer int {main:6} none
 -- What each function holds at once (lang.md 5, "The stack report"): a
 -- variable-size global has a stack of its own from the start, and a
 -- persistent root none, since it is an object of its own in the high half
--- (lang.md 3, "Persistent roots"); every variable-size local, parameter
--- copied in and temporary has one while it is live, given back at the end
--- of its scope or statement; a variable-size result is a temporary of the
--- callee that the caller copies into its own binding, and an argument that
--- is a new value is a temporary of the caller until the statement ends.
+-- (lang.md 3, "Persistent roots"); every variable-size local and temporary
+-- has one while it is live, given back at the end of its scope or
+-- statement; a variable-size result is a temporary of the callee that the
+-- caller copies into its own binding; and an argument stays where its
+-- caller has it, a new value in a temporary until the statement ends, as
+-- the copy of xs is for each, whose block could change xs.
 type Todo = rec done bool, text buffer 64 byte
 type Doc = rec items buffer Todo
 persist doc Doc

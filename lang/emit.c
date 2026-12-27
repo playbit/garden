@@ -1464,7 +1464,11 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
 }
 
 int stack_expr(struct emitter* em, uint32_t node, char* out) {
-    if (stack_item(em->st, frame_top(em)->gnode, node) == 0) {
+    return item_expr(em, stack_item(em->st, frame_top(em)->gnode, node), out);
+}
+
+int item_expr(struct emitter* em, uint32_t item, char* out) {
+    if (item == 0) {
         return 0;
     }
     slot_claim(em, 0, NULL, out);
@@ -1512,7 +1516,7 @@ static void inst_number(struct emitter* em) {
 /* The signature of an instance as a C function: "static R f(T a, U* b)".
  * The fixed-size parameters are bound as locals of the frame; a
  * variable-size one arrives as a pointer to the caller's value, which
- * emit_function copies onto the parameter's own stack. */
+ * fn_params_bind binds. */
 static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
@@ -1537,7 +1541,7 @@ static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max
             sappend(
                 sig,
                 max,
-                "%sconst %s* p_%s_%u",
+                "%s%s* p_%s_%u",
                 p == fn->a ? "" : ", ",
                 ctype(em, t, cb),
                 pn,
@@ -1552,8 +1556,8 @@ static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max
 }
 
 /* The variable-size parameters of the instance of the current frame, each
- * copied onto its own stack from the pointer the caller passed. */
-static void fn_params_copy(struct emitter* em, uint32_t g) {
+ * bound to the pointer the caller passed. */
+static void fn_params_bind(struct emitter* em, uint32_t g) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
     const struct node*  fn = at(em, ck->defs[gn->def].node);
@@ -1565,7 +1569,7 @@ static void fn_params_copy(struct emitter* em, uint32_t g) {
         if (varsize(em, t)) {
             snprintf(
                 src, sizeof src, "p_%s_%u", tok_cstr(em, at(em, p)->tok, pn), frame_top(em)->id);
-            param_copy(em, at(em, p)->tok, NULL, t, p, src);
+            param_bind(em, at(em, p)->tok, NULL, t, p, src);
         }
     }
 }
@@ -1659,7 +1663,7 @@ static void emit_function(struct emitter* em, uint32_t g) {
         eline(em, "(void)%s;", em->binds[b].cname);
         flag_declare(em, b);
     }
-    fn_params_copy(em, g);
+    fn_params_bind(em, g);
     if (fr->result == TY_UNIT) {
         emit_body(em, g, NULL);
         handle_drops(em, mark); /* the parameters still held */

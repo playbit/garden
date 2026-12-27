@@ -95,6 +95,7 @@ static uint32_t tinfo_fields(
         info->has_ref |= fi->has_ref;
         if (at(st, p)->b == 0) {
             info->has_root |= fi->has_root; /* an in field's view is the record's own */
+            info->tuple_root |= fi->tuple_root;
         }
         info->has_link |= fi->has_link;
         info->any_link |= fi->any_link;
@@ -164,6 +165,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         }
         info->has_ref |= vi.has_ref;
         info->has_root |= vi.has_root;
+        info->tuple_root |= vi.tuple_root;
         info->has_link |= vi.has_link;
         info->any_link |= vi.any_link;
         info->has_cap |= vi.has_cap;
@@ -276,6 +278,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 8);
             info->size = 16;
             info->has_ref = 1;
+            info->tuple_root = in->tuple_root; /* a view's elements, for local_apart */
             info->has_slice = 1;
             if (in->shape != SH_FIXED) {
                 tinfo_error(
@@ -334,6 +337,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
                     info->tuple_storage = TUPLE_DIRECT;
                 }
                 parts += in->shape != SH_FIXED ? 1 : in->tuple_parts;
+                info->tuple_root |= in->has_root | in->tuple_root;
                 info->has_link |= in->has_link;
                 info->any_link |= in->any_link;
                 info->has_handle |= in->has_handle;
@@ -389,6 +393,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             in = element_info(st, t, depth);
             info->has_ref = in->has_ref;
             info->has_root = in->has_root;
+            info->tuple_root = in->tuple_root;
             info->has_cap = in->has_cap;
             info->has_chan = in->has_chan;
             info->has_handle = in->has_handle;
@@ -545,6 +550,12 @@ int has_ref(struct stacks* st, uint32_t t) {
 
 int has_root(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->has_root;
+}
+
+/* The same, a reference that a tuple carries too. */
+int reaches_out(struct stacks* st, uint32_t t) {
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    return info->has_root | info->tuple_root;
 }
 
 int has_link(struct stacks* st, uint32_t t) {

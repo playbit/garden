@@ -5,8 +5,8 @@
  * runs of pushed calls flushed by one doorbell, and print as the prelude's
  * printers filling one buffer that one write empties (src/, the prelude),
  * or as one write of its literals (docs/lang_plan.md A6e). A variable-size
- * argument is a pointer to the caller's value, which the callee copies
- * onto the parameter's own stack at entry; a variable-size result is a
+ * argument is a pointer to the caller's value, which the callee reads
+ * there (lang/roots.c arg_borrows); a variable-size result is a
  * pointer to the value on the callee's stack, which the caller copies
  * (lang/cstack.c). Decisions where the plan leaves a choice open are
  * marked "Decision:". */
@@ -33,14 +33,16 @@ static int is_unit(uint32_t t) {
 /* ---- arguments ---------------------------------------------------------- */
 
 /* The value arguments of a call against the parameter types in list, each
- * converted and copied into a temporary of its own, so that a callee
- * reading a parameter after writing through a reference to the same
- * place sees the value it was passed; an argument at a value parameter is
- * taken by the callee (lang.md 4: a handle passed moves). Blocks are
+ * converted. A fixed-size value is copied into a temporary of its own, so
+ * that a callee reading a parameter after writing through a reference to the
+ * same place sees the value it was passed; a variable-size one is copied for
+ * the same reason where the call could change it (arg_copy). An argument at a
+ * value parameter is taken by the callee (lang.md 4: a handle passed moves). Blocks are
  * skipped. Returns the count. */
 static uint32_t args_emit(
     struct emitter* em, uint32_t a, uint32_t list, const uint32_t* bindings, char args[][CX_MAX]) {
     uint32_t count = 0;
+    uint32_t first = a;
     char     v[CX_MAX];
     for (; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {
         uint32_t pt = list != 0 ? ty(em, list)->a : 0;
@@ -63,6 +65,11 @@ static uint32_t args_emit(
         if (list != 0) {
             list = ty(em, list)->b;
         }
+    }
+    /* what the call could change, once every operand has run */
+    count = 0;
+    for (a = first; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {
+        arg_copy(em, a, args[count]);
     }
     return count;
 }
@@ -150,7 +157,7 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
         flag_declare(em, b);
     }
     if (copies != 0) {
-        /* the variable-size parameters, each onto its own stack */
+        /* the variable-size parameters, each read where its caller has it */
         l = ty(em, sig)->a;
         a = at(em, n)->b;
         k = 0;
@@ -159,7 +166,7 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
         {
             uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
             if (ty(em, t)->kind != TY_FN && varsize(em, t)) {
-                param_copy(em, at(em, p)->tok, NULL, t, p, args[k]);
+                param_bind(em, at(em, p)->tok, NULL, t, p, args[k]);
             }
         }
     }
@@ -250,7 +257,7 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     level_push(em, 1);
     if (blk->a == 0 && l != 0) {
         if (varsize(em, ty(em, l)->a)) {
-            param_copy(em, 0, "it", ty(em, l)->a, block, args[0]);
+            param_bind(em, 0, "it", ty(em, l)->a, block, args[0]);
         } else {
             bind_local(em, 0, "it", ty(em, l)->a, args[0]);
             flag_declare(em, em->bind_count - 1);
@@ -259,7 +266,7 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
         uint32_t k = 0;
         for (uint32_t p = blk->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b, k++) {
             if (varsize(em, ty(em, l)->a)) {
-                param_copy(em, at(em, p)->tok, NULL, ty(em, l)->a, p, args[k]);
+                param_bind(em, at(em, p)->tok, NULL, ty(em, l)->a, p, args[k]);
             } else {
                 bind_local(em, at(em, p)->tok, NULL, ty(em, l)->a, args[k]);
                 flag_declare(em, em->bind_count - 1);

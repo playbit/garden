@@ -1,7 +1,7 @@
 -- expect: ok
 -- stacks: fn mkarr none
 -- stacks: fn mkbuf 1 v=0
--- stacks: fn two 1 b=0
+-- stacks: fn two none
 -- stacks: fn tie 3 tmp=0 b=1 tmp=2
 -- stacks: fn wide 3 t=0 tmp=1 tmp=2
 -- stacks: fn main none

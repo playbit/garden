@@ -46,6 +46,13 @@ var booted: Set<String> = [] // the instances this server booted: halted when it
 // garden_boot (graphRefusal). It serves one instance, the one -n names
 // ("garden" without), and refuses a call that names another.
 var graphOnly = false
+// garden mcp project, for the conversation of a project's branch: graphOnly
+// with projectTools alone, and of garden_src the operations that only read.
+// The person let agents edit one branch, and Garden's source is not in it.
+// Input would let the agent press Let Agents Edit itself.
+var projectOnly = false
+let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "src"]
+let projectSource = ["show", "list", "find", "check", "hash", "log", "diff"]
 var servedInstance: String? = nil
 var ending: sig_atomic_t = 0 // set by the host's signal; the loop ends the server
 let logLevels = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
@@ -320,10 +327,10 @@ let tools: [Tool] = [
     Tool(name: "garden_src",
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
              + "with the instance's graph in place of a store file. args are the words after the operation, as garden src "
-             + "takes them: " + sourceForms.map { ($0.op + " " + $0.words).trimmingCharacters(in: .whitespaces) }.joined(separator: "; ")
+             + "takes them: " + sourceForms.filter { !projectOnly || projectSource.contains($0.op) }.map { ($0.op + " " + $0.words).trimmingCharacters(in: .whitespaces) }.joined(separator: "; ")
              + ". A where is a session, a ref or a commit's 64 digits. text supplies definitions for put and replace-all. "
-             + sourceWrites + " "
-             + (graphOnly ? "import and export, which read and write a directory of the Mac, are refused here; "
+             + (projectOnly ? "The operations that change it are refused here. " : sourceWrites + " ")
+             + (projectOnly ? "" : graphOnly ? "import and export, which read and write a directory of the Mac, are refused here; "
                  : "import with a session replaces its whole tree with the directory's .g files, ignoring .base and leaving refs alone. "
                  + "Use a clean session on a commit, excluding mirror. "
                  + "With only a directory, import commits its .g files to main through the "
@@ -334,7 +341,7 @@ let tools: [Tool] = [
              + "The result is the output, then the diagnostics, then the status: 0, 1 "
              + "when the language reports what is wrong, 2 for a refusal, which is an error result, and 3 for a merge "
              + "session made, whose conflicts wait to be resolved.",
-         properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }.filter { !graphOnly || ($0 != "import" && $0 != "export") },
+         properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }.filter { projectOnly ? projectSource.contains($0) : !graphOnly || ($0 != "import" && $0 != "export") },
                                     "description": "the operation"],
                       "args": strings("the operation's words after it; a directory " + pathsAre),
                       "text": prop("string", "definitions for put or replace-all")],
@@ -354,7 +361,8 @@ let tools: [Tool] = [
              + "wait (the person's, after the last of an agent's: no agent has answered them yet), the ref of the source "
              + "graph it names, where its changes land, the session its work goes into before a commit, which Home "
              + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. The conversation "
-             + "of a project's branch has no ref and no session. Read a waiting thread with "
+             + "of a project's branch has no ref and no session, and garden_thread_files, garden_thread_file and garden_thread_save "
+             + "reach its files. Its messages wait only while the person lets agents edit that branch. Read a waiting thread with "
              + "garden_thread_read, answer with garden_thread_say. Refused when the instance has no home (home=<cell>).",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_thread_read",
@@ -395,6 +403,26 @@ let tools: [Tool] = [
          properties: ["thread": prop("integer", "the thread's number"),
                       "text": prop("string", "what you are doing, 1 to \(THREAD_ACTIVITY_MAX) bytes, one line; none when you stopped")],
          required: ["thread"], readOnly: false),
+    Tool(name: "garden_thread_files",
+         description: "The files and folders of the project's branch that a conversation without a ref belongs to, one folder at a time: "
+             + "a line each, its name, then its size or folder. Refused unless the person pressed Let Agents Edit on the branch's page, "
+             + "as garden_thread_file and garden_thread_save are.",
+         properties: ["thread": prop("integer", "the thread's number"),
+                      "path": prop("string", "a folder in the branch, as notes/2026; the branch itself by default")],
+         required: ["thread"], readOnly: true),
+    Tool(name: "garden_thread_file",
+         description: "Read a text file of a project's branch: its text, at most \(THREAD_FILE_MAX) bytes, and its revision, which "
+             + "garden_thread_save takes.",
+         properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g")],
+         required: ["thread", "path"], readOnly: true),
+    Tool(name: "garden_thread_save",
+         description: "Save a file of a project's branch, whole, which the person sees at once. With the revision that "
+             + "garden_thread_file gave, it replaces the file, and is refused as a conflict when somebody saved it since: read it again. "
+             + "Without one it makes a new file, and is refused when the name exists. The result is the new revision.",
+         properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
+                      "text": prop("string", "the whole file, at most \(THREAD_FILE_MAX) bytes"),
+                      "revision": prop("string", "the revision that was read; none for a new file")],
+         required: ["thread", "path", "text"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its Bedrock binary, init, line and attempts, and "
              + "which one holds the running build, if any.",
@@ -483,7 +511,7 @@ let tools: [Tool] = [
     Tool(name: "garden_console",
          description: "The last lines of the instance's console, a file on the Mac: the Linux kernel's, Bedrock's and the cells' lines.",
          properties: ["lines": prop("integer", "how many lines; 50 by default")], required: [], readOnly: true),
-].filter { $0.name != "garden_apps" || (!standalone && !graphOnly) }
+].filter { projectOnly ? projectTools.contains(String($0.name.dropFirst("garden_".count))) : $0.name != "garden_apps" || (!standalone && !graphOnly) }
 
 func toolJSON(_ t: Tool) -> [String: Any] {
     var properties = t.properties
@@ -501,6 +529,10 @@ func toolJSON(_ t: Tool) -> [String: Any] {
 // directory of the Mac, or nil for one it serves.
 func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
     if !graphOnly { return nil }
+    if projectOnly, name == "garden_src", let op = try a.string("operation"), !projectSource.contains(op) {
+        return "garden_src \(op) is not served here. This conversation is about a project, and garden_src only reads Garden's own source, with "
+            + projectSource.joined(separator: ", ")
+    }
     let why = "this server is a thread's agent's, garden mcp graph, which is kept from the Mac's files"
     switch name {
     case "garden_src":
@@ -1264,6 +1296,26 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let text = try a.string("text")
         try threadActivity(try connection(try a.instance), thread: UInt32(thread), text: text)
         return ToolResult(lines: ["thread \(thread): " + (text.map { "doing: " + $0 } ?? "no activity")])
+    case "garden_thread_files":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        let list = try threadFiles(try connection(try a.instance), thread: UInt32(thread), folder: try a.string("path") ?? "")
+        return ToolResult(lines: list.map { "\(oneLine($0.name)): " + ($0.folder ? "folder" : "\($0.size) bytes") } + ["\(list.count) entries"],
+                          structured: ["files": list.map { ["name": $0.name, "size": $0.size, "folder": $0.folder] as [String: Any] }])
+    case "garden_thread_file":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
+        let r = try threadFile(try connection(try a.instance), thread: UInt32(thread), path: path)
+        guard let text = String(validatingUTF8: r.bytes.map { CChar(bitPattern: $0) } + [0]), text.utf8.count == r.bytes.count else {
+            throw Failure("\(oneLine(path)): \(r.bytes.count) bytes that are not text")
+        }
+        return ToolResult(lines: ["revision \(r.revision)", text], structured: ["path": path, "revision": r.revision, "text": text])
+    case "garden_thread_save":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
+        guard let text = try a.string("text") else { throw RPCError(-32602, "text: the whole file") }
+        let revision = try threadSave(try connection(try a.instance), thread: UInt32(thread), path: path, bytes: Array(text.utf8),
+                                      revision: try a.string("revision"))
+        return ToolResult(lines: ["\(oneLine(path)): saved, revision \(revision)"], structured: ["path": path, "revision": revision])
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
         return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["no slot holds the running build"]),
@@ -1511,11 +1563,14 @@ func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any]
     switch method {
     case "initialize":
         return ["protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": ["tools": [:], "resources": [:], "logging": [:]] as [String: Any],
-                "serverInfo": ["name": "garden", "version": "M6"], "instructions": graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
+                "capabilities": (projectOnly ? ["tools": [:], "logging": [:]] : ["tools": [:], "resources": [:], "logging": [:]]) as [String: Any],
+                "serverInfo": ["name": "garden", "version": "M6"], "instructions": projectOnly ? "Use garden_thread_files, garden_thread_file and garden_thread_save for the files of the conversation's branch, and garden_src to read Garden's own source, as with find main main." : graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
     case "ping": return [:]
     case "tools/list": return ["tools": tools.map(toolJSON)]
     case "tools/call": return try callTool(params)
+    // The console and the whole screen, other branches on it included.
+    case "resources/list" where projectOnly, "resources/templates/list" where projectOnly, "resources/read" where projectOnly:
+        throw RPCError(-32601, "garden mcp project serves no resources")
     case "resources/list": return ["resources": resourceList()]
     case "resources/templates/list": return ["resourceTemplates": resourceTemplates]
     case "resources/read": return try readResource(params)
@@ -1568,8 +1623,9 @@ func endServer() -> Never {
     exit(0)
 }
 
-func serveMCP(graph: Bool, instance: Instance?) -> Never {
+func serveMCP(graph: Bool, project: Bool, instance: Instance?) -> Never {
     graphOnly = graph
+    projectOnly = project
     servedInstance = instance?.name
     // The host's signal sets the flag and interrupts the poll (no SA_RESTART),
     // and the loop ends the server between requests, never inside one.
