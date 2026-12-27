@@ -114,6 +114,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
       return if old.size == bytes.len && blobs.same old.digest start.digest then fs.Ok else fs.Conflict
     }
   }
+  if forgone && (!collection.active || answered.len == tree.FILES) then return fs.Damaged
   if history.len >= GENERATIONS then return fs.Full
   slot = history.len
   group_wire.receive g bytes
@@ -329,7 +330,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if stage.start.size == 0 then return Frame { op = -1 }
       var slot = -1
       lacks = arr 32 byte
-      let result = if forgone && (!collection.active || answered.len == tree.FILES) then fs.Damaged else publish grants (ref stage.start) stage.bytes slot
+      let result = publish grants (ref stage.start) stage.bytes slot
       r.index = slot
       if result == fs.Ok && !cache.settled then r.data[0] = 1
       if result == fs.Missing then {
