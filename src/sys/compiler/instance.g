@@ -7300,7 +7300,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   if t.error.len != 0 then return
   if q.functions.len == 0 then {
-    placement.stack_bases q t graph[0..graph.len]
+    placement.finish q t graph[0..graph.len]
     return
   }
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
@@ -7323,7 +7323,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   if let issues = t.issues then { if issues.len != 0 then return }
   if let errors = t.output then { if errors.len != 0 then return }
-  placement.stack_bases q t graph[0..graph.len]
+  placement.finish q t graph[0..graph.len]
   if t.error.len != 0 then {
     unit.application_error t tree
     return

@@ -1263,23 +1263,16 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
   }
 }
 
--- Values take their data stacks as the program runs. Only the globals and
--- one function's own values are bounded here.
-fn stack_bases q ref instance.Queue, t ref types.Table, graph slice instance.Vertex = {
-  var member = types.NO_MEMBER
-  var peak = q.globals
+-- Values take their data stacks as the program runs. Only the globals,
+-- which hold theirs from the start, are counted for the whole program.
+fn finish q ref instance.Queue, t ref types.Table, graph slice instance.Vertex = {
   for i in 0..q.functions.len {
-    let f = q.functions[i]
-    q.functions[i].suspends = graph[int f.vertex - 1].effects & instance.SUSPENDS != 0
-    if f.stacks > peak then {
-      peak = f.stacks
-      member = f.member
-    }
+    q.functions[i].suspends = graph[int q.functions[i].vertex - 1].effects & instance.SUSPENDS != 0
   }
-  if peak > input.STACKS then {
-    t.member = member
+  if q.globals > input.STACKS then {
+    t.member = types.NO_MEMBER
     t.statement = 0
-    t.subject = u32 peak
-    types.reject t 26 "program needs more than 64 data stacks"
+    t.subject = u32 q.globals
+    types.reject t 26 "more than 64 globals on stacks"
   }
 }

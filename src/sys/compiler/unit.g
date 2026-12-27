@@ -875,9 +875,9 @@ fn transfer out ref buffer byte, tree ref types.Source, t ref types.Table, messa
       type_name out t tree t.actual
       parse.put out ", which stays in its cell"
     }
-  } else if lex.same message "program needs more than 64 data stacks" then {
+  } else if lex.same message "more than 64 globals on stacks" then {
     parse.decimal out (int t.subject)
-    parse.put out " stacks, the limit is 64"
+    parse.put out " globals on stacks, the limit is 64"
   } else return false
   true
 }
@@ -1973,9 +1973,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     return 1
   }
   if out.len != 0 then return 1
-  if mode == Named || mode == Whole then {
-    report out s tree t q edges[0..edges.len]
-  }
+  if mode == Named || mode == Whole then { report out s tree t q edges[0..edges.len] }
   0
 }
 
