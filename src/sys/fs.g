@@ -1030,7 +1030,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
             asked = Wait { request.filesystem, request.offset, request.expected }
             waits = true
             break
-          } else reply = if request.op == fs.REVISION then if request.mode == fs.LATE then latereply view scope request else revisionreply view request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
+          } else reply = if request.op == fs.REVISION then if request.mode == fs.LATE then latereply view scope request else revisionreply view port.scope request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
         }
         if keeper.owner != 0 && !authorized owner then {
           keeper.retired = true
@@ -1084,13 +1084,28 @@ fn initialize m ref Mount = {
 }
 
 -- The revision a branch or an exact view shows now, for a fork, a review
--- or a link to name.
-fn revisionreply view int, q ref std.fs.Request -> std.fs.Reply = {
+-- or a link to name. On the catalogue a request without bytes asks for the
+-- branch whose File ID it gives, and one with two revisions for the saves
+-- that they share.
+fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
-  if view <= 0 || q.mode != 0 || q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
+  if q.mode != 0 then return fs.Reply { status = fs.Invalid }
   var tokens = buffer fs.Token
-  let ready = views.installed view
-  for t in compact.parents (collection.contextof ready) { push tokens t }
+  if view == 0 && !collection.active || q.offset < 0 then return fs.Reply { status = fs.Invalid }
+  if view == 0 && q.count != 0 then {
+    if q.count < q.offset || q.count > q.data.len then return fs.Reply { status = fs.Invalid }
+    if scope != 1 then return fs.Reply { status = fs.Denied }
+    let known = revision.common q.data[0..q.offset] q.data[q.offset..q.count] tokens
+    if known != fs.Ok then return fs.Reply { status = known }
+  } else {
+    var ready = views.installed view
+    if view == 0 then {
+      if tree.access (tree.byid scope) (tree.byid q.offset) != fs.Ok then return fs.Reply { status = fs.Missing }
+      ready = views.pending publication.groups.len
+      if !revision.markentry projection.currentheads q.offset ready then return fs.Reply { status = fs.Invalid }
+    } else if q.offset != 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
+    for t in compact.parents (collection.contextof ready) { push tokens t }
+  }
   let status, tips = revision.reduce tokens
   if status != fs.Ok then return fs.Reply { status = status }
   let bytes = revision.encode tips
