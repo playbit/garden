@@ -45,8 +45,13 @@ static uint32_t pool_end;   /* RAM's end */
 #define POOL_BOOT_FIRST ((uint32_t)((SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
 #define POOL_BOOT_END   ((uint32_t)((SYS_BOOT_END - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
 
-/* One past the highest mapped page of each stack bounds the trim scan. */
-static uint32_t        stack_high[SYS_DATA_STACKS_MAX];
+/* A buffer whose elements keep slices puts them in the stack's second half
+ * (lang/emit.c, G_HELD_SPLIT), so a stack can have pages at the start of
+ * both. For each half, how many pages from its start reach past its highest
+ * mapped page. They bound the scans, and tell a few pages in each half from
+ * a large value. */
+#define PAGES_PER_HALF (PAGES_PER_STACK / 2)
+static uint32_t        half_high[SYS_DATA_STACKS_MAX][2];
 static uint32_t* const offers = ((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_offer;
 
 /* A program that does not claim its stacks holds all of them. */
@@ -69,14 +74,19 @@ static uint32_t keep_pages(uint32_t offer) {
     return word - 1;
 }
 
+/* One past the highest mapped page of stack k. */
+static uint32_t stack_high(uint32_t k) {
+    return half_high[k][1] != 0 ? PAGES_PER_HALF + half_high[k][1] : half_high[k][0];
+}
+
 /* After every change to stack k's pages or to its offer. A buffer that
  * reuses a stack offers only the last value's tail, so a stack is done
  * with offering once its offer starts at the first page. */
 static void note_pages(uint32_t k) {
     uint64_t bit = UINT64_C(1) << k;
     uint32_t offer = stack_offer(k);
-    int      stale = offer != 0 || stack_high[k] > WARM_PAGES;
-    int      kept = offer != 0 ? keep_pages(offer) != 0 : stack_high[k] != 0;
+    int      stale = offer != 0 || half_high[k][0] + half_high[k][1] > WARM_PAGES;
+    int      kept = offer != 0 ? keep_pages(offer) != 0 : stack_high(k) != 0;
     cell_stack_stale = stale ? cell_stack_stale | bit : cell_stack_stale & ~bit;
     mapped = kept ? mapped | bit : mapped & ~bit;
 }
@@ -277,7 +287,7 @@ static enum map_result map_page(uint32_t k, uint32_t p) {
     }
     uint32_t first = page_of(backing);
     uint32_t count = 1;
-    if (p == stack_high[k] && p % PAGES_PER_GROUP != 0 && entry[-1] != 0) {
+    if (p == stack_high(k) && p % PAGES_PER_GROUP != 0 && entry[-1] != 0) {
         count = take_neighbors(&first, SYS_STACK_GRANT_PAGES - p % SYS_STACK_GRANT_PAGES);
     }
     uint64_t va =
@@ -295,8 +305,10 @@ static enum map_result map_page(uint32_t k, uint32_t p) {
         cell_assert(entry[i] == 0);
         entry[i] = page_ipa(first + i);
     }
-    if (p + granted > stack_high[k]) {
-        stack_high[k] = p + granted;
+    uint32_t* high = &half_high[k][p / PAGES_PER_HALF];
+    uint32_t  end = p % PAGES_PER_HALF + granted; /* a grant stays in one directory */
+    if (end > *high) {
+        *high = end;
         note_pages(k);
     }
     return MAPPED;
@@ -409,11 +421,13 @@ static int table_empty(const uint64_t* table) {
     return 1;
 }
 
-/* Recycle backing only after Bedrock has revoked the aliases. Skip holes in
- * the cell's own directory. Data pages keep their same-cell contents. */
-static void recycle(uint32_t k, uint32_t first) {
-    uint32_t high = stack_high[k];
-    for (uint32_t p = first; p < high; p++) {
+/* Recycle backing only after Bedrock has revoked the aliases: in one half
+ * of stack k, from its page first on. Skip holes in the cell's own
+ * directory. Data pages keep their same-cell contents. */
+static void recycle_half(uint32_t k, uint32_t half, uint32_t first) {
+    uint32_t start = half * PAGES_PER_HALF;
+    uint32_t high = start + half_high[k][half];
+    for (uint32_t p = start + first; p < high; p++) {
         uint64_t** group = &groups[k][p / PAGES_PER_GROUP];
         if (*group == NULL) {
             p |= PAGES_PER_GROUP - 1;
@@ -430,7 +444,15 @@ static void recycle(uint32_t k, uint32_t first) {
             pool_give(page);
         }
     }
-    stack_high[k] = first;
+    if (first < half_high[k][half]) {
+        half_high[k][half] = first;
+    }
+}
+
+/* The same for all of stack k from page first on. */
+static void recycle(uint32_t k, uint32_t first) {
+    recycle_half(k, 0, first < PAGES_PER_HALF ? first : PAGES_PER_HALF);
+    recycle_half(k, 1, first > PAGES_PER_HALF ? first - PAGES_PER_HALF : 0);
 }
 
 /* Publish the new boundary before the first write it protects. The only
@@ -438,7 +460,7 @@ static void recycle(uint32_t k, uint32_t first) {
  * On that race, consume the exact cut before offering any surviving tail. */
 static void offer_tail(uint32_t k, uint32_t old, uint32_t first) {
     cell_assert(k < cell_stack_count && first <= PAGES_PER_STACK);
-    uint32_t next = first < stack_high[k] ? first + 1 : 0;
+    uint32_t next = first < stack_high(k) ? first + 1 : 0;
     if (!(old & SYS_STACK_EVICTED)
         && (old == next
             || __atomic_compare_exchange_n(
@@ -449,10 +471,10 @@ static void offer_tail(uint32_t k, uint32_t old, uint32_t first) {
     }
     cell_assert(old & SYS_STACK_EVICTED);
     uint32_t cut = keep_pages(old);
-    if (cut < stack_high[k]) {
+    if (cut < stack_high(k)) {
         recycle(k, cut);
     }
-    __atomic_store_n(&offers[k], first < stack_high[k] ? first + 1 : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&offers[k], first < stack_high(k) ? first + 1 : 0, __ATOMIC_RELEASE);
     note_pages(k);
 }
 
@@ -475,7 +497,7 @@ void cell_stack_offer_free(void) {
 static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
     cell_assert(k < cell_stack_count && first <= PAGES_PER_STACK);
     uint32_t old = stack_offer(k);
-    uint32_t high = old & SYS_STACK_EVICTED ? keep_pages(old) : stack_high[k];
+    uint32_t high = old & SYS_STACK_EVICTED ? keep_pages(old) : stack_high(k);
     if (first < high) {
         uint64_t base = (uintptr_t)cell_stack_base(k) + (uint64_t)first * SYS_PAGE_SIZE;
         uint64_t size = (uint64_t)(high - first) * SYS_PAGE_SIZE;
@@ -489,7 +511,7 @@ static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
             first = keep_pages(old);
         }
     }
-    if (first < stack_high[k]) {
+    if (first < stack_high(k)) {
         recycle(k, first);
     }
     note_pages(k);
@@ -506,9 +528,38 @@ void* cell_stack_activate(uint32_t k, uint64_t size) {
     return cell_stack_base(k);
 }
 
+/* Unmap one half of stack k from its page first on. Nothing is on offer. */
+static void trim_half(uint32_t k, uint32_t half, uint32_t first) {
+    uint32_t high = half_high[k][half];
+    if (first >= high) {
+        return;
+    }
+    uint64_t start = (uint64_t)half * PAGES_PER_HALF + first;
+    int64_t  r = hcall_fault(
+        SYS_OP_STACK_UNMAP,
+        (uintptr_t)cell_stack_base(k) + start * SYS_PAGE_SIZE,
+        (uint64_t)(high - first) * SYS_PAGE_SIZE,
+        0,
+        0,
+        0,
+        0);
+    cell_assert(r == 0);
+    recycle_half(k, half, first);
+}
+
+/* Take the offer back first, so that no page can go under the new value.
+ * What Bedrock has not evicted by then is still mapped, and needs no call.
+ * The second half keeps at most half of the warm pages, and the first the
+ * rest, so that a small buffer of values with slices keeps both parts. */
 void* cell_stack_held(uint32_t k, uint64_t size) {
     cell_assert(k < cell_stack_count && size <= SYS_DATA_STACK_SIZE);
-    trim_pages(k, warm_pages(size), 1);
+    uint32_t old = __atomic_exchange_n(&offers[k], 0, __ATOMIC_ACQ_REL);
+    if (old & SYS_STACK_EVICTED) {
+        recycle(k, keep_pages(old));
+    }
+    trim_half(k, 1, WARM_PAGES / 2);
+    trim_half(k, 0, warm_pages(size) - half_high[k][1]);
+    note_pages(k);
     return cell_stack_base(k);
 }
 
