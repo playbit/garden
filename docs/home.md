@@ -1516,8 +1516,8 @@ A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
 then a clipboard channel, an account channel, the vault's control
-channel and the [llm cell's](llm_plan.md) channel for each configured
-service.
+channel, the [llm cell's](llm_plan.md) channel and the
+[peer port](kvts.md) for each configured service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
