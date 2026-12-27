@@ -1307,6 +1307,17 @@ void frame_leave(struct emitter* em, const struct eframe* fr, const char* dest) 
         levels_leave(em, fr->level, NULL, 0);
         return;
     }
+    if (any && varsize(em, fr->result)) {
+        int fn = fr->kind == EF_FN;
+        eline(
+            em,
+            "%s %s g_hand(%s, %s);",
+            fn ? "g_kept" : level_var(em, fr->caller, keep),
+            fn ? "=" : "|=",
+            own,
+            dest);
+        return;
+    }
     if (any) {
         temp_c(em, "uint64_t", "0", keep);
         slots_keep(em, fr->result, dest, keep);
@@ -1973,6 +1984,14 @@ static void emit_prologue(struct emitter* em) {
         "static inline __attribute__((unused)) uint64_t g_slot_bit(const void* p) {\n"
         "    uint64_t k = ((uint64_t)(uintptr_t)p - SYS_DATA_STACK_VA) / SYS_DATA_STACK_STRIDE;\n"
         "    return k < SYS_DATA_STACKS_MAX ? UINT64_C(1) << k : 0;\n"
+        "}\n"
+        "\n"
+        "/* Gives slots back except the one that the result p is on, if that is one of them. */\n"
+        "static __attribute__((noinline, unused)) uint64_t g_hand(uint64_t slots, const void* p) "
+        "{\n"
+        "    uint64_t keep = slots & g_slot_bit(p);\n"
+        "    g_give(slots & ~keep);\n"
+        "    return keep;\n"
         "}\n"
         "\n"
         "/* The stacks of the result a function just returned: its caller's now. */\n"
