@@ -280,7 +280,20 @@ fn exchange s ref Session, q Request, prefix str -> Reply = {
   Reply { status = (if s.busy then Busy else Offline) }
 }
 
-fn call s ref Session, q Request -> Reply = exchange s q ""
+-- Most calls have no prefix. Sending directly keeps each one small.
+fn call s ref Session, q Request -> Reply = {
+  if let tx = s.tx then if let rx = s.rx then {
+    s.busy = true
+    if send tx q then if let reply = recv rx then {
+      s.tx = Some tx
+      s.rx = Some rx
+      s.busy = false
+      return reply
+    }
+    s.busy = false
+  }
+  Reply { status = (if s.busy then Busy else Offline) }
+}
 
 type Result = rec status Status, file Token, info FileInfo
 
@@ -381,6 +394,16 @@ fn replace s ref Session, target FileRef, expected Token -> Result = result (cal
 fn wait s ref Session, target FileRef, seen Token -> Status = {
   let r = call s { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
   r.status
+}
+
+-- Ask for the wait and leave its reply to the caller, who may receive it
+-- beside other things. The session can do nothing else until then.
+fn follow s ref Session, target FileRef, seen Token -> bool = {
+  if let tx = s.tx then {
+    s.busy = send tx Request { op = WAIT, filesystem = target.filesystem, offset = target.file, expected = seen }
+    s.tx = Some tx
+  }
+  s.busy
 }
 
 fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file = parent })

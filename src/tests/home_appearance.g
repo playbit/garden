@@ -26,10 +26,12 @@ type Shown = rec
   themes int
 
 fn hear = {
-  use sys.home.appearance
+  use sys.home
   select {
-    recv appearance.sheets[0].link.answers state => appearance.answered appearance.OURS state
-    recv appearance.sheets[1].link.answers state => appearance.answered appearance.THEME state
+    recv home.document.volume.answers answer => {
+      let a = try answer
+      home.appearance.answered (if a.which == home.document.THEME then home.appearance.THEME else home.appearance.OURS) a
+    }
   }
 }
 
@@ -43,14 +45,20 @@ fn theme_file wanted str -> int = {
   0
 }
 
--- The page's state and the production document cells, without a window.
+-- This test has no source to build the program that reads an earlier
+-- store. Every desktop here starts without one.
+fn fresh = {
+  for which in 0..sys.home.document.COUNT { sys.home.document.choices[which].read = true }
+}
+
+-- The page's state and the production documents, without a window.
 fn desktop tx wchan std.fs.Attach, steps rchan Step = {
   use sys.home.appearance sys.home sys.home.document std.fs
   appearance.reset ()
-  let first = document.begin (ref appearance.sheets[0].link) fs.Root { clone tx } ""
-  let second = document.begin (ref appearance.sheets[1].link) fs.Root { tx } appearance.FOLDER
-  let _ = try spawn cell document.main "appearance" first
-  let _ = try spawn cell document.main "theme" second
+  fresh ()
+  document.start fs.Root { tx }
+  document.begin (ref appearance.sheets[0].link) document.COLORS
+  document.begin (ref appearance.sheets[1].link) document.THEME
   while busy () { hear () }
   for step in steps {
     match step.what {
@@ -100,7 +108,7 @@ fn takes text str -> bool = {
 
 -- What someone sent is tried, and what is no document changes nothing.
 fn formats = {
-  use sys.home.appearance sys.home sys.home.look sys.home.document std.ap
+  use sys.home.appearance sys.home sys.home.look std.ap
   assert appearance.same (appearance.parse "").palette (look.builtin ())
   assert appearance.same (appearance.parse "# only a note\n\n").palette (look.builtin ())
   let p = appearance.parse "# Evening\n\twindow=#1e1E1e \nhighlight = #FFFFFF"
@@ -122,14 +130,12 @@ fn formats = {
   assert ap.equal (appearance.compose "window = black\n" q 1) "window = #ABCDEF\n"
   let whole = appearance.compose "" q appearance.EVERY
   assert appearance.same (appearance.parse whole).palette q
-  var full = buffer document.LIMIT byte
+  var full = buffer home.document.LIMIT byte
   for c in "window = #000000\n#" { push full c }
-  while full.len < document.LIMIT { push full 45 }
-  assert (appearance.compose full q 1).len == document.LIMIT && (appearance.compose full q 32).len == 0
+  while full.len < home.document.LIMIT { push full 45 }
+  assert (appearance.compose full q 1).len == home.document.LIMIT && (appearance.compose full q 32).len == 0
   assert takes whole && appearance.sheets[0].changed == 0
-  let ask, asks = channel document.Ask 1
-  drop asks
-  appearance.sheets[0].link.asks = Some ask
+  appearance.sheets[0].link.open = true
   assert !takes "#8A9CA9" && !takes "8A9CA9" && !takes "# only a note\n" && !takes "window = #1E1E1E\nsky = blue\n"
   assert appearance.sheets[0].changed == 0 && takes whole && appearance.same (appearance.viewed ()) q
   assert takes "# Evening\nwindow = #1E1E1E\n" && (appearance.viewed ()).sky == (look.builtin ()).sky
@@ -150,30 +156,41 @@ fn formats = {
   kept ()
 }
 
--- News of the theme shown before can come after another one was asked for.
+-- News of the theme shown before can come after another one was asked for,
+-- and so can an answer to a page that has closed since.
 -- When that one is malformed, neither the page nor Replace may take the
 -- old one's colors for its own.
 fn late = {
-  use sys.home.appearance sys.home sys.home.document std.fs
+  use sys.home.appearance sys.home.document sys.home.look std.fs
   let t = ref appearance.sheets[appearance.THEME]
-  let ask, asks = channel document.Ask 2
-  t.link.asks = Some ask
+  t.link = document.Link { which = document.THEME, open = true }
   t.link.now.file.file = 5
   t.palette.window = 0x00BB00
   appearance.open 6 "Broken"
-  var before = document.State { edition = 1, news = true, file = fs.FileRef { file = 5 } }
+  var before = document.State { edition = 1, file = fs.FileRef { file = 5 } }
   for c in "window = #00BB00\n" { push before.text c }
-  appearance.answered appearance.THEME (Some before)
-  assert appearance.same (appearance.viewed ()) (home.look.builtin ())
+  appearance.answered appearance.THEME ({ which = document.THEME, turn = document.wants[document.THEME].turn - 1, news = true, state = Some before })
+  assert appearance.same (appearance.viewed ()) (look.builtin ())
+  var old = document.State { edition = 9 }
+  appearance.answered appearance.THEME ({ which = document.THEME, turn = document.wants[document.THEME].turn - 1, state = Some old })
+  assert t.link.busy && t.link.now.edition == 1
   var after = document.State { edition = 2, file = fs.FileRef { file = 6 } }
   for c in "window = blue\n" { push after.text c }
-  appearance.answered appearance.THEME (Some after)
+  appearance.answered appearance.THEME ({ which = document.THEME, turn = document.wants[document.THEME].turn, state = Some after })
   assert t.problem == appearance.Number && !t.link.busy
-  assert appearance.same (appearance.viewed ()) (home.look.builtin ())
-  drop asks
+  assert appearance.same (appearance.viewed ()) (look.builtin ())
+  document.finish (ref t.link)
   t.link = document.Link { }
   t.problem = appearance.Fine
   appearance.subject = appearance.Desktop
+}
+
+-- What the page asked its document to save.
+fn written -> buffer 256 byte = {
+  var text = buffer 256 byte
+  let asked = try sys.home.document.wants[sys.home.document.COLORS].ask
+  for c in asked.text { push text c }
+  text
 }
 
 -- A document that could not be made leaves its text. A color changed back
@@ -182,26 +199,27 @@ fn kept = {
   use sys.home.appearance sys.home sys.home.document
   appearance.reset ()
   let s = ref appearance.sheets[appearance.OURS]
-  let ask, asks = channel document.Ask 2
-  s.link = document.Link { asks = Some ask, busy = true, saving = true }
+  s.link = document.Link { which = document.COLORS, open = true, busy = true, saving = true }
   var failed = document.State { edition = 1, failure = std.fs.Full }
   for c in "# Evening\nwindow = #202428\ntext = #F0F0F0\n" { push failed.text c }
   s.draft.window = 0x202428
   s.draft.text = 0xF0F0F0
   s.changed = 3
-  appearance.answered appearance.OURS (Some failed)
+  appearance.answered appearance.OURS ({ which = document.COLORS, turn = document.wants[document.COLORS].turn, state = Some failed })
   appearance.change 0 0xFFFFFF
   appearance.save ()
-  let first = appearance.parse (try recv asks).text
+  let first = appearance.parse (written ())
   assert first.palette.window == 0xFFFFFF && first.palette.text == 0xF0F0F0
+  document.finish (ref s.link)
   s.link.busy = false
   appearance.discard ()
   appearance.change 6 0x123456
   appearance.save ()
-  let again = try recv asks
-  let second = appearance.parse again.text
+  let again = written ()
+  let second = appearance.parse again
   assert second.palette.window == 0xFFFFFF && second.palette.text == 0 && second.palette.highlight == 0x123456
-  assert std.ap.equal again.text[0..10] "# Evening\n"
+  assert std.ap.equal again[0..10] "# Evening\n"
+  document.finish (ref s.link)
   s.link = document.Link { }
   s.changed = 0
 }

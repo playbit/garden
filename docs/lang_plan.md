@@ -149,8 +149,10 @@ Retire conservative `E026` refusals based on adding unrelated peaks.
    [warm reuse and sibling quota](running.md#tests-by-subsystem).
 2. Trace [request copies](file_system_plan.md#waiting-for-a-file-to-change)
    independently. Less reservation can still leave needless copying.
-3. Compare [Home's document workers](home.md#document-workers-in-home)
-   with the same workload inside Home.
+3. Run six drawings beside [Home's documents](home.md#homes-documents).
+   With one coroutine for all three, borrowed arguments were enough.
+   Short-lived coroutines also failed for want of a consecutive run.
+   [Measurements](measurements/home-documents.md)
 
 Record peak occupied slots separately from reserved ranges, frame bytes
 and mapped pages. Compare generated size, build cost, hot loops and user
