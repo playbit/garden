@@ -348,11 +348,11 @@ $(B)/obj/replica.c.stamp: tests/sim/replica.g $(SRC_TREE) _build/lang Makefile |
 	@touch $@
 $(B)/obj/replica.c: $(B)/obj/replica.c.stamp ;
 
-$(B)/obj/replica.o: $(B)/obj/replica.c $(wildcard cell/*.h) Makefile
+$(B)/obj/replica.o: $(B)/obj/replica.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "cc $<"
 	@$(REPLICA_CC) -O0 -w '-Dsection(x)=' -c $< -o $@
 
-$(B)/replicas: $(B)/obj/replica.o tests/sim/replicas.c tests/sim/replica_cell.c tests/sim/replicas.h lib/sha256.c lib/aes.c cell/sys.h cell/cell.h Makefile
+$(B)/replicas: $(B)/obj/replica.o tests/sim/replicas.c tests/sim/replica_cell.c tests/sim/replicas.h lib/sha256.c lib/aes.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "build $@"
 	@$(REPLICA_CC) -O2 -D_FORTIFY_SOURCE=0 -Wall -Wextra -Werror -Wl,-dead_strip $(filter %.c %.o,$^) -o $@
 

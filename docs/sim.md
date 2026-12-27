@@ -340,21 +340,23 @@ The filesystem is the one that ships. The compiler gives the C for a cell, and
 that C is compiled for the Mac ([tests/sim/replica.g](../tests/sim/replica.g)).
 Records go between devices by the frames that a paired link uses
 ([src/sys/fs/peer.g](../src/sys/fs/peer.g)). The explorer has no model of what
-a file should hold. It knows which saves exist and reads the rest from the
-devices.
+a project should hold. It knows which saves exist, reads the rest from the
+devices, and works out from what a device shows how its next operation may
+answer and what it may change.
 
 ### What it checks
 
 | Of | It must hold that |
 |---|---|
+| **an operation** | it succeeds unless what the device shows stands in its way, such as a name that is taken, and then says which. It does what was asked to its file or branch, and changes no other |
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
-| **a branch** | it only gains saves, unless power took ones that were not durable. An operation changes no other branch, and no other file of its own |
+| **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
 | **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device |
 | **a name** | a new branch never has the File ID of an earlier one, whatever its name |
-| **a receipt** | it says what the operation did, after a restart too, and only on its branch |
+| **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it |
 | **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
-| **an interrupted operation** | it happened whole or not at all |
+| **an interrupted operation** | it wrote its one record or none, and its receipt says which. If the record is there, all that was asked is done |
 | **collection** | an open view and a pinned revision read as before. A device that could open a late save still can while it is late |
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record |
 | **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on |
@@ -394,10 +396,13 @@ each order and with each stop. A first line `# fails: <check>` marks a known
 fault. That one is only run as it is, and `check` fails once it passes, so the
 mark goes with the fault.
 
-A report counts the scenarios that were `given up`. They ended at the fault that
-[given_up_first.txt](../tests/sim/replicas/given_up_first.txt) shows, after all
-their other checks: a device that gave contents back can't send them to one that
-never had them, nor any save or branch made after them.
+A report counts the scenarios that were `given up`. They met the fault that
+[given_up_first.txt](../tests/sim/replicas/given_up_first.txt) shows: a device
+that gave contents back can't send them to one that never had them, nor any save
+or branch made after them. Their devices end with different records, so whether
+all agree and nothing is lost for good isn't checked. The rest is. Of
+`close_offline.txt` and `collect_held.txt`, which fill a disk, a share of the
+orders and stops ends so.
 
 The `answers` at the end of a report is a hash of all that the devices said.
 Two runs of one build give the same.

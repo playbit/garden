@@ -292,18 +292,17 @@ int64_t cell_record_hash_step(
  * all that is queued is durable. */
 int64_t cell_record_finish(const uint8_t* key, int64_t k, uint32_t flags) {
     if (!stage_size && adopted < 0 && !k && flags == SYS_COMMIT_SYNC) {
-        if (++dev->writes == dev->cut)
-            _exit(EXIT_CUT);
+        int64_t r = change();
+        if (r < 0)
+            return r;
         dev->disk.durable = dev->disk.count;
         return dev->disk.count + 1;
     }
     if ((!stage_size && adopted < 0) || (k != 0 && k != 32) || (flags & ~SYS_COMMIT_SYNC))
         return SYS_E_INVALID;
-    int64_t r = k ? change() : 0;
+    int64_t r = !k ? 0 : find(key) ? KV_E_BUSY : change();
     if (r == SYS_E_DISK_FULL)
         return r; /* the stage stays, for another try */
-    if (r >= 0 && k && find(key))
-        r = KV_E_BUSY;
     uint32_t size = adopted >= 0 ? (uint32_t)adopted_size : stage_size;
     if (r >= 0 && k) {
         if (size > ARENA_SIZE - dev->disk.used)

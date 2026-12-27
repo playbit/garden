@@ -297,12 +297,13 @@ struct replica {
     char*          shown;              /* the last answer to show */
     struct set     lost;               /* what the last power cut took */
     struct set     whole;              /* late saves that it could open, with all they follow */
-    bool           refused_contents;   /* some device gave up what this one lacks */
+    struct set     unsent;             /* saves whose contents a sender had given up */
     uint32_t       cut, keep, refuse, refusal;
 };
 static struct replica replica[DEVICES];
 
 static struct revision registers[REGISTERS];
+static struct set      contained[REGISTERS]; /* every save in each */
 
 struct branch {
     int64_t    id;
@@ -541,6 +542,115 @@ static bool revision_of(const char* s, size_t n, struct revision* out) {
     return true;
 }
 
+/* A line of a listing: parent/name#id, then a revision, contents, their
+ * alternatives and a kind. */
+struct entry {
+    int64_t     parent, id;
+    const char* name;
+    size_t      name_size;  /* without what tells two of one name apart */
+    size_t      label_size; /* with it */
+    const char* rest;       /* from the revision on */
+    size_t      rest_size;
+    const char* body; /* after the revision */
+    size_t      body_size;
+    size_t      value_size; /* of the body, without alternatives and kind */
+};
+
+static bool entry_next(const char** at, const char* end, struct entry* e) {
+    while (*at && *at < end) {
+        const char* line = *at;
+        const char* stop = memchr(line, '\n', (size_t)(end - line));
+        stop = stop ? stop : end;
+        *at = stop < end ? stop + 1 : end;
+        const char* slash = memchr(line, '/', (size_t)(stop - line));
+        const char* hash = memchr(line, '#', (size_t)(stop - line));
+        if (line[0] != ' ' || line[1] < '0' || line[1] > '9' || !slash || !hash || hash < slash)
+            continue;
+        const char* rest = memchr(hash, ' ', (size_t)(stop - hash));
+        const char* twin = memmem(slash, (size_t)(hash - slash), " [", 2);
+        if (!rest)
+            continue;
+        const char* body = memchr(rest + 1, ' ', (size_t)(stop - rest - 1));
+        body = body ? body : stop;
+        const char* heads = memmem(body, (size_t)(stop - body), " <", 2);
+        *e = (struct entry){
+            .parent = atoll(line + 1),
+            .id = atoll(hash + 1),
+            .name = slash + 1,
+            .name_size = (size_t)((twin ? twin : hash) - slash - 1),
+            .label_size = (size_t)(hash - slash - 1),
+            .rest = rest,
+            .rest_size = (size_t)(stop - rest),
+            .body = body,
+            .body_size = (size_t)(stop - body),
+            .value_size = (size_t)((heads ? heads : stop) - body)
+        };
+        return true;
+    }
+    return false;
+}
+
+static bool entry_of(const char* s, size_t n, int64_t id, struct entry* e) {
+    for (const char* at = s; entry_next(&at, s + n, e);)
+        if (e->id == id)
+            return true;
+    return false;
+}
+
+/* The file at a path, or 0. */
+static int64_t file_at(const char* s, size_t n, const char* path) {
+    int64_t parent = 1;
+    while (s && parent) {
+        size_t       size = strcspn(path, "/");
+        struct entry e;
+        int64_t      found = 0;
+        for (const char* at = s; !found && entry_next(&at, s + n, &e);)
+            if (e.parent == parent && e.name[size] == '#' && e.name_size == size
+                && !memcmp(e.name, path, size))
+                found = e.id;
+        if (!path[size] || !found)
+            return found;
+        parent = found;
+        path += size + 1;
+    }
+    return 0;
+}
+
+/* The path of a file from a folder that has it: /name/name, or nothing for the
+ * folder itself. It is without the marks of names that others share. */
+static bool path_in(const char* s, size_t n, int64_t id, int64_t folder, char out[128]) {
+    char         longer[128];
+    struct entry e;
+    out[0] = 0;
+    for (int depth = 0; id != folder; depth++, id = e.parent) {
+        if (depth == 16 || !entry_of(s, n, id, &e))
+            return false;
+        snprintf(longer, sizeof longer, "/%.*s%s", (int)e.name_size, e.name, out);
+        memcpy(out, longer, sizeof longer);
+    }
+    return true;
+}
+
+/* Is the file in this folder, at any depth, or the folder itself? */
+static bool under(const char* s, size_t n, int64_t id, int64_t folder) {
+    char path[128];
+    return path_in(s, n, id, folder, path);
+}
+
+static bool same_bytes(const char* a, size_t n, const char* b, size_t m) {
+    return n == m && !memcmp(a, b, n);
+}
+/* Of two that share a name one is shown under another, with a revision that
+ * says so. Both go once it has the name alone. */
+static bool same_state(const struct entry* a, const struct entry* b) {
+    return same_bytes(a->name, a->label_size, b->name, b->label_size)
+             ? same_bytes(a->rest, a->rest_size, b->rest, b->rest_size)
+             : same_bytes(a->body, a->body_size, b->body, b->body_size);
+}
+static bool same_place(const struct entry* a, const struct entry* b) {
+    return a->parent == b->parent && same_bytes(a->name, a->name_size, b->name, b->name_size);
+}
+
 /* The next closed branch with late saves in a text, after id. */
 static int64_t next_late(const char* text, int64_t id, struct revision* out, struct set* covers) {
     for (const char* at = text; (at = strstr(at, "\n@late ")); at++) {
@@ -726,10 +836,14 @@ static bool show(struct replica* r) {
                     (long long)id,
                     (int)size,
                     s);
-        if (old && !set_any(&r->lost)) {
+        bool undone = false; /* the power took what gave the branch its saves */
+        for (int i = 0; i < save_count; i++)
+            undone |= set_has(&r->lost, i) && !saves[i].branch && saves[i].file == id;
+        if (old && !undone) {
             struct set      prior = covers_of(old, old_size), kept = covers;
             struct revision unused;
             set_join(&kept, &b->let_go);
+            set_join(&kept, &r->lost);
             if (revision_of(s, size, &unused) && !set_within(&prior, &kept))
                 fail(
                     "lost save: device %d, branch %lld no longer has a save that it had:\n%.*sand "
@@ -771,6 +885,23 @@ static void check_rest(
             old,
             (int)b,
             now);
+    struct entry e, f;
+    for (int back = 0; back < 2; back++) /* what was there, then what is */
+        for (const char* at = back ? now : old; entry_next(&at, back ? now + b : old + a, &e);) {
+            if (about[branch_of(e.id) - branches])
+                continue;
+            if (!entry_of(back ? old : now, back ? a : b, e.id, &f) || !same_place(&e, &f)
+                || !same_state(&e, &f))
+                fail(
+                    "another entry changed: device %d, %s: branch %lld in\n%.*sand in\n%.*s",
+                    n,
+                    what,
+                    (long long)e.id,
+                    (int)a,
+                    old,
+                    (int)b,
+                    now);
+        }
     for (int i = 0; i < branch_count; i++) {
         a = b = 0;
         old = section(before, branches[i].id, &a);
@@ -809,8 +940,9 @@ static void check_same(const struct replica* r) {
 
 /* ---- held sessions ---- */
 
-static char* held[DEVICES][SLOTS];   /* what an open session showed last */
-static bool  pinned[DEVICES][SLOTS]; /* it is of one revision, not of a branch */
+static char*   held[DEVICES][SLOTS];   /* what an open session showed last */
+static bool    pinned[DEVICES][SLOTS]; /* it is of one revision, not of a branch */
+static int64_t held_branch[DEVICES][SLOTS];
 
 static void check_held(struct replica* r) {
     int n = (int)(r - replica);
@@ -902,6 +1034,13 @@ static struct {
     _Atomic uint64_t digest;   /* of every answer, so that two runs can be compared */
 }* totals;
 
+/* A device that still lacks a save whose contents the others gave up stays
+ * without all that follows it. This is a known fault
+ * (replicas/given_up_first.txt). */
+static bool stuck(const struct replica* r) {
+    return !set_within(&r->unsent, &r->have);
+}
+
 /* Give the device far bytes and ask it to take them. */
 static bool pass_on(
     struct replica* r, int op, const uint8_t* record, const uint8_t* bytes, uint32_t size) {
@@ -960,7 +1099,13 @@ static bool deliver(struct replica* r, struct replica* from, int i, int* status)
         if (!ask(from, c))
             fail("fault: an offer met a planned cut");
         if (status_of(from) != 0) {
-            r->refused_contents = true;
+            if (!gave_up(from))
+                fail(
+                    "contents refused: device %d has all contents and answers %d for those of %s",
+                    (int)(from - replica),
+                    status_of(from),
+                    save_name(i));
+            set_add(&r->unsent, i);
             if (talk)
                 printf(
                     "  device %d has given up contents of %s, so device %d cannot take it\n",
@@ -1025,7 +1170,7 @@ static bool sync_from(struct replica* r, struct replica* from, uint32_t order) {
         }
     }
     for (int k = 0; k < n; k++)
-        if (!set_has(&r->have, list[k]) && !r->refuse && !r->refused_contents)
+        if (!set_has(&r->have, list[k]) && !r->refuse && !stuck(r))
             fail(
                 "missing for good: device %d has all that device %d has but %s, and still answers "
                 "Missing",
@@ -1166,31 +1311,87 @@ static void check_done(
     }
 }
 
-/* A save, a removal or a kind is about one file. The others on that branch
- * keep their contents and every alternative, resolved or not. */
-static void check_others(
+/* A folder that one removed while another worked in it is there for as long as
+ * something is in it. No record wrote the revision it has then. */
+static bool restored(const struct entry* e) {
+    return save_named(e->rest + 1, e->rest_size - e->body_size - 1) < 0;
+}
+
+/* An operation on a file did that and nothing else: the others on the branch
+ * keep their place, contents and every alternative, resolved or not. */
+static void check_files(
     const struct replica* r, const struct op* o, const char* before, int64_t branch, int64_t file) {
-    size_t      a = 0, b = 0;
-    const char* old = section(before, branch, &a);
-    const char* now = section(r->shown, branch, &b);
-    char        mine[32];
-    snprintf(mine, sizeof mine, "#%lld ", (long long)file);
-    for (const char* line = old; line && now && line < old + a;) {
-        size_t      n = strcspn(line, "\n") + 1;
-        const char* id = memchr(line, '#', n);
-        if (id && memcmp(line, "revision", 8) && memcmp(line, "covers", 6)
-            && !memmem(line, n, mine, strlen(mine)) && !memmem(now, b, line, n))
-            fail(
-                "another file changed: device %d, %s, branch %lld had\n%.*sand has\n%.*s",
-                (int)(r - replica),
-                shape[o->kind].word,
-                (long long)branch,
-                (int)n,
-                line,
-                (int)b,
-                now);
-        line += n;
+    size_t       a = 0, b = 0;
+    const char*  old = section(before, branch, &a);
+    const char*  now = section(r->shown, branch, &b);
+    const char*  path = o->kind == WRITE ? NULL : paths[o->arg[1]];
+    bool         carries = o->kind == MOVE || o->kind == COPY;
+    const char*  to = carries ? paths[o->arg[2]] : path;
+    int64_t      source = path ? file_at(old, a, path) : file;
+    int64_t      replaced = carries ? file_at(old, a, to) : 0;
+    const char*  wrong = NULL;
+    struct entry e, f = { 0 };
+    if (!old || !now)
+        fail(
+            "lost branch: device %d, %s: no branch %lld",
+            (int)(r - replica),
+            shape[o->kind].word,
+            (long long)branch);
+    if (replaced == source)
+        replaced = 0;
+    for (const char* at = old; !wrong && entry_next(&at, old + a, &e);) {
+        bool here = entry_of(now, b, e.id, &f);
+        if ((o->kind == REMOVE && under(old, a, e.id, source))
+            || (replaced && under(old, a, e.id, replaced)))
+            wrong = here ? "is still there" : NULL;
+        else if (!here)
+            wrong = restored(&e) && source && under(old, a, source, e.id) ? NULL : "is gone";
+        else if (e.id == source && o->kind == MOVE)
+            wrong = same_bytes(e.body, e.body_size, f.body, f.body_size) ? NULL : "changed";
+        else if (!same_place(&e, &f))
+            wrong = "is elsewhere";
+        else if (e.id == source && o->kind == KIND) {
+            const char* k = memmem(e.body, e.body_size, " kind ", 6);
+            char        kind[32];
+            size_t      w = (size_t)snprintf(kind, sizeof kind, " kind v%d", 2 * o->arg[2]);
+            size_t      size = k ? (size_t)(k - e.body) : e.body_size;
+            if (f.body_size != size + w || memcmp(e.body, f.body, size)
+                || memcmp(f.body + size, kind, w))
+                wrong = "changed more or less than its kind";
+        } else if (e.id != file || o->kind == COPY)
+            wrong = same_state(&e, &f) ? NULL : "changed";
     }
+    char mine[128], theirs[128];
+    if (!wrong && to && o->kind != REMOVE
+        && (!path_in(now, b, file, 1, mine) || strcmp(mine + 1, to)))
+    {
+        e.id = file;
+        wrong = "is not at the path it was given";
+    }
+    /* A copy has all that is in its source, with the contents it showed. */
+    for (const char* at = old; !wrong && o->kind == COPY && entry_next(&at, old + a, &e);) {
+        bool copied = !path_in(old, a, e.id, source, mine);
+        for (const char* in = now; !copied && entry_next(&in, now + b, &f);)
+            copied = path_in(now, b, f.id, file, theirs) && !strcmp(mine, theirs)
+                  && same_bytes(e.body, e.value_size, f.body, f.value_size);
+        wrong = copied ? NULL : "was not copied";
+    }
+    for (const char* at = now; !wrong && entry_next(&at, now + b, &e);)
+        if (!entry_of(old, a, e.id, &f) && e.id != file && !under(now, b, file, e.id)
+            && !(o->kind == COPY && under(now, b, e.id, file)))
+            wrong = "came from nowhere";
+    if (wrong)
+        fail(
+            "wrong file: device %d, %s, branch %lld: file %lld %s. It had\n%.*sand has\n%.*s",
+            (int)(r - replica),
+            shape[o->kind].word,
+            (long long)branch,
+            (long long)e.id,
+            wrong,
+            (int)a,
+            old,
+            (int)b,
+            now);
 }
 
 static bool changes(int kind) {
@@ -1221,22 +1422,141 @@ static struct command command_of(struct replica* r, const struct op* o) {
     return c;
 }
 
-/* A receipt answers for the operation after a lost reply or a restart. */
-static void check_receipt(struct replica* r, const struct op* o, int64_t number, int fresh) {
-    if (o->kind == WRITE || !changes(o->kind))
-        return;
-    int64_t where = saves[fresh >= 0 ? fresh : 0].branch && fresh >= 0 ? o->arg[0] : -1;
-    if (fresh < 0 && o->kind != FORK && o->kind != PUBLISH && o->kind != CLOSE && o->kind != RENAME)
-        where = o->arg[0];
-    if (!ask(r, (struct command){ .op = 16, .a = where, .number = number }))
-        fail("fault: a look met a planned cut");
-    int status = status_of(r);
-    if (fresh >= 0 ? status != 0 : status != 1)
-        fail(
-            "receipt: device %d answers %d for a request that %s",
-            (int)(r - replica),
-            status,
-            fresh >= 0 ? "was written" : "was not");
+/* A receipt answers for the operation, after a lost reply or a restart too,
+ * on the branch of the request and on no other. The file it names, or 0. */
+static int64_t check_receipt(struct replica* r, const struct op* o, int64_t number, int fresh) {
+    if (o->kind == WRITE)
+        return 0;
+    bool    entry = o->kind == FORK || o->kind == PUBLISH || o->kind == CLOSE || o->kind == RENAME;
+    int64_t where = entry ? -1 : o->arg[0], file = 0;
+    for (int64_t at = -1; at < 2 * NAMES; at++) {
+        if (at >= 0 && !branch_shown(r, names[at % NAMES], at >= NAMES))
+            continue;
+        if (!ask(r, (struct command){ .op = 16, .a = at, .number = number }))
+            fail("fault: a look met a planned cut");
+        bool here = at == where && fresh >= 0;
+        if (here)
+            file = file_of(r);
+        if (status_of(r) != (here ? 0 : 1))
+            fail(
+                "receipt: device %d answers %d %s for a request that %s",
+                (int)(r - replica),
+                status_of(r),
+                at == where ? "on its branch" : "on another branch",
+                fresh >= 0 ? "was written" : "was not");
+    }
+    return file;
+}
+
+/* The answers that an operation may have when the store refuses nothing, a
+ * bit each. All that stands in its way is in what the device shows. */
+static uint32_t answers_of(const struct replica* r, const struct op* o) {
+    enum {
+        OK = 1,
+        MISSING = 1 << 1,
+        INVALID = 1 << 2,
+        CONFLICT = 1 << 3,
+        DENIED = 1 << 6,
+        OFFLINE = 1 << 8,
+        OCCUPIED = 1 << 9,
+        UNAVAILABLE = 1 << 10,
+        CYCLE = 1 << 13
+    };
+    const int32_t* a = o->arg;
+    size_t         n = 0;
+    const char*    s = section(r->shown, 0, &n);
+    int            named = o->kind == HOLD ? a[1] : a[0];
+    int64_t id = named < 2 * NAMES ? branch_shown(r, names[named % NAMES], named >= NAMES) : 0;
+    switch (o->kind) {
+        case SEND:
+        case SYNC:
+        case RESTART: return ~0u;
+        case COLLECT:
+        case RELEASE: return OK;
+        case FORK:
+        case PIN:     {
+            const struct revision* v = &registers[a[1]];
+            bool                   here = true;
+            for (uint32_t at = 8; at < v->len; at += 24)
+                here &= set_has(&r->have, save_find(v->bytes + at));
+            if (o->kind == FORK)
+                return file_at(s, n, names[a[0]]) ? OCCUPIED
+                     : !here                      ? MISSING
+                     : gave_up(r)                 ? OK | MISSING
+                                                  : OK;
+            /* What an entry names can be opened. What only a branch or a join
+             * selected may have no record that says so. */
+            uint8_t digest_now[32];
+            char    hex[65];
+            digest_of(v, digest_now);
+            for (int i = 0; i < 32; i++)
+                snprintf(hex + 2 * i, 3, "%02x", digest_now[i]);
+            bool named_here = v->len > 8 && memmem(s, n, hex, 64);
+            return !here ? MISSING : named_here && !gave_up(r) ? OK : OK | MISSING;
+        }
+        case LATE: {
+            struct revision unused;
+            struct set      covers;
+            return next_late(r->shown, 0, &unused, &covers) ? OK : MISSING;
+        }
+        case WRITE: {
+            int d = (int)(r - replica);
+            return !held[d][a[0]]  ? OFFLINE
+                 : pinned[d][a[0]] ? DENIED
+                 : section(r->shown, held_branch[d][a[0]], &n)
+                     ? OK
+                     : MISSING;
+        }
+        default: break;
+    }
+    if (!id)
+        return MISSING;
+    if (o->kind == LOOK || o->kind == HOLD)
+        return OK;
+    if (o->kind == SAVE)
+        return gave_up(r) ? OK | UNAVAILABLE : OK;
+    if (o->kind == CLOSE)
+        return id == INT64_MAX ? INVALID : OK; /* Main stays */
+    if (o->kind == RENAME)
+        return file_at(s, n, names[a[1]]) ? OCCUPIED : OK;
+    s = section(r->shown, id, &n);
+    if (o->kind == PUBLISH) {
+        struct revision        now;
+        const struct revision* next = &registers[a[2]];
+        struct set             covers = covers_of(s, n);
+        uint32_t               may = 0;
+        for (uint32_t at = 8; at < next->len; at += 24)
+            if (!set_has(&r->have, save_find(next->bytes + at)))
+                may = MISSING;
+        if (!revision_of(s, n, &now) || now.len != registers[a[1]].len
+            || memcmp(now.bytes, registers[a[1]].bytes, now.len)
+            || !set_within(&covers, &contained[a[2]]))
+            may |= CONFLICT;
+        return may ? may : OK;
+    }
+    int64_t file = file_at(s, n, paths[a[1]]);
+    if (!file)
+        return MISSING;
+    if (o->kind == MOVE || o->kind == COPY) {
+        char folder[64];
+        snprintf(folder, sizeof folder, "%s", paths[a[2]]);
+        char* last = strrchr(folder, '/');
+        if (last)
+            *last = 0;
+        int64_t parent = last ? file_at(s, n, folder) : 1;
+        if (!parent)
+            return MISSING;
+        if (o->kind == MOVE && under(s, n, parent, file))
+            return CYCLE;
+        int64_t      onto = file_at(s, n, paths[a[2]]);
+        struct entry e;
+        if (o->kind == COPY && onto == file)
+            return OCCUPIED;
+        for (const char* at = s; onto && onto != file && entry_next(&at, s + n, &e);)
+            if (e.parent == onto)
+                return OCCUPIED;
+    }
+    return OK;
 }
 
 static void join_registers(const struct op* o) {
@@ -1270,6 +1590,21 @@ static void join_registers(const struct op* o) {
         }
     memcpy(registers[o->arg[0]].bytes + 8, tips, (size_t)n * 24);
     registers[o->arg[0]].len = 8 + 24 * (uint32_t)n;
+    set_join(&contained[o->arg[0]], &contained[o->arg[1]]);
+}
+
+/* The saves on a branch, or those late for a closed one, as last shown. */
+static struct set shown_covers(const struct replica* r, int64_t id) {
+    size_t      n = 0;
+    const char* s = section(r->shown, id, &n);
+    return covers_of(s, n);
+}
+static struct set late_covers(const struct replica* r, int64_t id) {
+    struct set      covers = { 0 };
+    struct revision unused;
+    for (int64_t at = 0; at != id && (at = next_late(r->shown, at, &unused, &covers)) != 0;)
+        continue;
+    return covers;
 }
 
 /* Run what the operation asks of the device. False when the power went. */
@@ -1358,6 +1693,9 @@ static void perform(struct replica* r, const struct op* o) {
     int64_t    number = 0, file = 0, target = 0;
     if (o->kind == RENAME || o->kind == CLOSE)
         target = branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES);
+    uint32_t may = answers_of(r, o);
+    if (o->kind == HOLD)
+        target = branch_shown(r, names[o->arg[1] % NAMES], o->arg[1] >= NAMES);
     bool alive = act(r, o, &number);
     int  status = -1;
     if (alive) {
@@ -1377,7 +1715,9 @@ static void perform(struct replica* r, const struct op* o) {
             const char* at = strchr(strchr(r->d->answer, ' ') + 1, ' ');
             char        line[256];
             snprintf(line, sizeof line, "revision 0 %.200s", at + 1);
-            revision_of(line, strlen(line), &registers[o->arg[o->kind == LOOK]]);
+            int to = o->arg[o->kind == LOOK];
+            revision_of(line, strlen(line), &registers[to]);
+            contained[to] = o->kind == LOOK ? shown_covers(r, file) : late_covers(r, file);
         }
         if (o->kind == HOLD || o->kind == PIN || o->kind == RELEASE) {
             free(held[n][o->arg[0]]);
@@ -1385,6 +1725,7 @@ static void perform(struct replica* r, const struct op* o) {
             if (status == 0 && o->kind != RELEASE) {
                 held[n][o->arg[0]] = text_copy("", 0); /* until check_held */
                 pinned[n][o->arg[0]] = o->kind == PIN;
+                held_branch[n][o->arg[0]] = target;
             }
         }
     }
@@ -1405,6 +1746,8 @@ static void perform(struct replica* r, const struct op* o) {
     totals->shows++;
     if (alive && status == 7 && !refused)
         fail("damaged: device %d answers Damaged to %s", n, what);
+    if (alive && !refused && !(may >> (status & 31) & 1))
+        fail("wrong answer: device %d answers %d to %s", n, status, what);
     check_rest(r, before, &had, what);
     if (changes(o->kind)) {
         int fresh = fresh_of(r, &had);
@@ -1415,10 +1758,20 @@ static void perform(struct replica* r, const struct op* o) {
                 status,
                 what,
                 fresh >= 0 ? "wrote" : "did not write");
-        if (alive && fresh >= 0) {
+        int64_t named = check_receipt(r, o, number, fresh);
+        if (alive && fresh >= 0 && o->kind != WRITE && named != file)
+            fail(
+                "receipt: device %d answered file %lld to %s and its receipt says %lld",
+                n,
+                (long long)file,
+                what,
+                (long long)named);
+        if (fresh >= 0 && (alive || (o->kind != WRITE && !set_any(&r->lost)))) {
+            if (!alive) /* it happened whole, and only its answer went */
+                file = named;
             check_done(r, o, before, fresh, file, target);
-            if (o->kind == SAVE || o->kind == WRITE)
-                check_others(r, o, before, saves[fresh].branch, file);
+            if (saves[fresh].branch)
+                check_files(r, o, before, saves[fresh].branch, file);
         }
         if (o->kind == CLOSE && fresh >= 0) { /* also one whose answer the power took */
             struct branch* b = branch_of(saves[fresh].file);
@@ -1428,8 +1781,6 @@ static void perform(struct replica* r, const struct op* o) {
             set_join(&b->let_go, &covers);
             set_add(&b->closes, fresh);
         }
-        if (o->kind != CLOSE || fresh >= 0)
-            check_receipt(r, o, number, fresh);
     }
     r->lost = (struct set){ 0 };
     check_held(r);
@@ -1655,6 +2006,7 @@ static void reset(void) {
     fact_count = save_count = branch_count = 0;
     digest = 0;
     memset(registers, 0, sizeof registers);
+    memset(contained, 0, sizeof contained);
 }
 
 /* Once everyone agrees, a save that a device showed on a branch is on it.
@@ -1749,10 +2101,11 @@ static bool hear(uint32_t order);
 
 /* Everyone hears everything, restarts, and goes on working. */
 static void settle(uint32_t order) {
-    if (!hear(order))
-        return;
-    check_kept();
-    check_late();
+    bool all = hear(order);
+    if (all) {
+        check_kept();
+        check_late();
+    }
     for (int i = 0; i < DEVICES; i++) {
         perform(&replica[i], &(struct op){ RESTART, i, { 0 } });
         check_chosen(&replica[i]);
@@ -1765,7 +2118,9 @@ static void settle(uint32_t order) {
     if (hear(order + 1)) {
         check_kept();
         check_late();
-    }
+    } else
+        all = false;
+    totals->given_up += !all;
 }
 
 static bool hear(uint32_t order) {
@@ -1778,15 +2133,8 @@ static bool hear(uint32_t order) {
                         &(struct op){ SYNC, i, { j, (int32_t)(order + (uint32_t)(i + j)) % 900 } });
     for (int i = 1; i < DEVICES; i++)
         if (!set_equal(&replica[i].have, &replica[0].have)) {
-            /* A known fault (replicas/given_up_first.txt). Its scenarios are
-             * counted, and what they did until here was checked. */
-            if (exploring
-                && (replica[0].refused_contents || replica[1].refused_contents
-                    || replica[2].refused_contents))
-            {
-                totals->given_up++;
+            if (exploring && (stuck(&replica[0]) || stuck(&replica[1]) || stuck(&replica[2])))
                 return false;
-            }
             fail(
                 "missing for good: devices 0 and %d end with different records:\n%s\n%s",
                 i,
@@ -1901,8 +2249,13 @@ static bool read_scenario(const char* path, struct scenario* out, char known[64]
             continue;
         char copy[256];
         strcpy(copy, line);
-        if (s.count == OPS_MAX || !op_parse(copy, &s.op[s.count++])) {
-            fprintf(stderr, "%s: not an operation: %s", path, line);
+        if (s.count == OPS_MAX - 1 || !op_parse(copy, &s.op[s.count++])) {
+            fprintf(
+                stderr,
+                "%s: %s: %s",
+                path,
+                s.count == OPS_MAX - 1 ? "one operation too many" : "not an operation",
+                line);
             return false;
         }
     }
@@ -1926,6 +2279,7 @@ static int run(struct scenario s) {
 /* What one of the processes does: its share of the scenarios. */
 struct share {
     const char*     how; /* explore, orders or stops, and the start of a file's name */
+    const char*     of;  /* the scenario's name, with a hyphen before it */
     const char*     out;
     uint64_t        first, count;
     struct scenario base;
@@ -1943,8 +2297,16 @@ static void report(struct share* w, struct scenario s, uint64_t number) {
     execute(&s, NULL);
     char path[1024];
     snprintf(
-        path, sizeof path, "%s/replicas-%s-%llu.txt", w->out, w->how, (unsigned long long)number);
+        path,
+        sizeof path,
+        "%s/replicas%s-%s-%llu.txt",
+        w->out,
+        w->of,
+        w->how,
+        (unsigned long long)number);
     FILE* f = fopen(path, "w");
+    if (!f)
+        perror(path);
     if (f) {
         fprintf(
             f,
@@ -2097,8 +2459,11 @@ static int explore(struct share w) {
 static int check(int count, char** paths, int parts, const char* out) {
     int bad = 0;
     for (int i = 0; i < count; i++) {
-        struct share w = { .parts = parts, .out = out };
-        char         known[64];
+        const char*  name = strrchr(paths[i], '/');
+        char         known[64], of[64];
+        struct share w = { .of = of, .parts = parts, .out = out };
+        name = name ? name + 1 : paths[i];
+        snprintf(of, sizeof of, "-%.*s", (int)strcspn(name, "."), name);
         if (!read_scenario(paths[i], &w.base, known))
             return 2;
         printf("%s%s%s\n", paths[i], *known ? ", which fails: " : "", known);
@@ -2139,7 +2504,7 @@ int main(int argc, char** argv) {
     int         parts = (int)sysconf(_SC_NPROCESSORS_ONLN) / 2;
     char        known[64];
     parts = parts < 1 ? 1 : parts > PARTS_MAX ? PARTS_MAX : parts;
-    struct share w = { .how = how, .parts = parts, .out = out };
+    struct share w = { .how = how, .of = "", .parts = parts, .out = out };
     if (argc >= 3 && !strcmp(how, "check"))
         return check(argc - 2, argv + 2, parts, out);
     if (argc == 4 && !strcmp(how, "explore")) {
