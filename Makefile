@@ -259,7 +259,7 @@ $(B)/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) $(LANG_EMBEDS) 
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(LANG_C) -o $@
 
 $(B)/graphtest.ok: $(B)/graphtest lang/test/source-pack-v2.hex lang/test/build_persist_shapes.g lang/test/comments.g \
-    src/prelude.g
+    $(G_BINDINGS)
 	@echo "test $<"
 	@$<
 	@touch $@
