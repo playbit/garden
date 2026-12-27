@@ -591,8 +591,8 @@ final class AgentService {
     // the person having written after the answer, is not marked tried, so
     // that the next pass gives it to the harness again. When it said none,
     // the harness's result is said for it, cut to what a message holds at a
-    // character's end, or, when there is none or the home refused it, a
-    // note that it could not answer, or for a run the service ended, a note
+    // character's end, or, when there is none, it failed, or the home
+    // refused it, a note that it could not answer and what it said, or for a run the service ended, a note
     // that says why. What went in marks the thread's count as tried, which
     // keeps it from being given again until the person writes again; when
     // the home took nothing, as with its store full, nothing is marked, and
@@ -629,7 +629,7 @@ final class AgentService {
             let text = r.result.trimmingCharacters(in: .whitespacesAndNewlines)
             if try status == 0 && !text.isEmpty && sayFor(t.number, utf8Prefix(text, THREAD_TEXT_MAX), author: agentName, note: false) {
                 said = "the harness's result"
-            } else if try sayFor(t.number, "The agent could not answer (status \(status)).", author: "Garden", note: true) {
+            } else if try sayFor(t.number, "The agent could not answer" + (text.isEmpty ? " (status \(status))." : ". It said: " + utf8Prefix(text, 400)), author: "Garden", note: true) {
                 said = "a note that it could not answer"
             }
         } else {
