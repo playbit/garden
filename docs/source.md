@@ -421,6 +421,49 @@ longer than the comparison in a large project.
 The three readings stay in one Memory object after the first review. It
 is promised whole, about 561 MiB, and backed only where a review writes.
 
+### Changing constants with controls
+
+A program's `int` and `u32` constants can be its preferences. A control
+and the source change the same draft, and there is no second store. The
+[controls](../src/sys/text_editor/controls.g) add a line for each constant
+to the [text editor](../src/sys/text_editor.g). An
+[example](running.md#changing-a-programs-constants) puts them beside a
+running reader.
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant E as Editor
+  participant C as sys.compiler.constants
+  participant S as Source
+  P->>E: + beside FONT_SIZE
+  E->>E: replace 14 with 15 in the draft
+  E->>C: the draft's text
+  C-->>E: FONT_SIZE 15, LINE_HEIGHT 22, offsets
+  P->>E: Try
+  E->>S: the draft as a private project
+  S-->>E: the running preview
+```
+
+- The [check](../src/sys/compiler/constants.g) is the compiler's own. It
+  runs in a program that gets the text and a channel to answer on. The
+  editor keeps the text that was checked, and changes nothing by offset
+  unless the draft is still those bytes. Presses that arrive during a
+  check wait for it and add up.
+- A press replaces the digits of a number and leaves the rest of the file
+  alone. Undo takes it back. An expression shows its value and stays until
+  the person chooses **Replace**, and so does a number in another notation. **Restore** puts back what the project's
+  source has there, also when that is an expression.
+- A removed definition keeps a line that says so. Nothing writes it back.
+- A constant that fails its check says why beside its name. The others
+  still work. **Try** checks the whole program and leaves the running one
+  alone when it fails.
+- An update is a [review](#reviewing-two-revisions) of the original, its
+  new revision and the draft. If both changed a constant, the person picks.
+
+The editor holds sessions on the file that it may change. The program that
+it edits gets no such grant. Its constants are compiled in as usual.
+
 ### Sharing source by hash
 
 The shareable identity of a function or constant is its **source hash**. It names an

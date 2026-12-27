@@ -137,10 +137,10 @@ def exercise(g):
 
     # An expression stays until a person gives it up.
     g.click("Replace...", "LINE_HEIGHT")
-    g.wait('"Replace the expression with the number"', r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2')
+    g.wait('"Replace this with the number"', r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2')
     g.shot("4-computed")
     g.click("Keep")
-    g.wait(r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2', absent=('"Replace the expression',))
+    g.wait(r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2', absent=('"Replace this',))
     g.click("Replace...", "LINE_HEIGHT")
     g.click("Replace")
     g.wait('"const LINE_HEIGHT int = 21')
@@ -148,6 +148,26 @@ def exercise(g):
     g.wait(value("FONT_SIZE", 15), value("LINE_HEIGHT", 21))
     g.click("Restore", "LINE_HEIGHT")
     g.wait(r'"const LINE_HEIGHT int = FONT_SIZE \* 3 / 2', value("LINE_HEIGHT", 22))
+
+    # Below zero is a number as well. A hexadecimal one keeps its notation
+    # until the person replaces it, and undo brings it back.
+    g.click("View Source", "MARGIN")
+    g.write("const MARGIN int = 0")
+    g.wait(value("MARGIN", 0))
+    g.click("-", "MARGIN")
+    g.wait(value("MARGIN", -1), '"const MARGIN int = -1')
+    g.click("+", "MARGIN")
+    g.wait('"const MARGIN int = 0')
+    g.click("View Source", "MARGIN")
+    g.write("const MARGIN int = 0x20")
+    g.wait(value("MARGIN", 32), '"0x20"', '"const MARGIN int = 0x20')
+    g.click("Replace...", "MARGIN")
+    g.click("Replace")
+    g.wait('"const MARGIN int = 32', absent=('"0x20"',))
+    g.undo('"const MARGIN int = 0x20')
+    g.wait(value("MARGIN", 32), '"0x20"')
+    g.click("Restore", "MARGIN")
+    g.wait('"const MARGIN int = 32', absent=('"0x20"',))
 
     # Text that is no G leaves no control. The program that runs stays.
     g.click("View Source", "MARGIN")

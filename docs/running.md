@@ -2658,6 +2658,28 @@ The supplier checks the bytes before and after closing.
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
 ```
 
+### Changing a program's constants
+
+[An example](../src/tests/source_controls.g) edits a small reader's font
+size, line height and margin [with controls](source.md#changing-constants-with-controls)
+and as text, and runs the result beside them. After `gmake`:
+
+```sh
+python3 -B tests/source-controls.py --out _build/source-controls
+python3 -B tests/source-controls.py --time 40
+```
+
+The first command drives the window through the agent port. It presses
+**+**, types over the definition, restores it, replaces an expression,
+and leaves source that does not parse, a name that does not resolve and a
+removed definition. Then it saves over a newer file and takes an update
+that changes the same constant. `--out` keeps a screenshot of each state.
+`--time` measures a press and a draft instead.
+
+The test imports the parts of `src` that it needs, so Source also builds
+the constant check with Garden's own compiler. The VM has 4 GiB because
+Source keeps 561 MiB after its first [review](source.md#reviewing-two-revisions).
+
 ### Sketch with two local views
 
 Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw

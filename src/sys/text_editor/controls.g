@@ -30,6 +30,16 @@ global first Checked
 global names buffer ROWS buffer 64 byte
 
 fn same a str, b str -> bool = std.ap.equal a b
+
+-- Whether a press can step what is written here: decimal digits, with or
+-- without a sign. Another notation, or a comment after the sign, is the
+-- author's to give up, like an expression.
+fn plain text str -> bool = {
+  let start = if text.len > 1 && text[0] == 45 then 1 else 0
+  for b in text[start..text.len] { if b < 48 || b > 57 then return false }
+  true
+}
+
 fn draft -> str = document.text[0..document.field.len]
 fn current -> bool = any && !busy && same seen (draft ()) && now.fault.len == 0
 
@@ -101,8 +111,9 @@ fn step = {
   let i = find (ref now) waiting
   let n = by
   by = 0
-  if i < 0 || now.rows[i].form != constants.Literal then return
+  if i < 0 then return
   let c = now.rows[i]
+  if c.form != constants.Literal || !plain seen[c.first..c.end] then return
   let limit = if c.kind == constants.U32 then 4294967295 else 9223372036854775807
   let least = if c.kind == constants.U32 then 0 else -limit - 1
   if n > 0 && c.value > limit - n || n < 0 && c.value < least - n then return
@@ -152,7 +163,7 @@ fn decimal out ref buffer 20 byte, value int = {
 global source bool
 global show bool
 
--- The computed constant whose expression a person may be about to give up.
+-- The constant whose expression a person may be about to give up.
 global giving buffer 64 byte
 
 fn controls = {
@@ -181,14 +192,16 @@ fn control name buffer 64 byte = {
     return
   }
   let c = now.rows[i]
+  let number = c.form == constants.Literal && plain seen[c.first..c.end]
+  let other = c.form != constants.Refused && !number
   ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
     ui.box { w = 150 } { ui.cut name INK ui.Start }
-    if c.form == constants.Literal && button 1 "-" false then press name (-1)
+    if number && button 1 "-" false then press name (-1)
     var value = buffer 20 byte
     if c.form != constants.Refused then decimal (ref value) c.value
     ui.box { w = 60, across = ui.Center } { ui.text value INK }
-    if c.form == constants.Literal && button 2 "+" false then press name 1
-    if c.form == constants.Computed && button 3 "Replace..." false then {
+    if number && button 2 "+" false then press name 1
+    if other && button 3 "Replace..." false then {
       giving = name
       ui.again ()
     }
@@ -201,9 +214,9 @@ fn control name buffer 64 byte = {
     }
   }
   if c.form == constants.Refused then ui.para c.why DIM
-  if c.form == constants.Computed then {
+  if other then {
     ui.box { row = true, gap = 6 } {
-      ui.text "Worked out from" DIM
+      ui.text "Written as" DIM
       ui.text seen[c.first..c.end] INK
     }
     if same giving name then give c
@@ -216,7 +229,7 @@ fn give c compiler.constants.Constant = {
   var value = buffer 20 byte
   decimal (ref value) c.value
   ui.box { row = true, gap = 8, across = ui.Center } {
-    ui.text "Replace the expression with the number" INK
+    ui.text "Replace this with the number" INK
     ui.text value INK
     if button 6 "Replace" false && current () then {
       trim giving
