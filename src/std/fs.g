@@ -193,7 +193,7 @@ fn revision s ref Session -> Status, Revision = {
 -- three saves.
 fn common s ref Session, a str, b str -> Status, Revision = {
   var q = Request { op = REVISION, offset = a.len, count = a.len + b.len }
-  if q.count > CHUNK then return Invalid, buffer 80 byte
+  if a.len == 0 || b.len == 0 || q.count > CHUNK then return Invalid, buffer 80 byte
   blit q.data[0..a.len] a
   blit q.data[a.len..q.count] b
   let status, bytes = revisionof (call s q)
