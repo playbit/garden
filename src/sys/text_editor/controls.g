@@ -54,10 +54,10 @@ fn find c ref Checked, name str -> int = {
 
 -- ---- Checking ----
 
-fn check path str, source str -> Checked = {
+-- What a started check says, or that there is none.
+fn collect started opt cell, answers rchan compiler.constants.Constant -> Checked = {
   var c = Checked { }
-  let out, answers = channel compiler.constants.Constant 4
-  if let child = compiler.constants.start path source out then {
+  if let child = started then {
     for row in answers {
       if row.name.len == 0 then c.fault = row.why else if c.rows.len < ROWS then push c.rows row else c.more = true
     }
@@ -75,9 +75,13 @@ global asked buffer document.LIMIT byte
 global busy bool
 global answer opt Checked
 
-fn checker path buffer 255 byte, asks rchan bool, done wchan bool = {
+-- The compiler's check, sys.compiler.constants.main, comes from the caller
+-- as a name or a prepared program.
+fn checker program P, path buffer 255 byte, asks rchan bool, done wchan bool = {
   for _ in asks {
-    answer = Some (check path asked)
+    let out, answers = channel compiler.constants.Constant 4
+    let child = if let q = compiler.constants.request path asked out then spawn prog program q else None
+    answer = Some (collect child answers)
     if !send done true then return
   }
 }

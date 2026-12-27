@@ -39,8 +39,9 @@ fn line out ref buffer byte, c sys.compiler.constants.Constant, source str = {
 }
 
 fn check source str, expected str = {
-  let out, rows = channel sys.compiler.constants.Constant 4
-  let child = try sys.compiler.constants.start "example/reader.g" source out
+  use sys.compiler.constants
+  let out, rows = channel constants.Constant 4
+  let child = try spawn prog constants.main (try constants.request "example/reader.g" source out)
   var said = buffer byte
   for c in rows { line (ref said) c source }
   assert try await child == 0

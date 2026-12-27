@@ -1,5 +1,5 @@
--- Hands the text editor one G file, as Home does, and plays the other
--- person on its branch. After the first save here comes another version.
+-- Hands an editor one G file, as Home does, and plays the other person on
+-- its branch. After the first save here comes another version.
 -- tests/editor-controls.py drives the window.
 const NAME str = "reader.g"
 
@@ -34,7 +34,7 @@ fn main startup std.start.Grants = {
   var name = buffer 255 byte
   for b in NAME { push name b }
   let close, closing = channel bool 1
-  let child = try spawn prog sys.text_editor.main sys.text_editor.Open { grant, try watch, target, name, try out, try inbox, closing }
+  let child = try spawn prog editor.main sys.text_editor.Open { grant, try watch, target, name, try out, try inbox, closing, None }
   var seen = file.revision
   for turn in 0..3 {
     assert fs.wait (ref files) target seen == fs.Ok

@@ -1,5 +1,7 @@
 -- The caller supplies two sessions rooted at the selected file. Closing a
--- window is a request so the editor can keep an unsaved draft alive.
+-- window is a request so the editor can keep an unsaved draft alive. With
+-- check this is a G file, whose numbers get controls (controls.g). The
+-- check gets the text and no file.
 type Open = rec
   grant std.fs.Session,
   watch std.fs.Session,
@@ -7,11 +9,13 @@ type Open = rec
   name buffer 255 byte,
   out wchan std.scene.Msg,
   inbox rchan std.scene.Msg,
-  close rchan bool
+  close rchan bool,
+  check opt cap prog compiler.constants.Start
 
 global name buffer 255 byte
 global status std.fs.Status
 global focus bool = true
+global code bool
 global closing bool
 global quit bool
 global check bool
@@ -25,13 +29,15 @@ fn observe supplied std.fs.Session, requests rchan std.fs.Token, replies wchan s
   for revision in requests { if !send replies (std.fs.wait s document.target revision) then return }
 }
 
--- A G file's numbers get controls (controls.g). The compiler that checks
--- them gets the text and no file. Without it this edits text as before.
-fn source -> bool = name.len > 2 && std.ap.equal name[name.len - 2..name.len] ".g"
-
 -- A key for the old field can follow the frame acknowledgement
 -- or arrive during the read. Give it the old selection.
 fn main request Open = {
+  var q = request
+  let program = q.check
+  run q program
+}
+
+fn run request Open, compiler opt P = {
   use std.ui std.fs
   var q = request
   name = q.name
@@ -43,14 +49,17 @@ fn main request Open = {
   let _ = spawn coro observe watch requests reply
   let asks, checks = channel bool 1
   let done, finished = channel bool 1
-  let _ = spawn coro controls.checker name checks done
-  controls.source = true
+  var path = buffer 255 byte
+  for b in "file.g" { push path b }
+  let checking = if let program = compiler then Some (spawn coro controls.checker program path checks done) else None
+  code = if checking then true else false
+  controls.source = code
   var taken = 0
   var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
   status = document.refresh (ref s)
   loop {
-    if source () then {
+    if code then {
       if taken != document.taken then {
         taken = document.taken
         controls.reopen ()
@@ -170,7 +179,7 @@ fn screen = {
     }
     if document.loaded then {
       let before = document.dirty ()
-      if source () then {
+      if code then {
         controls.controls ()
         controls.code ()
       } else edit ()

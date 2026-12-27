@@ -532,6 +532,8 @@ fn home v int -> int = {
   id
 }
 
+fn iscode name str -> bool = name.len > 2 && data.same name[name.len - 2..name.len] ".g"
+
 -- A title holds 64 bytes. When the two do not fit, half goes to each.
 fn caption t Target -> buffer 64 byte = {
   let version = all[t.view].name

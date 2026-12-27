@@ -95,6 +95,18 @@ class Desktop:
         press(self, lambda tree: self.place(tree, label, first), label)
         time.sleep(.2)
 
+    def beside(self, label, name):
+        """Press label on the line of name."""
+        def place(tree):
+            at = self.place(tree, name)
+            hits = [(float(x) + float(w) / 2, float(y) + float(h) / 2)
+                    for x, y, w, h in re.findall(BOX + '"' + re.escape(label) + '"', tree)]
+            return next((p for p in hits if at and abs(p[1] - at[1]) < 12), None)
+        press(self, place, label)
+
+    def height(self, label):
+        return float(self.see(BOX + '"' + re.escape(label) + '"')[4])
+
     def outline(self, *names):
         """Follow names down the browser's list on the left."""
         select_window(self, "My Garden")
@@ -112,7 +124,12 @@ class Desktop:
     def replace(self, line, word, text):
         """Double-click a word in the front editor and type over it. A line is
         drawn in pieces side by side."""
-        x, y, w, h = map(float, self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups())
+        # A new window slides in, and its controls come above the text.
+        def rest():
+            now = self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
+            time.sleep(.2)
+            return now if now == self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups() else None
+        x, y, w, h = map(float, wait(rest, line))
         end = x + w
         for a, b, c, _ in sorted(tuple(map(float, p)) for p in re.findall(BOX, self("tree"))):
             if b == y and abs(a - end) <= 2:
@@ -159,8 +176,8 @@ def begin(d):
     d.run("Evening", "Hello")
     d.edit("Evening", "Good evening")
     d.shot("edited")
-    before = d.height("Good evening")
-    d.press_beside("+", "SIZE", 8)
+    for _ in range(8):
+        d.beside("+", "SIZE")
     d.see('"const SIZE int = 40"')
     d.shot("control")
     d.save()
@@ -168,6 +185,8 @@ def begin(d):
     d.run("Main", "Good day")
     d.run("Evening", "Good evening")
     d.see('"Weather   ·   Evening, earlier save"')
+    # Evening's text went from 32 to 40 with a control. Main's is 32.
+    assert abs(d.height("Good evening") / d.height("Good day") - 1.25) < .05
     d.shot("both")
     print("Main and Evening ran side by side, beside an earlier save of Evening", flush=True)
     d.outline("Evening")
@@ -195,6 +214,11 @@ def finish(d):
     d.see('"Weather   /   Main"')
     d.run("Main", "Good evening")
     d.shot("main")
+    # Only Evening changed the size, so nobody was asked and Main has it.
+    d.outline("Main")
+    d.click("app.g")
+    d.click("Open")
+    d.see('"const SIZE int = 40"')
     print("Main runs what the review decided", flush=True)
 
 

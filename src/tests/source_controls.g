@@ -178,7 +178,7 @@ fn update g ref std.gateway.Gateway, draft str = {
 -- Source compares files whole when it cannot read one. Then there is no
 -- choice by definition to offer, and a plan would take one side of it all.
 fn settle g ref std.gateway.Gateway, draft str = {
-  use sys.review
+  use sys.review sys.compiler.constants
   update g draft
   var read = review.outcome == review.Planned
   for item in review.items {
@@ -210,7 +210,9 @@ fn settle g ref std.gateway.Gateway, draft str = {
   }
   var text = buffer LIMIT byte
   for b in review.planned[f.bytes.start..f.bytes.end] { push text b }
-  plan = Some Plan { text, sys.text_editor.controls.check "reader.g" upstream }
+  let out, answers = channel constants.Constant 4
+  let child = spawn prog constants.main (try constants.request "reader.g" upstream out)
+  plan = Some Plan { text, sys.text_editor.controls.collect child answers }
 }
 
 -- The planned text is a draft like any other until it is saved. A person
@@ -426,7 +428,7 @@ fn main startup rchan std.gateway.Boot = {
   var path = buffer 255 byte
   for b in "reader.g" { push path b }
   let _ = spawn coro runner g work (clone done)
-  let _ = spawn coro controls.checker path checks done
+  let _ = spawn coro controls.checker (prog sys.compiler.constants.main) path checks done
   var w = ui.windowon (clone home.out) (clone home.inbox)
   var other = false
   var asked = monotime ()

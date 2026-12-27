@@ -25,6 +25,7 @@ global closing int = -1
 type Prepared = rec status int, entry opt cap prog std.start.Grants
 
 fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.start.Grants = sys.prepare.ask service entry (sourceof std.start.Grants)
+fn checker service wchan arr byte -> int, opt cap prog compiler.constants.Start = sys.prepare.ask service (sourceof compiler.constants.main) (sourceof compiler.constants.Start)
 
 fn prepare service wchan arr byte, entry arr 32 byte, reply wchan Prepared -> bool = {
   let status, program = request service entry
@@ -55,7 +56,16 @@ fn start window int, entry arr 32 byte, label str, space int = {
   } else note window "Preparation is unavailable in this Garden."
 }
 
--- One editor owns the draft of a file in one view.
+fn free -> int = {
+  for i in 0..files.VIEWS { if windows[i].scene == 0 then return i }
+  -1
+}
+
+-- The window slot that the editor being opened has its name from.
+global named int
+
+-- One editor owns the draft of a file in one view. A G file's opens with
+-- the compiler's check of its numbers, which the first one waits for.
 fn editing t views.Target -> int = {
   for i in 0..files.VIEWS {
     if windows[i].scene != 0 && views.equal windows[i].file t then return i
@@ -65,7 +75,7 @@ fn editing t views.Target -> int = {
 
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
-fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str = {
+fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, code bool = {
   assert frame.isbrowser window
   let open = editing views.Target { view, target.file }
   if open >= 0 then return frame.open (frame.APP - open)
@@ -82,12 +92,33 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str 
     hash = sourceof text_editor.main
     let reply, result = channel starter.Started 1
     started = Some result
-    job = Some (spawn coro run { root = Some (clone root.tx), view = views.scope view, target = target, name = label, reply = reply })
+    named = free ()
+    waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, slot = named, reply = reply }
+    if !code || !real.queue real.AskOnDemand 1 "" (fs.shared.hex (sourceof compiler.constants.main)) "" then retained false
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
 
+-- The editor's request, while Source finds the check's source. Without the
+-- check the file opens as text.
+type Waiting = rec request opt starter.Request
+
+global waiting Waiting
+
+fn next w ref Waiting -> opt starter.Request = {
+  let request = w.request
+  w.request = None
+  request
+}
+
+fn retained found bool = {
+  if let request = next (ref waiting) then {
+    job = Some (spawn coro run (if found then drawings.writer (ref drawings.preparer) else None) request)
+  }
+}
+
 fn cancel = {
+  waiting.request = None
   job = None
   results = None
   started = None
@@ -99,7 +130,12 @@ fn cancel = {
 
 -- Resolving the starter itself can suspend, too. Cancellation drops
 -- this task's Cell handle and closes the private reply in Home.
-fn run request starter.Request -> bool = {
+fn run service opt wchan arr byte, asked starter.Request -> bool = {
+  var request = asked
+  if let build = service then {
+    let _, check = checker build
+    request.check = check
+  }
   if let worker = spawn prog starter.main request then {
     let _ = await worker
     return true
@@ -125,7 +161,7 @@ fn ready answer opt Prepared = {
       }
       let reply, result = channel starter.Started 1
       started = Some result
-      job = Some (spawn coro run { program = Some program, reply = reply })
+      job = Some (spawn coro run None ({ program = Some program, reply = reply }))
       return
     }
   }
@@ -164,13 +200,7 @@ fn open answer opt starter.Started = {
     var app = value
     if app.status == std.fs.Full then return note window "Too many files are open. Close a file and try again."
     if app.status != std.fs.Ok then return note window "Could not open this file. Check the selection and try again."
-    var slot = -1
-    for i in 0..files.VIEWS {
-      if windows[i].scene == 0 then {
-        slot = i
-        break
-      }
-    }
+    let slot = if file.file != 0 then named else free ()
     if slot < 0 || !drawings.room () then return note window "Close a window to make room, then try again."
     if file.file != 0 && !views.granted file.view then return note window "You no longer have access to this version."
     let id = drawings.sceneid ()

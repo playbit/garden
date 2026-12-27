@@ -15,8 +15,8 @@ value = controls.value
 
 
 class Instance(controls.Instance):
-    def boot(self, check):
-        programs = ["programs/sys/text_editor.g.bin"] + ["programs/sys/compiler/constants.g.bin"] * check
+    def boot(self):
+        programs = ["tests/text_editor/source/editor.g.bin", "programs/sys/compiler/constants.g.bin"]
         self.garden("boot", "offscreen=1", "incognito=1", "network=0", "service=0", "compositor=0", "gateway=1", "gpu=2",
                     *(f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)),
                     "_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin",
@@ -64,16 +64,6 @@ def exercise(g):
     g.wait('"const MARGIN int = 40', '"Unsaved changes"')
 
 
-def bare(g):
-    """Without the compiler the text can still be changed and saved."""
-    g.wait('"The compiler could not check this text."', '"const FONT_SIZE int = 14 -- try 20', timeout=45)
-    g.press(g.beside("const MARGIN int = 32"))
-    g.write("5")
-    g.wait('"Unsaved changes"')
-    g.click("Save")
-    assert "5" in g.saved(1)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
@@ -81,19 +71,17 @@ def main():
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         args.out = args.out.resolve()
-    for check, run in ((True, exercise), (False, bare)):
-        with tempfile.TemporaryDirectory(dir=BUILD, prefix="ec") as directory:
-            g = Instance(Path(directory).name, args.out)
-            try:
-                g.boot(check)
-                run(g)
-                print("editor controls:", run.__name__, "ok")
-            except Exception:
-                g.shot("failed")
-                print(g.console.read_text(errors="replace")[-3000:])
-                raise
-            finally:
-                subprocess.run([BUILD / "garden", "halt", "-n", g.name], cwd=ROOT, capture_output=True, timeout=60)
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="ec") as directory:
+        g = Instance(Path(directory).name, args.out)
+        try:
+            g.boot()
+            exercise(g)
+            print("editor controls: ok")
+        except Exception:
+            print(g.console.read_text(errors="replace")[-3000:])
+            raise
+        finally:
+            subprocess.run([BUILD / "garden", "halt", "-n", g.name], cwd=ROOT, capture_output=True, timeout=60)
 
 
 if __name__ == "__main__":
