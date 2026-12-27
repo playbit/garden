@@ -151,12 +151,23 @@ global compared buffer 128 Compared
 
 -- A folder or a note may lie beside the branches. The reviews' results are
 -- branches in a folder of their own.
+-- What one of its saves has, Main has too.
 fn list root ref std.fs.Root, project int, events wchan Event -> std.fs.Status = {
   use std.fs
   let status, grant = fs.readonly root 1
   if status != fs.Ok then return status
   var s = try grant
-  let _, main = fs.selected (ref s) fs.MAIN
+  let one, joined = fs.selected (ref s) fs.MAIN
+  var main = joined
+  if one != fs.Ok then {
+    let f = fs.lookup (ref s) fs.MAIN
+    if f.status != fs.Ok then return f.status
+    var head = arr 80 byte
+    let read, n = fs.read (ref s) f.file 0 head
+    if read != fs.Ok then return read
+    trim main
+    for b in head[0..n] { push main b }
+  }
   if !std.ap.equal main base then {
     trim compared
     base = main

@@ -214,10 +214,11 @@ fn wanted v int -> bool = views.all[v].source == views.PERSONAL && !views.all[v]
 
 -- The branch that keeps this one's review from going on, because more was
 -- saved apart there than one revision can join. A review that has begun
--- keeps the revision it takes in, so its source does not count.
+-- keeps the revision it takes in, so its source does not count. Nothing
+-- holds up what Main has already.
 fn blocked v int -> int = {
   let main = target v
-  if main >= 0 && views.all[main].crowded then main else if views.all[v].crowded then v else -1
+  if views.all[v].merged then -1 else if main >= 0 && views.all[main].crowded then main else if views.all[v].crowded then v else -1
 }
 
 fn crowd v int = {
@@ -258,7 +259,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
   let v = held r.there
   if r.status == fs.Conflict && v >= 0 && !std.ap.equal views.all[v].revision job.stood then return
   var text = buffer 512 byte
-  if r.stopped.len > 0 then {
+  if r.stopped.len > 0 && r.status != fs.Full then {
     data.addtext (ref text) r.stopped
     if r.there != worker.Unknown then {
       data.addtext (ref text) " in "
@@ -273,7 +274,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review."
+    fs.Full => "There is no room for this review. Closing a window of this project can help."
     fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
@@ -290,7 +291,7 @@ fn stale v int -> bool = {
   main >= 0 && !job.report.finished && !views.all[v].merged && !std.ap.equal views.all[main].revision job.report.main
 }
 
-fn current v int -> bool = job.view == v && !job.working && job.report.status == std.fs.Ok
+fn current v int -> bool = job.view == v && !job.working && job.report.status == std.fs.Ok && blocked v < 0
 
 -- Whether another window shows the review that is worked on. One window
 -- must not take it from the other unless a person asks.
@@ -387,7 +388,7 @@ fn status v int, into str, branch str = {
   if r.finished || views.all[v].merged then {
     data.addtext (ref text) into
     data.addtext (ref text) " has this result. Programs that were running keep running as they were."
-  } else if job.working then data.addtext (ref text) "Comparing again..." else if stale v then {
+  } else if job.working then data.addtext (ref text) "Comparing again..." else if r.status == std.fs.Ok && stale v then {
     data.addtext (ref text) into
     data.addtext (ref text) " changed since this was compared. Compare again to take that in. Your answers are kept."
   } else if r.status == std.fs.Ok then {

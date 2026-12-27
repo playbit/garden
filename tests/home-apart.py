@@ -35,6 +35,13 @@ def page(version, name):
     wait(f'"Harbour   /   {version}"[\\s\\S]*"\\d versions of this file"')
 
 
+def from_top(*names):
+    """Select rows of an outline that is longer than its window."""
+    garden("input", "move 150 400", "wheel 0 2400")
+    time.sleep(.3)
+    outline(*names)
+
+
 def page_of(version, name):
     outline(version)
     wait(f'"Harbour   /   {version}"[\\s\\S]*"{name}"')
@@ -310,19 +317,36 @@ def scenario(shot):
     # Now Main itself has more than one revision can join. That says nothing
     # about what Main has of a branch, and no branch can be reviewed.
     wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review..."')
+    # A review with an open question is on screen when that happens.
+    from_top("Harbour")
+    page_of("Main", "notes.txt")
+    edit("notes.txt", "Main", "Today: ")
+    from_top("Anna", "Review of Anna")
+    wait('"Questions"[\\s\\S]*"Keep Result"', timeout=60)
+    shot("question")
     views.start("Main", "Edda", "Harbour")
     home.wait_console("apart: the last four computers are back")
-    outline("Main")
+    from_top("Main")
     wait('"More saves were made apart in Main than a review can join[^"]*"')
     assert '"Review..."' not in garden("tree")
-    outline("Anna")
+    from_top("Anna")
     wait('"More saves were made apart in Main than a review can join[^"]*"')
     tree = garden("tree")
     assert '"Review..."' not in tree and "have the latest saves" not in tree
     shot("crowded-main")
+    from_top("Review of Anna")
+    wait('"More saves were made apart in Main than a review can join[^"]*"[\\s\\S]*"Questions"')
+    tree = garden("tree")
+    assert not re.search('"(?:Keep Result|Use Main|Compare Again|Try Again|Finish Review)"', tree)
+    shot("crowded-review")
+    from_top("Harbour")
     page_of("Main", "notes.txt")
-    edit("notes.txt", "Main", "Today: ")
-    outline("Anna")
+    edit("notes.txt", "Main", "Now ")
+    from_top("Review of Anna")
+    click("Compare Again")
+    wait('"Questions"[\\s\\S]*"Keep Result"', timeout=60)
+    assert "than a review can join" not in garden("tree")
+    from_top("Anna")
     wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review..."')
     assert "than a review can join" not in garden("tree")
     print("One save in Main joined what four others saved there", flush=True)
