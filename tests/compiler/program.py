@@ -464,7 +464,7 @@ def global_limits(compile):
     checked = BUILD / "many_globals.in"
     for n in (1024, 1025):
         names = [f"item{i}" for i in range(n)]
-        # 1008 global arrays, 251 local arrays, 5 object layouts and 16 reserved IDs.
+        # 1008 global arrays, 507 local arrays, 5 object layouts and 16 reserved IDs.
         # Use each distinct type in an operand, including IDs above 255.
         lines = [f"global {name} arr {i + 1} byte" if i < 1008 else f"global {name} int"
                  for i, name in enumerate(names)]
@@ -475,8 +475,8 @@ def global_limits(compile):
         groups = []
         for i in range(0, n, 32):
             groups.append(f"(part{i} ())")
-            first = 1009 + (len(groups) - 1) * 8
-            shapes = [f"(arr {j} byte).len" for j in range(first, min(first + 8, 1260))]
+            first = 1009 + (len(groups) - 1) * 16
+            shapes = [f"(arr {j} byte).len" for j in range(first, min(first + 16, 1516))]
             lines.append(f"fn part{i} -> int = " + " + ".join(values[i:i + 32] + shapes))
         lines.append("fn main = { let _ = " + " + ".join(groups) + r"""
   newobj item1008.cover Child { 42 }
@@ -490,7 +490,7 @@ def global_limits(compile):
         if n == 1024:
             assert result.returncode == 0, result.stderr
             data = checked.read_bytes()
-            assert max(t for _, _, _, t, _ in struct.iter_unpack("<HHHHq", data[8:])) == 1279
+            assert max(t for _, _, _, t, _ in struct.iter_unpack("<HHHHq", data[8:])) == 1535
             # Both object builtins reach the persistence runtime with a high layout ID.
             payloads = [v & 65535 for op, _, i, _, v in struct.iter_unpack("<HHHHq", data[8:])
                         if op == 37 and i in (173, 174)]
@@ -500,8 +500,8 @@ def global_limits(compile):
             assert obj.read_bytes() == compile(data)
             suite.observe(hello.link(obj), ["payload: ok"])
             bad = bytearray(data)
-            last = max(i for i in range(8, len(data), 16) if struct.unpack_from("<H", data, i + 6)[0] == 1279)
-            struct.pack_into("<H", bad, last + 6, 1280)
+            last = max(i for i in range(8, len(data), 16) if struct.unpack_from("<H", data, i + 6)[0] == 1535)
+            struct.pack_into("<H", bad, last + 6, 1536)
             compile(bad, "unsupported program type")
             extra = struct.pack("<HHHHq", 71, 1, 1025, 1, 0)
             suffix = next(i for i in range(8, len(data), 16) if data[i] == 1)
