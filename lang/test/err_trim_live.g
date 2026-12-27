@@ -19,9 +19,9 @@
 -- expect: E022 handed:2 Shrunk rows under c
 -- expect: E022 walked:3 Shrunk r.items under a reference into it held elsewhere
 -- expect: E022 shared:3 Shrunk x under c
--- expect: E022 lends:2 Shrunk p under c
--- expect: E022 inside:1 Shrunk r.items under c
--- expect: E022 found:2 Shrunk p under c
+-- expect: E022 lends:4 Shrunk p under c
+-- expect: E022 inside:3 Shrunk r.items under c
+-- expect: E022 found:2 Shrunk rows under c
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -182,7 +182,9 @@ fn shared rows ref buffer C = {
   c.a = 1
 }
 fn run p ref Pool, f (fn ref Pool) = f p
-fn lends p ref Pool = {
+fn lends rows ref buffer C = {
+  var p = Pool { }
+  push p.items C { rows.len }
   let c = ref p.items[0]
   run p { r =>
     let x = ref r.items
@@ -190,15 +192,18 @@ fn lends p ref Pool = {
   }
   c.a = 1
 }
-fn inside p ref Pool = run p { r =>
-  let c = ref r.items[0]
-  trim r.items
+fn inside rows ref buffer C = {
+  var p = Pool { }
+  push p.items C { rows.len }
+  run p { r =>
+    let c = ref r.items[0]
+    trim r.items
+    c.a = 1
+  }
+}
+fn found rows ref buffer C, f (fn ref buffer C) = {
+  let c = ref rows[0]
+  f (echo rows)
   c.a = 1
 }
-fn rows p ref Pool -> ref buffer C = ref p.items
-fn found p ref Pool, f (fn ref buffer C) = {
-  let c = ref p.items[0]
-  f (rows p)
-  c.a = 1
-}
-fn finds p ref Pool = found p { r => trim r }
+fn finds rows ref buffer C = found rows { r => trim r }

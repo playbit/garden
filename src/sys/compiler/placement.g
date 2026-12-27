@@ -1023,7 +1023,9 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
   let root = t.loans[int item.shrink_root - 1]
   var first = item.shrink_root
   while t.loans[int first - 1].prior != 0 { first = t.loans[int first - 1].prior }
-  while t.loans[int first - 1].root_name == 0 && t.loans[int first - 1].source != 0 { first = t.loans[int first - 1].source }
+  while t.loans[int first - 1].root_name == 0 && t.loans[int first - 1].source != 0 {
+    first = t.loans[int first - 1].source
+  }
   item.shrink_root = 0
   item.root_name = if root.root_name != 0 then root.root_name else t.loans[int first - 1].root_name
   item.field = root.field
