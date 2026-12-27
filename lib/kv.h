@@ -252,9 +252,10 @@ int64_t kv_root_set(struct kv* s, uint32_t dst, uint32_t src);
  * compaction unless another root reaches them. */
 int64_t kv_root_drop(struct kv* s, uint32_t root);
 
-/* Read one fixed-size inline value from plain root 0. The callback maps
- * a verified block of one committed generation and returns the space's
- * block count. Its result pointer lasts until the next callback. */
+/* Read one fixed-size inline value from plain root 0. The callback gives a
+ * block and returns the block count of what it reads: a snapshot, or the
+ * writer's own mapping. The meta page and the pages it reaches must not
+ * change until this returns. A result pointer lasts until the next callback. */
 typedef int64_t (*kv_read_block_fn)(void* context, uint32_t block, uint8_t** data);
 int64_t kv_get_inline_snapshot(
     kv_read_block_fn read,

@@ -3619,6 +3619,18 @@ transfer, as running out of channel records would end it too. `tests/fs-peer.py`
 merge from another machine and `tests/vault-membership.py` sign-out.
 Add `--measure` for [close and wake times](measurements/fs-wait.md).
 
+### Record lookups and a project's mount
+
+```sh
+gmake
+python3 -B tests/record-lookup.py
+```
+
+A small program owns an archive as the filesystem does and
+[times lookups](measurements/record-lookup.md) as its index grows. After a
+cold start the test counts the blocks Bedrock loaded. It fails if a lookup
+loads the index again. A second disk times opening a project with 500 saves.
+
 ### Paired filesystem sync
 
 On an Apple silicon Mac, run from the repository root.
