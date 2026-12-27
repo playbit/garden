@@ -1574,7 +1574,7 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
     push writes Write { id, ADDRESS }
     return ""
   }
-  if optional_handle t value && tree.nodes[int id].kind == parse.Field then {
+  if owning_option t value && ((types.operand tree id).kind == parse.Name || (types.operand tree id).kind == parse.Field) then {
     push writes Write { id, BORROW_HANDLE }
     return ""
   }
@@ -1682,13 +1682,15 @@ fn built_there tree ref types.Source, t ref types.Table, value u32, item types.T
 
 -- Remember the destination of an assignment to a local or global
 -- before visiting the expression which initializes its storage.
+-- Without its Some the record has no place of its own in the option.
 fn assigned_name tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, initializer ref u32, n parse.Node, place parse.Node, rhs_type types.Type -> str = {
   let rhs = (instance.outer t inferred[int n.b]).kind
   let through_ref = (instance.outer t inferred[int n.a]).kind == types.Ref && rhs != types.Ref
   if tree.nodes[int n.b].kind == parse.Construct && stack_record t rhs_type then {
     let slot = tree.refs[int place.token]
     if slot > ADDRESS + u32 input.LOCALS || slot <= ADDRESS && through_ref then return "expected local record reference"
-    if slot > ADDRESS || built_there tree t n.b rhs_type then initializer = n.b
+    let wrapped = !through_ref && slot > ADDRESS && (instance.outer t inferred[int n.a]).kind == types.Optional
+    if !wrapped && (slot > ADDRESS || built_there tree t n.b rhs_type) then initializer = n.b
     if through_ref then push writes Write { n.b, slot }
   }
   if stack_record t rhs_type && !owns_fields t rhs_type && t.layouts[int rhs_type.plain].shape < placement.SIZED && tree.nodes[int n.b].kind == parse.Call && compiler.fold.declaration tree place >= 0 then initializer = n.b
@@ -3573,7 +3575,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         s.path.slots[local + input.LOCALS] = emit f s { op = CONST, ty = BOOL }
         return ""
       }
-      if writes[int id] != BORROW_HANDLE && parent.kind != parse.Assert && parent.kind != parse.If && parent.kind != parse.IfLet && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
+      if writes[int id] != BORROW_HANDLE && parent.kind != parse.Assert && parent.kind != parse.If && parent.kind != parse.IfLet && parent.kind != parse.Match && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option use"
       put s s.path.slots[local]
       return ""
     }
@@ -5198,7 +5200,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let ptr = aggregate.read f s addr PTR
     if !address && sequence_ref t part then return read_sequence f s tree t id stack writes ptr
     put s ptr
-  } else if use_flags == BORROW_HANDLE && part.kind == types.Optional then put s addr else if optional_handle t field || optional_record t field then {
+  } else if use_flags == BORROW_HANDLE && part.kind == types.Optional then put s addr else if owning_option t field && part.kind != types.Task then {
     if use_flags == BORROW_HANDLE && handle_role part != 0 then {
       put s (aggregate.read f s (aggregate.address f s addr 8) input.CAP)
       return ""
@@ -5212,7 +5214,7 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       }
       let pending = if next == 0 then parent else tree.nodes[int stack[next - 1].node]
       let assigning = pending.kind == parse.Assign && pending.b == id
-      if parent.kind != parse.IfLet && parent.kind != parse.Let && pending.kind != parse.Construct && pending.kind != parse.Call && pending.kind != parse.Select && pending.kind != parse.Case && pending.kind != parse.Missing && pending.kind != parse.Return && !(pending.kind == parse.Prefix && pending.flags == 1) && !assigning && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option field"
+      if parent.kind != parse.IfLet && parent.kind != parse.Match && parent.kind != parse.Let && pending.kind != parse.Multi && pending.kind != parse.Construct && pending.kind != parse.Call && pending.kind != parse.Select && pending.kind != parse.Case && pending.kind != parse.Missing && pending.kind != parse.Return && !(pending.kind == parse.Prefix && pending.flags == 1) && !assigning && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported option field"
       let extent = if optional_handle t field then 16 else option_size t field
       if extent == 0 then return "option field size"
       let saved = aggregate.slot f s extent
@@ -5998,6 +6000,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let arm = tree.nodes[int choice.arm]
           if arm.a != 0 then {
             if subject.kind == types.Optional then {
+              if owning_option t (instance.outer t inferred[int n.a]) then consume_owner f s tree tree.nodes[int n.a]
               if locals == limit then return "option binding capacity"
               locals = locals + 1
               lastset[locals] = 0

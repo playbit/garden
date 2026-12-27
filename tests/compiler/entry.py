@@ -2295,6 +2295,19 @@ fn main = {
                   'for i in 0..300 { var a = late (clone port) (clone out) i; a = same a; a = a; let b, n = pair a i; '
                   'a = None; var c = b; if let t = c then put (ref x) (Some t); c = None; yield (); '
                   'try send gate 1; assert try recv input == n + 1; assert if a then false else true }; x = None }'))
+    # A ref writes to the name itself. Match and a field give up a task.
+    tasks.append(("task_places", work + 'type R = rec n int, worker opt task int\n'
+                  'fn none -> opt task int = None\n'
+                  'fn put p ref opt task int, t opt task int = { p = t }\n'
+                  'fn look p ref opt task int -> bool = true\n'
+                  'fn take r ref R -> opt task int, int = r.worker, r.n\n'
+                  'fn main = { let gate, port = channel int 1; let out, input = channel int 1; '
+                  'for i in 0..300 { var x = none (); put (ref x) (Some (spawn coro work (clone port) (clone out) 1000)); '
+                  'yield (); assert look (ref x); assert if x then true else false; put (ref x) None; assert if x then false else true; '
+                  'let p = ref x; p = Some (spawn coro work (clone port) (clone out) i); yield (); '
+                  'var y = none (); match x { Some t => y = Some t; None => panic "lost" }; '
+                  'var r = R { i, y }; y = None; let z, n = take (ref r); r.worker = None; yield (); '
+                  'try send gate 1; assert try recv input == n + 1; assert if z then true else false } }'))
     # An optional record with a string keeps its value in a data stack.
     tasks.append(("task_replace_text", work + 'type R = rec n int, worker opt task int, text str\n'
                   'global x opt R\nfn make port rchan int, out wchan int, n int -> opt R = '
@@ -2306,6 +2319,10 @@ fn main = {
                   'var y = make (clone port) (clone out) 1000; yield (); y = None; x = None; '
                   'y = make (clone port) (clone out) i; yield (); try send gate 1; '
                   'assert try recv input == i + 1; if y then { } } }'))
+    # The record is built apart from the option that it goes into.
+    tasks.append(("option_wraps", 'type C = rec n int, text str\nfn make n int -> opt C = Some C { n, "abc" }\n'
+                  'fn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; '
+                  'if let c = x then assert c.n == i && c.text.len == 4 else panic "none" } }'))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program.
