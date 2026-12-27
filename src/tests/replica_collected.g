@@ -78,13 +78,16 @@ fn begin root ref std.fs.Root, s ref std.fs.Session = {
   }
 }
 
--- While Alice saves once more on Early, Ben renames it. His rename doesn't
--- know of her save, and somebody new gets both without the contents.
+-- While Alice saves twice more on Early, Ben renames it. His rename doesn't
+-- know of her saves, and somebody new gets all without the contents. One of
+-- hers changes nothing.
 fn rename root ref std.fs.Root, s ref std.fs.Session = {
   use std.fs
   if PART == 11 then {
     var early = entered root s "Early"
     write early "More" 5 1
+    let same = fs_aliases.metadata early "Early" fs.EDIT_INFO (fs_aliases.kind "") 11002
+    assert load int same.descriptor 8 == SIZE
     return
   }
   let entry = fs_moves.reader s "Early"

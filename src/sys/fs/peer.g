@@ -26,7 +26,7 @@ const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.FILES * (8 + copy_wi
 -- that pass. Read(slot, offset), Begin(serial, digest, size), Append(offset,
 -- bytes) and Finish move one record. Announce names the other end's mount.
 -- Open(slot, blob) and Load(offset) read contents that the record in that slot
--- names. Expect(descriptor), Add(offset, bytes) and Keep store the contents
+-- brought or builds on. Expect(descriptor), Add(offset, bytes) and Keep store the contents
 -- that Finish found lacking, or Without says that nobody has them, and the
 -- same record can Finish again. One response
 -- per local request. CHANGED comes by itself in the live pass, and DURABLE once
@@ -120,7 +120,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
   group_wire.receive g bytes
 }
 
--- Contents travel only for a record that names them. The receiver takes only
+-- Contents travel only for a record that brought them or builds on them. The receiver takes only
 -- those its last Finish asked for, and keeps no more than one of them open.
 -- It keeps none that would take the room for closing a branch.
 global lacks std.fs.Digest

@@ -192,11 +192,12 @@ fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.R
   checked
 }
 
--- Store the record, once this instance can read all that it names. Only a
--- close can be written without the reserve. A refused write sweeps,
+-- Store the record, once this instance can read all that it names. A save that
+-- changed nothing adds no group and shows nothing, so it needs no contents.
+-- Only a close can be written without the reserve. A refused write sweeps,
 -- which leaves the groups from this one on.
 fn record c ref publication.Command, saved ref Saved, groups int, sync bool -> std.fs.Status = {
-  if peer.lacking c then return std.fs.Unavailable
+  if publication.groups.len > groups && peer.lacking c then return std.fs.Unavailable
   retention.writing = groups + 1
   retention.closing = c.link.branch == 0 && saved.op == std.fs.DELETE
   let room = if retention.closing then 0 else retention.reserve ()
