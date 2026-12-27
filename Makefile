@@ -337,7 +337,7 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 # section for the binary's flags, and the C is built again only if it changed.
 REPLICA_TREE := $(B)/replica-src
 REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
-$(B)/obj/replica.c.stamp: tests/sim/replica.g $(SRC_TREE) _build/lang Makefile | $(B)/lang.ok $(FORMAT_G)
+$(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(B)/lang.ok $(FORMAT_G)
 	@mkdir -p $(@D) $(REPLICA_TREE)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(REPLICA_TREE)/; done
 	@ln -sfn "$(CURDIR)/$<" $(REPLICA_TREE)/tests/replica.g
@@ -457,6 +457,9 @@ src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin tools/platform-inputs.py c
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
+# The replica explorer's rule comes before this list. The filesystem doesn't
+# reach platform.g, which would build an image first.
+$(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
 ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)

@@ -1022,6 +1022,8 @@ static void check_held(struct replica* r) {
         snprintf(where, sizeof where, "slot s%d", i);
         struct revision unused;
         bool            shows = revision_of(r->d->answer, r->d->answer_size, &unused);
+        if (!shows && (pinned[n][i] || strncmp(r->d->answer, "revision 4 ", 11)))
+            fail("closed view: device %d, slot s%d now answers\n%s", n, i, r->d->answer);
         if (shows)
             check_contents(
                 r, r->d->answer, r->d->answer_size, held[n][i], strlen(held[n][i]), where);
@@ -1456,8 +1458,9 @@ static void check_files(
             wrong = "lost its kind";
     }
     char mine[128], theirs[128];
-    if (!wrong && !part && o->kind != REMOVE
-        && (!path_in(now, b, file, 1, mine) || strcmp(mine + 1, to)))
+    if (!wrong && o->kind != REMOVE
+        && (unlisted(old, a, to) ? entry_of(now, b, file, &f)
+                                 : !path_in(now, b, file, 1, mine) || strcmp(mine + 1, to)))
     {
         e.id = file;
         wrong = "is not at the path it was given";

@@ -83,6 +83,8 @@ one passed.
 | No branch can start once a sweep gave something up | yes | yes |
 | A listing ends at the first file without contents | no | yes |
 | A record without its files is taken into Main | no | no |
+| A file of over 100 bytes is read with one wrong byte | yes | yes |
+| An open view answers `Offline` after a sweep | yes | no |
 | A receipt answers on every branch | yes | yes |
 | A receipt answers on Main only | yes | yes |
 | The last record to arrive wins, not the latest | yes | yes |
@@ -96,7 +98,8 @@ kept.
 
 Most of the checks behind this table came from bugs that passed at first. The
 first version found 14 planted bugs, and two of those only after its checks on
-collection were made stricter. Three reviews then planted bugs that it let
+collection were made stricter. Later reviews planted bugs that it let
 through: a refusal that wrote nothing was always accepted, of a removal, move,
 copy, kind or close only the record was checked, and much was excused once a
-device had given contents up.
+device had given contents up. A last one found that only the first 16 bytes of a
+file were read, and that an open view could stop answering.

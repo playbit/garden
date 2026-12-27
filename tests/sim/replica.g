@@ -131,6 +131,16 @@ fn write s ref std.fs.Session, f std.fs.Token, bytes str -> std.fs.Status = {
   std.fs.Ok
 }
 
+-- All of a saved file is what was written there.
+fn written bytes str = {
+  var value = 0
+  for b in bytes[1..bytes.len] {
+    if b < 48 || b > 57 then break
+    value = value * 10 + int b - 48
+  }
+  if !sys.fs.blobs.same bytes (body value) then panic "a file has other contents than were saved"
+}
+
 fn put s ref std.fs.Session, w std.fs.Result, bytes str, request std.fs.RequestId -> std.fs.Result = {
   use std.fs
   if w.status != fs.Ok then return w
@@ -333,11 +343,12 @@ fn item s ref std.fs.Session, r ref std.fs.Reply = {
   use std.fs
   token r.info.revision
   if fs.hasblob r.info then {
-    var bytes = arr 16 byte
+    var bytes = arr 256 byte
     let status, n = fs.read s r.file 0 bytes
     if status == fs.Ok then {
+      if bytes[0] == 118 then written bytes[0..n]
       var shown = 0
-      while shown < n && bytes[shown] > 32 { shown = shown + 1 }
+      while shown < n && shown < 16 && bytes[shown] > 32 { shown = shown + 1 }
       print " " bytes[0..shown]
       if starts bytes "GRDNREV2" then {
         print " "
