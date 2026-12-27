@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Start Garden again on the disk of a VM that was just killed.
+
+Virtualization.framework's helper holds the disk until it ends, after the
+killed vzrun. Here it is paused, as a busy Mac would delay it, until the next
+vzrun waits for it. A disk whose VM still runs is refused by name.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import os
+import signal
+import subprocess
+import tempfile
+import time
+
+BUILD = Path(__file__).resolve().parents[1] / "_build"
+UP = "bedrock: cell 0"
+WAITING = "vzrun: waiting for another VM to let go of "
+
+
+class Run:
+    def __init__(self, tmp, name, disk):
+        self.log = tmp / f"{name}.log"
+        with self.log.open("wb") as out:
+            self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                        "console=hvc0 gateway=0 first=1 -- /apps/gateway.g.bin /apps/init.bin",
+                                        "2048", "2", f"disk={disk}", f"agent={tmp / name}.a"],
+                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+
+    def text(self):
+        return self.log.read_text(errors="replace")
+
+    def wait(self, marker):
+        until = time.monotonic() + 30
+        while marker not in self.text():
+            assert self.vm.poll() is None and time.monotonic() < until, self.text()[-3000:]
+            time.sleep(.01)
+
+    def cut(self):
+        self.vm.kill()
+        self.vm.wait()
+
+
+def new_disk(tmp, name):
+    disk = tmp / f"{name}.img"
+    with disk.open("wb") as out:
+        out.truncate(256 << 20)
+    return disk
+
+
+def restart(tmp):
+    disk = new_disk(tmp, "cut")
+    runs = [Run(tmp, "cut", disk)]
+    helper = None
+    try:
+        runs[0].wait(UP)
+        helper = int(subprocess.check_output(["lsof", "-nP", "-t", "-a", "-c", "com.apple.Virt", "--", disk], text=True))
+        os.kill(helper, signal.SIGSTOP)
+        runs[0].cut()
+        runs.append(Run(tmp, "next", disk))
+        runs[1].wait(WAITING + str(disk))
+        os.kill(helper, signal.SIGCONT)
+        helper = None
+        runs[1].wait(UP)
+    finally:
+        if helper:
+            os.kill(helper, signal.SIGCONT)
+        for run in runs:
+            run.cut()
+    print("Disk restart: the next VM waited for the killed one's helper and started")
+
+
+def in_use(tmp):
+    disk = new_disk(tmp, "used")
+    first = Run(tmp, "used", disk)
+    try:
+        first.wait(UP)
+        second = Run(tmp, "second", disk)
+        try:
+            assert second.vm.wait(30) == 1, second.text()[-3000:]
+        finally:
+            second.cut()
+        assert f"vzrun: the disk {disk} is in use" in second.text(), second.text()[-3000:]
+        assert first.vm.poll() is None, first.text()[-3000:]
+    finally:
+        first.cut()
+    print("Disk restart: the disk of a VM that runs was refused by name")
+
+
+def main():
+    # A socket's path has at most 104 bytes.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="dr-") as path, ThreadPoolExecutor() as pool:
+        for job in [pool.submit(case, Path(path)) for case in (restart, in_use)]:
+            job.result()
+
+
+if __name__ == "__main__":
+    main()
