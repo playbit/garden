@@ -118,11 +118,13 @@ fn create p ref Page = {
 
 -- The queue keeps the page occupied until its answer is consumed. Source
 -- compares base and working tree together on each guarded operation.
+-- The number is not taken yet and can go to another conversation. The
+-- answer finds out.
 fn sendone g ref std.gateway.Gateway, window int -> bool = {
   use std.gateway
   let p = page window
-  let r = data.refname p.thread
-  let s = if p.action == Promote then r else data.sessionname p.thread
+  let r = if p.step == Probe then look.num "thread-" p.thread else data.refname p.thread
+  let s = if p.step == Probe then buffer 64 byte else if p.action == Promote then r else data.sessionname p.thread
   let main = look.words "main"
   let check = gateway.SOURCE_IF_SESSION
   let definition = check | gateway.SOURCE_DEFINITION

@@ -911,8 +911,7 @@ The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
 The mount reads generations containing any mix of v1 through v7.
-New plain publications use v7 except for
-[inline project closes](#inline-plain-project-close-grdnfil8).
+New publications use v7, or [v9 in a project](#projects-with-branches-grdnfil9).
 The following legacy layouts remain readable. V2 recorded births and
 content replacements through the permanent root grant.
 
@@ -1157,11 +1156,10 @@ exhaustion. See [allocating and testing File IDs](running.md#local-file-service)
 
 ### Inline plain project close (GRDNFIL8)
 
-Only an explicit plain project writes or accepts this record. It shares
-the generation keys, author and receipt identities and admission rules
-of v7. Projects replay interleaved records, including all older layouts.
-Other mounts continue to use their existing writers. An earlier reader
-that encounters the new tag refuses the archive.
+Only a [project](#projects-with-branches-grdnfil9) reads this record, and
+nothing writes it any more. It shares the generation keys, author and receipt
+identities and admission rules of v7. A project replays it among v7 and v9
+records and refuses the layouts before v7. Other mounts refuse it.
 
 | Offset | Bytes | Contents |
 | --- | ---: | --- |
@@ -1233,8 +1231,8 @@ tree, and an assignment of the revision holding just that save to the
 branch's entry. The second is derived and not stored. Its creation time
 is the entry's. Wherever a record names a catalogue event, as a dependency
 of a catalogue edit or as an entry's parent, bit 62 of the serial is set.
-The record's own identity never has it, and a revision with it is
-refused. The receipt of a save is keyed by its branch as well as its grant.
+The record's own identity never has it, and no revision has a member
+with it. The receipt of a save is keyed by its branch as well as its grant.
 
 Admission of a save projects the catalogue through the entry's parents.
 What the entry selects there must equal the save's own context exactly.
@@ -1271,10 +1269,12 @@ A `GRDNFIL7` or `GRDNFIL8` record of a project is a save on Main. Its entry's
 parents are the assignments of the saves it follows, or Main's birth when it
 follows none, and the entry's new body has modification time zero. Such a
 record is admitted whenever it arrives and is stored and sent on
-unchanged. So a disk from before projects had branches needs no conversion,
+unchanged. Replay gives it the same events as its arrival did. So a disk from before projects had branches needs no conversion,
 and another replica's older saves still join. New saves are always
 `GRDNFIL9`, which an earlier reader refuses. The journal key, the generation
-limit and the File ID interval are shared by all branches.
+limit and the File ID interval are shared by all branches. A record after
+which a branch would show more than 4,096 files and folders, its root
+included, is `Full` and is not stored, whether or not that branch is open.
 
 A record is never removed. The external body of a file is, once the store
 refuses room for a write and nothing holds the body. These hold it:

@@ -402,7 +402,7 @@ fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -
     if f.mode == fs.WRITE + fs.EXCLUSIVE && child >= 0 then return fs.Occupied
     if anchor != f.parent || child >= 0 then return fs.Conflict
     let count = tree.components f.path
-    let spare, _ = tree.spare ()
+    let spare, _ = tree.spare tree.nodes[f.parent].view
     if count > spare || nextid < 2 || nextid > lastid || count - 1 > lastid - nextid then return fs.Full
     first = nextid
     info.file = nextid + (count - 1)
@@ -1363,17 +1363,12 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
     if prepared != fs.Ok then return prepared
   }
   let limit = if branch.mode == branch.BASE then branch.selected.base else GENERATIONS
+  if project then collection.begin ()
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
-  if branch.mode == branch.FORK && collection.active then return fs.Denied
-  if project then {
-    let started = collection.begin ()
-    if started != fs.Ok then return started
-    if !projection.check () then return fs.Damaged
-    let _ = retention.reserve ()
-  }
-  if branch.mode == branch.FORK then return branch.create branch.id
+  if project then { let _ = retention.reserve () }
+  if branch.mode == branch.FORK then return if collection.older then branch.create branch.id else fs.Denied
   journal.replay ()
 }
 

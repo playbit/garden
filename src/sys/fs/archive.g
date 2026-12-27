@@ -24,7 +24,7 @@ fn validbody info ref std.fs.FileInfo -> bool = {
 }
 
 fn newids first int, last int, count int -> bool = {
-  let spare, _ = tree.spare ()
+  let spare, _ = tree.spare 0
   if first < 2 || first > last || count == 0 || count - 1 != last - first || count > spare then return false
   for entry in tree.nodes { if entry.id >= first && entry.id <= last then return false }
   true
@@ -150,6 +150,7 @@ fn restore limit int -> std.fs.Status = {
       if result != fs.Ok then return result
       continue
     }
+    if project then return fs.Damaged
     if blobs.same wire[0..8] "GRDNFIL6" then {
       let copied = copy_wire.replay k n
       if copied != fs.Ok then return copied

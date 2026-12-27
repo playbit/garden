@@ -20,7 +20,7 @@ type Boot = rec
 const GRANTS int = 8
 
 const PART int = 1024
-const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.NODES * (8 + copy_wire.ROW_MAX) + 255
+const MAX int = group_wire.HEADER + GENERATIONS * 24 + tree.FILES * (8 + copy_wire.ROW_MAX) + 255
 
 -- Start(pass) resets the staged group. List(slot) finds the next record of
 -- that pass. Read(slot, offset), Begin(serial, digest, size), Append(offset,

@@ -449,7 +449,8 @@ def main():
                 (pool.submit(project, "fs_branch_prefix", 3), "closed branches left an older local branch its files"),
                 (pool.submit(project, "fs_branch_refused", 1), "refused saves and copies took back what they had brought"),
                 (pool.submit(project, "fs_branch_collect", 2), "closed branches gave their room back, also on a full disk"),
-                (pool.submit(project, "fs_full_project", 1), "a project from before branches opened with its tree full"),
+                (pool.submit(project, "fs_old_project", 3), "a project from before branches joined another device's older saves and opened again"),
+                (pool.submit(project, "fs_full_project", 2), "a project from before branches opened with its tree full"),
             ]:
                 done.result()
                 print("Garden fs:", shown)

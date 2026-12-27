@@ -184,11 +184,6 @@ fn needed d str, id std.fs.Digest, kept ref views.Groups -> bool = {
   false
 }
 
--- A local branch from before the project had branches (GRDNBRN1) can share
--- any body with it, and this mount can't see one. A project that began with
--- its branches has none.
-fn shared -> bool = publication.groups.len != 0 && !collection.catalogued publication.groups[0].edit.stamp
-
 fn spend -> bool = {
   reserved = false
   recorddrop (reservekey ()) >= 0
@@ -206,10 +201,11 @@ fn forgo d str = {
 
 -- Drop bodies from the group at the cursor on, until a save has the room it
 -- asks for. The caller runs without yielding, so nothing can select a body
--- between check and drop.
+-- between check and drop. An older local branch (GRDNBRN1) can have any of
+-- these bodies too. This mount can't see one, so there only the reserve goes.
 fn reclaim cursor ref int -> bool = {
   if !collection.active then return false
-  if shared () then return closing && spend ()
+  if collection.older then return closing && spend ()
   var kept = held ()
   mark kept
   var freed = 0

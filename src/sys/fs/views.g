@@ -155,7 +155,7 @@ fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   assert slot > 0
   cached = 0
   if !project count ready rows heads then return fs.Damaged, -1
-  let nodes, bindings = tree.spare ()
+  let nodes, bindings = tree.spare 1
   if rows.len > nodes || rows.len > bindings then return fs.Full, -1
   next.root = tree.addnode slot 1
   slots[slot] = next
@@ -184,8 +184,7 @@ fn drop view int = {
   if cached == view then cached = 0
 }
 
--- Mount view zero again after the journal has become a collection, or has
--- failed to. Sessions that are open on it see that as one more change.
+-- Mount view zero again, now as the catalogue.
 fn remount = {
   drop 0
   publication.rows = rootrow ()

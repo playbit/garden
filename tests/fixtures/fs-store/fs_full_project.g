@@ -33,14 +33,27 @@ fn fill = {
   assert sys.fs.publication.rows.len == 4096 && sys.fs.history.len == SAVES
 }
 
+fn born -> std.fs.Token = sys.fs.publication.token sys.fs.publication.groups[0].edit.stamp
+
 fn opened = {
   var s = fs_project_branches.catalogue ()
   fs_project_branches.names s "Main "
+  -- With Main closed, a branch takes none of its room and one more file on it
+  -- is still refused.
+  fs_project_branches.fork s "Extra" (sys.fs.revision.single sys.fs.history[sys.fs.history.len - 1].stamp) 1999
+  fs_branch_records.above = 8000
+  assert fs_branch_records.deliver 1 (fs_branch_records.small 1 9001 1 (fs_branch_records.none ()) "one more" "x" std.fs.MAIN 0 (fs_branch_records.one (born ())) 8) == std.fs.Full
   var trunk = fs_project_branches.view std.fs.MAIN
   fs_client.body trunk "l/c/b" "x"
   fs_client.save trunk "l/c/b" "y" 2000
   let f = fs_client.opened trunk "more" (std.fs.WRITE + std.fs.EXCLUSIVE) (std.fs.any ())
   assert (std.fs.close trunk f std.fs.SYNC (fs_client.id 2001)).status == std.fs.Full
+  -- An open view of that size leaves no room for another one, and all of it
+  -- for the catalogue.
+  let first = fs_project_branches.fork s "First" (sys.fs.revision.single sys.fs.history[0].stamp) 2002
+  let status, none = std.fs.branch (ref fs_project_branches.root) first.file
+  assert status == std.fs.Full
+  if let _ = none then panic "a view opened without room"
 }
 
 -- Nobody has saved, and a reader still finds Main and its body.
@@ -52,13 +65,19 @@ fn unsaved = {
   assert (std.fs.open trunk "a" std.fs.READ (std.fs.any ())).status == std.fs.Missing
 }
 
+fn reopened = {
+  var trunk = fs_project_branches.view std.fs.MAIN
+  fs_client.body trunk "l/c/b" "y"
+  fs_client.body trunk "k/c/b" "x"
+}
+
 fn main = {
-  let stage = fs_project_branches.next 1
+  let stage = fs_project_branches.next 2
   let worker = fs_project_branches.mount (try decode arr 16 byte "weather-is-full!") sys.fs.MOUNT_COLLECTION stage 5000
   if stage == 0 then {
     unsaved ()
     fill ()
-  } else opened ()
-  fs_project_branches.done stage 1
+  } else if stage == 1 then opened () else reopened ()
+  fs_project_branches.done stage 2
   drop worker
 }

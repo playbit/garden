@@ -52,7 +52,14 @@ fn contextof ready view resolver.Admission -> buffer resolver.Stamp = {
 fn admitted ctx slice resolver.Stamp -> views.Selection = {
   var ready = buffer publication.GROUPS resolver.Admission
   for i in 0..publication.groups.len {
-    push ready (if resolver.includes ctx publication.groups[i].edit.stamp then resolver.Ready else resolver.Pending)
+    let stamp = publication.groups[i].edit.stamp
+    var low = 0
+    var high = ctx.len
+    while low < high {
+      let mid = (low + high) / 2
+      if resolver.later stamp ctx[mid] then low = mid + 1 else high = mid
+    }
+    push ready (if low < ctx.len && resolver.same ctx[low] stamp then resolver.Ready else resolver.Pending)
   }
   ready
 }
@@ -211,6 +218,19 @@ fn selectable changes view resolver.Fact, stamp resolver.Stamp -> bool = {
   retention.intact next
 }
 
+-- Could a branch have more files than fit? None can have more than the
+-- project ever did.
+fn crowded -> bool = {
+  var births = 1
+  for g in publication.groups {
+    if catalogued g.edit.stamp then continue
+    for f in publication.facts[g.start..g.start + g.count] {
+      if f.op == resolver.Birth then births = births + 1
+    }
+  }
+  births > tree.FILES
+}
+
 -- Project the accepted events, write the record and install every open view
 -- that they change. Every projection and limit is settled before the record
 -- is written, and nothing suspends. A local author saw all that its view
@@ -225,8 +245,20 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   let count = publication.groups.len
   let changes = publication.groups[groups].count
   if !views.project count (views.mounted count) rows heads then return fs.Damaged
-  var births, bindings = projection.need 0 rows
+  let entries, moves = projection.need 0 rows
+  let room, _ = tree.spare 0
+  if entries > room then return fs.Full
+  if crowded () then for f in publication.facts[publication.groups[groups].start..publication.facts.len] {
+    let branch = if c.link.branch != 0 then c.link.branch else f.id
+    var selected = views.pending count
+    if !revision.markentry heads branch selected then continue
+    if !views.project count selected viewrows viewheads then return fs.Damaged
+    if viewrows.len > tree.FILES then return fs.Full
+    if c.link.branch != 0 then break
+  }
   var ready = views.pending count
+  var births = 0
+  var bindings = moves
   var last = 0
   for view in 1..views.VIEWS {
     if !views.moved view rows heads ready then continue
@@ -236,7 +268,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     bindings = bindings + links
     last = view
   }
-  let nodes, links = tree.spare ()
+  let nodes, links = tree.spare 1
   if births > nodes || bindings > links || changes > projection.WITNESSES - projection.witnesses.len then return fs.Full
   let start = publication.groups[groups].start
   if own && c.link.branch == 0 && !selectable publication.facts[start..start + changes] publication.groups[groups].edit.stamp then return fs.Missing
@@ -267,6 +299,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   }
   publication.rows = rows
   projection.currentheads = heads
+  if history.len == 0 then older = c.link.plain
   push history (copy saved)
   changed ()
   fs.Ok
@@ -310,6 +343,10 @@ fn local c ref publication.Command, saved ref Saved, sync bool -> std.fs.Status 
   if result == std.fs.Ok && c.link.branch == 0 then { let _ = retention.reserve () }
   result
 }
+
+-- The project's first record is from before projects had Main, so the disk
+-- can have a local branch from then (GRDNBRN1), which shares its files.
+global older bool
 
 fn plain f ref resolver.Fields -> bool = resolver.same f.kind.stamp { } && resolver.same f.alias.stamp { }
 
@@ -372,76 +409,33 @@ fn acceptremote ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref p
 }
 
 -- Every project has Main. Its birth is not stored: all replicas know the same
--- event, which selects no saves. No record has serial zero.
-fn born -> std.fs.Token = std.fs.Token { try decode std.fs.Epoch filesystem, 0 }
+-- event, which selects no saves. No record has serial zero. It is the first
+-- group, before any record, so a record replays just as it was admitted.
+fn begin = {
+  use std.fs
+  let d = revision.describe (buffer revision.TIPS fs.Token) 0 0
+  unsaved = blobs.Pin { sha256 d, d, false }
+  let e = event fs.Token { try decode fs.Epoch filesystem, 0 } (buffer resolver.Stamp) true
+  var changes = buffer resolver.Fact
+  push changes resolver.Fact { op = resolver.Birth, id = fs.MAIN, fields = resolver.Fields { body = resolver.Value { e.stamp, d } }, parent = 1, name = "Main", rank = 1, origin = e.stamp }
+  assert publication.groups.len == 0 && resolver.receive publication.groups publication.facts e changes
+  active = true
+  views.remount ()
+}
 
 -- Main's body until its first save.
 global unsaved blobs.Pin
 
-fn giveMain = {
-  let d = revision.describe (buffer revision.TIPS std.fs.Token) 0 0
-  unsaved = blobs.Pin { sha256 d, d, false }
-  let e = event (born ()) (buffer resolver.Stamp) true
-  var changes = buffer resolver.Fact
-  let body = resolver.Value { e.stamp, d }
-  push changes resolver.Fact { op = resolver.Birth, id = std.fs.MAIN, fields = resolver.Fields { body = body }, parent = 1, name = "Main", rank = 1, origin = e.stamp }
-  assert resolver.receive publication.groups publication.facts e changes
-}
-
 -- The catalogue events that a plain save on Main follows: the assignments
--- made by the saves it follows. A save of another branch among those is not
--- on Main, and admission then finds that Main does not select what it needs.
+-- made by the saves it follows, each in the slot after its save. A save of
+-- another branch among those is not on Main, and admission then finds that
+-- Main does not select what it needs.
 fn mainctx ctx slice resolver.Stamp -> buffer resolver.Stamp = {
+  let seen = admitted ctx
   var ready = views.pending publication.groups.len
-  let first = revision.eventof (born ())
-  assert first >= 0
-  ready[first] = resolver.Ready
-  for s in ctx {
-    let slot = revision.eventof (publication.token s)
-    if slot >= 0 then ready[slot] = resolver.Ready
+  ready[0] = resolver.Ready
+  for i in 1..seen.len {
+    if seen[i - 1] == resolver.Ready && !catalogued publication.groups[i - 1].edit.stamp then ready[i] = resolver.Ready
   }
   contextof ready
-}
-
--- A project's records from before it had a catalogue are saves on Main.
--- Nothing is written. A replica that has more of them can still send them.
--- The events follow Main's birth in the order of their saves, so that a
--- save's bits give those of its event.
-fn begin -> std.fs.Status = {
-  use std.fs
-  if active then return fs.Ok
-  let count = publication.groups.len
-  giveMain ()
-  var slot = 0
-  for i in 0..history.len {
-    let h = ref history[i]
-    h.branch = fs.MAIN
-    if slot == count then continue
-    let own = ref publication.groups[slot]
-    if !fs.same h.stamp (publication.token own.edit.stamp) then continue
-    if own.edit.context.len != 0 then return fs.Damaged
-    var known = buffer u64
-    mark known count
-    for k in 0..slot {
-      if k / 64 < own.known.len && own.known[k / 64] & u64 1 << u64 (k % 64) != 0 then mark known (count + 1 + k)
-    }
-    var tips = buffer revision.TIPS fs.Token
-    push tips h.stamp
-    h.entry = revision.describe tips 0 0
-    h.entryblob = sha256 h.entry
-    let e = event h.stamp (buffer resolver.Stamp) true
-    let start = publication.facts.len
-    push publication.facts resolver.Fact { op = resolver.Change, id = fs.MAIN, fields = resolver.Fields { body = resolver.Value { e.stamp, h.entry } } }
-    push publication.groups resolver.Group { e, start, 1, known }
-    slot = slot + 1
-  }
-  if slot != count then return fs.Damaged
-  active = true
-  views.remount ()
-  fs.Ok
-}
-
-fn mark bits ref buffer u64, slot int = {
-  while bits.len <= slot / 64 { push bits 0 }
-  bits[slot / 64] = bits[slot / 64] | u64 1 << u64 (slot % 64)
 }
