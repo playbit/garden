@@ -168,7 +168,7 @@ fn publish gate ref membership.journal.Gate, scope int, i int, name str, packet 
   if let scratch = memory then if let stage = map scratch then {
     let keys = ask gate grant request (clone scratch)
     if keys.status != fs.Ok then return fs.Reply { status = keys.status }
-    if !copies.room keys.first rows.len keys.last then return fs.Reply { status = fs.Full }
+    if !copies.room 0 keys.first rows.len keys.last then return fs.Reply { status = fs.Full }
     let mem = memcreate (if extent == 0 then 4096 else (extent + 4095) / 4096 * 4096)
     if let m = mem then if let wire = map m then {
       var domain = keys.domain

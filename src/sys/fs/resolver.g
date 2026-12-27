@@ -402,8 +402,13 @@ fn mergefields into ref Fields, f ref Fields = {
 
 type Removal = rec id int, group int
 
+-- A delete covers what its author had seen. In a catalogue it is final: the
+-- identity stays closed, whatever arrives later for it.
+
 fn covered groups view Group, removals view Removal, id int, slot int, stamp Stamp -> bool = {
-  for d in removals { if d.id == id && sees (ref groups[d.group]) slot stamp then return true }
+  for d in removals {
+    if d.id == id && (collection.catalogued groups[d.group].edit.stamp || sees (ref groups[d.group]) slot stamp) then return true
+  }
   false
 }
 

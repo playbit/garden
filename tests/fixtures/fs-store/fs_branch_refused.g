@@ -74,7 +74,7 @@ fn refused = {
 
 fn main = {
   let stage = fs_project_branches.next 1
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-refused!") sys.fs.MOUNT_COLLECTION stage
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-refused!") sys.fs.MOUNT_COLLECTION stage 100
   if stage == 0 then refused ()
   fs_project_branches.done stage 1
   drop worker

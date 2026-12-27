@@ -8,7 +8,7 @@ type Row = rec
   offset int,
   fresh bool
 
-global rows buffer tree.NODES Row
+global rows buffer tree.FILES Row
 
 type Reservation = rec request std.fs.RequestId, mode int, occupied int
 
@@ -24,7 +24,7 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
   if allowed != fs.Ok then return allowed
   push rows Row { parent = -1, info = tree.infoat node generation }
   if u64 mode & u64 fs.COPY_SHALLOW != 0 then return fs.Ok
-  var slots = buffer tree.NODES int
+  var slots = buffer tree.FILES int
   push slots node
   var index = 0
   while index < slots.len {
@@ -33,7 +33,7 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
       let b = ref tree.bindings[binding]
       let access = tree.access scope b.node
       if access != fs.Ok then return access
-      if slots.len == tree.NODES then return fs.Full
+      if slots.len == tree.FILES then return fs.Full
       push slots b.node
       push rows Row { parent = index, name = b.name, info = tree.infoat b.node generation }
       binding = tree.visible b.sibling generation
@@ -43,8 +43,8 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
   fs.Ok
 }
 
-fn room first int, count int, last int -> bool = {
-  let nodes, bindings = tree.spare ()
+fn room view int, first int, count int, last int -> bool = {
+  let nodes, bindings = tree.spare view
   count > 0 && count <= nodes && count <= bindings && history.len < GENERATIONS && first >= 2 && first <= last && count - 1 <= last - first
 }
 
@@ -87,7 +87,7 @@ fn onto occupied int -> bool = blobs.same rows[0].info.filesystem filesystem && 
 -- Imported IDs are independent. The destination allocates every birth.
 fn publish scope int, parent int, occupied int, name str, mode int, request std.fs.RequestId -> std.fs.Reply = {
   use std.fs
-  if !room nextid rows.len lastid then return fs.Reply { status = fs.Full }
+  if !room tree.nodes[scope].view nextid rows.len lastid then return fs.Reply { status = fs.Full }
   renumber nextid fs.Token { epoch, u64 (history.len + 1) }
   trim rows[0].name
   for c in name { push rows[0].name c }

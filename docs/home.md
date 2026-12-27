@@ -469,8 +469,9 @@ object of its own, committed together after every change: the threads
 (a name of at most 63 bytes, a summary of at most 255, a state, where
 it came from), the messages (their thread, who wrote each, the author's
 name, and where its text is), the texts, and the threads that landed, in
-their order. Thread states use tags 0 (branch), 1 (open), 2 (landed) and
-3 (discarded). Message authors use 0 (person), 2 (agent), 3 (note) and
+their order. Thread states use tags 0 (branch), 1 (open), 2 (landed),
+3 (discarded) and 4 (project). A project thread also keeps its
+filesystem, its branch's ID and the project's name. Message authors use 0 (person), 2 (agent), 3 (note) and
 4 (card). Home reads its earlier integer fields through the store's checked
 enum upgrade. A thread's number is its place in the first, `main` 0 and
 `stable` 1, and the ref it names is that number's, `thread-<n>`: a ref's
@@ -1987,6 +1988,73 @@ sequenceDiagram
   S-->>B: Commit B
   B->>B: Keep open visits at A and offer B under Refs
 ```
+
+#### Several versions of one project
+
+A project appears beside Personal under File Systems, with a row for
+each version Home was given. A version is a branch or one exact
+revision. Every version has its own files, though a file keeps its
+number in all of them, so Home names the version beside each file and
+in the title of each window.
+
+Open Cove in Main, then its alias First in Draft. Two drawings run, since
+an open window belongs to the pair of version and file. Opening Second,
+another alias in Draft, raises Draft's window. The text editor follows
+the same rule. An exact revision shows a picture or the beginning of the
+text and starts no program.
+
+```mermaid
+flowchart LR
+  M["Cove in Main"] --> A["Main, file 2"]
+  F["First in Draft"] --> B["Draft, file 2"]
+  S["Second in Draft"] --> B
+  P["Cove in Before the edit"] --> C["Read-only picture"]
+  A --> W1["One window"]
+  B --> W2["Another window"]
+```
+
+**Copy Branch Link** follows a branch through later saves and a new
+name. **Copy Revision Link** always leads to the same bytes. The two are
+spelled differently.
+
+```text
+garden:1/branch/12/100/<project>
+garden:1/revision/<revision>/100/<project>
+```
+
+**Open Link...** on the project's page takes either. A link grants
+nothing. Home looks only among the versions it holds, so a branch it was
+not given, one that was closed and one that never was give the same
+answer. A closed branch keeps its number, and a new branch that takes
+its name does not get its links.
+
+An open keeps the version it was asked in and Home holds the selection
+until it finishes. Home checks its access again after each wait, before
+it joins an open window or starts a program. Losing access to a version
+stops new opens there. Windows already open keep the session they were
+granted.
+
+**Conversation** under a branch belongs to that branch's ID. Rename
+Draft to Harbour, or the conversation to Evening light, and the two stay
+together. Text not sent yet stays with its branch too. The conversation
+is stored like any [thread](#3-threads) but has no ref and no session in
+the source graph, so nothing is derived from its number. It stays
+readable when access to the branch ends. A new branch that takes the
+name starts an empty one. Agents can read it, and write to it while Home
+may open the branch. They
+cannot edit a project's files yet, so none is told that a message waits.
+
+```mermaid
+flowchart LR
+  T["Thread 2<br/>Evening light"] -->|"project and branch 12"| H["Harbour<br/>was Draft"]
+  N["Draft, branch 19"] -.->|"no thread yet"| E["Empty conversation"]
+```
+
+An installed desktop does not hand Home a project yet. The
+[scenario](running.md#two-versions-of-a-project-in-home) supplies three
+real roots. Home cannot tell who receives the saves of a branch and says
+so on its page. Every request to a project takes Home's one file worker,
+so a project that is slow to answer also holds up Personal.
 
 Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,

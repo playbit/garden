@@ -144,7 +144,7 @@ fn bindingchanged node int, r ref resolver.Row -> bool = {
 
 fn room rows view resolver.Row -> bool = {
   let births, bindings = need 0 rows
-  let nodes, links = tree.spare ()
+  let nodes, links = tree.spare 0
   births <= nodes && bindings <= links
 }
 

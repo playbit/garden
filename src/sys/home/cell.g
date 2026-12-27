@@ -227,6 +227,7 @@ fn showsource c int = {
   let cell = data.cells[c]
   let w = cell.follows
   for t in 0..data.threads.len {
+    if data.threads[t].state == data.Project then continue
     let named = data.same data.threads[t].name w || data.same (data.refname t) w || data.same (data.sessionname t) w
     if w.len > 0 && named then {
       if t != current then pickthread t

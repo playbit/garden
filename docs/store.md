@@ -911,8 +911,7 @@ The archive uses the private record index above for blobs and publications.
 Generation numbers start at 1. The 32-byte key for generation *g* is SHA-256
 of the eight ASCII bytes `GRDNFIL1` followed by *g* as a little-endian int64.
 The mount reads generations containing any mix of v1 through v7.
-New plain publications use v7 except for
-[inline project closes](#inline-plain-project-close-grdnfil8).
+New publications use v7, or [v9 in a project](#projects-with-branches-grdnfil9).
 The following legacy layouts remain readable. V2 recorded births and
 content replacements through the permanent root grant.
 
@@ -1157,11 +1156,10 @@ exhaustion. See [allocating and testing File IDs](running.md#local-file-service)
 
 ### Inline plain project close (GRDNFIL8)
 
-Only an explicit plain project writes or accepts this record. It shares
-the generation keys, author and receipt identities and admission rules
-of v7. Projects replay interleaved records, including all older layouts.
-Other mounts continue to use their existing writers. An earlier reader
-that encounters the new tag refuses the archive.
+Only a [project](#projects-with-branches-grdnfil9) reads this record, and
+nothing writes it any more. It shares the generation keys, author and receipt
+identities and admission rules of v7. A project replays it among v7 and v9
+records and refuses the layouts before v7. Other mounts refuse it.
 
 | Offset | Bytes | Contents |
 | --- | ---: | --- |
@@ -1201,11 +1199,10 @@ dependencies outside the granted Space. The inline record is retained.
 
 ### Projects with branches (GRDNFIL9)
 
-A plain project can hold any number of named branches in its one journal.
-Its mounted root is then the **catalogue**, an ordinary filesystem with one
-file per branch, outside every tree the branches select. The body of a
-branch's file is a **revision**, a causally closed set of saves named by
-its maximal members:
+A project holds any number of named branches in its one journal. The
+**catalogue** is an ordinary filesystem with one file per branch, outside
+every tree the branches select. The body of a branch's file is a
+**revision**, a causally closed set of saves named by its maximal members:
 
 | Offset | Bytes | Contents |
 | --- | ---: | --- |
@@ -1234,8 +1231,8 @@ tree, and an assignment of the revision holding just that save to the
 branch's entry. The second is derived and not stored. Its creation time
 is the entry's. Wherever a record names a catalogue event, as a dependency
 of a catalogue edit or as an entry's parent, bit 62 of the serial is set.
-The record's own identity never has it, and a revision with it is
-refused. The receipt of a save is keyed by its branch as well as its grant.
+The record's own identity never has it, and no revision has a member
+with it. The receipt of a save is keyed by its branch as well as its grant.
 
 Admission of a save projects the catalogue through the entry's parents.
 What the entry selects there must equal the save's own context exactly.
@@ -1247,18 +1244,39 @@ kind or an alias is `Invalid` too. A concurrent edit can still leave one on a
 branch. It must go in an edit of its own before the entry takes a new
 body. Concurrent records can also leave an ordinary body beside a
 revision. The entry is no branch
-until an edit that follows both replaces them. A rename by somebody who
-had seen fewer saves carries just those, so once a close has taken the
-rest, the entry stands with fewer saves than it had. Only a body written
+until an edit that follows both replaces them. Only a body written
 in the catalogue is read as a revision. A file on a branch can hold the
-same bytes.
+same bytes. The event that assigned the body, or one that it had seen,
+must have carried those bytes. So the order in which records arrive does
+not decide what is a branch.
 
-The first catalogue record of a project must select every save it has.
-Their receipts move to that branch. A peer can write it only into an
-empty project. No record of another layout is accepted after it. An
-earlier reader refuses the tag. The journal key, the generation limit and
-the File ID interval are those of the plain project, shared by all
-branches.
+A delete in the catalogue is final for its File ID. Records whose authors
+had not seen it are still admitted, in any order, and leave the entry
+closed. An edit that follows a delete can give the same File ID no body,
+kind or alias. An assignment that no close had seen is **late**. It stays
+late until an event that has seen it assigns a body with the same saves,
+as a fork of them does. Nothing more is stored for this. A replay finds
+the same late saves. A deleted folder that still has children stays as a
+folder.
+
+**Every project has the branch Main**, whose File ID is 2^63 − 1. No record
+founds it. All replicas know its birth: a catalogue event whose epoch is the
+filesystem ID and whose serial is just bit 62, an entry named `Main` with
+the empty revision, both of its times zero. Main can be renamed. A record that
+deletes it is damaged.
+
+A `GRDNFIL7` or `GRDNFIL8` record of a project is a save on Main. Its entry's
+parents are the assignments of the saves it follows, or Main's birth when it
+follows none, and the entry's new body has modification time zero. Such a
+record is admitted whenever it arrives and is stored and sent on
+unchanged. Replay gives it the same events as its arrival did. So a disk from before projects had branches needs no conversion,
+and another replica's older saves still join. New saves are always
+`GRDNFIL9`, which an earlier reader refuses. The journal key, the generation
+limit and the File ID interval are shared by all branches. A record after
+which a branch would show more than 4,096 files and folders, its root
+included, is `Full` and is not stored, whether or not that branch is open.
+So is one after which the catalogue would have had more than 1,024 entries
+besides Main, closed ones included.
 
 A record is never removed. The external body of a file is, once the store
 refuses room for a write and nothing holds the body. These hold it:
@@ -1302,7 +1320,7 @@ flowchart LR
     F --> S["10 · forecast 'sun'"]
   end
   subgraph C["Catalogue"]
-    M["Main · File ID 4"]
+    M["Main · File ID 2^63 − 1"]
     A["Anna · File ID 5"]
   end
   A -->|GRDNREV2| R

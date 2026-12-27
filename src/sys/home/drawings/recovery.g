@@ -50,7 +50,7 @@ fn recover session std.fs.Session, row files.Entry, action files.Action -> Resul
 -- with the revision the person actually saw.
 fn resolve s ref std.fs.Session, row files.Entry, action files.Action -> std.fs.Status = {
   use std.fs
-  if files.attached row.id >= 0 then return fs.Busy
+  if files.attached (files.personal row.id) >= 0 then return fs.Busy
   let reply, answer = channel volume.Versions 1
   select {
     send history volume.Request { row.id, row.revision, action == files.Browse, reply } ok => if !ok then return fs.Offline

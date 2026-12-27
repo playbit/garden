@@ -97,46 +97,52 @@ fn mark slot int, ready ref views.Selection = {
   }
 }
 
--- The revision that the running commit decoded, whose record is yet to be
--- written. Whatever its result, nothing may find it here afterwards.
-type Recent = rec descriptor std.fs.BlobInfo, tips Tips
+-- The revision that the running commit assigns. Its record is yet to be
+-- written. Whatever the result, nothing may find it here afterwards.
+type Recent = rec stamp resolver.Stamp, descriptor std.fs.BlobInfo, tips Tips
 
 global recent opt Recent
 
 fn describe tips Tips, created int, modified int -> std.fs.BlobInfo = {
   let bytes = encode tips
-  let d = std.fs.blobinfo bytes.len created modified (sha256 bytes)
-  recent = Some Recent { d, tips }
-  d
+  std.fs.blobinfo bytes.len created modified (sha256 bytes)
 }
 
 -- The revision that a catalogue body names, or None for an ordinary file.
--- A body is either inline in the catalogue record that wrote it, or follows
--- from the save that advanced the branch. Files on a branch can hold any
--- bytes, so none of theirs is a revision.
-fn named d str -> opt Tips = {
-  let _, tips = recall d
+-- The event that assigned the body carried the bytes, inline or as a save's
+-- advance of its branch, or had seen an event that did, as a copy has. The
+-- answer is the same in whatever order records arrive. Files on a branch can
+-- hold any bytes, so none of theirs is a revision.
+-- Everybody knows the empty revision by its digest.
+fn named v ref resolver.Value -> opt Tips = {
+  let _, tips = recall v
   tips
 }
 
 -- False with nothing: the store could not read the body.
-fn recall d str -> bool, opt Tips = {
+fn recall v ref resolver.Value -> bool, opt Tips = {
+  let d = v.bytes
   if d.len != 64 || load int d 8 > SIZE then return true, None
-  if let r = recent then if blobs.same d r.descriptor then return true, Some r.tips
+  if let r = recent then if resolver.same v.stamp r.stamp then return true, Some r.tips
+  if blobs.same d[32..64] (sha256 "GRDNREV2") then return true, Some (buffer TIPS std.fs.Token)
+  let own = resolver.groupof publication.groups v.stamp
+  if own < 0 then return true, None
   for j in 0..history.len {
     let i = history.len - 1 - j
     let h = ref history[i]
-    if h.branch != 0 && blobs.same h.entry d then {
+    let advance = h.branch != 0 && blobs.same h.entry d
+    if !advance && !(h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor d) then continue
+    let slot = eventof h.stamp
+    if slot < 0 || slot != own && !resolver.sees (ref publication.groups[own]) slot publication.groups[slot].edit.stamp then continue
+    if advance then {
       var tips = buffer TIPS std.fs.Token
       push tips h.stamp
       return true, Some tips
     }
-    if h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor d then {
-      var bytes = arr SIZE byte
-      let n = load int d 8
-      if compact.read i 0 bytes[0..n] != blobs.Ok then return false, None
-      return true, parse bytes[0..n]
-    }
+    var bytes = arr SIZE byte
+    let n = load int d 8
+    if compact.read i 0 bytes[0..n] != blobs.Ok then return false, None
+    return true, parse bytes[0..n]
   }
   return true, None
 }
@@ -168,13 +174,117 @@ fn include bytes str, ready ref views.Selection -> std.fs.Status = {
   std.fs.Invalid
 }
 
+-- The catalogue event of a record.
+fn eventof t std.fs.Token -> int = {
+  for i in 0..publication.groups.len {
+    let s = publication.groups[i].edit.stamp
+    if collection.catalogued s && s.seq == t.serial | collection.CATALOG && s.replica[0] == t.epoch[0] && s.replica[1] == t.epoch[1] then return i
+  }
+  -1
+}
+
+-- Does an event in this group's past, or this group itself, close the file?
+fn closedin id int, group int -> bool = {
+  for i in 0..group + 1 {
+    let g = ref publication.groups[i]
+    if !collection.catalogued g.edit.stamp || i != group && !resolver.sees (ref publication.groups[group]) i g.edit.stamp then continue
+    for f in publication.facts[g.start..g.start + g.count] {
+      if f.op == resolver.Delete && f.id == id then return true
+    }
+  }
+  false
+}
+
+-- Is this group's assignment to a branch late? Somebody closed the branch,
+-- no close had seen the assignment, and no event that has seen it selects
+-- its saves again.
+fn latein id int, group int, tips Tips -> bool = {
+  var closed = false
+  let own = publication.groups[group].edit.stamp
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if i == group || !collection.catalogued g.edit.stamp then continue
+    for f in publication.facts[g.start..g.start + g.count] {
+      if f.op != resolver.Delete || f.id != id then continue
+      if resolver.sees g group own then return false
+      closed = true
+    }
+  }
+  if !closed then return false
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if i == group || !collection.catalogued g.edit.stamp || !resolver.sees g group own then continue
+    for k in g.start..g.start + g.count {
+      let f = ref publication.facts[k]
+      if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
+      if let next = named f.fields.body then {
+        var ready = views.pending publication.groups.len
+        for t in next { mark (slotof t) ready }
+        var all = true
+        for t in tips { if ready[slotof t] != resolver.Ready then all = false }
+        if all then return false
+      }
+    }
+  }
+  true
+}
+
+-- Does the entry have a body? A closed branch has none, also when it is still
+-- there as a folder.
+fn assigned id int -> bool = {
+  for h in projection.currentheads { if h.id == id then return true }
+  false
+}
+
+-- The first closed branch after this File ID that has late saves, and the
+-- revision they make up. One that needs more members than a revision holds
+-- comes in parts: once the first part has a branch, the rest is next.
+-- In the order of their names, so that every replica makes the same parts.
+fn late after int -> int, Tips = {
+  use std.fs
+  var id = 0
+  var tokens = buffer fs.Token
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if !collection.catalogued g.edit.stamp then continue
+    for k in g.start..g.start + g.count {
+      let f = ref publication.facts[k]
+      if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp || assigned f.id then continue
+      if let tips = named f.fields.body then {
+        if !latein f.id i tips then continue
+        if f.id != id then trim tokens
+        id = f.id
+        for t in tips {
+          push tokens t
+          var j = tokens.len - 1
+          while j > 0 && before t tokens[j - 1] {
+            tokens[j] = tokens[j - 1]
+            j = j - 1
+          }
+          tokens[j] = t
+        }
+      }
+    }
+  }
+  var part = buffer TIPS fs.Token
+  for i in 0..tokens.len {
+    var more = buffer fs.Token
+    for t in part { push more t }
+    push more tokens[i]
+    let status, tips = reduce more
+    if status == fs.Ok then part = tips
+  }
+  return id, part
+}
+
 -- Admit what every current assignment of a branch selects. False means
 -- that the entry has no assignment left or is not a branch.
 fn markentry heads view resolver.Head, id int, ready ref views.Selection -> bool = {
   var found = false
-  for h in heads {
+  for i in 0..heads.len {
+    let h = ref heads[i]
     if h.id != id then continue
-    if let tips = named h.body.bytes then {
+    if let tips = named h.body then {
       for t in tips {
         let slot = slotof t
         if slot < 0 then return false
@@ -186,7 +296,8 @@ fn markentry heads view resolver.Head, id int, ready ref views.Selection -> bool
   found
 }
 
--- An exact revision is one save, or the body some branch entry once had.
+-- An exact revision is one save, the body some branch entry once had, or
+-- the late saves of a closed branch.
 fn find digest std.fs.Digest -> opt Tips = {
   for i in 0..publication.groups.len {
     let s = publication.groups[i].edit.stamp
@@ -194,8 +305,18 @@ fn find digest std.fs.Digest -> opt Tips = {
     let bytes = single (publication.token s)
     if blobs.same (sha256 bytes) digest then return parse bytes
   }
-  for h in history {
-    if h.branch == 0 && h.bodyoffset > 0 && blobs.same h.info.descriptor[32..64] digest then return named h.info.descriptor
+  for i in 0..history.len {
+    let h = ref history[i]
+    if h.branch != 0 || h.bodyoffset == 0 || !blobs.same h.info.descriptor[32..64] digest || load int h.info.descriptor 8 > SIZE then continue
+    var bytes = arr SIZE byte
+    let n = load int h.info.descriptor 8
+    if compact.read i 0 bytes[0..n] == blobs.Ok then return parse bytes[0..n]
   }
-  None
+  var after = 0
+  loop {
+    let id, tips = late after
+    if id == 0 then return None
+    if blobs.same (sha256 (encode tips)) digest then return Some tips
+    after = id
+  }
 }

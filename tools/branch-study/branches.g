@@ -1,6 +1,6 @@
 -- What a branch costs on Garden's storage. KIND 0 is branches of one history
 -- (GRDNFIL9), 1 the older fork of a whole project (GRDNBRN1) and 2 the same
--- saves on a project with neither. Each step is one boot of one disk.
+-- saves on Main, with no other branch. Each step is one boot of one disk.
 -- branches.py sets KIND and SAVES.
 const KIND int = 0
 

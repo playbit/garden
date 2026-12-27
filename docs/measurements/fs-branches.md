@@ -7,6 +7,9 @@ took 12.0–18.7 ms against 10.1–10.7 ms, and 207–228 KiB written against
 173–198. Reopening costs what the project's whole history costs, and at 512
 saves that takes over two seconds, with branches or without.
 
+Every project has had Main since. A save there costs what a save on a branch
+costs, so the rows without branches are from before that, at `d3e0594f9`.
+
 This compares three ways of working on the same project:
 
 - **Branches** of one history, [GRDNFIL9](../store.md#projects-with-branches-grdnfil9).

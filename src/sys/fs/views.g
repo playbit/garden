@@ -115,11 +115,16 @@ fn rootrow -> buffer resolver.Row = {
   base
 }
 
--- Zero names the mounted filesystem, a File ID, one and 16 zero bytes a
--- branch, and any other digest an exact revision, which nothing can change.
-fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
+-- Zero names the mounted root, a File ID, one and 16 zero bytes a branch,
+-- and any other digest an exact revision, which nothing can change.
+fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   use std.fs
-  if blobs.same name (arr 32 byte) then {
+  var name = asked
+  let root = blobs.same name (arr 32 byte)
+  if collection.active && !collection.whole then {
+    if !root then return fs.Denied, -1
+    name = fs.branchview fs.MAIN
+  } else if root then {
     slots[0].sessions = slots[0].sessions + 1
     return fs.Ok, 0
   }
@@ -150,7 +155,7 @@ fn open name std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   assert slot > 0
   cached = 0
   if !project count ready rows heads then return fs.Damaged, -1
-  let nodes, bindings = tree.spare ()
+  let nodes, bindings = tree.spare 1
   if rows.len > nodes || rows.len > bindings then return fs.Full, -1
   next.root = tree.addnode slot 1
   slots[slot] = next
@@ -179,8 +184,7 @@ fn drop view int = {
   if cached == view then cached = 0
 }
 
--- Mount view zero again after the journal has become a collection, or has
--- failed to. Sessions that are open on it see that as one more change.
+-- Mount view zero again, now as the catalogue.
 fn remount = {
   drop 0
   publication.rows = rootrow ()
