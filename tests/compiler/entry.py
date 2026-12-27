@@ -2013,7 +2013,6 @@ def qualify(model_dir, scanners):
     stored += ("records",)
     frozen(catalog.FIRST, Path("src"), "tests.compiler.device.main")
     frozen(catalog.LOANS, Path("src"), "tests.display_lend.main")
-    frozen("driver", Path("src"), "tests.compiler.main")
     frozen("job", Path("src"), "tests.compiler.job.worker")
     frozen("job_caller", Path("src"), "tests.compiler.job.main")
     frozen("funded_parent", Path("src"), "tests.funded_parent.main")
@@ -2255,10 +2254,12 @@ fn main = {
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), error))
 
-    # The source and checked paths number the Packet and Event
-    # descriptors differently. Compare whole images across stages.
-    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.compiler.sized.main")
-    source_cases = {"compiler.sized": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
+    # The source and checked paths number some descriptors of these
+    # differently. Compare whole images across stages.
+    source_cases = {}
+    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main")):
+        root, pack, _, _ = snapshot.freeze(Path("src"), program)
+        source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
         source_cases.update(scalars)
@@ -2398,7 +2399,7 @@ fn main = {
                 assert binary == expected["hello", target]
 
         test.session(rebuild, parent=driver, batch=True)
-        del cases["driver"]
+        del source_cases["driver"]
         print("source-built driver linked hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = home / "job_caller.bin"
