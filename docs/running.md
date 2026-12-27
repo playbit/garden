@@ -696,13 +696,78 @@ shows the latest source, including a change that A hasn't installed.
 Selecting an image never copies a profile or rolls back a ref. The
 selector verifies the chosen image independently of the other one.
 
-These are one-shot trials. Neither `config.txt` nor the original profiles
-change. A normal boot still uses the original, isolated profile.
-`restore` leaves the shared data in place. Keep both images and the
+These are one-shot trials. A normal boot still uses the original,
+isolated profile until the first adoption. Keep both images and the
 shared profile together. Never strip its [header](store.md#shared-pi-desktops)
 or open the inner volume with an older collector. To exercise the bank
 transitions in disposable Mac guests after building, run
-`python3 tests/pi5-shared.py`.
+`python3 tests/pi5-shared.py`. The reset and evidence checks run with
+`python3 tests/pi5-upgrade.py`.
+
+#### Make a shared foundation permanent
+
+Use the matching build and the [Debug Probe](pi5.md#debug-probe-and-kvm)
+for this supervised step. Start a new capture before each trial. Arming
+a bank gives it a new trial ID. Keep the capture private.
+
+1. From Pi OS run `python3 host/pi5/shared.py a`, then
+   `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired trial
+   within three minutes. Check Home, touch and your edits.
+2. In Sources, open Garden → Refs → main. Choose a program that has
+   not been compiled here yet and use **Run Snapshot**. Check its window.
+   For example, try balloons. Save this single boot through
+   the sample launch as `a.uart`. A cache hit will not pass review.
+3. Return directly to Pi OS with the power button or paired reboot.
+   Review the exact program you started. Review reads a private copy of
+   the store in a fresh VM, checks the running selection against the
+   capture and prints a token. Check the image digest and root before
+   adopting. Reuse the same capture and replace TOKEN below.
+
+```sh
+background=1 python3 host/pi5/shared.py review a a.uart balloons.main
+background=1 python3 host/pi5/shared.py adopt a a.uart balloons.main TOKEN
+ssh rpi5.local 'sudo -n reboot'
+```
+
+Adoption repeats the checks, including the post-trial store digest,
+both firmware choices and the profile key. It disarms the one-shot
+trial before publishing the new default. The UART log is evidence
+provided by a trusted operator. Keep the card under your control.
+The Pi needs no Mac for ordinary startups or failure recovery.
+
+Repeat for B with a new capture and another fresh program such as
+`tide_clock.main`. The first adoption establishes the shared baseline.
+A reset during the first trial returns to Pi OS. The original default remains
+available on the next ordinary boot. Once A is established, the Pi
+sends an unsuccessful B trial back to A. After B is adopted, it retains
+A for one automatic fallback. The same rules apply with A and B reversed.
+
+```mermaid
+flowchart LR
+  T[One-shot B] -->|Reset before adoption| A[Confirmed A]
+  T -->|Clean exit| OS[Pi OS]
+  OS -->|Review and adopt B| B[Default B]
+  B -->|Failure reset| A
+  B -->|Clean exit| OS
+  A -->|Clean exit or second failure| OS
+```
+
+A plain warm reset carries the firmware marker. A trial with a shared
+default sets 72 to return to that default. An adopted pair sets 73 for the retained image,
+and a fallback sets 71 for Pi OS. A deliberate halt requests tryboot
+and all three markers select Pi OS there. The startup menu still offers
+Pi OS. Desktop retries within a foundation keep their existing policy.
+A shared boot which never reaches a second page flip gets a 20-second
+deadline from cell startup. A reset does not rewrite the default.
+A later cold start retries the adopted foundation. To change it, trial
+and adopt the retained bank or [restore Pi OS](#standalone-pi-5-and-recovery).
+`shared.py restore` only disarms a trial. It leaves the shared store
+and the selected default in place.
+
+An early firmware hang may require a manual reset. Removing power clears
+the marker. A broken card, a failure before the marker is set, or
+incompatible data can still require the saved Pi OS configuration and
+a backup. Keep `garden/pi-os.txt` and the original images intact.
 
 ### Pi 5 serial console
 

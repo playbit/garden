@@ -1,9 +1,10 @@
-"""Supervised trials of two compatible installed Pi images on one private copy."""
+"""Trial and adopt two compatible Pi images with one shared profile."""
 import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -85,6 +86,32 @@ def upload(profile, source, original):
         require(process.wait() == 0, "Shared staging failed")
 
 
+def review(profile, name, capture, program, approval):
+    data = json.loads(upgrade.download(profile, "shared-inspect-" + name, (1 << 30) + 8192))
+    require(digest(profile / "disk.img") == data["copy"], "Trial copy changed")
+    command = data["command"]
+    image = command.split(" desktop=")[-1].split()[0]
+    log = Path(capture).read_text(errors="replace")
+    root = re.search(r"bedrock: boot: the root (" + upgrade.sha + r") in slot current, declared good", log)
+    require(root, "Missing confirmed desktop")
+    with upgrade.machine(profile, installed=True, desktop=image) as (garden, _):
+        selected = upgrade.selection(garden("roots"), root[1], True)
+        require(selected["bedrock"] == digest(upgrade.build / "bedrock")
+                and selected["init"] == digest(upgrade.build / "apps/init.bin"), "Different foundation")
+        require(re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\.main", program),
+                "Expected the name of the sample's main function")
+        code = garden("src", "hash", "main", program).split()[1]
+        upgrade.check_boot(log, selected, code, command, name, data["reset"], program.split(".")[-2])
+    payload = json.dumps(data, sort_keys=True).encode()
+    token = hashlib.sha256(payload).hexdigest()
+    print("Reviewed", name.upper(), image, "root", selected["root"])
+    if approval is None:
+        print("To adopt this selection, supply", token)
+        return
+    require(approval == token, "The reviewed selection changed")
+    subprocess.run(upgrade.remote("shared-adopt-" + name), input=payload, check=True)
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     if len(sys.argv) == 5 and sys.argv[1] == "stage" and sys.argv[2] in ("a", "b"):
@@ -98,5 +125,12 @@ if __name__ == "__main__":
             upload(profile, sys.argv[2], original)
     elif len(sys.argv) == 2 and sys.argv[1] in ("a", "b", "restore"):
         subprocess.run(upgrade.remote("shared-" + sys.argv[1]), check=True)
+    elif ((len(sys.argv) == 5 and sys.argv[1] == "review") or
+          (len(sys.argv) == 6 and sys.argv[1] == "adopt")) and sys.argv[2] in ("a", "b"):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp).resolve()
+            require(not profile.is_relative_to(Path.cwd()), "Use a private directory outside the checkout")
+            review(profile, *sys.argv[2:5], sys.argv[5] if len(sys.argv) == 6 else None)
     else:
-        raise SystemExit("Expected stage SOURCE_BANK IMAGE_A IMAGE_B, a, b or restore")
+        raise SystemExit("Expected stage SOURCE_BANK IMAGE_A IMAGE_B, a, b, restore, "
+                         "review BANK UART PROGRAM or adopt BANK UART PROGRAM TOKEN")

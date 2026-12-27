@@ -156,11 +156,11 @@ def remote(action):
             shlex.join(["sudo", "-n", "python3", "-c", script, action])]
 
 
-def download(profile, action):
+def download(profile, action, disk_size=1 << 30):
     with subprocess.Popen(remote(action), stdout=subprocess.PIPE) as process:
         header = process.stdout.readline(4096).strip()
         with gzip.GzipFile(fileobj=process.stdout) as stream:
-            for name, size in (("build-cache.key", 32), ("disk.img", 1 << 30)):
+            for name, size in (("build-cache.key", 32), ("disk.img", disk_size)):
                 with (profile / name).open("xb") as out:
                     while size:
                         data = stream.read(min(size, 1 << 20))
@@ -220,24 +220,41 @@ def stage(profile, image):
         require(process.wait() == 0, "Upgrade staging failed")
 
 
-def check_boot(log, selected, frame, command):
+def check_boot(log, selected, code, command, shared=None, reset=71, sample="frame"):
     # A trusted operator supplies the physical debug probe's capture.
-    # Check one continuous boot through starting the compiled frame sample.
+    # Check one continuous boot through starting the compiled sample.
     require(log.count("RPi: BOOTSYS") == 1 and log.count("bedrock: this is Bedrock ") == 1
             and log.count("bedrock: boot: the root ") == 1,
             "Expected one boot without restart or fallback")
-    require(re.search(r" garden_trial=[0-9a-f]{32}$", command), "Missing trial ID")
+    printed = f"'{command}'"
+    if shared:
+        # Pi firmware truncates the diagnostic at the end of a long line.
+        # Put the challenge first. Only the desktop digest can be cut short,
+        # and Bedrock must report that digest in full after opening the disk.
+        require(re.match(r"garden_trial=[0-9a-f]{32} ", command), "Missing shared trial ID")
+        prefix, _, identity = command.rpartition(" desktop=")
+        require(re.fullmatch(sha, identity), "Missing desktop identity")
+        line = re.search(r"'" + re.escape(prefix + " desktop=") + r"[0-9a-f]*'?(?=\r?$)", log, re.M)
+        require(line and printed.startswith(line[0]), "Wrong shared trial command")
+        printed = line[0]
+    else:
+        require(re.search(r" garden_trial=[0-9a-f]{32}$", command), "Missing trial ID")
+    bank = "garden-shared-" + shared if shared else "garden-b"
+    filename = "trial.txt" if shared else "garden.txt"
     steps = [
-        "Read tryboot.txt", "Loading 'garden-b/garden.cpio'",
-        "Read command line from file 'garden-b/garden.txt':", f"'{command}'",
-        "Loading 'garden-b/garden8.img'", "set_reboot_arg1 47", "Booting Linux",
+        "Read tryboot.txt", f"Loading '{bank}/garden.cpio'",
+        f"Read command line from file '{bank}/{filename}':", printed,
+        f"Loading '{bank}/garden8.img'", f"set_reboot_arg1 {reset:x}", "Booting Linux",
         f"bedrock: this is Bedrock {selected['bedrock']}, /init",
+    ]
+    if shared:
+        steps.append(f"bedrock: shared desktop {identity} {shared.upper()}")
+    steps += [
         f"the root {selected['root']} in slot current, declared good",
         f"its Bedrock {selected['bedrock']},", f"its init {selected['init']},",
         f"G root code {selected['code']}, binary {selected['binary']}",
         "home: on screen", "panel: KMS frame 1,", "panel: KMS frame 2,",
-        f"native: build {frame} ", "native us parse ",
-        ".starter.frame,", "home: no gateway on the line: the sample's data", "home: on screen",
+        f"native: build {code} ", "native us parse ",
     ]
     offset = 0
     for step in steps:
@@ -246,12 +263,23 @@ def check_boot(log, selected, frame, command):
         offset = pos + len(step)
     # The presenter logs after acknowledging scanout. Init can report
     # readiness on either side of those lines.
-    before, job = log.split(f"native: build {frame} ", 1)
+    before, job = log.split(f"native: build {code} ", 1)
     require("init: G root ready" in before, "Missing desktop readiness")
     job = job.split("native: build ", 1)[0]
     result = re.search(r"native us parse .* bytes (\d+)", job)
-    require(result and f".starter.frame, {result[1]} bytes" in log,
-            "Missing compiler output for the frame sample")
+    require(result, "Missing compiler output")
+    # The launcher prints #0 for a program with no embedded cell name.
+    # Match the exact code hash above and the resulting size after compilation.
+    launched = f".starter.{sample}, {result[1]} bytes"
+    if shared and launched not in log[offset:]:
+        launched = f".starter#0, {result[1]} bytes"
+    start = log.find(launched, offset)
+    require(start >= 0, "Missing launch of the compiled sample")
+    if sample == "frame":
+        shown = log.find("home: no gateway on the line: the sample's data", start)
+        require(shown >= 0 and "home: on screen" in log[shown:], "Missing frame sample")
+    else:
+        require("compositor: client cell " in log[start:], "Missing sample window")
 
 
 def review(profile, capture, approval):
