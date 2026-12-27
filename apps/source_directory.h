@@ -166,21 +166,25 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
     if (!graph_begin(g) || !directory_read(g, f, &dir))
         return graph_end(g, 2);
     int status = graph_derive(g, q->name, directory_load, &dir, root);
+    if (!status && q->flags & SOURCE_LINK) {
+        uint32_t d = names_full(g->ck, q->name);
+        if (!d || g->ck->defs[d].kind != D_FN) {
+            out_put3(g->err, "source: ", q->name, " is not a program\n");
+            status = 2;
+        }
+    }
     graph_end(g, status);
     if (status)
         return status;
     if (q->flags & SOURCE_LINK) {
         /* START binds the artwork in this gateway turn, before COLLECT can
-         * reach it. The selection's objects stay as an unpinned cache. */
+         * reach it. The definitions stay as an unpinned cache. The artwork
+         * is a local put, which nothing removes (docs/blobs.md). */
         char              name[DEF_STR_MAX];
         enum share_result walked =
             graph_begin(g) ? share_walk(g, root, &closure, name) : SHARE_ERROR;
         graph_end(g, 0);
-        if (walked != SHARE_OK) {
-            out_put(g->err, "source: the selected definition is not a program\n");
-            return 2;
-        }
-        if (closure.assets.count && !hold_directory_assets(&closure.assets))
+        if (walked != SHARE_OK || (closure.assets.count && !hold_directory_assets(&closure.assets)))
             return 2;
         return source_build(g, q, NULL, root);
     }
