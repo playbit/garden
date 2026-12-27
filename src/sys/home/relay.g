@@ -16,7 +16,9 @@ const RUN int = 1
 const ASKED int = 8 + 272 + 1376 + std.gateway.NAMESPACE_MAX
 
 const ANSWERED int = 4194304
-const FAILED int = -1
+
+-- No answer came. The gateway's own refusals are nearer to zero.
+const FAILED int = -1000
 
 -- ---- In the cell ----
 
@@ -156,7 +158,13 @@ fn copied asked Asked -> opt cap Memory = {
   let bytes = map slice byte theirs
   if q.size < 1 || q.size > ASKED || q.size > bytes.len then return None
   let own = try memcreate (pages q.size)
-  if memwrite own 0 bytes[0..q.size] then Some own else None
+  var pos = 0
+  while pos < q.size {
+    let end = look.min q.size (pos + 65536)
+    if !memwrite own pos bytes[pos..end] then return None
+    pos = end
+  }
+  Some own
 }
 
 fn allowable i int -> bool = {

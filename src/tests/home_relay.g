@@ -7,11 +7,21 @@ fn asks i int, message str -> bool = {
   use sys.home.relay
   let size = message.len
   let memory = try memcreate (relay.pages size)
-  assert memwrite memory 0 message
+  var pos = 0
+  while pos < size {
+    let end = sys.home.look.min size (pos + 65536)
+    assert memwrite memory pos message[pos..end]
+    pos = end
+  }
   relay.slots[i] = relay.Slot { }
   relay.take i (Some relay.Asked { Some memory, size })
   let owed = relay.slots[i].owed
   assert relay.slots[i].busy == owed
+  if owed then {
+    let m = try relay.question i
+    let copied = map slice byte m
+    assert std.ap.equal copied[0..size] message
+  }
   owed
 }
 
@@ -37,6 +47,9 @@ fn main = {
   let start = gateway.preview "weather.main" text digest 0
   assert asks relay.REVIEW review && asks relay.RUN review
   assert asks relay.RUN start && !asks relay.REVIEW start
+  var long = buffer byte
+  for i in 0..gateway.NAMESPACE_MAX { push long (byte (i % 251)) }
+  assert asks relay.REVIEW (gateway.review long digest 0)
   var two = copy review[0..review.len]
   var out = buffer byte
   for b in two { push out b }
