@@ -1,4 +1,4 @@
--- run: garden:1/branch/7/100/E1q2BhfCHU9MojrfvT7uZu
+-- run: garden:1/branch/9223372036854775807/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: garden:1/branch/12/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: garden:1/revision/ELEP5yHwhGUtCdYZ9o3WocA3pUHMJciK6JCtckqu6ijS/100/E1q2BhfCHU9MojrfvT7uZu
 -- run: home_links: ok
@@ -78,7 +78,7 @@ fn main = {
   let project = try decode arr 16 byte "identity-project"
   let revision = sha256 "R100"
   let grants, _ = channel fs.Attach 1
-  let main = views.admit { filesystem = project, branch = 7 } "Weather" "Main" fs.Root { clone grants }
+  let main = views.admit { filesystem = project, branch = fs.MAIN } "Weather" "Main" fs.Root { clone grants }
   let draft = views.admit { filesystem = project, branch = 12 } "Weather" "Draft" fs.Root { clone grants }
   let pin = views.admit { filesystem = project, revision = revision } "Weather" "R100" fs.Root { clone grants }
   assert main == 1 && draft == 2 && pin == 3 && views.exact pin && !views.exact draft

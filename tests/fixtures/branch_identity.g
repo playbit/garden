@@ -547,7 +547,7 @@ fn trial named bool = {
   var r = root MAIN
   var s = fs_client.connected (ref r)
   if d.stage == 0 then {
-    seed (ref s) (ref r) { }
+    seed (ref s) (ref r) (arr 32 byte)
     let status, digest = fs.branch.prefix fs.history.len
     assert status == std.fs.Ok
     d.base = digest

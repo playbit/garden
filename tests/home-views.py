@@ -65,7 +65,7 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    for name in ("home_views", "home_review", "fs-store/fs_prefix_fork"):
+    for name in ("home_views", "home_projects", "home_review", "fs-store/fs_prefix_fork"):
         shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
     toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
 
@@ -296,6 +296,8 @@ def first(shot):
 
 def second(blank, drawn, shot):
     outline("File Systems", "Cove", "Draft")
+    # Draft's conversation is read first, and Main is still listed above it.
+    wait('"Cove"[\\s\\S]*?"Main"[\\s\\S]*?"Draft"')
     click("Rename...")
     wait('"Rename this branch for everyone"')
     command(30)
@@ -396,9 +398,11 @@ def run(doc, name, scenario, own=("programs/sketch/window.g.bin",)):
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, (name + ".main", "home_views.project", name + ".person"))
+                built = pool.map(compile, (name + ".main", "home_views.project", name + ".person", "home_projects.main"))
                 prepare(Path(tmp))
-                launcher, project, person = built
+                launcher, project, person, lists = built
+            log = subprocess.run(["./run.sh", "incognito=1", lists], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
+            assert "home_projects: ok" in log, log[-2000:]
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", project.removeprefix("_build/"), person.removeprefix("_build/"),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
