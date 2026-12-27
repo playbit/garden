@@ -194,9 +194,9 @@ fn given grants ref arr GRANTS Grant, i int -> bool = {
 
 -- The descriptor of these contents, if the record in this slot brought them
 -- or builds on a save that did, for a branch to be complete. The peer needs
--- that save before this record, and a grant for it too. A rename repeats a
--- descriptor that another save brought. The record's own are the likely
--- question.
+-- that save before this record, and a grant for it too. A rename or a new
+-- type repeats a descriptor that another save brought, and gives nothing. The
+-- record's own are the likely question.
 fn named grants ref arr GRANTS Grant, slot int, id std.fs.Digest -> opt std.fs.BlobInfo = {
   var needs = views.Groups { }
   for i in 0..publication.groups.len {
@@ -214,9 +214,10 @@ fn named grants ref arr GRANTS Grant, slot int, id std.fs.Digest -> opt std.fs.B
     let j = publication.groups.len - 1 - i
     if !retention.has (ref needs) j then continue
     let g = ref publication.groups[j]
-    for f in publication.facts[g.start..g.start + g.count] {
+    for k in g.start..g.start + g.count {
+      let f = ref publication.facts[k]
       let bytes = f.fields.body.bytes
-      if f.op != resolver.Move && bytes.len == blobs.HEADER && blobs.same (sha256 bytes) id && given grants j then return decode std.fs.BlobInfo bytes
+      if retention.brought g f && blobs.same (sha256 bytes) id && given grants j then return decode std.fs.BlobInfo bytes
     }
   }
   None

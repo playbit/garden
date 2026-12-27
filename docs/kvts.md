@@ -239,7 +239,8 @@ A record is one `GRDNFIL7`. In a project a new record is a
 A v8 payload carries the contents of its file. Records from before projects had
 branches travel unchanged, as `GRDNFIL7` or
 [`GRDNFIL8`](store.md#inline-plain-project-close-grdnfil8). A send grant hands
-over the contents of every file its records name.
+over the contents that its records brought. One that only renames a file or
+sets its type brought none.
 
 **Connect.** A transport sends raw byte 253 (restart) and a 16-byte connection
 ID, each byte as two nibbles, high first. It sends them again after 1 second,

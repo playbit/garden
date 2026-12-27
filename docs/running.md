@@ -3550,7 +3550,7 @@ pulling. Name an earlier mount, or a third person whose edits this link
 relays, by those digits on both sides. The value holds 231 bytes. Use fresh
 disjoint birth ranges on writable boots. Only the receiving end checks the
 range: a send grant hands over every record of its writer in the scope, with
-the contents that the record names. The trusted host chooses both ports and
+the contents that the record brought. The trusted host chooses both ports and
 grants. When both ends have nothing left to send, each transport prints
 `fspeer: in step` with the records that wait and those refused. A record that
 keeps waiting follows a save whose writer no grant names, usually an earlier

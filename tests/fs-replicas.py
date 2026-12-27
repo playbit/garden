@@ -350,7 +350,9 @@ def halfway(tmp, alice, ben, first, programs, unclosed):
     # She has the rest from Alice. The boot line has no room to name it again.
     dora.authors = dict(source.authors)
     unnamed = ({"send": ()}, {"pull": ()})
+    before = len(away.sent)
     logs = link(dora, away, None, None, only=unnamed, left=None)
+    assert len(away.sent) - before < 1 << 20, "contents of an unnamed writer left"
     assert "needs contents that are not here or not granted" in logs[1], logs[1][-3000:]
     link(dora, away, None, None, only=unnamed, again=((), first))
     dora.alone(programs[10])
