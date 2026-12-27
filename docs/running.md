@@ -2320,8 +2320,8 @@ restarts, migrations, model admission and Home. It compares normalized
 benchmark and model output, panel checks, frame hashes and Sketch pixels
 across targets. See the separate reports in
 `_build/native/corpus/{,web/}results.json`. Executed cases also count as
-linked. Four build refusals compare complete diagnostics for a loan
-across cells, two persistent program launches and the 65th stack.
+linked. Three build refusals compare complete diagnostics for a loan
+across cells and two persistent program launches.
 The raw frontend comparison below covers check-only inputs.
 
 Both profiles use the Mac runner. The web runs use the private browser
