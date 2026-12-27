@@ -81,11 +81,11 @@ Save it as `tests/one_cell.g` in a disposable copy of `src` and run
 
 | Definition | Stacks |
 |---|--:|
-| `check` | CHECKN |
-| `window` | WINDOWN |
-| `both` | refused, `E026` at BOTHN of 64 |
+| `check` | 63 |
+| `window` | 16 |
+| `both` | refused, `E026` at 69 of 64 |
 
-In the check, 26 are `check_root`'s own buffers and 10 `check_unit`'s.
+The three counts are of `c2d905eb7` with this change. In the check, 26 are `check_root`'s own buffers and 10 `check_unit`'s.
 When slots follow live values, measure the second row again in a real
 editor. Count bytes, resident memory and the longest check that a person
 would wait for, and weigh them against what a fault would cost.
