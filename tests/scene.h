@@ -180,7 +180,7 @@ struct scene_msg_pointer { /* 48 bytes */
     float    value;        /* WHEEL: how far, in units, positive away (docs/m5.md 4) */
     uint32_t buttons;      /* the buttons held, a bit per SYS_BUTTON_* */
     uint64_t time_ns;      /* Bedrock's time of the record */
-    uint32_t flags;        /* DOWN, UP: SYS_BUTTON_WRITTEN or zero */
+    uint32_t flags;        /* DOWN, UP: SYS_BUTTON_WRITTEN once a program had a button in this grab */
     uint32_t reserved;
 };
 

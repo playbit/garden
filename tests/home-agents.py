@@ -15,9 +15,10 @@ from desktop.recovery import wait
 project = import_module("home-project")
 BUILD, ROOT = project.BUILD, project.ROOT
 project.CODES.update({",": (51, False), ".": (52, False)})
-# When a person's press comes, in milliseconds from Bedrock's start. Home has
-# to show the branch's page by then.
-PRESS = 25000
+# When a person presses, in milliseconds from Bedrock's start, and how long
+# after that again. Home has to show the branch's page by then.
+PRESS, GAP = 25000, 8000
+IGNORED = "home: only a person can press Let Agents Edit"
 STOPPED = "the person does not let agents edit this branch"
 
 
@@ -82,21 +83,31 @@ def allow(d, name):
     button = lambda tree: d.place(tree, "Let Agents Edit")
     page(d, name)
     d.click("Let Agents Edit")
-    wait(lambda: "home: only a person can press Let Agents Edit" in d.log(), "the ignored press")
+    wait(lambda: IGNORED in d.log(), "the ignored press")
     at = button(d("tree"))
     assert at and '"Stop Agents"' not in d("tree")
     assert ": fault" not in d.log(), d.log()[-3000:]
     d.halt()
     script = BUILD / (d.name + ".input")
     x, y = map(round, at)
-    script.write_text(f"{PRESS} move {x} {y}\n{PRESS + 100} down left\n{PRESS + 200} up left\n")
+    events = "move 640 600", "down left", f"move {x} {y}", "up left"
+    late = f"move {x} {y}", "down left", "up left"
+    script.write_text("".join(f"{at + 100 * i} {event}\n" for at, some in ((PRESS, events), (PRESS + GAP, late))
+                              for i, event in enumerate(some)))
     try:
         d.boot(f"input={script.relative_to(ROOT)}")
         d.outline("File Systems", "Weather")
         page(d, name)
         d.see('"Let Agents Edit"')
         assert button(d("tree")) == at, "the button is not where the person will press"
-        d.see('"Stop Agents"', PRESS / 1000 + 10)
+        # While an agent holds another button there, the button gets what the
+        # person presses elsewhere.
+        d("input", f"move {x} {y}", "down right")
+        assert IGNORED not in d.log(), "the person pressed before the agent did"
+        wait(lambda: IGNORED in d.log(), "a person's click that an agent led to the button", PRESS / 1000)
+        assert '"Stop Agents"' not in d("tree")
+        d("input", "up right")
+        d.see('"Stop Agents"', GAP / 1000 + 10)
         d.shot("pressed")
         d.halt()
     finally:

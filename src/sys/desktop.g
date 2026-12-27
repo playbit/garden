@@ -502,6 +502,12 @@ global buttonsheld u32 = 0
 -- whatever a second button took hold of meanwhile.
 global buttonstold u32 = 0
 
+-- sys.BUTTON_WRITTEN once a program pressed or let go any button of this
+-- grab. The grab gets every press until all buttons are up, wherever the
+-- pointer is, so a program that holds one button can lead a person's press
+-- here. The rest of the grab is then the program's too.
+global grabwritten u32 = 0
+
 -- The display's scale: halves of a pixel to a unit, HALVES_MIN to
 -- HALVES_MAX, which Command with = or - steps (scalekey). It starts at
 -- 2 on the Display, and at as many as the screen has to a point on a
@@ -1623,6 +1629,7 @@ fn input c ref Caps, r InputRecord = {
       let free = grab.slot < 0
       if free then {
         buttonstold = 0
+        grabwritten = 0
         grab = host.pick pointerx pointery (-1)
         if host.chain () && !grab.above then {
           grab = host.Hit { slot = -1 }
@@ -1636,7 +1643,8 @@ fn input c ref Caps, r InputRecord = {
         barpress ()
       }
       if grab.slot >= 0 then buttonstold = buttonstold | u32 1 << r.code
-      pointer c grab scene.PointerDown r.code 0 r.time r.gesture
+      grabwritten = grabwritten | r.gesture
+      pointer c grab scene.PointerDown r.code 0 r.time grabwritten
       restate ()
       rebar ()
     } else {
@@ -1649,7 +1657,8 @@ fn input c ref Caps, r InputRecord = {
         return
       }
       if r.code == scene.BUTTON_LEFT then barheld = false
-      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time r.gesture
+      grabwritten = grabwritten | r.gesture
+      if buttonstold & u32 1 << r.code != 0 then pointer c grab scene.PointerUp r.code 0 r.time grabwritten
       buttonstold = buttonstold & (0xFFFFFFFF ^ u32 1 << r.code)
       if buttonsheld == 0 then {
         grab = host.Hit { slot = -1 }

@@ -378,8 +378,8 @@ type Box = rec
 -- reads the button's down to the one that reads its up, through those
 -- between that read the keys typed meanwhile; and whether the click this
 -- description reads is on it, the clicks after that one waiting. written
--- says that a program made some of that click, as an agent does, for a
--- press that only a person may give.
+-- says that a program had a hand in that click (scene.Pointer), as an
+-- agent does, for a press that only a person may give.
 type Press = rec
   hovered bool,
   held bool,
@@ -3242,7 +3242,7 @@ global hover u64 = 0
 global held u64 = 0
 global click u64 = 0
 
--- Whether a program made some of click.
+-- Whether a program had a hand in click.
 global clickwritten bool = false
 
 global focus u64 = 0
@@ -3281,9 +3281,6 @@ global keysread bool = false
 -- order from the inputs (readinputs).
 global down u64 = 0
 
--- Whether a program made that press, or any that came before its release.
-global downwritten bool = false
-
 type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInput#3 | MoveInput#4 | ComposeInput#5
 
 -- What no description has read yet: a key, and its time by the key's
@@ -3291,7 +3288,7 @@ type InputKind = enum#u32 KeyInput#0 | PressInput#1 | ReleaseInput#2 | EndedInpu
 -- in its box, in units, and clicks how many presses in a row this is,
 -- for a field; the pointer moved to x, y with the button held on a
 -- field, owner its key; the button up, owner the press's key when it
--- is a click, else 0, and written whether a program made some of it; or
+-- is a click, else 0, and written whether a program had a hand in it; or
 -- a menu the compositor ended, owner its key.
 type Input = rec
   kind InputKind,
@@ -3462,7 +3459,6 @@ fn pointer p scene.Pointer = {
     lasttime = p.time
     lastx = p.x
     lasty = p.y
-    downwritten = p.flags != 0 || down != 0 && downwritten
     let before = inputn
     enqueue { kind = PressInput, owner = owner, modifiers = modifiers, x = p.x, y = p.y, clicks = clicks } 2
     if inputn > before then down = owner
@@ -3470,7 +3466,7 @@ fn pointer p scene.Pointer = {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h
     let clicked = down == owner && inside
     down = 0
-    enqueue { kind = ReleaseInput, owner = (if clicked then owner else 0), written = downwritten || p.flags != 0 } 1
+    enqueue { kind = ReleaseInput, owner = (if clicked then owner else 0), written = p.flags != 0 } 1
   }
 }
 

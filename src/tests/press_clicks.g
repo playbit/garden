@@ -20,8 +20,9 @@
 -- at its left edge and then at its right, put the caret where one click
 -- at the right edge does: the second lands on the text as shown, not as
 -- the first click scrolled it. 127 keys and a click leave no press
--- held either. A click that a program made any of, as an agent does with
--- INPUT_WRITE, says so (written), and the person's after it does not.
+-- held either. A click whose release says that a program had a hand in it,
+-- as an agent has with INPUT_WRITE, says so (written), and the person's
+-- after it does not.
 -- No compositor:
 -- ./run.sh incognito=1 _build/tests/press_clicks.g.bin
 -- run: press_clicks: next frame: 1 click, due true
@@ -41,7 +42,7 @@
 -- run: press_clicks: 63 clicks, x, a click: 63 clicked, held false, due false
 -- run: ui: more than 128 button presses, releases and keys wait for a description: the rest are lost
 -- run: press_clicks: 127 keys, then a click: held false, due false
--- run: press_clicks: written clicks: 010111100
+-- run: press_clicks: written clicks: 01010
 
 global button u32
 global fielda u32
@@ -106,40 +107,28 @@ fn main = {
   writing ()
 }
 
--- Clicks by a person and by a program, and the two in one: a digit each,
--- 1 for one that says a program made some of it. A press that a person adds
--- while a program holds the button is still the program's.
--- Both wait for one description.
+-- Clicks by a person and by a program, each alone and then the two before
+-- one description: 1 for one that says a program had a hand in it. The
+-- desktop decides which do, and says so on the release.
 fn writing = {
-  use std.scene
   print "press_clicks: written clicks: "
   said = true
   click button
   settle ()
-  by button scene.PointerDown true
-  by button scene.PointerUp true
+  written button
   settle ()
   click button
-  settle ()
-  by button scene.PointerDown true
-  pointer button scene.PointerUp
-  settle ()
-  pointer button scene.PointerDown
-  by button scene.PointerUp true
-  settle ()
-  by button scene.PointerDown true
-  pointer button scene.PointerDown
-  pointer button scene.PointerUp
-  settle ()
-  by button scene.PointerDown true
-  by button scene.PointerUp true
-  click button
-  settle ()
+  written button
   click button
   settle ()
   print "\n"
   assert std.ui.held == 0
   said = false
+}
+
+fn written node u32 = {
+  by node std.scene.PointerDown true
+  by node std.scene.PointerUp true
 }
 
 -- Two fields and a key, before one description, in three orders; a key
