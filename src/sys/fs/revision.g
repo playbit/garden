@@ -236,44 +236,57 @@ fn assigned id int -> bool = {
   false
 }
 
+-- The revision that this fact gave a branch that was closed without it.
+fn lateat group int, f ref resolver.Fact -> opt Tips = {
+  if f.op == resolver.Delete || !resolver.same f.fields.body.stamp publication.groups[group].edit.stamp || assigned f.id then return None
+  if let tips = named f.fields.body then if latein f.id group tips then return Some tips
+  None
+}
+
+-- Add a token unless the revision has as many members as one can hold.
+fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token = {
+  var more = buffer std.fs.Token
+  for p in part { push more p }
+  push more t
+  let status, tips = reduce more
+  if status == std.fs.Ok then part = tips
+}
+
 -- The first closed branch after this File ID that has late saves, and the
 -- revision they make up. One that needs more members than a revision holds
 -- comes in parts: once the first part has a branch, the rest is next.
 -- In the order of their names, so that every replica makes the same parts.
 fn late after int -> int, Tips = {
-  use std.fs
   var id = 0
-  var tokens = buffer fs.Token
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
     if !collection.catalogued g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
-      if f.op == resolver.Delete || f.id <= after || id != 0 && f.id > id || !resolver.same f.fields.body.stamp g.edit.stamp || assigned f.id then continue
-      if let tips = named f.fields.body then {
-        if !latein f.id i tips then continue
-        if f.id != id then tokens = buffer fs.Token
-        id = f.id
-        for t in tips {
-          push tokens t
-          var j = tokens.len - 1
-          while j > 0 && before t tokens[j - 1] {
-            tokens[j] = tokens[j - 1]
-            j = j - 1
-          }
-          tokens[j] = t
+      if f.id <= after || id != 0 && f.id >= id then continue
+      if let _ = lateat i f then id = f.id
+    }
+  }
+  var tokens = buffer std.fs.Token
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if id == 0 || !collection.catalogued g.edit.stamp then continue
+    for k in g.start..g.start + g.count {
+      let f = ref publication.facts[k]
+      if f.id != id then continue
+      if let tips = lateat i f then for t in tips {
+        push tokens t
+        var j = tokens.len - 1
+        while j > 0 && before t tokens[j - 1] {
+          tokens[j] = tokens[j - 1]
+          j = j - 1
         }
+        tokens[j] = t
       }
     }
   }
-  var part = buffer TIPS fs.Token
-  for i in 0..tokens.len {
-    var more = buffer fs.Token
-    for t in part { push more t }
-    push more tokens[i]
-    let status, tips = reduce more
-    if status == fs.Ok then part = tips
-  }
+  var part = buffer TIPS std.fs.Token
+  for i in 0..tokens.len { grow part tokens[i] }
   return id, part
 }
 
