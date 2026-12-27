@@ -14,7 +14,7 @@ $(TRIAL)/clone.cpio: $(TRIAL)/clone.o $(TRIAL)/clone_rights.o
 $(TRIAL)/lookup.cpio: $(TRIAL)/lookup.o $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o
 $(TRIAL)/clone_check.cpio $(TRIAL)/reserve.cpio: $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o $(TRIAL)/clone_rights.o
 $(TRIAL)/clone_check.cpio: $(TRIAL)/clone_check.o
-$(TRIAL)/reserve.cpio: $(TRIAL)/reserve.o $(TRIAL)/clone_reserve.o
+$(TRIAL)/reserve.cpio: $(TRIAL)/reserve.o $(TRIAL)/clone_reserve.o $(TRIAL)/clone_admit.o
 $(TRIAL)/%.cpio: $(TRIAL_SRC) $(addprefix $(B)/obj/bedrock/,start.o mem.o) \
     _build/linux/gen_init_cpio tests/compiler/bedrock.mk Makefile
 	$(CC) $(TRIAL_FLAGS) -static -fuse-ld=lld -Wl,--no-pie,--gc-sections \

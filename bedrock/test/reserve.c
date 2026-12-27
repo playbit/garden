@@ -1,4 +1,4 @@
-/* CAP_CLONE up to and including cell_cap_reserve(c, 1). Nothing
+/* CAP_CLONE through reservation and Space admission. Nothing
  * installs the grant. There is no running cell or concurrent writer. */
 #include "bedrock/cap.c"
 #include "bedrock/cell.c"
@@ -26,7 +26,7 @@ int bedrock_locked(void) {
     return 1; /* one thread owns all fixture state */
 }
 
-/* No VM, ring or stack aliases. Fail if a check tries to reclaim one. */
+/* No VM or ring. A busy cell cannot offer a stack for eviction. */
 int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
     (void)pidfd;
     (void)va;
@@ -114,27 +114,66 @@ static int64_t shell_attempt(struct cell* c, const struct sys_slot* s, struct gr
     return r;
 }
 
+/* op_cap_clone asks about the Space object only after any table
+ * growth has been charged. Refusal leaves that growth in place. */
+static int64_t c_admit(struct cell* c, const struct sys_slot* s, struct grant* out) {
+    struct grant g;
+    int64_t      r = c_attempt(c, s, &g);
+    if (r)
+        return r;
+    if (g.kind == SYS_OBJ_SPACE && !share_room(cell_share(c), 1))
+        return SYS_E_FULL;
+    *out = g;
+    return 0;
+}
+
+enum { ASK_BUDGET = 1, ASK_RECLAIM = 2 };
+extern int64_t g_clone_admit(uint32_t kind, uint64_t cost, uint64_t left, uint64_t stack_pages);
+
+static int64_t shell_admit(struct cell* c, const struct sys_slot* s, struct grant* out) {
+    struct grant g;
+    int64_t      r = shell_attempt(c, s, &g);
+    if (r)
+        return r;
+    r = g_clone_admit(g.kind, 0, 0, 0);
+    if (r == ASK_BUDGET) {
+        struct share* share = cell_share(c);
+        r = g_clone_admit(g.kind, objects_charge(1), share_chain_left(share), share->stack_pages);
+        /* Only the shell can reclaim idle aliases. Let the ordinary
+         * share check decide whether reclamation can make enough room. */
+        if (r == ASK_RECLAIM)
+            r = share_room(share, 1) ? 0 : SYS_E_FULL;
+        if (r == SYS_E_FULL)
+            return r;
+    }
+    if (r != 0)
+        finish("invalid admission action\n");
+    *out = g;
+    return 0;
+}
+
 /* Available bytes in the payer and its parent. Even the last step
  * must fit exactly, with room asked only after both shares agree. */
 struct sample {
     uint32_t top, free;
     uint64_t payer, parent;
     bool     room;
-    int      expected;
+    int      expected; /* reservation */
+    enum { RESERVE, ADMIT, SHORT, BUSY, MEMORY } admission;
 };
 enum { STALE = 4, DENIED = 5 };
 static const struct sample cases[] = {
-    { CAP_STEP, 1, 0, 0, false, READY },
-    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, false, ROOM_FULL },
-    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, GROW },
-    { CAP_STEP, CAP_STEP - 2, 0, 0, false, READY },
-    { CAP_STEP, 0, CAP_STEP_BYTES - 1, CAP_STEP_BYTES, true, SHARE_FULL },
-    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES - 1, true, SHARE_FULL },
-    { SYS_CAP_SLOTS, 0, 0, 0, false, INDEX_FULL },
-    { SYS_CAP_SLOTS, 1, 0, 0, false, READY },
-    { SYS_CAP_SLOTS - CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, GROW },
-    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, STALE },
-    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, DENIED },
+    { CAP_STEP, 1, 0, 0, false, READY, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, false, ROOM_FULL, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, GROW, RESERVE },
+    { CAP_STEP, CAP_STEP - 2, 0, 0, false, READY, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES - 1, CAP_STEP_BYTES, true, SHARE_FULL, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES - 1, true, SHARE_FULL, RESERVE },
+    { SYS_CAP_SLOTS, 0, 0, 0, false, INDEX_FULL, RESERVE },
+    { SYS_CAP_SLOTS, 1, 0, 0, false, READY, RESERVE },
+    { SYS_CAP_SLOTS - CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, GROW, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, STALE, RESERVE },
+    { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, DENIED, RESERVE },
 };
 
 static void prepare(const struct sample* x) {
@@ -164,11 +203,13 @@ static void prepare(const struct sample* x) {
     }
     objects = &state.object;
     object_made = 1;
-    state.object.kind = SYS_OBJ_SPACE;
+    state.object.kind = x->admission == MEMORY ? SYS_OBJ_MEMORY : SYS_OBJ_SPACE;
     state.object.holds = t->top - 1 - t->free;
     state.request = (struct sys_slot){
         .op = SYS_OP_CAP_CLONE, .a = SYS_HANDLE(1ULL, 1), .b = SYS_RIGHT_SNAPSHOT
     };
+    if (x->admission == MEMORY)
+        state.request.b = SYS_RIGHT_READ;
     if (x->expected == STALE)
         state.request.a = SYS_HANDLE(2ULL, 1);
     if (x->expected == DENIED)
@@ -177,7 +218,12 @@ static void prepare(const struct sample* x) {
     struct share* payer = &state.cells[0].cell.share;
     payer->limit = 8;
     payer->cap_bytes = cap_table_bytes(t);
-    payer->bytes = share_limit(payer) - payer->cap_bytes - x->payer;
+    if (x->admission == BUSY) {
+        c->in_task = true;
+        c->stack_pages = 1;
+        payer->stack_pages = 1;
+    }
+    payer->bytes = share_limit(payer) - share_held(payer) - x->payer;
     payer->parent = &state.parent;
     state.parent.limit = 16;
     state.parent.below = share_held(payer);
@@ -219,28 +265,31 @@ static void verify(const struct sample* x, uint64_t count) {
         finish("wrong reservation state or probes\n");
 }
 
+static int64_t outcome(const struct sample* x) {
+    if (x->expected == STALE)
+        return SYS_E_INVALID;
+    if (x->expected == DENIED)
+        return SYS_E_RIGHTS;
+    if (x->expected < 0 || x->admission == SHORT || x->admission == BUSY)
+        return SYS_E_FULL;
+    return 0;
+}
+
 static void compare(const struct sample* x, attempt* run) {
     prepare(x);
     if (x->expected == GROW)
         expect_growth();
-    int64_t result =
-        x->expected == STALE    ? SYS_E_INVALID
-        : x->expected == DENIED ? SYS_E_RIGHTS
-        : x->expected < 0
-            ? SYS_E_FULL
-            : 0;
-    struct grant grant = { 0 };
-    int64_t      got = probe_abi(&state.cells[1].cell, &state.request, &grant, run);
-    if (got != result || grant.source != (result ? NULL : &state.slots[1])
-        || grant.kind != (result ? 0 : SYS_OBJ_SPACE)
-        || grant.rights != (result ? 0 : SYS_RIGHT_SNAPSHOT))
-        finish("wrong reservation result or source\n");
-    verify(x, 1);
-    /* Reserving again before any give must neither consume the new
-     * head nor charge a second step. Both shares are now full. */
-    if (x->expected == GROW) {
-        if (probe_abi(&state.cells[1].cell, &state.request, &grant, run) != 0)
-            finish("new slots not reusable\n");
+    int64_t result = outcome(x);
+    /* Retry after growth, including after a late refusal. Neither
+     * attempt may consume the new head or charge a second step. */
+    for (int i = 0; i < (x->expected == GROW ? 2 : 1); i++) {
+        /* A refusal must leave even a previously populated output alone. */
+        struct grant grant = { &state.slots[0], UINT32_MAX, UINT32_MAX };
+        int64_t      got = probe_abi(&state.cells[1].cell, &state.request, &grant, run);
+        if (got != result || grant.source != (result ? &state.slots[0] : &state.slots[1])
+            || grant.kind != (result ? UINT32_MAX : expected.object.kind)
+            || grant.rights != (result ? UINT32_MAX : expected.request.b))
+            finish("wrong clone result or source\n");
         verify(x, 1);
     }
 }
@@ -258,7 +307,7 @@ __attribute__((noinline)) static uint64_t measure(
     struct cap_table initial = c->caps;
     uint64_t         below = state.parent.below;
     uint64_t         bytes = payer->cap_bytes;
-    int64_t          result = x->expected == ROOM_FULL ? SYS_E_FULL : 0;
+    int64_t          result = outcome(x);
     struct grant     grant;
     uint32_t         matches = 0;
     uint64_t         start = ticks();
@@ -277,8 +326,51 @@ __attribute__((noinline)) static uint64_t measure(
     return elapsed;
 }
 
+static void timings(const char* name, const struct sample* x, attempt* reference, attempt* shell) {
+    uint32_t n = x->expected == GROW ? 16384 : 1048576;
+    print_str(BEDROCK_STDERR, name);
+    print_str(BEDROCK_STDERR, " ");
+    begin_samples(n);
+    for (uint32_t i = 0; i < 10; i++) {
+        uint64_t first = measure(x, i & 1 ? shell : reference, n);
+        uint64_t next = measure(x, i & 1 ? reference : shell, n);
+        print_pair(i, first, next);
+    }
+}
+
+static void admission(void) {
+    uint64_t            cost = objects_charge(1);
+    uint64_t            both = CAP_STEP_BYTES + cost;
+    const struct sample tests[] = {
+        { CAP_STEP, 1, cost, cost, false, READY, ADMIT },
+        { CAP_STEP, 1, cost - 1, cost, false, READY, SHORT },
+        { CAP_STEP, 0, both, both - 1, true, GROW, SHORT },
+        { CAP_STEP, 1, cost, cost - 1, false, READY, SHORT },
+        { CAP_STEP, 1, cost - 1, cost, false, READY, BUSY },
+        { CAP_STEP, 0, both, both, true, GROW, ADMIT },
+        { CAP_STEP, 0, both - 1, both, true, GROW, SHORT },
+        { CAP_STEP, 1, 0, 0, false, READY, MEMORY },
+        { CAP_STEP, 0, CAP_STEP_BYTES, CAP_STEP_BYTES, true, GROW, MEMORY },
+    };
+    for (uint32_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
+        compare(&tests[i], c_admit);
+        compare(&tests[i], shell_admit);
+    }
+    if (g_clone_admit(SYS_OBJ_MEMORY, 0, 0, 0) != 0
+        || g_clone_admit(SYS_OBJ_SPACE, 0, 0, 0) != ASK_BUDGET
+        || g_clone_admit(SYS_OBJ_SPACE, cost, cost - 1, 1) != ASK_RECLAIM
+        || g_clone_admit(SYS_OBJ_SPACE, cost, cost, 1) != 0
+        || g_clone_admit(SYS_OBJ_SPACE, cost, UINT64_MAX, 0) != 0
+        || g_clone_admit(SYS_OBJ_SPACE, UINT64_MAX, cost, 0) != SYS_E_FULL)
+        finish("wrong admission boundary\n");
+    timings("admit", &tests[0], c_admit, shell_admit);
+    timings("short", &tests[1], c_admit, shell_admit);
+    timings("grown_short", &tests[2], c_admit, shell_admit);
+}
+
 _Noreturn void bedrock_main(uint64_t* sp) {
     (void)sp;
+    side_bytes = 24; /* include the cost of rows indexed by object */
     /* Exercise the initial decision at every made table size. */
     for (uint32_t top = CAP_STEP; top <= SYS_CAP_SLOTS; top += CAP_STEP) {
         if (g_clone_reserve(0, top, -1, -1) != (top == SYS_CAP_SLOTS ? INDEX_FULL : ASK_SHARE)
@@ -288,19 +380,14 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     for (uint32_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         compare(&cases[i], c_attempt);
         compare(&cases[i], shell_attempt);
-    }
-    const char* names[] = { "free", "room", "grow" };
-    for (uint32_t j = 0; j < 3; j++) {
-        const struct sample* x = &cases[j];
-        uint32_t             n = j == 2 ? 16384 : 1048576;
-        print_str(BEDROCK_STDERR, names[j]);
-        print_str(BEDROCK_STDERR, " ");
-        begin_samples(n);
-        for (uint32_t i = 0; i < 10; i++) {
-            uint64_t first = measure(x, i & 1 ? shell_attempt : c_attempt, n);
-            uint64_t next = measure(x, i & 1 ? c_attempt : shell_attempt, n);
-            print_pair(i, first, next);
+        if (cases[i].expected != READY && cases[i].expected != GROW) {
+            compare(&cases[i], c_admit);
+            compare(&cases[i], shell_admit);
         }
     }
+    timings("free", &cases[0], c_attempt, shell_attempt);
+    timings("room", &cases[1], c_attempt, shell_attempt);
+    timings("grow", &cases[2], c_attempt, shell_attempt);
+    admission();
     finish("reserve comparison passed\n");
 }
