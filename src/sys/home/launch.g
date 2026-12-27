@@ -99,7 +99,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     started = Some result
     named = free ()
     waiting.request = Some starter.Request { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, reply = reply }
-    if !code || kept then begin code else if !real.queue real.AskOnDemand 1 "" (fs.shared.hex (sourceof compiler.constants.main)) "" then begin false
+    if !code || kept then begin code else if !real.queue real.AskOnDemand (-2) "" (fs.shared.hex (sourceof compiler.constants.main)) "" then begin false
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
