@@ -92,11 +92,12 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
   let _ = join g id 0
 }
 
+-- A global's full name parses as a field, so take it as its operand.
 fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, locals slice instance.Local, id u32, value u32 = {
   if value == 0 then return
   let ty = instance.outer g value
   if !instance.contains g tree (if ty.kind == types.Ref then ty.a else value) instance.Handles then return
-  let n = tree.nodes[int id]
+  let n = types.operand tree id
   if n.kind == parse.Name then {
     if ty.kind == types.Optional && lex.same (types.spelling tree n) "None" then return
     let _ = join g id (name tree locals n)
@@ -126,7 +127,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
       }
     }
     parse.Assign => if id == p.b then {
-      let lhs = tree.nodes[int p.a]
+      let lhs = types.operand tree p.a
       let _ = join g id (if lhs.kind == parse.Name then name tree locals lhs else p.a)
     }
     parse.Call => if !frame.local_call || frame.call.vertex == 0 then argument g tree frame.node id ty

@@ -4383,7 +4383,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         if relative_link t part then {
           if !aggregate.link f s ptr { op = (if storing then input.LINK_STORE else input.LINK_LOAD) } then return "link element capacity"
         } else if owned_array t seq || handle_buffer t seq && optional_handle t part then {
-          return owner_element f s imports tree t part stack[0..copy depth] ptr stride storing (writes[int step.node] & (ADDRESS | BORROW_HANDLE) != 0)
+          return owner_element f s imports tree t step.node part stack[0..copy depth] ptr stride storing (writes[int step.node] & (ADDRESS | BORROW_HANDLE) != 0)
         } else if held then {
           if storing then {
             let ty = int imports.descriptors[int part.plain]
@@ -7407,9 +7407,10 @@ fn returned_sequence tree ref types.Source, t ref types.Table, inferred slice u3
 
 -- Preserve a borrow of the element itself. Moving its optional
 -- contents clears the exact slot whose address was just checked.
+-- A condition only reads whether the slot is full.
 -- A ref prefix or the base of a field store has already left
 -- the work list. Its element stays in the array.
-fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, part types.Type, stack slice Step, ptr int, stride int, storing bool, address bool -> str = {
+fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, id u32, part types.Type, stack slice Step, ptr int, stride int, storing bool, address bool -> str = {
   if owned_array t part then {
     if storing || !address then return "expected owner array reference"
     put s ptr
@@ -7433,7 +7434,7 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
     put s ptr
     return ""
   }
-  if part.kind == types.Optional && (instance.outer t part.a).kind == types.Task && parent.kind == parse.If then {
+  if part.kind == types.Optional && parent.kind == parse.If && parent.a == id then {
     put s ptr
     return ""
   }

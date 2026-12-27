@@ -2263,7 +2263,8 @@ fn main = {
         scalars = scalar_entries(Path(tmp))
         source_cases.update(scalars)
     # Match lowers the channel placement differently and the checked
-    # exporter cannot describe a byte enum in a packed record.
+    # exporter cannot describe a byte enum in a packed record. The routes
+    # describe different types for a record that goes to a program.
     for name, text in [
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
@@ -2273,10 +2274,12 @@ fn main = {
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
+        ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
+            (tree / "prelude.g").write_text(prelude)
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2474,6 +2477,7 @@ fn main = {
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
+                          "kept_channels": b"kept: true true 42\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
