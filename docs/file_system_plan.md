@@ -31,14 +31,28 @@ A reader can [wait for a revision to change](file_system.md#waiting-for-a-change
 [text editor](running.md#editing-a-supplied-text-file) do. Keep parsing
 and the last usable value with them.
 
-Trace `wait` through `call`, `exchange` and Channel packing in
-[std.fs](../src/std/fs.g). It takes
-[four slots](measurements/borrowed-arguments.md#one-pathless-wait) since
-arguments are read in place: the request, the unused path prefix and a packed
-message for each. Giving the prefix's request back once it is packed would
-save one more with the same protocol. Keep the session exclusive across
-both parts of a long path. Check [cancellation, lost replies and all
-ten sessions](running.md#waiting-for-a-file-to-change) under load.
+In [std.fs](../src/std/fs.g), `wait` calls `call`, which sends one
+request and receives the reply. Path operations use `exchange` for a
+possible prefix. [Home](home.md#homes-documents) uses `follow` to send
+the wait and receive its reply later in a select. The session stays
+dedicated to that wait. The [earlier four-slot count](measurements/borrowed-arguments.md#one-pathless-wait)
+included an unused prefix. Today only executed paths take stacks.
+
+Use these calls to separate [argument forwarding](lang_plan.md#passing-and-returning-values)
+from packing. Making `call` delegate to `exchange` with an empty prefix
+[overflows the C emitter for Home](measurements/private-arguments.md#filesystem-calls).
+Look for a common send and reply that includes prefix handling only at
+path call sites. Compare generated code and stacks in both compilers
+before deleting either body. Keep the session exclusive across both
+parts of a long path. A blocked send retains its message until acceptance
+or withdrawal. Check [cancellation, lost replies and all ten sessions](running.md#waiting-for-a-file-to-change)
+under load.
+
+Keep packing as the authority for message layout and size. Consider
+constructing a fresh send directly there only if copying remains costly.
+Check replaced slices, padding, exact length, moved handles, refusal
+and losing select cases. Keep the existing wire format and separate
+cell address spaces.
 
 ### What data stacks shaped
 
