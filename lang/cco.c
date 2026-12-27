@@ -310,7 +310,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
             char own[CX_MAX], claim[CX_MAX], ptr[CX_MAX], cb[CX_MAX], dst[CX_MAX];
             snprintf(own, sizeof own, "g_cos[%s].slots", slot);
             slot_claim(em, 0, own, claim);
-            stack_ptr(em, pts[k], claim, STACK_VALUE, ptr);
+            stack_ptr(em, pts[k], claim, ptr);
             ctype(em, pts[k], cb);
             strcat(cb, "*");
             temp_c(em, cb, ptr, dst);
@@ -454,7 +454,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         xemit(em, end, value);
         char stack[CX_MAX];
         if (varsize(em, arg) && stack_expr(em, n, stack)) {
-            stack_ptr(em, arg, stack, STACK_VALUE, init);
+            stack_ptr(em, arg, stack, init);
             temp_init(em, arg, init, argument);
             held_init(em, arg, argument);
             copy_line(em, arg, argument, value);
@@ -703,7 +703,7 @@ static void await_var(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stac
     }
     await_var_park(em, a, r, p, h);
     ctype(em, rt, cb);
-    stack_ptr(em, rt, k, STACK_VALUE, init);
+    stack_ptr(em, rt, k, init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     held_init(em, rt, out);
@@ -792,8 +792,8 @@ static void send_slot(
         out_check(em, elem, slot, why);
         return;
     }
-    snprintf(init, sizeof init, "g_stack(%s)", k);
     ctype(em, elem, cb);
+    snprintf(init, sizeof init, "g_stack(%s, sizeof(%s))", k, cb);
     strcat(cb, "*");
     temp_c(em, cb, init, slot);
     if (slice_message(em->st, elem)) {
@@ -1330,7 +1330,7 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     uint32_t body_mark = scope_mark(em);
     level_push(em, 0);
     if (varsize(em, elem)) {
-        declare_stack_local(em, e->tok, NULL, elem, n, STACK_VALUE, slot);
+        declare_stack_local(em, e->tok, NULL, elem, n, slot);
         held_init(em, elem, slot);
         snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
     } else {
@@ -1471,7 +1471,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
                 return;
             }
             ctype(em, elem, cb);
-            stack_ptr(em, elem, k, STACK_VALUE, init);
+            stack_ptr(em, elem, k, init);
             strcat(cb, "*");
             temp_c(em, cb, init, vals[count]);
             held_init(em, elem, vals[count]);

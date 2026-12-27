@@ -1463,7 +1463,7 @@ void declare_local(
     type_refused(em, type);
     if (varsize(em, type)) {
         /* the item of the binding's name node, or of the form that binds it */
-        declare_stack_local(em, tok, word, type, 0, STACK_VALUE, name);
+        declare_stack_local(em, tok, word, type, 0, name);
         held_init(em, type, name);
         copy_line(em, type, name, init);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
@@ -1494,13 +1494,7 @@ static void emit_let(struct emitter* em, uint32_t n) {
     char               part[CX_MAX];
     if (varsize(em, vt)) {
         em->bind_node = e->a;
-        enum stack_use use = STACK_VALUE;
-        if (em->co->conc && ty(em, vt)->kind == TY_VEC && !is_holder(em->st, vt)
-            && is_builtin_call(em, e->b, "buffer"))
-        {
-            use = STACK_BUFFER;
-        }
-        declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, use, v);
+        declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, v);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
         held_init(em, vt, v);
         vemit(em, e->b, v, vt); /* consumes a binding it copies from */
@@ -1522,17 +1516,11 @@ static void emit_let(struct emitter* em, uint32_t n) {
     }
 }
 
-/* Before replacing a whole value, withdraw its stack's offer and drop
- * the handles it holds (lang.md 4: a var assigned over). A
+/* Before replacing a whole value, drop the handles it holds (lang.md 4: a var assigned over). A
  * binding's own flag says whether it still holds its value; ptr says p is
  * the pointer to the value rather than the value. */
 static void prepare_overwrite(
     struct emitter* em, uint32_t b, const char* p, uint32_t decl, int ptr) {
-    /* Whole-buffer replacement can receive, copy or build an arbitrary extent
-     * at p. Only ordinary appends claim their new pages as they grow. */
-    if (ptr && em->co->conc && ty(em, decl)->kind == TY_VEC && !is_holder(em->st, decl)) {
-        eline(em, "cell_stack_unoffer(%s);", p);
-    }
     if (decl == TY_ERR || !has_handle(em->st, decl)) {
         return;
     }
@@ -1634,7 +1622,7 @@ static int assign_aside(struct emitter* em, uint32_t n) {
     }
     ctype(em, want, cb);
     strcat(cb, "*");
-    stack_ptr(em, want, k, STACK_VALUE, init);
+    stack_ptr(em, want, k, init);
     temp_c(em, cb, init, tmp);
     held_init(em, want, tmp);
     vemit(em, e->b, tmp, want);

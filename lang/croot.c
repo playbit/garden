@@ -2598,7 +2598,7 @@ void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out) {
             }
             ctype(em, t, type);
             strcat(type, "*");
-            stack_ptr(em, t, k, STACK_VALUE, init);
+            stack_ptr(em, t, k, init);
             temp_c(em, type, init, cb);
             held_init(em, t, cb);
             vemit(em, b, cb, t);

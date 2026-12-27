@@ -442,7 +442,7 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
         "selected ends: 19 23": (3,),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
-            (54, 54, 17, 17, 51, 51) + ((70 if source else 71),) * 22 + (40,),
+            (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "kept: true true 42": (2 if control else 4,),
@@ -461,7 +461,9 @@ def output(log, expected, main_bounds=None, *, control=False, source=False):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]
     if expected[0] == "select_recv: ok":
-        starts = (2, 5, 6, 7, 8) if control else (17, 10, 11, 22, 23)
+        starts = (2, 5, 6, 7, 8) if control else (16, 10, 8, 20, 21)
+    if expected[0] == "live_lifetimes: exits":
+        starts = (6,) * 3 if control else (20,) * 3
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     lend = expected[0] == "lend: ok"

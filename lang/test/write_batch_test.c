@@ -146,8 +146,9 @@ void cell_msg_recv(int64_t endpoint, uint64_t credits) {
 uint64_t cell_stack_used;
 uint64_t cell_stack_stale;
 
-void* cell_stack_activate(uint32_t k) {
+void* cell_stack_activate(uint32_t k, uint64_t size) {
     (void)k;
+    (void)size;
     fail("unexpected use of a stale stack", __LINE__);
 }
 

@@ -581,20 +581,21 @@ void cell_stack_idle(uint32_t k);
 /* One bit a stack, for a program whose values claim stacks as they need
  * them. cell_stack_used has the stacks that hold a value. The program alone
  * writes it. cell_stack_stale has the stacks whose next value needs
- * cell_stack_activate or cell_stack_buffer first. On any other it can write
+ * cell_stack_activate or cell_stack_held first. On any other it can write
  * at the base. cell_stack_offer_free offers the pages of the stacks that
  * hold no value. The program calls it when it gives back a stale stack,
  * every wait calls it, and so does the pool before it asks for RAM. */
 extern uint64_t cell_stack_used;
 extern uint64_t cell_stack_stale;
 void            cell_stack_offer_free(void);
-void*           cell_stack_activate(uint32_t k);
-/* A buffer with inline elements initialized empty can retain the old suffix. Claim the
- * exclusive end before writing into a new page. An untracked writer gives
- * up the unused suffix first. */
-void*    cell_stack_buffer(uint32_t k);
+/* The next value has a fixed part of size bytes. What the last one left
+ * past that part and CELL_STACK_WARM more stays on offer, so a write that
+ * could go farther claims its exclusive end first. A value whose writers do
+ * not claim takes cell_stack_held, which unmaps those pages instead. */
+#define CELL_STACK_WARM (16 * SYS_PAGE_SIZE)
+void*    cell_stack_activate(uint32_t k, uint64_t size);
+void*    cell_stack_held(uint32_t k, uint64_t size);
 void     cell_stack_claim(const void* end);
-void     cell_stack_unoffer(const void* address);
 uint64_t cell_pool_free(void);
 /* pages contiguous pages of the pool, zero and committed, which the cell
  * keeps for its life and never gives back: the coroutine frames lang

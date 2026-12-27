@@ -55,16 +55,9 @@ uint64_t                       cell_stack_stale;
 /* The stacks with a page that is not offered. */
 static uint64_t mapped;
 
-/* What a value keeps of the last one's pages, also where its maker waits
- * before it writes. Unmapping them only for the next large value to fault
- * them in again would cost more than writing it. A stack with up to
- * WARM_PAGES comes back as it is, with no call. Beyond that, the values
- * that live at once keep up to TAIL_PAGES together, so that small values
- * over the tails of large ones hold at most 6 MiB. */
-#define WARM_PAGES 16u
-#define TAIL_PAGES 512u
-static uint32_t tails[SYS_DATA_STACKS_MAX]; /* the pages counted so, by stack */
-static uint64_t tailed;                     /* the stacks counted */
+/* A stack with no more pages than these comes back as it is, with no call,
+ * so small values over the tails of large ones hold at most 4 MiB. */
+#define WARM_PAGES ((uint32_t)(CELL_STACK_WARM / SYS_PAGE_SIZE))
 
 static uint32_t stack_offer(uint32_t k) {
     return __atomic_load_n(&offers[k], __ATOMIC_ACQUIRE);
@@ -505,43 +498,20 @@ static void trim_pages(uint32_t k, uint32_t first, int private_slot) {
     note_pages(k);
 }
 
-/* The pages that a new value may keep on stack k. */
-static uint32_t warm_pages(uint32_t k) {
-    uint64_t bit = UINT64_C(1) << k;
-    uint32_t left = TAIL_PAGES;
-    uint32_t keep = stack_high[k];
-    tailed &= cell_stack_used & ~bit;
-    if (keep <= WARM_PAGES) {
-        return keep;
-    }
-    for (uint64_t live = tailed; live != 0; live &= live - 1) { /* Bound: SYS_DATA_STACKS_MAX */
-        left -= tails[__builtin_ctzll(live)];
-    }
-    if (left <= WARM_PAGES) {
-        return WARM_PAGES;
-    }
-    keep = keep < left ? keep : left;
-    tails[k] = keep;
-    tailed |= bit;
-    return keep;
+static uint32_t warm_pages(uint64_t size) {
+    uint32_t pages = WARM_PAGES + (uint32_t)((size + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
+    return pages < PAGES_PER_STACK ? pages : PAGES_PER_STACK;
 }
 
-void* cell_stack_activate(uint32_t k) {
-    cell_assert(k < cell_stack_count);
-    uint32_t keep = warm_pages(k);
-    if (stack_offer(k) || keep < stack_high[k]) {
-        trim_pages(k, keep, 1); /* with nothing to unmap, only withdraws the offer */
-    }
+void* cell_stack_activate(uint32_t k, uint64_t size) {
+    cell_assert(k < cell_stack_count && size <= SYS_DATA_STACK_SIZE);
+    offer_tail(k, stack_offer(k), warm_pages(size));
     return cell_stack_base(k);
 }
 
-void* cell_stack_buffer(uint32_t k) {
-    cell_assert(k < cell_stack_count);
-    if (!groups[k][0] || !groups[k][0][0]) {
-        trim_pages(k, 0, 1); /* a sparse predecessor has no header */
-    } else {
-        offer_tail(k, stack_offer(k), 1);
-    }
+void* cell_stack_held(uint32_t k, uint64_t size) {
+    cell_assert(k < cell_stack_count && size <= SYS_DATA_STACK_SIZE);
+    trim_pages(k, warm_pages(size), 1);
     return cell_stack_base(k);
 }
 
@@ -554,17 +524,6 @@ void cell_stack_claim(const void* end) {
         uint32_t first = (uint32_t)(byte / SYS_PAGE_SIZE) + 1;
         if (offer && keep_pages(offer) < first) {
             offer_tail((uint32_t)k, offer, first);
-        }
-    }
-}
-
-void cell_stack_unoffer(const void* address) {
-    uint64_t off = (uintptr_t)address - SYS_DATA_STACK_VA;
-    uint64_t k = off / SYS_DATA_STACK_STRIDE;
-    if (k < cell_stack_count && off % SYS_DATA_STACK_STRIDE < SYS_DATA_STACK_SIZE) {
-        uint32_t offer = stack_offer((uint32_t)k);
-        if (offer) {
-            trim_pages((uint32_t)k, keep_pages(offer), 1);
         }
     }
 }

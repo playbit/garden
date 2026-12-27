@@ -103,7 +103,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
         p.tuple_part = object.symbol obj "app_tuple_part"
         p.idle = object.symbol obj "app_stack_idle"
         p.trim = object.symbol obj "app_stack_trim"
-        if p.tasks then p.claim = object.symbol obj "app_claim_push"
+        p.claim = object.symbol obj "app_claim_push"
         break
       }
     }
@@ -1143,7 +1143,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
   }
   if tasks then {
-    imports.claim = object.symbol obj "app_claim_push"
     imports.newtask = object.symbol obj "app_coro_spawn"
     imports.taskarg = object.symbol obj "app_coro_arg"
     imports.taskrecord = object.symbol obj "app_task_record"
@@ -1190,6 +1189,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
     if (imports.objects != 0 || q.globals != 0 || paths[i + 1].need != 0) && imports.stack == 0 then {
       imports.stack = object.symbol obj "app_stack"
+      imports.claim = object.symbol obj "app_claim_push"
       imports.stackcopy = object.symbol obj "app_stack_copy"
       imports.fill = object.symbol obj "app_fill"
       imports.leave = object.symbol obj "app_leave"

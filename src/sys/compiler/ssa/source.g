@@ -2537,8 +2537,7 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
 fn fill_stack f ref Func, s ref Builder, imports ref Imports, home int, stride int, source int, length int, from_view bool -> str = {
   put s (aggregate.home f s (home - 1))
   if source == 0 then {
-    put s (aggregate.literal f s (if imports.claim != 0 then 1 else 0))
-    if !aggregate.claim f s imports.stack 2 layout.FIRST then return "call capacity"
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "call capacity"
     aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
   } else {
     put s source
@@ -2629,7 +2628,7 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let count = if seq.kind == types.Bound then aggregate.checked_count f s header (int seq.b) else aggregate.read f s header INT
     let base = aggregate.address f s header 8
     let addr = emit f s { op = (if seq.kind == types.Bound then ELEMENT else NEXT), ty = PTR, a = base, b = count, imm = stride }
-    if imports.claim != 0 && seq.kind == types.Buffer then {
+    if seq.kind == types.Buffer then {
       put s addr
       put s (aggregate.literal f s stride)
       if !invoke f s imports.claim 2 input.UNIT then return "push capacity"
@@ -2726,8 +2725,7 @@ fn value_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     }
   } else {
     put s (aggregate.home f s (imports.base + home - 1))
-    put s (aggregate.literal f s 0)
-    if !aggregate.claim f s imports.stack 2 layout.FIRST then return "encode capacity"
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "encode capacity"
     result = take s
     aggregate.store_value f s result (aggregate.literal f s 0)
   }
@@ -3003,8 +3001,7 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
     dst = take s
   } else if imports.message_size != 0 then dst = aggregate.slot f s imports.message_size else {
     put s (aggregate.home f s imports.base)
-    put s (aggregate.literal f s 0)
-    if !aggregate.claim f s imports.stack 2 layout.FIRST then return 0
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return 0
     dst = take s
     aggregate.store_value f s dst (aggregate.literal f s 0)
   }
@@ -4963,7 +4960,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         put s (aggregate.literal f s (0 - width))
         put s (aggregate.literal f s (int ((u64 1 << u64 count) - 1)))
         put s (aggregate.home f s (imports.base + start - 1))
-        if !invoke f s imports.awaitparts 5 BOOL then return "await tuple capacity"
+        if !aggregate.claim f s imports.awaitparts 5 BOOL then return "await tuple capacity"
         aggregate.store_value f s dst (take s)
         put s dst
       } else if result.kind == types.Array then {
@@ -4979,8 +4976,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         }
         if start == 0 then return "missing task array stack"
         put s (aggregate.home f s (imports.base + start - 1))
-        put s (aggregate.literal f s 1)
-        if !aggregate.claim f s imports.stack 2 layout.FIRST then return "task stack capacity"
+        if !aggregate.claim f s imports.stack 1 layout.FIRST then return "task stack capacity"
         let dst = take s
         aggregate.store_value f s (aggregate.address f s dst 8) (aggregate.literal f s 0)
         put s (aggregate.address f s dst 8)
@@ -5690,6 +5686,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   imports.parts = output_type != 0 && output < t.layouts.len && t.layouts[output].parts != 0
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
+  var first_value = f.nv + 1
   if ready != 0 then {
     let startup = memory.startup f s imports.builtin
     if startup.len != 0 then return startup
@@ -5829,7 +5826,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         for block in first_initializer..f.nb + 1 {
           if f.reasons[block] != 0 then f.origins[block] = name * 256 + length
         }
+        claims f first_value (name * 256 + length)
         first_initializer = f.nb + 1
+        first_value = f.nv + 1
       }
       parse.String => {
         if entry != 0 then return "unsupported runtime expression"
@@ -6373,6 +6372,10 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
           op = input.SELECT_TYPED
         }
       }
+    }
+    if op == input.SELECT_TYPED then {
+      if !aggregate.claim f s imports.builtin[op] 2 input.UNIT then return 0, "select capacity"
+      continue
     }
     if !invoke f s imports.builtin[op] (if op == input.SELECT_RECV || op == input.SELECT_CELL || op == input.SELECT_CAP then 1 else 2) input.UNIT then return 0, "select capacity"
   }
@@ -6940,8 +6943,7 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.
     other f s s.frames[s.top - 1]
     if home != 0 then {
       put s (aggregate.home f s (imports.base + home - 1))
-      put s (aggregate.literal f s 0)
-      if !aggregate.claim f s imports.stack 2 layout.FIRST then return false
+      if !aggregate.claim f s imports.stack 1 layout.FIRST then return false
       aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
     } else if ty == PTR then {
       let empty = aggregate.slot f s size
@@ -7025,8 +7027,7 @@ fn receive_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     if !place_record f s imports (instance.outer t option) (home - imports.base) 0 then return "array receive destination"
   } else {
     put s (aggregate.home f s (home - 1))
-    put s (aggregate.literal f s 0)
-    if !aggregate.claim f s imports.stack 2 layout.FIRST then return "array stack capacity"
+    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "array stack capacity"
     aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
   }
   let dst = take s
@@ -7062,8 +7063,7 @@ fn receive_sized f ref Func, s ref Builder, imports ref Imports, tree ref types.
   let bytes = if optional_array t item then 16 else if item.kind == types.Buffer then 8 else width
   if home <= 0 || bytes == 0 then return "missing sized receive layout"
   put s (aggregate.home f s (imports.base + home - 1))
-  put s (aggregate.literal f s 0)
-  if !aggregate.claim f s imports.stack 2 layout.FIRST then return "receive capacity"
+  if !aggregate.claim f s imports.stack 1 layout.FIRST then return "receive capacity"
   let dst = take s
   put s (aggregate.address f s dst offset)
   put s (aggregate.literal f s bytes)

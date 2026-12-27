@@ -139,7 +139,6 @@ type Builder = rec
   globals int,
   places int,
   homes int,
-  local bool,
   path Path,
   site int,
   failed int,
@@ -566,6 +565,15 @@ fn invoke f ref Func, s ref Builder, callee int, n int, ty int -> bool = {
   true
 }
 
+-- A global's initializer names the global, not the function that runs it.
+-- One without an initializer has no name.
+fn claims f ref Func, first int, origin int = {
+  if origin == 0 then return
+  for i in first..f.nv + 1 {
+    if f.values[i].op == CALL && f.values[i].imm != 0 then f.values[i].imm = origin
+  }
+}
+
 fn overflow f ref Func, s ref Builder, value int, reason int = {
   let check = emit f s { op = OVERFLOW, ty = BOOL, a = value }
   guard f s check false reason
@@ -833,6 +841,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   }
   var captures = arr SLOTS bool
   var first_initializer = f.nb
+  var first_value = f.nv + 1
   for j in i..n {
     let op = input.read data j
     s.site = op.site
@@ -882,7 +891,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       for block in first_initializer..f.nb + 1 {
         if f.reasons[block] != 0 then f.origins[block] = g.name * 256 + g.length
       }
+      claims f first_value (g.name * 256 + g.length)
       first_initializer = f.nb + 1
+      first_value = f.nv + 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
       if addressed[op.id] then aggregate.fetch f s p.table s.path.slots[op.id] op.ty else putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
     } else if k == input.ADDR then put s s.path.slots[op.id] else if k == input.DEREF then aggregate.fetch f s p.table (take s) op.ty else if k == input.STORE_REF then {

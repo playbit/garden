@@ -418,26 +418,28 @@ static struct task* task_of(int64_t h) {
  * function below adds it to one set of the task's: kept for an argument,
  * until the body has placed it, or slots for the result, until an await has
  * copied it or the task is dropped. */
-void* app_fill(uint64_t place, const int64_t* src, int64_t n, int64_t stride, int64_t header);
-void* app_place(const struct layout*, uint32_t, uint64_t, const void*);
+void* app_fill(uint64_t, const int64_t*, int64_t, int64_t, int64_t, const uint8_t*, uint64_t);
+void* app_place(const struct layout*, uint32_t, uint64_t, const void*, const uint8_t*, uint64_t);
 
-static void* task_value(uint64_t* set, void* value, uint8_t own) {
-    if (!value)
-        fail("stacks: all 64 hold a value at a coroutine's argument or result\n");
+static void* task_copy(
+    uint64_t* set, const int64_t* src, int64_t stride, const uint8_t* name, uint64_t where) {
+    uint8_t own = 0;
+    void*   dst = app_fill((uintptr_t)&own, src, *src, stride, 1, name, where);
     *set |= UINT64_C(1) << (own - 1);
-    return value;
+    return dst;
 }
 
-static void* task_copy(uint64_t* set, const int64_t* src, int64_t stride) {
+static void* task_place(
+    uint64_t*            set,
+    const struct layout* table,
+    uint32_t             type,
+    const void*          src,
+    const uint8_t*       name,
+    uint64_t             where) {
     uint8_t own = 0;
-    void*   dst = app_fill((uintptr_t)&own, src, *src, stride, 1);
-    return task_value(set, dst, own);
-}
-
-static void* task_place(uint64_t* set, const struct layout* table, uint32_t type, const void* src) {
-    uint8_t own = 0;
-    void*   dst = app_place(table, type, (uintptr_t)&own, src);
-    return task_value(set, dst, own);
+    void*   dst = app_place(table, type, (uintptr_t)&own, src, name, where);
+    *set |= UINT64_C(1) << (own - 1);
+    return dst;
 }
 
 /* Large result storage was reserved first, above the copied arguments. */
@@ -556,7 +558,13 @@ int64_t app_coro_spawn(
 
 /* A spawn cannot yield between creating the task and binding its
  * arguments. Copy each array before the caller can change it. */
-void app_coro_arg(int64_t h, uint32_t index, uint64_t value, int64_t stride) {
+void app_coro_arg(
+    int64_t        h,
+    uint32_t       index,
+    uint64_t       value,
+    int64_t        stride,
+    const uint8_t* name,
+    uint64_t       where) {
     struct task* t = task_of(h);
     cell_assert(t && t->state == READY && index < 8);
     if (!stride) {
@@ -570,7 +578,8 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, int64_t stride) {
         t->regs.x[index + 1] = sp;
         return;
     }
-    t->regs.x[index + 1] = (uintptr_t)task_copy(&t->kept, (const int64_t*)(uintptr_t)value, stride);
+    t->regs.x[index + 1] = (uintptr_t)task_copy(
+        &t->kept, (const int64_t*)(uintptr_t)value, stride, name, where);
 }
 
 void app_task_part(int64_t h, uint32_t index, uint32_t stride) {
@@ -585,10 +594,16 @@ void app_assign(const struct layout*, uint32_t, void*, const void*);
 /* Copy the complete sized record, including its array tail, before
  * the caller can resume. Only the destination owns moved handles. */
 void app_task_record(
-    int64_t h, uint32_t index, const void* value, const struct layout* table, uint32_t type) {
+    int64_t              h,
+    uint32_t             index,
+    const void*          value,
+    const struct layout* table,
+    uint32_t             type,
+    const uint8_t*       name,
+    uint64_t             where) {
     struct task* t = task_of(h);
     cell_assert(t && t->state == READY && index < 8);
-    t->regs.x[index + 1] = (uintptr_t)task_place(&t->kept, table, type, value);
+    t->regs.x[index + 1] = (uintptr_t)task_place(&t->kept, table, type, value, name, where);
 }
 
 /* The negative widths through 64 are fixed tuple headers. Keep
@@ -600,18 +615,24 @@ void app_task_holder(int64_t h, const struct layout* table, uint32_t type) {
     t->result_stride = -64 - (int64_t)type;
 }
 
+/* A result that is not the function's own takes a stack after its last
+ * statement. */
+#define RESULT (const uint8_t*)"a coroutine's result", sizeof "a coroutine's result" - 1
+
 _Noreturn void app_coro_done(uint64_t word) {
     struct task* t = &tasks[current];
     if (!t->dropped && t->holder) {
         const void* src = (const void*)(uintptr_t)word;
-        word = (uintptr_t)task_place(&t->slots, t->holder, (uint32_t)(-64 - t->result_stride), src);
+        word = (uintptr_t)task_place(
+            &t->slots, t->holder, (uint32_t)(-64 - t->result_stride), src, RESULT);
     } else if (!t->dropped && t->result_stride > 0) {
-        word = (uintptr_t)task_copy(&t->slots, (const int64_t*)(uintptr_t)word, t->result_stride);
+        word = (uintptr_t)task_copy(
+            &t->slots, (const int64_t*)(uintptr_t)word, t->result_stride, RESULT);
     } else if (!t->dropped && t->result_stride < 0) {
         for (uint32_t i = 0; i < 8; i++)
             if (t->strides[i]) {
                 const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-                t->header[i] = (uintptr_t)task_copy(&t->slots, src, t->strides[i]);
+                t->header[i] = (uintptr_t)task_copy(&t->slots, src, t->strides[i], RESULT);
             }
     }
     app_stack_give(app_stack_kept);
@@ -630,9 +651,17 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-void* app_tuple_part(uint64_t, const int64_t*, int64_t, uint64_t, int, int64_t*);
+void* app_tuple_part(
+    uint64_t, const int64_t*, int64_t, uint64_t, int, int64_t*, const uint8_t*, uint64_t);
 
-int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint64_t base) {
+int64_t app_await_parts(
+    int64_t        h,
+    void*          result,
+    int64_t        stride,
+    uint64_t       slots,
+    uint64_t       base,
+    const uint8_t* name,
+    uint64_t       where) {
     struct task* t = task_of(h);
     if (!t)
         return 0;
@@ -661,9 +690,7 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
             uint32_t k = (uint32_t)__builtin_ctzll(slots);
             slots &= slots - 1;
             const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-            void*          part = app_tuple_part(base + k, src, t->strides[i], 0, 1, NULL);
-            if (!part)
-                fail("stacks: all 64 hold a value at an await\n");
+            void* part = app_tuple_part(base + k, src, t->strides[i], 0, 1, NULL, name, where);
             ((uint64_t*)result)[i] = (uintptr_t)part;
         }
         cell_assert(!slots);
@@ -677,7 +704,7 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
 }
 
 int64_t app_await(int64_t h, void* result, int64_t stride) {
-    return app_await_parts(h, result, stride, 0, 0);
+    return app_await_parts(h, result, stride, 0, 0, NULL, 0);
 }
 
 static void cancel(uint32_t id) {
@@ -823,6 +850,9 @@ static bool buffer_sized(struct channel* ch, const struct sized* msg) {
     return true;
 }
 
+/* A receiver's data stack keeps the pages for any value of a queue. */
+_Static_assert(CO_CHANNEL_BYTES_MAX <= CELL_STACK_WARM, "a queued value needs no claim");
+
 static void pop_sized(struct channel* ch, void* dst) {
     const uint8_t* base = arena + ch->start;
     uint32_t       room = ch->capacity * CO_CHANNEL_VBYTES;
@@ -865,6 +895,9 @@ static void copy_value(void* dst, const void* src, uint32_t size) {
     }
     if (size == SIZED_SIZE) {
         const struct sized* msg = src;
+        /* Straight from the sender, so of any size. */
+        if (msg->len > CELL_STACK_WARM)
+            cell_stack_claim((const uint8_t*)dst + msg->len);
         memcpy(dst, msg->data, msg->len);
         return;
     }
@@ -1565,9 +1598,9 @@ void app_select_recv(int64_t h) {
     offer(h, 0);
 }
 
-void* app_stack(uint64_t place, int buffer);
+void* app_stack(uint64_t place, const uint8_t* name, uint64_t where);
 
-void app_select_typed(int64_t h, int64_t slot) {
+void app_select_typed(int64_t h, int64_t slot, const uint8_t* name, uint64_t where) {
     if (h) {
         struct channel* ch = channel_of(h, RX);
         cell_assert(ch && (ch->size || ch->rx || ch->events));
@@ -1575,9 +1608,7 @@ void app_select_typed(int64_t h, int64_t slot) {
             cell_assert(slot >= 0);
             /* Only the chosen arm writes. Its opt payload starts one
              * word into the receiver's stack and may exceed a page. */
-            void* dst = app_stack((uint64_t)slot, 0);
-            if (!dst)
-                fail("stacks: all 64 hold a value at a select\n");
+            void* dst = app_stack((uint64_t)slot, name, where);
             offer(h, (uintptr_t)dst + 8);
             return;
         }
@@ -1596,7 +1627,7 @@ void app_select_cap(int64_t h) {
         cell_assert(!ch->size);
         offer(h, 1);
     } else
-        app_select_typed(h, -1);
+        app_select_typed(h, -1, NULL, 0);
 }
 
 void app_select_until(int64_t enabled, int64_t deadline) {

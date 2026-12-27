@@ -67,9 +67,14 @@ globals on stacks, and one function that holds more than 64 values.
 A measured peak covers only the schedules that ran. Before production, a
 program that must not run out needs a bound that holds for every schedule.
 
-**Warm reuse.** A new value keeps up to 16 pages of the one before it. Beyond
-those, the live values of a cell keep up to 512 pages together. Coroutines and
-ordinary calls have the same rule, so `may_wait` is gone from both emitters.
+**Warm reuse.** A new value takes a stack with the last one's pages still
+mapped. It keeps those under its fixed part and 16 more. The rest stay mapped
+but on offer, so Bedrock can take them when a cell of the same share is short.
+A write that could go farther claims its end first. Only three can: a push
+into a new page, a copy of more than 64 KiB, and a channel's hand-over of one.
+Taking a stack over needs no call to Bedrock. A value that keeps slices behind
+it has writers that don't claim, so it unmaps those pages instead. Coroutines
+and ordinary calls have the same rule, so `may_wait` is gone from both emitters.
 
 ## Native G
 
@@ -97,15 +102,16 @@ sequenceDiagram
 
 | Call | What it does |
 |---|---|
-| `app_stack place, buffer` | The place's stack. Claims the lowest free one when the place has none |
+| `app_stack place` | The place's stack. Claims the lowest free one when the place has none |
 | `app_fill`, `app_place`, `app_tuple_part` | The same, then the value. An empty place takes a kept result over |
 | `app_stack_idle place` | A scope's buffer ends: give the stack back |
 | `app_leave places, n, result, words` | A function ends: give back every place, except stacks that the result's address or words lie on |
 
-A global's place is its number. A null result means that all 64 stacks hold a
-value. The generated code checks it and names the function and statement. A
-task keeps its arguments' stacks in one mask and its result's in another, and
-`spawn coro` reserves nothing. One body serves a function wherever it is called.
+A global's place is its number. A call that can claim also passes the function's
+name and its statement in two more registers, and the runtime prints them when
+all 64 stacks hold a value. Generated code has no check of its own. A task keeps
+its arguments' stacks in one mask and its result's in another, and `spawn coro`
+reserves nothing. One body serves a function wherever it is called.
 
 A value that is not a scope's buffer keeps its stack until its function
 returns. The C path gives a temporary's back at the end of its statement, so
@@ -154,6 +160,9 @@ Removing one `g_give` from the C of `live_lifetimes` makes it run out in 10
 of 12 tries. `main` cannot run it: `stacks: spawn coro hold needs 1, none left`.
 
 Warm reuse against a sibling's quota is `tests.co_share` and `tests.co_tail`.
+`tests.live_tails` writes 256 KiB values over a 24 MiB one, then asks for
+nearly the whole share so that Bedrock takes what is on offer. It fails when
+any one of the claims is taken out of either runtime.
 
 Native G on `main` refuses three forms that `live_lifetimes` uses: a tuple that
 carries a record with borrowed parts, `drop` of a buffer of tasks, and its

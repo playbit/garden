@@ -34,8 +34,7 @@ fn places f ref Func, s ref Builder, count int = {
 
 -- The runtime takes a global's number, or the address of a local place.
 fn home f ref Func, s ref Builder, k int -> int = {
-  s.local = k >= s.globals
-  if !s.local then return literal f s k
+  if k < s.globals then return literal f s k
   let id = k - s.globals
   if id < 0 || id >= s.homes then {
     s.failed = 4
@@ -44,11 +43,12 @@ fn home f ref Func, s ref Builder, k int -> int = {
   address f s s.places id
 }
 
--- A value finds no data stack when all of them hold others. Globals
--- take theirs first, before any other value.
+-- A call that can take a data stack. All of them can hold a value, so the
+-- runtime also gets this function's name and statement for its report.
 fn claim f ref Func, s ref Builder, symbol int, count int, ty int -> bool = {
   if !invoke f s symbol count ty || s.failed != 0 then return false
-  if s.local then guard f s (emit f s { op = NE, ty = BOOL, a = s.stack[s.count - 1], b = emit f s { op = CONST, ty = PTR } }) true 105
+  let last = s.path.slots[0]
+  f.values[if f.values[last].op == CALL then last else f.values[last].a].imm = 1
   true
 }
 
@@ -243,10 +243,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
   }
   if dest > input.STACKS then put s (mapped f s p dest) else {
     put s (home f s (dest - 1))
-    if source < 0 then {
-      put s (literal f s (if p.claim != 0 && p.table.types[ty].kind == layout.GROW then 1 else 0))
-      if !claim f s p.stack 2 ty then return false
-    }
+    if source < 0 then { if !claim f s p.stack 1 ty then return false }
   }
   if source < 0 then {
     store_value f s s.stack[s.count - 1] (literal f s 0)
@@ -290,7 +287,7 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   if layout.held p.table op.imm && !holder.room f s p.split header n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
-  if p.claim != 0 && item.kind == layout.GROW && !layout.held p.table op.imm then {
+  if item.kind == layout.GROW && !layout.held p.table op.imm then {
     put s addr
     put s (literal f s p.table.types[elem.ty].size)
     if !invoke f s p.claim 2 input.UNIT then return false

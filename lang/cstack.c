@@ -74,14 +74,11 @@ void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src)
     eline(em, "g_copy(%s, %s, %s);", dst, src, sz);
 }
 
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use, char* out) {
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out) {
     char cb[CX_MAX];
     ctype(em, t, cb);
-    if (use == STACK_BUFFER) {
-        snprintf(out, CX_MAX, "(%s*)g_buffer(%s)", cb, k);
-        return;
-    }
-    snprintf(out, CX_MAX, "(%s*)%s(%s)", cb, is_holder(em->st, t) ? "G_HELD" : "g_stack", k);
+    const char* place = is_holder(em->st, t) ? "G_HELD" : "g_stack";
+    snprintf(out, CX_MAX, "(%s*)%s(%s, sizeof(%s))", cb, place, k, cb);
 }
 
 void held_init(struct emitter* em, uint32_t t, const char* p) {
@@ -97,7 +94,7 @@ void held_init(struct emitter* em, uint32_t t, const char* p) {
 
 static void tuple_field_copy(struct emitter* em, uint32_t t, const char* value, const char* k) {
     char init[CX_MAX], cb[CX_MAX], dst[CX_MAX];
-    stack_ptr(em, t, k, STACK_VALUE, init);
+    stack_ptr(em, t, k, init);
     ctype(em, t, cb);
     strcat(cb, "*");
     temp_c(em, cb, init, dst);
@@ -270,13 +267,7 @@ void tuple_parts(struct emitter* em, int scope, const char* own, uint32_t type, 
 }
 
 void declare_stack_local(
-    struct emitter* em,
-    uint32_t        tok,
-    const char*     word,
-    uint32_t        type,
-    uint32_t        node,
-    enum stack_use  use,
-    char*           out) {
+    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out) {
     char cb[CX_MAX];
     char name[CX_MAX];
     char k[CX_MAX];
@@ -284,7 +275,7 @@ void declare_stack_local(
     local_name(em, tok, word, name);
     slot_claim(em, 1, NULL, k);
     ctype(em, type, cb);
-    stack_ptr(em, type, k, use, init);
+    stack_ptr(em, type, k, init);
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
@@ -301,7 +292,7 @@ void param_copy(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    declare_stack_local(em, tok, word, type, node, STACK_VALUE, v);
+    declare_stack_local(em, tok, word, type, node, v);
     held_init(em, type, v);
     copy_line(em, type, v, src);
 }
@@ -405,7 +396,7 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
     }
     char init[CX_MAX * 2];
     ctype(em, t, cb);
-    stack_ptr(em, t, k, STACK_VALUE, init);
+    stack_ptr(em, t, k, init);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     held_init(em, t, out);
@@ -428,6 +419,7 @@ static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t 
     }
     char name[40];
     eline(em, "%s->len = %s;", dst, len);
+    eline(em, "cell_stack_claim((%s*)(%s + 1) + %s);", ctype(em, ty(em, want)->a, cb), dst, len);
     snprintf(name, sizeof name, "t%u", ++em->temps);
     for_head(em, name, "0", len, i);
     em->indent++;
@@ -585,9 +577,8 @@ static void push_slot(struct emitter* em, uint32_t xs, char* out, char* p, char*
         }
         snprintf(init, sizeof init, "((%s*)(%s + 1)) + %s->len", cb, p, p);
         temp_c(em, pt, init, out);
-        if (em->co->conc && !is_holder(em->st, xt)) {
-            /* A reference can lead to another coroutine's cached buffer.
-             * Claim newly entered pages before the first store to the slot. */
+        if (!is_holder(em->st, xt)) {
+            /* Claim newly entered pages before the first store to the slot. */
             eline(em, "g_claim_push(%s, sizeof *%s);", out, out);
         }
         return;

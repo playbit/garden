@@ -98,7 +98,7 @@ fn bind_record f ref Func, s ref Builder, symbol int, task int, slot int, value 
   put s value
   put s (emit f s { op = DATA, ty = PTR, imm = desc })
   put s (aggregate.literal f s ty)
-  invoke f s symbol 5 input.UNIT
+  aggregate.claim f s symbol 5 input.UNIT
 }
 
 fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value int, width int -> bool = {
@@ -106,7 +106,7 @@ fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value in
   put s (aggregate.literal f s slot)
   put s value
   put s (aggregate.literal f s width)
-  invoke f s symbol 4 input.UNIT
+  if width > 0 then aggregate.claim f s symbol 4 input.UNIT else invoke f s symbol 4 input.UNIT
 }
 
 fn launch f ref Func, s ref Builder, symbol int, target int, first int, owners int, stride int, width int, task_bytes int -> int = {
@@ -461,8 +461,7 @@ fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return invoke f s symbol 5 input.UNIT
   }
   put s (aggregate.home f s (op.imm / input.TYPE_RADIX - 1))
-  put s (aggregate.literal f s 0)
-  if !aggregate.claim f s p.stack 2 op.ty then return false
+  if !aggregate.claim f s p.stack 1 op.ty then return false
   let dst = take s
   let elem = op.imm % input.TYPE_RADIX
   let direct = op.ty == elem
@@ -488,8 +487,7 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
 fn receive_bytes f ref Func, s ref Builder, symbol int, stack int, home int, offset int -> bool = {
   if home != 0 then {
     put s (aggregate.home f s (home - 1))
-    put s (aggregate.literal f s 0)
-    if !aggregate.claim f s stack 2 layout.FIRST then return false
+    if !aggregate.claim f s stack 1 layout.FIRST then return false
   }
   let dst = take s
   put s (aggregate.address f s dst offset)
@@ -559,7 +557,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   if op.id == input.SELECT_TYPED then {
     put s (if op.imm == 1 then aggregate.literal f s (-1) else aggregate.home f s (op.imm - 2))
-    return invoke f s symbol 2 input.UNIT
+    return aggregate.claim f s symbol 2 input.UNIT
   }
   if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
   if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
@@ -581,7 +579,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if first == input.STACKS then return false
     put s (aggregate.literal f s (int (slots >> u64 first)))
     put s (aggregate.home f s first)
-    if !invoke f s p.awaitparts 5 BOOL then return false
+    if !aggregate.claim f s p.awaitparts 5 BOOL then return false
     aggregate.store_value f s dst (take s)
     put s dst
     return true

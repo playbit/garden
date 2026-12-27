@@ -44,29 +44,38 @@ static bool adopt(uint64_t place, const void* base) {
     return true;
 }
 
-/* A new value on a stack that the place already owns may be a copy of the
- * old one, so its pages stay. NULL when all stacks hold a value. The
- * generated code checks it and names the statement. */
-void* app_stack(uint64_t place, int buffer) {
+void app_failure(
+    const uint8_t* name, int64_t length, int64_t statement, int64_t kind, const uint8_t* global);
+
+/* The place's own stack, or the lowest free one. A new value on its own
+ * may be a copy of the old one, so its pages stay. A call that can claim
+ * passes the function's name, and where, which is the statement times 256
+ * plus the name's length. The cell ends there when all stacks hold a value. */
+static void* take_stack(uint64_t place, bool held, const uint8_t* name, uint64_t where) {
     uint8_t* own = place_of(place);
-    bool     fresh = !*own;
-    if (fresh) {
-        uint64_t free = ~cell_stack_used;
-        if (!free)
-            return NULL;
-        cell_stack_used |= free & -free;
-        *own = (uint8_t)(__builtin_ctzll(free) + 1);
+    if (*own)
+        return cell_stack_base(*own - 1u);
+    uint64_t free = ~cell_stack_used;
+    if (!free) {
+        app_failure(name, (int64_t)(where % 256), (int64_t)(where / 256), 105, NULL);
+        __builtin_trap();
     }
-    uint32_t k = *own - 1u;
-    void*    base = cell_stack_base(k);
+    uint32_t k = (uint32_t)__builtin_ctzll(free);
+    cell_stack_used |= free & -free;
+    *own = (uint8_t)(k + 1);
     if (!(cell_stack_stale >> k & 1))
-        return base;
-    if (buffer)
-        return cell_stack_buffer(k);
-    if (fresh)
-        return cell_stack_activate(k);
-    cell_stack_unoffer(base);
-    return base;
+        return cell_stack_base(k);
+    return held ? cell_stack_held(k, 0) : cell_stack_activate(k, 0);
+}
+
+void* app_stack(uint64_t place, const uint8_t* name, uint64_t where) {
+    return take_stack(place, false, name, where);
+}
+
+/* A write that can go past what a new value keeps of the last one's pages. */
+static void claim_end(const void* start, uint64_t size) {
+    if (size > CELL_STACK_WARM)
+        cell_stack_claim((const uint8_t*)start + size);
 }
 
 /* A sibling cell may need the pages that a large value leaves. Those of
@@ -96,8 +105,8 @@ void app_leave(const uint8_t* own, uint64_t n, const uint64_t* result, uint64_t 
     app_stack_give(gone & ~hold);
 }
 
-/* The first page stays live after cell_stack_buffer. Publish each
- * additional page before a write could race a reclaim of the old tail. */
+/* Claim each new page before a write could race a reclaim of the last
+ * value's tail. */
 void app_claim_push(void* slot, uint64_t size) {
     uintptr_t at = (uintptr_t)slot, end = at + size;
     if ((at - 1) / SYS_PAGE_SIZE != (end - 1) / SYS_PAGE_SIZE)
@@ -112,6 +121,7 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
         && (uint64_t)n <= (SYS_DATA_STACK_SIZE - sizeof *dst) / (uint64_t)stride);
     /* The selected runtime sees the complete array assignment, including
      * its length. A slice or a fixed array supplies only elements. */
+    claim_end(dst, 8 + (uint64_t)n * (uint64_t)stride);
     if (header) {
         if (dst != src)
             memmove(dst, src, sizeof *dst + (size_t)n * (size_t)stride);
@@ -124,10 +134,17 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
 }
 
 /* Place a private copy of an array or a buffer, or the call's own result. */
-void* app_fill(uint64_t place, const int64_t* src, int64_t n, int64_t stride, int64_t header) {
+void* app_fill(
+    uint64_t       place,
+    const int64_t* src,
+    int64_t        n,
+    int64_t        stride,
+    int64_t        header,
+    const uint8_t* name,
+    uint64_t       where) {
     const int64_t* base = header ? src : src - 1;
-    int64_t*       dst = adopt(place, base) ? (int64_t*)(uintptr_t)base : app_stack(place, 0);
-    return dst ? app_stack_copy(dst, src, n, stride, header) : NULL;
+    int64_t* dst = adopt(place, base) ? (int64_t*)(uintptr_t)base : app_stack(place, name, where);
+    return app_stack_copy(dst, src, n, stride, header);
 }
 
 /* An absent option still owns its stack. A write through a reference uses
@@ -138,16 +155,17 @@ void* app_tuple_part(
     int64_t        stride,
     uint64_t       prefix,
     int            present,
-    int64_t*       prior) {
+    int64_t*       prior,
+    const uint8_t* name,
+    uint64_t       where) {
     if (prior) {
         if (!present || prior == src)
             return prior;
-        cell_stack_unoffer(prior);
     } else {
         if (present && adopt(place, src))
             return (void*)(uintptr_t)src;
-        prior = app_stack(place, 0);
-        if (!prior || !present || prior == src)
+        prior = app_stack(place, name, where);
+        if (!present || prior == src)
             return prior;
     }
     /* A sized option owns the tag and the trailing sequence in one slot. */
@@ -155,18 +173,15 @@ void* app_tuple_part(
     uint64_t n;
     memcpy(&n, (const uint8_t*)src + prefix, 8);
     cell_assert(n <= (SYS_DATA_STACK_SIZE - 8 - prefix) / (uint64_t)stride);
-    return memmove(prior, src, prefix + 8 + n * (uint64_t)stride);
+    uint64_t size = prefix + 8 + n * (uint64_t)stride;
+    claim_end(prior, size);
+    return memmove(prior, src, size);
 }
 
 /* A growable buffer may be the last field of a larger value. Preserve
  * the containing prefix and the length, just as g_trim in lang/emit.c. */
 void app_stack_trim(int64_t* dst, int replace) {
-    if (replace) {
-        cell_stack_unoffer(dst);
-        *dst = 0;
-        return;
-    }
-    if ((uintptr_t)dst >= SYS_SPACE_VA) {
+    if (replace || (uintptr_t)dst >= SYS_SPACE_VA) {
         *dst = 0;
         return;
     }
@@ -415,16 +430,20 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
         keep_fields(table, type, dst, src, NULL);
 }
 
-void* app_place(const struct layout* table, uint32_t type, uint64_t place, const void* src) {
+void* app_place(
+    const struct layout* table,
+    uint32_t             type,
+    uint64_t             place,
+    const void*          src,
+    const uint8_t*       name,
+    uint64_t             where) {
     struct layout t = table[type];
     const void*   from = t.shape == CHOICE || t.shape == TAIL ? src : (const uint64_t*)src - 1;
     if (src && adopt(place, from))
         return (void*)(uintptr_t)src;
-    uint64_t* base = app_stack(place, 0);
-    if (!base)
-        return NULL;
-    uint64_t n = t.size;
-    void*    dst = base;
+    uint64_t* base = take_stack(place, true, name, where);
+    uint64_t  n = t.size;
+    void*     dst = base;
     if (t.shape == CHOICE) {
         struct variant arm;
         memcpy(&arm, (const uint8_t*)table + t.first, sizeof arm);

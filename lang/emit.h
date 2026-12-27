@@ -478,20 +478,13 @@ void vzero(struct emitter* em, uint32_t t, const char* dst);
 /* A new variable-size value in a value position: built on the temporary
  * stack lang/stacks.c gave the node; out names the pointer. */
 void xnew(struct emitter* em, uint32_t n, char* out);
-enum stack_use { STACK_VALUE, STACK_BUFFER };
 
 /* A variable-size local on its stack, bound; its pointer name into out.
  * node is what lang/stacks.c keyed its item by. A new holder's top is its
  * caller's to set (held_init), since a root's parameter lies there
  * already. */
 void declare_stack_local(
-    struct emitter* em,
-    uint32_t        tok,
-    const char*     word,
-    uint32_t        type,
-    uint32_t        node,
-    enum stack_use  use,
-    char*           out);
+    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out);
 /* "g_size_T(p)": the bytes of the value at p. */
 void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
 /* "g_copy(dst, src, size)": one value onto another's place; a holder's
@@ -499,7 +492,7 @@ void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
 void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src);
 /* The pointer to the value on stack k, the C expression of its number:
  * at its base, or 8 bytes past it for a holder, whose top is there. */
-void stack_ptr(struct emitter* em, uint32_t t, const char* k, enum stack_use use, char* out);
+void stack_ptr(struct emitter* em, uint32_t t, const char* k, char* out);
 /* The top of a new holder's elements at p, which it lies at the base of:
  * past it, or a buffer's at its stack's second half (lang/emit.c
  * slice_decl). Nothing for any other type. */
