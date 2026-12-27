@@ -349,7 +349,7 @@ answer and what it may change.
 | Of | It must hold that |
 |---|---|
 | **an operation** | it succeeds unless what the device shows stands in its way, such as a name that is taken, and then says which. If the store refuses it, it says that there is no room or that the store failed. It does what was asked to its file or branch, and changes no other |
-| **a file open for writing** | it is saved over what was there when it was opened, wherever it has been moved since. If somebody saved it, removed it or took its name in the meantime, the save is refused and says which, also when the file looks as it did |
+| **a file open for writing** | it is saved over what was there when it was opened, wherever it has been moved since. If somebody saved it or removed it in the meantime, or took the name of a new one, the save is refused and says which. That is also so if the file looks as it did, since its device changed it and changed it back |
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
 | **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |

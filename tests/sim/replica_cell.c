@@ -60,6 +60,78 @@ void* cell_pool_run(uint32_t pages) {
     return p == MAP_FAILED ? NULL : p;
 }
 
+static bool fits(int64_t extent, int64_t offset, int64_t size) {
+    return offset >= 0 && offset <= extent && size >= 0 && size <= extent - offset;
+}
+
+/* ---- memory that sessions hand each other ---- */
+
+#define MEMORIES 4 /* a copy makes three handles */
+
+/* A handle is an index from 1 on. What its last handle holds goes with it. */
+static struct memory {
+    uint8_t* bytes;
+    uint64_t size;
+    uint32_t rights;
+} memory[MEMORIES];
+
+static struct memory* memory_of(int64_t handle, uint32_t rights) {
+    if (handle < 1 || handle > MEMORIES || !memory[handle - 1].bytes
+        || (memory[handle - 1].rights & rights) != rights)
+        return NULL;
+    return &memory[handle - 1];
+}
+
+static int64_t memory_new(struct memory m) {
+    for (int64_t i = 0; i < MEMORIES; i++)
+        if (!memory[i].bytes) {
+            memory[i] = m;
+            return i + 1;
+        }
+    stop("more memory than a copy needs");
+}
+
+static void memory_drop(int64_t handle) {
+    struct memory* m = memory_of(handle, 0);
+    if (!m)
+        return;
+    struct memory was = *m;
+    *m = (struct memory){ 0 };
+    uint32_t rights = 0;
+    for (int i = 0; i < MEMORIES; i++)
+        if (memory[i].bytes == was.bytes)
+            rights |= memory[i].rights;
+    if (!rights)
+        munmap(was.bytes, was.size);
+    else if (!(rights & SYS_RIGHT_WRITE)) /* what is left can only read */
+        mprotect(was.bytes, was.size, PROT_READ);
+}
+
+/* Between two operations no copy is under way. */
+static void memory_done(void) {
+    for (int i = 0; i < MEMORIES; i++)
+        if (memory[i].bytes)
+            stop("memory that nothing dropped");
+}
+
+void* cell_mem_map(int64_t handle, struct sys_mem_info* info) {
+    struct memory* m = memory_of(handle, 0);
+    if (m && info)
+        *info = (struct sys_mem_info){ m->size, m->rights };
+    return m ? m->bytes : NULL;
+}
+
+int cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32_t right) {
+    struct memory* m = memory_of(h, right);
+    if (!m || size > SYS_MEM_COPY_MAX || !fits((int64_t)m->size, offset, size))
+        return 0;
+    if (right == SYS_RIGHT_WRITE)
+        memcpy(m->bytes + offset, data, (size_t)size);
+    else
+        memcpy(data, m->bytes + offset, (size_t)size);
+    return 1;
+}
+
 /* ---- records ---- */
 
 static uint32_t stage_size; /* staged at the arena's free end; 0 is none */
@@ -99,10 +171,6 @@ static void commit(const uint8_t* key, uint32_t at, uint32_t size, bool sync) {
     d->count++;
     if (sync)
         d->durable = d->count;
-}
-
-static bool fits(int64_t extent, int64_t offset, int64_t size) {
-    return offset >= 0 && offset <= extent && size >= 0 && size <= extent - offset;
 }
 
 int64_t cell_record_stage(int64_t size) {
@@ -223,6 +291,7 @@ static bool reserved(const uint8_t* key, int64_t k, uint8_t tag) {
 static int64_t next_command(uint8_t* dst, int64_t n) {
     if (n != sizeof dev->command)
         stop("a command of another size");
+    memory_done();
     char byte = 0;
     if (write(answer_fd, &byte, 1) != 1 || read(ask_fd, &byte, 1) != 1)
         _exit(0);
@@ -366,63 +435,6 @@ static uint64_t draw(void) {
     dev->random ^= dev->random >> 7;
     dev->random ^= dev->random << 17;
     return dev->random;
-}
-
-/* ---- memory that sessions hand each other ---- */
-
-#define MEMORIES 8 /* a copy holds four handles, so more were not dropped */
-
-/* A handle is an index from 1 on. What its last handle holds goes with it. */
-static struct memory {
-    uint8_t* bytes;
-    uint64_t size;
-    uint32_t rights;
-} memory[MEMORIES];
-
-static struct memory* memory_of(int64_t handle, uint32_t rights) {
-    if (handle < 1 || handle > MEMORIES || !memory[handle - 1].bytes
-        || (memory[handle - 1].rights & rights) != rights)
-        return NULL;
-    return &memory[handle - 1];
-}
-
-static int64_t memory_new(struct memory m) {
-    for (int64_t i = 0; i < MEMORIES; i++)
-        if (!memory[i].bytes) {
-            memory[i] = m;
-            return i + 1;
-        }
-    stop("memory that nothing dropped");
-}
-
-static void memory_drop(int64_t handle) {
-    struct memory* m = memory_of(handle, 0);
-    if (!m)
-        return;
-    struct memory was = *m;
-    *m = (struct memory){ 0 };
-    for (int i = 0; i < MEMORIES; i++)
-        if (memory[i].bytes == was.bytes)
-            return;
-    munmap(was.bytes, was.size);
-}
-
-void* cell_mem_map(int64_t handle, struct sys_mem_info* info) {
-    struct memory* m = memory_of(handle, 0);
-    if (m && info)
-        *info = (struct sys_mem_info){ m->size, m->rights };
-    return m ? m->bytes : NULL;
-}
-
-int cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32_t right) {
-    struct memory* m = memory_of(h, right);
-    if (!m || size > SYS_MEM_COPY_MAX || !fits((int64_t)m->size, offset, size))
-        return 0;
-    if (right == SYS_RIGHT_WRITE)
-        memcpy(m->bytes + offset, data, (size_t)size);
-    else
-        memcpy(data, m->bytes + offset, (size_t)size);
-    return 1;
 }
 
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {

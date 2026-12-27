@@ -1022,19 +1022,38 @@ static int64_t held_branch[DEVICES][SLOTS];
 /* A file open for writing in one, as the branch showed it then. */
 static struct edit {
     bool       open, create;
+    bool       changed; /* by this device, so it can't be saved over */
     int64_t    file, parent; /* 0 is a new one, which goes into this folder */
     char       name[32];     /* and gets this name, or path, there */
     char       was[1024];    /* its alternatives and its kind */
     struct set had;          /* the records that the device had */
 } edits[DEVICES][SLOTS];
 
-/* Two records can change a file and change it back, which no look shows. */
+/* Two records can change a file and change it back, which no look shows. One
+ * is then about the file, or a folder it is in that was away in between. */
 static bool twice(const struct replica* r, const struct edit* e, int64_t branch) {
-    int fresh = 0;
-    for (int i = 0; i < save_count; i++)
-        fresh += set_has(&r->have, i) && !set_has(&e->had, i)
-              && (saves[i].branch ? saves[i].branch : saves[i].file) == branch;
-    return fresh > 1;
+    int         fresh = 0, about = 0;
+    size_t      n = 0;
+    const char* s = section(r->shown, branch, &n);
+    for (int i = 0; s && i < save_count; i++)
+        if (set_has(&r->have, i) && !set_has(&e->had, i) && saves[i].branch == branch) {
+            fresh++;
+            about += under(s, n, e->file, saves[i].file);
+        }
+    return fresh > 1 && about;
+}
+
+/* Has the file other contents or another kind than it had before? */
+static bool differs(const struct replica* r, const char* before, int64_t branch, int64_t file) {
+    size_t       n = 0, m = 0;
+    const char * old = section(before, branch, &n), *now = section(r->shown, branch, &m);
+    struct entry e, f;
+    return old && now && entry_of(old, n, file, &e) && entry_of(now, m, file, &f)
+        && !same_bytes(
+            e.body + e.value_size,
+            e.body_size - e.value_size,
+            f.body + f.value_size,
+            f.body_size - f.value_size);
 }
 
 /* The path that the file has by now, without the marks of shared names. */
@@ -1547,10 +1566,15 @@ static void check_files(
                   && same_bytes(e.kind, e.kind_size, f.kind, f.kind_size);
         wrong = copied ? NULL : "was not copied";
     }
-    for (const char* at = now; !wrong && !part && entry_next(&at, now + b, &e);)
-        if (!entry_of(old, a, e.id, &f) && e.id != file && !under(now, b, file, e.id)
-            && !(copies && under(now, b, e.id, file)))
-            wrong = "came from nowhere";
+    for (const char* at = now; !wrong && !part && entry_next(&at, now + b, &e);) {
+        if (entry_of(old, a, e.id, &f) || e.id == file || under(now, b, file, e.id))
+            continue;
+        bool known = false; /* a copy has nothing else than its source */
+        if (copies && path_in(now, b, e.id, file, mine))
+            for (const char* in = from; !known && entry_next(&in, from + k, &f);)
+                known = path_in(from, k, f.id, original, theirs) && !strcmp(mine, theirs);
+        wrong = known ? NULL : "came from nowhere";
+    }
     if (wrong)
         fail(
             "wrong file: device %d, %s, branch %lld: file %lld %s. It had\n%.*sand has\n%.*s",
@@ -1781,9 +1805,13 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             if (!edit_path(w, s, n, path))
                 return MISSING; /* the file, or the folder of a new one */
             if (w->file) {
-                if (entry_of(s, n, w->file, &f)
-                    && !same_bytes(
-                        f.body + f.value_size, f.body_size - f.value_size, w->was, strlen(w->was)))
+                if (w->changed
+                    || (entry_of(s, n, w->file, &f)
+                        && !same_bytes(
+                            f.body + f.value_size,
+                            f.body_size - f.value_size,
+                            w->was,
+                            strlen(w->was))))
                     return CONFLICT;
             } else {
                 if (unlisted(s, n, path + 1))
@@ -2050,8 +2078,18 @@ static void perform(struct replica* r, const struct op* o) {
             edits[n][o->arg[0]].open = false;
         if ((o->kind == EDIT || o->kind == CREATE) && status == 0) {
             const char* s = held[n][o->arg[0]];
-            edit_opened(&edits[n][o->arg[0]], s, strlen(s), paths[o->arg[1]], o->kind == CREATE);
-            edits[n][o->arg[0]].had = r->have;
+            struct edit* e = &edits[n][o->arg[0]];
+            edit_opened(e, s, strlen(s), paths[o->arg[1]], o->kind == CREATE);
+            e->had = r->have;
+            if (unlisted(s, strlen(s), paths[o->arg[1]]))
+                e->open = false; /* what it is saved over is out of sight */
+            else if (file != e->file)
+                fail(
+                    "wrong file: device %d opened file %lld to %s and shows file %lld there",
+                    n,
+                    (long long)file,
+                    what,
+                    (long long)e->file);
         }
         if (o->kind == HOLD || o->kind == PIN || o->kind == RELEASE) {
             edits[n][o->arg[0]].open = false;
@@ -2105,6 +2143,16 @@ static void perform(struct replica* r, const struct op* o) {
                 (long long)file,
                 what,
                 (long long)named);
+        int64_t opened = o->kind == FINISH ? edits[n][o->arg[0]].file : 0;
+        if (alive && status == 0 && opened && file != opened)
+            fail(
+                "wrong file: device %d saved file %lld, and %lld was open",
+                n,
+                (long long)file,
+                (long long)opened);
+        for (int i = 0; i < SLOTS && status == 0; i++)
+            if (held[n][i] && held_branch[n][i] == target)
+                edits[n][i].changed |= differs(r, before, target, edits[n][i].file);
         if (fresh >= 0 && (alive || (done.kind != WRITE && !set_any(&r->lost)))) {
             if (!alive) /* it happened whole, and only its answer went */
                 file = named;
