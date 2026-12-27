@@ -2664,13 +2664,15 @@ static void flush_thread_entry(void* arg) {
 static uint8_t flush_stack[FLUSH_STACK_SIZE] __attribute__((aligned(16)));
 
 static void flush_thread_start(void) {
-    uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
-                   | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
     if (bedrock_sim) {
         sim_thread(BEDROCK_THREAD_FLUSH);
     }
     if (linux_clone_thread(
-            flags, flush_stack + FLUSH_STACK_SIZE, BEDROCK_THREAD_FLUSH, flush_thread_entry, NULL)
+            LINUX_THREAD_FLAGS,
+            flush_stack + FLUSH_STACK_SIZE,
+            BEDROCK_THREAD_FLUSH,
+            flush_thread_entry,
+            NULL)
         < 0)
     {
         bedrock_die("clone failed");
@@ -2789,7 +2791,7 @@ void bedrock_cell_stopped(void) {
         return; /* the main thread delivers the frame event when it is on screen */
     }
     if (input_pending()) {
-        return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
+        return; /* a script, a device or an active discovery scan (docs/m5.md 3) */
     }
     if (port_pending() || udp_pending() || clipboard_pending()) {
         return; /* a console port, a bound UDP socket or the clipboard can deliver input */
@@ -3145,7 +3147,6 @@ static void devices_open(const char** envp) {
         int64_t r = linux_mount("sysfs", "/sys", "sysfs", 0, NULL);
         if (r < 0 && !(r == -LINUX_EBUSY && boot_again()))
             bedrock_die("panel: cannot mount sysfs");
-        input_probe_panel();
     }
     /* window=1, which vzrun puts on the line when it shows a window: the
      * window's keyboard and pointer come on the input port (docs/m5.md 2,
@@ -3157,8 +3158,14 @@ static void devices_open(const char** envp) {
             bedrock_die("window=: 1, or no word for a run without a window");
         }
     }
-    if (window_word != NULL || panel != NULL)
+    if (window_word != NULL || panel != NULL) {
+        /* No cells yet. Even the first device open can sleep. */
+        bedrock_unlock();
+        if (gpu_local)
+            input_probe_panel();
         input_open(display_mode());
+        bedrock_lock();
+    }
     /* input=<file>: scripted records through the same path (docs/m5.md 2). */
     const char* input_word = env_value(envp, "input=");
     if (input_word != NULL) {
@@ -3429,9 +3436,10 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
         }
     }
     flush_thread_start(); /* on the default policy, as the cells' threads: before the main's */
+    input_thread_start();
     main_thread_priority();
     refuse_from_here(envp);
-    bedrock_unlock(); /* held since the setup began: the cells run from here */
+    bedrock_unlock(); /* the cells run from here */
 
     if (bedrock_sim) {
         sim_main();
