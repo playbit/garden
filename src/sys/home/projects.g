@@ -106,8 +106,8 @@ fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status
 
 const MAGIC str = "GRDNREV2"
 
--- Which revisions the Main of the last list has. The answer for two
--- revisions never changes.
+-- Which revisions the Main of the last list has. An answer for two
+-- revisions never changes, but some of their saves may still be on the way.
 type Compared = rec revision std.fs.Digest, merged bool
 
 global base std.fs.Revision
@@ -153,7 +153,8 @@ fn has s ref std.fs.Session, bytes str -> bool = {
   let revision = sha256 bytes
   for c in compared { if std.ap.equal c.revision revision then return c.merged }
   let status, both = std.fs.common s base bytes
-  let merged = status == std.fs.Ok && std.ap.equal both bytes
+  if status != std.fs.Ok then return false
+  let merged = std.ap.equal both bytes
   if compared.len == 128 then trim compared
   push compared Compared { revision, merged }
   merged
