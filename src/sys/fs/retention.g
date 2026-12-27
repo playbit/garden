@@ -139,7 +139,7 @@ fn lent id int -> bool = {
     if !collection.catalogued g.edit.stamp then continue
     for j in g.start..g.start + g.count {
       let f = ref publication.facts[j]
-      if f.id != id || f.op == resolver.Delete || !brought g f then continue
+      if f.id != id || f.op == resolver.Delete || f.fields.body.bytes.len != 64 || !resolver.same f.fields.body.stamp g.edit.stamp then continue
       var t = publication.token g.edit.stamp
       let own = peer.sameepoch t.epoch epoch
       t.serial = t.serial ^ collection.CATALOG

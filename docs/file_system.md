@@ -1477,15 +1477,17 @@ sequenceDiagram
   contains and no open session shows. An entry or an exact view for a
   revision that lost one returns `Missing`. Work that was published to
   another branch stays, also after its own branch is closed. A project
-  whose first save is from before projects had Main gives nothing back.
+  whose first record is from before projects had Main gives nothing back.
 - **What was saved together can be found again.** The record of each save
-  stays for good, and names every file it changed with its name, size and
-  digest. The revision of one save shows the project as its author left it,
-  also when a concurrent save now shows beside it. So a person can choose one
-  of two alternatives whole. That needs their contents: once a full disk has given
-  them back, `exact` returns `Missing`, so keep an entry for a revision that must
-  stay readable. A program can compare two revisions. It can't yet ask which
-  files one save changed, or what that save followed.
+  stays for good. It names every file it changed by File ID, with the size
+  and digest of new contents. The save's revision gives the names, and
+  shows the project as its author left it, also when a concurrent save now
+  shows beside it. So a person can open either of two alternatives whole,
+  or go on from it on a new branch. That needs their contents: once a full
+  disk has given them back, `exact` returns `Missing`. Keep an entry for a
+  revision that must stay readable. A program can compare two revisions.
+  It can't yet ask which files one save changed, or what that save
+  followed.
 - **A full disk can close a branch.** The service sets 2 MiB aside for that
   when a project is mounted. A close can
   use it. Everything else returns `Full` until enough is given back. A write that
