@@ -22,7 +22,7 @@ type Order = rec
 -- One branch, or the end of an order when branch is 0. status is what came
 -- of the order and listed whether every branch followed. made is the branch
 -- that a Fork started, a Close ended, or that a Fork could not start from
--- because of too many saves made apart. merged says that Main has every
+-- because its saves made apart cannot be joined. merged says that Main has every
 -- save from here. reviews is the branch whose work a review's result takes
 -- in, and name is then the review's.
 type Event = rec
@@ -87,15 +87,15 @@ fn perform root ref std.fs.Root, order Order -> std.fs.Status, int = {
 fn crowded status std.fs.Status -> std.fs.Status = if status == std.fs.Full then std.fs.Busy else status
 
 -- The bytes that name what a version shows. Conflict means that a branch
--- shows something else than the person saw, Full that it has more saves
--- made apart than one revision can join, and End that the project gave a
--- revision's contents back.
+-- shows something else than the person saw, Full that no revision can join
+-- the saves made apart there, and End that the project gave a revision's
+-- contents back.
 fn body root ref std.fs.Root, s ref std.fs.Session, order Order -> std.fs.Status, std.fs.Revision = {
   use std.fs std.ap
   if ap.equal order.revision (arr 32 byte) then {
     let status, bytes = fs.selected s order.branch
     let same = status == fs.Ok && ap.equal (sha256 bytes) order.seen
-    return (if status == fs.Ok && !same then fs.Conflict else status), bytes
+    return (if status == fs.Ok && !same then fs.Conflict else if status == fs.Invalid then fs.Full else status), bytes
   }
   let status, view = fs.exact root order.revision
   if status != fs.Ok then return (if status == fs.Missing then fs.End else crowded status), buffer 80 byte
@@ -161,9 +161,9 @@ fn has s ref std.fs.Session, bytes str -> bool = {
 
 -- A branch without a save names none, so its body is the magic alone.
 -- Two devices that saved apart leave two saves, or two assignments. Full
--- means more than one revision can join. A name that two devices gave to a
--- branch and to a file is no branch until somebody decides (docs/store.md).
--- Neither says anything about the others.
+-- means more than one revision can join, and Invalid that something other
+-- than a branch was saved there too (docs/store.md). Neither says anything
+-- about the others.
 fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Token, info std.fs.FileInfo, name str, reviews int -> std.fs.Status = {
   use std.fs
   if !fs.hasblob info then return fs.Ok
@@ -176,10 +176,9 @@ fn branch s ref std.fs.Session, events wchan Event, project int, file std.fs.Tok
   let more, _ = fs.head s file 1
   if more == fs.Ok then {
     let all, joined = fs.selected s info.file
-    if all == fs.Invalid then return fs.Ok
-    if all != fs.Ok && all != fs.Full then return all
+    if all != fs.Ok && all != fs.Full && all != fs.Invalid then return all
     if all == fs.Ok then bytes = joined
-    e.apart = all == fs.Full || bytes.len > 32
+    e.apart = all != fs.Ok || bytes.len > 32
   }
   e.revision = sha256 bytes
   e.merged = has s bytes
@@ -521,7 +520,7 @@ fn answered i int, status std.fs.Status, made int = {
   let pane = files.bywindow p.window
   std.ui.again ()
   if pane.ticket != p.ticket || pane.editing == files.Browse then return
-  if status == std.fs.Full && made != 0 then return tell pane "Too many saves were made apart here, so no branch can start from it yet."
+  if status == std.fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
   if status != std.fs.Ok then return tell pane (refusal status)
   let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
   if v < 0 then return tell pane "The branch was made. Home will show it when it can."
