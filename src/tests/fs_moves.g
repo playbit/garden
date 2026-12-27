@@ -211,20 +211,20 @@ fn rules s ref std.fs.Session, root std.fs.Result = {
 -- A delete of what was read, and of nothing that came since.
 fn exact s ref std.fs.Session, root std.fs.Result = {
   use std.fs
-  let first = fs_client.save s "e" "first" 20
+  let first = fs_client.save s "e" "first" 60
   let held = reader s "e"
-  assert (fs.delete_exact s held.file (fs.any ()) (fs_client.id 21)).status == fs.Invalid
-  let saved = fs_client.save s "e" "second" 22
-  assert (fs.delete_exact s held.file first.revision (fs_client.id 21)).status == fs.Conflict
-  let named = fs.move s held root "f" 0 (fs_client.id 23)
+  assert (fs.delete_exact s held.file (fs.any ()) (fs_client.id 61)).status == fs.Invalid
+  let saved = fs_client.save s "e" "second" 62
+  assert (fs.delete_exact s held.file first.revision (fs_client.id 61)).status == fs.Conflict
+  let named = fs.move s held root "f" 0 (fs_client.id 63)
   assert named.status == fs.Ok
-  assert (fs.delete_exact s held.file saved.revision (fs_client.id 21)).status == fs.Conflict
-  let inner = fs_client.save s "f/inner" "inner" 24
-  assert (fs.delete_exact s held.file named.info.revision (fs_client.id 21)).status == fs.Occupied
+  assert (fs.delete_exact s held.file saved.revision (fs_client.id 61)).status == fs.Conflict
+  let inner = fs_client.save s "f/inner" "inner" 64
+  assert (fs.delete_exact s held.file named.info.revision (fs_client.id 61)).status == fs.Occupied
   check s "f" named.info "second"
   let child = reader s "f/inner"
-  assert (fs.delete_exact s child.file inner.revision (fs_client.id 25)).status == fs.Ok
-  assert (fs.delete_exact s held.file named.info.revision (fs_client.id 21)).status == fs.Ok
+  assert (fs.delete_exact s child.file inner.revision (fs_client.id 65)).status == fs.Ok
+  assert (fs.delete_exact s held.file named.info.revision (fs_client.id 61)).status == fs.Ok
   missing s "f"
   fs_namespace.release s child.file
   fs_namespace.release s held.file
