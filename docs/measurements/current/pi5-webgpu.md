@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With the original EEPROM settings, one cold start into a desktop
+edited and compiled on the Pi reached the first flip at 10.040 s
+and confirmed the selection at 10.078 s. A panic and a startup hang
+each rolled back to a pixel-identical Home in separate trials.
+[Dec 26, editable boot and recovery](../pi5-editable-boot.md)
+
 One physical cold start with the experimental merged tree and firmware
 keyboard wait disabled reached OS handoff at 6.137 s, the second flip
 at 8.780 s and a keyboard response at 8.814 s. Restoring the original

@@ -759,7 +759,7 @@ static void give_line(uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.flags = flags | SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
-    m.flags |= boot_root_flags();
+    m.flags |= boot_root_flags(port_review);
     m.cell = (uint32_t)boot_root_slot();
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
@@ -2149,8 +2149,7 @@ static _Noreturn void restart(const char* why, bool panel) {
     boot_restart();
 }
 
-/* Reserve this path for the installed desktop's physical operator.
- * The board button and the gateway still restart into Pi OS. */
+/* The board button and the gateway still restart into Pi OS. */
 _Noreturn void bedrock_restart_panel(void) {
     if (!bedrock_locked() || !port_review)
         bedrock_die("operator: no installed desktop");
@@ -2162,7 +2161,7 @@ _Noreturn void bedrock_restart_panel(void) {
  * an attempt; any other powers off, saying which. */
 static _Noreturn void root_init_ended(int64_t code) {
     if (boot_root_restarts()) {
-        restart("the root's init ended", false);
+        restart("the root's init ended", port_review);
     }
     reports();
     print_str(BEDROCK_STDERR, "bedrock: init of ");
@@ -3387,6 +3386,22 @@ int64_t bedrock_events(int64_t timeout) {
     return n;
 }
 
+/* A hung desktop can keep its init alive without ever showing a frame.
+ * Give each counted Pi attempt 20 s (normally under 3 s), including
+ * under continuous input. Check the durable confirmation just once.
+ * The successful desktop and the fallback have no ongoing timer. */
+static int64_t panel_trial_wait(uint64_t* deadline) {
+    uint64_t now = bedrock_now_ns();
+    if (now < *deadline)
+        return (int64_t)((*deadline - now + 999999) / 1000000);
+    *deadline = 0;
+    bedrock_lock();
+    if (boot_root_restarts())
+        restart("desktop did not confirm", true);
+    bedrock_unlock();
+    return -1;
+}
+
 _Noreturn void bedrock_main(uint64_t* initial_sp);
 
 _Noreturn void bedrock_main(uint64_t* initial_sp) {
@@ -3439,6 +3454,10 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     input_thread_start();
     main_thread_priority();
     refuse_from_here(envp);
+    uint64_t deadline = 0;
+    if (port_review
+        && boot_root_flags(port_review) == (SYS_BOOT_WORDS_PANEL | SYS_BOOT_WORDS_PROMOTE))
+        deadline = bedrock_start_ns + UINT64_C(20000000000);
     bedrock_unlock(); /* the cells run from here */
 
     if (bedrock_sim) {
@@ -3447,6 +3466,6 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     /* The one unbounded loop: a wait for the next readable descriptor,
      * until a cell's thread ends the run. */
     for (;;) {
-        (void)bedrock_events(-1);
+        (void)bedrock_events(deadline ? panel_trial_wait(&deadline) : -1);
     }
 }

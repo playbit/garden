@@ -1,6 +1,5 @@
 $ check a.spin
 = 0
-stacks 0
 fn a.spin none
 $ full a.spin
 = 0

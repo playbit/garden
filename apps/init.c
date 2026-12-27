@@ -162,7 +162,7 @@ static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
 static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
-static bool    promote_source, return_previous;
+static bool    promote_source, return_previous, panel_trial;
 static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
 /* sys.desktop.root.Start. The installed selection chooses the executable
  * and which of its two display workspaces to open, never a storage label. */
@@ -1476,6 +1476,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             root_slot = m->cell;
             return_previous = (m->flags & SYS_BOOT_WORDS_PREVIOUS) != 0;
             promote_source = (m->flags & SYS_BOOT_WORDS_PROMOTE) != 0;
+            panel_trial = (m->flags & SYS_BOOT_WORDS_PANEL) != 0;
             pending_program_assets = m->flags >> SYS_BOOT_PROGRAM_SHIFT;
             if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
             {
@@ -5995,6 +5996,24 @@ static int64_t choose(const struct init_request* q) {
     return r < 0 ? r : write_current(trial, sizeof *trial);
 }
 
+/* A boot from good normally leaves the failed selection for inspection.
+ * The standalone panel must also be able to review the next repair.
+ * Only restore after a successful frame, for this exact installation.
+ * Leave the source, trial and previous selections untouched. */
+static void recover_panel(void) {
+    struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
+    struct sys_boot_slot* saved = slot_at(SYS_BOOT_SLOT_GOOD);
+    if (!running_slot(SYS_BOOT_SLOT_GOOD) || !root_header(current) || !same_owner(current, saved)
+        || current->attempts != SYS_BOOT_ATTEMPTS_MAX || saved->attempts
+        || write_current(saved, sizeof *saved) < 0)
+    {
+        SAY("init: running good without changing current\n");
+        return;
+    }
+    root_slot = SYS_BOOT_SLOT_CURRENT;
+    SAY("init: restored good to current\n");
+}
+
 static void restore_previous(void) {
     struct sys_boot_slot target;
     if (!root_boot || root_slot != SYS_BOOT_SLOT_GOOD || !slots_map()
@@ -8054,11 +8073,13 @@ static bool source_event(const struct sys_event* e) {
         source_services(&q);
         return true;
     }
-    if (signal != 1 || e->ncaps || (system_root.files && !system_root.replies)
+    if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
         || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
         fail("invalid source root message");
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
+    if (panel_trial && root_slot == SYS_BOOT_SLOT_GOOD)
+        recover_panel();
     SAY("init: G root ready");
     if (promote_source)
         SAY(", current copied to good");

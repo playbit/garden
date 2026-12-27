@@ -2,9 +2,9 @@
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
 -- Two of the cell's fixed tables bound the sessions, and running out of
--- either ends the service. Each session takes one of 64 data stacks, beside
--- those of the calls, web_read and the transfer worker, which tests/fs-wait.py
--- adds up. Each also holds three of 96 channel records: its pair and one
+-- either ends the service. The sessions, the calls, web_read and the transfer
+-- worker take data stacks for the values they hold, of 64. tests/fs-wait.py
+-- fills the sessions with 16 of those out of reach. Each also holds three of 96 channel records: its pair and one
 -- question to the custodian or the worker. The rest is at most 48, since a
 -- message's handles take records when it arrives, and one turn can bring
 -- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an
@@ -500,7 +500,7 @@ fn revisionbody i int, info ref std.fs.FileInfo, first int -> std.fs.Status = {
 }
 
 -- Sealing can yield. Build the publication command in the serialized part
--- so a suspended session never reserves a data stack for it.
+-- so a suspended session never holds a data stack for it.
 fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation, inlinebody bool -> std.fs.Reply = {
   use std.fs
   let f = ref files[i]
@@ -981,9 +981,7 @@ fn releasehandles owner int = {
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
 -- A wait counts the changes before it compares and sleeps only if there was
--- none since, as the access check can yield. Its select is here because a
--- function that suspends has data stacks above its caller's, and a sleeping
--- session must hold no more than an idle one.
+-- none since, as the access check can yield.
 -- Capture the complete publication prefix before acknowledging the grant.
 -- Only this worker knows the generation. The client cannot request an older one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {

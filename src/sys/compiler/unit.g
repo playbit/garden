@@ -875,9 +875,9 @@ fn transfer out ref buffer byte, tree ref types.Source, t ref types.Table, messa
       type_name out t tree t.actual
       parse.put out ", which stays in its cell"
     }
-  } else if lex.same message "program needs more than 64 data stacks" then {
+  } else if lex.same message "more than 64 globals on stacks" then {
     parse.decimal out (int t.subject)
-    parse.put out " stacks, the limit is 64"
+    parse.put out " globals on stacks, the limit is 64"
   } else return false
   true
 }
@@ -1322,23 +1322,13 @@ fn function_name out ref buffer byte, tree ref types.Source, t ref types.Table, 
   }
 }
 
--- The reverse edge chain is the same one used by cycle checking.
--- Static bases follow every caller, including block invocations.
 type Frame = rec
   function u32,
-  edge u32,
   first u32,
   last u32,
   suspends bool,
-  inlined bool,
   root bool,
-  dynamic bool,
-  home bool,
-  task bool,
-  fixed bool,
-  base int,
   need int,
-  relative int,
   params u32
 
 type Slot = rec owner u32, item u32, next u32
@@ -1367,12 +1357,10 @@ fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, fra
     return
   }
   push out 32
-  parse.decimal out frame.base
-  parse.put out ".."
-  parse.decimal out (frame.base + frame.need - 1)
+  parse.decimal out frame.need
   var param = t.items[int t.items[int signature].plain].a
   var name = names
-  var slot = frame.base
+  var slot = 0
   while param != 0 && name != 0 {
     let arg = t.items[int param]
     if (owned || lending.kept tree name) && int arg.a < t.layouts.len && t.layouts[int arg.a].shape != placement.FIXED && !instance.borrows t arg.a then {
@@ -1395,114 +1383,27 @@ fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, fra
       push out 32
       parse.put out (if item.token == 0 then "tmp" else parse.spelling tree.input (int item.token))
       push out 61
-      parse.decimal out (frame.base + j)
+      parse.decimal out j
     }
     index = entry.next
   }
 }
 
--- Each coroutine root has a private stack range. Ordinary calls leave
--- it, but suspending calls and literal blocks are inlined into it.
-fn coroutine frames view Frame, edges slice instance.Call, order slice u16, tree ref types.Source, root int, result int -> int = {
-  for i in 0..frames.len { frames[i].relative = -1 }
-  frames[root].relative = 0
-  var need = result
-  for k in 0..order.len {
-    let frame = frames[int order[order.len - k - 1]]
-    if frame.relative < 0 then continue
-    let top = frame.relative + frame.need
-    if top > need then need = top
-    var id = frame.edge
-    while id != 0 {
-      let edge = edges[int id - 1]
-      id = edge.before
-      if tree.nodes[int edge.node].kind == parse.Prefix then continue
-      let dest = ref frames[int edge.destination - 1]
-      if dest.inlined && top > dest.relative then dest.relative = top
-    }
-  }
-  need
-}
-
--- An instance runs on static stacks, on a coroutine's own, or on both when
--- main and a coroutine reach it. Match graph_marks in lang/stacks.c. The
--- order also has instances no program calls and their blocks, which run on
--- neither, so a block is marked only through its callers. What spawn cell
--- starts has its own cell's stacks, where no main waits, so only a
--- coroutine that main's own cell starts is a task.
-fn marks frames view Frame, edges slice instance.Call, order slice u16, tree ref types.Source = {
-  for k in 0..order.len {
-    let index = int order[order.len - k - 1]
-    if frames[index].function != 0 && !frames[index].dynamic then frames[index].fixed = true
-    let frame = frames[index]
-    var id = frame.edge
-    while id != 0 {
-      let edge = edges[int id - 1]
-      id = edge.before
-      let dest = ref frames[int edge.destination - 1]
-      let node = tree.nodes[int edge.node]
-      if node.kind == parse.Prefix && node.flags == 2 then continue
-      if frame.home then dest.home = true
-      if node.kind == parse.Prefix then {
-        if frame.home then dest.task = true
-        continue
-      }
-      if frame.dynamic && dest.inlined then dest.dynamic = true
-      if frame.task && dest.inlined then dest.task = true
-      if frame.fixed || frame.dynamic && !dest.inlined then dest.fixed = true
-    }
-  }
-}
-
--- The end of the static stacks that main and its suspending calls can
--- hold while they wait. A coroutine's ordinary callees begin there.
-fn held_stacks frames view Frame, edges slice instance.Call, order slice u16, tree ref types.Source, globals int -> int = {
-  var held = globals
-  for k in 0..order.len {
-    let frame = frames[int order[order.len - k - 1]]
-    if !frame.fixed || !frame.suspends then continue
-    let top = frame.base + frame.need
-    if top > held then held = top
-    var id = frame.edge
-    while id != 0 {
-      let edge = edges[int id - 1]
-      id = edge.before
-      if tree.nodes[int edge.node].kind == parse.Prefix then continue
-      let dest = ref frames[int edge.destination - 1]
-      if dest.suspends && dest.base < top then dest.base = top
-    }
-  }
-  held
-}
-
 -- Function instances and their blocks share vertex numbering.
--- Without a root there is no main to wait.
-fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16 = {
+fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call = {
   var frames = buffer Frame
   var blocks = buffer u32
   for _ in 0..q.count {
-    push frames Frame { base = q.globals }
+    push frames Frame { }
     push blocks 0
   }
-  for j in 0..edges.len {
-    let e = edges[j]
+  for e in edges {
     if e.destination == 0 then continue
     let i = int e.destination - 1
     if e.caller == 0 && e.target == 0 then {
       blocks[i] = e.node
       frames[i].suspends = e.before != 0
-      frames[i].inlined = true
-    } else {
-      if e.caller != 0 then frames[int e.caller - 1].edge = u32 (j + 1)
-      if tree.nodes[int e.node].kind == parse.Prefix then {
-        frames[i].root = true
-        frames[i].dynamic = true
-        if e.caller == 0 && tree.nodes[int e.node].flags != 2 then {
-          frames[i].home = true
-          frames[i].task = true
-        }
-      } else if e.caller == 0 then frames[i].home = true
-    }
+    } else if tree.nodes[int e.node].kind == parse.Prefix then frames[i].root = true
   }
   var slots = buffer Slot
   for _ in t.uses { push slots Slot { } }
@@ -1512,9 +1413,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     let index = int f.vertex - 1
     frames[index].function = u32 (i + 1)
     frames[index].suspends = f.suspends
-    frames[index].inlined = f.suspends || f.blocks[0] != 0
     frames[index].need = f.stacks
-    if f.member + 1 == q.program then frames[index].home = true
     stack_items t f frames[0..frames.len] slots[0..slots.len]
   }
   for i in 0..slots.len {
@@ -1523,32 +1422,6 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     if frame.first == 0 then frame.first = u32 (i + 1) else slots[int frame.last - 1].next = u32 (i + 1)
     frame.last = u32 (i + 1)
   }
-  marks frames[0..frames.len] edges order tree
-  let held = if q.program != 0 then held_stacks frames[0..frames.len] edges order tree q.globals else q.globals
-  var count = q.globals
-  for k in 0..order.len {
-    let index = int order[order.len - k - 1]
-    let dynamic = frames[index].dynamic && !frames[index].fixed
-    if dynamic && frames[index].task && frames[index].base < held then frames[index].base = held
-    let frame = frames[index]
-    let top = frame.base + (if dynamic then 0 else frame.need)
-    if top > count then count = top
-    var id = frame.edge
-    while id != 0 {
-      let edge = edges[int id - 1]
-      id = edge.before
-      let dest = ref frames[int edge.destination - 1]
-      let node = tree.nodes[int edge.node]
-      if node.kind == parse.Prefix && node.flags == 2 then continue
-      let started = node.kind == parse.Prefix
-      if (started || dest.inlined) && dest.fixed && (started || dynamic) then continue
-      if top > dest.base then dest.base = top
-      if frame.task && !started && !dest.inlined && held > dest.base then dest.base = held
-    }
-  }
-  parse.put out "stacks "
-  parse.decimal out count
-  push out 10
   for member in tree.program {
     let d = s.definitions[int member]
     if tree.nodes[int d.node].kind != parse.Global || t.values[int member].placement == 0 then continue
@@ -1576,12 +1449,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
         let d = s.definitions[int f.member]
         if d.ns == 1 && (!s.standalone || d.text != 0) then continue
         function_name out tree t f blocks[0..blocks.len] d
-        if pass == 0 then allocation out tree t frame slots[0..slots.len] f.signature tree.nodes[int d.node].a (instance.copies_parameters q f) else if frame.root then {
-          let result = instance.result t f.signature
-          let parts = if int result < t.layouts.len then int t.layouts[int result].parts else 0
-          parse.put out " need "
-          parse.decimal out (coroutine frames[0..frames.len] edges order tree i parts)
-        }
+        if pass == 0 then allocation out tree t frame slots[0..slots.len] f.signature tree.nodes[int d.node].a (instance.copies_parameters q f)
       }
       push out 10
     }
@@ -2118,9 +1986,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     constants.publish rows tree t s.root
     return 0
   }
-  if mode == Named || mode == Whole then {
-    report out s tree t q edges[0..edges.len] postorder[0..postorder.len]
-  }
+  if mode == Named || mode == Whole then { report out s tree t q edges[0..edges.len] }
   0
 }
 

@@ -53,7 +53,7 @@ struct task {
     uintptr_t            top;
     const char*          child_name;
     uint32_t             generation, next;
-    uint32_t             base, need;
+    uint64_t             kept, slots; /* data stacks of its arguments, and of its result */
     int64_t              result_stride;
     const struct layout* holder;
     uint64_t             header[8];
@@ -347,6 +347,11 @@ static void notices(void) {
     }
 }
 
+/* The stacks of the running task's last result (stack.c). */
+extern uint64_t app_stack_kept;
+void            app_stack_give(uint64_t slots);
+void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t);
+
 static void dispatch(void) {
     for (;;) {
         notices();
@@ -363,8 +368,10 @@ static void dispatch(void) {
             deadlock();
     }
     uint32_t old = current;
+    tasks[old].kept = app_stack_kept;
     current = pop(&runnable);
     tasks[current].state = RUNNING;
+    app_stack_kept = tasks[current].kept;
     if (current != old)
         app_switch(&tasks[old].regs, &tasks[current].regs);
 }
@@ -407,33 +414,32 @@ static struct task* task_of(int64_t h) {
     return h == handle(TASK, id, t->generation) && t->state != FREE ? t : NULL;
 }
 
-/* lang/co.c assigns ordinary calls static slots below all private runs.
- * Allocate the lowest available run, retaining it until the task result
- * is collected. Inlined callees use offsets above their caller's slots. */
-_Static_assert(SYS_DATA_STACKS_MAX == 64, "stack allocation bitmap");
-static uint64_t occupied;
-void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t);
+/* Storage for a task's value comes from the cell's free stacks. The
+ * function below adds it to one set of the task's: kept for an argument,
+ * until the body has placed it, or slots for the result, until an await has
+ * copied it or the task is dropped. */
+void* app_fill(uint64_t, const int64_t*, int64_t, int64_t, int64_t, const uint8_t*, uint64_t);
+void* app_place(const struct layout*, uint32_t, uint64_t, const void*, const uint8_t*, uint64_t);
 
-static void reserve_stacks(struct task* t, uint32_t plan, const char* name) {
-    if (!plan)
-        return;
-    uint32_t need = plan >> 8;
-    cell_assert(need && need <= SYS_DATA_STACKS_MAX);
-    uint64_t mask = UINT64_MAX >> (64 - need);
-    for (uint32_t k = plan & 255; k + need <= SYS_DATA_STACKS_MAX; k++) {
-        if (!(occupied & (mask << k))) {
-            t->base = k;
-            t->need = need;
-            occupied |= mask << k;
-            return;
-        }
-    }
-    write_text("stacks: spawn coro ");
-    write_text(name);
-    write_text(" needs ");
-    app_print_uint(need);
-    app_print_flush();
-    fail(", none left\n");
+static void* task_copy(
+    uint64_t* set, const int64_t* src, int64_t stride, const uint8_t* name, uint64_t where) {
+    uint8_t own = 0;
+    void*   dst = app_fill((uintptr_t)&own, src, *src, stride, 1, name, where);
+    *set |= UINT64_C(1) << (own - 1);
+    return dst;
+}
+
+static void* task_place(
+    uint64_t*            set,
+    const struct layout* table,
+    uint32_t             type,
+    const void*          src,
+    const uint8_t*       name,
+    uint64_t             where) {
+    uint8_t own = 0;
+    void*   dst = app_place(table, type, (uintptr_t)&own, src, name, where);
+    *set |= UINT64_C(1) << (own - 1);
+    return dst;
 }
 
 /* Large result storage was reserved first, above the copied arguments. */
@@ -461,18 +467,9 @@ static void finish_task(struct task* t) {
             i++;
         }
     }
-    for (uint32_t k = t->base; k < t->base + t->need; k++) {
-        cell_stack_idle(k);
-        occupied &= ~(UINT64_C(1) << k);
-    }
-    t->need = 0;
+    app_stack_give(t->slots);
+    t->slots = 0;
     t->state = FREE;
-}
-
-uint32_t app_task_slot(uint32_t relative) {
-    struct task* t = &tasks[current];
-    cell_assert(relative < t->need);
-    return t->base + relative;
 }
 
 /* The compiler sizes every slot for this program's deepest task. */
@@ -505,8 +502,6 @@ static uintptr_t reserve_fixed(struct task* t, size_t bytes) {
 
 int64_t app_coro_spawn(
     uint64_t            entry,
-    uint32_t            plan,
-    const char*         name,
     int64_t             stride,
     const struct drops* owners,
     uint32_t            width,
@@ -541,7 +536,6 @@ int64_t app_coro_spawn(
     *t = (struct task){
         .generation = t->generation + 1, .top = top, .canceled = tasks[current].canceled
     };
-    reserve_stacks(t, plan, name);
     t->result_stride = stride;
     t->regs.sp = top;
     t->regs.x[0] = entry;
@@ -564,7 +558,13 @@ int64_t app_coro_spawn(
 
 /* A spawn cannot yield between creating the task and binding its
  * arguments. Copy each array before the caller can change it. */
-void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int64_t stride) {
+void app_coro_arg(
+    int64_t        h,
+    uint32_t       index,
+    uint64_t       value,
+    int64_t        stride,
+    const uint8_t* name,
+    uint64_t       where) {
     struct task* t = task_of(h);
     cell_assert(t && t->state == READY && index < 8);
     if (!stride) {
@@ -578,10 +578,8 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int6
         t->regs.x[index + 1] = sp;
         return;
     }
-    cell_assert(slot < t->need);
-    const int64_t* src = (const int64_t*)(uintptr_t)value;
-    void*          dst = cell_stack_activate(t->base + slot, 1);
-    t->regs.x[index + 1] = (uintptr_t)app_stack_copy(dst, src, *src, stride, 1);
+    t->regs.x[index + 1] = (uintptr_t)task_copy(
+        &t->kept, (const int64_t*)(uintptr_t)value, stride, name, where);
 }
 
 void app_task_part(int64_t h, uint32_t index, uint32_t stride) {
@@ -591,34 +589,7 @@ void app_task_part(int64_t h, uint32_t index, uint32_t stride) {
     t->strides[index] = stride;
 }
 
-/* A tuple returned by a synchronous helper can point into shared slots.
- * Preserve those parts before another task reuses the helper. Parts
- * already in the task's run must survive until the awaiter copies them. */
-static void save_parts(struct task* t) {
-    uintptr_t base = (uintptr_t)cell_stack_base(t->base);
-    uint64_t  occupied_slots = 0;
-    for (uint32_t i = 0; i < 8; i++) {
-        if (!t->strides[i])
-            continue;
-        uint64_t rel = (t->header[i] - base) / SYS_DATA_STACK_STRIDE;
-        if (rel < t->need)
-            occupied_slots |= UINT64_C(1) << rel;
-    }
-    for (uint32_t i = 0; i < 8; i++) {
-        if (!t->strides[i] || (t->header[i] - base) / SYS_DATA_STACK_STRIDE < t->need)
-            continue;
-        cell_assert(~occupied_slots != 0);
-        uint32_t slot = (uint32_t)__builtin_ctzll(~occupied_slots);
-        cell_assert(slot < t->need);
-        occupied_slots |= UINT64_C(1) << slot;
-        const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-        void*          dst = cell_stack_activate(t->base + slot, 1);
-        t->header[i] = (uintptr_t)app_stack_copy(dst, src, *src, t->strides[i], 1);
-    }
-}
-
-void* app_place(const struct layout*, uint32_t, int64_t, const void*);
-void  app_assign(const struct layout*, uint32_t, void*, const void*);
+void app_assign(const struct layout*, uint32_t, void*, const void*);
 
 /* Copy the complete sized record, including its array tail, before
  * the caller can resume. Only the destination owns moved handles. */
@@ -626,39 +597,46 @@ void app_task_record(
     int64_t              h,
     uint32_t             index,
     const void*          value,
-    uint32_t             slot,
     const struct layout* table,
-    uint32_t             type) {
+    uint32_t             type,
+    const uint8_t*       name,
+    uint64_t             where) {
     struct task* t = task_of(h);
-    cell_assert(t && t->state == READY && index < 8 && slot < t->need);
-    t->regs.x[index + 1] = (uintptr_t)app_place(table, type, t->base + slot, value);
+    cell_assert(t && t->state == READY && index < 8);
+    t->regs.x[index + 1] = (uintptr_t)task_place(&t->kept, table, type, value, name, where);
 }
 
 /* The negative widths through 64 are fixed tuple headers. Keep
  * the holder type outside that range and match it at await. */
 void app_task_holder(int64_t h, const struct layout* table, uint32_t type) {
     struct task* t = task_of(h);
-    cell_assert(t && t->need && !t->result_stride && !t->owners && type && table);
+    cell_assert(t && !t->result_stride && !t->owners && type && table);
     t->holder = table;
     t->result_stride = -64 - (int64_t)type;
 }
 
+/* A result that is not the function's own takes a stack after its last
+ * statement. */
+#define RESULT (const uint8_t*)"a coroutine's result", sizeof "a coroutine's result" - 1
+
 _Noreturn void app_coro_done(uint64_t word) {
-    if (!tasks[current].dropped && tasks[current].holder) {
-        struct task* t = &tasks[current];
-        word = (uintptr_t)app_place(
-            t->holder, -64 - t->result_stride, SYS_DATA_STACKS_MAX, (const void*)(uintptr_t)word);
-    } else if (!tasks[current].dropped && tasks[current].result_stride < 0 && tasks[current].need)
-        save_parts(&tasks[current]);
     struct task* t = &tasks[current];
-    if (!t->dropped && t->result_stride > 0) {
-        const int64_t* src = (const int64_t*)(uintptr_t)word;
-        uint32_t       slot = app_task_slot(0);
-        if (src != cell_stack_base(slot)) {
-            void* dst = cell_stack_activate(slot, 1);
-            word = (uintptr_t)app_stack_copy(dst, src, *src, t->result_stride, 1);
-        }
+    if (!t->dropped && t->holder) {
+        const void* src = (const void*)(uintptr_t)word;
+        word = (uintptr_t)task_place(
+            &t->slots, t->holder, (uint32_t)(-64 - t->result_stride), src, RESULT);
+    } else if (!t->dropped && t->result_stride > 0) {
+        word = (uintptr_t)task_copy(
+            &t->slots, (const int64_t*)(uintptr_t)word, t->result_stride, RESULT);
+    } else if (!t->dropped && t->result_stride < 0) {
+        for (uint32_t i = 0; i < 8; i++)
+            if (t->strides[i]) {
+                const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
+                t->header[i] = (uintptr_t)task_copy(&t->slots, src, t->strides[i], RESULT);
+            }
     }
+    app_stack_give(app_stack_kept);
+    app_stack_kept = 0;
     t->word = word;
     if (!t->result_stride && t->owners)
         t->header[0] = word;
@@ -673,9 +651,17 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-void* app_tuple_part(int64_t, const int64_t*, int64_t, uint64_t, int, int64_t*);
+void* app_tuple_part(
+    uint64_t, const int64_t*, int64_t, uint64_t, int, int64_t*, const uint8_t*, uint64_t);
 
-int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint32_t base) {
+int64_t app_await_parts(
+    int64_t        h,
+    void*          result,
+    int64_t        stride,
+    uint64_t       slots,
+    uint64_t       base,
+    const uint8_t* name,
+    uint64_t       where) {
     struct task* t = task_of(h);
     if (!t)
         return 0;
@@ -704,8 +690,8 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
             uint32_t k = (uint32_t)__builtin_ctzll(slots);
             slots &= slots - 1;
             const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-            ((uint64_t*)result)[i] = (uintptr_t)app_tuple_part(
-                base + k, src, t->strides[i], 0, 1, NULL);
+            void* part = app_tuple_part(base + k, src, t->strides[i], 0, 1, NULL, name, where);
+            ((uint64_t*)result)[i] = (uintptr_t)part;
         }
         cell_assert(!slots);
     } else if (stride > 0) {
@@ -718,7 +704,7 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
 }
 
 int64_t app_await(int64_t h, void* result, int64_t stride) {
-    return app_await_parts(h, result, stride, 0, 0);
+    return app_await_parts(h, result, stride, 0, 0, NULL, 0);
 }
 
 static void cancel(uint32_t id) {
@@ -875,6 +861,7 @@ static void pop_sized(struct channel* ch, void* dst) {
         memcpy(&n, base, 8);
     }
     cell_assert(room - ch->head >= 8 && n <= room - ch->head - 8);
+    cell_stack_claim_write(dst, 8 + n);
     if (ch->size == PACKED_SIZE) {
         cell_assert(n <= SYS_MSG_MAX);
         memcpy(dst, base + ch->head, 8 + n);
@@ -906,6 +893,8 @@ static void copy_value(void* dst, const void* src, uint32_t size) {
     }
     if (size == SIZED_SIZE) {
         const struct sized* msg = src;
+        /* Straight from the sender, so of any size. */
+        cell_stack_claim_write(dst, msg->len);
         memcpy(dst, msg->data, msg->len);
         return;
     }
@@ -1606,9 +1595,9 @@ void app_select_recv(int64_t h) {
     offer(h, 0);
 }
 
-void* app_stack(int64_t slot, int buffer);
+void* app_stack(uint64_t place, const uint8_t* name, uint64_t where);
 
-void app_select_typed(int64_t h, int64_t slot) {
+void app_select_typed(int64_t h, int64_t slot, const uint8_t* name, uint64_t where) {
     if (h) {
         struct channel* ch = channel_of(h, RX);
         cell_assert(ch && (ch->size || ch->rx || ch->events));
@@ -1616,7 +1605,8 @@ void app_select_typed(int64_t h, int64_t slot) {
             cell_assert(slot >= 0);
             /* Only the chosen arm writes. Its opt payload starts one
              * word into the receiver's stack and may exceed a page. */
-            offer(h, (uintptr_t)app_stack(slot, 0) + 8);
+            void* dst = app_stack((uint64_t)slot, name, where);
+            offer(h, (uintptr_t)dst + 8);
             return;
         }
         if (ch->rx)
@@ -1634,7 +1624,7 @@ void app_select_cap(int64_t h) {
         cell_assert(!ch->size);
         offer(h, 1);
     } else
-        app_select_typed(h, -1);
+        app_select_typed(h, -1, NULL, 0);
 }
 
 void app_select_until(int64_t enabled, int64_t deadline) {
@@ -1853,7 +1843,6 @@ void           app_call_child(uint64_t entry, const uint64_t args[8]);
 
 static uint64_t child_args[8];
 static uint64_t child_entry;
-static uint32_t child_plan;
 
 int64_t app_is_root(const struct sys_boot_info* boot) {
     if (boot->entry && !child_entry)
@@ -1863,7 +1852,6 @@ int64_t app_is_root(const struct sys_boot_info* boot) {
 
 void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
     if (!app_is_root(boot)) {
-        reserve_stacks(&tasks[current], child_plan, child_name);
         cell_ready();
         app_call_child(child_entry, child_args);
         cell_exit(0);
@@ -2080,7 +2068,6 @@ int64_t app_child(
     uint64_t                    tag,
     uint64_t                    shape,
     uint64_t                    entry,
-    uint32_t                    plan,
     const char*                 name,
     const uint8_t*              schema,
     uint32_t                    length,
@@ -2137,7 +2124,6 @@ int64_t app_child(
     memcpy(args + after, payload + at * 8 + size, (n - after) * 8);
     cell_event_done();
     child_entry = entry;
-    child_plan = plan;
     child_name = name;
     return 1;
 }

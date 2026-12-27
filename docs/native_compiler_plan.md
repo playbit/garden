@@ -555,8 +555,6 @@ flowchart LR
 
 - The [exporter](../tests/compiler/export.c) maps body ID `i` to the
   definition and concrete graph instance at `entry[i-1]` and `graph[i-1]`.
-  Today's lowering keeps the stack plan and relative base there.
-  Retire both with [allocation by lifetime](lang_plan.md#data-stacks-for-live-values).
   [G emission](../src/sys/compiler/program.g) uses the same ID for
   the checked function and its body symbol. `cell_main`, `g2`, `g3`
   and so on identify bodies only within this job. When a compiler-side
@@ -740,11 +738,9 @@ check in a program that ends with it.
 #### N8.4. Place values and check ownership and suspension
 
 Move storage lifetime, borrow and move checks, cleanup and coroutine
-analysis into G. Compare [slots for live values](lang_plan.md#data-stacks-for-live-values)
-with today's placement. Test compilation from source as well as exported
-input so a shared C placement cannot hide a disagreement. Keep the
-current contract on both paths until they change together. During the
-trial count bodies that differ only by stack placement.
+analysis into G. [A value's data stack](stacks.md#5-which-stack-a-value-takes)
+is taken when the program runs. Test compilation from source as well as
+exported input so a shared C pass cannot hide a disagreement.
 Include the [late validation](../tests/compiler/late.c)
 that currently uses C emitter state. Feed the existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback

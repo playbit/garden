@@ -167,6 +167,7 @@ int64_t app_encode(
     if (table && stride) {
         n = app_extent(table, type, src);
         cell_assert(n <= room);
+        cell_stack_claim_write(dst + 1, n);
         memmove(dst + 1, src, n);
     } else if (table) {
         cell_assert(room >= SYS_MSG_MAX);
@@ -180,6 +181,7 @@ int64_t app_encode(
             n += 8 + count * stride;
         }
         cell_assert(n <= room);
+        cell_stack_claim_write(dst + 1, n);
         memmove(dst + 1, src, n);
     }
     if (!stride && shape[0] != 0xff) {

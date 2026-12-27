@@ -1,8 +1,8 @@
 -- expect: ok
 -- suspends: fn call
--- suspends: fn worker need 0
+-- suspends: fn worker
 -- suspends: fn wide
--- suspends: fn sized need 0
+-- suspends: fn sized
 -- suspends: fn main
 -- run: lend ok
 type Report = rec size int, note arr byte

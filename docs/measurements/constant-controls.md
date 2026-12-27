@@ -26,8 +26,8 @@ first.
 | | |
 |---|--:|
 | Editor and host without the controls | 450,940 bytes |
-| With them | 468,532 bytes, 28 stacks of 64 |
-| The compiler's check, its own binary | 1,062,812 bytes, 63 stacks |
+| With them | 468,532 bytes |
+| The compiler's check, its own binary | 1,062,812 bytes |
 | Editor's memory after 1, 10, 20, 30 and 40 edits | 49.2 MiB each |
 | Source's memory, the same edits | 230.0 MiB each |
 | Source's memory after its first review of an update | 792.0 MiB |
