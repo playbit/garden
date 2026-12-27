@@ -43,11 +43,52 @@ the largest text it takes, took 12 s.
 | [A smaller walk](checked-scalars.md) of scalar expressions | 310,336 bytes | no, only files of constants | 62 µs warm, 339 µs cold |
 
 The first row costs a second binary and about a millisecond, which is
-6 to 8% of a frame at 60 Hz. The second leaves no stacks for a
-window. The third was tried with a small editor window,
-and the compiler refused it. The last repeats part of the
-expression checker. The trial's rows are for a 35-byte file on the same
-Mac model, with nothing started for each check.
+6 to 8% of a frame at 60 Hz. It also keeps the editor's window and
+unsaved draft when a check faults or takes seconds. A cell has one
+thread and a fault ends all of it, so the other rows lose that whatever
+the stacks allow. The second leaves no stacks for a window. The third
+was tried with a small editor window, and the compiler refused it. The
+last repeats part of the expression checker. The trial's rows are for a
+35-byte file on the same Mac model, with nothing started for each check.
+
+## The same check beside a window
+
+Today's [data stack placement](../lang_plan.md#data-stacks-for-live-values)
+decides rows two and three before their merits can be compared. This is
+the smallest case. The check has returned before the window opens.
+
+```g
+fn check = {
+  var rows = buffer sys.compiler.constants.Constant
+  sys.compiler.constants.inspect "" rows
+  print rows.len "\n"
+}
+
+fn window startup std.start.Grants = {
+  var grants = startup
+  var w = std.ui.window (ref grants)
+  std.ui.frame (ref w) { std.ui.label "x" 0 14 false }
+}
+
+fn both startup std.start.Grants = {
+  check ()
+  window startup
+}
+```
+
+Save it as `tests/one_cell.g` in a disposable copy of `src` and run
+`_build/lang check COPY tests.one_cell.both`, then the other two.
+
+| Definition | Stacks |
+|---|--:|
+| `check` | CHECKN |
+| `window` | WINDOWN |
+| `both` | refused, `E026` at BOTHN of 64 |
+
+In the check, 26 are `check_root`'s own buffers and 10 `check_unit`'s.
+When slots follow live values, measure the second row again in a real
+editor. Count bytes, resident memory and the longest check that a person
+would wait for, and weigh them against what a fault would cost.
 
 ## Setup
 

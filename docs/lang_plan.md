@@ -158,10 +158,11 @@ compute values and [typed arguments](system.md#what-a-program-needs)
 to deliver them. In the [frontend comparison](measurements/checked-scalars.md)
 the smaller reader saved code but introduced a second expression walk.
 A shared checker saved memory with two callers but added a round trip.
-Keep checking with the editor that already needs it. The check takes
-nearly all of a cell's data stacks, so the editor starts it as a
-[program for each text](measurements/constant-check.md) that ends with
-its answer and serves nobody else.
+Keep checking with the editor that already needs it. The editor starts
+the check as a [program for each text](measurements/constant-check.md)
+that ends with its answer and serves nobody else. A fault or a long
+check then costs neither the draft nor the window. Compare it again in
+the editor's cell when [slots follow live values](#data-stacks-for-live-values).
 
 - With the [first control](source_plan.md#editing-a-constant-in-one-file),
   expose only the checked facts it uses. Keep the resolved type, folded
