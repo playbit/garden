@@ -2106,8 +2106,10 @@ computer that has the project. Home keeps only what is on screen.
 - **Compare Again** takes in what somebody saved in Main meanwhile. The
   earlier answers stay.
 - **Finish Review** makes Main show the result that was judged. It needs
-  every question answered and a Main that has not moved. Programs that
-  run, and the installed system, stay as they are.
+  every question answered and a Main that has not moved. A save in the
+  result that has not been judged yet is judged first, and the person
+  finishes again. Programs that run, and the installed system, stay as
+  they are.
 
 ```mermaid
 sequenceDiagram
@@ -2128,12 +2130,17 @@ sequenceDiagram
   B->>B: Anna's page: Main does not have the latest saves from here
 ```
 
-A cell of its own runs the one review that Home works on. It has the
-project's root and no way to Source. Home passes its questions on, one
-request at a time, and draws a report of at most 48 rows, questions
-first. Two things stop a review: an alias among the project's files, and a
-file with two unmerged saves in one version. The page names the file and
-the version that has it.
+A cell of its own runs the one review that Home works on. When another
+window shows it, **Compare Here** moves the work to this window's review.
+The cell has the project's root and no way to Source. Home copies each of
+its questions, checks that the copy is one whole comparison and passes
+that on. The page has room for at most 48 rows. Open questions come first,
+and answering some shows the next.
+
+Two things stop a review: an alias among the project's files, and a file
+with two unmerged saves in one version. The page names the file and the
+version that has it. A review cannot be discarded yet. Closing Anna's
+branch hides its unfinished reviews at the next start.
 
 **Run** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in

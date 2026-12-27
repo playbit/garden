@@ -96,42 +96,50 @@ global asked opt Wanted
 
 fn advance = {
   let next = if let w = asked then w else return
+  if job.working || relay.slots[relay.REVIEW].busy then return
   if !projects.seen (projects.find (views.filesystem next.source)) next.look then return
   asked = None
-  if !begin next.view next.source next.window then std.ui.again ()
+  std.ui.again ()
+  let done = begin next.view next.source next.window
+  if done != std.fs.Ok then job = Job { view = next.view, source = next.source, window = next.window, report = worker.Report { status = done }, picked = -1 }
 }
+
+-- Whether a branch's page waits for its review to begin.
+fn waits v int -> bool = if let w = asked then w.view == 0 && w.source == v else false
 
 fn want v int, source int, window int = {
   asked = Some Wanted { v, source, window, (if v > 0 then 0 else projects.next (projects.find (views.filesystem source))) }
   std.ui.again ()
 }
 
-fn begin v int, source int, window int -> bool = {
+fn begin v int, source int, window int -> std.fs.Status = {
+  use std.fs
   let i = projects.find (views.filesystem source)
-  if job.working || i < 0 then return false
+  if i < 0 then return fs.Unavailable
   if v == 0 then {
     let id = name views.all[source].selector.branch views.all[source].revision
     for r in views.PERSONAL + 1..views.all.len {
       if views.all[r].source != source || !data.same views.all[r].review id then continue
       files.reveal (files.bywindow window) (views.top r)
-      return true
+      return fs.Ok
     }
   }
-  let root = if let r = projects.lend i then r else return false
-  let line = if let l = relay.connect relay.REVIEW then l else return false
+  let root = if let r = projects.lend i then r else return fs.Unavailable
+  let line = if let l = relay.connect relay.REVIEW then l else return fs.Full
   let tx, rx = channel worker.Report 1
   let ask, orders = channel worker.Order 1
   var start = worker.Start { root = root, line = line, orders = orders, reports = tx }
   if v > 0 then start.id = views.all[v].review else {
     start.id = name views.all[source].selector.branch views.all[source].revision
     start.source = views.all[source].revision
-    start.target = std.fs.FileRef { views.filesystem source, std.fs.MAIN }
+    start.branch = views.all[source].selector.branch
+    start.target = fs.FileRef { views.filesystem source, fs.MAIN }
   }
   reports = Some rx
   trim rows
   let child = spawn prog worker.main start
   job = Job { view = v, source = source, window = window, child = child, orders = Some ask, picked = -1 }
-  tell { }
+  if tell { } then fs.Ok else fs.Unavailable
 }
 
 fn tell o worker.Order -> bool = {
@@ -209,8 +217,9 @@ fn standing v int = {
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
   std.ui.para text look.colors.text
+  if waits v then std.ui.para "Comparing the two versions..." look.colors.quiet
   if job.source != v || job.view != 0 then return
-  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble views.all[main].name views.all[v].name
+  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble views.all[main].name views.all[v].name
 }
 
 fn trouble into str, branch str = {
@@ -226,17 +235,17 @@ fn trouble into str, branch str = {
     }
     data.addtext (ref text) ": "
   }
-  if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then compare again." look.colors.text
+  if r.status == fs.Invalid && data.same r.stopped "choice" then return ui.para "That side has nothing to use here. Edit the file below, then try again." look.colors.text
   data.addtext (ref text) (match r.status {
     fs.End => "There is nothing to review."
-    fs.Conflict => "Somebody saved this file meanwhile, or it has two saved versions. If it has two, open it there and save the one to keep. Then compare again."
+    fs.Conflict => "Somebody saved this file meanwhile, or it has two saved versions. If it has two, open it there and save the one to keep. Then try again."
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
-    fs.Busy => "Somebody keeps saving here. Compare again in a moment."
+    fs.Busy => "Somebody keeps saving here. Try again in a moment."
     fs.Full => "There is no room for this review."
-    fs.Unavailable => "The comparison stopped. Compare again to go on from where it was."
+    fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
     fs.Denied => "You may not save in this project."
-    _ => "The project did not answer. Compare again to go on from where it was."
+    _ => "The project did not answer. Try again to go on from where it was."
   })
   ui.para text look.colors.text
 }
@@ -251,12 +260,24 @@ fn stale v int -> bool = {
 
 fn current v int -> bool = job.view == v && !job.working && job.report.status == std.fs.Ok
 
+-- Whether another window shows the review that is worked on. One window
+-- must not take it from the other unless a person asks.
+fn elsewhere pane ref files.Browser -> bool = {
+  let id = if job.view > 0 then views.top job.view else if job.source > 0 then views.top job.source else return false
+  for i in 0..files.BROWSERS {
+    let w = ref files.windows[i]
+    if w.window != 0 && w.window != pane.window && frame.index w.window >= 0 && w.place.id == id then return true
+  }
+  false
+}
+
 -- Begin or go on with the review when its page is shown. The result is
 -- judged again after a save in it, once for each revision that Home sees.
 fn refresh pane ref files.Browser, v int = {
   if views.all[v].merged && job.view != v || job.working || !views.granted v then return
   if job.view != v then {
-    want v views.all[v].source pane.window
+    let taken = if let _ = asked then true else elsewhere pane
+    if !taken then want v views.all[v].source pane.window
     return
   }
   let now = views.all[v].revision
@@ -299,7 +320,7 @@ fn page pane ref files.Browser, v int, w int = {
         data.addtext (ref text) into
         data.addtext (ref text) " has this result."
         ui.para text look.colors.text
-      } else ui.para "Another review is being compared." look.colors.quiet
+      } else ui.para (if !views.granted v then "This review cannot be opened now." else if elsewhere pane then "Home works on one review at a time, and another window shows one." else "Comparing...") look.colors.quiet
       return
     }
     if job.working && rows.len == 0 then {
@@ -317,7 +338,7 @@ fn page pane ref files.Browser, v int, w int = {
         item i into branch w
       }
     }
-    if job.report.more > 0 then ui.para (look.num2 job.report.more " more are not shown here. Questions among them still count.") look.colors.quiet
+    if job.report.more > 0 then ui.para (look.num2 job.report.more " more are not shown here. Open questions come first, and more of them appear as you answer.") look.colors.quiet
     ui.title "The result" look.colors.text
   }
 }
@@ -406,6 +427,14 @@ fn item i int, into str, branch str, w int = {
       ui.para "Open the file below and correct it." look.colors.quiet
       return
     }
+    let answers = row.asks && !row.settled && current job.view
+    if answers then ui.box { row = true, w = ui.FILL, gap = 8 } {
+      if row.first && (row.kind == u32 review.Conflict || row.kind == u32 review.Whole) then {
+        choice 5 "Use " into worker.Mine i
+        choice 6 "Use " branch worker.Theirs i
+      }
+      choice 4 "Keep Result" "" worker.Accept i
+    }
     ui.box { row = true, w = ui.FILL, gap = 8 } {
       let third = (w - 32) / 3
       if row.asks then {
@@ -414,19 +443,12 @@ fn item i int, into str, branch str, w int = {
       } else side 1 "Before" row.pieces[review.BASE] (third * 3 / 2) look.colors.removed
       side 3 "Result" row.pieces[review.CANDIDATE] (if row.asks then third else third * 3 / 2) (if row.asks then look.colors.window else look.colors.added)
     }
-    if !row.asks || row.settled || !current job.view then return
-    ui.box { row = true, w = ui.FILL, gap = 8 } {
-      if row.first && (row.kind == u32 review.Conflict || row.kind == u32 review.Whole) then {
-        choice 5 "Use " into worker.Mine i
-        choice 6 "Use " branch worker.Theirs i
-      }
-      choice 4 "Keep Result" "" worker.Accept i
-    }
-    ui.para "Or change the result in its file below." look.colors.quiet
+    if answers then ui.para "Or change the result in its file below." look.colors.quiet
   }
 }
 
--- Each answer stands under the text it is about.
+-- Each answer stands over the text it is about, where a long text cannot
+-- push it out of sight.
 fn choice k int, text str, name str, step worker.Step, i int = {
   use std.ui
   var label = look.words text
@@ -453,7 +475,11 @@ fn side k int, title str, p worker.Piece, w int, color u64 = {
 
 fn footer pane ref files.Browser, v int = {
   use std.ui.icons
-  if job.view != v || job.working then return
+  if job.working then return
+  if job.view != v then {
+    if !views.all[v].merged && views.granted v && elsewhere pane && files.button 58 "Compare Here" icons.Reload true then want v views.all[v].source pane.window
+    return
+  }
   if job.report.finished || views.all[v].merged then {
     let main = target v
     if main < 0 then return
@@ -463,9 +489,8 @@ fn footer pane ref files.Browser, v int = {
     return
   }
   let ok = job.report.status == std.fs.Ok
-  if (!ok || stale v) && files.button 58 "Compare Again" icons.Reload ok then {
-    if job.orders then { let _ = tell { } } else { want v views.all[v].source pane.window }
-  }
+  if ok && stale v && files.button 58 "Compare Again" icons.Reload true then { let _ = tell { } }
+  if !ok && files.button 58 "Try Again" icons.Reload false then want v views.all[v].source pane.window
   if ok && job.report.ready && !stale v && files.button 59 "Finish Review" icons.Checkmark true then {
     let _ = tell { step = worker.Publish }
   }

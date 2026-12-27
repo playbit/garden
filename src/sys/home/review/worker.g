@@ -9,12 +9,14 @@ type Step = enum#u32 Open#0 | Accept#1 | Mine#2 | Theirs#3 | Publish#4
 
 type Order = rec step Step, key arr 32 byte, holds arr 32 byte
 
--- source is the revision under review. It and target are for a review
--- that may be new, and a review that is known needs neither.
+-- source is the revision under review, which branch had when Home looked.
+-- They and target are for a review that may be new, and a review that is
+-- known needs none of them.
 type Start = rec
   root std.fs.Root,
   id buffer 64 byte,
   target std.fs.FileRef,
+  branch int,
   source std.fs.Digest,
   line relay.Line,
   orders rchan Order,
@@ -75,46 +77,75 @@ global rows buffer ROWS Row
 global texts buffer TEXTS byte
 global more int
 
--- Main has the result.
+-- The questions without an answer, also those with no room in the report.
+global unanswered buffer arr 32 byte
+
+-- Main has the result, as it was at had.
 global over bool
+
+global had arr 32 byte
 
 fn main start Start = {
   use std.fs
-  var root = fs.Root { clone start.root.tx }
-  var line = relay.Line { clone start.line.asks, clone start.line.answers, clone start.line.answer }
+  var s = start
+  var root = fs.Root { clone s.root.tx }
+  var line = relay.Line { clone s.line.asks, clone s.line.answers, clone s.line.answer }
   var port = if let p = relay.open (ref line) then p else {
-    let _ = send start.reports Report { status = fs.Full }
+    let _ = send s.reports Report { status = fs.Full }
     return
   }
   let status, grant = fs.session (ref root)
   if let session = grant then {
     var c = session
-    let ready = begin (ref c) (ref root) start.id start.target start.source
-    for order in start.orders {
+    let ready = begin (ref c) (ref root) (ref s)
+    for order in s.orders {
       trim sys.review.project.stopped
-      let done = if ready != fs.Ok then ready else if order.step == Publish then publish (ref c) (ref root) else run (ref c) (ref root) order (ref port)
-      if !send start.reports (report (ref root) done) then return
+      let judged = order.step == Publish && unchanged (ref root)
+      let done = if ready != fs.Ok then ready else if judged then publish (ref c) (ref root) else run (ref c) (ref root) order (ref port)
+      if !send s.reports (report (ref root) done) then return
     }
   } else {
-    let _ = send start.reports Report { status = status }
+    let _ = send s.reports Report { status = status }
   }
 }
 
-fn begin c ref std.fs.Session, root ref std.fs.Root, id str, target std.fs.FileRef, source std.fs.Digest -> std.fs.Status = {
+-- Saves made apart show together as one revision, which only the branch
+-- can give. A single save can also be found by itself after a later one.
+fn begin c ref std.fs.Session, root ref std.fs.Root, start ref Start -> std.fs.Status = {
   use std.fs sys.review.branch
-  if target.file == 0 then return branch.resume c id
-  let status, grant = fs.exact root source
-  if status != fs.Ok then return status
-  var s = try grant
-  let read, bytes = fs.revision (ref s)
-  if read != fs.Ok then return read
-  let made = branch.start c id target bytes
+  if start.target.file == 0 then return branch.resume c start.id
+  var bytes = buffer 80 byte
+  let known, now = fs.selected c start.branch
+  if known == fs.Ok && std.ap.equal (sha256 now) start.source then bytes = now else {
+    let status, grant = fs.exact root start.source
+    if status != fs.Ok then return status
+    var s = try grant
+    let read, one = fs.revision (ref s)
+    if read != fs.Ok then return read
+    bytes = one
+  }
+  let made = branch.start c start.id start.target bytes
   if made == fs.Occupied then fs.Ok else made
+}
+
+-- Whether the result still is what was judged. After a later save it is
+-- judged again first, and the person sees that before they finish.
+fn unchanged root ref std.fs.Root -> bool = {
+  let checked = sys.review.branch.checked
+  checked.len > 0 && std.ap.equal (result root) (sha256 checked)
+}
+
+fn result root ref std.fs.Root -> arr 32 byte = {
+  let file = sys.review.record.current.candidate.file
+  if file == 0 then return arr 32 byte
+  let status, bytes = sys.review.branch.showing root file
+  if status == std.fs.Ok then sha256 bytes else arr 32 byte
 }
 
 -- A target that moved is no failure. Home sees its new revision and offers
 -- to compare again.
 fn publish c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+  had = sha256 sys.review.branch.checked
   let done = sys.review.branch.publish c root
   if done == std.fs.Ok then over = true
   if done == std.fs.Conflict then std.fs.Ok else done
@@ -135,6 +166,7 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
   for _ in 0..review.record.JOINS * 8 {
     use sys.review.branch
     if stage == Looking then {
+      had = result root
       let known = branch.look c root
       over = known == fs.End
       if over then {
@@ -177,7 +209,7 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
       stage = Looking
       continue
     }
-    if order.step != Open && !given then for item in review.items {
+    if order.step != Open && order.step != Publish && !given then for item in review.items {
       if !std.ap.equal item.key order.key || !std.ap.equal item.holds order.holds then continue
       if order.step == Accept then {
         review.decide item review.Accepted
@@ -205,23 +237,27 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
 fn clear = {
   trim rows
   trim texts
+  trim unanswered
   more = 0
 }
 
--- Keep one comparison's items for the report. A question has the first
--- claim on its room, and one that finds none still counts as open. Several
--- comparisons can have the same question.
+-- Keep one comparison's items for the report. Open questions have half of
+-- its room to themselves, so that answering some shows the next. One that
+-- finds no room still counts. Several comparisons can have the same question.
 fn gather root ref std.fs.Root, i int = {
   use sys.review sys.review.record
   let j = joined i
   let mine = if j.first then Main else Result
   let theirs = if std.ap.equal (record.bytes j.took) (record.bytes record.current.source) then Source else Main
-  for pass in 0..2 {
+  for pass in 0..3 {
     for item in review.items {
       let asks = review.asks item
-      if asks != (pass == 0) || !asks && i > 0 || asks && known item.key then continue
+      let open = asks && !review.settled item
+      if (if open then 0 else if asks then 1 else 2) != pass || !asks && i > 0 || asks && known item.key then continue
+      if open then push unanswered item.key
       let path = review.texts[item.name.start..item.name.end]
-      if rows.len >= (if asks then ROWS else ROWS / 2) || texts.len + 5 * PIECE > TEXTS then {
+      let share = if open then 1 else 2
+      if rows.len >= ROWS / share || texts.len + 5 * PIECE > TEXTS / share then {
         more = more + 1
         continue
       }
@@ -241,6 +277,7 @@ fn gather root ref std.fs.Root, i int = {
 
 fn known key arr 32 byte -> bool = {
   for row in rows { if row.asks && std.ap.equal row.key key then return true }
+  for one in unanswered { if std.ap.equal one key then return true }
   false
 }
 
@@ -303,14 +340,13 @@ fn report root ref std.fs.Root, status std.fs.Status -> Report = {
   if current.source.size > 0 then e.source = sha256 (review.record.bytes current.source)
   if over then {
     let one, main = branch.showing root current.target.file
-    let two, result = branch.showing root current.candidate.file
     if one == fs.Ok then e.main = sha256 main
-    if two == fs.Ok then e.result = sha256 result
+    e.result = had
   } else {
     if branch.main.len > 0 then e.main = sha256 branch.main
     if branch.checked.len > 0 then e.result = sha256 branch.checked
   }
-  for row in rows { if row.asks && !row.settled then e.open = e.open + 1 }
+  e.open = unanswered.len
   e.ready = !over && branch.passed.len > 0
   for p in branch.passed { if !p then e.ready = false }
   var bytes = buffer byte

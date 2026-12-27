@@ -37,10 +37,12 @@ fn want v int, program str = {
   std.ui.again ()
 }
 
+fn waits v int -> bool = if let w = asked then w.view == v else false
+
 -- Start what a page asked for while it was drawn.
 fn advance = {
   let next = if let w = asked then w else return
-  if job.busy || !projects.seen (projects.find (views.filesystem next.view)) next.look then return
+  if job.busy || relay.slots[relay.RUN].busy || !projects.seen (projects.find (views.filesystem next.view)) next.look then return
   asked = None
   job = Job { view = next.view, report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()
@@ -100,14 +102,18 @@ fn label row ref data.Cell = {
   if !std.ap.equal running[i].revision (revision v) then data.add (ref row.label) ", earlier save"
 }
 
--- After Home has a new list of the cells.
+-- After Home has a new list of the cells. A program missing from one is
+-- looked for in another.
 fn listed = {
   let before = running.len
+  var gone = false
   for i in 0..before {
     let r = ref running[i]
     let c = data.cellindex r.cell
     r.missed = if c >= 0 && data.cells[c].incarnation == r.incarnation then 0 else r.missed + 1
+    if r.missed == 1 then gone = true
   }
+  if gone then data.cellsagain ()
   keep 0
   if running.len < before then std.ui.again ()
 }
@@ -128,8 +134,9 @@ fn button v int = {
 
 fn runlist pane ref files.Browser, v int = {
   use std.ui
+  if waits v then ui.para "Building..." look.colors.quiet
   if job.view == v then {
-    if job.busy then ui.para "Building..." look.colors.quiet else if !job.report.ran then trouble v
+    if job.busy then ui.para "Building..." look.colors.quiet else if !waits v && !job.report.ran then trouble v
   }
   for i in 0..running.len {
     let r = ref running[i]
@@ -145,7 +152,8 @@ fn runlist pane ref files.Browser, v int = {
         ui.again ()
       }
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then source pane i
-      if files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
+      let c = data.cellindex r.cell
+      if c >= 0 && data.cells[c].incarnation == r.incarnation && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
     }
   }
 }

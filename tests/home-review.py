@@ -73,7 +73,7 @@ def scenario(shot):
     select_window(garden, "My Garden")
     review()
     # The page opens the next question by itself.
-    wait('"Questions"[\\s\\S]*"and Anna"[\\s\\S]*"Keep Result"', timeout=40)
+    wait('"Questions"[\\s\\S]*"Keep Result"[\\s\\S]*"and Anna"', timeout=40)
     shot("again")
     click("Keep Result")
     wait('"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=40)
