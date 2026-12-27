@@ -1418,11 +1418,13 @@ fn coroutine frames view Frame, edges slice instance.Call, order slice u16, tree
 }
 
 -- An instance runs on static stacks, on a coroutine's own, or on both when
--- main and a coroutine reach it. Match graph_marks in lang/stacks.c.
+-- main and a coroutine reach it. Match graph_marks in lang/stacks.c. The
+-- order also has instances no program calls and their blocks, which run on
+-- neither, so a block is marked only through its callers.
 fn marks frames view Frame, edges slice instance.Call, order slice u16, tree ref types.Source = {
   for k in 0..order.len {
     let index = int order[order.len - k - 1]
-    if !frames[index].dynamic then frames[index].fixed = true
+    if frames[index].function != 0 && !frames[index].dynamic then frames[index].fixed = true
     let frame = frames[index]
     var id = frame.edge
     while id != 0 {
@@ -1431,7 +1433,7 @@ fn marks frames view Frame, edges slice instance.Call, order slice u16, tree ref
       if tree.nodes[int edge.node].kind == parse.Prefix then continue
       let dest = ref frames[int edge.destination - 1]
       if frame.dynamic && dest.inlined then dest.dynamic = true
-      if frame.fixed || !dest.inlined then dest.fixed = true
+      if frame.fixed || frame.dynamic && !dest.inlined then dest.fixed = true
     }
   }
 }
@@ -1504,9 +1506,10 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
   var count = q.globals
   for k in 0..order.len {
     let index = int order[order.len - k - 1]
-    if !frames[index].fixed && frames[index].base < held then frames[index].base = held
+    let dynamic = frames[index].dynamic && !frames[index].fixed
+    if dynamic && frames[index].base < held then frames[index].base = held
     let frame = frames[index]
-    let top = frame.base + (if frame.fixed then frame.need else 0)
+    let top = frame.base + (if dynamic then 0 else frame.need)
     if top > count then count = top
     var id = frame.edge
     while id != 0 {
@@ -1516,7 +1519,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
       let node = tree.nodes[int edge.node]
       if node.kind == parse.Prefix && node.flags == 2 then continue
       let started = node.kind == parse.Prefix
-      if (started || dest.inlined) && dest.fixed && (started || !frame.fixed) then continue
+      if (started || dest.inlined) && dest.fixed && (started || dynamic) then continue
       if top > dest.base then dest.base = top
       if frame.dynamic && !started && !dest.inlined && held > dest.base then dest.base = held
     }
