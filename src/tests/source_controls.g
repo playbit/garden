@@ -27,7 +27,7 @@ global tried buffer LIMIT byte
 
 fn say text str = {
   trim note
-  for b in text { if note.len < 512 then push note b }
+  for b in text { if note.len < 512 && b != 10 then push note b }
   trim about
   for b in sys.text_editor.controls.draft () { push about b }
   std.ui.again ()
@@ -236,7 +236,9 @@ fn choices = {
       ui.key (2000 + i)
       ui.box { w = ui.FILL, gap = 6 } {
         ui.text "Both you and the original changed this." sys.text_editor.INK
+        ui.text "Mine" sys.text_editor.DIM
         ui.para (shown item.pieces[review.SOURCE]) sys.text_editor.INK
+        ui.text "The original's" sys.text_editor.DIM
         ui.para (shown item.pieces[review.TARGET]) sys.text_editor.INK
         ui.box { row = true, gap = 8 } {
           if sys.text_editor.button 1 "Keep Mine" false then choose i true

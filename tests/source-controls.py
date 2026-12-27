@@ -177,6 +177,7 @@ def exercise(g):
     g.click("Try")
     g.said("controls: refused", 1)
     g.wait('"In the gardn"', '"Running an earlier draft"')
+    assert len(re.findall('"E001 reader.MARGIN:1', g.garden("tree"))) == 1
     g.shot("5-invalid")
     g.undo('"const MARGIN int = 32')
     g.click("View Source", "MARGIN")
