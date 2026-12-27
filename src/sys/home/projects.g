@@ -38,8 +38,8 @@ type Order = rec
 -- or bytes there were, or why not. A Piece has one entry's name or some of
 -- a file's bytes as text, with its size and the file's token. answer has a
 -- file's versions. late says that branch was closed, and that revision has
--- the saves that came to it afterwards. A str here would give every task
--- that sends one data stacks, two for each project, and a cell has 64.
+-- the saves that came to it afterwards. A str here would take one of the
+-- cell's 64 data stacks for each Event that a task holds.
 type Event = rec
   project int,
   kind OrderKind,
@@ -350,13 +350,8 @@ fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int 
   let fresh = all[i].mine > 0 && !kept[all[i].mine - 1].begun
   let child = spawn prog main Start { i, fresh, root, orders, clone events }
   if let running = child then { let _ = await running }
-  let last = spawn coro leave i events
-  if let told = await last then told else 0
+  if send events Event { project = i, kind = Ended } then 1 else 0
 }
-
--- A message with text in it takes data stacks. A coroutine holds what it may
--- need for its whole life, so a watch that waits leaves them to this one.
-fn leave i int, events wchan Event -> int = if send events Event { project = i, kind = Ended } then 1 else 0
 
 -- The cell ended. What it was asked may have been done or not.
 fn ended i int = {

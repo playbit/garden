@@ -2,7 +2,6 @@ $ fmt
 = 0
 $ check lib.take
 = 0
-stacks 0
 fn lib.take none
 $ show lib.Box
 = 0

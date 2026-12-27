@@ -1,6 +1,5 @@
 $ check main
 = 0
-stacks 0
 fn my.bare none
 fn my.qualified none
 fn my.words none

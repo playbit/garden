@@ -172,6 +172,7 @@ const CHILD_NAMED int = 0x1000000000
 const ROOT_START int = 97
 const SPAWN_PROG int = 98
 const SPAWN_PREPARED int = 104
+const TASK_WORDS int = 8
 const INLINE int = 99
 const LEAVE int = 100
 const ENDINLINE int = 101
@@ -328,12 +329,12 @@ fn fits t int, x int -> bool = {
 type Signature = rec
   scrub bool,
   stacks int,
-  task_name int,
+  child_name int,
   arg_type int,
   arg_shape int,
   arg_roles int,
   arg_len int,
-  destinations arr 8 int,
+  message_home int,
   start int,
   result int,
   n int,
@@ -374,6 +375,8 @@ type Program = rec
   clear int,
   stack int,
   stackcopy int,
+  fill int,
+  leave int,
   claim int,
   tuple_part int,
   idle int,
@@ -550,8 +553,8 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false
     } else if !tasks.valid s p.table x then return false
-    if id == SELECT_TYPED && p.functions[s.entry].stacks != 0 && x.imm > 1 + p.functions[s.entry].stacks / 256 then return false
-    if (id == RECV_ARRAY || id == RECV_SIZED || id == RECV_PACKED || id == WAIT_TASK && p.table.types[x.ty].shape >= 2) && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX % TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
+    if id == SELECT_TYPED && x.imm > 1 + p.functions[s.entry].stacks then return false
+    if (id == RECV_ARRAY || id == RECV_SIZED || id == RECV_PACKED || id == WAIT_TASK && p.table.types[x.ty].shape >= 2) && x.imm / TYPE_RADIX % TYPE_RADIX > p.functions[s.entry].stacks then return false
     if id == SEND_ARRAY || id == RECV_ARRAY || id == SELECT_SIZED || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL then p.builtin[id] = -1
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
@@ -690,9 +693,8 @@ fn sequence s ref Check, x Op, t ref layout.Table -> bool = {
 fn slots value int -> u64 = if value >= 0 then u64 value else u64 0xffffffffffffffff - u64 (-(value + 1))
 
 fn backs p ref Program, entry int, ty int, bits int -> bool = {
-  let plan = p.functions[entry].stacks
+  let limit = p.functions[entry].stacks
   let mask = slots bits
-  let limit = if plan == 0 then STACKS else plan / 256
   if limit < STACKS && mask >> u64 limit != 0 then return false
   var count = 0
   for i in 0..limit { if mask & u64 1 << u64 i != 0 then count = count + 1 }
@@ -707,7 +709,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let id = x.id - STACKS
     if id > p.ng || p.globals[id].slot >= 0 || p.globals[id].ty != ty then return false
   }
-  if op == STACK_IDLE then return p.general && ty == UNIT && x.imm > 0 && x.imm <= p.functions[s.entry].stacks / 256
+  if op == STACK_IDLE then return p.general && ty == UNIT && x.imm > 0 && x.imm <= p.functions[s.entry].stacks
   if op == TUPLE_COPY then return p.general && backs p s.entry ty x.imm && s.height > s.scopes[s.depth].height && s.stack[s.height - 1] == ty
   if op == LEAVE then {
     if !p.general then return false
@@ -849,11 +851,11 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let sig = ref p.functions[x.id]
     if x.imm != sig.n then return false
     if op == SPAWN then {
-      if x.id == 1 || ty != CAP || sig.n > sig.destinations.len then return false
+      if x.id == 1 || ty != CAP || sig.n > TASK_WORDS then return false
       var slots = sig.n + (if layout.aggregate p.table sig.result then 1 else 0)
       if sig.result != INT && sig.result != BOOL && sig.result != UNIT && sig.result != CAP && !tasks.fixed_result p.table sig.result then {
         let result = p.table.types[sig.result]
-        if sig.stacks == 0 || result.kind != layout.SIZED && !tasks.packed p.table sig.result && !tasks.sized p.table sig.result && (!tasks.words p.table sig.result || result.parts > sig.stacks / 256) then return false
+        if result.kind != layout.SIZED && !tasks.packed p.table sig.result && !tasks.sized p.table sig.result && !tasks.words p.table sig.result then return false
       }
       for i in 0..sig.n {
         let arg = sig.params[i]
@@ -864,11 +866,10 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
         if p.table.types[arg].movable then continue
         let item = p.table.types[arg]
         if item.kind != layout.SIZED && !(item.kind == layout.RECORD && item.shape == 3) then return false
-        if sig.destinations[i] < 1 || sig.destinations[i] > sig.stacks / 256 then return false
       }
-      if slots > sig.destinations.len then return false
+      if slots > TASK_WORDS then return false
       p.tasks = true
-    } else if ty != sig.result || sig.stacks != 0 && sig.stacks != p.functions[s.entry].stacks then return false
+    } else if ty != sig.result then return false
     for i in 0..sig.n { if !pop s sig.params[sig.n - i - 1] then return false }
     if ty == UNIT then return true
   } else if op == DROP then return ty == UNIT && pop s UNIT else return false
@@ -1052,11 +1053,9 @@ fn discover data str, p ref Program -> str = {
     p.count = x.id
     push p.functions Signature { }
     let sig = ref p.functions[x.id]
-    sig.scrub = x.imm == 128
-    if !sig.scrub then {
-      if x.imm < 0 || x.imm > STACKS * 256 + STACKS || x.imm % 256 > STACKS || x.imm != 0 && (x.imm < 256 || x.id == 1) then return "bad coroutine stacks"
-      sig.stacks = x.imm
-    }
+    if x.imm < 0 || x.imm > STACKS * 2 + 1 then return "bad data stack count"
+    sig.scrub = x.imm % 2 == 1
+    sig.stacks = x.imm / 2
     sig.start = i
     sig.result = x.ty
     var j = i + 2 + (name.id + 7) / 8
@@ -1065,7 +1064,7 @@ fn discover data str, p ref Program -> str = {
       if param.op != PARAM then break
       if sig.n == sig.params.len || !layout.valid p.table param.ty then return "unsupported parameter"
       if sig.scrub && !layout.wide p.table param.ty && p.table.types[param.ty].kind != layout.REF then return "bad scrub parameter"
-      if sig.n < sig.destinations.len then sig.destinations[sig.n] = param.imm
+      if sig.n == 0 then sig.message_home = param.imm
       sig.params[sig.n] = param.ty
       sig.n = sig.n + 1
       j = j + 1
@@ -1173,7 +1172,7 @@ fn validate data str, p ref Program -> str = {
     } else if s.entry == 0 then return "expected function" else if s.params < p.functions[s.entry].n then {
       let want = p.functions[s.entry].params[s.params]
       if op != PARAM || id != s.params + 1 || x.ty != want then return "bad parameter"
-      if p.general && (if layout.dynamic p.table x.ty then x.imm < 0 || x.imm > STACKS else x.imm != 0) then return "bad parameter slot"
+      if p.general && (if layout.dynamic p.table x.ty then x.imm < 0 || x.imm > p.functions[s.entry].stacks else x.imm != 0) then return "bad parameter slot"
       s.params = id
       s.locals[id] = x.ty
       s.last = id

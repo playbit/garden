@@ -3564,17 +3564,14 @@ def bad_bindings(peer):
                  b"  trim c\n  let _ = v\n}", b"fn take f (fn view int, view int) = { }\n")
     compare_site(b"fn main = {\n  var b = arr 1 int\n  var a = buffer opt view int\n  push a (Some b[0..1])\n"
                  b"  if let r = a[0] then {\n    trim a\n    let _ = r\n  }\n}")
-    # Reserve the destination before a nested initializer. Graph
-    # overflow belongs to the deepest callee at statement zero.
+    # Reserve the destination before a nested initializer. A function
+    # that must hold more than 64 values at once is refused by itself.
     stacks = b"  let _ = buffer int\n"
     compare_site(b"fn main = {\n" + stacks * 64 + b"  if true then let _ = buffer int\n}")
     compare_site(b"fn main x opt buffer int = {\n" + stacks * 63 + b"  if let _ = x then { }\n}")
     compare_site(b"fn main x buffer int = {\n  let _, _ = { { x, x }, 0 }\n" + stacks * 62 + b"}")
     compare_site(b"fn main x buffer int = {\n" + stacks * 62 +
                  b"  let _, _ = {\n    let _ = buffer int\n    { x, 1 }, 0\n  }\n" + stacks + b"}")
-    compare_site(b"fn main = {\n  let _ = @text\n" + stacks * 64 + b"}", b"persist text str\n")
-    compare_site(b"fn main x buffer int = {\n  let _ = x.len\n  let _ = @y\n}",
-                 b"global y int = @deep ()\n", dependency=b"fn deep -> int = {\n" + stacks * 64 + b"  1\n}\n")
     compare_site(b"fn main = {\n" + stacks * 65 + b"}")
     # The two arms yield different slots. Either may be read
     # after the last operand allocates its own buffer.
@@ -3637,8 +3634,6 @@ def bad_bindings(peer):
                  b"  } else {\n    let _ = buffer int\n" + place + b"  }) + {\n" + place + b"  }\n}")
     compare_site(b"fn main = {\n" + stacks * 63 +
                  b"  let _ = {\n    let _ = buffer int\n    buffer int\n  }\n}")
-    compare_site(b"fn main = {\n" + stacks * 60 + b"  @deep ()\n}",
-                 b"fn deep = {\n" + stacks * 5 + b"}\n")
     compare_site(b"fn main = {\n  var a = buffer byte\n  var b = buffer byte\n  var c = buffer byte\n"
                  b"  print (if true then a[0..0] else @hold b) {\n    trim c\n    1\n  }\n}",
                  b"fn hold a ref buffer byte -> view byte = a[0..0]\n")

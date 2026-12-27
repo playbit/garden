@@ -1,8 +1,8 @@
-# Data stack slots, host compiler on arm64 macOS
+# Data stacks held at once, of a cell's 64
 
-Home reserves 20 static slots. A pathless `std.fs.wait` takes four, from
-six. Ten filesystem sessions and workers budget 62 of 64 slots locally and
-64 on the peer. These are compiler counts. Runtime peaks remain open.
+A value takes a stack when it is made. The filesystem service with nine
+waiting sessions holds at most 42, where 62 were reserved. Home with six
+drawings holds 14, and 24 at the highest, where 53 and 57 were reserved.
+A chain of 65 functions with a buffer each holds one.
 
-- [Dec 26, arguments read in place](../borrowed-arguments.md)
-- [Dec 26, disjoint buffers and Home's Clock watcher](../data-stack-demand.md)
+- [Dec 27, stacks claimed by live values](../live-data-stacks.md)

@@ -764,7 +764,7 @@ give that API structure ([the kit](home.md#5-the-kit-stdui)):
 - A box's size stays within a minimum and a maximum.
 
 A control's call still returns what happened to it. Handlers as values
-would need closures that escape, which G's static stacks, no-recursion
+would need closures that escape, which G's lexical storage, no-recursion
 rule and replaceable code argue against. States and menus in the scene,
 and fields whose call returns what happened, leave few handlers to
 want.
