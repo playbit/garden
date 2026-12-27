@@ -1157,7 +1157,8 @@ numbers. Each `spawn coro` root has a computed stack need. Starting it takes tha
 many consecutive stacks from the free list. Its frame holds the base used by
 its inlined code. Nonsuspending ordinary calls can use their static stacks.
 When a coroutine makes such a call, its stacks start above everything `main`
-and the suspending functions it calls can hold while they wait.
+and the suspending functions it calls can hold while they wait. No `main`
+waits in a cell that `spawn cell` starts, so there they can start at the first.
 A task keeps result storage through the copy by its awaiter or its disposal.
 Finishing or canceling releases the stacks when no longer needed.
 
