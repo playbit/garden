@@ -29,7 +29,8 @@ files larger than one block.
 ## Planted bugs
 
 Each was put into a copy of the source. A copy without one passed. The
-explorer finds 44 of 46, up from 34 of 36.
+explorer finds 49 of 51, up from 34 of 36. The last five are from a review, whose
+bugs all passed until the checks were made stricter.
 
 | New bug | Found by 1,000 seeds | By a kept scenario |
 |---|---|---|
@@ -43,6 +44,11 @@ explorer finds 44 of 46, up from 34 of 36.
 | A copy replaces a folder that has files | yes | no |
 | A copy is acknowledged before it is durable | yes | yes |
 | A refused copy takes away contents that other files share | no | yes |
+| A file is saved over another one of its name | yes | KEPT_NAMESAKE |
+| Two saves of other files refuse a save | yes | yes |
+| A file changed and changed back is saved over | yes | yes |
+| A copy brings a file that its source does not have | yes | KEPT_STRANGER |
+| A copy writes in memory that it was given to read | yes | KEPT_WRITES |
 
 The two that it does not find are [as before](replica-exploration.md#planted-bugs).
 
