@@ -59,7 +59,7 @@ fn refused = {
     cursor = 0
     yield ()
   }
-  assert cursor < fs.publication.groups.len
+  assert cursor < fs.publication.facts.len
   try send cue true
   assert try recv steps == 1
 

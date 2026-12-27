@@ -227,7 +227,8 @@ fn spent = {
 
 fn finished = {
   var s = fs_project_branches.catalogue ()
-  fs_project_branches.names s "Main "
+  -- Race is the folder of the file that arrived under it.
+  fs_project_branches.names s "Main Race "
   var trunk = fs_project_branches.view (fs_project_branches.entry s "Main").file
   shows trunk "small" SMALL 539
   let f = fs_client.opened trunk "map" std.fs.READ (std.fs.any ())
@@ -244,9 +245,8 @@ fn sweep = {
   while sys.fs.retention.reclaim cursor { }
 }
 
--- A refused record write sweeps and tries again. What it selects stays, be
--- it an entry naming an old revision or a save that a device delivers. This
--- runs in the service's cell on a revision that nothing else holds.
+-- A refused record write sweeps and tries again, and the save it writes
+-- stays. This runs in the service's cell on a revision that nothing holds.
 fn guards = {
   var kept = sys.fs.retention.held ()
   var old = sys.fs.views.Groups { }
@@ -260,14 +260,6 @@ fn guards = {
     }
   }
   assert slot >= 0
-  var tips = buffer sys.fs.revision.TIPS std.fs.Token
-  push tips (sys.fs.publication.token sys.fs.publication.groups[slot].edit.stamp)
-  sys.fs.revision.recent = Some sys.fs.revision.Recent { tips = tips }
-  sys.fs.retention.writing = sys.fs.publication.groups.len + 1
-  sweep ()
-  sys.fs.revision.recent = None
-  sys.fs.retention.writing = 0
-  assert sys.fs.retention.intact old
   sys.fs.retention.writing = slot + 1
   sweep ()
   sys.fs.retention.writing = 0
@@ -306,7 +298,8 @@ fn saves serial int, file int, start str, body std.fs.BlobInfo, name str, branch
 
 -- A sweep keeps a save that arrives after its branch closed, until a new
 -- branch that has it closes too. It is the same when the closed branch stays
--- as a folder.
+-- as a folder. A save that follows one whose file went is still found, and
+-- can't be opened or forked.
 fn raced = {
   use sys.fs
   var s = fs_project_branches.catalogue ()
@@ -330,6 +323,7 @@ fn raced = {
   assert status == std.fs.Ok
   drop exact
   fs_project_branches.fork s "Raced" bytes 702
+  let entry = fs.publication.groups.len - 1
   fs_branch_records.close s "Raced" 703
   let slot = fs.revision.slotof (fs_branch_records.token 990)
   loop {
@@ -337,8 +331,52 @@ fn raced = {
     if !fs.retention.has kept slot then break
     yield ()
   }
+
+  -- An entry being written holds what it selects, also when it is a copy of
+  -- one that closed. So does a transfer to another device.
+  fs.retention.writing = entry + 1
+  sweep ()
+  fs.retention.writing = 0
+  fs.peer.outgoing = Some fs.blobs.Pin { id = sha256 body }
+  sweep ()
+  fs.peer.outgoing = None
+  assert (fs.blobs.descriptor (sha256 body) (sha256 body)).status == fs.blobs.Ok
   sweep ()
   assert (fs.blobs.descriptor (sha256 body) (sha256 body)).status != fs.blobs.Ok
+
+  let after = fs_branch_records.one (fs_branch_records.token 990)
+  assert fs_branch_records.deliver 992 (fs_branch_records.small 992 1092 1 after "after" "z" file 9 (fs_branch_records.one (fs_branch_records.event 990)) 8) == std.fs.Ok
+  let again, same, next = std.fs.late s 0
+  assert again == std.fs.Ok && same == file
+  let missing, _ = std.fs.exact (ref fs_project_branches.root) (sha256 next)
+  assert missing == std.fs.Missing
+  let f = fs_client.opened s "Again" (std.fs.WRITE + std.fs.EXCLUSIVE) (std.fs.any ())
+  fs_client.put s f 0 next
+  assert (std.fs.close s f std.fs.SYNC (fs_client.id 704)).status == std.fs.Missing
+}
+
+-- With no room for the reserve, contents from another device are not kept.
+fn crowded = {
+  use sys.fs
+  let _ = fs.retention.spend ()
+  var piece = arr 65536 byte
+  var filled = 0
+  loop {
+    for p in 0..16 { store piece (p * 4096) (filled * 16 + p + 1) }
+    if recordstage piece.len != 0 then break
+    if recordwrite 0 piece < 0 || recordfinish (sha256 piece) < 0 then break
+    filled = filled + 1
+  }
+  let _ = recordfinish ""
+  assert fs.retention.reserve () < 0
+  let d = std.fs.blobinfo 4096 5 6 (sha256 "not here")
+  fs.peer.lacks = sha256 d
+  assert fs.peer.expect d && fs.peer.unstored
+  fs.peer.unstored = false
+  for i in 0..filled {
+    for p in 0..16 { store piece (p * 4096) (i * 16 + p + 1) }
+    assert recorddrop (sha256 piece) >= 0
+  }
 }
 
 fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
@@ -370,6 +408,7 @@ fn main = {
     1 => {
       assert sys.fs.retention.spend ()
       run (-1)
+      crowded ()
       -- The mark of a finished stage needs room too.
       let _ = sys.fs.retention.spend ()
     }
