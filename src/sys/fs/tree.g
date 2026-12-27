@@ -1,7 +1,9 @@
 -- A node has a stable slot and ID. A binding keeps its name and parent for
 -- its whole lifetime, including after retirement. Sorted sibling chains
 -- contain all versions so a list cursor can finish at its pinned generation.
-const NODES int = 4096
+-- The count is the 4,096 of a project from before it had a catalogue, and the
+-- catalogue's root and Main.
+const NODES int = 4096 + 2
 
 -- Each open view of the journal is a tree of its own in one shared pool.
 -- Its root has File ID 1. View zero is the mounted filesystem.

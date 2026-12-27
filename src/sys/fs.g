@@ -23,7 +23,7 @@ const MAP_MAX int = 536870848
 -- Zero is the original mount. Keep the installed boot interface unchanged.
 const MOUNT_PROJECT int = 1
 
--- A plain project with branches. The first such mount gives it one.
+-- A project whose root is the catalogue of its branches, not Main's files.
 const MOUNT_COLLECTION int = 2
 
 type Mount = rec
@@ -885,8 +885,9 @@ type Turn = rec open opt wchan bool, ended opt rchan bool
 global turn Turn
 global changes int
 
--- Call after a change to the visible namespace, and to end the wait of a
--- canceled session, whose select would sleep on.
+-- Call after a change to the visible namespace or a new receipt, which a peer
+-- needs too, and to end the wait of a canceled session, whose select would
+-- sleep on.
 fn changed = {
   changes = changes + 1
   turn = Turn { }
@@ -910,9 +911,10 @@ type Wait = rec filesystem arr 16 byte, file int, seen std.fs.Token
 
 -- The status that ends a wait, or None while a lookup of the same identity
 -- would still show the revision seen. Like a lookup it follows an alias.
+-- With no revision seen, a missing file is one that has yet to arrive.
 fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
   use std.fs
-  if w.file <= 0 || fs.same w.seen (fs.any ()) then return Some fs.Invalid
+  if w.file <= 0 then return Some fs.Invalid
   if !blobs.same w.filesystem filesystem then return Some fs.CrossFilesystem
   if gate.owner != 0 && !authorized owner then return Some fs.Denied
   let access = membership.journal.check gate scope false false
@@ -925,7 +927,7 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
   let branch = views.slots[view].branch
   if branch != 0 && !views.standing branch then return Some fs.Missing
   let node = tree.byidin view w.file
-  if tree.access (copy resolved) node != fs.Ok then return Some fs.Missing
+  if tree.access (copy resolved) node != fs.Ok then return if fs.same w.seen (fs.any ()) then None else Some fs.Missing
   var trace = tree.emptytrace ()
   let followed, target = tree.follow (copy resolved) node history.len trace
   if followed != fs.Ok then return Some followed
@@ -1028,7 +1030,7 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
             asked = Wait { request.filesystem, request.offset, request.expected }
             waits = true
             break
-          } else reply = if request.op == fs.REVISION then revisionreply view port.scope request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
+          } else reply = if request.op == fs.REVISION then if request.mode == fs.LATE then latereply view scope request else revisionreply view port.scope request else handle owner view port.scope scope (if snapshot then generation else history.len) request prefix keeper
         }
         if keeper.owner != 0 && !authorized owner then {
           keeper.retired = true
@@ -1071,7 +1073,8 @@ fn initialize m ref Mount = {
   project = m.error == MOUNT_PROJECT || m.error == MOUNT_COLLECTION
   filesystem = m.filesystem
   nextid = m.first
-  lastid = m.last
+  lastid = if m.last == std.fs.MAIN then m.last - 1 else m.last
+  collection.whole = m.error == MOUNT_COLLECTION
   epoch = m.epoch
   copy_transfer.domain = m.copydomain
   push tree.nodes tree.Node { id = 1 }
@@ -1086,6 +1089,7 @@ fn initialize m ref Mount = {
 -- that they share.
 fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   use std.fs
+  if q.mode != 0 then return fs.Reply { status = fs.Invalid }
   var tokens = buffer fs.Token
   if view == 0 && !collection.active || q.offset < 0 then return fs.Reply { status = fs.Invalid }
   if view == 0 && q.count != 0 then {
@@ -1106,6 +1110,20 @@ fn revisionreply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
   if status != fs.Ok then return fs.Reply { status = status }
   let bytes = revision.encode tips
   var r = fs.Reply { count = bytes.len }
+  std.blit r.data[0..bytes.len] bytes
+  r
+}
+
+-- A closed branch has no place in the tree, so only a session on the whole
+-- catalogue can ask.
+fn latereply view int, scope int, q ref std.fs.Request -> std.fs.Reply = {
+  use std.fs
+  if view != 0 || !collection.active || q.offset < 0 || q.count != 0 then return fs.Reply { status = fs.Invalid }
+  if tree.nodes[scope].id != 1 then return fs.Reply { status = fs.Denied }
+  let id, tips = revision.late q.offset
+  if id == 0 then return fs.Reply { status = fs.Missing }
+  let bytes = revision.encode tips
+  var r = fs.Reply { info = fs.FileInfo { filesystem = filesystem, file = id }, count = bytes.len }
   std.blit r.data[0..bytes.len] bytes
   r
 }
@@ -1346,8 +1364,13 @@ fn loadmount m ref Mount, admission std.fs.Status, creating bool -> std.fs.Statu
   let mounted = archive.restore limit
   if mounted != fs.Ok then return mounted
   if !projection.check () then return fs.Damaged
+  if branch.mode == branch.FORK && collection.active then return fs.Denied
+  if project then {
+    let started = collection.begin ()
+    if started != fs.Ok then return started
+    if !projection.check () then return fs.Damaged
+  }
   if branch.mode == branch.FORK then return branch.create branch.id
-  if m.error == MOUNT_COLLECTION then return collection.found "Main"
   journal.replay ()
 }
 

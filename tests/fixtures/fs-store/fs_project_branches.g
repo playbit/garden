@@ -1,6 +1,6 @@
--- One project's branches over cold starts of one disposable store: a plain
--- project becomes a collection, two people save on their own branches, and
--- every view and pin opens again.
+-- One project's branches over cold starts of one disposable store: the files
+-- of a project mounted by itself are Main's, two people save on their own
+-- branches, and every view and pin opens again.
 global root std.fs.Root
 
 fn exists key std.fs.Digest -> bool = {
@@ -90,8 +90,8 @@ fn plain = {
   let top = std.fs.lookup s 1
   assert (std.fs.copyat s source top "spare" 0 (fs_client.id 4)).status == std.fs.Ok
   let refused, none = std.fs.branch (ref root) 2
-  assert refused == std.fs.Invalid
-  if let _ = none then panic "a plain project has no views"
+  assert refused == std.fs.Denied
+  if let _ = none then panic "a mount of Main opens nothing else"
 }
 
 fn collection = {
@@ -110,7 +110,7 @@ fn collection = {
   let anna = fork s "Anna" old 20
   let ben = fork s "Ben" old 21
   names s "Anna Ben Main "
-  assert anna.file != ben.file && anna.file > main.file
+  assert anna.file != ben.file && main.file == fs.MAIN
   var hers = view anna.file
   var pin = pinned main
   assert (fs.open pin "forecast" fs.WRITE (fs.any ())).status == fs.Denied
@@ -267,11 +267,11 @@ fn service supplied sys.fs.Mount, mounted std.fs.Status -> int = {
 
 -- Mount the stage's own epoch and File IDs over this disk's journal, for
 -- clients in the same cell. The service lives as long as the task.
-fn mount name arr 16 byte, kind int, stage int -> task int = {
+fn mount name arr 16 byte, kind int, stage int, ids int -> task int = {
   use sys.fs
   let tx, rx = channel std.fs.Attach 1
-  let first = 2 + stage * 100
-  var m = fs.Mount { root = rx, filesystem = name, error = kind, first = first, last = first + 99 }
+  let first = 2 + stage * ids
+  var m = fs.Mount { root = rx, filesystem = name, error = kind, first = first, last = first + ids - 1 }
   m.epoch[0] = u64 (stage + 1)
   m.copydomain = sha256 "branches"
   let mounted = fs.restore m std.fs.Ok
@@ -296,7 +296,7 @@ fn done stage int, last int = {
 fn main = {
   let stage = next 4
   let kind = if stage == 0 then sys.fs.MOUNT_PROJECT else sys.fs.MOUNT_COLLECTION
-  let worker = mount (try decode arr 16 byte "weather-branches") kind stage
+  let worker = mount (try decode arr 16 byte "weather-branches") kind stage 100
   match stage {
     0 => plain ()
     1 => collection ()

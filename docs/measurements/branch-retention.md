@@ -161,7 +161,7 @@ itself. Their bytes are outside the selector bodies.
 One trusted audience, disjoint fixture IDs, single writer per store.
 The model unions complete sender snapshots in one transaction, checks
 dependencies and hashes, and retries an incomplete pull. It does not
-implement the [paired transport](../kvts.md#paired-filesystem-inventory),
+implement the [paired transport](../kvts.md#paired-filesystem-link),
 signed admission, grants, full namespace conflict naming, live readers,
 or a compaction frontier. Local pins stay local. The guest control
 does not run the model's collector. A production file trial would need
