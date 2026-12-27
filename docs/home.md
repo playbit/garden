@@ -2176,8 +2176,8 @@ files of that one branch. Main and an exact revision do not offer it. The
 page says what follows from it. Garden's agent service runs Claude Code
 on this Mac, which sends what it reads to Anthropic, as another agent
 sends it to its own maker. Before the grant no file of a project leaves
-Garden this way. The conversation itself can be read through the
-agent port with or without the grant.
+Garden this way, and neither do the name and the messages of its
+conversation.
 
 While the grant stands, a person's message in the branch's conversation
 waits, and the agent service starts the agent for it. The G model answers
@@ -2218,19 +2218,20 @@ keeps 64.
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
 read, and with none it makes a new file. A new name that Source would
-refuse the whole project for is refused here, since nobody could take the
-file away again. It arrives in pieces, is held
-in memory and replaces the file at once after the last piece, so one that
-is cut off changes nothing. A file is at most 256 KiB. A file that people
-saved while apart has two versions, and an agent cannot read it until
-they are joined. An agent cannot build or run these files, delete one,
-or make, close or review a branch. The person presses **Run** and
-**Review...** for that.
+refuse the whole project for is refused here, and so is the 61st file
+that is not G, since nobody could take the file away again. It arrives
+in pieces, is held in memory and replaces the file at once after the
+last piece, so one that is cut off changes nothing. A file is at most
+256 KiB. A file that people saved while apart has two versions, and an
+agent cannot read it until they are joined. An agent cannot build or run
+these files, delete one, or make, close or review a branch. The person
+presses **Run** and **Review...** for that.
 
 An agent that the service starts for such a conversation has these three
-tools, the conversation's own and `garden_src`, which only reads Garden's
-own source there (`garden mcp project`). It cannot press buttons or start
-programs. Agents can read such a conversation only while the grant stands.
+tools, the conversation's own and `garden_src`, which only reads
+Garden's own source there (`garden mcp project`). It cannot press
+buttons or start programs. Without the grant the agent port says only
+that such a conversation exists.
 
 **Debt:** in a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, **Let Agents

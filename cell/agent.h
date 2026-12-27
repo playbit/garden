@@ -100,7 +100,8 @@ struct agent_header {
                                    /* numbers, then DONE with the count */
 #define AGENT_THREAD_READ 24       /* a struct agent_thread_read: a THREAD_MESSAGE per message */
                                    /* from first, max at most, then DONE with the sequence */
-                                   /* number after the last one sent */
+                                   /* number after the last one sent, or -1 for a */
+                                   /* project's conversation where agents are not allowed */
 #define AGENT_THREAD_SAY 25        /* a struct agent_thread_say, then the text: a message added */
                                    /* to the thread, DONE with its sequence number */
 #define AGENT_THREAD_SET 26        /* a struct agent_thread_set, then the text: the thread's name */

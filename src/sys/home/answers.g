@@ -49,7 +49,9 @@ fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
 
 -- Every thread as a THREAD, then DONE with the count. None waits for an
 -- agent while the G model answers them, nor one whose turn has not ended,
--- after the model went, since the turn may still change its session.
+-- after the model went, since the turn may still change its session. A
+-- project's conversation is named after its first words, so without a grant
+-- only its number goes out.
 fn threads g ref std.gateway.Gateway = {
   for t in 0..data.threads.len {
     let th = data.threads[t]
@@ -57,7 +59,11 @@ fn threads g ref std.gateway.Gateway = {
     let r = if bound then buffer 64 byte else data.refname t
     let s = if bound then buffer 64 byte else data.sessionname t
     let waits = if bound then if agents.gate t == 0 then data.waiting t else 0 else if llm.on || llm.running t then 0 else data.waiting t
-    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) th.name th.summary r s th.origin[0..look.fit th.origin 63] then print "home: thread " t " was not sent to the gateway\n"
+    let hidden = bound && agents.gate t != 0
+    let name = if hidden then "" else th.name[0..th.name.len]
+    let summary = if hidden then "" else th.summary[0..th.summary.len]
+    let origin = if hidden then "" else th.origin[0..look.fit th.origin 63]
+    if !std.gateway.thread g (u32 t) (state th.state) (u32 (data.count t)) (u32 waits) name summary r s origin then print "home: thread " t " was not sent to the gateway\n"
   }
   done g std.gateway.MsgThreads data.threads.len
 }

@@ -91,7 +91,13 @@ def first(d):
     agent = Agent(d)
     talk = next(t for t in agent("threads")["threads"] if t["state"] == "open" and not t["ref"])
     thread = talk["number"]
-    assert talk["origin"] == "Evening" and talk["waiting"] == 0, talk
+    assert talk["waiting"] == 0 and not talk["name"] and not talk["origin"], talk
+    agent.refused("does not let agents in", "thread_read", thread=thread)
+    try:
+        agent.ask("resources/list", {})
+        raise SystemExit("the screen and the console are on offer")
+    except KeyError:
+        pass
     nothing(agent, STOPPED, thread)
     print("Before the grant no message waits and every request is refused", flush=True)
 
@@ -99,6 +105,7 @@ def first(d):
     d.click("Let Agents Edit")
     d.see('"This project is not shared with anyone."[\\s\\S]*"Stop Agents"')
     d.shot("granted")
+    assert next(t for t in agent("threads")["threads"] if t["number"] == thread)["origin"] == "Evening"
     assert agent.waiting(thread) == 1
     d.click("Conversation")
     d.see('"Saved here. Waiting for an agent."')
@@ -143,12 +150,18 @@ def first(d):
         agent.refused("", "thread_file", thread=thread, path=path)
         agent.refused("", "thread_save", thread=thread, path=path, text="out")
     agent.refused("folder", "thread_save", thread=thread, path="app.g/more.g", text="fn more -> int = 1\n")
-    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", ".hidden", "notes/.hidden":
+    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", "notes/.g", ".hidden", "notes/.hidden", "prelude/x.g", "a" * 65 + ".g", "a/b/c/d/e/f/g/h/i.g":
         agent.refused("Garden cannot build", "thread_save", thread=thread, path=path, text="fn more -> int = 1\n")
-    agent.refused("only reads it", "src", operation="open", args=["main", "mine"])
+    agent.refused("not served here", "src", operation="open", args=["main", "mine"])
     agent("src", operation="list", args=["main", "std.session"])
+    # The longest names that Source takes, and as many other files.
+    agent("thread_save", thread=thread, path="a/b/c/d/e/f/g/" + "h" * 64 + ".g", text="fn more -> int = 1\n")
+    for n in range(57):
+        agent("thread_save", thread=thread, path=f"notes/{n}.txt", text=str(n))
+    agent.refused("no room", "thread_save", thread=thread, path="notes/57.txt", text="one too many")
+    agent("thread_save", thread=thread, path="notes/more.g", text="fn more -> int = 1\n")
     names = {f["name"] for f in agent("thread_files", thread=thread)["files"]}
-    assert names == {"app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
+    assert names == {"a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
     assert agent("thread_file", thread=thread, path="app.g")["revision"] == saved["revision"]
     for other in 0, 1, 60:
         agent.refused("not a project's conversation", "thread_files", thread=other)

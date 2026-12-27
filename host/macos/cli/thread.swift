@@ -165,7 +165,7 @@ let filesRefusals: [Int64: String] = [
     -306: "people saved this file while they were apart, so it has two versions. A person has to join them first",
     -307: "that is a folder where a file is needed, or a file where a folder is",
     -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than 1024 entries",
-    -309: "the project has no room for it, and nothing was saved",
+    -309: "the project has no room for it, and nothing was saved. A project also holds at most 60 files that are not .g files",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
     -312: "Garden cannot build a project with a file of that name, and nothing was saved. No part of a path starts with a dot. A .g file and the folders it is in have names of lowercase letters, digits and _ that start with a letter",

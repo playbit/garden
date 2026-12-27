@@ -122,19 +122,41 @@ fn take order Order, path str, piece str -> int = {
 }
 
 -- Whether Source takes a file of this name (apps/source_directory.h and
--- is_ns_word in lang/tree.c). One that it does not take would stop every Run
+-- tree_ns in lang/tree.c). One that it does not take would stop every Run
 -- and Review of the branch, and nothing here deletes files.
 fn buildable path str -> bool = {
-  let g = path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g"
+  let g = code path
+  if g && path.len > 8 && std.ap.equal path[0..8] "prelude/" then return false
   let end = if g then path.len - 2 else path.len
-  var first = true
-  for i in 0..end {
+  var start = 0
+  var parts = 1
+  for i in 0..path.len {
     let c = path[i]
-    if first && c == 46 then return false
-    if g && c != 47 && !(c >= 97 && c <= 122) && (first || !(c >= 48 && c <= 57 || c == 95)) then return false
-    first = c == 47
+    if i == start && c == 46 then return false
+    if c == 47 then {
+      start = i + 1
+      parts = parts + 1
+    } else if g && i < end && !(c >= 97 && c <= 122) && (i == start || !(c >= 48 && c <= 57 || c == 95)) then return false
+    if g && (parts > 8 || i < end && i - start >= 64) then return false
   }
   true
+}
+
+fn code path str -> bool = path.len >= 2 && std.ap.equal path[path.len - 2..path.len] ".g"
+
+-- Whether one more file that is not G fits beside what the branch has.
+-- Source takes 60 of them (BLOBS_MAX), and bindings is not counted.
+fn room s ref std.fs.Session -> std.fs.Status = {
+  use sys.review.project std.fs
+  let walked = project.walk s
+  if walked != fs.Ok then return walked
+  var others = 0
+  for i in project.order {
+    let e = project.entries[i]
+    let name = project.names[e.start..e.end]
+    if !code name && !std.ap.equal name "bindings" then others = others + 1
+  }
+  if others < 60 then fs.Ok else fs.Full
 }
 
 -- The whole file at once, and only over the revision that the agent read. A
@@ -150,6 +172,10 @@ fn save s ref std.fs.Session, path str, q std.gateway.ThreadFiles, project int, 
         if above.status == fs.Ok && fs.hasblob above.info then return std.gateway.FILES_KIND
         if above.status == fs.Ok then { let _ = fs.close s above.file 0 { } }
       }
+    }
+    if !code path then {
+      let fits = room s
+      if fits != fs.Ok then return refused fits
     }
   }
   let mode = if new then fs.WRITE + fs.EXCLUSIVE else fs.WRITE

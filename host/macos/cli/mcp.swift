@@ -530,7 +530,7 @@ func toolJSON(_ t: Tool) -> [String: Any] {
 func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
     if !graphOnly { return nil }
     if projectOnly, name == "garden_src", let op = try a.string("operation"), !projectSource.contains(op) {
-        return "garden_src \(op) changes Garden's own source, which this conversation is not about: it only reads it, with "
+        return "garden_src \(op) is not served here. This conversation is about a project, and garden_src only reads Garden's own source, with "
             + projectSource.joined(separator: ", ")
     }
     let why = "this server is a thread's agent's, garden mcp graph, which is kept from the Mac's files"
@@ -1563,11 +1563,14 @@ func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any]
     switch method {
     case "initialize":
         return ["protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": ["tools": [:], "resources": [:], "logging": [:]] as [String: Any],
+                "capabilities": (projectOnly ? ["tools": [:], "logging": [:]] : ["tools": [:], "resources": [:], "logging": [:]]) as [String: Any],
                 "serverInfo": ["name": "garden", "version": "M6"], "instructions": projectOnly ? "Use garden_thread_files, garden_thread_file and garden_thread_save for the files of the conversation's branch, and garden_src to read Garden's own source, as with find main main." : graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
     case "ping": return [:]
     case "tools/list": return ["tools": tools.map(toolJSON)]
     case "tools/call": return try callTool(params)
+    // The console and the whole screen, other branches on it included.
+    case "resources/list" where projectOnly, "resources/templates/list" where projectOnly, "resources/read" where projectOnly:
+        throw RPCError(-32601, "garden mcp project serves no resources")
     case "resources/list": return ["resources": resourceList()]
     case "resources/templates/list": return ["resourceTemplates": resourceTemplates]
     case "resources/read": return try readResource(params)
