@@ -1675,8 +1675,8 @@ fn buffer_operand catalog ref Catalog, tree ref types.Source, t ref types.Table,
 }
 
 -- A record constructed for a global is built in it, unless the record's
--- size varies or it owns something. That one is built apart, as its parts
--- can read the global, and copied.
+-- size varies or it owns something. That one is built apart and copied, so
+-- its variable-size parts can read what the global had.
 fn built_there tree ref types.Source, t ref types.Table, value u32, item types.Type -> bool = tree.nodes[int value].kind == parse.Construct && t.layouts[int item.plain].shape < placement.SIZED && !owns_fields t item
 
 -- Remember the destination of an assignment to a local or global

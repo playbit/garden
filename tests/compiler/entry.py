@@ -2276,7 +2276,7 @@ fn main = {
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
-        ("global_record", Path("tests/compiler/global_record.g").read_text()),
+        ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2318,7 +2318,7 @@ fn main = {
             assert len(actual) > 2**21 and actual == first
             for name, request in source_cases.items():
                 actual = test.exchange(peer, request + target + lex.unit(page) + sdk, linker.PROGRAM_MAX)
-                assert actual and images.setdefault((name, target), actual) == actual
+                assert actual and images.setdefault((name, target), actual) == actual, (name, target)
         for i, (raw, error) in enumerate(refusals):
             for target, sdk, page in profiles:
                 why = test.exchange(peer, raw + target + lex.unit(page) + sdk, 0, error)
@@ -2484,7 +2484,7 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
-                          "global_record": b"record: 1 7 5, 2 7 1\n",
+                          "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
