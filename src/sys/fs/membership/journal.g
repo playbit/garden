@@ -238,7 +238,7 @@ fn cachedroster keeper ref std.vault.Link, recipient str, id std.fs.Digest, head
   for _ in 0..size - 16 { push bytes 0 }
   let fetched = archive.readexact k 16 bytes size
   if fetched != fs.Ok then return fetched
-  var accounts = buffer std.vault.FsAccount
+  var accounts = buffer DEVICES std.vault.FsAccount
   for j in 0..n {
     let pos = 48 * j
     push accounts (try decode std.vault.FsAccount bytes[pos..pos + 48])
@@ -305,13 +305,12 @@ fn signedgroup s Subject, head std.fs.Digest, mount std.fs.Epoch, scope int, sou
   for id in objects { append body id }
   append body event[96..event.len]
   let statement = Statement { statementmagic source, current.fs, head, s.account.id, s.id, mount, scope, e.stamp.seq, sha256 body }
-  let header = encode statement
-  let status, sig = vault.fssign keeper s.writer vault.WriterKey (sha256 header)
+  trim out
+  append out (encode statement)
+  let status, sig = vault.fssign keeper s.writer vault.WriterKey (sha256 out)
   if status != vault.Ok then return if status == vault.Full then fs.Full else fs.Denied
   let fresh = writerstamp s head scope keeper
   if fresh != fs.Ok then return fresh
-  trim out
-  append out header
   append out sig
   append out body
   fs.Ok

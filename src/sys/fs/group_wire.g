@@ -178,34 +178,52 @@ fn replaces c ref publication.Command, base view resolver.Row, heads view resolv
   std.fs.same c.prior (projection.revision base[i] bodies)
 }
 
+-- The end of a branched record: the parents of its save from this offset,
+-- then the fixed trailer.
+type Trailer = rec
+  branch int,
+  time int,
+  count int,
+  form int,
+  offset int
+
 -- Read a branched record's trailer from its bytes or its stored record.
-fn link k str, size int, packet str, out ref collection.Link -> std.fs.Status, int, int = {
+fn trailerof k str, size int, packet str, out ref Trailer -> std.fs.Status = {
   use std.fs
   var last = arr collection.TRAILER byte
-  var end = size - last.len
-  if end < 0 then return fs.Damaged, 0, 0
+  let end = size - last.len
+  if end < 0 then return fs.Damaged
   if packet.len != 0 then std.blit last packet[end..size] else {
     let read = archive.readexact k end last size
-    if read != fs.Ok then return read, 0, 0
+    if read != fs.Ok then return read
   }
   out.branch = load int last 0
   out.time = load int last 8
-  let count = int (load u32 last 16)
-  let form = int (load u32 last 20)
-  if out.branch < 0 || form != 7 && form != 8 || count > publication.GROUPS || 24 * count > end || out.branch == 0 != (count == 0) || count == 0 && out.time != 0 then return fs.Damaged, 0, 0
-  end = end - 24 * count
+  out.count = int (load u32 last 16)
+  out.form = int (load u32 last 20)
+  let count = out.count
+  if out.branch < 0 || out.form != 7 && out.form != 8 || count > publication.GROUPS || 24 * count > end || out.branch == 0 != (count == 0) || count == 0 && out.time != 0 then return fs.Damaged
+  out.offset = end - 24 * count
+  fs.Ok
+}
+
+-- Complete the link with the parents, which are stored in reverse order.
+fn link k str, size int, packet str, t ref Trailer, out ref collection.Link -> std.fs.Status = {
+  use std.fs
   var wire = buffer byte
-  for _ in 0..24 * count { push wire 0 }
-  if packet.len != 0 then std.blit wire packet[end..end + wire.len] else if count != 0 then {
-    let read = archive.readexact k end wire size
-    if read != fs.Ok then return read, 0, 0
+  for _ in 0..24 * t.count { push wire 0 }
+  if packet.len != 0 then std.blit wire packet[t.offset..t.offset + wire.len] else if t.count != 0 then {
+    let read = archive.readexact k t.offset wire size
+    if read != fs.Ok then return read
   }
   var parents = buffer fs.Token
-  for i in 0..count {
-    push parents (try decode fs.Token wire[24 * (count - 1 - i)..24 * (count - i)])
+  for i in 0..t.count {
+    push parents (try decode fs.Token wire[24 * (t.count - 1 - i)..24 * (t.count - i)])
   }
+  out.branch = t.branch
+  out.time = t.time
   out.parents = parents
-  return fs.Ok, form, end
+  fs.Ok
 }
 
 -- A peer's record is staged without a key, or whole in packet if its
@@ -215,7 +233,7 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   var c = publication.Command { }
   var saved = Saved { }
   var ctx = buffer resolver.Stamp
-  var trail = collection.Link { }
+  var trail = Trailer { }
   var magic = arr 8 byte
   if packet.len != 0 then std.blit magic packet[0..8] else {
     let read = archive.readexact k 0 magic size
@@ -225,15 +243,16 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
   var payload = size
   var small = packet.len != 0
   if branched then {
-    let found, form, end = link k size packet trail
+    let found = trailerof k size packet trail
     if found != fs.Ok then {
       if k.len == 0 && packet.len == 0 then { assert recordfinish "" == 0 }
       return found
     }
-    payload = end
-    small = form == 8
+    payload = trail.offset
+    small = trail.form == 8
   }
-  let decoded = if small then compact.unpack packet[0..payload] c saved ctx else unpack k payload size c saved ctx
+  var decoded = if small then compact.unpack packet[0..payload] c saved ctx else unpack k payload size c saved ctx
+  if branched && decoded == fs.Ok then decoded = link k size packet trail c.link
   let receiving = k.len == 0
   if receiving && packet.len == 0 then { assert recordfinish "" == 0 }
   if decoded == fs.Missing && !receiving then return fs.Damaged
@@ -256,15 +275,14 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
     return if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
   }
-  c.link = trail
   var wire = buffer byte
-  for i in 0..trail.parents.len {
+  for i in 0..trail.count {
     var bytes = arr 24 byte
-    store bytes 0 trail.parents[trail.parents.len - 1 - i]
+    store bytes 0 c.link.parents[trail.count - 1 - i]
     for b in bytes { push wire b }
   }
   var entryctx = buffer resolver.Stamp
-  let known = compact.expand wire trail.parents.len entryctx
+  let known = compact.expand wire trail.count entryctx
   if known != fs.Ok then return known
   let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
   if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
