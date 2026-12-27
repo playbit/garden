@@ -355,8 +355,8 @@ SHUFFLE = [
           l.next = 0
         }
 """),
-    ("sys/fs/peer.g", "  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0\n",
-     """  unstored = !lost || cache.adopt transfer.FETCH_SLOT 0 < 0
+    ("sys/fs/peer.g", "  unstored = cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0\n",
+     """  unstored = !lost || cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0
   if !lost then print "fspeer: loses the contents\\n"
   lost = true
 """),
