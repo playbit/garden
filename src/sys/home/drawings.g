@@ -233,10 +233,9 @@ fn sceneid -> u32 = {
 -- redraws until the view has finished the pointer messages preceding
 -- Close. A buffered receive takes priority over the stop signal.
 fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> int = {
-  if let info = recv feed then { if !send down info then return 0 } else return 0
   loop {
     select {
-      recv feed message => if let m = message then { if !send down m then return 0 } else return 0
+      recv feed message => if message then { if !send down message then return 0 } else return 0
       recv stop _ => return 0
     }
   }
