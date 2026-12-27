@@ -175,7 +175,7 @@ Keep checking with the editor that already needs it. The editor starts
 the check as a [program for each text](measurements/constant-check.md)
 that ends with its answer and serves nobody else. A fault or a long
 check then costs neither the draft nor the window. Compare it again in
-the editor's cell when [slots follow live values](#data-stacks-for-live-values).
+a cell of the editor's binary once it [holds fewer data stacks](measurements/constant-check.md#the-same-check-beside-a-window).
 
 - With the [first control](source_plan.md#editing-a-constant-in-one-file),
   expose only the checked facts it uses. Keep the resolved type, folded
