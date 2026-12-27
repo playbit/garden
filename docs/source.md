@@ -449,17 +449,23 @@ sequenceDiagram
   runs in a program that gets the text and a channel to answer on. The
   editor keeps the text that was checked, and changes nothing by offset
   unless the draft is still those bytes. Presses that arrive during a
-  check wait for it and add up.
+  check wait for it and add up. A press ends there if the text then has
+  an error.
+- Only the window changes the draft, between a frame and the next input.
+  Answers wait for it, so none lands while a save is under way.
 - A press replaces the digits of a number and leaves the rest of the file
   alone. Undo takes it back. An expression shows its value and stays until
-  the person chooses **Replace**, and so does a number in another notation. **Restore** puts back what the project's
-  source has there, also when that is an expression.
-- A removed definition keeps a line that says so. Nothing writes it back.
+  the person chooses **Replace**, and so does a number in another notation.
+  **Restore** puts back what the project's source has there, also when
+  that is an expression.
+- A definition that the original has and the draft does not keeps a line
+  that says so. Nothing writes it back.
 - A constant that fails its check says why beside its name. The others
   still work. **Try** checks the whole program and leaves the running one
   alone when it fails.
 - An update is a [review](#reviewing-two-revisions) of the original, its
-  new revision and the draft. If both changed a constant, the person picks.
+  new revision and the draft. If both changed a constant, the person
+  picks. A draft that cannot be read as G is left alone until it can.
 
 The editor holds a session on the file that it may change. The program that
 it edits gets no such grant. Its constants are compiled in as usual.

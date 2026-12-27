@@ -1,12 +1,12 @@
 # 2026-12-26, changing a program's constants with controls, ms and bytes
 
-**A press has its checked value in 7 ms and a new draft is on screen in
+**A changed draft has its checked values in 7 ms and a new draft is on screen in
 0.27 s.** Nothing grows over 41 edits and drafts. The controls add 17,312
 bytes to an editor.
 
 | From | To | Median | p95 | Longest |
 |---|---|--:|--:|--:|
-| **+** changes the draft | the compiler's answer is back | 6.6 ms | 10.8 ms | 14.1 ms |
+| A frame in which **+** changed the draft | the compiler's answer is taken | 6.6 ms | 10.8 ms | 14.1 ms |
 | **Try** | the draft runs | 205 ms | 232 ms | 237 ms |
 | **Try**, sent from the Mac | its larger text is in the scene | 272 ms | 294 ms | 310 ms |
 
@@ -46,10 +46,14 @@ example has a VM of 4 GiB for that reason.
 | | One place to change | A person's expression and comments | Effect seen | Cost |
 |---|---|---|--:|---|
 | **Constants, checked, then a new draft** | the source | kept | 0.27 s | 17 KB, and the check's binary |
-| [Text document that the program reads](home-constants.md) | a document beside the source | no expressions | 0.06 to 0.07 s | a parser and domain checks in each program |
-| [Constants that the program reads while running](home-constants.md) | a file of constants only | kept | 0.08 s | 1,343,232 bytes in Home |
+| [Text document that the program reads](home-constants.md) | a document beside the source | no expressions | 0.06 to 0.07 s, from a save | a parser and domain checks in each program |
+| [Constants that the program reads while running](home-constants.md) | a file of constants only | kept | 0.08 s, from a save | 168,608 bytes in Home, and a check's binary of 1,174,624 |
 | Replace text with no check | the source | lost when a guess is wrong | 0.27 s | no compiler, and no value for an expression |
 | Source folds the constants in a review | the source | kept | not built | a request to Source for each key |
+
+The second and third rows are the linked trials, on an M5 Max, with the
+program already running. They time a save to the scene. The others are
+this example on an M4 Pro, where **Try** builds and starts a program.
 
 A document is still right for what changes while a program runs, such as
 the Clock's offset. Constants fit what a person sets now and then and
