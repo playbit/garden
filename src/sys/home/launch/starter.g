@@ -9,6 +9,7 @@
 type Request = rec
   program opt cap prog std.start.Grants,
   root opt wchan std.fs.Attach,
+  view std.fs.Digest,
   target std.fs.FileRef,
   name buffer 255 byte,
   reply wchan Started
@@ -31,7 +32,7 @@ fn main supplied Request = {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up }
     }
   } else {
-    let status, access, observer = if let root = request.root then scoped root request.target else return
+    let status, access, observer = if let root = request.root then scoped root request.view request.target else return
     if status != std.fs.Ok then {
       let _ = send request.reply Started { status = status }
       return
@@ -47,10 +48,10 @@ fn main supplied Request = {
 }
 
 -- Attach to the file and check the filesystem as well as the numeric ID.
-fn scoped given wchan std.fs.Attach, target std.fs.FileRef -> std.fs.Status, opt std.fs.Session, opt std.fs.Session = {
+fn scoped given wchan std.fs.Attach, view std.fs.Digest, target std.fs.FileRef -> std.fs.Status, opt std.fs.Session, opt std.fs.Session = {
   use std.fs
   var root = fs.Root { given }
-  let status, access = fs.subtree (ref root) target.file
+  let status, access = fs.connect (ref root) fs.Ordinary view target.file
   if let session = access then {
     var s = session
     let file = fs.lookup (ref s) target.file
@@ -58,7 +59,7 @@ fn scoped given wchan std.fs.Attach, target std.fs.FileRef -> std.fs.Status, opt
     let closed = fs.close (ref s) file.file 0 { }
     if closed.status != fs.Ok then return closed.status, None, None
     if file.info.file != target.file || !std.ap.equal file.info.filesystem target.filesystem then return fs.Conflict, None, None
-    let waiting, observer = fs.readonly (ref root) target.file
+    let waiting, observer = fs.connect (ref root) fs.ReadOnly view target.file
     return waiting, Some s, observer
   }
   status, None, None
