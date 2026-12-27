@@ -4909,11 +4909,12 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
         return false;
     /* The places are known only once every inlined call is written. */
-    uint32_t places = w->st->globals + w->places;
-    if (places > SYS_DATA_STACKS_MAX)
-        return false;
-    if (w->program)
+    if (w->program) {
+        uint32_t places = w->st->globals + w->places;
+        if (places > SYS_DATA_STACKS_MAX)
+            return false;
         put32(w->bytes + 8 + 16 * head + 8, places * 2 + scrub);
+    }
     return record(w, fn, END_FN, UNIT, 0, 0);
 }
 
