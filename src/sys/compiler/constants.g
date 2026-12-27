@@ -24,6 +24,9 @@ type Constant = rec
 
 -- ---- In the compiler ----
 
+-- The lexer leaves the backticks out of a quoted name, which is `use`.
+fn quote input ref parse.Input, i int -> int = if input.tokens[i].kind == lex.Lower && lex.same (parse.spelling input i) "use" then 1 else 0
+
 fn located input ref parse.Input, d snapshot.Definition -> Constant = {
   var c = Constant { }
   for b in parse.spelling input d.token { push c.name b }
@@ -54,8 +57,8 @@ fn located input ref parse.Input, d snapshot.Definition -> Constant = {
     last = next
   }
   c.start = int input.tokens[start].offset
-  c.first = int input.tokens[first].offset
-  c.end = int input.tokens[last].offset + int input.tokens[last].length
+  c.first = int input.tokens[first].offset - quote input first
+  c.end = int input.tokens[last].offset + int input.tokens[last].length + quote input last
   let number = if input.tokens[first].kind == lex.Minus then parse.after input first else first
   c.form = if number == last && input.tokens[number].kind == lex.Integer then Literal else Computed
   c
