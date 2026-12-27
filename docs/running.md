@@ -2680,7 +2680,7 @@ and paste stay within this window.
 
 The [supplier](../src/tests/text_editor/window.g) creates the file and passes
 two sessions rooted there, its filesystem and file IDs, a display name, the
-scene connection and a close channel to
+scene connection and a channel for what it asks of the editor to
 [`sys.text_editor.main`](../src/sys/text_editor.g). The filesystem grant
 also covers descendants. Only supply a file whose subtree may be shared.
 One session handles reads and conditional writes. A second, read-only
@@ -2691,8 +2691,9 @@ the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
 
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
-tabs and LF. It refuses aliases, concurrent content heads, binary data,
-CRLF and oversized files. A successful save means the synchronous close
+tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
+file with several saved versions opens with the one that its supplier
+passes, and a save replaces the versions that were there then. A successful save means the synchronous close
 succeeded. After disconnection reopen to check the outcome.
 
 Run the [two-program test](../src/tests/text_editor.g) without a display.

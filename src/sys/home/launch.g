@@ -8,7 +8,7 @@ type Window = rec
   file views.Target,
   hash arr 32 byte,
   child opt cell,
-  request opt wchan bool
+  asks opt wchan text_editor.Ask
 
 global windows arr files.VIEWS Window
 global control opt wchan std.scene.host.Boot
@@ -65,10 +65,16 @@ fn editing t views.Target -> int = {
 
 -- The browser supplies a resolved identity and a label for display.
 -- Never grant a whole volume or truncate a UTF-8 character in the rail.
-fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str = {
+-- begin is one of the file's versions when it has several.
+fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, begin text_editor.document.Version = {
+  var version = begin
   assert frame.isbrowser window
   let open = editing views.Target { view, target.file }
-  if open >= 0 then return frame.open (frame.APP - open)
+  if open >= 0 then {
+    if std.fs.same version.revision (std.fs.any ()) then return frame.open (frame.APP - open)
+    let sent = ask open { begin = text_editor.document.Version { version.revision, version.size, version.text } }
+    return if sent then frame.open (frame.APP - open) else note window "This file's window is busy. Try again."
+  }
   if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
   if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."
   if !drawings.room () then return note window "Close a window to make room, then try again."
@@ -82,7 +88,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str 
     hash = sourceof text_editor.main
     let reply, result = channel starter.Started 1
     started = Some result
-    job = Some (spawn coro run { root = Some (clone root.tx), view = views.scope view, target = target, name = label, reply = reply })
+    job = Some (spawn coro run { root = Some (clone root.tx), view = views.scope view, target = target, name = label, begin = version, reply = reply })
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
@@ -184,7 +190,7 @@ fn open answer opt starter.Started = {
       data.add (ref label) "   ·   Trial   /   "
       data.add (ref label) (programs.pretty branch)
     }
-    windows[slot] = Window { id, space, label, branch, file, hash, app.child, app.request }
+    windows[slot] = Window { id, space, label, branch, file, hash, app.child, app.asks }
     select {
       send control std.scene.host.Boot { kind = u32 BootClient, cell = id, send = app.down, recv = app.up } ok => if !ok then {
         windows[slot] = Window { }
@@ -206,13 +212,15 @@ fn open answer opt starter.Started = {
 -- Multiple clicks can share one outstanding request. Keep the scene
 -- and Cell handle until the editor accepts and actually exits.
 fn requestclose i int = {
-  if windows[i].request then {
-    select {
-      send windows[i].request true _ => { }
-      default => { }
-    }
+  if windows[i].asks then {
+    let _ = ask i { close = true }
     frame.open (frame.APP - i)
   } else close i
+}
+
+fn ask i int, what text_editor.Ask -> bool = select {
+  send windows[i].asks what ok => ok
+  default => false
 }
 
 fn close i int = {
