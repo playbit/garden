@@ -24,6 +24,43 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, ty int, dst int, src
   transfer_bytes f s dst src p.table.types[ty].size p.clear p.move
 }
 
+-- One byte in the frame names the data stack that each home owns. The
+-- function starts with none and gives them all back when it returns.
+fn places f ref Func, s ref Builder, count int = {
+  s.homes = count
+  s.places = slot f s count
+  for i in 0..(count + 7) / 8 { store_value f s (address f s s.places (i * 8)) (literal f s 0) }
+}
+
+-- The runtime takes a global's number, or the address of a local place.
+fn home f ref Func, s ref Builder, k int -> int = {
+  if k < s.globals then return literal f s k
+  let id = if k >= input.STACKS then k - input.STACKS else k
+  if id < 0 || id >= s.homes then {
+    s.failed = 4
+    return 0
+  }
+  address f s s.places id
+}
+
+-- A value finds no data stack when all of them hold others.
+fn claim f ref Func, s ref Builder, symbol int, count int, ty int -> bool = {
+  if !invoke f s symbol count ty || s.failed != 0 then return false
+  guard f s (emit f s { op = NE, ty = BOOL, a = s.stack[s.count - 1], b = emit f s { op = CONST, ty = PTR } }) true 105
+  true
+}
+
+-- The result keeps the stacks that it points into. A tuple's words can
+-- each be such an address.
+fn leave f ref Func, s ref Builder, symbol int, result int, words int -> bool = {
+  if s.homes == 0 then return true
+  put s (address f s s.places 0)
+  put s (literal f s s.homes)
+  put s (if result == 0 then literal f s 0 else result)
+  put s (literal f s words)
+  invoke f s symbol 4 input.UNIT
+}
+
 -- A failed put leaves the live operands below the arguments.
 -- Do not consume them as arguments to the memory operation.
 fn transfer_bytes f ref Func, s ref Builder, dst int, src int, size int, clear int, move int -> bool = {
@@ -203,10 +240,11 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
     }
   }
   if dest > input.STACKS then put s (mapped f s p dest) else {
-    put s (literal f s (s.private_base + dest - 1))
-    let reuse = source < 0 && p.table.types[ty].kind == layout.GROW
-    put s (literal f s (if reuse then 1 else 0))
-    if !invoke f s p.stack 2 ty then return false
+    put s (home f s (s.private_base + dest - 1))
+    if source < 0 then {
+      put s (literal f s (if p.claim != 0 && p.table.types[ty].kind == layout.GROW then 1 else 0))
+      if !claim f s p.stack 2 ty then return false
+    }
   }
   if source < 0 then {
     store_value f s s.stack[s.count - 1] (literal f s 0)
@@ -216,7 +254,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
   put s n
   put s (literal f s p.table.types[layout.element p.table ty].size)
   put s (literal f s (if layout.sequence p.table source then 1 else 0))
-  invoke f s p.stackcopy 5 ty
+  if dest > input.STACKS then invoke f s p.stackcopy 5 ty else claim f s p.fill 5 ty
 }
 
 -- Evaluate the new value first. A nested push or trim can
@@ -364,7 +402,7 @@ fn copy_parts f ref Func, s ref Builder, table ref layout.Table, symbol int, cle
       while k < input.STACKS && slots & u64 1 << u64 k == 0 { k = k + 1 }
       if k == input.STACKS then return false
     }
-    put s (literal f s (base + k))
+    if old == 0 then put s (home f s (base + k)) else put s (literal f s 0)
     put s (read f s field PTR)
     let member = table.types[parent]
     let stride = if layout.sequence table parent then table.types[layout.element table parent].size else member.stride
@@ -372,7 +410,7 @@ fn copy_parts f ref Func, s ref Builder, table ref layout.Table, symbol int, cle
     put s (literal f s member.size)
     put s (if tag < 0 then literal f s 1 else read f s (address f s dst tag) input.BOOL)
     put s (if old == 0 then literal f s 0 else read f s (address f s old offset) PTR)
-    if !invoke f s symbol 6 parent then return false
+    if !claim f s symbol 6 parent then return false
     store_value f s field (take s)
     k = k + 1
   }

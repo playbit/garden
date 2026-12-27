@@ -193,6 +193,9 @@ type Imports = rec
   start int,
   forkcell int,
   idle int,
+  homes int,
+  parts bool,
+  leave int,
   offers arr input.BINDINGS byte,
   claim int,
   newtask int,
@@ -215,6 +218,7 @@ type Imports = rec
   assets int,
   stack int,
   stackcopy int,
+  fill int,
   place int,
   split int,
   reset int,
@@ -2527,15 +2531,17 @@ fn copy_parameters f ref Func, s ref Builder, imports ref Imports, t ref types.T
 }
 
 fn fill_stack f ref Func, s ref Builder, imports ref Imports, home int, stride int, source int, length int, from_view bool -> str = {
-  put s (aggregate.literal f s (home - 1))
-  put s (aggregate.literal f s (if source == 0 then 1 else 0))
-  if !invoke f s imports.stack 2 layout.FIRST then return "call capacity"
-  if source == 0 then aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0) else {
+  put s (aggregate.home f s (home - 1))
+  if source == 0 then {
+    put s (aggregate.literal f s (if imports.claim != 0 then 1 else 0))
+    if !aggregate.claim f s imports.stack 2 layout.FIRST then return "call capacity"
+    aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
+  } else {
     put s source
     put s length
     put s (aggregate.literal f s stride)
     put s (aggregate.literal f s (if from_view then 0 else 1))
-    if !invoke f s imports.stackcopy 5 layout.FIRST then return "call capacity"
+    if !aggregate.claim f s imports.fill 5 layout.FIRST then return "call capacity"
   }
   ""
 }
@@ -2715,9 +2721,9 @@ fn value_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
       if !aggregate.transfer_bytes f s result 0 (offset + width) imports.clear imports.move then return "decode capacity"
     }
   } else {
-    put s (aggregate.literal f s (imports.base + home - 1))
+    put s (aggregate.home f s (imports.base + home - 1))
     put s (aggregate.literal f s 0)
-    if !invoke f s imports.stack 2 layout.FIRST then return "encode capacity"
+    if !aggregate.claim f s imports.stack 2 layout.FIRST then return "encode capacity"
     result = take s
     aggregate.store_value f s result (aggregate.literal f s 0)
   }
@@ -2992,9 +2998,9 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
     if !holder.local f s imports.desc imports.place imports.message_type imports.base 0 then return 0
     dst = take s
   } else if imports.message_size != 0 then dst = aggregate.slot f s imports.message_size else {
-    put s (aggregate.literal f s imports.base)
+    put s (aggregate.home f s imports.base)
     put s (aggregate.literal f s 0)
-    if !invoke f s imports.stack 2 layout.FIRST then return 0
+    if !aggregate.claim f s imports.stack 2 layout.FIRST then return 0
     dst = take s
     aggregate.store_value f s dst (aggregate.literal f s 0)
   }
@@ -3213,6 +3219,8 @@ fn return_value f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     value = dst
   }
   if f.result == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+  let owner = if dst != 0 then imports.parts else value != 0 && f.values[value].ty >= PTR
+  if !aggregate.leave f s imports.leave (if owner then value else 0) (if owner && dst != 0 then bytes / 8 else 0) then return false
   finish f s RETURN value 0 0
   true
 }
@@ -4958,7 +4966,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         put s (aggregate.address f s dst 8)
         put s (aggregate.literal f s (0 - width))
         put s (aggregate.literal f s (int ((u64 1 << u64 count) - 1)))
-        put s (aggregate.literal f s (imports.base + start - 1))
+        put s (aggregate.home f s (imports.base + start - 1))
         if !invoke f s imports.awaitparts 5 BOOL then return "await tuple capacity"
         aggregate.store_value f s dst (take s)
         put s dst
@@ -4974,9 +4982,9 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
           }
         }
         if start == 0 then return "missing task array stack"
-        put s (aggregate.literal f s (imports.base + start - 1))
+        put s (aggregate.home f s (imports.base + start - 1))
         put s (aggregate.literal f s 1)
-        if !invoke f s imports.stack 2 layout.FIRST then return "task stack capacity"
+        if !aggregate.claim f s imports.stack 2 layout.FIRST then return "task stack capacity"
         let dst = take s
         aggregate.store_value f s (aggregate.address f s dst 8) (aggregate.literal f s 0)
         put s (aggregate.address f s dst 8)
@@ -5566,7 +5574,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     if why.len != 0 then return why
     locals = locals + 1
     homes[locals] = byte targets[int step.node]
-    if imports.base >= input.STACKS && item.kind == types.Buffer && init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "buffer" then imports.offers[locals] = byte (imports.base - input.STACKS + int homes[locals])
+    if item.kind == types.Buffer && init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "buffer" then imports.offers[locals] = homes[locals]
     lastset[locals] = int (writes[int n.a] & ADDRESS - 1)
     s.path.slots[locals] = take s
     if handle_buffer t item then retain f s imports locals item.plain
@@ -5602,13 +5610,12 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
 -- At a statement boundary the block cannot lend its result.
 -- Offer only private growable buffers created by the block itself.
 fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table, locals int, keep int, result u32 -> bool = {
-  if imports.base < input.STACKS then return true
   let idle = s.path.current != 0 && result != 0 && (instance.outer t result).kind == types.Unit
   for local in keep + 1..locals + 1 {
     let offer = imports.offers[local]
     imports.offers[local] = 0
     if offer == 0 || !idle then continue
-    put s (aggregate.literal f s (int offer - 1))
+    put s (aggregate.home f s (imports.base + int offer - 1))
     if !invoke f s imports.idle 1 input.UNIT then return false
   }
   true
@@ -5657,6 +5664,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     }
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  s.globals = input.STACKS
+  if entry == 0 && imports.homes != 0 then aggregate.places f s imports.homes
   if borrowed != 0 then {
     var param = t.items[int signature].a
     while param != 0 {
@@ -5681,6 +5690,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var fields = buffer u32
   var open = 0
   let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
+  imports.parts = output_type != 0 && t.layouts[int (instance.outer t output_type).plain].parts != 0
   var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
   if ready != 0 then {
@@ -6361,8 +6371,8 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
         readers[int node] = u32 value
         if handle_role (instance.outer t head.a) != 0 then op = input.SELECT_CAP else {
           let payload = instance.outer t head.a
-          let slot = if sized_message t payload || array_message t head && (instance.outer t payload.a).kind == types.Byte then imports.base + int targets[int node] - 1 else -1
-          put s (aggregate.literal f s slot)
+          let slot = if sized_message t payload || array_message t head && (instance.outer t payload.a).kind == types.Byte then aggregate.home f s (imports.base + int targets[int node] - 1) else aggregate.literal f s (-1)
+          put s slot
           op = input.SELECT_TYPED
         }
       }
@@ -6924,9 +6934,9 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.
     if message_owner t payload && s.path.current != 0 then consume_owner f s tree tree.nodes[int n.b]
     other f s s.frames[s.top - 1]
     if home != 0 then {
-      put s (aggregate.literal f s (imports.base + home - 1))
+      put s (aggregate.home f s (imports.base + home - 1))
       put s (aggregate.literal f s 0)
-      if !invoke f s imports.stack 2 layout.FIRST then return false
+      if !aggregate.claim f s imports.stack 2 layout.FIRST then return false
       aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
     } else if ty == PTR then {
       let empty = aggregate.slot f s size
@@ -7009,9 +7019,9 @@ fn receive_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     let option = types.intern t types.Optional item.plain 0
     if !place_record f s imports (instance.outer t option) (home - imports.base) 0 then return "array receive destination"
   } else {
-    put s (aggregate.literal f s (home - 1))
+    put s (aggregate.home f s (home - 1))
     put s (aggregate.literal f s 0)
-    if !invoke f s imports.stack 2 layout.FIRST then return "array stack capacity"
+    if !aggregate.claim f s imports.stack 2 layout.FIRST then return "array stack capacity"
     aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
   }
   let dst = take s
@@ -7046,9 +7056,9 @@ fn receive_sized f ref Func, s ref Builder, imports ref Imports, tree ref types.
   let width, _, _ = field_layout imports tree t item t.items[int item.plain].count
   let bytes = if optional_array t item then 16 else if item.kind == types.Buffer then 8 else width
   if home <= 0 || bytes == 0 then return "missing sized receive layout"
-  put s (aggregate.literal f s (imports.base + home - 1))
+  put s (aggregate.home f s (imports.base + home - 1))
   put s (aggregate.literal f s 0)
-  if !invoke f s imports.stack 2 layout.FIRST then return "receive capacity"
+  if !aggregate.claim f s imports.stack 2 layout.FIRST then return "receive capacity"
   let dst = take s
   put s (aggregate.address f s dst offset)
   put s (aggregate.literal f s bytes)

@@ -50,8 +50,8 @@ static uint32_t        stack_high[SYS_DATA_STACKS_MAX];
 static uint32_t* const offers = ((struct sys_ring*)(uintptr_t)SYS_RING_IPA)->stack_offer;
 
 /* A program that does not claim its stacks holds all of them. */
-uint64_t cell_stack_used = UINT64_MAX;
-uint64_t cell_stack_stale;
+__attribute__((weak)) uint64_t cell_stack_used = UINT64_MAX;
+uint64_t                       cell_stack_stale;
 /* The stacks with a page that is not offered. */
 static uint64_t mapped;
 
@@ -60,9 +60,9 @@ static uint64_t mapped;
  * them in again would cost more than writing it. A stack with up to
  * WARM_PAGES comes back as it is, with no call. Beyond that, the values
  * that live at once keep up to TAIL_PAGES together, so that small values
- * over the tails of large ones hold at most 8 MiB. */
+ * over the tails of large ones hold at most 6 MiB. */
 #define WARM_PAGES 16u
-#define TAIL_PAGES 1024u
+#define TAIL_PAGES 512u
 static uint32_t tails[SYS_DATA_STACKS_MAX]; /* the pages counted so, by stack */
 static uint64_t tailed;                     /* the stacks counted */
 

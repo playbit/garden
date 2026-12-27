@@ -579,12 +579,12 @@ void                  cell_stack_trim(uint32_t k, uint64_t top);
  * the next value needs its base. It keeps the last value's first pages. */
 void cell_stack_idle(uint32_t k);
 /* One bit a stack, for a program whose values claim stacks as they need
- * them. cell_stack_used has the stacks that hold a value: the program
- * alone writes it, and giving a stack back is only that. Every wait and
- * the pool before it asks for RAM call cell_stack_offer_free, to offer the
- * pages of the others. cell_stack_stale has the stacks
- * whose next value needs cell_stack_activate or cell_stack_buffer first.
- * On any other it can write at the base. */
+ * them. cell_stack_used has the stacks that hold a value. The program alone
+ * writes it. cell_stack_stale has the stacks whose next value needs
+ * cell_stack_activate or cell_stack_buffer first. On any other it can write
+ * at the base. cell_stack_offer_free offers the pages of the stacks that
+ * hold no value. The program calls it when it gives back a stale stack,
+ * every wait calls it, and so does the pool before it asks for RAM. */
 extern uint64_t cell_stack_used;
 extern uint64_t cell_stack_stale;
 void            cell_stack_offer_free(void);

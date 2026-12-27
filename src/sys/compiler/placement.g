@@ -1263,37 +1263,23 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
   }
 }
 
--- Static calls run above all stacks used by their callers.
--- The graph limit is diagnosed at the deepest function, after
--- checking the individual binding sites in every body.
--- With only global stacks there is no offending function.
-fn stack_bases q ref instance.Queue, t ref types.Table, tree ref types.Source, graph slice instance.Vertex, order slice u16, sites slice instance.Call = {
-  var peak = 0
+-- Values take their data stacks as the program runs. Only the globals and
+-- one function's own values are bounded here.
+fn stack_bases q ref instance.Queue, t ref types.Table, graph slice instance.Vertex = {
   var member = types.NO_MEMBER
-  var initial = 0
-  if q.functions.len != 0 && graph[int q.functions[0].vertex - 1].effects & instance.SUSPENDS == 0 then initial = q.entry_stacks
-  for i in 0..order.len {
-    let index = int order[order.len - 1 - i]
-    let f = q.functions[index]
-    let v = graph[int f.vertex - 1]
-    q.functions[index].suspends = v.effects & instance.SUSPENDS != 0
-    if f.started || v.effects & instance.SUSPENDS != 0 then continue
-    let base = if v.initializer != 0 && f.base < initial then initial else f.base
-    let top = base + f.stacks
-    if top > peak then {
-      peak = top
+  var peak = q.globals
+  for i in 0..q.functions.len {
+    let f = q.functions[i]
+    q.functions[i].suspends = graph[int f.vertex - 1].effects & instance.SUSPENDS != 0
+    if f.stacks > peak then {
+      peak = f.stacks
       member = f.member
     }
-    for edge in sites[f.first..f.end] {
-      if edge.target == 0 || u32 edge.caller != f.vertex || tree.nodes[int edge.node].kind == parse.Prefix then continue
-      let target = ref q.functions[int edge.target - 1]
-      if target.base < top then target.base = top
-    }
   }
-  if q.globals + peak > input.STACKS then {
+  if peak > input.STACKS then {
     t.member = member
     t.statement = 0
-    t.subject = u32 (q.globals + peak)
+    t.subject = u32 peak
     types.reject t 26 "program needs more than 64 data stacks"
   }
 }

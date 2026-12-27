@@ -469,9 +469,9 @@ fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.slot f s 16)
     return invoke f s symbol 5 input.UNIT
   }
-  put s (aggregate.literal f s (s.private_base + op.imm / input.TYPE_RADIX - 1))
+  put s (aggregate.home f s (s.private_base + op.imm / input.TYPE_RADIX - 1))
   put s (aggregate.literal f s 0)
-  if !invoke f s p.stack 2 op.ty then return false
+  if !aggregate.claim f s p.stack 2 op.ty then return false
   let dst = take s
   let elem = op.imm % input.TYPE_RADIX
   let direct = op.ty == elem
@@ -496,9 +496,9 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
 -- the same payload behind the tag, then saves the status there.
 fn receive_bytes f ref Func, s ref Builder, symbol int, stack int, home int, offset int -> bool = {
   if home != 0 then {
-    put s (aggregate.literal f s (home - 1))
+    put s (aggregate.home f s (home - 1))
     put s (aggregate.literal f s 0)
-    if !invoke f s stack 2 layout.FIRST then return false
+    if !aggregate.claim f s stack 2 layout.FIRST then return false
   }
   let dst = take s
   put s (aggregate.address f s dst offset)
@@ -567,7 +567,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return invoke f s symbol 3 input.UNIT
   }
   if op.id == input.SELECT_TYPED then {
-    put s (aggregate.literal f s (if op.imm == 1 then -1 else s.private_base + op.imm - 2))
+    put s (if op.imm == 1 then aggregate.literal f s (-1) else aggregate.home f s (s.private_base + op.imm - 2))
     return invoke f s symbol 2 input.UNIT
   }
   if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
@@ -585,7 +585,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.address f s dst 8)
     put s (aggregate.literal f s (8 - size))
     put s (aggregate.literal f s op.imm)
-    put s (aggregate.literal f s s.private_base)
+    put s (aggregate.home f s s.private_base)
     if !invoke f s p.awaitparts 5 BOOL then return false
     aggregate.store_value f s dst (take s)
     put s dst

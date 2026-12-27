@@ -1951,6 +1951,7 @@ static void emit_prologue(struct emitter* em) {
         "\n"
         "static inline __attribute__((unused)) void g_give(uint64_t slots) {\n"
         "    cell_stack_used &= ~slots;\n"
+        "    if (__builtin_expect((slots & cell_stack_stale) != 0, 0)) cell_stack_offer_free();\n"
         "}\n"
         "\n"
         "static void g_slots_out(const char* at) {\n"

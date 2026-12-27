@@ -374,6 +374,7 @@ type Program = rec
   clear int,
   stack int,
   stackcopy int,
+  fill int,
   claim int,
   tuple_part int,
   idle int,

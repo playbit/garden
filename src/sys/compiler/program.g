@@ -98,6 +98,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       if layout.dynamic p.table i then {
         p.stack = object.symbol obj "app_stack"
         p.stackcopy = object.symbol obj "app_stack_copy"
+        p.fill = object.symbol obj "app_fill"
         p.tuple_part = object.symbol obj "app_tuple_part"
         p.idle = object.symbol obj "app_stack_idle"
         p.trim = object.symbol obj "app_stack_trim"
@@ -413,21 +414,16 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 type Usage = rec
   reads u32,
   first_write int,
-  base int,
   need int,
   frame int,
   caller int,
   cursor int,
   peak int,
   task bool,
-  home bool,
-  on_task bool,
   child bool,
   named bool,
   original int,
   next int,
-  relative int,
-  height int,
   done bool
 
 -- The checked call graph is acyclic. Walk it in postorder, recording
@@ -666,23 +662,6 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
   }
 }
 
--- A suspended call keeps the caller's data stacks live. Measure
--- each possible root from its callees before assigning any slots.
-fn heights functions slice instance.Function, order slice int, postorder slice u16, paths view Usage, symbols slice u32, calls slice ssa.source.Edge = {
-  for index in postorder {
-    let id = int symbols[int index]
-    if id == 0 then continue
-    var above = 0
-    for edge in calls[paths[id].cursor..paths[id + 1].cursor] {
-      let child = int edge.target
-      if child >= ssa.source.SPAWNED || !functions[order[child - 1]].suspends then continue
-      if above < paths[child].height then above = paths[child].height
-    }
-    let own = functions[int index].stacks
-    paths[id].height = above + (if own > paths[id].need then own else paths[id].need)
-  }
-}
-
 -- Calls and tasks run in this cell. A child has its own table.
 -- A named child also needs named ancestors. Propagate both facts
 -- to a fixed point, including cycles through spawn.
@@ -709,11 +688,9 @@ fn child_names paths view Usage, calls slice ssa.source.Edge, initial u32, first
   }
 }
 
--- The same checked function can be called directly and on several
--- task stacks. Its stack addresses depend on the root's reservation
--- and the caller's offset. Share discovery and specialize only code
--- and relocations. Keep the original breadth-first symbol order.
-fn bodies functions slice instance.Function, original slice int, templates view Usage, calls slice ssa.source.Edge, order ref buffer int, paths ref buffer Usage, edges ref buffer ssa.source.Edge -> str = {
+-- Number the functions that the entry reaches, in the original
+-- breadth-first order, and point their call sites at the numbers.
+fn bodies original slice int, templates view Usage, calls slice ssa.source.Edge, order ref buffer int, paths ref buffer Usage, edges ref buffer ssa.source.Edge -> str = {
   push paths Usage { }
   push paths Usage { original = 1, need = templates[1].need }
   push order 0
@@ -723,28 +700,15 @@ fn bodies functions slice instance.Function, original slice int, templates view 
     let caller = paths[index]
     paths[index].cursor = edges.len
     let origin = caller.original
-    let own = functions[order[index - 1]].stacks
     for edge in calls[templates[origin].cursor..templates[origin + 1].cursor] {
       let kind = int edge.target / ssa.source.SPAWNED * ssa.source.SPAWNED
       let target = int edge.target - kind
       let number = original[target - 1]
-      var height = 0
-      var relative = 0
-      if kind != 0 then {
-        height = templates[target].height
-        if height > input.STACKS then return "coroutine stack capacity"
-      } else if caller.height > 0 && functions[number].suspends then {
-        height = caller.height
-        relative = caller.relative + (if own > caller.need then own else caller.need)
-      }
       var id = templates[target].next
-      while id != 0 && (paths[id].height != height || paths[id].relative != relative) {
-        id = paths[id].next
-      }
       if id == 0 then {
         if order.len == input.FUNCTIONS then return "function capacity"
         id = paths.len
-        push paths Usage { original = target, next = templates[target].next, need = templates[target].need, relative = relative, height = height }
+        push paths Usage { original = target, need = templates[target].need }
         templates[target].next = id
         push order number
       }
@@ -757,61 +721,6 @@ fn bodies functions slice instance.Function, original slice int, templates view 
   ""
 }
 
--- The end of the static stacks that main and its suspending calls can
--- hold while they wait. Only a suspending body calls another.
-fn held_stacks functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int = {
-  var held = 0
-  for i in 0..ordered.len {
-    let id = ordered[ordered.len - 1 - i]
-    if paths[id].height != 0 || !functions[order[id - 1]].suspends then continue
-    let end = paths[id].base + paths[id].need
-    if held < end then held = end
-    let start = if id == 1 then first_body_call else paths[id].cursor
-    for edge in callees[start..paths[id + 1].cursor] {
-      let child = int edge.target
-      if child >= ssa.source.SPAWNED || !functions[order[child - 1]].suspends then continue
-      if paths[child].base < end then paths[child].base = end
-    }
-  }
-  held
-}
-
--- Static callers run below every private allocation. A task
--- still needs room for the static helpers it calls synchronously.
--- They can run whenever main waits, so they begin above all it can hold.
--- A spawned cell gets its own set of static stacks, and no main waits
--- there, so this holds only for the tasks that main's own cell starts.
-fn stack_ranges globals int, message bool, functions slice instance.Function, order slice int, ordered slice int, paths view Usage, callees slice ssa.source.Edge, first_body_call int -> int, str = {
-  var count = globals
-  for call in callees[0..first_body_call] {
-    if int call.target >= ssa.source.SPAWNED then return 0, "spawn in initializer"
-    if message then paths[int call.target].base = 1
-    paths[int call.target].home = true
-  }
-  paths[1].home = true
-  let held = held_stacks functions order ordered paths callees first_body_call
-  for i in 0..ordered.len {
-    let id = ordered[ordered.len - 1 - i]
-    let f = functions[order[id - 1]]
-    if paths[id].base < f.base then paths[id].base = f.base
-    let on_task = paths[id].on_task
-    if on_task && paths[id].base < held then paths[id].base = held
-    let end = paths[id].base + (if paths[id].height == 0 then paths[id].need else 0)
-    if globals + end > input.STACKS then return 0, "data stack capacity"
-    if count < globals + end then count = globals + end
-    let start = if id == 1 then first_body_call else paths[id].cursor
-    for edge in callees[start..paths[id + 1].cursor] {
-      if int edge.target >= ssa.source.CHILD then continue
-      let child = int edge.target % ssa.source.SPAWNED
-      if paths[child].base < end then paths[child].base = end
-      if paths[id].home then paths[child].home = true
-      let spawned = int edge.target >= ssa.source.SPAWNED
-      if if spawned then paths[id].home else on_task && functions[order[child - 1]].suspends then paths[child].on_task = true
-    }
-  }
-  count, ""
-}
-
 -- Use placement's callee-first order to bound the stack. The
 -- checked stack budget includes calls in dead suffixes, even when
 -- SSA emits no instructions for them. An argument that always
@@ -820,9 +729,6 @@ fn stack_ranges globals int, message bool, functions slice instance.Function, or
 -- without application storage, including the SDK printer globals.
 -- The entry also calls the initializers' helpers. Placement can
 -- visit those as independent roots, so finish the entry last.
--- Callers precede callees in reverse postorder. Every callee
--- needs disjoint data stacks above its deepest caller.
--- Initializers finish before main takes its local stacks.
 -- A generic assignment can retarget a local in one instance
 -- and write through a reference in another. Replay just this
 -- instance's positions and address uses in the shared scratch.
@@ -1050,25 +956,22 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     index = index + 1
   }
   push templates Usage { cursor = calls.len, first_write = changes.len }
-  heights functions original[0..original.len] postorder templates[0..templates.len] symbols[0..functions.len] calls[0..calls.len]
   var order = buffer int
   var paths = buffer Usage
   var callees = buffer source.Edge
-  let expanded = bodies functions original[0..original.len] templates[0..templates.len] calls[0..calls.len] order paths callees
+  let expanded = bodies original[0..original.len] templates[0..templates.len] calls[0..calls.len] order paths callees
   if expanded.len != 0 then return expanded
   var ordered = buffer int
   for number in postorder {
     let symbol_id = int symbols[int number]
     if symbol_id <= 1 then continue
-    var id = templates[symbol_id].next
-    while id != 0 {
-      push ordered id
-      id = paths[id].next
-    }
+    if templates[symbol_id].next != 0 then push ordered templates[symbol_id].next
   }
   push ordered 1
-  let count, issue_stacks = stack_ranges q.globals (message && (payload == 0 || t.layouts[int payload].shape == placement.HELD)) functions order[0..order.len] ordered[0..ordered.len] paths[0..paths.len] callees[0..callees.len] first_body_call
-  if issue_stacks.len != 0 then return issue_stacks
+  if message && paths[1].need == 0 then paths[1].need = 1
+  if q.globals > input.STACKS then return "data stack capacity"
+  for path in paths { if path.need > input.STACKS then return "data stack capacity" }
+  for call in callees[0..first_body_call] { if int call.target >= source.SPAWNED then return "spawn in initializer" }
   for path in paths {
     if path.task then tasks = true
     if path.child then children = true
@@ -1204,7 +1107,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
-      let height = paths[i + 1].height
       var plan = source.TaskPlan { }
       if paths[i + 1].task then {
         let result = instance.outer t (instance.result t functions[order[i]].signature)
@@ -1229,7 +1131,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
           if failure.len != 0 then return failure
         }
       }
-      if height != 0 || plan.child != 0 then {
+      if paths[i + 1].task || plan.child != 0 then {
         let def = tree.definitions[int functions[order[i]].member]
         let name = source.fault_name tree tree.nodes[int def.node]
         if !ssa.fits pool (name.len + 1) then return "literal pool capacity"
@@ -1238,11 +1140,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
         pool.bytes[pool.n + name.len] = 0
         plan.name = pool.n
         pool.n = pool.n + name.len + 1
-        if height != 0 then plan.stacks = height * 256 + count
+        if paths[i + 1].task then plan.stacks = 1
       }
       push plans plan
     }
-    imports.idle = object.symbol obj "app_stack_idle"
   }
   if tasks then {
     imports.claim = object.symbol obj "app_claim_push"
@@ -1293,10 +1194,13 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if (imports.objects != 0 || q.globals != 0 || paths[i + 1].need != 0) && imports.stack == 0 then {
       imports.stack = object.symbol obj "app_stack"
       imports.stackcopy = object.symbol obj "app_stack_copy"
+      imports.fill = object.symbol obj "app_fill"
+      imports.leave = object.symbol obj "app_leave"
+      imports.idle = object.symbol obj "app_stack_idle"
       imports.trim = object.symbol obj "app_stack_trim"
     }
-    imports.base = q.globals + paths[i + 1].base
-    if paths[i + 1].height != 0 then imports.base = input.STACKS + paths[i + 1].relative
+    imports.base = input.STACKS
+    imports.homes = paths[i + 1].need
     let why = source.lower f pool imports tree t inferred body 0 (if i == 0 then ready else 0) item.signature targets writes[0..writes.len]
     code.swap_slots item targets
     for note in notes { writes[int note.node] = 0 }
