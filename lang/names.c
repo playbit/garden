@@ -161,7 +161,7 @@ uint32_t names_lookup(struct checker* ck, uint32_t tok) {
     return d;
 }
 
-uint32_t names_full(struct checker* ck, const char* s) {
+uint32_t names_any(struct checker* ck, const char* s) {
     uint32_t ns = NS_ROOT;
     /* Bound: each turn consumes a word and its dot. */
     for (const char* dot = strchr(s, '.'); dot != NULL; dot = strchr(s, '.')) {
@@ -171,7 +171,11 @@ uint32_t names_full(struct checker* ck, const char* s) {
         }
         s = dot + 1;
     }
-    uint32_t d = names_entry(ck, ns, s, (uint32_t)strlen(s));
+    return names_entry(ck, ns, s, (uint32_t)strlen(s));
+}
+
+uint32_t names_full(struct checker* ck, const char* s) {
+    uint32_t d = names_any(ck, s);
     return d != 0 && ck->defs[d].kind != D_VARIANT ? d : 0;
 }
 

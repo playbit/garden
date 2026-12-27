@@ -537,8 +537,9 @@ The file's old revision stays visible throughout the edit.
 
 On a plain project mount an eligible single-file close of up to 96 bytes
 stores the complete payload with the file revision and receipt in
-[one record](store.md#inline-plain-project-close-grdnfil8). Reads verify
-the bytes against the reconstructed descriptor.
+[one record](store.md#inline-plain-project-close-grdnfil8). The service
+keeps these bytes in memory from the close, or from the replay that
+hashed them, so a read takes no store lookup.
 
 Other buffered closes copy the payload into a flat private record.
 A spilled writer uses its checkpointed extents. When its body exceeds one
@@ -1217,7 +1218,9 @@ their IDs and bindings. Reject moving the root or moving under oneself or
 a descendant. A move to the same binding is a no-op in default mode.
 `move` accepts only `0` or `EXCLUSIVE`. Both `move` and `delete` operate on
 the named entry itself. Deleting the permanent root is refused. Section 7
-defines recursive delete.
+defines recursive delete. `delete_exact` takes the revision that was read
+and returns `Conflict` if the file was saved, moved or renamed since. It
+returns `Occupied` while something is inside.
 
 For both `move` and `copy`, resolve destination prefixes from the supplied
 parent handle and require them to exist. At publication, `EXCLUSIVE`

@@ -73,6 +73,7 @@ type Handle = rec
 -- The receipt belongs to the File ID of the admitted grant. Replay rebuilds
 -- the revision chain from the publication. A save on a branch keeps that
 -- branch's File ID with the descriptor and blob of its entry's new body.
+-- A small body stays here, since a store lookup takes milliseconds.
 type Saved = rec
   info std.fs.FileInfo,
   request std.fs.RequestId,
@@ -82,7 +83,8 @@ type Saved = rec
   session int,
   closed std.fs.Token,
   sync bool,
-  bodyoffset int,
+  small bool,
+  body arr compact.LIMIT byte,
   branch int,
   entry std.fs.BlobInfo,
   entryblob std.fs.Digest
@@ -665,6 +667,10 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str, gate ref members
   }
   let allowed = tree.bindingcheck scope node parent occupied q.mode
   if allowed != fs.Ok then return fs.Reply { status = allowed }
+  if q.op == fs.DELETE && !fs.same q.expected (fs.any ()) then {
+    if !fs.same q.expected (tree.infoat node history.len).revision then return fs.Reply { status = fs.Conflict }
+    if tree.visible tree.nodes[node].child history.len != 0 then return fs.Reply { status = fs.Occupied }
+  }
   if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
   let name = path[start..path.len]
   if journal.current.pinned then {
