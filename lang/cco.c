@@ -311,7 +311,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
             eline(em, "%s = %s;", dst, vals[k]);
             copy_tuple_parts(em, g, p, 1, pts[k], dst, base);
         } else {
-            /* onto the root's own stack, as a call copies onto a parameter's */
+            /* onto the root's own stack */
             uint32_t s = item_stack(em, g, p);
             char     dst[CX_MAX];
             char     sz[CX_MAX];
