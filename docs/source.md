@@ -427,9 +427,13 @@ flowchart LR
   join. One answer settles each.
 - **A target that cannot be planned**, such as one that binds a definition
   that is not here, leaves the candidate as it is. `prepare` starts from the
-  target again, so the review goes on once that is repaired. An older record
-  that comes back from another computer can still name such a join. Then
-  start a review with another name, from the candidate's revision.
+  target again, so the review goes on once that is repaired. An emptied
+  candidate does take such a target in, since that join goes file by file. An
+  older record that comes back from another computer can still name a join
+  that cannot be planned. Then start a review with another name, from the
+  candidate's revision.
+- **A shared revision that cannot be read any more** has the files compared
+  whole. Nobody can repair it, so the review does not wait for it.
 - **A side without files** is compared file by file, so an emptied candidate
   asks about every file that either side changed.
 - **The record has room for 16 joins.** Then `prepare` returns `Full`.
