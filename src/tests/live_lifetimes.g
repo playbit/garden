@@ -3,6 +3,7 @@
 -- the 64. held_stacks checks that no value is written over.
 -- run: live_lifetimes: exits
 -- run: live_lifetimes: results
+-- run: live_lifetimes: assigned
 -- run: live_lifetimes: scattered
 -- run: live_lifetimes: tasks
 -- run: live_lifetimes: canceled
@@ -19,6 +20,8 @@ fn main = {
   print "live_lifetimes: exits\n"
   for i in 0..TURNS { results i }
   print "live_lifetimes: results\n"
+  assigned ()
+  print "live_lifetimes: assigned\n"
   for i in 0..TURNS { scattered i }
   print "live_lifetimes: scattered\n"
   for i in 0..TURNS { tasks i }
@@ -185,6 +188,41 @@ fn selects n int = {
   let got = try recv rx
   assert total got[0..got.len] == sum_of (n + 1)
   try await t
+}
+
+global kept buffer Note
+
+fn store dst ref buffer Note, src buffer Note = { dst = src }
+
+fn large n int -> buffer Note = {
+  var marks = buffer int
+  for i in 0..131072 { push marks (n + i) }
+  var notes = buffer Note
+  for _ in 0..11 { push notes Note { "large", marks } }
+  notes
+}
+
+-- An assignment leaves the space of the old value's slices to the new
+-- value's. The 100 assignments of 11 MiB are more than a stack holds.
+fn assigned = {
+  let a = large 0
+  let b = large 5
+  var own = buffer Note
+  for i in 0..TURNS {
+    let n = i % 2 * 5
+    if n == 0 then {
+      kept = a
+      store (ref own) b
+    } else {
+      kept = b
+      store (ref own) a
+    }
+    for j in 0..11 {
+      assert kept.len == 11 && kept[j].marks.len == 131072 && kept[j].marks[131071] == 131071 + n
+      assert own[j].marks[0] == 5 - n && own[j].name.len == 5
+    }
+  }
+  kept = buffer Note
 }
 
 fn child n int, done wchan int = {
