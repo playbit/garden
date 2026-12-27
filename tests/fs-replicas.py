@@ -29,6 +29,7 @@ FAULT = re.compile(r"assert failed|bedrock: cell \d+: fault:|init: FAILED|panic:
 SEED = "100-109"
 CLEAN = (0, 0), (0, 0)
 named = []  # how many writers each boot's grants named, both directions together
+MOUNT = re.compile(r"fspeer: this mount writes as ([0-9a-f]{32})\r?\n")
 STEP = re.compile(r"fspeer: in step, (\d+) waiting, (\d+) refused\r?\n")
 
 
@@ -42,6 +43,19 @@ def attached(start, *args, **options):
             if "storage device attachment is invalid" not in str(error) or time.monotonic() >= until:
                 raise
             time.sleep(.1)
+
+
+def start_peer(*args):
+    """The peer port can be open before the runner finds that it can't have the disk."""
+    vm, sock, console = fs_peer.start_peer(*args)
+    until = time.monotonic() + 15
+    while not console.stat().st_size and vm.poll() is None and time.monotonic() < until:
+        time.sleep(.02)
+    log = console.read_text(errors="replace")
+    if "storage device attachment is invalid" in log:
+        vm.wait()
+        raise AssertionError(log)
+    return vm, sock, console
 
 
 def compile_program(tmp, tree, name, program):
@@ -97,17 +111,19 @@ class Person:
         return log
 
 
-def grants(me, peer, only=None):
+def grants(me, peer, only=None, running=()):
     """The operator names each author that one side has and the other lacks.
 
-    only={role: authors}: leave every other earlier writer of that role unnamed."""
-    def side(role, person, other, live):
-        ranges = {person.range: [live]}
+    only={role: authors}: leave every other earlier writer of that role unnamed.
+    running: the peer's mount, if it is up and gets cut later. That can come
+    after a save and before it announces itself to this boot."""
+    def side(role, person, other, *live):
+        ranges = {person.range: [*live]}
         for author, ids in person.authors.items():
             if author not in other.authors and author in (only or {}).get(role, person.authors):
                 ranges.setdefault(ids, []).append(author)
         return [f"{role},1,{ids},{'/'.join(authors)}" for ids, authors in ranges.items()]
-    words = "+".join(side("send", me, peer, "self") + side("pull", peer, me, "peer"))
+    words = "+".join(side("send", me, peer, "self") + side("pull", peer, me, "peer", *running))
     named.append(len(re.findall(r"self|peer|[0-9a-f]{32}", words)))
     return words
 
@@ -127,20 +143,19 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
 
         def start(i):
             me, peer = people[i], people[1 - i]
-            # The other guest runs and may have saved. It can be cut before
-            # it announces itself to this boot.
-            peer.wrote(logs[1 - i])
+            running = MOUNT.findall(peers[1 - i][2].read_text(errors="replace")) if peers and any(k != i for k, _ in ahead) else ()
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
-                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i])} -- "
+                    f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running)} -- "
                     f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
                     f"{(parts[i] or '') + ' '}/apps/init.bin")
             boots[i] += 1
-            return attached(fs_peer.start_peer, stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
+            return attached(start_peer, stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
-        logs = ["", ""]
-        peers = [start(0), start(1)]
         ahead = list(cuts)
+        peers = []
+        peers = [start(0), start(1)]
+        logs = ["", ""]
         moved = time.monotonic()
         until = time.monotonic() + 60
         while time.monotonic() < until:
