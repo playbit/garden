@@ -11,7 +11,7 @@
 /* Only PID 1 opens the Pi OS filesystem, before starting any services.
  * Detach it immediately. The private descriptor keeps ext4 alive until
  * shutdown, with the same fsync boundaries as the block device. */
-static int64_t sd_fd = -1;
+static int64_t  sd_fd = -1;
 static uint64_t volume_offset; /* immutable after open, also for the flush thread */
 
 void host_store_close_sd(void) {
@@ -178,7 +178,7 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size, bool* fo
         volume_offset = BOOT_DESKTOP_BYTES;
         return dev;
     }
-    const char*       desktop = NULL;
+    const char* desktop = NULL;
     if (store_path(path, installed, sizeof installed))
         desktop = "/sd/garden-dev";
     else if (store_path(path, upgrade, sizeof upgrade))

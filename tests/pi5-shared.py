@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -21,6 +22,21 @@ def refused(profile, image, reason):
     assert before == upgrade.digest(profile / "disk.img")
 
 
+def wrong_owner(profile, image):
+    disk = profile / "disk.img"
+    before = upgrade.digest(disk)
+    for first, reason in (("", "requires an owner"), (" first=1", "requires the verified first cell")):
+        line = (f"console=hvc0 share=garden desktop={image} source=0{first} -- "
+                "/garden/_build/apps/source.bin /garden/_build/tests/hello.bin")
+        run = subprocess.run(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", line,
+                              "4096", "4", f"share={Path.cwd()}", f"disk={disk}",
+                              f"agent={profile}/agent.sock"], env=dict(os.environ, GARDEN_PROFILE=str(profile),
+                              GARDEN_BUILD_PORT="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, timeout=45)
+        assert reason in run.stdout and "hello from cell" not in run.stdout, run.stdout[-800:]
+        assert before == upgrade.digest(disk)
+
+
 def exercise(profile):
     with (profile / "disk.img").open("xb") as f:
         f.truncate(1 << 30)
@@ -36,6 +52,7 @@ def exercise(profile):
     initial = shared.confirm(profile, None, root)
     a, b = "a" * 64, "b" * 64
     shared.prepare(profile, [a, b])
+    wrong_owner(profile, a)
     refused(profile, "c" * 64, "unknown shared desktop")
     refused(profile, None, "no superblock verifies")
     disk = profile / "disk.img"

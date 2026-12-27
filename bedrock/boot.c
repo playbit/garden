@@ -214,7 +214,8 @@ uint32_t boot_space_index(void) {
     if (desktop_flags) {
         uint64_t blocks, generation, flags;
         store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
-        if (blocks != 2 * SYS_BOOT_SLOTS || flags || store_space_owner((uint32_t)space) != STORE_NO_OWNER)
+        if (blocks != 2 * SYS_BOOT_SLOTS || flags
+            || store_space_owner((uint32_t)space) != STORE_NO_OWNER)
             bedrock_die("boot: invalid shared desktop Space");
     }
     return (uint32_t)space;

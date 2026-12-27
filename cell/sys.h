@@ -1438,7 +1438,7 @@
 #define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
 /* Installed panel trial with a fallback. Require a live display before
  * confirming current or restoring good after the last failed attempt. */
-#define SYS_BOOT_WORDS_PANEL    16
+#define SYS_BOOT_WORDS_PANEL 16
 /* Paired desktops share one protected Space. Each half has the usual
  * three slots. Only the installed C owner may operate this layout. */
 #define SYS_BOOT_WORDS_BANK_A   32

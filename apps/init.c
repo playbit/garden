@@ -269,7 +269,7 @@ static int64_t     to_gpu;                                /* the same, to the GP
 static int64_t     requests;                              /* init's end of INIT, SEND and RECV */
 static int64_t     tree, tree_read;
 static int64_t     boot_space;      /* with WORDS: the boot space, READ and WRITE */
-static uint8_t     bank; /* 0 standalone, 1 or 2 on a shared desktop */
+static uint8_t     bank;            /* 0 standalone, 1 or 2 on a shared desktop */
 static int         root_boot;       /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
 static uint32_t    root_slot;       /* the slot it booted, SYS_BOOT_SLOT_* */
 static uint64_t    installation[2]; /* store identity, independent of the selected build */
@@ -5639,11 +5639,12 @@ static int64_t stage_binary(
  * the old trial on a cache read or commit failure. */
 static int64_t stage_write(struct sys_boot_slot* h) {
     const uint8_t* corrupt = NULL;
-    if (bank && (!boot_source(h) || memcmp(h->init_hash, bootstrap_digest, 32)
-                 || memcmp(h->bedrock_hash, bedrock_digest, 32)))
+    if (bank
+        && (!boot_source(h) || memcmp(h->init_hash, bootstrap_digest, 32)
+            || memcmp(h->bedrock_hash, bedrock_digest, 32)))
         return SYS_E_UNSUPPORTED;
     uint8_t* b = (uint8_t*)slot_at(SYS_BOOT_SLOT_TRIAL);
-    int64_t        r = cell_space_prepare(b);
+    int64_t  r = cell_space_prepare(b);
     if (r < 0)
         return r;
     memcpy(slot_save, b, SYS_BLOCK_SIZE);
