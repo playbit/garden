@@ -263,4 +263,5 @@ whole-buffer offer when a worker parks after its local buffer dies.
 [Stacks for live values](measurements/live-data-stacks.md) compares claiming
 at run time with placement by the compiler.
 [Buffers of records with slices](measurements/held-stack-reuse.md) measures
-warm pages in both halves of a stack.
+warm pages in both halves of a stack. [The native service's time](measurements/native-project-open.md)
+shows what their copies cost native G.

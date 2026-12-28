@@ -76,6 +76,10 @@ esac
 IMAGE="$OUT/src.sparseimage"
 MNT="$OUT/src"
 TREE="$MNT/linux-$VERSION"
+if [ "${2-}" = selector ]; then
+  TREE="$MNT/selector"
+  CONFIG="$REPO/linux/pi5-selector.config"
+fi
 PACKAGE="$OUT/garden-linux-$VERSION-macos-arm64.tar.xz"
 SOURCE_PACKAGE="$OUT/garden-linux-$VERSION-source.tar"
 
@@ -150,6 +154,13 @@ if [ ! -f "$TREE/Makefile" ]; then
   rmdir "$MNT/extract"
 fi
 
+if [ "${2-}" = selector ]; then
+  cd "$TREE"
+  OUT="$OUT/selector"
+  # kernel_restart_prepare during kexec would disarm the firmware
+  # deadline before Garden has a chance to take it over.
+  sed -i '/watchdog_stop_on_reboot(&bcm2835_wdt_wdd);/d' drivers/watchdog/bcm2835_wdt.c
+else
 # Reconstruct the two-line hook from the pinned declaration. Rebuilding
 # a previously patched tree emits exactly the same source.
 cd "$TREE"
@@ -169,6 +180,7 @@ cmp -s "$OUT/shmem.c" mm/shmem.c || cp "$OUT/shmem.c" mm/shmem.c
 for file in task-map.inc task-map.h; do
   cmp -s "$REPO/linux/$file" "mm/$file" || cp "$REPO/linux/$file" "mm/$file"
 done
+fi
 
 # ---- configure -------------------------------------------------------------
 # LLVM=1: clang, ld.lld, llvm-objcopy and the rest from PATH, for the kernel
@@ -192,7 +204,9 @@ if [ "${1-}" = pi5 ] && [ "${PI5_DEBUG-}" = 1 ]; then
   OUT="$OUT/debug"
   mkdir -p "$OUT"
 fi
-if [ -n "${1-}" ]; then
+if [ "${2-}" = selector ]; then
+  unset MAKEFLAGS
+elif [ -n "${1-}" ]; then
   # Kbuild manages its own parallelism and flags.
   unset MAKEFLAGS
   cat > "$OUT/root.list" <<EOF
@@ -203,7 +217,21 @@ file /cell $REPO/_build/cell-launcher 0755 0 0
 file /init $REPO/_build/bedrock 0755 0 0
 EOF
 fi
-if [ "${1-}" = pi5 ]; then
+if [ "${2-}" = selector ]; then
+  # Use a single executable for the selector and the presentation witness.
+  cpio="$REPO/_build/linux/gen_init_cpio"
+  echo "file /witness $OUT/init 0700 0 0" > "$OUT/witness.list"
+  "$cpio" "$OUT/witness.list" > "$OUT/witness.cpio"
+  cat > "$OUT/root.list" <<EOF
+dir /dev 0755 0 0
+dir /boot 0700 0 0
+dir /sd 0700 0 0
+nod /dev/console 0600 0 0 c 5 1
+file /init $OUT/init 0700 0 0
+file /witness.cpio $OUT/witness.cpio 0400 0 0
+EOF
+  "$cpio" "$OUT/root.list" > "$OUT/garden.cpio"
+elif [ "${1-}" = pi5 ]; then
   disk=/dev/ram0
   case ${2-} in
     display)
@@ -228,6 +256,7 @@ if [ "${1-}" = pi5 ]; then
           echo "dir /review 0750 65534 65533" >> "$OUT/root.list"
           echo "file /review/type $REPO/_build/kms/type 0444 0 0" >> "$OUT/root.list"
           if [ "${PI5_DEBUG-}" != 1 ]; then
+            echo "dir /metrics 0750 65534 65533" >> "$OUT/root.list"
             echo "file /operator $REPO/_build/kms/local 0700 0 0" >> "$OUT/root.list"
           fi
         fi
@@ -310,6 +339,11 @@ while read -r line; do
 done < "$OUT/garden.lines"
 
 # ---- build -----------------------------------------------------------------
+if [ "${2-}" = selector ]; then
+  $MAKE LOCALVERSION=-garden-selector Image
+  cp arch/arm64/boot/Image "$OUT/garden8.img"
+  exit 0
+fi
 if [ "${1-}" = virt ]; then
   for id in a b; do
     $MAKE LOCALVERSION="-garden-$id" vmlinuz.efi
