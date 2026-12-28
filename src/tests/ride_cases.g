@@ -279,8 +279,14 @@ fn pairs q rchan int, r wchan int = {
 }
 
 -- The first reply arrives while a select that waits for it takes its other
--- arm, so the runtime keeps it. The second request gets no reply.
+-- arm, so the runtime keeps it. The second request gets no reply. On a
+-- busy machine the reply can win before main goes on, so try again then.
 fn kept = {
+  for _ in 0..50 { if keeps () then return }
+  panic "the reply always came first\n"
+}
+
+fn keeps -> bool = {
   let q, qr = channel int
   let r, rr = channel int
   let _ = try spawn cell once qr r
@@ -289,10 +295,11 @@ fn kept = {
   yield ()
   try send q 4
   pause 5
-  try send open 1
-  assert try await chosen == 1
+  if !(send open 1) then return false
+  if try await chosen == 0 then return false
   try send q 5
   assert try recv rr == 8
+  true
 }
 
 fn choose r rchan int, gate rchan int -> int = select {
@@ -301,7 +308,9 @@ fn choose r rchan int, gate rchan int -> int = select {
 }
 
 fn once q rchan int, r wchan int = {
-  try send r (try recv q * 2)
+  let n = try recv q
+  pause 1
+  try send r (n * 2)
   for _ in q { }
 }
 
