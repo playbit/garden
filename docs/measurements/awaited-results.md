@@ -89,7 +89,8 @@ same nine are refused before and after. *Before* is `bdeb7584c`.
 ## Run it again
 
 ```sh
-python3 -B tests/compiler/build.py tests.await_bench.main
+gmake native-seed
+python3 tools/native-build.py --tree src --out _build/native/programs tests.await_bench.main
 ./run.sh incognito=1 _build/native/programs/tests.await_bench.main.bin
 ```
 
