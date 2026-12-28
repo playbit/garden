@@ -1140,7 +1140,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell Bedrock boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
-| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home a Channel to it. |
+| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home the right to open conversations with it. |
 | Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
 
 This offscreen run replays clicks and captures the resulting frames.
@@ -2266,7 +2266,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2280,7 +2280,8 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vault_bench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
-| The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers on each client Channel without model weights. [Run recipe](../src/tests/llm_probe.g) |
+| Conversations with a model | `./run.sh incognito=1 _build/tests/llm_talk.g.bin` runs `sys.llm`'s conversations and queue in a second cell with a scripted engine, without a GPU or weights. It covers growth, refusals, dropping a conversation at each stage and one that stops reading, which takes 30 s. |
+| The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers each conversation without model weights. [Run recipe](../src/tests/llm_probe.g) |
 | The llm cell's device | `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/wgpu_limits.g.bin` asks for the adapter's limits and `subgroups`, writes a 1 GiB storage buffer with `writebuffer`, timed, and sums each MiB with `subgroupAdd` over one binding of the whole buffer. Add `wgpu=null` to check the encodings without a GPU, at the 128 MiB the default limits allow. [Run recipe and expected output](../src/tests/wgpu_limits.g) |
 | The llm cell's model | Boot `llm_gguf` beside `fs=` on a store that holds the model's blob. It parses the GGUF's header from the blob constant and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's tokenizer | Boot `llm_tok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
@@ -2319,6 +2320,12 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 
 ### Native G compiler
 
+After `gmake native-seed` and `gmake TARGET=web native-seed`, run
+`python3 tests/compiler/batch.py`. It needs no other build. It compiles Hello, Home and the compiler in the
+[minimal compiler VM](source-build.md#building-outside-garden), rebuilds
+the VM's own cell with itself and compares every byte. Then it plants a
+fault and a hang, kills a VM and checks that no batch leaves a stale result.
+
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
 Run from the root on Apple silicon. The scripts share build artifacts.
@@ -2349,7 +2356,8 @@ python3 -Bu tests/source-runtime.py
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
-   Any unsupported operation fails the suite. Only the test parent
+   Any unsupported operation fails the suite, except in the two programs
+   that `SOURCE_ONLY` names, which must be refused. Only the test parent
    gets the peer port. The compiler receives read-only Memory and
    a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
@@ -3019,10 +3027,26 @@ and runs Main. The run is offscreen and stops at any fault.
 
 With `--package _build/release/Garden.app`, the disk is the one that
 Garden.app gives a person. Make it with `host/macos/package.sh`. Otherwise
-the scenario builds this checkout's desktop on the disk first, in 4 GiB.
+the scenario builds this checkout's desktop on the disk first.
 Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
+
+### Projects shared between two Gardens
+
+After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
+have an installed Garden each, and `garden link` joins the two. Anna shares
+Weather and Ben opens it, and the other way round with Clock. Diary, which
+she does not share, must not be named at his end. Each edits a branch of the
+other's project and runs what the other wrote. Both lose power after working
+apart, and must have each other's work when they meet again. Nothing may
+pass either way while she has stopped sharing. At last Ben's disk is replaced by an
+empty one. He opens Weather again and finds his own old saves. The options
+are those of the scenario above.
+
+Home must ignore Share when the test presses it as an agent. As in the next
+scenario the person's press comes from an `input=` script, for which the
+Garden starts again.
 
 ### An agent in a project's branch
 
@@ -3255,7 +3279,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through endpoint teardown](bedrock_plan.md#final-endpoint-pair-teardown)
+[capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3321,7 +3345,10 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver), followed by
+512-endpoint cycle without and with a dormant receiver). Finally
+`retire` and `retain` run discard, unbinding and pair teardown over
+120 queues and two blob tables. The first frees every pair, the
+second keeps each pair through an outside SEND. Look for
 `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
@@ -3916,15 +3943,16 @@ _build/garden halt -n llmstore
 A prompt's line is `tools/qwen4/q4 tok <file> < <text>`, and q4's answer
 `Q4_CHUNK=1024 Q4_TOKFILE=<ids> Q4_IDS=1 tools/qwen4/q4 gen <file> 64`.
 
-`tests.llm_ask` asks the llm cell itself, in Home's place: init gives it
-Home's grants, the cell's Channel among them. It sends three asks at once,
-which the cell answers in turn: a short one of Home's kind, one of 2,724
-tokens whose message spans three Text records, and the short one with
-max_tokens 8. It cancels six batches of four queued asks before loading completes,
-exercises replacement of two asks, then requests one token
-from a conversation longer than 8,192 tokens. It fills the context with one token
-per digit, submits an 8 MiB word, checks both refusals and gets a token
-from the next ask. It prints each
+`tests.llm_ask` talks with the llm cell itself, in Home's place: init gives
+it Home's grants, the writer that opens conversations among them. It fills
+the cell with conversations and drops them, six times, before loading completes.
+Then it has three at once, which the cell answers in turn: a short one of
+Home's kind, one of 2,724 tokens whose message spans three Says, and the
+short one with 8 tokens at most. The first goes on with a second message.
+Next come one token from a conversation longer than 8,192 tokens, a
+context filled with one token per digit and an 8 MiB word, both refused.
+Last it drops conversations while they queue, while the engine reads them
+and while it writes, and the ones after them are answered. It prints each
 answer's text and its Done.
 
 ```sh
@@ -3939,13 +3967,13 @@ To exercise Home's streaming and repair loop without model weights, boot
 Home with `tests.home_stream` as the llm cell, import the source tree and
 submit a request from an unselected new thread. During the fixture's open
 fence, `garden src show thread-2-work app.thread2.helper` reads its first
-definition. The fixture then sends a type error and waits for cancellation.
+definition. The fixture then sends a type error and waits for Home to drop the conversation.
 The repair should commit `app.thread2.main` to the thread and leave a short
 reply in chat. Follow up with `inspect the code` to verify the model receives
 the current body of main. Use the new thread's number in both names.
 For the cancellation case, submit `hold for discard`, discard that thread
 after its helper appears, and submit a new request from main. The fixture
-reports cancellation and answers the new thread while the helper stays
+reports the dropped conversation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
 ### Waiting for a file to change

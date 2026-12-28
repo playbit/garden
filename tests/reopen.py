@@ -29,7 +29,7 @@ def exercise(private, base=""):
     run.check_returncode()
     log = run.stdout
     assert "reopen: ok" in log and "cell 11: exit 0:" in log
-    assert log.count("fault:") == 2 and "FAILED" not in log
+    assert log.count(": fault:") == 2 and "FAILED" not in log
     bob = re.findall(r"reopen: Bob presented during outage [12] ([0-9a-f]{64})", log)
     assert len(bob) == 2 and bob[0] != bob[1]
     assert log.count("refused second writer") == 3

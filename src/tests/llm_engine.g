@@ -32,7 +32,6 @@ global want arr MAKE u32
 
 fn main boot rchan sys.llm.Grant = {
   var grant = try recv boot
-  while grant.kind != sys.llm.GRANT_GPU { grant = try recv boot }
   let tx = if let x = grant.gputx then x else return fail "no GPU's Channel"
   let rx = if let x = grant.gpurx then x else return fail "no GPU's Channel"
   let t0 = monotime ()

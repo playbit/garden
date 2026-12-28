@@ -29,7 +29,7 @@ fn main boot rchan std.gateway.Boot = {
 -- and may offer a model client. It cannot substitute a gateway.
 type Attempt = rec loans rchan Loans, boot opt rchan std.gateway.Boot
 
-type Model = rec tx opt wchan std.scene.Msg, rx opt rchan std.scene.Msg, issue opt wchan std.wgpu.Grant
+type Model = rec models opt wchan std.llm.Open, issue opt wchan std.wgpu.Grant
 type Loans = rec display opt cap Display, scene opt cap Memory, model Model
 
 -- Keep the entry in sys.home so conversations use the same persistent
@@ -52,7 +52,7 @@ fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.B
   var input = try recv control
   assert input.kind == u32 BootInput
   let display = std.scene.host.Boot { kind = u32 BootDisplay, cell = input.cell, flags = sys.desktop.BOOT_DISPLAY_STAY | sys.desktop.BOOT_DISPLAY_GPU, display = grant.display, memory = grant.scene, input = input.input }
-  boot, control, ready, display, Model { grant.model.tx, grant.model.rx, grant.model.issue }
+  boot, control, ready, display, Model { grant.model.models, grant.model.issue }
 }
 
 fn client h std.gateway.Home = {
@@ -72,7 +72,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   }
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
   var link = model
-  if let tx = link.tx then if let rx = link.rx then h.llm = Some std.gateway.Gateway { tx, rx }
+  if let models = link.models then h.llm = Some models
   let selected, copies = channel bool 1
   let assets, images = channel ui.Asset 1
   files.images = Some assets
@@ -102,7 +102,6 @@ type Services = rec
   account opt rchan std.scene.Msg,
   deposits opt wchan std.scene.Msg,
   vault opt rchan std.scene.Msg,
-  model opt rchan std.scene.Msg,
   poked opt rchan int
 
 -- The display task, when present, lives for the lifetime of the window.
@@ -115,6 +114,10 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   toggle SOURCEROW
   toggle DATAROW
   var services = Services { copies = copies }
+  if let port = h.peer then {
+    link.given = link.Port { Some (clone port.out), Some (clone port.inbox) }
+    projects.soon 0
+  }
   if let port = h.clipboard then {
     services.clipboard = Some (clone port.inbox)
     h.clipboard = Some port
@@ -200,14 +203,13 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     services.deposits = Some (clone k.out)
     services.vault = Some (clone k.inbox)
   }
-  if let link = h.llm then {
+  if let models = h.llm then {
     let poke, poked = channel int 1
     llm.on = true
     data.agent = buffer 64 byte
     data.add (ref data.agent) llm.AGENT
-    llm.ends = llm.Ends { out = Some (clone link.out), poke = Some poke }
+    llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
-    services.model = Some (clone link.inbox)
   }
   var frames = 0
   loop {
@@ -267,6 +269,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
             projects.take (ref e)
           } else projects.events = None
         }
+        recv link.heard offers => link.take offers
         recv review.reports report => review.take report
         recv relay.slots[0].asks question => relay.take 0 question
         recv relay.slots[1].asks question => relay.take 1 question
@@ -284,10 +287,6 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
         recv activations picked => if let event = picked then frame.activate event else activations = None
         recv g.inbox a => real.take g (try a)
-        recv services.model m => if let packet = m then llm.take packet else {
-          services.model = None
-          llm.gone ()
-        }
         recv services.poked event => if event then { } else services.poked = None
         recv services.account reply => if let packet = reply then accountreply packet else {
           members { count = (if visible.count == 0 then 0 else 1) }
