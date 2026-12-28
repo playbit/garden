@@ -1,6 +1,8 @@
 -- Runtime calls run on their caller's stack. The build checks that the
 -- deepest one fits (tools/native-stack.py).
 const RUNTIME_STACK int = 40 * 1024
+-- The runtime links a coroutine's free stack above the stack itself.
+const STACK_LINK int = 16
 
 -- Checked functions have dense IDs in reach order. Private names use
 -- that order so two namespaces can both define the same bare name.
@@ -434,8 +436,8 @@ type Usage = rec
 -- the largest callee path once per function. Spawn starts a fresh
 -- stack and does not add the target's frame to its caller's peak.
 -- Add RUNTIME_STACK within SYS_STACK_SIZE (1 MiB).
--- A selected child runs below cell_main's dispatcher. All spawned
--- tasks in a program reuse pool runs of the same whole-page size.
+-- A selected child runs below cell_main's dispatcher. A coroutine's
+-- stack is as large as its own function needs, in whole pages.
 fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> str = {
   for root in 1..paths.len {
     if paths[root].done then continue
@@ -463,7 +465,6 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
       here.cursor = here.cursor + 1
     }
   }
-  var bytes = 64 * 1024
   for i in 1..paths.len {
     let dispatcher = if p.functions[i].child != 0 then paths[1].frame else 0
     var need = paths[i].peak + RUNTIME_STACK
@@ -475,11 +476,11 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
         let ty = sig.params[j]
         if layout.aggregate p.table ty then need = need + layout.round p.table.types[ty].size 16
       }
+      need = layout.round (need + STACK_LINK) 4096
+      store pool.bytes p.functions[i].stack_size need
     }
     if need + dispatcher > 1024 * 1024 then return "cell stack capacity"
-    if paths[i].task && bytes < need then bytes = layout.round need 4096
   }
-  if p.tasks then store pool.bytes p.task_bytes bytes
   ""
 }
 
@@ -603,6 +604,11 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       }
       pool.n = pool.n + sig.arg_len
     }
+    if sig.stack_size != 0 then {
+      ssa.extend pool 8
+      sig.stack_size = pool.n
+      pool.n = pool.n + 8
+    }
     if sig.child == 0 then continue
     let marker = sig.start + 1
     let n = (input.read data marker).id
@@ -613,11 +619,6 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     }
     pool.bytes[pool.n + n] = 0
     pool.n = pool.n + n + 1
-  }
-  if p.tasks then {
-    ssa.extend pool 8
-    p.task_bytes = pool.n
-    pool.n = pool.n + 8
   }
   support obj p
   if !holders.prepare obj p pool then return "holder layout capacity"
@@ -1114,6 +1115,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     for i in 0..order.len {
       var plan = source.TaskPlan { }
       if paths[i + 1].task then {
+        if !ssa.fits pool 8 then return "literal pool capacity"
+        ssa.extend pool 8
+        plan.stack_size = pool.n
+        pool.n = pool.n + 8
         let result = instance.outer t (instance.result t functions[order[i]].signature)
         if source.stack_record t result then {
           if source.owns_fields t result || source.optional_record t result || source.remember catalog t result.plain == 0 then return "unsupported dynamic task result"
@@ -1157,10 +1162,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskpart = object.symbol obj "app_task_part"
     imports.awaitparts = object.symbol obj "app_await_parts"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
-    if !ssa.fits pool 8 then return "literal pool capacity"
-    ssa.extend pool 8
-    imports.task_bytes = pool.n
-    pool.n = pool.n + 8
   }
   if catalog.needed || task_owners || catalog.tuples then {
     if !holders.from_source obj pool catalog t tree fields imports plans[0..plans.len] then return "unsupported record storage"
@@ -1214,7 +1215,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if !object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame + (if signatures[i].scrub then 64 else 0)
   }
-  var task_bytes = 64 * 1024
   for id in ordered {
     var peak = 0
     for edge in callees[paths[id].cursor..paths[id + 1].cursor] {
@@ -1229,7 +1229,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if need > 1024 * 1024 then return "cell stack capacity"
     if paths[id].task then {
       let signature = functions[order[id - 1]].signature
-      var total = need
+      var total = need + STACK_LINK
       var param = t.items[int signature].a
       while param != 0 {
         let part = t.items[int param]
@@ -1243,13 +1243,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
         if width > 64 then total = total + layout.round width 16
       }
       if total > 1024 * 1024 then return "cell stack capacity"
-      if task_bytes < total then task_bytes = layout.round total 4096
+      store pool.bytes plans[id].stack_size (layout.round total 4096)
     }
   }
   if children then for path in paths {
     if path.child && path.peak + paths[1].frame + RUNTIME_STACK > 1024 * 1024 then return "cell stack capacity"
   }
-  if tasks then store pool.bytes imports.task_bytes task_bytes
   if !paths[1].done then return "missing entry frame"
   std.blit obj.catalog[0..8] "GRNPRG4\0"
   std.blit obj.catalog[8..72] identity
