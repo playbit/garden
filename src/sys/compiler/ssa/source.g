@@ -5192,6 +5192,12 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
   if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports pool tree t targets stack depth step n
   if token.kind == lex.Spawn then return spawn_task f s imports tree t targets stack depth step n
   if token.kind == lex.Ref && (supported_ref imports tree t (instance.outer t inferred[int step.node]) || sequence_ref t (instance.outer t inferred[int step.node])) then {
+    if phase != 0 then {
+      let data, length = aggregate.counted f s (take s)
+      putwide s data length
+      return ""
+    }
+    if flags == SEQUENCE_DATA then depth = instance.save stack (copy depth) Step { step.node, 1 }
     depth = instance.save stack (copy depth) Step { n.a, 0 }
     return ""
   }
@@ -5224,11 +5230,11 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
     let data = take s
     if split_buffer t item then {
       if from_view || !place_record f s imports item (int targets[int step.node]) data then return "record buffer copy capacity"
-      return ""
+    } else {
+      let length = if from_view then s.extra[s.count] else aggregate.read f s data INT
+      let why = fill_stack f s imports (imports.base + int targets[int step.node]) (stride_of t item) data length from_view
+      if why.len != 0 then return why
     }
-    let length = if from_view then s.extra[s.count] else aggregate.read f s data INT
-    let why = fill_stack f s imports (imports.base + int targets[int step.node]) (stride_of t item) data length from_view
-    if why.len != 0 then return why
     if flags == SEQUENCE_DATA then {
       let base, nbytes = aggregate.counted f s (take s)
       putwide s base nbytes
@@ -7616,9 +7622,10 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
       if actual == types.Fixed || counted actual then { let _ = remember catalog t param.a }
       if instance.stack_sequence actual || actual == types.Bound && sequence_ref t (instance.outer t inferred[int arg]) then {
         let operand = types.operand tree arg
+        let lent = operand.kind == parse.Prefix && tree.input.tokens[int operand.token].kind == lex.Ref
         if operand.kind == parse.Block then {
           if !block_source tree t inferred targets writes arg then unsupported = true
-        } else if operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
+        } else if lent || operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
           stack[index] = 0 - tree.nodes.len - int arg
         } else if operand.kind == parse.Call && tree.refs[int tree.nodes[int operand.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int operand.a]) "buffer" then {
           targets[int arg] = TEMPORARY
