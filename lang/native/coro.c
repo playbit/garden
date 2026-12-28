@@ -1,6 +1,7 @@
 /* N6. A cooperative scheduler for G programs. Main uses
- * the fixed native stack. Each other slot keeps one pool run
- * across generations. Only positive capabilities go to Bedrock. */
+ * the fixed native stack. Every other task runs on a pool run of its
+ * function's size, kept for later tasks. Only positive capabilities
+ * go to Bedrock. */
 #include "cell/cell.h"
 #include "cell/kvr.h"
 #include "lang/co.h"
@@ -451,9 +452,9 @@ static const uint64_t* task_result(const struct task* t) {
 }
 
 /* The compiler sizes each coroutine's stack for the function it runs. A
- * finished one's run of pages waits here for the next of the same size, so
- * the runs of a size are as many as were live at once. The link lies in
- * the STACK_LINK bytes at top (program.g), above frames and results. */
+ * finished one's run of pages waits here, by its number of pages, for the
+ * next of that size. The link lies in the STACK_LINK bytes at top
+ * (program.g), above frames and results. */
 enum { STACK_LINK = 16 };
 static uintptr_t spare[SYS_STACK_SIZE / SYS_PAGE_SIZE + 1];
 
@@ -533,21 +534,26 @@ int64_t app_coro_spawn(
     if (id > CO_FRAMES_MAX)
         fail("coroutines: more than G_COROUTINES_MAX live at once\n");
     struct task* t = &tasks[id];
-    uintptr_t*   first_spare = &spare[bytes / SYS_PAGE_SIZE];
-    uintptr_t    top = *first_spare;
-    if (top)
-        *first_spare = *(uintptr_t*)top;
-    else {
-        void* base = cell_pool_run(bytes / SYS_PAGE_SIZE);
-        if (!base)
-            fail("coroutines: no RAM for a frame of coro\n");
-        top = (uintptr_t)base + bytes - STACK_LINK;
+    uint32_t     pages = bytes / SYS_PAGE_SIZE;
+    uintptr_t    top = spare[pages];
+    if (!top) {
+        void* base = cell_pool_run(pages);
+        if (base)
+            top = (uintptr_t)base + bytes - STACK_LINK;
     }
+    /* Without RAM for a new run, a larger one will do. */
+    while (!top) {
+        if (++pages > SYS_STACK_SIZE / SYS_PAGE_SIZE)
+            fail("coroutines: no RAM for a frame of coro\n");
+        top = spare[pages];
+    }
+    if (top == spare[pages])
+        spare[pages] = *(uintptr_t*)top;
     cell_assert(t->generation != UINT32_MAX);
     *t = (struct task){
         .generation = t->generation + 1,
         .top = top,
-        .stack = bytes,
+        .stack = pages * SYS_PAGE_SIZE,
         .canceled = tasks[current].canceled
     };
     t->result_stride = stride;
