@@ -1328,6 +1328,7 @@ type Frame = rec
   last u32,
   suspends bool,
   root bool,
+  reached bool,
   need int,
   params u32
 
@@ -1398,24 +1399,20 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     push frames Frame { }
     push blocks 0
   }
+  for id in order { frames[int id].reached = true }
   for e in edges {
     if e.destination == 0 then continue
     let i = int e.destination - 1
     if e.caller == 0 && e.target == 0 then {
       blocks[i] = e.node
       frames[i].suspends = e.before != 0
-    } else if tree.nodes[int e.node].kind == parse.Prefix then frames[i].root = true
+    } else if tree.nodes[int e.node].kind == parse.Prefix && (e.caller == 0 || frames[int e.caller - 1].reached) then frames[i].root = true
   }
   var slots = buffer Slot
   for _ in t.uses { push slots Slot { } }
   for i in 0..q.functions.len {
     let f = q.functions[i]
-    if !f.live then {
-      for e in edges[f.first..f.end] {
-        if e.destination != 0 && e.caller == 0 && e.target == 0 then blocks[int e.destination - 1] = 0
-      }
-      continue
-    }
+    if !f.live then continue
     let index = int f.vertex - 1
     frames[index].function = u32 (i + 1)
     frames[index].suspends = f.suspends

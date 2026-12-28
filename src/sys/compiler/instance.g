@@ -7175,7 +7175,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- Ownership follows ordinary type checking.
 -- Placement needs just functions. A check report also names
 -- literal blocks, in the same graph, including their own calls,
--- and gets both in the order the program first reaches them.
+-- and gets just those this program reaches, in the order it does.
 -- The synthetic edge for a block has no caller or predecessor.
 -- Preserve its suspension flag for the check report.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, inferred opt view u32 = {
@@ -7315,6 +7315,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     executable_order graph[0..graph.len] s tree.nodes executable sites[0..sites.len] bodies[0..bodies.len] t demanded order stack
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
+  var reached = buffer u16
+  if t.error.len == 0 && t.check_only then {
+    var read = buffer u32
+    executable_order graph[0..graph.len] s tree.nodes tree.program sites[0..sites.len] bodies[0..bodies.len] t read reached stack
+  }
   trim t.variables
   types.normalize t tree start
   types.validate t tree
@@ -7387,7 +7392,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if q.check_only then {
     if t.check_only then {
       trim functions
-      for i in order { push functions i }
+      for i in reached { push functions i }
     }
     for i in 0..sites.len {
       let e = sites[i]

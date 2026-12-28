@@ -92,6 +92,12 @@ def regressions():
                         "fn main = twice g { print 2 }", "app.main", False),
         ("other_program", "fn twice body (fn) = { body (); body () }\nfn other = twice { print 1 }\n"
                           "fn main = { let _ = prog other; twice { print 2 } }", "app.main", False),
+        ("other_order", "fn a n int -> int = n + 1\nfn b n int -> int = n + 2\nfn other = { let _ = b 1 }\n"
+                        "fn c n int -> int = a n + b n\nfn main = { let _ = prog other; let _ = c 1 }", "app.main", False),
+        ("other_global", "fn twice n int, f (fn int -> int) -> int = f (f n)\nglobal v int = twice 1 { it + 1 }\n"
+                         "fn other = print v\nfn main = { let _ = prog other }", "app.main", False),
+        ("other_coro", "fn a n int -> int = { yield (); n }\nfn other = { let t = spawn coro a 1; let _ = await t }\n"
+                       "fn main = { let _ = prog other; let _ = a 1 }", "app.main", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
