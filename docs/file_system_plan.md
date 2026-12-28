@@ -69,7 +69,7 @@ in order for each file. A value now [takes a stack only while
 it lives](stacks.md#5-which-stack-a-value-takes).
 
 Ten [sessions](../src/sys/fs.g) use 78 of 96 channel records, which leaves
-room for 16. Raise the number when a workload needs it.
+room for six more. Raise the number when a workload needs it.
 
 Rows and heads kept for a branch view and for an archive being staged are
 globals, so the service holds a stack for each from the start. Keep rows,
