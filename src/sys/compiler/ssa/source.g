@@ -1325,6 +1325,7 @@ const TEMPORARY u32 = 0xffffffff
 const SEQUENCE_DATA u32 = 0x40000000
 
 const BORROW_HANDLE u32 = 0x20000000
+
 -- An argument's new value that lowers to a place is copied to a stack of the
 -- statement's, whose number is in the low bits, as soon as it is evaluated.
 const SETTLED_VALUE u32 = 0x10000000
@@ -7526,6 +7527,7 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
   if unsupported then return "unsupported sequence argument"
   ""
 }
+
 fn variable t ref types.Table, item types.Type -> bool = stack_record t item || instance.stack_sequence item.kind
 
 -- The value of an inlined call can be copied from an address and count, but
@@ -7533,6 +7535,7 @@ fn variable t ref types.Table, item types.Type -> bool = stack_record t item || 
 fn block_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arg u32 -> bool = {
   !split_buffer t (instance.outer t inferred[int arg]) || sequence_source tree t inferred targets writes arg
 }
+
 -- An early return leaves a header, and the last expression can leave either
 -- form. Paths join as addresses and counts.
 fn settle_path f ref Func, s ref Builder, t ref types.Table, ty types.Type, use_flags u32 = {
@@ -7555,6 +7558,7 @@ fn settled_argument tree ref types.Source, t ref types.Table, inferred slice u32
   let copying = n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
   if n.kind == parse.Block || copying && (stack_record t item || id != arg) then id else 0
 }
+
 fn settled_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> int = {
   var count = 0
   var arg = first
@@ -7564,6 +7568,7 @@ fn settled_arguments tree ref types.Source, t ref types.Table, inferred slice u3
   }
   count
 }
+
 fn settle_arguments catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, first u32, signature u32, start u32 = {
   var home = start
   var arg = first
@@ -7580,6 +7585,7 @@ fn settle_arguments catalog ref Catalog, tree ref types.Source, t ref types.Tabl
     param = t.items[int param].b
   }
 }
+
 -- The value on top is a header, or the address and count of its elements.
 -- Leave the copy's in the form that the parameter takes.
 fn settle_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table, ty types.Type, use_flags u32 -> str = {
@@ -7605,6 +7611,7 @@ fn settle_value f ref Func, s ref Builder, imports ref Imports, t ref types.Tabl
   }
   ""
 }
+
 -- A bit for each argument that its caller copies once every operand has run,
 -- and how many there are. One that borrows keeps its address.
 fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32, callee Signature -> u32, int = {
