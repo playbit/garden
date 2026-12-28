@@ -1607,6 +1607,19 @@ fn byte_call f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
 const ADDRESS u32 = 0x80000000
 
 type Write = rec node u32, value u32
+
+-- A node has one entry for its stack and for how its value is used. A second
+-- note that would replace either means that two uses of the node disagree.
+-- Only a binding and a loop are noted again, at each later write.
+fn conflicts kind parse.Kind, old u32, value u32 -> bool = {
+  if value == ADDRESS then return false
+  let uses = SEQUENCE_DATA | BORROW_HANDLE | SETTLED_VALUE
+  let stacks = SETTLED_VALUE - 1
+  let rewritten = kind == parse.Name || kind == parse.Loop || kind == parse.While
+  let moved = !rewritten && old & stacks != 0 && value & stacks != 0 && (old ^ value) & stacks != 0
+  moved || old & uses & (0xffffffff ^ value) != 0
+}
+
 type Edge = rec node u32, target u16
 
 fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes ref buffer Write, id u32 -> str = {
@@ -1793,6 +1806,21 @@ fn tuple_homes tree ref types.Source, t ref types.Table, fields slice u32, targe
   true
 }
 
+-- Whether a choice, or a push, gave this value its place before it was
+-- visited. The next value is on top, so anything above this one was given a
+-- place that it never took. Drop those with it.
+fn arm_placed arms slice Write, pending ref int, id u32 -> bool = {
+  var i = copy pending
+  while i > 0 {
+    i = i - 1
+    if arms[i].node == id then {
+      pending = i
+      return true
+    }
+  }
+  false
+}
+
 -- Keep a record temporary live through the enclosing statement.
 fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, scopes view Scope, active ref u64, need ref int, arms slice Write, pending ref int, initializer u32, initializing bool, n parse.Node, id int -> str = {
   let option = if n.kind == parse.Name || n.kind == parse.Call then instance.outer t inferred[id] else types.Type { }
@@ -1804,9 +1832,8 @@ fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, tar
   }
   if (n.kind == parse.Await || (absent || makes_record tree n || n.kind == parse.Call) && u32 id != initializer) && targets[id] != TEMPORARY && stack_record t (instance.outer t inferred[id]) then {
     if initializing then return "unsupported record in initializer"
-    let placed = copy pending != 0 && arms[copy pending - 1].node == u32 id
-    let home = if placed then arms[copy pending - 1].value else take_stack scopes TEMPORARY active need
-    if placed then pending = copy pending - 1
+    let placed = arm_placed arms pending (u32 id)
+    let home = if placed then arms[copy pending].value else take_stack scopes TEMPORARY active need
     if !placed && home == 0 then return "data stack capacity"
     if home != 0 then push writes Write { u32 id, home }
   }
@@ -1837,13 +1864,13 @@ fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, tar
 -- A returned record is copied straight into the reserved slot.
 -- The channel payload is a type expression. A generic
 -- application here has no runtime arguments to evaluate.
-fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, n parse.Node, rhs_type types.Type, home u32 -> int = {
+fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, n parse.Node, binding u32, rhs_type types.Type, home u32 -> int = {
   var pending = before
   if stack_record t rhs_type then {
     let rhs = tree.nodes[int n.b]
     if rhs.kind == parse.Name && owns_fields t rhs_type then push writes Write { n.b, BORROW_HANDLE }
     if makes_record tree rhs || receive_port tree rhs != 0 || rhs.kind == parse.Call && (optional_array t rhs_type || optional_record_stack t rhs_type) && (lex.same (types.spelling tree tree.nodes[int rhs.a]) "Some" || lex.same (types.spelling tree tree.nodes[int rhs.a]) "decode") then push writes Write { n.b, home }
-    if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b home
+    if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending binding n.b home
   }
   if encoding tree tree.nodes[int n.b] then push writes Write { n.b, home | ADDRESS }
   if instance.stack_sequence rhs_type.kind && (tree.nodes[int n.b].kind == parse.Block || sequence_choice tree n.b) then pending = sequence_arms tree t inferred targets writes arms pending n.b home
@@ -2206,8 +2233,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let target = int (targets[id] & ADDRESS - 1) - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop q.functions[target].signature
-        let placed = pending != 0 && arms[pending - 1].node == u32 id
-        if placed then pending = pending - 1
+        let placed = arm_placed arms[0..pending] pending (u32 id)
         if stop != 0 then {
           targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
           continue
@@ -2267,7 +2293,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
           targets[id] = take_stack scopes[0..open] targets[id] active need
           if targets[id] == 0 then return "data stack capacity"
-          pending = binding_arms tree t inferred targets writes arms pending n rhs_type targets[id]
+          pending = binding_arms tree t inferred targets writes arms pending n (u32 id) rhs_type targets[id]
           if pending < 0 then return "unsupported sequence branch"
         }
         if n.kind == parse.Assign && (types.operand tree n.a).kind == parse.Field && (rhs_type.kind == types.Array && receive tree tree.nodes[int n.b] != 0 || stack_record t rhs_type && tree.nodes[int n.b].kind == parse.Construct) then {
@@ -5688,7 +5714,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       let home = int targets[int step.node]
       let why = if sized_message t item then receive_sized f s imports tree t item home 0 else receive_packed f s pool imports tree t item home false
       if why.len != 0 then return why
-    } else if n.flags != lending.LENT && !makes_record tree init && receive_port tree init == 0 && !((kind == parse.If || kind == parse.IfLet) && writes[int n.b] != 0) then {
+    } else if n.flags != lending.LENT && !makes_record tree init && receive_port tree init == 0 && writes[int step.node] == 0 then {
       if !place_record f s imports item (int targets[int step.node]) (take s) then return "record copy capacity"
     }
     locals = locals + 1
@@ -7384,7 +7410,7 @@ fn mark_tails tree ref types.Source, t ref types.Table, fields slice u32, item t
 
 fn arm_storage catalog ref Catalog, t ref types.Table, inferred slice u32, targets view u32, scopes view Scope, active ref u64, need ref int, n parse.Node, id int -> bool = {
   if n.kind == parse.Arm && targets[id] == TEMPORARY then {
-    targets[id] = take_stack scopes 0 active need
+    targets[id] = take_stack scopes TEMPORARY active need
     if targets[id] == 0 then return false
   }
   if n.kind == parse.Case && n.d != 0 && n.b == 0 then {
@@ -7494,7 +7520,7 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
 
 -- A conditional can initialize its binding directly. Both arms
 -- own the same destination, including a copy from another local.
-fn record_arms tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, arms ref buffer Write, pending int, id u32, home u32 -> int = {
+fn record_arms tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, arms ref buffer Write, pending int, binding u32, id u32, home u32 -> int = {
   let n = tree.nodes[int id]
   var nodes = arr 2 u32
   nodes[0] = n.c
@@ -7510,7 +7536,7 @@ fn record_arms tree ref types.Source, t ref types.Table, inferred slice u32, wri
   for node in nodes {
     if tree.nodes[int node].kind == parse.Name then push writes Write { node, home } else depth = instance.save arms depth Write { node, home }
   }
-  push writes Write { id, home }
+  push writes Write { binding, home }
   depth
 }
 
