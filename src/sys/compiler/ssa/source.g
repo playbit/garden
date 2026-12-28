@@ -1610,6 +1610,8 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
   ""
 }
 
+-- The replica calls that consume a grant borrow a name and give it up after
+-- the call. Any other argument, such as a try, gives up its own.
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
   if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
   if op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
@@ -1634,7 +1636,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
         let issue = address_use tree t inferred targets writes child
         if issue.len != 0 then return issue
       }
-      if child == first && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT || op == input.REPLICA_SELECTED) then push writes Write { child, BORROW_HANDLE }
+      if child == first && (op == input.REPLICA_SELECTED || arg.kind == parse.Name && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT)) then push writes Write { child, BORROW_HANDLE }
       if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
       if op == input.CACHE_READ && (arg.kind == parse.Name || arg.kind == parse.Field) then push writes Write { child, ADDRESS }
       if op == input.CACHE_ASSETS && (child == args[0] || child == args[2]) then push writes Write { child, BORROW_HANDLE }
