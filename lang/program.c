@@ -1249,8 +1249,8 @@ static void expression(struct program* p, uint32_t n) {
     }
 }
 
-/* Whether n is a recv or an await of one task, whose value lands straight
- * in the place it goes to, and with it what the n of a try n gives. */
+/* Whether n is a recv or an await of one task. Its value lands straight in
+ * the place it goes to, also under a try. */
 static bool lands(struct program* p, uint32_t n) {
     const struct node* e = at(p, n);
     if (e->kind == N_AWAIT) {
@@ -1269,6 +1269,20 @@ static void place(struct program* p, uint32_t n, uint32_t want) {
         place(p, n, ty(p, want)->a); /* T where opt T is wanted */
         return;
     }
+    const struct node* e = at(p, n);
+    bool               tried = e->kind == N_PREFIX && p->ck->u->toks[e->tok].kind == T_TRY;
+    uint32_t           source = tried ? e->a : n;
+    if (lands(p, source)) {
+        if (at(p, source)->kind == N_AWAIT) {
+            value(p, at(p, source)->a, 0);
+        } else {
+            expression(p, source);
+        }
+        if (!tried) {
+            laid(p, t, LAID_VALUE);
+        }
+        return;
+    }
     if (t != want && ty(p, want)->kind == TY_PACKED) {
         value(p, n, 0); /* an enum, packed from where it stands */
         return;
@@ -1279,25 +1293,7 @@ static void place(struct program* p, uint32_t n, uint32_t want) {
         case N_MATCH:
         case N_SELECT:
         case N_BLOCK:  stmt(p, n, want, true); return; /* built in each branch */
-        case N_PREFIX:
-            if (p->ck->u->toks[at(p, n)->tok].kind == T_TRY && lands(p, at(p, n)->a)) {
-                n = at(p, n)->a;
-                if (at(p, n)->kind == N_AWAIT) {
-                    value(p, at(p, n)->a, 0);
-                } else {
-                    expression(p, n);
-                }
-                return;
-            }
-            break;
-        case N_AWAIT:
-            if (lands(p, n)) {
-                value(p, at(p, n)->a, 0);
-                laid(p, t, LAID_VALUE);
-                return;
-            }
-            break;
-        default: break;
+        default:       break;
     }
     if (makes(p, n)) {
         expression(p, n);
@@ -1366,6 +1362,38 @@ static void loop_name(struct program* p, uint32_t n) {
     }
 }
 
+/* What the cases of a select wait on, from the case c on: a channel to
+ * receive from or an offer to one, dropped unless its case is the one
+ * taken. False if the select is refused. */
+static bool waits(struct program* p, uint32_t c) {
+    for (uint32_t count = 0; c != 0; c = at(p, c)->next) {
+        const struct node* cs = at(p, c);
+        if (cs->a == 0) {
+            continue; /* default */
+        }
+        bool until = tok_is(p->ck, cs->tok, "until");
+        if (!until && count++ == FN_PARAMS_MAX) {
+            check_error(p->ck, 4, "Limit", "more than %u cases", FN_PARAMS_MAX);
+            return false;
+        }
+        value(p, cs->a, 0);
+        if (cs->b != 0) {
+            uint32_t ch = ntype(p, cs->a);
+            ch = ty(p, ch)->kind == TY_OPT ? ty(p, ch)->a : ch;
+            uint32_t elem = ty(p, ch)->a;
+            value(p, cs->b, varsize(p, elem) ? 0 : elem);
+            if (ntype(p, cs->b) != TY_NEVER) {
+                hold(p, elem);
+            }
+        } else if (!until && varsize(p, ntype(p, cs->d)) && stack_item(p->st, p->node, cs->d) == 0)
+        {
+            check_error(p->ck, E_STACKS, "Stacks", "a received value has no stack");
+            return false;
+        }
+    }
+    return true;
+}
+
 static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
     const struct node* e = at(p, n);
     uint32_t           mark = p->held_count;
@@ -1413,24 +1441,9 @@ static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
             return;
         }
         case N_SELECT:
-            for (uint32_t c = e->a, count = 0; c != 0; c = at(p, c)->next) {
-                const struct node* cs = at(p, c);
-                if (cs->a != 0) {
-                    if (!tok_is(p->ck, cs->tok, "until") && count++ == FN_PARAMS_MAX) {
-                        check_error(p->ck, 4, "Limit", "more than %u cases", FN_PARAMS_MAX);
-                        return;
-                    }
-                    value(p, cs->a, 0);
-                }
-                if (cs->b != 0) {
-                    uint32_t ch = ntype(p, cs->a);
-                    ch = ty(p, ch)->kind == TY_OPT ? ty(p, ch)->a : ch;
-                    uint32_t elem = ty(p, ch)->a;
-                    value(p, cs->b, varsize(p, elem) ? 0 : elem);
-                    if (ntype(p, cs->b) != TY_NEVER) {
-                        hold(p, elem); /* dropped unless its case is the one */
-                    }
-                }
+            if (!waits(p, e->a)) {
+                p->held_count = mark;
+                return;
             }
             close_scope(p, mark);
             for (uint32_t c = e->a; c != 0; c = at(p, c)->next) {

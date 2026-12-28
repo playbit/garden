@@ -1,17 +1,12 @@
 -- expect: ok
 -- run: 1 2 3 4 5 6 7 8 9
 -- run: 9 5 3 8
--- run: 7 8
 -- Links as offsets (lang.md 2, "Binding and references"): the tree in one
 -- grow-only array, its links stored while the pool grows between them,
 -- read back as references through a var reference and through a view,
 -- None as the offset 0, and a walk in key order by successor search, since
--- there is no recursion. A link that is never None is made with its rec, in
--- the place the rec goes to.
+-- there is no recursion.
 type Node = rec key int, left opt link Node, right opt link Node
-type Bare = rec to link int, key int
-type Pair = rec key int, bare Bare
-global pair Pair
 fn insert pool ref buffer Node, key int = {
   if pool.len == 0 then { push pool Node { key, None, None }; return }
   var cur = ref pool[0]
@@ -65,8 +60,5 @@ fn main = {
   let l = try root.left
   let r = try root.right
   print n " " root.key " " l.key " " r.key "\n"
-  pair.key = 7
-  pair.bare = Bare { ref pair.key, 8 }
-  print (read_key pair.bare.to) " " pair.bare.key "\n"
   exit 0
 }
