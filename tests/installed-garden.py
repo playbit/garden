@@ -14,7 +14,10 @@ from desktop.recovery import HOME, cell_records, show_home, wait
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 ENTRY = "sys.garden.main"
-DESKTOP = {HOME, HOME + ".files", HOME + ".clock"}
+# Home, its Personal volume and the cell that links shared projects.
+DESKTOP = {HOME, HOME + ".files", HOME + "#0"}
+# Building a desktop in the guest takes more than the default 2 GiB.
+BUILDER = "mem=4096"
 
 
 def exercise(profile):
@@ -53,7 +56,7 @@ def exercise(profile):
         slots = garden("roots")
         assert f"current: root {root}, attempts 0 (running)" in slots, slots
         assert f"good: root {root}, attempts 0" in slots, slots
-        cells = wait(desktop_cells, "Home, Personal volume and Clock")
+        cells = wait(desktop_cells, "Home and its cells")
         services = DESKTOP | {"#system", "/garden/_build/apps/fs.g.bin",
                               "source", "#gateway", "#gpu", "#clipboard", "vault"}
         assert services <= cells.keys(), cells
@@ -61,7 +64,7 @@ def exercise(profile):
 
     def checkout():
         # The role line of run.sh dev, on this test's disk with the host agent off.
-        garden("boot", *options, "home=0", "gateway=1", "source=2", "gpu=3", "clipboard=4", "fs=5", "llm=6",
+        garden("boot", *options, BUILDER, "home=0", "gateway=1", "source=2", "gpu=3", "clipboard=4", "fs=5", "llm=6",
                "_build/apps/home.g.bin", "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin", "_build/apps/fs.g.bin",
                "_build/apps/llm.g.bin")
@@ -117,7 +120,7 @@ def exercise(profile):
         assert "no blob" in garden("blob", "read", blob, ok=False)
         garden("halt")
 
-        garden("boot", *options, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        garden("boot", *options, BUILDER, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("activate", shipped)
         installed(shipped, True)
         assert "desktop: local model unavailable" not in log()
@@ -207,6 +210,9 @@ fn main boot rchan sys.llm.Grant = {{
         # The small test model can be an ordinary declared dependency.
         src("put", "editor", "sys.garden",
             text="fn model -> opt prog rchan llm.Grant = Some (prog probe.main)\n")
+        # The shipped desktop fills all 16 entries of a boot slot. Make room
+        # by leaving out the program that runs a project's versions.
+        src("put", "editor", "sys.home.versions", text="fn advance = { }\n")
         declared = src("commit", "editor", "Declare the model dependency")
         with_model = src("hash", declared, ENTRY).split()[0]
         assert with_model != custom
@@ -246,7 +252,7 @@ fn main boot rchan sys.llm.Grant = {{
                 # Even with both cached code and weights, a decoded hash
                 # cannot add a dependency to the installed selection.
                 garden("halt")
-                garden("boot", *options)
+                garden("boot", *options, BUILDER)
                 installed(custom, False)
                 assert "desktop: local model unavailable" in log()
                 assert app_jobs(log()) == 0
@@ -261,7 +267,7 @@ fn main boot rchan sys.llm.Grant = {{
                 before = wait(desktop_cells, "desktop before replacement")
                 garden("input", "key 88 down", "key 88 up")
                 wait(lambda: "replacement compositor presented" in log(), "Home replacement")
-                after = wait(desktop_cells, "replacement Home, Personal volume and Clock")
+                after = wait(desktop_cells, "replacement Home and its cells")
                 changed = {label for label in before if before[label] != after.get(label)}
                 assert changed == DESKTOP, (before, after)
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")

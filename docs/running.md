@@ -1696,7 +1696,7 @@ ln -s "$GARDEN_PROFILE/disk.img" "_build/$name.store.img"
 cp -R src "$GARDEN_PROFILE/src"
 rm -f "$GARDEN_PROFILE/src/.base"
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
-garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
+garden boot mem=4096 offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 garden src import "$GARDEN_PROFILE/src"
 revision=$(cat "$GARDEN_PROFILE/src/.base")
 garden src merge upstream "$revision"
@@ -1707,6 +1707,8 @@ garden stage "$desktop"
 garden activate "$desktop"
 ```
 
+Building the desktop takes more than the default 2 GiB, so the instance
+that stages it boots with `mem=4096`. Running it does not.
 This first installation starts `main` and `upstream` at the same commit.
 Activation restarts the instance. A gateway ping can precede Home's
 first frame. Wait for confirmation, then reopen the same disk with
@@ -3851,9 +3853,12 @@ to the supervisor. Existing installations keep their selected builds.
 
 The [installation test](../tests/installed-garden.py) checks refusal and
 then declares [a small probe](../src/tests/llm_probe.g) in another
-selection. It exercises a real GPU stream and Home replacement during
-an answer. The probe uses seven bytes of weights. A large optional model
-needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+selection. The shipped desktop fills all 16 entries of a
+[boot slot](store.md#the-boot-space), so that selection leaves out the
+program that runs a project's versions. It exercises a real GPU stream
+and Home replacement during an answer. The probe uses seven bytes of
+weights. A large optional model needs its own
+[prepared selection](source_plan.md#retiring-the-executable-catalog).
 For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store
