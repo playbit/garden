@@ -622,13 +622,22 @@ def output(log, expected, main_bounds=None, *, control=False):
     return text
 
 
+# The checked exporter refuses a coroutine that returns a buffer, which
+# native G builds from source. entry.py runs await_results that way.
+SOURCE_ONLY = {"src.tests.await_bench.main", "src.tests.await_results.main"}
+
+
 def test(case, compile, row):
     path = OUT / (case.name + ".in")
     args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
     p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
     if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
+        if case.name in SOURCE_ONLY:
+            row["runnable"] = False
+            return "source only"
         return "unsupported"
+    assert case.name not in SOURCE_ONLY, "exported, so no longer source only"
     assert (p.returncode, p.stderr) == (case.code, case.error), (case.code, case.error, p.returncode, p.stderr)
     if case.code:
         assert case.check_only or not path.stat().st_size
