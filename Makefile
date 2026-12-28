@@ -1353,6 +1353,7 @@ include deps/llvm/build.mk
 include host/macos/package.mk
 include linux/compiler/worker.mk
 endif
+include tools/compiler/seed.mk
 
 # ---- clangd --------------------------------------------------------------
 # Update .clangd if installed and changed.

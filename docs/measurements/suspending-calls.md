@@ -2,7 +2,7 @@
 
 [M5 Max Garden VM](README.md#november-2026-mac-setups), EL0, Mac
 target, revision `5f0aaab5d`. One sample per build, no timings.
-Native builds ran [the test driver](../../tests/compiler/build.py)
+Native builds ran [the test driver](https://github.com/playbit/garden/blob/e03eeb59b/tests/compiler/build.py)
 in an existing image. A clean bootstrap is still to be demonstrated.
 
 ## One yield
