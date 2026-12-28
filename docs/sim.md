@@ -349,6 +349,7 @@ answer and what it may change.
 | Of | It must hold that |
 |---|---|
 | **an operation** | it succeeds unless what the device shows stands in its way, such as a name that is taken, and then says which. If the store refuses it, it says that there is no room or that the store failed. It does what was asked to its file or branch, and changes no other |
+| **a file open for writing** | it is saved over what was there when it was opened, wherever it has been moved since. If somebody saved it or removed it in the meantime, or took the name of a new one, the save is refused and says which. That is also so if the file looks as it did, since its device changed it and changed it back |
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
 | **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
@@ -383,6 +384,10 @@ that was looked at, and a slot `s0` or `s1` keeps a session open:
 0 fork Ben r1
 ```
 
+`edit s0 a` opens a file for writing in a session and `finish s0 4` saves it,
+with other things in between. `create` is an `edit` that wants no file there.
+`bring Anna a Ben` copies `a` from branch Anna to the same path in Ben, through
+two sessions as an app does.
 `send <device> <n>` brings one record from another device, `sync` all of them
 in an order that the number gives. `cut <n> <keep>` takes the power at a write
 of the device's next operation and keeps some of what was not yet durable.
@@ -407,6 +412,12 @@ Two runs of one build give the same.
   [its own tests](running.md#tests-by-subsystem).
 - **Accounts.** Devices are paired by an operator's grants. Membership, epochs
   and private contents are not here.
+- **Another filesystem.** Files are copied within a project and between its
+  branches, not from one project to another. What a copy brings is always
+  there already, so nothing tries a refused copy that has to take it back.
+- **A peer that lies.** All devices run this filesystem, so what one says of its
+  records is true.
+- **Limits.** No scenario fills a project's files or a client's open handles.
 - **Large files.** Every body fits one block of the store.
 - **The store below a commit.** A commit is whole or gone, which is what the
   [storage world](#storage) tests.
