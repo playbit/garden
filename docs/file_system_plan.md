@@ -39,16 +39,19 @@ dedicated to that wait. The [earlier four-slot count](measurements/borrowed-argu
 included an unused prefix. Today only executed paths take stacks.
 
 Use these calls to separate [argument forwarding](lang_plan.md#passing-and-returning-values)
-from packing. Use `exchange s q ""` as the body of `call` to test
-the [native image build](native_compiler_plan.md#building-the-image-in-garden).
-It [shrinks all three native programs measured](measurements/suspending-calls.md#one-filesystem-request-path)
-but [overflows the C emitter for Home](measurements/private-arguments.md#filesystem-calls).
-Delete the duplicate request path when consumers can build the shared
-implementation. Keep `follow` for the separate receive in a select.
-Keep the session exclusive across both parts of a long path. A blocked
-send retains its message until acceptance or withdrawal.
-Check [cancellation, lost replies and all ten sessions](running.md#waiting-for-a-file-to-change)
-under load.
+from packing. Delete the second request path, the body of `call`, once
+the [native image build](native_compiler_plan.md#building-the-image-in-garden)
+can check and build Home without C. The branch
+[`claude/std-fs-plain-request-path`](https://github.com/playbit/garden/tree/claude/std-fs-plain-request-path)
+does it with `exchange s q ""`. It [passes the filesystem tests and Home's
+settings in native G](measurements/fs-request-path.md) and shrinks Home, but
+[overflows the C emitter](measurements/private-arguments.md#filesystem-calls).
+Keep `follow` for the separate receive in a select. Keep `send`, which
+retains a blocked message until acceptance or withdrawal. A
+[posted request](measurements/fs-request-path.md#submitting-a-request-without-waiting)
+could still arrive after its caller gave up. Check
+[the session's promises](running.md#local-file-service) and
+[all ten sessions](running.md#waiting-for-a-file-to-change) after a change.
 
 Keep packing as the authority for message layout and size. Consider
 constructing a fresh send directly there only if copying remains costly.
