@@ -26,7 +26,7 @@ RELEASES = set("""
     array_select array_send buffer_param buffer_record buffer_ref_copy build_arr build_buffer build_lend_some
     build_move build_trim build_trim_return build_type_names byte_loop byte_results bytes_grow cap_kind
     channel_bytes channel_options channel_record channel_replace channel_retire choice_name compiler.bytes
-    compiler.grant_reader compiler.messages compiler.multi compiler.packets compiler.ssa copy_records dead_copy
+    compiler.messages compiler.multi compiler.packets compiler.ssa copy_records dead_copy
     each_row encode_argument encode_block_iter event_enum event_fixed event_lost event_scalar event_tag
     generic_buffer grow grow_arms grow_calls grow_closed grow_copy grow_copy_trim grow_disjoint grow_held
     grow_index grow_init grow_iterable grow_length grow_loop grow_nested grow_outer grow_param grow_rebind
