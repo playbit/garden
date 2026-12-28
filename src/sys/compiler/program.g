@@ -286,6 +286,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
 -- Bind SDK printers only when their prelude closures match.
 -- The initializer can have the payload type of an option.
 -- Keep its declared destination alongside the expression types.
+-- A global array of owners is refused, because nothing releases its elements.
 fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32, prefix str -> str = {
   var signed = 0
   var unsigned = 0
@@ -305,6 +306,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
+      if source.nested_owner t item then return "unsupported nested option"
       if decl.kind == parse.Persist && t.layouts[int item.plain].shape >= placement.SIZED then {
         if imports.objects == 32 then return "persistent object capacity"
         imports.objects = imports.objects + 1
@@ -318,10 +320,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         if offsets[int member].descriptor == 0 then return "missing root descriptor"
         alignment = 8
         size = 8
-      } else if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global then {
-        if item.kind == types.Buffer then {
-          if source.stride_of t item == 0 then return "unsupported global buffer"
-        }
+      } else if instance.stack_sequence item.kind || source.stack_record t item && decl.kind == parse.Global then {
+        if instance.stack_sequence item.kind && source.stride_of t item == 0 then return "unsupported global buffer"
+        if item.kind == types.Array && t.layouts[int item.plain].flags & placement.HANDLE != 0 then return "unsupported global array"
         stacks = stacks + 1
         offsets[int member].stack = stacks
         alignment = 8
@@ -345,8 +346,8 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         alignment = 8
         size = 16
       } else {
-        let ty = source.scalar item.kind
-        if ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+        let ty = source.representation t inferred[int d.node]
+        if ty != input.BOOL && !input.numeric ty && (ty != input.CAP || decl.kind == parse.Persist) then return "unsupported application global"
         alignment = input.width ty / 8
         size = alignment
       }
@@ -679,7 +680,9 @@ fn child_names paths view Usage, calls slice ssa.source.Edge, initial u32, first
   var changed = true
   while changed {
     changed = false
-    for call in calls[0..first_body_call] { startup = startup | paths[int call.target].reads }
+    for call in calls[0..first_body_call] {
+      startup = startup | paths[int call.target % ssa.source.SPAWNED].reads
+    }
     for i in 1..paths.len - 1 {
       let id = paths.len - 1 - i
       var reads = paths[id].reads | startup
@@ -758,6 +761,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     if issue == blocks.LocalLimit then return "expanded local capacity"
     if issue == blocks.MissingBinding then return "missing captured binding"
     if issue == blocks.ExpectedBlock then return "expected literal callback"
+    if issue == blocks.EscapingTail then return "a block's result outlives its storage"
     var ordered = arr input.FUNCTIONS u16
     var used = 0
     for number in postorder {
@@ -785,7 +789,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
 fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, payload u32 -> str = {
   let row = t.layouts[int payload]
   if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
-  if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
+  if row.flags & (placement.REFERENCE | placement.OBJECT) != 0 then return "unsupported application entry"
   if row.shape == placement.HELD then {
     imports.message_type = ssa.source.remember catalog t payload
     if imports.message_type < layout.FIRST then return "missing entry descriptor"
@@ -829,7 +833,7 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
       if ssa.source.attachments imports tree t plan.payloads[i] slots false checked == 0 then return "unsupported child attachments"
       for slot in slots {
         if slot == 0 then break
-        if slot % 4 == 3 then return "unsupported child handle"
+        if slot % 4 == 3 && slot < 4096 then return "unsupported child handle"
         if used == plan.slots.len then return "unsupported child attachments"
         plan.slots[used] = base + slot
         used = used + 1
@@ -890,6 +894,8 @@ fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Sou
 -- needs a private stack per result part until the awaiter copies it.
 -- A namespace table needs a place in the parent chain even when
 -- the program has no default writer grant.
+-- A program can start its entry again, as a task or a cell. The
+-- entry function then holds only the start, and calls that body.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -904,7 +910,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let param = t.items[int signature.a]
     let arg = instance.outer t param.a
     if param.b != 0 then return "unsupported application entry"
-    if input.scalar (source.scalar arg.kind) || arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
+    if input.scalar (source.scalar arg.kind) || arg.kind == types.Program || source.optional_handle t arg || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
       payload = arg.plain
     } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
@@ -919,9 +925,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   var calls = buffer source.Edge
   push templates Usage { }
   push original 0
-  symbols[0] = 1
   var index = 0
   var first_body_call = 0
+  var again = false
+  for site in sites { if site.target == 1 then again = true }
   var tasks = false
   var children = false
   var catalog = source.Catalog { count = layout.FIRST }
@@ -969,12 +976,20 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     catalog.reads = 0
     let previous = catalog.records
     catalog.records = false
-    let error = source.discover catalog fields tree t q body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    let error = source.discover catalog fields tree t q (if again && index == 0 then 0 else body.c) index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
     templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
     swap_operands t item inferred
     if error.len != 0 then return error
+    if again && index == 0 then {
+      first_body_call = calls.len
+      if symbols[0] == 0 then {
+        push original 0
+        symbols[0] = u32 original.len
+      }
+      push calls source.Edge { 0, u16 symbols[0] }
+    }
     index = index + 1
   }
   push templates Usage { cursor = calls.len, first_write = changes.len }
@@ -993,9 +1008,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if message && paths[1].need == 0 && (payload == 0 || int payload < t.layouts.len && t.layouts[int payload].shape == placement.HELD) then paths[1].need = 1
   if q.globals > input.STACKS then return "data stack capacity"
   for path in paths { if path.need > input.STACKS then return "data stack capacity" }
-  for call in callees[0..first_body_call] {
-    if int call.target >= source.SPAWNED then return "spawn in initializer"
-  }
   for path in paths {
     if path.task then tasks = true
     if path.child then children = true
@@ -1009,7 +1021,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.statements = statements
   imports.builtin = catalog.builtin
   imports.programs = programs
-  if catalog.launcher != 0 then imports.spawnprog = object.symbol obj "app_program"
+  if catalog.launcher != 0 then {
+    imports.spawnprog = object.symbol obj "app_program"
+    imports.checkpacked = object.symbol obj "app_check_packed"
+  }
   device_symbols obj imports.builtin[0..imports.builtin.len]
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
   if catalog.records then {
@@ -1195,6 +1210,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if scrub && imports.scrub_call == 0 then imports.scrub_call = object.symbol obj (if tasks then "app_scrub_call" else "cell_scrub_call")
   }
   imports.signatures = signatures[0..signatures.len]
+  if again then imports.main = int callees[paths[2].cursor - 1].target
   var writes = buffer u32
   for _ in tree.nodes { push writes 0 }
   var f = ssa.Func { }
@@ -1204,10 +1220,12 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if t.error.len != 0 then return "missing specialized call"
     var body = tree.nodes[int tree.definitions[int item.member].node]
     if roots.len != 0 && roots[order[i]] != 0 then body.c = roots[order[i]]
+    if again && i == 0 then body.c = 0
     let origin = paths[i + 1].original
     let notes = changes[templates[origin].first_write..templates[origin + 1].first_write]
     for note in notes {
       let slot = int note.node
+      if source.conflicts tree.nodes[slot].kind writes[slot] note.value then return "conflicting storage"
       if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
     }
     code.swap_slots item targets

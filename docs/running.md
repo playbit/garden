@@ -2603,6 +2603,14 @@ if reached by an ordinary call too. Check that comment edits preserve
 the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
 
+Run `python3 -Bu tests/compiler/values.py` after a change to where native G
+keeps a value. It compiles random programs with native G and with C for a
+minute and compares what they print. They choose, match, return, loop over,
+copy and push buffers, records, options and enums, and pass them beside code
+that changes them. `--count` sets how many cases to run and `--seed` the
+first, so another seed gives other programs. Run at least 5,000 with new seeds
+before merging such a change.
+
 Run `python3 -Bu tests/compiler/entry.py` to compile application entries
 from frozen Source packs on both builds of the G scanner. Include entries
 with a record, byte array or mailbox argument. Build a caller and children

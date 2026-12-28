@@ -31,6 +31,12 @@
 -- run: none
 -- run: 1100 past fifteen bytes
 -- run: 1100
+-- run: 1200 1200 1300 1200
+-- run: 1200 1300 1200 closed
+-- run: 1300 1300 1300 1200
+-- run: 1200 1300 1300 closed
+-- run: 1300 1300 1200 1300
+-- run: 1200 1300 1300 closed
 -- A match gives a record, or an option of one, that keeps its value in a
 -- data stack. It goes to a result, a binding, an argument or a field.
 type Row = rec n int, text str
@@ -95,6 +101,26 @@ fn story = {
   }
 }
 
+-- Reading a field leaves the record that the match named with its handle. The
+-- loop over the channel ends when the last handle has closed.
+type Link = rec n int, tx wchan int, text str
+fn link tx wchan int, n int -> Link = Link { n, tx, "past fifteen bytes" }
+fn fields i int, tx wchan int = {
+  let a = link (clone tx) 1200
+  let b = link (clone tx) 1300
+  print (match i { 0 => a; _ => b }).n " "
+  print (if i < 2 then match i { 0 => a; _ => b } else b).n " "
+  print (match i {
+    0 => b
+    1 => { b }
+    _ => if i > 5 then b else a
+  }).n " "
+  print (match i { 2 => match a.n { 1200 => b; _ => a }; _ => a }).n "\n"
+  try send a.tx a.n
+  try send b.tx b.n
+  try send (match i { 0 => a; _ => b }).tx (match i { 0 => a; _ => b }).n
+}
+
 fn main = {
   for i in 0..4 { show (plain i) }
   for k in 0..3 { maybe (kind (if k == 0 then Made else if k == 1 then Kept else Missing)) }
@@ -134,5 +160,11 @@ fn main = {
       0 => row 25
       _ => own
     }).n "\n"
+  }
+  for i in 0..3 {
+    let tx, rx = channel int 4
+    fields i tx
+    for v in rx { print v " " }
+    print "closed\n"
   }
 }

@@ -274,6 +274,8 @@ fn other f ref Func, s ref Builder, frame ref Frame = {
 -- the then arm. Continue in a fresh block to keep ranges disjoint.
 -- An empty else arm is already at the join position. Keep the
 -- branch's false edge and use it as the second predecessor.
+-- An inline value is one address. An arm that a call gave can bring a
+-- length as well, which its reader does not take.
 fn join f ref Func, s ref Builder, frame ref Frame = {
   let a = frame.left.current
   let b = s.path.current
@@ -309,7 +311,7 @@ fn join f ref Func, s ref Builder, frame ref Frame = {
     let value = take s
     let extra = s.extra[s.count]
     let first = phi f s frame.result value
-    putwide s first (if extra == 0 then 0 else phi f s frame.second extra)
+    putwide s first (if extra == 0 || frame.ty == layout.FIRST then 0 else phi f s frame.second extra)
   }
 }
 

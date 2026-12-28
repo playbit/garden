@@ -48,6 +48,55 @@ def scalar_entries(tree):
     return requests
 
 
+def argument_entries(tree):
+    text = Path("tests/compiler/program_arguments.g").read_text()
+    (tree / "probe.g").write_text(text)
+    (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+    requests = {}
+    for name in ["main", *sorted(set(re.findall(r"spawn prog (\w+)", text)))]:
+        root, pack, _, _ = snapshot.freeze(tree, "probe." + name)
+        requests["argument_" + name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    return requests
+
+
+def argument_runs(home, arguments, images, target):
+    # C's programs and native ones start each other. Each pairing prints
+    # the same lines and stops at the same send.
+    tree = home / "tree"
+    tree.mkdir()
+    argument_entries(tree)
+    paths = {}
+    for name in arguments:
+        program = name.removeprefix("argument_")
+        for compiler in ("c", "native"):
+            out = home / compiler / program
+            out.mkdir(parents=True)
+            main = out / "main.c"
+            with main.open("wb") as f:
+                subprocess.run(["_build/lang", "build", tree, "probe." + program, out / "app.deps"], stdout=f, check=True)
+            paths[compiler, program] = out / "app.bin"
+            if compiler == "c":
+                subprocess.run(["_build/app-backend", "--direct", "_build/app.env", main, out], check=True)
+            else:
+                paths[compiler, program].write_bytes(images[name, target])
+    lines = suite.markers(Path("tests/compiler/program_arguments.g"), "run")
+    for caller in ("c", "native"):
+        for callee in ("c", "native"):
+            parent = paths[caller, "main"]
+            args = ["python3", "tools/selection.py", "0", parent]
+            for (compiler, program), path in paths.items():
+                if compiler == callee and program != "main":
+                    args.extend(["--bind", f"probe.{program}={path}"])
+            choice = subprocess.check_output(args, text=True).strip()
+            log = subprocess.run(["./run.sh", "incognito=1", choice, parent], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=90).stdout.decode(errors="replace").replace("\r\n", "\n")
+            at = -1
+            for line in lines:
+                at = log.find(line + "\n", at + 1)
+                assert at >= 0, (caller, callee, line, log[-3000:])
+            assert log.count(": fault:") == 1 and "never\n" not in log, log[-3000:]
+
+
 def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
@@ -2206,6 +2255,9 @@ def qualify(model_dir, scanners):
         ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
         (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
         (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        ("global a arr byte\nfn main = { a = encode 5; let v = a[0..3]; a = encode 6; assert v[0] == 5 }", 22, 3),
+        ("global a arr byte\nfn set = { a = encode 6 }\n"
+         "fn main = { a = encode 5; let v = a[0..3]; set (); assert v[0] == 5 }", 22, 3),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
@@ -2216,6 +2268,26 @@ def qualify(model_dir, scanners):
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
+
+    # C has E021 for a view of what the block itself holds or makes, and
+    # E027 for a part of a global that its function gives away.
+    block = """global shared arr 2 byte
+fn make n int -> arr byte = encode n
+fn view body (fn -> str) -> int = (body ()).len
+fn main = { assert (view { TAIL }) == 5 }"""
+    for text, why in [
+        *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
+            "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
+            "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
+            "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
+        ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
+         "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The C compiler checks every function in the file. Reach one at
     # a time here, and expect its code and statement.
@@ -2257,6 +2329,23 @@ fn main = {
 """)
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+    # No scope releases these, so nothing can have such a name.
+    nested = """type Held = rec n int, m cap Memory
+fn held n int -> opt Held = if n == 0 then None else Some Held { n, try memcreate 4096 }
+fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
+"""
+    for text in ("fn main = { let m = deep 2; assert m }",
+                 "fn main = { let _ = deep 2 }",
+                 "fn main = { for i in 0..2 { var m = deep i; if m then m = None } }",
+                 "fn test m opt opt Held -> bool = if m then true else false\nfn main = { assert (test (deep 2)) }",
+                 "fn pair -> opt opt Held, int = deep 2, 3\nfn main = { let m, n = pair (); if m then assert n == 3 }",
+                 "global kept opt opt Held\nfn main = { kept = deep 2 }",
+                 "fn main = { let t = spawn coro held 1; let m = await t; assert m }"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(nested + text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
 
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
@@ -2290,7 +2379,9 @@ fn main = {
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
+        arguments = argument_entries(Path(tmp))
         source_cases.update(scalars)
+        source_cases.update(arguments)
     # Each turn replaces a waiting task, more often than a cell has
     # coroutines. The old one must be canceled and the new one must run.
     tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
@@ -2364,12 +2455,18 @@ fn main = {
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm.
+    # exporter ends an unnamed value with its statement, not its arm, and
+    # copies a record that a block ends in before one of its fields is read.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
                        'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
+        ("block_field", "type Row = rec n int, xs buffer int\n"
+                        "fn last xs view int, n int -> int = { xs[xs.len - 1] = n; n }\n"
+                        "fn main = { var xs = buffer int; push xs 1; push xs 2; var r = Row { 0, xs }\n"
+                        '  for x in { print "block "; r }.xs { print x " " (last r.xs (x + 20)) " " }\n'
+                        '  print r.xs[1] "\\n" }'),
         ("packed_byte", 'type Flag = enum#byte First#2 | Last#255\n'
                         'type Reply = rec data str, mode Flag, out wchan int\n'
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
@@ -2381,10 +2478,22 @@ fn main = {
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
+        ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
+        ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
+        ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
         ("child_records", Path("tests/compiler/child_records.g").read_text()),
+        ("held_links", Path("tests/compiler/held_links.g").read_text()),
+        ("startup_tasks", Path("tests/compiler/startup_tasks.g").read_text()),
+        ("entry_again", Path("tests/compiler/entry_again.g").read_text()),
+        ("block_results", Path("tests/compiler/block_results.g").read_text()),
+        ("global_sequences", Path("tests/compiler/global_sequences.g").read_text()),
+        ("taken_elements", Path("tests/compiler/taken_elements.g").read_text()),
+        ("child_objects", Path("tests/compiler/child_objects.g").read_text()),
+        ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
+        ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         *tasks,
     ]:
@@ -2447,7 +2556,10 @@ fn main = {
     # Run the C build of each. The native image built from source has to
     # print the same lines below. The exporter has no form for the first two.
     controls = {}
-    for name in ("packet_channel", "child_records", "held_arrays"):
+    for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
+                 "block_results", "branch_encodes",
+                 "global_sequences", "taken_elements", "child_objects",
+                 "replaced_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2539,6 +2651,10 @@ fn main = {
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
+        argument_runs(home, arguments, images, profiles[0][0])
+        for name in arguments:
+            del source_cases[name]
+        print("program arguments passed between both compilers")
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
@@ -2610,8 +2726,30 @@ fn main = {
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
-                          "return_choices": b"past fifteen bytes, 1\n2\neach 1008\n",
-                          "match_records": b"22 beside 1100\n1000 and 1100\nnone\n1100 past fifteen bytes\n1100\n",
+                          "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
+                          "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
+                          "block_field": b"block 1 21 21 41 41\n",
+                          "never_arm": b"11 1\n12 1\n12 1\n12 1\n13 1\n14 1\n15 1\n16 1\n16 1\n17 1\n18 1\n",
+                          "inline_returns": b"inline: 4 12 6\n"
+                                            b"1 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"1 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"1 a record 710204 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"1 texts 706, by view 1006 all changed one to this\n"
+                                            b"1 in a chain 5033, before a push 102210133\n"
+                                            b"1 chosen 410221210221, returned 100 left 210221\n"
+                                            b"2 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"2 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"2 a record 710225 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"2 texts 706, by view 1006 all changed one to this\n"
+                                            b"2 in a chain 5033, before a push 102220233\n"
+                                            b"2 chosen 41020233, returned 4102220233 left 220222\n"
+                                            b"4 written 5004 5044 5002, by view 6004 6044 6002 left 102\n"
+                                            b"4 beside a ref 81048002, a view 4049002, itself 11041304\n"
+                                            b"4 a record 710524 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"4 texts 701, by view 1001 all changed one to this\n"
+                                            b"4 in a chain 5044, before a push 404240444\n"
+                                            b"4 chosen 4104240224, returned 4133240224 left 240224\n",
+                          "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",

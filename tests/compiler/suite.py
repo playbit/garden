@@ -119,7 +119,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "deep_drop", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "deep_drop", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -200,7 +200,7 @@ def scale():
 
 
 def layouts():
-    for name in ("layouts", "inline_returns", "return_choices", "match_records", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
+    for name in ("layouts", "inline_returns", "return_choices", "kept_values", "match_records", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "tuple_backing", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
                  "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
@@ -446,6 +446,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
+        "begun": (9 if control else 12,),
         "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
@@ -455,6 +456,10 @@ def output(log, expected, main_bounds=None, *, control=False):
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
         "actors: 3 results, sum 60": (2, 2, 3),
+        "8 2 0 367 2": (3 if control else 12,),
+        "kit 8192 extra none 4096 65536 9 5": (2, 2, 3, 4, 3),
+        "moves closed open open closed": (4 if control else 23,),
+        "home_link: ok": (10 if control else 29,),
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
@@ -476,6 +481,10 @@ def output(log, expected, main_bounds=None, *, control=False):
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
+    if expected[0] == "home_link: ok":
+        child_ends = (None,)
+    if expected[0].startswith("kit 8192"):
+        child_ends = ("0", "0", "0", None, "0")
     if expected[0] == "timer: slept":
         starts = (3, 3, 4, 6) if control else (16, 16, 17, 19)
         child_ends = ("0", None, "0", "0")

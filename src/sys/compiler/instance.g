@@ -2894,7 +2894,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if types.recovering t && !reference t value && contains t tree value Handles then {
     holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
   }
-  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+  if (stack_sequence whole || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
     global_shrink t tree locals destination.loan 0 0 held 0 (u16 slot) false
   }
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
