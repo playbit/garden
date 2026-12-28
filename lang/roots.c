@@ -2211,8 +2211,7 @@ static void copied_check(struct stacks* st, const struct xr* v, int part, const 
  * once, and its callee may call it any number of times: like a loop's
  * body, it may not move a binding of its outside, by a statement or as its
  * result (consume). */
-static void walk_block_arg(
-    struct stacks* st, uint32_t block, uint32_t fn, struct xr* out) {
+static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struct xr* out) {
     const struct node* b = at(st, block);
     uint32_t           g = block_gnode(st->ck, block, st->gnode);
     struct ginfo*      gi = &st->ginfo[g];
@@ -2442,14 +2441,14 @@ enum args_kind { ARGS_CALL, ARGS_TASK, ARGS_BUILTIN };
  * every argument is evaluated. A pinned copy goes to no parameter, a
  * reference one included, whose links the callee would read. */
 static uint32_t walk_args(
-    struct stacks*  st,
-    uint32_t        first,
-    uint32_t        list,
-    struct xr*      args,
-    enum args_kind  kind,
-    uint32_t        sig,
-    uint32_t        callee,
-    uint32_t*       held) {
+    struct stacks* st,
+    uint32_t       first,
+    uint32_t       list,
+    struct xr*     args,
+    enum args_kind kind,
+    uint32_t       sig,
+    uint32_t       callee,
+    uint32_t*      held) {
     uint32_t         count = 0;
     char             buf[TYPE_STR_MAX];
     char             buf2[TYPE_STR_MAX];
@@ -2845,11 +2844,11 @@ static int result_refs(struct stacks* st, uint32_t t) {
  * the node. */
 static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t args, struct xr* out) {
     place_call(st, n, st->ck->defs[d].node, args);
-    uint32_t        sig = fn_sig(st->ck, d);
-    uint32_t        g = st->ck->ninst[n];
-    struct xr       xa[FN_PARAMS_MAX];
-    uint32_t        held[FN_PARAMS_MAX];
-    uint32_t        list = sig != TY_ERR ? ty(st, sig)->a : 0;
+    uint32_t  sig = fn_sig(st->ck, d);
+    uint32_t  g = st->ck->ninst[n];
+    struct xr xa[FN_PARAMS_MAX];
+    uint32_t  held[FN_PARAMS_MAX];
+    uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
     if (g) {
         tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 1);
     }

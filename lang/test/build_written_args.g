@@ -12,10 +12,13 @@
 -- run: a handle 4096 9 left 0
 -- run: a block's value lent 5 left 1, its text overwritten left past fifteen bytes
 -- run: 1 2 3 beside 9, 1 2 3 beside 9
+-- run: before a later operand 11, on a stack of the block's 41
+-- run: chosen 41 11, in an initializer 11 and called 11
 -- A function that writes a parameter through a view gets a value that only
 -- it can see. Its caller makes the one copy, or passes a new value as it is.
 -- A task's function copies its own (docs/lang.md 3, "Data stacks"). So is the
--- value of a call with a block, which its body can name in place.
+-- value of a call with a block, which its body can name in place. That copy is
+-- made before the next operand runs, and for a task's function too.
 type Row = rec n int, xs buffer int
 type Part = rec xs arr 1 int, text str
 type Held = rec memory cap Memory, xs buffer int
@@ -89,7 +92,23 @@ fn show seen slice int, dst view int = {
   for x in seen { print x " " }
   print "beside " dst[0]
 }
+fn view_all f (fn int -> int) -> buffer int = {
+  let _ = f 1
+  shared
+}
+fn owned xs buffer int, f (fn int -> int) -> buffer int = {
+  put xs 4
+  let _ = f 1
+  xs
+}
+fn choice n int, f (fn int -> int) -> buffer int = {
+  if f n == 1 then return shared
+  if n == 2 then list 4 else list 3
+}
+fn first xs slice int, n int -> int = xs[0] * 10 + xs.len
+fn began xs slice int -> int = xs[0] * 10 + xs.len
 global shared buffer int = list 1
+global started int = began shared
 global pieces buffer Part
 fn main = {
   var seven = list 7
@@ -139,4 +158,15 @@ fn main = {
   print ", "
   show (kept (ref row) { it }) row.xs
   print "\n"
+  print "before a later operand " (first (view_all {
+    it
+  }) (view_all {
+    push shared 3
+    3
+  }).len) ", on a stack of the block's " (first (owned xs {
+    it
+  }) (mark other)) "\n"
+  shared = list 1
+  print "chosen " (first (choice 2 { it }) 0) " " (first (choice 1 { it }) 0)
+  print ", in an initializer " started " and called " (began (view_all { it })) "\n"
 }
