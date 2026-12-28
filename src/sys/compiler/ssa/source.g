@@ -4494,7 +4494,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
         if relative_link t part then {
           if !aggregate.link f s ptr { op = (if storing then input.LINK_STORE else input.LINK_LOAD) } then return "link element capacity"
         } else if owned_array t seq || handle_buffer t seq && optional_handle t part then {
-          return owner_element f s imports tree t step.node part stack[0..copy depth] ptr stride storing (writes[int step.node] & (ADDRESS | BORROW_HANDLE) != 0)
+          return owner_element f s imports tree t inferred step.node part stack[0..copy depth] ptr stride storing (writes[int step.node] & (ADDRESS | BORROW_HANDLE) != 0)
         } else if held then {
           if storing then {
             let ty = int imports.descriptors[int part.plain]
@@ -7751,7 +7751,9 @@ fn returned_sequence tree ref types.Source, t ref types.Table, inferred slice u3
 -- A condition only reads whether the slot is full.
 -- A ref prefix or the base of a field store has already left
 -- the work list. Its element stays in the array.
-fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, id u32, part types.Type, stack slice Step, ptr int, stride int, storing bool, address bool -> str = {
+-- The last value of a function has no consumer and is its result. Only an
+-- element behind a reference can leave the array there.
+fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, id u32, part types.Type, stack slice Step, ptr int, stride int, storing bool, address bool -> str = {
   if owned_array t part then {
     if storing || !address then return "expected owner array reference"
     put s ptr
@@ -7769,8 +7771,8 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
   }
   var next = stack.len
   while next > 0 && stack[next - 1].node == 0 { next = next - 1 }
-  if next == 0 then return "missing array consumer"
-  let parent = tree.nodes[int stack[next - 1].node]
+  let parent = if next == 0 then parse.Node { kind = parse.Return } else tree.nodes[int stack[next - 1].node]
+  if parent.kind == parse.Return && (instance.outer t inferred[int tree.nodes[int id].a]).kind != types.Ref then return "moved a part of a value"
   if parent.kind == parse.Field then {
     put s ptr
     return ""
@@ -7779,7 +7781,7 @@ fn owner_element f ref Func, s ref Builder, imports ref Imports, tree ref types.
     put s ptr
     return ""
   }
-  if !optional_record t part && !optional_handle t part && !(part.kind == types.Optional && (instance.outer t part.a).kind == types.Task) || parent.kind != parse.IfLet && parent.kind != parse.If && parent.kind != parse.Let then return "unsupported owning element"
+  if !optional_record t part && !optional_handle t part && !(part.kind == types.Optional && (instance.outer t part.a).kind == types.Task) || parent.kind != parse.IfLet && parent.kind != parse.If && parent.kind != parse.Let && parent.kind != parse.Return then return "unsupported owning element"
   let kept = aggregate.slot f s stride
   if !aggregate.transfer_bytes f s kept ptr stride imports.clear imports.move then return "element move capacity"
   let empty = aggregate.slot f s stride

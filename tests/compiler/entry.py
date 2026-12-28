@@ -2269,7 +2269,8 @@ def qualify(model_dir, scanners):
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
 
-    # C has E021 for a view of what the block itself holds or makes.
+    # C has E021 for a view of what the block itself holds or makes, and
+    # E027 for a part of a global that its function gives away.
     block = """global shared arr 2 byte
 fn make n int -> arr byte = encode n
 fn view body (fn -> str) -> int = (body ()).len
@@ -2279,6 +2280,8 @@ fn main = { assert (view { TAIL }) == 5 }"""
             "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
             "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
             "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
+        ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
+         "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2443,6 +2446,7 @@ fn main = {
         ("entry_again", Path("tests/compiler/entry_again.g").read_text()),
         ("block_results", Path("tests/compiler/block_results.g").read_text()),
         ("global_arrays", Path("tests/compiler/global_arrays.g").read_text()),
+        ("taken_elements", Path("tests/compiler/taken_elements.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         *tasks,
     ]:
@@ -2507,7 +2511,7 @@ fn main = {
     controls = {}
     for name in ("packet_channel", "child_records", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
-                 "global_arrays"):
+                 "global_arrays", "taken_elements"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
