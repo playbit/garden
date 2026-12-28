@@ -779,7 +779,7 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
       stack[resume].phase = int operand + 1
     } else {
       let part = instance.outer t want
-      if stack_record t item && inline_value t part && !stack_record t part then depth = instance.save stack (copy depth) Step { 0, -3 - t.items.len - int want }
+      if stack_record t item && inline_value t part && !stack_record t part && !relative_link t part then depth = instance.save stack (copy depth) Step { 0, -3 - t.items.len - int want }
       depth = schedule_field tree t inferred stack (copy depth) operand want
     }
   }
