@@ -1,10 +1,11 @@
 """Qualify native G with random programs over values that lie on stacks.
 
-Buffers, records with strings, buffers or handles, options, enums and their
-views are made, chosen, matched, returned early from inlined calls, pushed,
-changed and passed beside each other. Each program is compiled from source by
-native G and by C, and both must print the same. A shape that native G does
-not support is counted and not compared. Any other refusal is a failure.
+Buffers, records with strings, buffers or handles, arrays of strings, options,
+enums and their views are made, chosen, matched, returned early from inlined
+calls, pushed, changed and passed beside each other. Each program is compiled
+from source by native G and by C, and both must print the same. A shape that
+native G does not support is counted and not compared. Any other refusal is a
+failure.
 
 python3 -Bu tests/compiler/values.py [--count N] [--seed N] [--seconds N]
 """
@@ -79,6 +80,11 @@ fn parts n int -> buffer Part = {
   for i in 0..n % 2 + 1 { push xs (part (n + i)) }
   xs
 }
+fn trio n int -> arr 3 str = {
+  var xs = arr 3 str
+  for i in 0..3 { xs[i] = text (n + i) }
+  xs
+}
 fn pick n int -> Pick = {
   if n % 3 == 0 then return Num { n }
   Ints { n, ints n }
@@ -110,6 +116,7 @@ fn see_parts ps view Part = {
   for p in ps { see_part p }
   print "]"
 }
+fn see_trio xs arr 3 str = see_words xs
 fn see_pick p Pick = match p {
   Num n => print "num " n
   Ints n xs => {
@@ -178,13 +185,18 @@ fn grow_row r ref Row, n int -> int = {
   r.n = n
   n
 }
+fn grow_trio xs ref arr 3 str, n int -> int = {
+  xs[0] = text n
+  xs[2] = text (n + 1)
+  n
+}
 fn grow_pick o ref Pick, n int -> int = {
   o = pick n
   n
 }
 '''
 # name: G type
-TYPES = {"ints": "buffer int", "bytes": "buffer byte", "words": "buffer str", "parts": "buffer Part", "part": "Part", "row": "Row",
+TYPES = {"ints": "buffer int", "bytes": "buffer byte", "words": "buffer str", "parts": "buffer Part", "part": "Part", "row": "Row", "trio": "arr 3 str",
          "pick": "Pick", "own": "Own", "m_ints": "opt buffer int", "m_part": "opt Part", "m_row": "opt Row",
          "m_own": "opt Own"}
 OWNERS = ("own", "m_own")  # moved, never copied
@@ -253,7 +265,7 @@ fn slices_{t} a {L} {E}, n int, b {L} {E} = {{
   see_{t} b
 }}
 '''
-GROWS = ("ints", "bytes", "words", "parts", "part", "row", "pick")
+GROWS = ("ints", "bytes", "words", "parts", "part", "row", "pick", "trio")
 OPT = {"m_ints": "ints", "m_part": "part", "m_row": "row", "m_own": "own"}
 
 
@@ -446,6 +458,8 @@ class Case:
             return f"{self.value(env, ty)}[0..1]"
         if ty == "ints" and self.r.random() < .3:
             return f"{self.value(env, 'row')}.xs"
+        if ty == "words" and not whole and self.r.random() < .3:
+            return self.value(env, "trio")
         name = self.var(env, ty, True)
         if name and self.r.random() < .3:
             return self.r.choice([f"(copy (ref {name}))", name, name if whole else f"(ref {name})"])
