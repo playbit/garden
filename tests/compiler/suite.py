@@ -21,6 +21,10 @@ import models
 OUT = hello.BUILD / "suite"
 LANG = Path("lang/test")
 EXPORT = hello.BUILD / "export"
+# The checked stream starts a record's stack over when the whole record is
+# assigned, so a slice borrowed before that is lost. It also refuses a bare
+# record assigned to an option. entry.py builds and runs these from source.
+SOURCE_ONLY = {"src.tests.keep_slices.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."
@@ -670,6 +674,9 @@ def run(compile):
     for case in chain(language(), programs(), scalars(), floats(), byte_ops(), memory(), tasks(), layouts(), scale(), model_cases()):
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS or case.name in catalog.CASES)
+        if case.name in SOURCE_ONLY:
+            row.update(status="source only", runnable=False)
+            continue
         if case.output:
             row["expected"] = case.output
         try:
@@ -680,7 +687,7 @@ def run(compile):
     # Preserve the individual results even if a group boot fails.
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    missing = (set(MIGRATIONS) | catalog.CASES) - rows.keys()
+    missing = (set(MIGRATIONS) | catalog.CASES | SOURCE_ONLY) - rows.keys()
     assert not missing, sorted(missing)
     if all(rows[name]["status"] == "linked" for name in MIGRATIONS):
         upgrade({name: [OUT / (name + suffix) for suffix in (".control.bin", ".bin")]
