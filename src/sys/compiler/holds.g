@@ -5,7 +5,7 @@ fn keep t ref types.Table, tree ref types.Source, locals slice instance.Local, h
   let slot = access.storage & instance.PARTIAL - 1
   if source == 0 && slot != 0 then source = instance.loan t { local = slot, root_name = access.token }
   if source == 0 then return head
-  let paths = if t.loans[int source - 1].prior == 0 || !handle && ((instance.outer t value).kind == types.Ref || tree.nodes[int node].kind == parse.Index && tree.nodes[int tree.nodes[int node].a].kind == parse.If) then u32 0 else instance.print_places t tree node locals head
+  let paths = if !instance.chosen t source || !handle && ((instance.outer t value).kind == types.Ref || tree.nodes[int node].kind == parse.Index && tree.nodes[int tree.nodes[int node].a].kind == parse.If) then u32 0 else instance.print_places t tree node locals head
   instance.loan t { source = source, live = head, first_closed = u16 (locals.len + 1), alternatives = paths, handle = handle, by_address = (instance.outer t value).kind != types.Slice && (instance.outer t value).kind != types.View }
 }
 
@@ -44,7 +44,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   if endpoint then {
     frame.held = keep t tree locals frame.held node value access true
   } else if parent.kind == parse.Construct then {
-    if frame.owner_token != 0 && access.loan != 0 && t.loans[int access.loan - 1].prior != 0 then return
+    if frame.owner_token != 0 && access.loan != 0 && instance.chosen t access.loan then return
     let handle = instance.contains t tree value instance.Handles
     let sized = instance.contains t tree frame.call.signature instance.VariableSize
     if handle && (!sized || frame.deferred_field == parent.a) || instance.borrows t value || instance.contains t tree value instance.VariableSize then {
