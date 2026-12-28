@@ -37,9 +37,12 @@ struct offer {
     union {
         int64_t                    gift;
         const struct record_offer* record;
+        const struct expected*     expected;
     };
     uint32_t stride;
 };
+/* An array stride is always a positive width at most SYS_MSG_MAX. */
+enum { RECORD_OFFER = UINT32_MAX, MESSAGE_OFFER = UINT32_MAX - 1 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct drops {
     uint32_t count;
@@ -1627,6 +1630,49 @@ void app_select_cap(int64_t h) {
         app_select_typed(h, -1, NULL, 0);
 }
 
+/* What an arm's receive will demand of a message from another cell.
+ * An array has no size and its element's width as its type. */
+struct expected {
+    uint64_t             lo, hi;
+    const uint8_t*       schema;
+    const struct layout* table;
+    uint32_t             size, len, type, reserved;
+};
+_Static_assert(sizeof(struct expected) == 48, "expected message ABI");
+enum { EXPECT_PACKET = UINT32_MAX };
+
+uint32_t app_holder_size(const struct layout*, uint32_t);
+
+/* Follows the offer of a typed receive. A message is checked before it
+ * chooses the arm, as in g_bedrock_deliver, while every operand is
+ * still registered. The description lives in the caller's frame. */
+void app_select_expect(
+    struct expected*     x,
+    uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
+    const uint8_t*       schema,
+    uint32_t             len,
+    const struct layout* table,
+    uint32_t             type) {
+    struct task* me = &tasks[current];
+    cell_assert(me->filled > 0);
+    struct offer* a = &me->offers[me->filled - 1];
+    if (a->h == DISABLED || !channel_of(a->h, RX)->rx)
+        return; /* The peer is this program or a device. */
+    *x = (struct expected){
+        .lo = lo,
+        .hi = hi,
+        .schema = schema,
+        .table = table,
+        .size = table ? app_holder_size(table, type) : size,
+        .len = len,
+        .type = type
+    };
+    a->stride = MESSAGE_OFFER;
+    a->expected = x;
+}
+
 void app_select_until(int64_t enabled, int64_t deadline) {
     offer(enabled ? UNTIL : DISABLED, (uint64_t)deadline);
 }
@@ -1740,10 +1786,24 @@ static int try_bytes(struct offer a) {
     return 0;
 }
 
-/* An array stride is always a positive width at most SYS_MSG_MAX. */
-enum { RECORD_OFFER = UINT32_MAX };
 static int  try_record(struct offer);
 static void release_record(struct offer);
+static bool admissible(struct offer);
+static bool malformed(int64_t);
+
+/* A malformed message is dropped and leaves the arm waiting. Only a
+ * reader watched by valid ends with None. */
+static int try_message(struct offer a) {
+    struct channel* ch = channel_of(a.h, RX);
+    int             status;
+    while ((status = try_recv(a.h, &a.word)) == 1 && !admissible(a)) {
+        if (malformed(a.h))
+            return 0;
+        if (!ch->stored)
+            return ch->closed ? 0 : -1;
+    }
+    return status;
+}
 
 static int64_t choose(void) {
     struct task* me = &tasks[current];
@@ -1770,6 +1830,8 @@ static int64_t choose(void) {
                 status = take_cell((uint64_t)a.h, &me->word);
             else if (a.stride == RECORD_OFFER)
                 status = try_record(a);
+            else if (a.stride == MESSAGE_OFFER)
+                status = try_message(a);
             else if (a.stride)
                 status = try_bytes(a);
             else if (a.gift == REFUSED)
@@ -1799,6 +1861,14 @@ static int64_t choose(void) {
         me->state = SELECT;
         push(&waiting, current);
         dispatch();
+        if (!me->chosen || !me->accepted)
+            continue;
+        struct offer a = me->offers[me->chosen - 1];
+        if (a.stride != MESSAGE_OFFER || admissible(a))
+            continue;
+        me->accepted = false;
+        if (!malformed(a.h))
+            me->chosen = 0; /* Choose again among the same operands. */
     } while (!me->chosen);
     struct offer choice = me->offers[me->chosen - 1];
     if (choice.h < 0 && kind_of(choice.h) == RX && choice.word)
@@ -1815,7 +1885,7 @@ int64_t app_select_wait(void) {
         struct offer a = me->offers[j];
         if (a.stride == RECORD_OFFER)
             release_record(a);
-        else if (a.gift && a.gift != REFUSED)
+        else if (a.stride != MESSAGE_OFFER && a.gift && a.gift != REFUSED)
             cell_assert(app_cap_drop(a.gift));
     }
     return chosen;
@@ -2986,14 +3056,17 @@ struct packet {
     uint8_t             bytes[SYS_MSG_MAX];
 };
 
+static bool packet_fits(const struct channel* ch, const struct sys_event* e) {
+    return ch->duplex && e->size <= SYS_MSG_MAX && e->ncaps <= 1
+        && (!e->ncaps || hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) >= 0);
+}
+
 int64_t app_recv_packet(int64_t h, struct packet* dst) {
     struct channel*  ch = channel_of(h, RX);
     struct sys_event e;
     memset(dst, 0, sizeof *dst);
     while (receive(h, &e)) {
-        if (ch->duplex && e.size <= SYS_MSG_MAX && e.ncaps <= 1
-            && (!e.ncaps || hcall(SYS_OP_MEM_MAP, e.caps[0], 0, 0, 0, 0, 0) >= 0))
-        {
+        if (packet_fits(ch, &e)) {
             dst->size = e.size;
             if (e.ncaps) {
                 dst->gift.tag = 1;
@@ -3044,6 +3117,57 @@ static void replica_message(struct sys_event* e, uint32_t size) {
         e->size = 0;
 }
 
+/* The number of attachments, each at its place in the record, or -1. */
+static int message_fields(
+    uint16_t                fields[MESSAGE_FIELDS],
+    const struct sys_event* e,
+    uint32_t                size,
+    uint64_t                lo,
+    uint64_t                hi,
+    bool                    packed) {
+    if (packed ? e->size < size : e->size != size)
+        return -1;
+    int count = record_fields(fields, lo, hi, e->payload, size, true);
+    for (uint32_t i = 0; i < e->ncaps; ++i)
+        if ((int64_t)e->caps[i] <= 0)
+            return -1;
+    return count >= 0 && (uint32_t)count == e->ncaps ? count : -1;
+}
+
+bool app_check(
+    const uint8_t*, uint32_t, const uint8_t*, uint64_t, uint32_t, const struct layout*, uint32_t);
+
+/* Whether the message delivered to a select can choose arm a. Release
+ * the attachments of one which cannot. The arm's receive repeats the
+ * check as it imports them, so the two must agree. */
+static bool admissible(struct offer a) {
+    const struct expected* x = a.expected;
+    struct channel*        ch = channel_of(a.h, RX);
+    struct sys_event*      e = (struct sys_event*)a.word;
+    uint16_t               fields[MESSAGE_FIELDS];
+    bool                   ok;
+    if (x->type == EXPECT_PACKET)
+        ok = packet_fits(ch, e);
+    else if (x->size) {
+        if (ch->replica)
+            replica_message(e, x->size);
+        ok = message_fields(fields, e, x->size, x->lo, x->hi, x->table) >= 0
+          && (!x->schema
+              || app_check(x->schema, x->len, e->payload, e->size, x->size, x->table, x->type));
+    } else {
+        static uint64_t items[1 + SYS_MSG_MAX / 8];
+        ok = !e->ncaps && e->size % x->type == 0;
+        if (ok && x->schema) {
+            items[0] = e->size / x->type;
+            memcpy(items + 1, e->payload, e->size);
+            ok = app_check_array(items, x->type, x->schema, x->len);
+        }
+    }
+    if (!ok)
+        retire(e);
+    return ok;
+}
+
 static int64_t recv_wire(
     int64_t              h,
     uint8_t*             dst,
@@ -3058,15 +3182,12 @@ static int64_t recv_wire(
     uint16_t         fields[MESSAGE_FIELDS];
     cell_assert(size <= SYS_MSG_MAX);
     struct channel* ch = channel_of(h, RX);
+    bool            admitted = tasks[current].selected != 0;
     while (receive(h, &e)) {
-        if (ch->replica)
+        if (ch->replica && !admitted)
             replica_message(&e, size);
-        bool valid = table ? e.size >= size : e.size == size;
-        int  count = valid ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
-        for (uint32_t i = 0; i < e.ncaps; ++i)
-            if ((int64_t)e.caps[i] <= 0)
-                count = -1;
-        if (count < 0 || (uint32_t)count != e.ncaps
+        int count = message_fields(fields, &e, size, lo, hi, table != NULL);
+        if (count < 0
             || (schema && !app_decode(schema, len, e.payload, e.size, dst, size, table, type)))
         {
             retire(&e);
@@ -3102,8 +3223,6 @@ int64_t app_recv_typed(
         return app_fixed_recv(h, dst, size);
     return recv_wire(h, dst, size, lo, hi, schema, len, NULL, 0);
 }
-
-uint32_t app_holder_size(const struct layout*, uint32_t);
 
 int64_t app_recv_packed(
     int64_t              h,

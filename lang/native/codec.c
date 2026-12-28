@@ -108,6 +108,28 @@ static bool tail_schema(const uint8_t* bytes, uint32_t size, uint32_t n) {
     return true;
 }
 
+/* Check a message in private memory. The caller has already compared
+ * its length with the type's. */
+bool app_check(
+    const uint8_t*       shape,
+    uint32_t             len,
+    const uint8_t*       bytes,
+    uint64_t             n,
+    uint32_t             size,
+    const struct layout* table,
+    uint32_t             type) {
+    if (!table)
+        return shape[0] == 0xff
+                 ? valid_tag(shape, len, bytes, size)
+                 : app_check_links(bytes, shape, len, size);
+    if (!check_tags(bytes, &shape, &len, size))
+        return false;
+    read_schema(shape, len, size, app_tail(table, type) ? 2 : 1);
+    if (parsed.nodes[1].var && !tail_schema(bytes, size, (uint32_t)n))
+        return false;
+    return schema_check(&parsed, bytes, n) == 0;
+}
+
 /* Copy before checking. Another cell can write the mapped bytes
  * between a check and a copy, even on a read-only local mapping. */
 int64_t app_decode(
@@ -120,27 +142,15 @@ int64_t app_decode(
     const struct layout* table,
     uint32_t             type) {
     static _Alignas(8) uint8_t snapshot[SYS_MSG_MAX];
-    bool                       tags = shape[0] == 0xff;
     if (table ? n >= size && n <= SYS_MSG_MAX : n == size) {
         void* copy = table ? snapshot : dst;
         memcpy(copy, bytes, n);
-        if (table) {
-            if (!check_tags(copy, &shape, &len, size))
-                goto invalid;
-            read_schema(shape, len, size, app_tail(table, type) ? 2 : 1);
-            if (parsed.nodes[1].var && !tail_schema(copy, size, (uint32_t)n))
-                goto invalid;
-        }
-        if (table  ? schema_check(&parsed, copy, n) == 0
-            : tags ? valid_tag(shape, len, copy, size)
-                   : app_check_links(copy, shape, len, size))
-        {
+        if (app_check(shape, len, copy, n, size, table, type)) {
             if (table)
                 app_assign(table, type, dst, copy);
             return 1;
         }
     }
-invalid:
     malformed++;
     return 0;
 }
