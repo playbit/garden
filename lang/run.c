@@ -289,11 +289,17 @@ int prepare_program(struct checker* ck, char* after, const char* name) {
     return status;
 }
 
-/* The emitter after the passes, its output after it. */
+/* The emitter after the passes, its output after it. What it refuses has
+ * passed every check: past one of the emitter's own limits, or a refusal
+ * lang/program.c lacks, which this line shows. */
 static uint32_t emit_program(
     char* after, const char* path, const uint32_t* runtime, struct out* out) {
     struct passes* p = (struct passes*)(void*)after;
-    return emit((struct emitter*)(void*)(p + 1), &p->program, path, runtime, out);
+    uint32_t       errors = emit((struct emitter*)(void*)(p + 1), &p->program, path, runtime, out);
+    if (errors != 0) {
+        out_put(p->program.ck->u->err, "lang: refused only by the C emitter\n");
+    }
+    return errors;
 }
 
 int run_program(struct checker* ck, char* after, const char* name, int bld, struct out* out) {
