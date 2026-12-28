@@ -2266,6 +2266,21 @@ def qualify(model_dir, scanners):
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
 
+    # C has E021 for a view of what the block itself holds or makes.
+    for tail in ("var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
+                 "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
+                 "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(f"""global shared arr 2 byte
+fn make n int -> arr byte = encode n
+fn view body (fn -> str) -> int = (body ()).len
+fn main = {{ print (view {{ {tail} }}) }}
+""")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack),
+                             "a block's result outlives its storage"))
+
     # The C compiler checks every function in the file. Reach one at
     # a time here, and expect its code and statement.
     text = Path("lang/test/err_trim_live.g").read_text()
@@ -2421,6 +2436,7 @@ fn main = {
         ("held_links", Path("tests/compiler/held_links.g").read_text()),
         ("startup_tasks", Path("tests/compiler/startup_tasks.g").read_text()),
         ("entry_again", Path("tests/compiler/entry_again.g").read_text()),
+        ("block_results", Path("tests/compiler/block_results.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         *tasks,
     ]:
@@ -2484,7 +2500,7 @@ fn main = {
     # of each. The native image has to print the same lines below.
     controls = {}
     for name in ("packet_channel", "child_records", "held_links", "startup_tasks", "entry_again",
-                 "branch_encodes"):
+                 "block_results", "branch_encodes"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:

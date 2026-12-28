@@ -750,6 +750,16 @@ fn schedule_field tree ref types.Source, t ref types.Table, inferred slice u32, 
   schedule_value t inferred stack depth node want
 }
 
+-- The last value of an expanded call's body, as its declared result.
+fn schedule_tail tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth int, node u32, want u32 -> int = {
+  let kind = (storage_type t want).kind
+  if (kind == types.View || kind == types.Slice) && sequence_ref t (instance.outer t inferred[int node]) then {
+    let pending = instance.save stack depth Step { 0, -3 - int inferred[int node] }
+    return instance.save stack pending Step { node, 0 }
+  }
+  schedule_field tree t inferred stack depth node want
+}
+
 -- Schedule operands in reverse so implicit Some tags stay with
 -- their payloads, including reordered named fields.
 -- A counted tail initializes in place after the fixed operands.
@@ -5947,8 +5957,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             stack[depth - 2] = stack[depth - 1]
             depth = depth - 1
           }
-          let ignored = n.c == step.node && imports.statements.len != 0 && ty == input.UNIT
-          if !pushed then depth = schedule stack depth child s.count (more || discarded || ignored)
+          let ignored = more || discarded || n.c == step.node && imports.statements.len != 0 && ty == input.UNIT
+          if !pushed then depth = if ignored || inferred[int child] == inferred[int step.node] then schedule stack depth child s.count ignored else schedule_tail tree t inferred stack depth child inferred[int step.node]
         }
       }
       parse.Global => {

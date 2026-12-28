@@ -752,6 +752,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
     if issue == blocks.LocalLimit then return "expanded local capacity"
     if issue == blocks.MissingBinding then return "missing captured binding"
     if issue == blocks.ExpectedBlock then return "expected literal callback"
+    if issue == blocks.EscapingTail then return "a block's result outlives its storage"
     var ordered = arr input.FUNCTIONS u16
     var used = 0
     for number in postorder {
