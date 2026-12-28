@@ -934,20 +934,17 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let _ = source.remember catalog t (instance.result t item.signature)
     let copies = instance.copies_parameters q item
     var param = t.items[int item.signature].a
-    var formal = body.a
     while param != 0 {
       let parameter = t.items[int param]
-      let kept = copies || lending.kept tree formal
-      formal = tree.nodes[int formal].next
       let _ = source.remember catalog t parameter.a
       let value = instance.outer t parameter.a
-      if kept && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
+      if copies && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
       param = parameter.b
     }
     catalog.reads = 0
     let previous = catalog.records
     catalog.records = false
-    let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    let error = source.discover catalog fields tree t q body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
     templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
@@ -1167,8 +1164,9 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer source.Signature
   for id in order {
-    let scrub = tree.nodes[int tree.definitions[int functions[id].member].node].flags == 2
-    push signatures source.Signature { functions[id].signature, scrub }
+    let callee = tree.nodes[int tree.definitions[int functions[id].member].node]
+    let scrub = callee.flags == 2
+    push signatures source.Signature { functions[id].signature, callee.a, scrub }
     if scrub && imports.scrub_call == 0 then imports.scrub_call = object.symbol obj (if tasks then "app_scrub_call" else "cell_scrub_call")
   }
   imports.signatures = signatures[0..signatures.len]

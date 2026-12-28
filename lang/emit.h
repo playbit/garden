@@ -436,7 +436,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst);
  * stack lang/stacks.c gave the node; out names the pointer. */
 void xnew(struct emitter* em, uint32_t n, char* out);
 /* Puts the argument n, at v, on the stack of its caller's copy if it has
- * one (lang/roots.c arg_borrows), and leaves the copy's address in v. */
+ * one (lang/roots.c arg_copied), and leaves the copy's address in v. */
 void arg_copy(struct emitter* em, uint32_t n, char* v);
 
 /* A variable-size local on its stack, bound; its pointer name into out.
@@ -470,8 +470,8 @@ void xempty(struct emitter* em, uint32_t n, char* out);
 void link_read(struct emitter* em, uint32_t t, const char* f, char* out);
 void link_write(struct emitter* em, const char* f, const char* v, uint32_t vt);
 /* Binds a variable-size value parameter to its caller's value at src, or to
- * a copy on the parameter's own stack where it has one: a task's and the
- * program's (lang/roots.c bind_new). */
+ * a copy on the parameter's own stack where it has one: a task's, the
+ * program's and an initializer's call (lang/roots.c params_owned). */
 void param_bind(
     struct emitter* em,
     uint32_t        tok,

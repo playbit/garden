@@ -2864,7 +2864,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
      * belong to this invocation and leave with its local bindings. */
     w->inline_floor = captured ? captured->depth : 0;
     /* The first argument was pushed first. All have run, so copy what
-     * the call could change (lang/roots.c arg_borrows). Only a function
+     * the call could change or the callee writes (lang/roots.c
+     * arg_copied). Only a function
      * that is also started has stacks for its parameters. */
     while (count) {
         count--;
@@ -2911,8 +2912,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     return true;
 }
 
-/* Once every operand has run, copy the arguments the call could change
- * (lang/roots.c arg_borrows). They lie on the value stack as the types of
+/* Once every operand has run, copy the arguments the call could change or its
+ * callee writes (lang/roots.c arg_copied). They lie on the value stack as the types of
  * their parameters, so set the later ones aside to reach each. */
 static bool copy_arguments(
     struct writer* w, const uint32_t* args, const enum kind* types, uint32_t count) {

@@ -1147,17 +1147,20 @@ when the destination is empty. Fixed-size globals occupy static storage.
 Variable-size globals and globals owning slice elements have dedicated
 data stacks. Persistent roots occupy separate storage.
 
-A callee reads a variable-size argument where its caller has it, if nothing
-can change it while the call lasts. That holds for a new value, and for a
+The caller decides once where a variable-size argument lies. The callee uses
+it there. The caller lends its own value if nothing can change it while the
+call lasts. That holds for a new value, and for a
 local or a field of one if no block is passed and every reference or view
 among the other arguments visibly names something else. A `var` also needs a
 result of fixed size. The caller copies any other argument once every operand
 has run: a global, an element, what a reference reaches, or a choice between
 places.
 
-A parameter that its function writes through a view is copied onto a stack of
-the function's own. So are all parameters of `main` and of a function that
-`spawn` also starts or a global's initializer calls.
+The caller also copies any argument but a new value if the callee writes that
+parameter through a view. The copy covers both reasons, and lasts until the
+enclosing statement ends. `main`, a function that
+`spawn` also starts and one that a global's initializer calls copy all their
+variable-size parameters onto stacks of their own instead.
 
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice
