@@ -308,9 +308,9 @@ five ids in the embedding and the head, beside the LoRA.
 
 Today Home is the llm cell's only client. This section opens models to
 every G program and lets the model run in this instance, on another of
-the person's machines, at Playbit or at a vendor. **Decided:** the
-interface is `std.llm`. The rest is a proposal, and **Guess** marks what
-needs checking.
+the person's machines, at Playbit or at a vendor. The interface is
+`std.llm`. **Decided** marks what is settled and **Guess** what needs
+checking. The rest is a proposal.
 
 **A program is given a Channel to a model.** It names no vendor, holds no
 key and cannot tell where the model runs. What answers is a program too,
@@ -408,7 +408,7 @@ caller. A workflow of several models is a G program that calls them.
 
 ### Who chooses
 
-**Proposed: the person chooses, through the program that hands out the
+**Decided: the person chooses, through the program that hands out the
 Channel.** The desktop's source already names its optional local model
 ([`sys.garden.model`](../src/sys/garden.g)), and a hosted one is chosen
 in the same place. The choice decides who reads the text and who pays, so
@@ -451,10 +451,11 @@ without asking the program or tokenizing an answer again.
 
 ### Playbit's hosted models
 
-**Proposed: sell the G model first.** People whose machine cannot hold
-33.5 GB, and everyone running Garden in a [browser tab](web.md), have no
-local one. An author needs no server or key, since use is billed to the
-account of the person running the program.
+**Decided: sell the G model first**, before any frontier model. People
+whose machine cannot hold 33.5 GB, and everyone running Garden in a
+[browser tab](web.md), have no local one. An author needs no server or
+key, since use is billed to the account of the person running the
+program.
 
 ```mermaid
 flowchart LR
@@ -477,7 +478,7 @@ flowchart LR
 
 ### Claude and other vendors
 
-**Proposed: the person's own API key, held on the Mac.** A Mac helper
+**Decided: the person's own API key, held on the Mac.** A Mac helper
 makes the HTTPS request and `sys.llm.claude` reaches it over a port, as
 the first round reached `q4 serve`. No cell holds the key.
 
