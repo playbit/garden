@@ -9,21 +9,19 @@ quic-echo: $(QUIC_PROVIDER)
 	go -C tests/quic/peer build -mod=readonly -o ../../../$(B)/quic-peer .
 	$(B)/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
 
-quic-echo-client quic-h3-client: $(APP_OBJS) cell/cell.ld $(G_TOOLS)
-	@set -e; build="$(BUILD_G) --build $(QUIC_TEST_DIR) --inputs $(B)/native --tree $(QUIC_TEST_DIR)/src fixture.main=caller.bin"; \
-	if test "$@" = quic-h3-client; then \
-	  $$build; \
+quic-echo-client quic-h3-client: $(APP_OBJS) cell/cell.ld $(APP_LANG)
+	@if test "$@" = quic-h3-client; then \
+	  $(APP_LANG) build "$(QUIC_TEST_DIR)/src" fixture.main > "$(QUIC_TEST_DIR)/caller.c"; \
 	elif test -f "$(QUIC_TEST_DIR)/fixture.g"; then \
 	  mkdir -p "$(QUIC_TEST_DIR)/src/tests" "$(QUIC_TEST_DIR)/src/std" && \
 	  cp "$(QUIC_TEST_DIR)/fixture.g" src/prelude.g src/std.g "$(QUIC_TEST_DIR)/src/" && \
 	  cp src/std/quic.g "$(QUIC_TEST_DIR)/src/std/" && \
 	  cp src/tests/quic_echo.g "$(QUIC_TEST_DIR)/src/tests/" && \
-	  $$build; \
-	else \
-	  $(APP_CC) -I"$(QUIC_TEST_DIR)" -c tests/quic/caller.c -o "$(QUIC_TEST_DIR)/caller.o"; \
-	  $(APP_LD) $(APP_OBJS) "$(QUIC_TEST_DIR)/caller.o" -o "$(QUIC_TEST_DIR)/caller.elf"; \
-	  $(OBJCOPY) -O binary "$(QUIC_TEST_DIR)/caller.elf" "$(QUIC_TEST_DIR)/caller.bin"; \
-	fi
+	  $(APP_LANG) build "$(QUIC_TEST_DIR)/src" fixture.main > "$(QUIC_TEST_DIR)/caller.c"; \
+	else cp tests/quic/caller.c "$(QUIC_TEST_DIR)/caller.c"; fi
+	@$(APP_CC) -I"$(QUIC_TEST_DIR)" -c "$(QUIC_TEST_DIR)/caller.c" -o "$(QUIC_TEST_DIR)/caller.o"
+	@$(APP_LD) $(APP_OBJS) "$(QUIC_TEST_DIR)/caller.o" -o "$(QUIC_TEST_DIR)/caller.elf"
+	@$(OBJCOPY) -O binary "$(QUIC_TEST_DIR)/caller.elf" "$(QUIC_TEST_DIR)/caller.bin"
 
 # Optional independent HTTP/3 reference. Install only in the build's venv.
 QUIC_PYTHON ?= python3

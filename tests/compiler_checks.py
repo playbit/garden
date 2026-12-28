@@ -24,3 +24,11 @@ def check_program(native, control):
         raise ValueError("unexpected asset slots")
     if min(len(native), len(control)) < 56 + size or native[-size:] != control[-size:]:
         raise ValueError("different asset slots or program trailer")
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+
+    native, control = sys.argv[1:]
+    check_program(Path(native).read_bytes(), Path(control).read_bytes())

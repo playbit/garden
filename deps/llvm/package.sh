@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage the two Mac executables and the resources used by the comparison compiler.
+# Stage the two Mac executables and the resources used by release-sdk.
 set -eu
 src=$1 build=$2 archive=$3
 work=$(mktemp -d "${archive%/*}/llvm-stage.XXXXXX")
