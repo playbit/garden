@@ -2501,6 +2501,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("turns", Path("tests/compiler/turns.g").read_text()),
+        ("closed_readers", Path("tests/compiler/closed_readers.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2759,6 +2760,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "turns": b"turns: ok\n",
+                          "closed_readers": b"closed readers: flag ask end text bytes numbers packet\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
