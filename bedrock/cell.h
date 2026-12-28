@@ -168,7 +168,14 @@ struct cell {
      * found whole, which lose no page while the cell lives: Bedrock drops none
      * before its end, and there is no swap. */
     uint32_t ram_blocks;
-    uint32_t stack_pages; /* live stack aliases charged to this cell's share */
+    uint32_t stack_pages;  /* live stack aliases charged to this cell's share */
+    uint32_t stack_tables; /* and the page tables they can need */
+    /* Of each half of a data stack, a GiB, its live aliases and one past
+     * the highest page that can have one, which bound its page tables. */
+    struct stack_half {
+        uint32_t pages;
+        uint32_t end;
+    } halves[2 * SYS_DATA_STACKS_MAX];
     uint64_t ram_whole[(SYS_RAM_UNITS + 63) / 64];
     /* The cell's part of what Bedrock owes for cells' RAM (bedrock/room.c,
      * ram_owed): the bytes promised of its blocks since the last recount,

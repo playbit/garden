@@ -94,7 +94,7 @@ def journal_sync(disk, owned, private):
         for index, instance in enumerate(instances):
             log = garden("console", "-n", instance, "-l", "400")
             if ("journal: 2 entries" not in log or "the table of stores is full" in log
-                    or "fault:" in log or private[:16] in log
+                    or ": fault:" in log or private[:16] in log
                     or (index == 0 and f"store {owned[:16]} is a tree" not in log)):
                 raise RuntimeError(log[-12000:])
         print("linked journals converged with 70 private blobs; owned tree discovered and private KV backup skipped")

@@ -1,6 +1,6 @@
 --- a/src/sys/home/llm.g
 +++ b/src/sys/home/llm.g
-@@ -273,6 +273,7 @@
+@@ -298,6 +298,7 @@
    var about = buffer 128 byte
    var namespace = buffer 128 byte
    var context = copy WINDOW_API
@@ -8,7 +8,7 @@
    aboutof t slots[s].heard (ref about)
    let show = if about.len > 0 then op s gateway.SourceShow session "" about "" "" me else -1
    if show == 0 then {
-@@ -282,6 +283,7 @@
+@@ -307,6 +308,7 @@
      if about.len > 0 then namespace = about else data.add128 (ref namespace) (look.num "app.thread" t)
      let listed = op s gateway.SourceList session "" namespace "" "" me
      if listed == 0 then {
@@ -16,16 +16,16 @@
        context = bodies s session namespace (copy slots[s].out[0..slots[s].out.len]) me
      } else if about.len > 0 && listed != gateway.SOURCE_CHANGED then {
        say t data.Agent AGENT "Could not read the selected source: " about
-@@ -299,7 +301,7 @@
+@@ -324,7 +326,7 @@
    for attempt in 0..TRIES {
      if attempt == 0 then activity t "Reading prompt" else activity t "Reading compiler diagnostics"
      nudge me
--    if !ask s t namespace context me then {
-+    if !ask s t namespace context cue me then {
-       if on then say t data.Agent AGENT "The llm cell could not take the request." ""
-       return end s me
-     }
-@@ -385,8 +387,143 @@
+-    if !ask s t namespace context me then return
++    if !ask s t namespace context cue me then return
+     let result = receive s t session namespace me
+     if data.concluded t then return
+     if result.refused && slots[s].result == gateway.SOURCE_CHANGED then {
+@@ -407,8 +409,143 @@
    while n < shown.len && shown[n] != 10 { n = look.min shown.len (real.lineend shown n + 1) }
    for c in shown[0..n] { push context c }
    push context 10
@@ -144,8 +144,8 @@
 +    i = i + 1
 +  }
 +  n
-+}
-+
+ }
+ 
 +fn hasword words str, word str -> bool = {
 +  var i = 0
 +  while i < words.len {
@@ -162,27 +162,45 @@
 +  if n != singular b then return false
 +  for i in 0..n { if finder.lower a[i] != finder.lower b[i] then return false }
 +  true
- }
- 
++}
++
 +fn singular word str -> int = if word.len > 1 && finder.lower word[word.len - 1] == 115 then word.len - 1 else word.len
 +
  type Received = rec
    code bool,
    staged bool,
-@@ -640,7 +777,7 @@
- -- texts may grow meanwhile. The ask is out from before its first send,
- -- so that gone, should the cell end during the sends, answers it. False
- -- when the llm cell is gone, or its Channel took not every record.
+@@ -668,7 +805,7 @@
+ -- during the last turn follows that turn's answer; then each answer this
+ -- turn tried and the compiler's lines on it. False when the llm cell is
+ -- gone. A conversation refused meanwhile has its Done in the slot.
 -fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
 +fn ask s int, t int, namespace str, context str, cue str, me ref Me -> bool = {
    use std.llm
    if !on || data.concluded t then return false
-   nextid = nextid + 1
-@@ -679,6 +816,7 @@
+   slots[s].answered = false
+@@ -677,7 +814,7 @@
+   slots[s].clipped = false
+   if let chat = llm.open (clone me.models) then {
+     var c = chat
+-    let whole = tellall s t namespace context (ref c) && llm.answer (ref c) llm.TOKENS_MAX
++    let whole = tellall s t namespace context cue (ref c) && llm.answer (ref c) llm.TOKENS_MAX
+     me.turns = Some (clone c.turns)
+     me.events = Some (clone c.events)
+     if !whole then { while !slots[s].answered { let _ = hear s me } }
+@@ -690,7 +827,7 @@
+ -- The conversation said, a message at a time: false when it was refused. A
+ -- message's text is copied first, since a send suspends and the store of
+ -- texts may grow meanwhile.
+-fn tellall s int, t int, namespace str, context str, chat ref std.llm.Chat -> bool = {
++fn tellall s int, t int, namespace str, context str, cue str, chat ref std.llm.Chat -> bool = {
+   use std.llm
+   if !llm.say chat llm.System SYSTEM then return false
+   let final = lastperson t slots[s].heard
+@@ -719,6 +856,7 @@
            push whole 10
            push whole 10
            for c in data.text m { push whole c }
 +          for c in cue { push whole c }
-           if !llm.text me.link id llm.User whole[0..whole.len] then return unasked s me
-         } else if !llm.text me.link id llm.User (copy data.text m) then return unasked s me
+           if !llm.say chat llm.User whole[0..whole.len] then return false
+         } else if !llm.say chat llm.User (copy data.text m) then return false
        }

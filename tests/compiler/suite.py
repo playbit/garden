@@ -21,11 +21,12 @@ import models
 OUT = hello.BUILD / "suite"
 LANG = Path("lang/test")
 EXPORT = hello.BUILD / "export"
-# The checked stream starts a record's stack over when the whole record is
-# assigned, so a slice borrowed before that is lost. The G compiler also
-# refuses the stream of a bare record with slices assigned to an option.
-# entry.py builds and runs these programs from source.
-SOURCE_ONLY = {"src.tests.keep_slices.main"}
+# Programs that native G builds from source and not from a checked stream.
+# The stream starts a record's stack over when the whole record is assigned,
+# so keep_slices loses what it borrowed. The exporter refuses a coroutine that
+# returns a buffer, as in await_bench and await_results. entry.py runs
+# keep_slices and await_results.
+SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_results.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."
@@ -124,7 +125,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "global_record", "global_record_init", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "global_record", "global_record_init", "held_arrays", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -450,6 +451,7 @@ def output(log, expected, main_bounds=None, *, control=False):
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
+        "peer 1 2": (2, 3),
         "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),

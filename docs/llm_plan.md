@@ -4,7 +4,7 @@ Garden Home answers a thread with a model that writes G. The model runs
 in a system cell, `llm`, which serves text generation to clients. Home
 runs one coroutine per thread. Each coroutine holds that thread's
 conversation, asks the cell over a Channel, and puts the G it gets back
-into the thread's session. [Section 6](#6-any-program-can-use-a-model-design-not-built)
+into the thread's session. [Section 6](#6-any-program-can-use-a-model)
 plans the same for every program. The end state is entirely inside Garden: the
 engine in G and WGSL through `std.wgpu`, and the weights an immutable blob
 in the store, which other instances fetch by its hash.
@@ -25,9 +25,8 @@ flowchart LR
     C1["a coroutine per thread<br/>its conversation"]
   end
   L["llm cell (sys.llm)<br/>template, tokenizer, engine"]
-  C1 -- "ASK, TEXT…, GO" --> L
-  L -- "READY, then PIECE…, DONE per ask" --> C1
-  C1 -- "CANCEL discarded or refused ask" --> L
+  C1 -- "Open, Say…, Go" --> L
+  L -- "Loading or Waiting, Piece…, Done" --> C1
   F["sys.fs<br/>the model's public blob"] -- "MODEL, a blob constant,<br/>mapped at its first read" --> L
   L -- "std.wgpu: qwen4.wgsl" --> G["gpu cell"] --> V["vzrun's Dawn"]
   C1 -- "put complete definitions as pieces arrive<br/>check each block, commit the checked turn" --> GW["gateway and source cell"]
@@ -35,17 +34,18 @@ flowchart LR
 
 ## 1) The records
 
-[cell/llm.h](../cell/llm.h) defines the records, `GLM1`, of a client's
-Channel to the cell, one record a message. A client asks with ASK, then
-the conversation's messages as TEXT (role and bytes, a message split over
-records of 4,000 bytes), then GO. The answer comes back in PIECE records
-as tokens are decoded, followed by a DONE with a status, token counts and times.
-The cell sends READY to each client when its engine is loaded. Home displays
-the loading state until then. Discarding an active thread sends CANCEL.
+[std.llm](../src/std/llm.g) defines them. Home opens a conversation on the
+Channel it was given, and the conversation is a pair of Channels of its
+own ([section 6](#a-conversation-is-a-pair-of-channels)). Home sends each
+message as Says of 3,900 bytes at most, then a Go. The answer comes as
+Pieces while tokens are decoded, then a Done with a status and token
+counts. Until the model is loaded a Go is answered Loading, which Home
+shows. Discarding an active thread drops its conversation.
 
-- **A reply is matched by the ask's id.** Home's model grants are byte
-  Channels, so an answer carries the id its client chose, not a Channel
-  of its own.
+- **Init and the desktop's supervisor give the cell one grant**
+  ([cell/llm.h](../cell/llm.h)): the reader of the Channel that
+  conversations are opened on, and its Channel to the gpu cell. They keep
+  the writer and give each new Home a clone.
 - **The model is a blob constant**, `sys.llm.MODEL`, named by its Blob
   ID. The blob is the GGUF put as a public blob with `garden blob put`,
   so that its ID depends only on the bytes:
@@ -68,8 +68,8 @@ delimits the preceding definition, even when a token splits the fence.
 Home submits the completed block together so its local names resolve the same
 way at every delivery speed. It holds a suffix containing a free heading until
 that put so the heading appears once in source order. When a put fails
-or a closed block fails its check, Home sends CANCEL for that ask,
-then starts a fresh ask with the compiler's diagnostic. Repairs update
+or a closed block fails its check, Home drops the conversation,
+then opens another with the compiler's diagnostic. Repairs update
 the draft in place. If repair stops, definitions accepted by the graph
 remain in the session. A draft open with edits before the turn is left
 uncommitted for its owner. Home compares the draft's complete tree with its base commit,
@@ -80,12 +80,11 @@ Home reads all three from one session snapshot. A concurrent edit, abort
 or rebind that changes the expected state stops the turn. Fenced
 examples in lists and quotes and fences tagged with another language stay in chat.
 Outside an explicit G block, Home looks for a named declaration before editing.
-The ask id distinguishes any remaining pieces of the cancelled reply.
 At the reply limit, Home checks the complete prefix and tells the person
 if only that prefix was committed.
 
 The engine accepts 1,048,576 tokens across prompt and reply. On context
-exhaustion, DONE reports a saturated prompt count of 1,048,576 and the
+exhaustion, Done reports a saturated prompt count of 1,048,576 and the
 diagnostic identifies it as a lower bound. The reply
 budget is 8,192 tokens. Each attention layer binds its own KV history and
 pooled index keys, sized for the prompt and requested reply in multiples
@@ -93,12 +92,10 @@ of a prefill chunk. At full capacity KV takes 20 GiB and pooled keys
 take 1.25 GiB in addition to the weights. QSA scores all visible pools
 in tiles, keeping the best 512 across tiles. Long prompts use fewer
 queries per submission to bound the work given to the GPU at once. The engine
-releases this GPU history after each ask, including cancellation. Cancel frees
-the admission slot immediately and wakes a sender stalled on a full reply channel.
-A single writer sends all replies to the client. Engine deliveries wait
-on a local rendezvous so cancellation can withdraw them. Readiness and
-refusal records have an eight-record queue. If it fills, the service closes
-the unread client and abandons its asks.
+releases this GPU history after each answer. A dropped conversation gives
+its place back at once, and the engine stops at its next chunk or token.
+A program that keeps its conversation and takes nothing for 30 s loses
+it, so that it cannot hold up the others.
 The tokenizer scans UTF-8 by byte offset and refuses a single pre-tokenization word over 256 KiB to bound its merge scratch.
 
 ## 2) Steps
@@ -118,13 +115,13 @@ Each step builds and runs before the next. Commit per step.
 
 For the [installed desktop](running.md#an-optional-model-on-the-installed-desktop),
 prepare the model separately. The G supervisor keeps the model running
-when it replaces Home and gives it a fresh client Channel.
+when it replaces Home and gives the new one a clone of the model's writer.
 
 `./run.sh` starts the llm cell beside Home. On a store without the
 model's public blob init starts none, and the agent service answers
 Home's threads. So put the model once into the store `./run.sh` boots,
 and boot again, since init starts the cell at boot. The cell loads the
-model in 25 to 45 s; an ask waits for it.
+model in 25 to 45 s; an answer waits for it.
 
 ```sh
 ./run.sh
@@ -157,9 +154,9 @@ cell's engine has not run them yet:
 
 - **The engine keeps its deadline between steps.** `sys.llm` was written
   when a cell had no timer, so it reads the clock between decoded tokens.
-  It ends an ask Failed after 15 minutes of reply generation. Prefill can
-  take longer. An ask waits with no deadline while the model loads and while
-  the asks before it run, and a GPU step that never returns ends nothing.
+  It ends an answer Failed after 15 minutes of reply generation. Prefill can
+  take longer. An answer waits with no deadline while the model loads and while
+  those before it run, and a GPU step that never returns ends nothing.
   A `select` can now wait [until a deadline](lang.md#timers).
 - **The n-gram table on the GPU.** All 33.5 GB is resident while the
   model is loaded, where q4 touches only the table's rows it reads. A
@@ -170,7 +167,7 @@ cell's engine has not run them yet:
   sys.fs that has not answered by then, or is restarting, refuses the
   start, and the role is gone until the next boot, as on a store without
   the model. It answered in time in every boot of step 15.
-- **One answer at a time.** The engine runs the asks in turn. Each ask
+- **One answer at a time.** The engine makes the answers in turn. Each
   re-reads its whole conversation: 573 tokens a second of prefill for
   1,022 tokens on an M5 Max. A repair re-reads what came before it.
 - **One conversation at a time in Home**, with 64 KiB of answer and 32 KiB
@@ -190,10 +187,9 @@ cell's engine has not run them yet:
   store without the model's blob, and the cell ends when the model does
   not load, so either leaves the threads to the outside agent until the
   next boot.
-- **An incomplete ask occupies a place.** Home's sender waits for room
-  on the model's Channel. If a request fails after ASK, Home sends CANCEL.
-  If CANCEL also fails, the unfinished ask can keep a place until the
-  client's Channel is granted again.
+- **Home learns late that the model has gone.** It holds only a writer, so
+  an idle Home finds the Channel closed at its next request. It then
+  leaves that request, and those after it, to the outside agent.
 - **A thread past the model's limits stays failed.** Home sends a
   thread's whole conversation at each turn, so one past 8,192 messages,
   8 MiB of text or the context's 1,048,576 tokens is answered Failed at every turn,
@@ -211,7 +207,7 @@ with what of the records only the Mac read (step 12).
 
 ```mermaid
 flowchart LR
-  H["Home's coroutines"] -- "ASK, TEXT, GO / PIECE, DONE" --> L["llm cell<br/>tokenizer, template, op graph"]
+  H["Home's coroutines"] -- "Say, Go / Piece, Done" --> L["llm cell<br/>tokenizer, template, op graph"]
   F["sys.fs<br/>the model's public blob"] -- "MODEL's Space, at the cell's start<br/>(init's SHARE_GRANT)" --> L
   L -- "a 2 MiB block of MODEL<br/>at its first read" --> S["Bedrock<br/>the store's blocks"]
   L -- "std.wgpu: buffers, qwen4.wgsl, dispatches" --> G["gpu cell"] --> V["vzrun's Dawn"]
@@ -262,8 +258,8 @@ way to act on the graph while it writes:
 sequenceDiagram
   participant H as Home's coroutine
   participant L as llm cell
-  H->>L: ASK, the conversation, GO
-  L-->>H: PIECE "I added a clamp."
+  H->>L: the conversation, Go
+  L-->>H: Piece "I added a clamp."
   L-->>H: PUT rsms.pong, the definition
   Note over H: source put into the session
   L-->>H: PAUSE check
@@ -271,7 +267,7 @@ sequenceDiagram
   H->>L: RESUME, the compiler's lines
   Note over L: prefills only the result#59; the state is kept
   L-->>H: PUT rsms.pong, the fixed definition
-  L-->>H: DONE stop
+  L-->>H: Done stop
 ```
 
 What it buys:
@@ -301,16 +297,16 @@ five ids in the embedding and the head, beside the LoRA.
   body. It needs no new rows, but in the base model that pair means JSON
   tool calls.
 - **Until such a model exists**, the coroutine reads the fence, and
-  records for PUT, PAUSE and RESUME join `cell/llm.h` with their first
+  records for PUT, PAUSE and RESUME join `std.llm` with their first
   caller.
 
-## 6) Any program can use a model (design, not built)
+## 6) Any program can use a model
 
-Today Home is the llm cell's only client. This section opens models to
+Home is the llm cell's only client so far. This section opens models to
 every G program and lets the model run in this instance, on another of
 the person's machines, at Playbit or at a vendor. The interface is
-`std.llm`. **Decided** marks what is settled and **Guess** what needs
-checking. The rest is a proposal.
+`std.llm`. **Decided** marks what is settled. The steps say what is built.
+The rest is a proposal.
 
 **A program is given a Channel to a model.** It names no vendor, holds no
 key and cannot tell where the model runs. What answers is a program too,
@@ -335,26 +331,20 @@ flowchart LR
 
 ### A conversation is a pair of Channels
 
+[std.llm](../src/std/llm.g) has the records. A program uses them so:
+
 ```g
-type Role = enum#u32 System#1 | User#2 | Assistant#3
-type Status = enum#u32 Stop#0 | Limit#1 | Failed#2
-type Turn = enum Say role Role, first bool, text buffer PART_MAX byte | Go maxtokens int
-type Event = enum Loading | Waiting ahead int | Piece text buffer PIECE_MAX byte | Done status Status, why buffer 128 byte, prompttokens int, tokens int
-
--- What a program sends to the model's Channel, and what it keeps.
-type Open = rec turns rchan Turn, events wchan Event
-type Chat = rec turns wchan Turn, events rchan Event
-
-fn rewrite models wchan Open, passage str = {
-  var chat = try open models
-  try say (ref chat) User passage
-  try send chat.turns (Go { 512 })
+fn rewrite models wchan std.llm.Open, passage str = {
+  use std.llm
+  var chat = try llm.open models
+  try llm.say (ref chat) llm.User passage
+  try llm.answer (ref chat) 512
   for event in chat.events {
     match event {
-      Loading => print "loading the model\n"
-      Waiting ahead => print ahead " ahead\n"
-      Piece text => print text
-      Done _ _ _ _ => break
+      llm.Loading => print "loading the model\n"
+      llm.Waiting ahead => print ahead " ahead\n"
+      llm.Piece text => print text
+      llm.Done _ _ _ _ => break
     }
   }
 }
@@ -372,6 +362,9 @@ fn rewrite models wchan Open, passage str = {
   an earlier point it opens another conversation. Only the newest turn
   is then new to the model, which is what a kept engine state and a
   vendor's prompt cache both need.
+- **A system message comes first, if at all, and the last message before a
+  Go is the user's.** Claude takes no other conversation, so the local
+  model refuses them too and a program does not come to depend on more.
 - **Every Go gets one Done, or the Channel closes.** `Failed` ends the
   conversation. The program keeps its own transcript, and replays it into
   a new conversation when the model program restarts.
@@ -385,6 +378,29 @@ an Event and its result a Turn. The program runs the tool with its own
 grants, so a model never holds authority. The
 [graph tokens](#5-graph-tokens-design-not-built) would use the same two
 records instead of PUT, PAUSE and RESUME.
+
+A conversation with two calls was written out in these records and in the
+Messages API to see whether tools change what step 17 fixes. They add to
+it and change nothing:
+
+| Program and model | Messages API |
+|---|---|
+| `Say System`, then `Tool` for each tool | `system`, `tools` |
+| `Say User` "Which is warmer, Oslo or Rome?", `Go` | a user message, the request |
+| `Call 1` weather Oslo, `Call 2` weather Rome, `Done Calls` | thinking, two `tool_use`, `stop_reason: "tool_use"` |
+| `Result 1` 4 °C, `Result 2` 14 °C, `Go` | one user message with both `tool_result`, the request |
+| `Piece` "Rome.", `Done Stop` | text, `stop_reason: "end_turn"` |
+
+- **The program runs a call after its Done.** An answer that reaches its
+  token limit or is refused can leave a call cut short.
+- **The adapter gathers the results.** All results of one answer go back
+  in one message, so a Go with a result missing is `Failed`.
+- **Tools are said before the first Go and stay.** A changed list breaks
+  the check on earlier thinking and the prompt cache.
+- **A transcript replays without thinking.** The API takes a conversation
+  with [all its thinking blocks left out](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use),
+  and Claude then loses that reasoning. A replay sends its text and calls
+  back as turns.
 
 ### A model is a program
 
@@ -428,10 +444,11 @@ A machine with two engines has two, and a hosted model queues where it
 runs.
 
 - Each conversation has at most one answer running or waiting. They run
-  in the order of their Go, as asks do today, and `Waiting` says how many
-  are ahead.
-- `sys.llm` holds four open conversations, today's `ASKS`, and refuses a
-  fifth with `Failed`. An idle conversation holds a place, so a program
+  in the order of their Go, and `Waiting` says how many are ahead.
+- A program that takes no event for 30 s while the engine writes to it
+  loses its conversation. Until then the others wait.
+- `sys.llm` holds four open conversations and refuses a fifth with
+  `Failed`. One that failed counts until its program drops it. An idle conversation holds a place, so a program
   drops one it is done with.
 - **Debt:** fairness is per conversation, so a program that opens several
   gets several places. Clones of one writer look alike to the model
@@ -497,8 +514,7 @@ the first round reached `q4 serve`. No cell holds the key.
   plan.
 - **The adapter keeps what only Claude understands.** Claude's thinking
   blocks go back unchanged with later turns, and the adapter holds them
-  while the conversation is open. **Guess:** a transcript replayed
-  without them is accepted.
+  while the conversation is open.
 - A refusal by the vendor is a `Failed` that says so.
 
 ### Steps
@@ -507,16 +523,12 @@ Each step builds and runs before the next.
 
 | Step | What | Acceptance |
 |---|---|---|
-| 17 | Conversations in `std.llm` | `sys.llm` serves `Open`, and Home uses it. The supervisor makes the Channel once and clones its writer for each new Home. GLM1's records go from `cell/llm.h` and `std.llm`, which leaves init's grant. `tests.llm_ask` gives the same text, counts and statuses. Dropping a `Chat` while it queues, prefills and decodes frees its place each time, and the next conversation answers. Home shows the load while its first conversation waits. |
+| 17 | Conversations in `std.llm` | Done. `sys.llm` serves `Open`, and Home uses it. Init and the desktop's supervisor make the Channel once and clone its writer for each new Home. GLM1's records are gone, and `cell/llm.h` keeps init's grant. On the v6 weights `tests.llm_ask` gives the text, counts and statuses it gave before, a second turn reads the first answer, and after a conversation dropped while it is read or answered the next one's text comes in under 0.3 s on an M5 Max. `tests.llm_talk` covers the queue without a model. Home shows the load, repairs, follows up and discards with `tests.home_stream`. Not run: the v8b weights. |
 | 18 | A second program | The text editor rewrites a selection. Home sends it the writer in [`text_editor.Ask`](../src/sys/text_editor.g), since its `Open` already uses all eight attachments. With an answer running in a Home thread, the editor shows one ahead, then its text. Closing the editor midway leaves Home's answers unchanged. |
 | 19 | A kept state | The second turn of a 2,830-token conversation prefills only what is new. Its ids equal those of the same ids prefilled whole, or the difference is explained. Check first that prefill can start between chunks and off a pool of four tokens. Record the time to the first token before and after. |
 | 20 | Another machine | Step 4 of the [machines plan](machines_plan.md#placing-workers-from-g), with Home and the editor unchanged. A link has eight directions, so it carries four conversations. |
 | 21 | A hosted model | On an instance with no weights and a signed-in account, the editor rewrites a selection. The account's count matches the tokens in Done. A second account's count is unchanged. Past its limit, a Go is `Failed` with the reason. Dropping a `Chat` stops the GPU's work. |
 | 22 | Claude | With the person's key, a two-turn conversation that uses a tool. The key appears in no cell's Memory, log or store. A missing key is `Failed` with the reason. |
-
-Before step 17 fixes the records, write out step 22's conversation in
-them by hand, so that Claude's tools and thinking do not force a second
-redesign.
 
 ### Open questions
 

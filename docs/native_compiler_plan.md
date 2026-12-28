@@ -168,8 +168,9 @@ functions. App code goes from verified SSA to instruction selection and
 register allocation. The [program suite](../tests/compiler/program.py)
 compares Hello, layout, data stack, arithmetic, atomic and persistence cases
 against separate controls. It also runs Home, Sketch and system services.
-Any unsupported operation fails the suite. It leaves the programs named in
-`SOURCE_ONLY` to [`entry.py`](../tests/compiler/entry.py), which builds them from source.
+Any unsupported operation fails the suite. It skips the programs named in
+`SOURCE_ONLY`, which only build from source.
+[`entry.py`](../tests/compiler/entry.py) runs two of the three.
 The [flat linker](../src/sys/compiler/linker.g) consumes G sections and
 pinned cell objects. Host LLD supplies the byte comparison.
 
@@ -602,10 +603,10 @@ For a development start by code identity, init [prepares declared
 children](source-build.md#where-a8g-and-g2-meet) before launch.
 The [native spawn helper](../lang/native/coro.c) issues one
 `SYS_OP_CELL_SPAWN` and follows the ordinary startup wait on success.
-A bare miss (`SYS_E_NO_PROGRAM`) retires the outgoing attachments and
-returns an empty result. The helper never asks for resolution, runs a
-compiler, looks in a cache or retries. The transitional C runtime can
-still request preparation on that miss.
+For a bare identity it first asks Bedrock for the entry. An unselected
+caller whose child is missing [waits for init to prepare it](source-build.md#where-a8g-and-g2-meet).
+The helper copies the argument before that wait and moves its attachments
+after it. It runs no compiler and never retries.
 
 Keep `prog T` and `prog0` as copyable 32-byte identities. Today
 [Bedrock](../bedrock/program.c) accepts a Program handle in
@@ -862,9 +863,16 @@ writable view in the body. `copy_parameters` runs only for tasks, the program
 and functions that initializers call. Check the emitted copies as well as the
 answers in [borrowed](../lang/test/build_borrowed_args.g) and
 [written arguments](../lang/test/build_written_args.g). An inlined call has no
-stack for its result: its value lies where the body named it. The caller copies
-such an argument as soon as it is evaluated (`settle_value`), before a later
-operand can change it or take the stack it lies on. Include a
+stack for its result: its value lies where the body named it. An argument, a
+view parameter of another inlined call, a task's argument, printed text, a loop,
+a record's slice field and a part of a tuple can be such a value, a slice of
+one or a choice of several (`lending.places`). It is copied as soon as it is
+evaluated (`settle_value`), before a view or a later operand can change the
+original or take the stack it lies on. A record of a fixed size is copied when
+a slice of it is passed or its text printed. What an inlined call's parameter
+borrows keeps its stack until the statement that reads the call's result ends.
+[Inlined views](../lang/test/build_inlined_views.g) and
+[values](../tests/compiler/inlined_values.g) check each. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
 Include the [late validation](../tests/compiler/late.c)

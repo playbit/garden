@@ -11,11 +11,12 @@ type Home = rec
   gateway opt Gateway,
   account opt Gateway,
   vault opt Gateway,
-  llm opt Gateway,
+  llm opt wchan llm.Open,
   clipboard opt clipboard.Link,
   peer opt Peer
 
--- The bytes to and from another Garden, on a boot whose peer= names Home.
+-- The bytes to and from another Garden, on a boot that has the port
+-- (docs/kvts.md, "Projects on one port").
 type Peer = rec out wchan arr byte, inbox rchan arr byte
 
 -- The Channel to the gateway.
@@ -37,7 +38,7 @@ type Boot = rec
   recv opt rchan scene.Msg,
   gpusend opt wchan arr byte,
   gpurecv opt rchan arr byte,
-  grantpad arr 16 byte
+  models opt wchan llm.Open
 
 fn open boot rchan Boot -> opt Home = {
   select {
@@ -60,7 +61,7 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 -- before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
--- The llm cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
+-- The llm cell's is the Channel to open conversations on (SYS_BOOT_CLIENT_LLM).
 -- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.fs.transport).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
   for _ in 0..5 {
@@ -78,9 +79,7 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
           0x40000000 => {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
           }
-          0x10000000 => {
-            if let tx = grant.send then if let rx = grant.recv then home.llm = Some Gateway { out = tx, inbox = rx }
-          }
+          0x10000000 => { if let tx = grant.models then home.llm = Some tx }
           _ => if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
         }
       } else break

@@ -124,7 +124,7 @@ def run(host, ap_binary, actor, account_key):
                       [int(b[0]) - int(a[0]) for a, b in zip(initial, final)],
                       "held MiB", [float(b[1]) for b in final])
             assert len(sends()) == start
-            assert all("assert failed" not in pair.console(name) and "fault:" not in pair.console(name)
+            assert all("assert failed" not in pair.console(name) and ": fault:" not in pair.console(name)
                        for name in names)
             assert sum(f[0] == pair.JOIN for f in pair.store_frames(tmp / "capture", topic)) == 2
         finally:
