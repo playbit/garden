@@ -123,6 +123,13 @@ if __name__ == "__main__":
             require(digest(profile / "disk.img") == original, "Store copy differs")
             prepare(profile, images)
             upload(profile, sys.argv[2], original)
+    elif len(sys.argv) == 3 and sys.argv[1] == "cold":
+        payload = None
+        if sys.argv[2] == "trial":
+            files = [Path("_build/linux-pi5/selector") / name for name in assets[:2]]
+            header_data = [[p.stat().st_size, digest(p)] for p in files]
+            payload = json.dumps(header_data).encode() + b"\n" + b"".join(p.read_bytes() for p in files)
+        subprocess.run(upgrade.remote("cold-" + sys.argv[2]), input=payload, check=True)
     elif len(sys.argv) == 2 and sys.argv[1] in ("a", "b", "restore"):
         subprocess.run(upgrade.remote("shared-" + sys.argv[1]), check=True)
     elif ((len(sys.argv) == 5 and sys.argv[1] == "review") or
@@ -133,4 +140,4 @@ if __name__ == "__main__":
             review(profile, *sys.argv[2:5], sys.argv[5] if len(sys.argv) == 6 else None)
     else:
         raise SystemExit("Expected stage SOURCE_BANK IMAGE_A IMAGE_B, a, b, restore, "
-                         "review BANK UART PROGRAM or adopt BANK UART PROGRAM TOKEN")
+                         "cold trial|enable|cancel|retry|retain|status, review BANK UART PROGRAM or adopt BANK UART PROGRAM TOKEN")

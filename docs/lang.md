@@ -1822,9 +1822,12 @@ array queue from crowding out a later local-only queue. A transferable
 queue whose buffer does not fit its arena starts in Bedrock.
 Programs that receive Input events reserve an additional 256 entries
 for that queue (62 KiB including entry headers). Exhaustion ends the
-cell. A coroutine's frame is the size of its root's, taken from the
-cell's RAM at `spawn coro` and kept after the coroutine ends for that root's
-next `spawn coro`. RAM refused for a frame ends the cell.
+cell. Native G runs the entry on the cell's machine stack. Each spawned
+task slot [takes a machine stack](../lang/native/coro.c) on first use
+and reuses it across generations. The [compiler](../src/sys/compiler/program.g)
+uses the largest required task size in the program. The C backend keeps
+a frame of the root's size for reuse by that root. RAM refused for a
+stack or frame ends the cell.
 
 ### Channels across cells
 
@@ -2270,8 +2273,11 @@ which reads the clock, 1.3 µs where it takes 5 ns
 
 ### Scheduler
 
-A FIFO run queue dispatches fixed-size coroutine frames by tag. Direct calls
-that suspend are inlined state machines. When all coroutines wait, the
+A FIFO run queue schedules coroutines. A direct call runs on the
+caller's coroutine even when it can suspend. Native G saves the
+[machine context](../lang/native/context.S) at a switch and resumes
+with the call chain intact. The C backend expands suspending calls
+into the root's state machine. When all coroutines wait, the
 scheduler dispatches completion-queue events to their channels, waiting
 spawns or loan owners and issues `WAIT` if needed, no later than the soonest deadline a
 `select` waits until. Spawn and loan completion are also checked between
