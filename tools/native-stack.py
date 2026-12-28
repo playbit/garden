@@ -33,6 +33,9 @@ POINTERS = {
     "cell_scrub_call": [],
 }
 
+# The assembly that moves the stack pointer to another stack, or back.
+MOVES = {"_start", "app_private_scrub", "app_switch", "cell_scrub_call"}
+
 
 def limits():
     """How often a recursive function can be on one stack."""
@@ -80,6 +83,8 @@ def read(objdump, path):
                 size = re.match(r"sp, sp, #(\w+)(, lsl #12)?", args)
                 assert size, f"{here.name}: a frame of unknown size: {line.strip()}"
                 here.frame += int(size[1], 0) << (12 if size[2] else 0)
+            elif re.match(r"w?sp, ", args) and op not in ("add", "cmp"):
+                assert here.name in MOVES, f"{here.name}: a frame of unknown size: {line.strip()}"
             elif push := re.search(r"\[sp, #-(\w+)\]!", args):
                 here.frame += int(push[1], 0)
             elif op == "blr" or op == "br" and not last.startswith(f"add {args.split()[0]},"):
