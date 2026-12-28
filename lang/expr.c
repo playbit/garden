@@ -52,9 +52,9 @@ void immutable_error(struct checker* ck, const struct place* pl) {
 }
 
 /* The value parameters whose storage the place n may lie in are written
- * through a view. Such a parameter keeps a copy of its own (lang.md 3,
- * "Data stacks"), since its caller's value must not change. A choice may
- * be either of its places. Bound: a turn moves into n, no deeper than
+ * through a view. The caller gives such a parameter a value of its own
+ * (lang/roots.c arg_copied), since the caller's must not change. A choice
+ * may be either of its places. Bound: a turn moves into n, no deeper than
  * PARSE_DEPTH_MAX. */
 static void param_keep(struct checker* ck, uint32_t n) {
     for (;;) {
