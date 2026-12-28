@@ -105,11 +105,8 @@ def metered():
 
 def program(tree, name, out):
     out.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["sh", "-ec", """
-        . _build/app.env
-        $APP_LANG build "$1" "$2" "$3/app.deps" > "$3/app.c"
-        $APP_BACKEND --direct _build/app.env "$3/app.c" "$3"
-    """, "build", tree, name, out], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", out, "--inputs", "_build/native",
+                    "--tree", tree, name + "=app.bin"], cwd=ROOT, check=True)
     return out / "app.bin"
 
 
