@@ -7530,10 +7530,11 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
 
 fn variable t ref types.Table, item types.Type -> bool = stack_record t item || instance.stack_sequence item.kind
 
--- The value of an inlined call can be copied from an address and count, but
--- a buffer of records with stacks of their own only from its header.
+-- Ask an inlined call's last expression for a header, and give a new value
+-- there its stack. A choice leaves an address and count instead, which can
+-- copy anything but a buffer of records with stacks of their own.
 fn block_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arg u32 -> bool = {
-  !split_buffer t (instance.outer t inferred[int arg]) || sequence_source tree t inferred targets writes arg
+  sequence_source tree t inferred targets writes arg || !split_buffer t (instance.outer t inferred[int arg])
 }
 
 -- An early return leaves a header, and the last expression can leave either

@@ -13,7 +13,7 @@
 -- run: a block's value lent 5 left 1, its text overwritten left past fifteen bytes
 -- run: 1 2 3 beside 9, 1 2 3 beside 9
 -- run: before a later operand 11, on a stack of the block's 41
--- run: chosen 41 11, in an initializer 11 and called 11
+-- run: chosen 41 11, a copy 52, in an initializer 11 and called 11
 -- A function that writes a parameter through a view gets a value that only
 -- it can see. Its caller makes the one copy, or passes a new value as it is.
 -- A task's function copies its own (docs/lang.md 3, "Data stacks"). So is the
@@ -105,6 +105,10 @@ fn choice n int, f (fn int -> int) -> buffer int = {
   if f n == 1 then return shared
   if n == 2 then list 4 else list 3
 }
+fn copied xs ref buffer int, f (fn int -> int) -> buffer int = {
+  let _ = f 1
+  copy xs
+}
 fn first xs slice int, n int -> int = xs[0] * 10 + xs.len
 fn began xs slice int -> int = xs[0] * 10 + xs.len
 global shared buffer int = list 1
@@ -168,5 +172,6 @@ fn main = {
   }) (mark other)) "\n"
   shared = list 1
   print "chosen " (first (choice 2 { it }) 0) " " (first (choice 1 { it }) 0)
+  print ", a copy " (mark (copied (ref row.xs) { it })) row.xs.len - 1
   print ", in an initializer " started " and called " (began (view_all { it })) "\n"
 }
