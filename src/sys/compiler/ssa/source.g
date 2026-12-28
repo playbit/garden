@@ -1790,15 +1790,19 @@ fn stack_run count int, active ref u64, need ref int -> u32 = {
   0
 }
 
-fn tuple_homes tree ref types.Source, t ref types.Table, fields slice u32, targets view u32, scopes view Scope, active ref u64, need ref int, n parse.Node, rhs_type types.Type -> bool = {
+fn tuple_homes catalog ref Catalog, tree ref types.Source, t ref types.Table, fields slice u32, targets view u32, scopes view Scope, active ref u64, need ref int, n parse.Node, rhs_type types.Type -> bool = {
   if n.kind == parse.Let && rhs_type.kind == types.Tuple && tree.nodes[int n.a].next != 0 && t.layouts[int rhs_type.plain].parts != 0 then {
     let plain = t.items[int rhs_type.plain]
     var binding = n.a
     for j in 0..int plain.count {
       let part = instance.outer t fields[int plain.first + j]
-      if t.layouts[int part.plain].shape >= placement.SIZED then {
-        targets[int binding] = take_stack scopes 0 active need
-        if targets[int binding] == 0 then return false
+      let row = t.layouts[int part.plain]
+      if row.parts != 0 then {
+        catalog.tuples = true
+        targets[int binding] = part_stacks scopes (int row.parts) active need
+      } else if row.shape >= placement.SIZED then targets[int binding] = take_stack scopes 0 active need
+      if row.parts != 0 || row.shape >= placement.SIZED then {
+        if targets[int binding] == 0 || remember catalog t part.plain == 0 then return false
       }
       binding = tree.nodes[int binding].next
     }
@@ -2278,7 +2282,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       parse.Let | parse.Assign => {
         let rhs_type = instance.outer t (binding_type t inferred n)
-        if !tuple_homes tree t fields targets scopes[0..open] active need n rhs_type then return "tuple stack capacity"
+        if !tuple_homes catalog tree t fields targets scopes[0..open] active need n rhs_type then return "tuple stack capacity"
         if n.kind == parse.Let && tree.nodes[int n.a].next == 0 && int rhs_type.plain < t.layouts.len && t.layouts[int rhs_type.plain].parts != 0 then {
           catalog.tuples = true
           if remember catalog t rhs_type.plain == 0 then return "missing tuple descriptor"
@@ -2490,10 +2494,18 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         s.path.slots[locals] = aggregate.read f s addr PTR
         s.path.slots[locals + input.LOCALS] = aggregate.read f s (aggregate.address f s addr 8) INT
       } else if inline_value t part then {
-        let size = int t.layouts[int part.plain].size
-        let dst = aggregate.slot f s size
-        if !aggregate.transfer_bytes f s dst addr size imports.clear imports.move then return "tuple field capacity"
-        s.path.slots[locals] = dst
+        let row = t.layouts[int part.plain]
+        if row.parts != 0 then {
+          let home = int targets[int binding]
+          let desc = int imports.descriptors[int part.plain]
+          put s addr
+          if home == 0 || desc < layout.FIRST || !aggregate.copy_parts f s imports.table imports.tuple_part imports.clear imports.move (imports.base + home - 1) desc 0xffffffffffffffff 0 then return "nested tuple copy capacity"
+          s.path.slots[locals] = take s
+        } else {
+          let dst = aggregate.slot f s (int row.size)
+          if !aggregate.transfer_bytes f s dst addr (int row.size) imports.clear imports.move then return "tuple field capacity"
+          s.path.slots[locals] = dst
+        }
         if owns_fields t part || owning_option t part then retain f s imports locals part.plain
       } else {
         let scalar_value = aggregate.read f s addr (if part.kind == types.Ref then PTR else representation t part.plain)
@@ -5095,6 +5107,21 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
+-- The first home of one task's result in an await of several. The parts of
+-- the results before it come first.
+fn task_home imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, task u32 -> int = {
+  var start = int targets[int id]
+  var part = int t.items[int (instance.outer t inferred[int id]).plain].first
+  var cursor = tree.nodes[int id].a
+  while cursor != task {
+    let row = t.layouts[int (instance.outer t imports.fields[part]).plain]
+    start = start + (if row.shape == placement.FIXED then int row.parts else 1)
+    part = part + 1
+    cursor = tree.nodes[int cursor].next
+  }
+  start
+}
+
 -- Await borrows a task and takes only the result. A second await
 -- observes an empty result. Scope cleanup still drops the task.
 fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, home int -> str = {
@@ -5116,8 +5143,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       } else if result.kind == types.Tuple && t.layouts[int result.plain].parts != 0 then {
         let width = inline_size imports tree t result
         let count = int t.layouts[int result.plain].parts
-        let start = int targets[int step.node]
-        if start == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
+        let start = task_home imports tree t inferred targets step.node (u32 step.phase)
+        if targets[int step.node] == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
         let dst = aggregate.slot f s (8 + width)
         if !aggregate.transfer_bytes f s dst 0 (8 + width) imports.clear imports.move then return "tuple clear capacity"
         put s (aggregate.address f s dst 8)
@@ -5129,16 +5156,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         aggregate.store_value f s dst (take s)
         put s dst
       } else if result.kind == types.Array then {
-        var start = home
-        if tree.nodes[int n.a].next != 0 then {
-          start = int targets[int step.node]
-          var cursor = n.a
-          while cursor != u32 step.phase {
-            let prev = instance.outer t inferred[int cursor]
-            if prev.kind == types.Task && (instance.outer t prev.a).kind == types.Array then start = start + 1
-            cursor = tree.nodes[int cursor].next
-          }
-        }
+        let several = tree.nodes[int n.a].next != 0
+        let start = if several then task_home imports tree t inferred targets step.node (u32 step.phase) else home
         if start == 0 then return "missing task array stack"
         put s (aggregate.home f s (imports.base + start - 1))
         if !aggregate.claim f s imports.stack 1 layout.FIRST then return "task stack capacity"
@@ -5820,7 +5839,9 @@ fn let_places t ref types.Table, tree ref types.Source, fields slice u32, inferr
   var binding = n.a
   for i in 0..int t.items[int item.plain].count {
     let part = instance.outer t fields[int t.items[int item.plain].first + i]
-    if t.layouts[int part.plain].shape >= placement.SIZED then places = places | place_run (int targets[int binding]) 1
+    let row = t.layouts[int part.plain]
+    let count = if row.shape >= placement.SIZED then 1 else int row.parts
+    if count != 0 then places = places | place_run (int targets[int binding]) count
     binding = tree.nodes[int binding].next
   }
   places

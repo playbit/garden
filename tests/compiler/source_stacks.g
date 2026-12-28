@@ -5,6 +5,7 @@ fn main = {
     borrowed i
     narrowed i
     optional i
+    awaited i
   }
   print "source stacks\n"
 }
@@ -125,4 +126,41 @@ fn optional n int = {
   if let x = d then assert n % 2 == 1 && is x[0..x.len] n else assert n % 2 == 0
   d = Some (fill 3)
   if let x = d then assert is x[0..x.len] 3 && is e[0..8] n else panic "lost"
+}
+
+fn row n int -> arr int = {
+  let b = fill n
+  copy b[0..8]
+}
+
+fn pair n int -> int, arr int = n, row n
+
+fn trio n int -> buffer int, int, arr int = fill n, n, row (n + 1)
+
+-- Takes and gives back as many stacks as an awaited trio and pair hold.
+fn both_rows n int -> int = {
+  let a = row n
+  let b = row 0
+  let c = row 0
+  let d = row 0
+  a[0] + b[0] + c[0] + d[0]
+}
+
+-- Each result of an await of several has homes of its own, and so has each
+-- part of the let, a tuple included. The later values take new ones.
+fn awaited n int = {
+  let i = spawn coro trio n
+  let j = spawn coro pair (n + 2)
+  let k = spawn coro row (n + 3)
+  let a, b, c = await i, j, k
+  let d = row 90
+  var e = fill 91
+  let g = both_rows 93
+  let h = both_rows 95
+  let p, q, r = try a
+  let _, s = try b
+  push e 1
+  let f = row 92
+  assert is p n && q == n && is r (n + 1) && is s (n + 2) && is (try c) (n + 3)
+  assert is d 90 && is e[0..8] 91 && is f 92 && g + h == 188
 }
