@@ -2364,18 +2364,26 @@ fn main = {
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
+        ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
+        ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
+        ("child_records", Path("tests/compiler/child_records.g").read_text()),
+        ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             (tree / "prelude.g").write_text(prelude)
+            if name == "packet_channel":
+                (tree / "std").mkdir()
+                (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.held_stacks.main")
-    source_cases["held_stacks"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    for name in ("held_stacks", "await_results"):
+        root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
+        source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -2419,6 +2427,16 @@ fn main = {
     # Each sequence keeps the same program path on its own disk.
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
+    # Run the C build of each. The native image built from source has to
+    # print the same lines below. The exporter has no form for the first two.
+    controls = {}
+    for name in ("packet_channel", "child_records", "held_arrays"):
+        path = Path(f"tests/compiler/{name}.g")
+        obj = suite.OUT / (name + ".control.o")
+        with obj.with_suffix(".c").open("wb") as f:
+            subprocess.run(["_build/lang", "build", path], stdout=f, check=True)
+        controls[name] = suite.markers(path, "run")
+        suite.observe(hello.link(obj, control=True), controls[name])
     target = profiles[0][0]
     receiver = model_dir / (catalog.PROMOTION + ".bin")
     receiver.write_bytes(images["channel_promotion", target])
@@ -2574,6 +2592,7 @@ fn main = {
                           "kept_channels": b"kept: true true 42\n",
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
+                          "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
@@ -2582,6 +2601,10 @@ fn main = {
                           "queued_wait": b"queued_wait: ok\n",
                           "compiler.sized": b"typed queues: 42\n",
                           "held_stacks": b"stacks: held\n",
+                          "await_results": b"".join(
+                              b"await_results: " + part + b"\n"
+                              for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
+                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",
@@ -2658,6 +2681,8 @@ fn main = {
                             expect(start, name, b"duplicate:4 clone failed")
                         if name in output:
                             expect(start, name, output[name])
+                        for line in controls.get(name, ()):
+                            expect(start, name, line.encode() + b"\n")
                         if name == "hello":
                             runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
                                 errors="replace").replace("\r\n", "\n")), name)

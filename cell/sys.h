@@ -1106,7 +1106,7 @@
  * a RAM share outside its block or size limits, or REPLICATOR while a
  * replicator lives. SYS_E_BOUNDS for a struct or names outside RAM.
  * SYS_E_NO_PROGRAM only on a bare miss from an unselected caller, before
- * reading or consuming attachments. Only this result can request preparation. */
+ * reading or consuming attachments. PROGRAM_RESOLVE asks for that program. */
 #define SYS_OP_CELL_SPAWN 35
 #define SYS_PROGRAM_MAGIC "GRNPRG4" /* version of the G binary interface trailer */
 /* Cryptographic entropy for any cell. a = output IPA, b = 1..SYS_RANDOM_MAX
