@@ -2267,19 +2267,21 @@ def qualify(model_dir, scanners):
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
 
     # C has E021 for a view of what the block itself holds or makes.
-    for tail in ("var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
-                 "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
-                 "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }"):
-        with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp)
-            (tree / "probe.g").write_text(f"""global shared arr 2 byte
+    block = """global shared arr 2 byte
 fn make n int -> arr byte = encode n
 fn view body (fn -> str) -> int = (body ()).len
-fn main = {{ print (view {{ {tail} }}) }}
-""")
+fn main = { assert (view { TAIL }) == 5 }"""
+    for text, why in [
+        *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
+            "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
+            "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
+            "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
-            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack),
-                             "a block's result outlives its storage"))
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The C compiler checks every function in the file. Reach one at
     # a time here, and expect its code and statement.

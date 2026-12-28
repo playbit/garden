@@ -9,8 +9,7 @@ type Scope = rec
   home u32,
   site u32,
   top u32,
-  floor int,
-  args int
+  floor int
 
 type Binding = rec
   prior int,
@@ -122,9 +121,10 @@ fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, 
   0
 }
 
--- A block's result can view what encloses the block. It cannot view the
--- block's parameters, what the block holds, or a value made for the result.
--- A name for a place elsewhere is refused with them if the result converts.
+-- A block's result can view what encloses the block, but not what the block
+-- holds, nor a value made for the result. If the value converts to a view, a
+-- parameter or a reference in the block counts as held there. One that is a
+-- view already can come from a parameter: fn T -> T can return it.
 fn escapes e ref Expansion, tree ref types.Source, t ref types.Table, scope Scope, source u32, converts bool -> bool = {
   var id = source
   var n = types.operand tree id
@@ -142,8 +142,7 @@ fn escapes e ref Expansion, tree ref types.Source, t ref types.Table, scope Scop
   if n.kind != parse.Name then return !refers
   let slot = tree.refs[int n.token]
   if slot <= 0x80000000 then return false
-  let ordinal = (lookup e scope slot).ordinal
-  ordinal > scope.floor && (converts || !refers || ordinal <= scope.args)
+  (lookup e scope slot).ordinal > scope.floor && (converts || !refers)
 }
 
 -- Mark the synthetic let with its binding in c. A value parameter
@@ -219,7 +218,6 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
     params = formal.next
     signature = param.b
   }
-  scope.args = e.bindings[scope.last].ordinal
   let body = child e scope code false
   let want = instance.result t callee
   let kind = (instance.outer t want).kind
