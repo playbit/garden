@@ -231,7 +231,7 @@ def check_projects(tmp):
         assert said in log, log[-3000:]
     subprocess.run([BUILD / "storeverify", owner], check=True, stdout=subprocess.DEVNULL)
     stamp = struct.pack("<QQ", int(private[:16], 16), int(private[16:], 16))
-    escaped = b"".join(bytes([255, b - 253]) if b >= 253 else bytes([b]) for b in stamp)
+    escaped = b"".join(bytes([255, b - 252]) if b >= 252 else bytes([b]) for b in stamp)
     assert b"Weather station" in wire and b"Clock" not in wire and escaped not in wire
     print("fspeer: empty and seeded projects matched, missing ancestor withheld, Clock stayed private")
 

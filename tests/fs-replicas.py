@@ -262,7 +262,7 @@ def story(tmp, programs, *, stops=None, **options):
     rows = ends[0][0]
     # Clock stays with Alice: neither its name nor its writer was ever on a link.
     a, b = re.search(r"fspeer: author (\d+) (\d+)", private).groups()
-    writer = b"".join(bytes([255, c - 253]) if c >= 253 else bytes([c]) for c in struct.pack("<QQ", int(a), int(b)))
+    writer = b"".join(bytes([255, c - 252]) if c >= 252 else bytes([c]) for c in struct.pack("<QQ", int(a), int(b)))
     assert b"Fahrenheit" in alice.sent
     assert b"Clock" not in alice.sent + ben.sent and writer not in alice.sent + ben.sent
     assert any("display is file" in row for row in rows) and any("README".encode().hex() in row for row in rows), rows

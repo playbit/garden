@@ -614,8 +614,9 @@ def output(log, expected, main_bounds=None, *, control=False):
 
 def test(case, compile, row):
     path = OUT / (case.name + ".in")
-    args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
-    p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
+    command = ["_build/lang", "check"] if case.check_only else [EXPORT, "--program"]
+    p = subprocess.run([*command, *case.args, *([] if case.check_only else [path])],
+                       capture_output=True, text=True)
     if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
         return "unsupported"

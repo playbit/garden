@@ -40,21 +40,25 @@ returns a binary or a diagnostic per root.
 
 ### 1. Check without emitting
 
-Extract the remaining checks and metadata from [emission](../lang/emit.c).
-Start with the [validation walk](../tests/compiler/late.c) and
-[`prepare_program`](../lang/run.c). Visit each concrete instance once per
-program. Preserve entry and transfer checks, diagnostics and their sites,
-program and argument identities, direct requirements, blob limits and
-asset inventories. Compare valid programs and refusals before deleting
-the duplicate checks. A successful check makes no promise that a
-particular target has room for the binary.
+Done. [`prepare_program`](../lang/run.c) makes every check of a program
+and leaves what a backend or a caller reads. Its last pass is a
+[walk](../lang/program.c) that visits each concrete instance once.
 
-Remove discarded C output from whole-tree checks, [assets](../lang/main.c),
-[sharing](../lang/share.c) and [review](../apps/source_review.h).
-Check the branching example and the simplified filesystem, including
-sharing a closure and checking a proposed merge. Keep checking unused
-definitions when a whole tree was requested. Retain independent Source
-admission. Never install a binary just because a compiler returned it.
+```mermaid
+flowchart LR
+    T[Program in a tree] --> P["prepare_program: types, stacks, coroutines, last checks, hashes"]
+    P -->|refused| D[Diagnostics]
+    P -->|yes or no| W[Tree check, sharing, review]
+    P -->|blob slots| A[Asset inventory]
+    P -->|identities, direct requirements| R["lang check SRC NAME FILE"]
+    P -->|checked program| B[C or native backend]
+```
+
+A diagnostic about the program belongs in the walk. The emitter reports only
+its own limits. A successful check makes no promise that a particular target
+has room for the binary. Source admits each program with the same function.
+Never install a binary just because a compiler returned it.
+[Time and memory](measurements/check-without-emission.md)
 
 ### 2. Boot the compiler from a clean checkout
 
@@ -578,9 +582,8 @@ flowchart LR
   [build_result](../cell/build_cache.h) carries the identity, version,
   executable length, SHA-256 B, Bedrock declaration and up to 64 edges.
   `BUILD_CODE` names a child P. `BUILD_CONTENT` pins exact bytes by B.
-  The [host probe](../tests/compiler/export.c) prints P and the boot hash
-  followed by these direct references with diagnostic names. Run
-  `_build/native/export --dependencies src tests.prog_spawn.main`.
+  `_build/lang check src tests.prog_spawn.main /dev/stdout` prints P and the
+  boot hash followed by these direct references with diagnostic names.
 - [Offline selection](system.md#booting-a-staged-system-offline) can
   retain the checked edges alongside each approved result. For each P
   follow the chosen child's own edges, deduplicate cycles and verify
@@ -861,13 +864,20 @@ writable view in the body. `copy_parameters` runs only for tasks, the program
 and functions that initializers call. Check the emitted copies as well as the
 answers in [borrowed](../lang/test/build_borrowed_args.g) and
 [written arguments](../lang/test/build_written_args.g). An inlined call has no
-stack for its result: its value lies where the body named it. The caller copies
-such an argument as soon as it is evaluated (`settle_value`), before a later
-operand can change it or take the stack it lies on. Include a
+stack for its result: its value lies where the body named it. An argument, a
+view parameter of another inlined call, a task's argument, printed text, a loop,
+a record's slice field and a part of a tuple can be such a value, a slice of
+one or a choice of several (`lending.places`). It is copied as soon as it is
+evaluated (`settle_value`), before a view or a later operand can change the
+original or take the stack it lies on. A record of a fixed size is copied when
+a slice of it is passed or its text printed. What an inlined call's parameter
+borrows keeps its stack until the statement that reads the call's result ends.
+[Inlined views](../lang/test/build_inlined_views.g) and
+[values](../tests/compiler/inlined_values.g) check each. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
-Include the [late validation](../tests/compiler/late.c)
-that currently uses C emitter state. Feed the existing SSA builder
+Include the [last checks](../lang/program.c) of a program. Feed the
+existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback
 test before extending the path to applications.
 
