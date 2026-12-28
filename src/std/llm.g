@@ -8,8 +8,9 @@
 -- A system message comes first, if at all, and the last message before a
 -- Go is the user's. What is said cannot be changed, and nothing is said
 -- between a Go and its Done. Failed ends the conversation, and so does a
--- reader that closes: the model's program has gone. Dropping the Chat ends
--- it from the other side, whatever the model was doing.
+-- reader that closes: the model's program has gone, or it stopped waiting
+-- for a program that takes no events, after 30 s in sys.llm. Dropping the
+-- Chat ends it from the other side, whatever the model was doing.
 
 -- The bytes of a message that one Say carries at most: a Turn is one
 -- message on a Channel, of 4,000 bytes.
@@ -53,7 +54,8 @@ fn open models wchan Open -> opt Chat = {
 }
 
 -- Say one message. False when the conversation has ended. Its events then
--- hold a Done with the reason, unless the model's program has gone.
+-- hold a Done with the reason, unless the model's program has gone or they
+-- had no room for it.
 fn say c ref Chat, role Role, t str -> bool = {
   var off = 0
   loop {

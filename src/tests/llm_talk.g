@@ -86,15 +86,21 @@ fn refuses models wchan std.llm.Open = {
 -- The first conversation of main's is open and idle: three more fill the
 -- cell. Dropping one while it queues, while the engine reads it and while
 -- its answer is written frees its place, and the others go on. The next one
--- opened takes the place of the one being read before the engine looks.
+-- opened takes the place of the one being read before the engine looks. A
+-- program with no room for its refusal holds up no one.
 fn queues models wchan std.llm.Open = {
+  use std.llm
   var reading = asks (clone models) "hold"
   waits (ref reading) 0
   let queued = asks (clone models) "never"
   var last = asks (clone models) "last"
   waits (ref last) 2
-  var fifth = try std.llm.open (clone models)
+  var fifth = try llm.open (clone models)
   failed (ref fifth) "4 conversations are open already"
+  let turns, incoming = channel llm.Turn 1
+  let outgoing, events = channel llm.Event 1
+  assert send outgoing llm.Loading
+  assert send models llm.Open { incoming, outgoing }
   drop queued
   var other = asks (clone models) "other"
   waits (ref other) 2
@@ -121,6 +127,8 @@ fn queues models wchan std.llm.Open = {
   waits (ref after) 0
   piece (ref after) "2after\n"
   done (ref after) 1
+  drop turns
+  drop events
   print "llm_talk: dropped conversations gave their places back\n"
 }
 

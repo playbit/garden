@@ -219,8 +219,9 @@ fn hear s int, me ref Me -> bool = select {
   }
 }
 
--- An event of slot s's conversation. A conversation that closes before its
--- Done tells that the llm cell has gone.
+-- An event of slot s's conversation. Home takes its events as they come, so
+-- a conversation that closes before its Done tells that the llm cell has
+-- gone.
 fn took s int, event opt std.llm.Event -> bool = {
   use std.llm
   let q = ref slots[s]

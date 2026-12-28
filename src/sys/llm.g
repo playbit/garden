@@ -81,12 +81,17 @@ fn main boot rchan Grant = {
 }
 
 -- Each conversation opened given a place and a coroutine that hears it,
--- which its task keeps: a free place's has returned.
+-- which its task keeps: a free place's has returned. The events come from
+-- the program that opens it, so a refusal waits for no room in them.
 fn accept opens rchan std.llm.Open, wake wchan int = {
   for var o in opens {
     let k = freeplace ()
     if k < 0 then {
-      let _ = send o.events (failed "4 conversations are open already")
+      let refusal = failed "4 conversations are open already"
+      select {
+        send o.events refusal _ => { }
+        default => { }
+      }
     } else {
       serial = serial + 1
       places[k] = Place { id = serial, events = Some (clone o.events) }
