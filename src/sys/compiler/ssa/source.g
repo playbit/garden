@@ -1412,9 +1412,7 @@ fn inlined_scope scopes slice Scope, node u32 -> int = {
 
 -- The value of a return from an inlined call is read after its statement and
 -- its block have ended. Keep every stack that the value can lie on.
-fn hold_return scope ref Scope, active u64 = {
-  scope.held = scope.held | (active ^ scope.before)
-}
+fn hold_return scope ref Scope, active u64 = { scope.held = scope.held | active ^ scope.before }
 
 fn array_message t ref types.Table, port types.Type -> bool = {
   let item = instance.outer t port.a
