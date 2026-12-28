@@ -418,9 +418,11 @@ fn crowded = {
   let _ = recordfinish ""
   assert fs.retention.reserve () < 0
   let d = std.fs.blobinfo 4096 5 6 (sha256 "not here")
-  fs.peer.lacks = sha256 d
+  assert !fs.peer.expect d && fs.peer.needed (sha256 d) && fs.peer.needed (sha256 d) && fs.peer.needs.len == 1
   assert fs.peer.expect d && fs.peer.unstored
   fs.peer.unstored = false
+  fs.peer.settled ()
+  assert !fs.peer.expect d
   for i in 0..filled {
     for p in 0..16 { store piece (p * 4096) (i * 16 + p + 1) }
     assert recorddrop (sha256 piece) >= 0
