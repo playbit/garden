@@ -6,6 +6,7 @@ fn main = {
     narrowed i
     optional i
     awaited i
+    picked i
   }
   print "source stacks\n"
 }
@@ -65,6 +66,19 @@ fn early n int = {
 }
 
 fn pass n int, body (fn int -> buffer int) -> buffer int = body n
+
+-- An expanded function can itself return early.
+fn pick n int, f (fn int -> bool) -> buffer int = {
+  if f n then return fill n
+  third (n + 1)
+}
+
+fn picked n int = {
+  let a = pick n { it % 2 == 0 }
+  let b = fill 7
+  assert is a (n + n % 2) && is b 7
+}
+
 fn both n int, a buffer int, b buffer int = { assert is a (n + 1) && is b 6 }
 
 fn word n int -> arr byte = {
