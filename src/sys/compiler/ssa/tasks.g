@@ -378,6 +378,8 @@ fn offer_array f ref Func, s ref Builder, symbol int, stride int, selecting bool
   true
 }
 
+-- A select may have filled the array's place from a deep private
+-- channel, so a receive activates it without clearing.
 fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let ty = op.imm % input.TYPE_RADIX
   if op.id == input.SEND_ARRAY || op.id == input.SELECT_ARRAY then {
@@ -385,7 +387,11 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   }
   let schema = take s
   let length = s.extra[s.count]
-  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX % input.TYPE_RADIX) (-1) then return false
+  let home = op.imm / input.TYPE_RADIX % input.TYPE_RADIX
+  if op.id == input.RECV_ARRAY then {
+    put s (aggregate.home f s (home - 1))
+    if !aggregate.claim f s p.stack 1 op.ty then return false
+  } else if !aggregate.stack f s p op.ty home (-1) then return false
   let dst = take s
   let result = p.table.types[op.ty]
   let direct = op.ty == ty
