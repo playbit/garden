@@ -9,7 +9,7 @@ fn draw g ref std.wgpu.Gpu, target std.paint.sdr.Target, name arr 32 byte, id u3
   store placements 0 scene.Placement { id, 4*64, 19*64 }
   store placements 12 scene.Placement { id, 38*64, 26*64 }
   paint.begin g (paint.Screen { 64,32,1 }) rounds[0..0]
-  scene.list.glyphrun g None (-1) name (paint.Clip { 0,0,64,32,0 }) 0 0 20 weight 0xFFFFFFFFFFFFFFFF 0 target.view { placements }
+  scene.list.glyphrun g None (-1) name (paint.Clip { 0,0,64,32,0 }) 0 0 20 1 weight 0xFFFFFFFFFFFFFFFF 0 target.view { placements }
   paint.part g target.view
   assert paint.sdr.capture g target dst
 }
