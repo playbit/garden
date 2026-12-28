@@ -200,6 +200,8 @@ python3 tools/native-build.py --tree src --out _build/programs tests.hello.main 
 Each root leaves `ROOT.bin` or `ROOT.err`, never both. The command exits
 0 if all were built, 1 if any was refused and 2 if the VM or the driver
 failed. After a failure a root that had not finished has neither file.
+A VM that [stalls before Bedrock is up](vzrun.md#8-the-time-port) has done
+nothing yet, so the driver starts another, twice at most.
 `--inputs` selects the target by its descriptor, runtime page and
 ordered objects. The web build uses the same Mac VM.
 
