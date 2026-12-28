@@ -1309,12 +1309,16 @@ fn float_bits value float, ty int -> u64 = {
 -- Each statement releases its temporaries. On block exit
 -- the result can still read a local stack, even through a call
 -- or a scalar projection. Only the departing locals are retired.
+-- An inlined call's scope has its block's node, which returns name, and
+-- the stack of the binding that the call initializes, if it does.
 type Scope = rec
   before u64,
   owned u64,
   held u64,
   result u16,
-  wide bool
+  wide bool,
+  node u32,
+  home u32
 
 -- A sequence constructed for an argument lasts through
 -- the statement. Its stack belongs to no local binding.
@@ -1335,7 +1339,7 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
         if scopes.len == 0 then return 0
         let scope = ref scopes[scopes.len - 1]
         scope.owned = scope.owned | mask
-        if binding != 0 && u32 scope.result == binding then scope.held = mask
+        if binding != 0 && u32 scope.result == binding then scope.held = scope.held | mask
       }
       if copy need <= i then need = i + 1
       return u32 (i + 1)
@@ -1360,7 +1364,7 @@ fn sequence_tail tree ref types.Source, node u32 -> u32 = {
 -- Preserve the callee until discovery reaches this operand.
 -- A whole result keeps its header after copying to our stack.
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, node u32 -> bool = {
-  let id = sequence_tail tree node
+  let id = lend_home tree targets node 0
   if id == 0 then return false
   let actual = types.operand tree id
   let unwrapped = actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Try && optional_array t (instance.outer t inferred[int actual.a])
@@ -1377,17 +1381,39 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
 }
 
 -- A function's result comes from its last expression or from a return. The
--- arms of a choice share one stack, which its caller then copies.
-fn sequence_result tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, scopes view Scope, active ref u64, need ref int, arms ref buffer Write, pending ref int, node u32 -> str = {
-  let tail = sequence_tail tree node
-  let kind = tree.nodes[int tail].kind
-  if kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
-    let home = take_stack scopes TEMPORARY active need
+-- caller copies it from the callee's stack. The arms of a choice share one.
+-- An inlined call has no caller: its result goes to the binding's stack, home.
+-- Without one, hold_return keeps the result's stack for the statement.
+fn sequence_result tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, scopes view Scope, active ref u64, need ref int, arms ref buffer Write, pending ref int, node u32, binding u32 -> str = {
+  var home = binding
+  if home == 0 && sequence_choice tree (sequence_tail tree node) then {
+    home = take_stack scopes TEMPORARY active need
     if home == 0 then return "data stack capacity"
-    pending = sequence_arms tree t inferred targets writes arms (copy pending) tail home
+  }
+  if home != 0 then {
+    pending = sequence_arms tree t inferred targets writes arms (copy pending) node home
     if copy pending < 0 then return "unsupported sequence result"
-  } else if !sequence_source tree t inferred targets writes tail then return "unsupported sequence result"
+  } else if !sequence_source tree t inferred targets writes node then return "unsupported sequence result"
   ""
+}
+
+fn sequence_choice tree ref types.Source, node u32 -> bool = {
+  let kind = tree.nodes[int node].kind
+  kind == parse.If || kind == parse.IfLet || kind == parse.Match
+}
+
+-- The scope of the inlined call that a return leaves.
+fn inlined_scope scopes slice Scope, node u32 -> int = {
+  for i in 0..scopes.len {
+    if scopes[scopes.len - i - 1].node == node then return scopes.len - i - 1
+  }
+  -1
+}
+
+-- The value of a return from an inlined call is read after its statement and
+-- its block have ended. Keep every stack that the value can lie on.
+fn hold_return scope ref Scope, active u64 = {
+  scope.held = scope.held | (active ^ scope.before)
 }
 
 fn array_message t ref types.Table, port types.Type -> bool = {
@@ -1815,7 +1841,7 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
     if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending n.b home
   }
   if encoding tree tree.nodes[int n.b] then push writes Write { n.b, home | ADDRESS }
-  if instance.stack_sequence rhs_type.kind then pending = sequence_arms tree t inferred targets writes arms pending n.b home
+  if instance.stack_sequence rhs_type.kind && (tree.nodes[int n.b].kind == parse.Block || sequence_choice tree n.b) then pending = sequence_arms tree t inferred targets writes arms pending n.b home
   pending
 }
 
@@ -1957,7 +1983,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
   let branch_start = statement_end + 2
-  let next_arm = statement_end + 3
+  let return_end = statement_end + 3
+  let next_arm = statement_end + 4
   var scopes = buffer Scope
   var open = 0
   var active = (u64 1 << u64 (copy need)) - 1
@@ -1966,7 +1993,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   var pending = 0
   let output = instance.result t functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
-    let why = sequence_result tree t inferred targets writes scopes[0..open] active need arms pending body
+    let why = sequence_result tree t inferred targets writes scopes[0..open] active need arms pending body 0
     if why.len != 0 then return why
   }
   var initializer = u32 0
@@ -2001,13 +2028,19 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       continue
     }
+    if id == return_end then {
+      depth = depth - 1
+      let call = inlined_scope scopes[0..open] tree.nodes[stack[depth]].d
+      hold_return (ref scopes[call]) active
+      continue
+    }
     if id >= statement_end then {
       let scope = scopes[open - 1]
       if id == next_arm then {
         scopes[open - 1].held = scope.held | active
         active = scope.before
       } else if id == statement_end then active = scope.before | scope.owned else {
-        if !scope.wide then active = active ^ scope.owned | scope.held
+        active = (if scope.wide then active else active ^ scope.owned) | scope.held
         open = open - 1
       }
       continue
@@ -2093,7 +2126,12 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         }
         if n.kind == parse.Block then {
           var scope = Scope { before = active }
-          if targets[id] != 0 then {
+          if n.d == u32 id then {
+            scope.node = n.d
+            scope.home = targets[id] & ADDRESS - 1
+            if targets[id] != 0 then push writes Write { n.d, ADDRESS }
+            targets[id] = 0
+          } else if targets[id] != 0 then {
             let loan = t.loans[int targets[id] - 1]
             scope.result = loan.local
             scope.wide = loan.wide && loan.last_local >= loan.first_closed
@@ -2354,8 +2392,17 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         depth = instance.save stack depth (int n.a)
       }
       parse.Return => {
-        if n.a != 0 && instance.stack_sequence (instance.outer t inferred[int n.a]).kind then {
-          let why = sequence_result tree t inferred targets writes scopes[0..open] active need arms pending n.a
+        let value = instance.outer t inferred[int n.a]
+        var home = u32 0
+        if n.d != 0 && (instance.stack_sequence value.kind || stack_record t value) then {
+          let call = inlined_scope scopes[0..open] n.d
+          if call < 0 then return "missing inline scope"
+          home = scopes[call].home
+          depth = instance.save stack depth id
+          depth = instance.save stack depth return_end
+        }
+        if n.a != 0 && instance.stack_sequence value.kind then {
+          let why = sequence_result tree t inferred targets writes scopes[0..open] active need arms pending n.a home
           if why.len != 0 then return why
         }
         depth = instance.save stack depth (int n.a)
@@ -6958,6 +7005,10 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   for i in 0..s.top {
     let frame = ref s.frames[s.top - i - 1]
     if !frame.inlined || frame.index != int id then continue
+    if instance.stack_sequence (instance.outer t inferred[int id]).kind && writes[int id] & ADDRESS == 0 then {
+      let data, length = aggregate.counted f s (take s)
+      putwide s data length
+    }
     if !release f s imports tree t locals frame.exit (capture_size t inferred[int id]) captures then return "inline cleanup"
     inlinepath f s frame
     finish f s JUMP 0 0 0
@@ -7357,15 +7408,31 @@ fn binds_payload tree ref types.Source, n parse.Node -> bool = {
 -- binding of one retains it and every move out clears its live flag.
 fn owning_option t ref types.Table, item types.Type -> bool = optional_handle t item || optional_record t item || item.kind == types.Optional && (instance.outer t item.a).kind == types.Task
 
+-- Tell each inlined call whose result node is that its returns give a header,
+-- as its last expression does, and on which stack. Zero leaves that open.
+-- Without the mark both give data and length.
+fn lend_home tree ref types.Source, targets view u32, node u32, home u32 -> u32 = {
+  let tail = sequence_tail tree node
+  var id = node
+  while id != tail {
+    let n = tree.nodes[int id]
+    if n.d == id then targets[int id] = home | ADDRESS
+    id = n.b
+    while tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
+  }
+  tail
+}
+
 -- Collect sequence results of blocks and branches in reverse evaluation
 -- order. All of its calls copy to the same binding before leaving
 -- the arm, so later calls cannot overwrite the selected sequence.
 -- An arm that leaves control flow never initializes the binding.
+-- An inlined call can end at a return, which then initializes it.
 fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
   var branch = id
   var end = before
   loop {
-    branch = sequence_tail tree branch
+    branch = lend_home tree targets branch home
     let n = tree.nodes[int branch]
     if n.kind == parse.Match then {
       var arm = n.b
@@ -7377,7 +7444,6 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
       break
     }
     if n.kind != parse.If && n.kind != parse.IfLet then {
-      if end == before && branch == id then return before
       end = instance.save arms end Write { branch, home }
       break
     }
@@ -7391,8 +7457,8 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   }
   var pending = before
   for i in before..end {
+    let a = Write { lend_home tree targets arms[i].node home, home }
     if (instance.outer t inferred[int arms[i].node]).kind == types.Never then continue
-    let a = Write { sequence_tail tree arms[i].node, home }
     let leaf = types.operand tree a.node
     if leaf.kind == parse.Name then {
       push writes Write { a.node, home | ADDRESS }

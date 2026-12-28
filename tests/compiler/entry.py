@@ -2576,7 +2576,7 @@ fn main = {
                           "kept_channels": b"kept: true true 42\n",
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
-                          "return_choices": b"18 1\n21 23 1\n22 23 0\n",
+                          "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
