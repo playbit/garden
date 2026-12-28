@@ -2168,8 +2168,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if op == input.PRINT then {
           var value = n.b
           while value != 0 && tree.nodes[int value].next != 0 {
-            let ty = inferred[int value]
-            if (instance.borrows t ty || variable t (instance.outer t ty)) && !settle_values catalog tree t inferred targets writes active need value true then return "data stack capacity"
+            let ty = instance.outer t inferred[int value]
+            if (instance.borrows t inferred[int value] || inline_array ty.kind || variable t ty) && !settle_values catalog tree t inferred targets writes active need value true then return "data stack capacity"
             value = tree.nodes[int value].next
           }
         }
