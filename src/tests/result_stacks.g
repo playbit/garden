@@ -127,15 +127,14 @@ fn twice n int -> buffer int, buffer int = {
   b, b
 }
 
-fn some n int -> opt buffer int, buffer int, int = {
+fn pair n int -> buffer int, int = {
   let b = fill n
-  if n % 2 == 0 then return None, b, n
-  Some b, b, n
+  b, n
 }
 
-fn through n int -> opt buffer int, buffer int, int = {
-  let a, b, k = some n
-  a, b, k
+fn numbered n int -> buffer int, int = {
+  let b, k = pair n
+  b, k
 }
 
 fn tuples n int = {
@@ -144,12 +143,9 @@ fn tuples n int = {
   push b 2
   push b 3
   assert a.len == 9 && b.len == 10 && is a[0..8] n && is b[0..8] n && a[8] == 1 && b[8] == 2
-  var d, e, k = through n
-  push e 4
-  assert k == n && e.len == 9 && is e[0..8] n
-  if let x = d then assert n % 2 == 1 && is x[0..x.len] n else assert n % 2 == 0
-  d = Some (fill 3)
-  if let x = d then assert is x[0..x.len] 3 && is e[0..8] n else panic "lost"
+  var c, k = numbered n
+  push c 4
+  assert k == n && c.len == 9 && is c[0..8] n
 }
 
 fn with n int, body (fn int -> buffer int) -> buffer int = {

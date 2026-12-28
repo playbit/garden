@@ -1,12 +1,12 @@
--- A call to a function with a block is expanded in place. What it borrows
--- lasts through the call, and what the block returns early has an owner.
+-- The cases of tests.result_stacks that the checked exporter cannot describe.
 fn main = {
   for i in 0..100 {
     early i
     borrowed i
     narrowed i
+    optional i
   }
-  print "block stacks\n"
+  print "source stacks\n"
 }
 
 fn fill n int -> buffer int = {
@@ -28,6 +28,8 @@ fn third n int -> buffer int = {
   fill n
 }
 
+-- A call to with is expanded in place. What it borrows lasts through the
+-- call, and what its block returns early has an owner.
 fn with n int, body (fn int -> buffer int) -> buffer int = {
   let own = fill 9
   let b = body n
@@ -102,4 +104,25 @@ fn narrowed n int = {
   let o = if n % 2 == 0 then Some (third n) else None
   let a = chosen o
   assert is a (if n % 2 == 0 then n else 7)
+}
+
+fn some n int -> opt buffer int, buffer int, int = {
+  let b = fill n
+  if n % 2 == 0 then return None, b, n
+  Some b, b, n
+}
+
+fn through n int -> opt buffer int, buffer int, int = {
+  let a, b, k = some n
+  a, b, k
+}
+
+-- A tuple with an option of a buffer.
+fn optional n int = {
+  var d, e, k = through n
+  push e 4
+  assert k == n && e.len == 9 && is e[0..8] n
+  if let x = d then assert n % 2 == 1 && is x[0..x.len] n else assert n % 2 == 0
+  d = Some (fill 3)
+  if let x = d then assert is x[0..x.len] 3 && is e[0..8] n else panic "lost"
 }
