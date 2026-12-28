@@ -52,9 +52,7 @@ elements. A `Head` is 64 bytes with one slice, here of 64 bytes.
 
 The runtime still reads a table of each type's layout. It now reads it once
 for a buffer, then places each element's slices in a loop. A short slice
-needs nothing, since its bytes came with the element. When the compiler
-builds from source, a push no longer clears an element that the pushed value
-then overwrites.
+needs nothing, since its bytes came with the element.
 
 ## Not worth its size: a copy for each type
 
