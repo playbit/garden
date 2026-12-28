@@ -6026,7 +6026,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             }
           }
           if ty < 0 || ty == input.STR then depth = schedule_value t inferred stack depth body inferred[int step.node] else depth = schedule stack depth body s.count (ty == input.UNIT)
-        } else if s.path.current != 0 && ty < 0 then {
+        } else if s.path.current != 0 && ty < 0 && !stack_record t (instance.outer t inferred[int step.node]) then {
           let base = take s
           let issue = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred step.node output_type) base true
           if issue.len != 0 then return issue

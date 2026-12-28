@@ -200,7 +200,7 @@ def scale():
 
 
 def layouts():
-    for name in ("layouts", "inline_returns", "return_choices", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
+    for name in ("layouts", "inline_returns", "return_choices", "match_records", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "tuple_backing", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
                  "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
