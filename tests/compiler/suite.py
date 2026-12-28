@@ -452,8 +452,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
-        "ride_cases: ok": (2, 4, 6, 7, 8, 8, 9, 10, 11, 10, 11, 13, 15, 2, 16, 17) if control else
-                          (14, 16, 18, 20, 21, 21, 23, 24, 25, 24, 25, 27, 29, 14, 31, 32),
+        "ride_cases: ok": (2, 4, 6, 7, 8, 8, 9, 10, 11, 10, 11, 13, 15, 2, 16, 18, 18, 18, 19, 20, 21, 22) if control else
+                          (15, 17, 19, 21, 22, 22, 24, 25, 26, 25, 26, 28, 30, 15, 32, 34, 34, 34, 35, 36, 37, 38),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
         "actors: 3 results, sum 60": (2, 2, 3),
