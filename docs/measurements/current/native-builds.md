@@ -3,8 +3,8 @@
 ## Outside Garden, M4 Pro
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
-in 4.43 s at the median, on a loaded Mac. All 359 programs took 37.6 s
-with one job and 10.9 s with eight. One Home needs a VM of over 1,536 MiB.
+in 4.43 s at the median, on a loaded Mac. The 359 roots of `src/`, nine
+of them refused, took 37.6 s with one job and 10.9 s with eight. One Home needs a VM of over 1,536 MiB.
 [Dec 27, minimal compiler VM](../native-seed.md)
 
 ## Raspberry Pi 5
