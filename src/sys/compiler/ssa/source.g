@@ -2218,7 +2218,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if n.kind == parse.Multi then {
           var part = n.a
           while part != 0 {
-            if !settle_values catalog tree t inferred targets writes active need part false then return "data stack capacity"
+            if addressed t (instance.outer t inferred[int part]) && !settle_values catalog tree t inferred targets writes active need part false then return "data stack capacity"
             part = tree.nodes[int part].next
           }
         }
@@ -2231,7 +2231,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             ordinal = if part.kind == parse.Named then targets[int field] else ordinal + 1
             if ordinal == 0 || ordinal > plain.count then return "missing field position"
             let value = if part.kind == parse.Named then part.a else field
-            if (instance.borrows t fields[int (plain.first + ordinal - 1)] || !variable t (instance.outer t inferred[int value])) && !settle_values catalog tree t inferred targets writes active need value true then return "data stack capacity"
+            let item = instance.outer t inferred[int value]
+            if (instance.borrows t fields[int (plain.first + ordinal - 1)] || addressed t item && !variable t item) && !settle_values catalog tree t inferred targets writes active need value true then return "data stack capacity"
             field = part.next
           }
         }
@@ -2337,7 +2338,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         var param = t.items[int callee.signature].a
         while value != 0 {
           let lent = instance.borrows t t.items[int param].a
-          if !settle_values catalog tree t inferred targets writes active need value lent then return "data stack capacity"
+          if (lent || addressed t (instance.outer t inferred[int value])) && !settle_values catalog tree t inferred targets writes active need value lent then return "data stack capacity"
           value = tree.nodes[int value].next
           param = t.items[int param].b
         }
@@ -7907,6 +7908,10 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
 
 fn variable t ref types.Table, item types.Type -> bool = stack_record t item || instance.stack_sequence item.kind
 
+-- Whether a value is the address of its bytes, which a later operand can
+-- change. A fixed array's is too, but inline_result captures it.
+fn addressed t ref types.Table, item types.Type -> bool = variable t item || inline_value t item && !inline_array item.kind
+
 -- Ask an inlined call's last expression for a header, and give a new value
 -- there its stack. A choice leaves an address and count instead, which can
 -- copy anything but a buffer of records with stacks of their own.
@@ -7930,7 +7935,7 @@ fn names_place tree ref types.Source, t ref types.Table, inferred slice u32, id 
   let item = instance.outer t inferred[int id]
   let sized = variable t item || item.kind == types.Optional && variable t (instance.outer t item.a)
   let n = tree.nodes[int id]
-  if n.kind == parse.Block then return n.c == id && (sized || inline_value t item && !inline_array item.kind)
+  if n.kind == parse.Block then return n.c == id && addressed t item
   n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy && sized && !instance.stack_sequence item.kind
 }
 

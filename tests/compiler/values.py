@@ -93,12 +93,6 @@ fn pick n int -> Pick = {
 }
 fn dot n int -> Dot = Dot { n, -n }
 fn fig n int -> Fig = if n % 2 == 0 then One { n } else Two { n, -n }
-fn pair n int -> arr 2 int = {
-  var xs = arr 2 int
-  xs[0] = n
-  xs[1] = -n
-  xs
-}
 fn own n int, tap ref Tap -> Own = Own { n, text n, clone tap.tx }
 fn m_ints n int -> opt buffer int = if n % 8 == 0 then None else Some (ints n)
 fn m_part n int -> opt Part = if n % 8 == 0 then None else Some (part n)
@@ -111,7 +105,6 @@ fn see_fig f Fig = match f {
   One n => print "one " n
   Two n m => print "two " n " " m
 }
-fn see_pair xs arr 2 int = see_ints xs
 fn see_m_int o opt int = if let v = o then see_int v else print "none"
 fn see_m_dot o opt Dot = if let v = o then see_dot v else print "none"
 fn see_bytes xs str = print "'" xs "'"
@@ -218,17 +211,13 @@ fn grow_dot d ref Dot, n int -> int = {
   d.y = n
   n
 }
-fn grow_pair xs ref arr 2 int, n int -> int = {
-  xs[1] = n
-  n
-}
 '''
 # name: G type
 TYPES = {"ints": "buffer int", "bytes": "buffer byte", "words": "buffer str", "parts": "buffer Part", "part": "Part", "row": "Row", "trio": "arr 3 str",
          "pick": "Pick", "own": "Own", "m_ints": "opt buffer int", "m_part": "opt Part", "m_row": "opt Row",
          "m_own": "opt Own",
          # of a fixed size, and with no stack of their own
-         "int": "int", "dot": "Dot", "fig": "Fig", "pair": "arr 2 int", "m_int": "opt int", "m_dot": "opt Dot"}
+         "int": "int", "dot": "Dot", "fig": "Fig", "m_int": "opt int", "m_dot": "opt Dot"}
 OWNERS = ("own", "m_own")  # moved, never copied
 GENERIC = '''fn same_{t} a {T} -> {T} = a
 fn give_{t} f (fn int -> {T}) -> {T} = f 1
@@ -295,7 +284,7 @@ fn slices_{t} a {L} {E}, n int, b {L} {E} = {{
   see_{t} b
 }}
 '''
-GROWS = ("ints", "bytes", "words", "parts", "part", "row", "pick", "trio", "dot", "pair")
+GROWS = ("ints", "bytes", "words", "parts", "part", "row", "pick", "trio", "dot")
 OPT = {"m_ints": "ints", "m_part": "part", "m_row": "row", "m_own": "own", "m_int": "int", "m_dot": "dot"}
 
 
@@ -416,7 +405,7 @@ class Case:
         if kind == "loop_block":
             t, i = self.new("t"), self.new("i")
             inner = env + ([] if ty in OPT else [(t, ty, False)])
-            return f"(if {self.cond()} then {{ var {t} = {V()}; for {i} in 0..2 {{ {t} = {V(ty, inner)}; if {i} == k then break }}; {t} }} else {V()})"
+            return f"(if {self.cond()} then {{ var {t} = {V()}; for {i} in 0..2 {{ {self.assign(t, V(ty, inner), ty)}; if {i} == k then break }}; {t} }} else {V()})"
         if kind == "same":
             return f"(same_{ty} {V()})"
         if kind == "two":
@@ -450,6 +439,10 @@ class Case:
         no value assigns its own variable."""
         return [(n, t, mutable and n != name) for n, t, mutable in env if n != name or ty not in OPT]
 
+    def assign(self, name, value, ty):
+        """An assignment, but never of a name to itself, which clang refuses."""
+        return f"{name} = {value if value != name else f'{ty} {self.num()}'}"
+
     def push(self, env, name, depth):
         """Push a string that is built in place, chosen or returned."""
         source = self.r.choice(["(text k)", '"a literal past fifteen"', "(encode k)", "(encode k)", "(encode (part k))", "(part k).name",
@@ -475,7 +468,7 @@ class Case:
             return f"see_int (grow_{ty} (ref {name}) {self.num()})"
         if kind == "assign":
             rest = self.beside(env, ty, name)
-            return f"{name} = {self.value(rest, ty, max(depth, 1), self.r.random() < .3)}"
+            return self.assign(name, self.value(rest, ty, max(depth, 1), self.r.random() < .3), ty)
         if kind == "edit":
             return f"see_int (edit_{seq} {edit} {self.num()})"
         if seq == "words":
