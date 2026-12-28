@@ -333,6 +333,7 @@ fn settled = {
   trim needs
   answered = 0
   forgone = false
+  unstored = false
 }
 
 type Stage = rec start Frame, bytes buffer byte
@@ -391,7 +392,6 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       } else if result == fs.Unavailable && asks (ref r) then return r else if result == fs.Full || result == fs.Busy || result == fs.Unavailable then {
         print "fspeer: no room yet for group " stage.start.index "\n"
         r.op = BLOCKED
-        unstored = false
       } else if result != fs.Ok then {
         print "fspeer: refused group " stage.start.index "\n"
         r.op = REFUSED
