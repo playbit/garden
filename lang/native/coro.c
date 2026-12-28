@@ -202,7 +202,7 @@ static uint32_t earliest(void) {
     return first;
 }
 
-/* Dispatches since the last look at the clock, while some task sleeps. */
+/* Turns since the last look at the clock, while some task sleeps. */
 enum { CLOCK_EVERY = 16 };
 static uint32_t unclocked;
 
@@ -216,6 +216,13 @@ static void wake_due(int64_t now) {
         tasks[first].chosen = tasks[first].timer;
         ready(first);
     }
+}
+
+/* Tasks that wake each other, or a stream of events, must yield to
+ * deadlines. */
+static void look(void) {
+    if (sleepers && ++unclocked == CLOCK_EVERY)
+        wake_due(app_monotime());
 }
 
 static uint32_t index_of(int64_t h);
@@ -369,15 +376,17 @@ extern uint64_t app_stack_kept;
 void            app_stack_give(uint64_t slots);
 void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t);
 
+/* The running task has taken a message from another cell since its turn
+ * began. */
+static bool taken;
+
 static void dispatch(void) {
     for (;;) {
         notices();
         bool external = pulls(!runnable.first);
-        /* Tasks that wake each other, or a stream of events, must yield to
-         * deadlines. The clock costs an exit, so look now and then. After
-         * a push no task can run, and doze reads the clock with its WAIT. */
-        if (!pushed_count && sleepers && ++unclocked == CLOCK_EVERY)
-            wake_due(app_monotime());
+        /* After a push no task can run, and doze reads the clock. */
+        if (!pushed_count)
+            look();
         if (runnable.first)
             break; /* Whatever has arrived since waits for its turn. */
         if (!pushed_count && cell_event_peek(0))
@@ -387,6 +396,7 @@ static void dispatch(void) {
         else
             deadlock();
     }
+    taken = false;
     uint32_t old = current;
     tasks[old].kept = app_stack_kept;
     current = pop(&runnable);
@@ -394,6 +404,19 @@ static void dispatch(void) {
     app_stack_kept = tasks[current].kept;
     if (current != old)
         app_switch(&tasks[old].regs, &tasks[current].regs);
+}
+
+/* A task whose peer keeps up finds a message each time it asks, and never
+ * waits. Before it takes another, let the tasks that can run go first. */
+static void turn(void) {
+    if (!taken)
+        return;
+    taken = false;
+    look();
+    if (!runnable.first)
+        return;
+    ready(current);
+    dispatch();
 }
 
 bool app_canceled(void) {
@@ -1445,6 +1468,7 @@ static void channel_event(const struct sys_event* e) {
 }
 
 static void consume(struct channel* ch) {
+    taken = true;
     if (ch->events && ch->events->count)
         advance(ch->events);
     else if (ch->count_in) {
@@ -1700,6 +1724,7 @@ static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
 
 int64_t app_recv(int64_t rx, uint64_t* word) {
     check_word(rx, RX);
+    turn();
     int status = try_recv(rx, word);
     if (status >= 0)
         return status;
@@ -1954,6 +1979,8 @@ static int try_message(struct offer a) {
 static int64_t choose(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
+    if (!me->fallback) /* With a default a select never suspends. */
+        turn();
     do {
         uint64_t before = readiness;
         me->deadline = 0;
