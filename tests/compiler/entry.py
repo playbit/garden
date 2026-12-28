@@ -26,14 +26,14 @@ RELEASES = set("""
     array_select array_send buffer_param buffer_record buffer_ref_copy build_arr build_buffer build_lend_some
     build_move build_trim build_trim_return build_type_names byte_loop byte_results bytes_grow cap_kind
     channel_bytes channel_options channel_record channel_replace channel_retire choice_name compiler.bytes
-    compiler.messages compiler.multi compiler.packets compiler.ssa copy_records dead_copy
-    each_row encode_argument encode_block_iter event_enum event_fixed event_lost event_scalar event_tag
-    generic_buffer grow grow_arms grow_calls grow_closed grow_copy grow_copy_trim grow_disjoint grow_held
-    grow_index grow_init grow_iterable grow_length grow_loop grow_nested grow_outer grow_param grow_rebind
-    grow_replace grow_scalar grow_scope guest index_scene mail_batch matrix_push maybe_pack memio_dyn
-    memory_atomic model.tests.llm_gguf.main model.tests.llm_tok.main opt_array opt_bytes opt_call opt_encode
-    packed_empty packed_end packed_for packed_inbox packed_lost packed_owned packed_queued packed_recv
-    packed_result receive_again record_append record_buffer_call record_entry record_iterator record_pending
+    compiler.messages compiler.multi compiler.packets compiler.ssa copy_records dead_copy each_row
+    encode_argument encode_block_iter event_enum event_fixed event_lost event_scalar event_tag generic_buffer
+    grow grow_arms grow_calls grow_closed grow_copy grow_copy_trim grow_disjoint grow_held grow_index
+    grow_init grow_iterable grow_length grow_loop grow_nested grow_outer grow_param grow_rebind grow_replace
+    grow_scalar grow_scope guest index_scene mail_batch matrix_push maybe_pack memio_dyn memory_atomic
+    model.tests.llm_gguf.main model.tests.llm_tok.main opt_array opt_bytes opt_call opt_encode packed_empty
+    packed_end packed_for packed_inbox packed_lost packed_owned packed_queued packed_recv packed_result
+    receive_again record_append record_buffer_call record_entry record_iterator record_pending ride_cases
     rows_replace sel_block sel_later sel_name sel_optname sequence_length sequence_print sequence_project
     sequence_return sized_bind sized_direct sized_msg sized_offer sized_order sized_select split_messages
     split_raw_return split_send splitbuf_assign splitbuf_copy splitbuf_ctor splitbuf_local splitbuf_param
