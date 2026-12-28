@@ -787,7 +787,9 @@ ssh rpi5.local 'sudo reboot'
 ```
 
 `enable` requires a second page flip on the trial, matching firmware
-and both adopted images, and a direct recovery return. Use `cold cancel`
+and both adopted images, and a direct recovery return with marker 74.
+An ordinary failure followed by a clean exit from the retained image
+carries 71 and cannot qualify the selector. Use `cold cancel`
 to disarm an unfinished trial. On an enabled installation, the ordinary
 boot starts a small independent Linux kernel with the other cores still
 parked in firmware. The selector mounts firmware read-only. It uses

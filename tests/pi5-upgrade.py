@@ -129,7 +129,14 @@ dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
         assert decision(guarded, 0) == (pi.selector.name, 73)
         assert decision(guarded, 73) == (old.name, 71)
         assert decision(guarded, 71) == ("pi-os", 0)
-        assert decision(pi.once(pi.selector, None), 0) == (pi.selector.name, 71)
+        qualification = pi.once(pi.selector, None)
+        assert decision(qualification, 0) == (pi.selector.name, 74)
+        assert decision(qualification, 74) == ("pi-os", 0)
+        # Power loss after presentation, then a failed ordinary boot.
+        # A clean exit from the retained bank still has tryboot=1.
+        _, after_failure = decision(adopted, 0)
+        _, after_return = decision(adopted, after_failure)
+        assert after_return != pi.qualification_reset
         for arg in (71, 72, 73):
             assert decision(trial, arg) == decision(pi.recovery(), arg) == ("pi-os", 0)
 

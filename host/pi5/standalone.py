@@ -407,10 +407,14 @@ def stage_shared():
 
 
 # The firmware consumes tryboot before starting the kernel. A plain reset
-# retains arg1. A deliberate Garden exit requests tryboot, where all three
+# retains arg1. A deliberate Garden exit requests tryboot, where all
 # nonzero markers select Pi OS. Never chain two fallback attempts.
 trial_reset = 72
 default_reset = 73
+# A later failed ordinary boot can reach the retained image with 71.
+# Its clean exit must never qualify an earlier selector trial.
+qualification_reset = 74
+selector = boot / "garden-selector"
 
 
 def recovery():
@@ -442,9 +446,14 @@ def defaults():
 
 def once(image, current):
     result = original.read_bytes() + b"\n[all]\n"
-    for arg in (marker, trial_reset, default_reset):
+    resets = (marker, trial_reset, default_reset)
+    target = trial_reset if current else marker
+    if image == selector:
+        resets += (qualification_reset,)
+        target = qualification_reset
+    for arg in resets:
         result += f"[boot_arg1={arg}]\nset_reboot_arg1=0\n[all]\n".encode()
-    return result + boot_case(image, 0, trial_reset if current else marker, True)
+    return result + boot_case(image, 0, target, True)
 
 
 def shared_review(image, current):
@@ -510,9 +519,6 @@ def shared_action(action):
         print("Next boot: shared Garden", name.upper())
     else:
         raise SystemExit("Unknown shared action")
-
-
-selector = boot / "garden-selector"
 
 
 def guarded(retained):
@@ -599,7 +605,7 @@ def cold_action(action):
             "Selector changed")
     if action == "enable":
         require(not protected and pending == trying and armed(ticket, expected)
-                and (dt / "arg1").read_bytes() == marker.to_bytes(4, "big")
+                and (dt / "arg1").read_bytes() == qualification_reset.to_bytes(4, "big")
                 and (dt / "tryboot").read_bytes() == (1).to_bytes(4, "big"),
                 "Return from a successful selector trial first")
         publish(trial, recovery())
