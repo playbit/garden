@@ -1375,6 +1375,30 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
   true
 }
 
+-- Each arm of a function's result leaves its value where it lies. The
+-- return keeps the stack of the one that was chosen.
+fn sequence_result tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, body u32 -> bool = {
+  var rest = buffer u32
+  push rest body
+  var next = 0
+  while next < rest.len {
+    let id = sequence_tail tree rest[next]
+    next = next + 1
+    let n = tree.nodes[int id]
+    if n.kind == parse.Match then {
+      var arm = n.b
+      while arm != 0 {
+        push rest tree.nodes[int arm].b
+        arm = tree.nodes[int arm].next
+      }
+    } else if n.kind == parse.If || n.kind == parse.IfLet then {
+      push rest n.c
+      push rest n.b
+    } else if (instance.outer t inferred[int id]).kind != types.Never && !sequence_source tree t inferred targets writes id then return false
+  }
+  true
+}
+
 fn array_message t ref types.Table, port types.Type -> bool = {
   let item = instance.outer t port.a
   item.kind == types.Array && stride_of t item != 0
@@ -1933,14 +1957,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   var pending = 0
   let output = instance.result t functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
-    let tail = sequence_tail tree body
-    let kind = tree.nodes[int tail].kind
-    if kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
-      let home = take_stack scopes[0..open] TEMPORARY active need
-      if home == 0 then return "data stack capacity"
-      pending = sequence_arms tree t inferred targets writes arms pending tail home
-      if pending < 0 then return "unsupported sequence result"
-    } else if !sequence_source tree t inferred targets writes tail then return "unsupported sequence result"
+    if !sequence_result tree t inferred targets writes body then return "unsupported sequence result"
   }
   var initializer = u32 0
   var initializing = root
@@ -5660,8 +5677,8 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
 }
 
 -- A data stack goes back when the value on it is dead. marks holds the
--- places that were filled where a statement or a block began, at the index
--- of the step that ends it. SETTLED releases none.
+-- places that were filled where a statement, a block or a condition began,
+-- at the index of the step that ends it. SETTLED releases none.
 const SETTLED u64 = 0xffffffffffffffff
 
 fn note_filled marks ref buffer u64, index int, filled u64 = {
@@ -5808,6 +5825,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   while depth > 0 {
     depth = depth - 1
     let step = stack[depth]
+    let before = filled_before marks depth
     if step.node == 0 then {
       if step.phase <= -2 then {
         if s.path.current == 0 then continue
@@ -5839,7 +5857,6 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       let keep = step.phase % input.BINDINGS
       let save = capture_size t (u32 (step.phase / input.BINDINGS))
       if !release f s imports tree t locals keep save captures then return "drop capacity"
-      let before = filled_before marks depth
       let result = u32 (step.phase / input.BINDINGS)
       let settled = depth < 2 || result == 0 || scalar (instance.outer t result).kind < 0
       if !settled && !aggregate.idle f s imports.idle (s.filled & (s.filled ^ before)) then return "stack release"
@@ -5871,7 +5888,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if ty != input.UNIT then { let _ = take s }
         if s.failed != 0 || s.count != -1 - phase then return "invalid runtime statement result"
       }
-      let kept = filled_before marks depth | let_places t tree imports.fields inferred targets step.node
+      let kept = before | let_places t tree imports.fields inferred targets step.node
       if entry == 0 && !aggregate.idle f s imports.idle (s.filled & (s.filled ^ kept)) then return "stack release"
       continue
     }
@@ -6063,6 +6080,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Binary | parse.If | parse.IfLet => {
         let logical = token.kind == lex.And || token.kind == lex.Or
         if phase == 0 then {
+          if n.kind == parse.If && (instance.outer t inferred[int n.a]).kind == types.Bool then note_filled marks depth s.filled
           depth = instance.save stack depth Step { step.node, 1 }
           if n.kind == parse.Binary && !logical && enum_tag tree (instance.outer t inferred[int n.a]) == 0 then depth = instance.save stack depth Step { n.b, 0 }
           depth = instance.save stack depth Step { n.a, 0 }
@@ -6081,6 +6099,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         } else if phase == 1 then {
           let fixed = entry == 0 && inline_value t (instance.outer t inferred[int step.node])
           if ty < 0 && !fixed then return "unsupported runtime branch result"
+          if !aggregate.idle f s imports.idle (s.filled & (s.filled ^ before)) then return "stack release"
           let condition = instance.outer t inferred[int n.a]
           let subject, length = test_value f s imports t condition (n.kind == parse.IfLet)
           if subject < 0 then return "unsupported option"
@@ -6139,9 +6158,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           s.top = instance.save s.frames s.top Frame { }
           loophead f s s.frames[s.top - 1] 0 lastset (int writes[int step.node])
           depth = instance.save stack depth Step { step.node, 3 }
+          note_filled marks depth s.filled
           depth = instance.save stack depth Step { step.node, 2 }
           if n.kind == parse.Loop then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else depth = instance.save stack depth Step { n.a, 0 }
         } else if phase == 2 then {
+          if !aggregate.idle f s imports.idle (s.filled & (s.filled ^ before)) then return "stack release"
           if s.path.current != 0 then {
             let cond = take s
             looptest f s s.frames[s.top - 1] cond

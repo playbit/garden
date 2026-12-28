@@ -2348,6 +2348,7 @@ fn main = {
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
+        ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2557,6 +2558,7 @@ fn main = {
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
+                          "one_stack": b"one stack\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",

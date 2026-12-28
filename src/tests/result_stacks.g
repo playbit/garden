@@ -9,7 +9,6 @@
 -- run: result_stacks: blocks
 -- run: result_stacks: assigned
 -- run: result_stacks: waiting
--- run: result_stacks: tight
 -- run: result_stacks: ok
 
 const TURNS int = 100
@@ -34,8 +33,6 @@ fn main = {
   print "result_stacks: assigned\n"
   for i in 0..TURNS { waiting i }
   print "result_stacks: waiting\n"
-  tight ()
-  print "result_stacks: tight\n"
   print "result_stacks: ok\n"
 }
 
@@ -235,26 +232,3 @@ fn waiting n int = {
   let c = try await t
   assert is a[0..a.len] n && b.len == 9 && is b[0..8] n && c.marks.len == 8 && c.marks[7] == n + 7
 }
-
-fn hold gate rchan int, n int -> int = {
-  let b = fill n
-  let _ = recv gate
-  assert is b[0..b.len] n
-  0
-}
-
--- The global, the list and the tasks leave two stacks for a chain of results.
-fn tight = {
-  let close, gate = channel int
-  var all = buffer task int
-  for i in 0..HELD { push all (spawn coro hold (clone gate) i) }
-  yield ()
-  for i in 0..12 {
-    let a = third i
-    assert is a[0..a.len] i
-  }
-  for i in 0..12 { assert (third i)[0] == i }
-  drop close
-}
-
-const HELD int = 60
