@@ -2538,7 +2538,7 @@ fn main = {
             if left == "ask":
                 assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
             if left == "compiler.grants":
-                assert "grants: GPU" in log and "grants: client" in log, log[-1600:]
+                assert "grants: GPU" in log and "grants: conversation" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]

@@ -1131,7 +1131,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell Bedrock boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
-| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home a Channel to it. |
+| Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home the right to open conversations with it. |
 | Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
 
 This offscreen run replays clicks and captures the resulting frames.
@@ -2271,7 +2271,8 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vault_bench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
-| The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers on each client Channel without model weights. [Run recipe](../src/tests/llm_probe.g) |
+| Conversations with a model | `./run.sh incognito=1 _build/tests/llm_talk.g.bin` runs `sys.llm`'s conversations and queue in a second cell with a scripted engine, without a GPU or weights. It covers growth, refusals, dropping a conversation at each stage and one that stops reading, which takes 30 s. |
+| The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers each conversation without model weights. [Run recipe](../src/tests/llm_probe.g) |
 | The llm cell's device | `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/wgpu_limits.g.bin` asks for the adapter's limits and `subgroups`, writes a 1 GiB storage buffer with `writebuffer`, timed, and sums each MiB with `subgroupAdd` over one binding of the whole buffer. Add `wgpu=null` to check the encodings without a GPU, at the 128 MiB the default limits allow. [Run recipe and expected output](../src/tests/wgpu_limits.g) |
 | The llm cell's model | Boot `llm_gguf` beside `fs=` on a store that holds the model's blob. It parses the GGUF's header from the blob constant and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's tokenizer | Boot `llm_tok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
@@ -3901,15 +3902,16 @@ _build/garden halt -n llmstore
 A prompt's line is `tools/qwen4/q4 tok <file> < <text>`, and q4's answer
 `Q4_CHUNK=1024 Q4_TOKFILE=<ids> Q4_IDS=1 tools/qwen4/q4 gen <file> 64`.
 
-`tests.llm_ask` asks the llm cell itself, in Home's place: init gives it
-Home's grants, the cell's Channel among them. It sends three asks at once,
-which the cell answers in turn: a short one of Home's kind, one of 2,724
-tokens whose message spans three Text records, and the short one with
-max_tokens 8. It cancels six batches of four queued asks before loading completes,
-exercises replacement of two asks, then requests one token
-from a conversation longer than 8,192 tokens. It fills the context with one token
-per digit, submits an 8 MiB word, checks both refusals and gets a token
-from the next ask. It prints each
+`tests.llm_ask` talks with the llm cell itself, in Home's place: init gives
+it Home's grants, the writer that opens conversations among them. It fills
+the cell with conversations and drops them, six times, before loading completes.
+Then it has three at once, which the cell answers in turn: a short one of
+Home's kind, one of 2,724 tokens whose message spans three Says, and the
+short one with 8 tokens at most. The first goes on with a second message.
+Next come one token from a conversation longer than 8,192 tokens, a
+context filled with one token per digit and an 8 MiB word, both refused.
+Last it drops conversations while they queue, while the engine reads them
+and while it writes, and the ones after them are answered. It prints each
 answer's text and its Done.
 
 ```sh
@@ -3924,13 +3926,13 @@ To exercise Home's streaming and repair loop without model weights, boot
 Home with `tests.home_stream` as the llm cell, import the source tree and
 submit a request from an unselected new thread. During the fixture's open
 fence, `garden src show thread-2-work app.thread2.helper` reads its first
-definition. The fixture then sends a type error and waits for cancellation.
+definition. The fixture then sends a type error and waits for Home to drop the conversation.
 The repair should commit `app.thread2.main` to the thread and leave a short
 reply in chat. Follow up with `inspect the code` to verify the model receives
 the current body of main. Use the new thread's number in both names.
 For the cancellation case, submit `hold for discard`, discard that thread
 after its helper appears, and submit a new request from main. The fixture
-reports cancellation and answers the new thread while the helper stays
+reports the dropped conversation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
 ### Waiting for a file to change

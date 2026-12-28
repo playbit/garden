@@ -211,12 +211,12 @@ static int64_t ap_control, ap_selection;  /* AP's SEND to KVR and RECV from owne
  * ends of the Channels it serves, each until it is sent to its holder. */
 static int64_t vault = NONE, vault_port, to_vault, ap_vault, home_vault, fs_vault_pending;
 static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem grant */
-/* The llm cell (docs/llm_plan.md, cell/llm.h): its cell, init's end of
- * its boot Channel, on which every grant goes, Home's end of its Channel
- * to the cell until Home's boot carries it (send_home_boot), and its end
- * of its Channel to the GPU's cell until its grant carries it (start_gpu,
+/* The llm cell (docs/llm_plan.md, cell/llm.h): its cell, SEND on the
+ * Channel programs open conversations with it on, Home's clone of that
+ * until Home's boot carries it (send_home_boot), and its end of its
+ * Channel to the GPU's cell until its grant carries it (start_gpu,
  * start_llm). */
-static int64_t llm_cell = NONE, to_llm, home_llm, llm_gpu;
+static int64_t llm_cell = NONE, llm_models, home_llm, llm_gpu;
 static int64_t home_peer; /* the peer port of a boot whose peer= names Home */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Only that launch owns it. */
@@ -424,7 +424,8 @@ static int64_t tell(
     }
     int64_t  caps[2] = { cap, 0 };
     uint32_t n = cap == 0 ? 0 : 1;
-    int      split = (kind == SYS_BOOT_CLIENT || kind == SYS_BOOT_GPU_CELL) && cap != 0;
+    int      split = (kind == SYS_BOOT_CLIENT || kind == SYS_BOOT_GPU_CELL) && cap != 0
+                  && flags != SYS_BOOT_CLIENT_LLM;
     if (split) {
         caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
@@ -2490,7 +2491,7 @@ static void start_clipboard(void) {
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
- * the vault's control channel, the llm cell's channel and the peer port.
+ * the vault's control channel, the llm cell's writer and the peer port.
  * A packaged Home gets the reader at start. A source Home holds the
  * checked private reader and waits for Input after these grants. */
 static void send_home_boot(int64_t mine, int64_t end, int direct) {
@@ -2789,56 +2790,20 @@ static void start_vault(void) {
     say_cell(vault, "is the vault: the unlock source and compartment Channels");
 }
 
-/* A grant to the llm cell on its boot Channel (struct llm_grant): end, an
- * end of a Channel with SEND and RECV, goes as a clone with SEND and one
- * with RECV in the slots of the kind and is dropped. 0, or the error with
- * end dropped all the same. */
-static int64_t llm_grant(int64_t kind, int64_t end) {
-    struct llm_grant g = { .kind = kind };
-    if (kind == LLM_GRANT_GPU)
-        g.gputx.tag = g.gpurx.tag = 1;
-    else
-        g.tx.tag = g.rx.tag = 1;
-    int64_t caps[2] = {
-        cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
-        cell_cap_clone(end, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
-    };
-    int64_t r = caps[0] < 0 ? caps[0] : caps[1] < 0 ? caps[1] : 0;
-    if (r == 0)
-        r = cell_msg_send(to_llm, &g, sizeof g, caps, 2, 0);
-    if (r < 0) {
-        if (caps[0] > 0)
-            drop(caps[0]);
-        if (caps[1] > 0)
-            drop(caps[1]);
-    }
-    drop(end);
-    return r < 0 ? r : 0;
-}
-
-/* Home's Channel to the llm cell: the cell's end in a CLIENT grant, which
- * replaces the client it had, as after Home's restart, and Home's end in
- * home_llm until its boot carries it (send_home_boot). Depth half the
- * queue, as Home's Channel to the gateway (start_gateway). An llm cell
- * that has ended takes none, nor one whose boot Channel is closed or
- * full: Home then starts without the Channel, and the run goes on, as
- * after role_ended. */
+/* Home's right to open conversations with the llm cell, a clone in home_llm
+ * until its boot carries it (send_home_boot). When the cell has ended, Home
+ * starts without it. */
 static void llm_client(void) {
-    int64_t end;
-    if (to_llm == 0)
+    if (llm_models == 0)
         return;
-    if (pair_of(SYS_CHANNEL_DEPTH / 2, &home_llm, &end) < 0)
-        fail("CHANNEL_CREATE");
-    if (llm_grant(LLM_GRANT_CLIENT, end) < 0) {
-        drop(home_llm);
-        home_llm = 0;
-        SAY("init: the llm cell took no client: Home has no Channel to it\n");
-    }
+    home_llm = cell_cap_clone(llm_models, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    if (home_llm < 0)
+        fail("Home's clone of the llm cell's Channel");
 }
 
 /* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
- * (start_gpu), and with a home Home's Channel, each a struct llm_grant on
- * its boot Channel, before Home starts. Its model is a blob constant, which
+ * (start_gpu) and the reader of the conversations opened with it, in one
+ * struct llm_grant, before Home starts. Its model is a blob constant, which
  * the start places as any program's (place_blobs): a store without the
  * blob, or a start Bedrock refuses as busy, starts no cell, as start_binary
  * says, and the role is gone, as after role_ended: Home starts with no
@@ -2846,24 +2811,36 @@ static void llm_client(void) {
  * the role's slot once the plain binaries have started. */
 static void start_llm(void) {
     int64_t child;
-    to_llm = boot_channel(&child);
+    int64_t mine = boot_channel(&child);
     start_binary(llm_cell, 0, child, ROLE_LLM);
     if (cell_of(llm_cell) == NULL) {
-        drop(to_llm);
+        drop(mine);
         drop(llm_gpu);
-        to_llm = llm_gpu = 0;
+        llm_gpu = 0;
         return;
     }
-    if (llm_grant(LLM_GRANT_GPU, llm_gpu) < 0)
-        fail("the llm cell's Channel to the GPU's cell");
+    int64_t opens;
+    llm_models = cell_channel_create(
+        LLM_OPENS_DEPTH,
+        SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+        SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+        &opens);
+    if (llm_models < 0)
+        fail("CHANNEL_CREATE");
+    const struct llm_grant g = { .opens.tag = 1, .gputx.tag = 1, .gpurx.tag = 1 };
+    int64_t                caps[3] = {
+        opens,
+        cell_cap_clone(llm_gpu, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
+        cell_cap_clone(llm_gpu, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE)
+    };
+    if (caps[1] < 0 || caps[2] < 0 || cell_msg_send(mine, &g, sizeof g, caps, 3, 0) < 0)
+        fail("the llm cell's grant");
+    drop(mine);
+    drop(llm_gpu);
     llm_gpu = 0;
     if (home_cell != NONE)
         llm_client();
-    say_cell(
-        llm_cell,
-        home_cell != NONE
-            ? "is the llm cell: the GPU and Home's Channel"
-            : "is the llm cell: the GPU's Channel");
+    say_cell(llm_cell, "is the llm cell: the GPU and the Channel for conversations");
 }
 
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
@@ -6359,8 +6336,8 @@ static void role_ended(const struct cell* c, int64_t code) {
         to_vault = 0;
         vault = NONE;
     } else if (role == ROLE_LLM) {
-        drop(to_llm);
-        to_llm = 0;
+        drop(llm_models);
+        llm_models = 0;
         llm_cell = NONE;
     } else if (role == ROLE_HOME) {
         home_cell = NONE; /* the compositor heard GONE, as of any client */
@@ -7901,9 +7878,9 @@ static const uint8_t mount_type[32] = {
 static int64_t data_program(uint32_t role, const uint8_t code[32], const char* label) {
     /* Structural digest of rchan sys.home.Attempt. */
     static const uint8_t attempt[32] = {
-        0x2c, 0x13, 0xb8, 0xab, 0x9d, 0x56, 0xc3, 0xfd, 0xdf, 0x1a, 0x40,
-        0x73, 0x6a, 0x3c, 0x77, 0x6f, 0x07, 0x9b, 0x1f, 0x14, 0x6b, 0x33,
-        0x92, 0x60, 0x3d, 0xbd, 0x47, 0x66, 0x74, 0x9b, 0x74, 0x36
+        0x1e, 0xf2, 0x92, 0xdf, 0xcf, 0x77, 0x34, 0x15, 0x90, 0x8b, 0x16,
+        0x62, 0x3b, 0x75, 0xbd, 0xdf, 0xe8, 0x79, 0xec, 0x9b, 0x13, 0xa9,
+        0x2d, 0x1f, 0x27, 0xc7, 0xc9, 0x7c, 0x69, 0x8c, 0x1a, 0x9a
     };
     int64_t                    slot = source_role(role, code, label);
     const struct boot_program* program = binaries[slot].program;
