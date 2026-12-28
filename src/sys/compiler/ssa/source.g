@@ -271,7 +271,10 @@ fn owns_fields t ref types.Table, item types.Type -> bool = (item.kind == types.
 
 fn stack_record t ref types.Table, item types.Type -> bool = {
   if item.kind == types.Packed || optional_array t item || optional_record_stack t item then return true
-  if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Slice && int item.plain < t.layouts.len then return t.layouts[int item.plain].shape == placement.HELD
+  if item.kind == types.Fixed && int item.plain < t.layouts.len then {
+    let row = t.layouts[int item.plain]
+    return row.shape == placement.HELD && row.flags & placement.HANDLE == 0
+  }
   if item.kind != types.Named || int item.plain >= t.layouts.len then return false
   let row = t.layouts[int item.plain]
   row.state >= placement.COMPLETE && row.shape >= placement.HELD
@@ -459,7 +462,7 @@ fn handle_buffer t ref types.Table, item types.Type -> bool = {
 fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
   if (seq.kind == types.Fixed || seq.kind == types.View) && item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return 16
-  if split_buffer t seq || (seq.kind == types.View || seq.kind == types.Slice) && item.kind == types.Named && int item.plain < t.layouts.len && !owns_fields t item && t.layouts[int item.plain].shape == placement.HELD then return int t.layouts[int item.plain].size
+  if split_buffer t seq || (seq.kind == types.Fixed || seq.kind == types.View || seq.kind == types.Slice) && item.kind == types.Named && int item.plain < t.layouts.len && !owns_fields t item && t.layouts[int item.plain].shape == placement.HELD then return int t.layouts[int item.plain].size
   if nullable t item && (instance.outer t item.a).kind == types.View then return 16
   if owned_array t seq then {
     let info = t.layouts[int item.plain]
@@ -932,6 +935,8 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- context. Earlier operands must survive later side effects.
 -- The child schema check runs immediately after this value.
 -- Count the remaining arguments beyond it for capture.
+-- The slices of a held array point into its own stack. A copy of
+-- its slots alone would lose them, so it goes by address, as a record.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
@@ -1002,8 +1007,9 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       capture = formal.kind != types.Tuple && !borrowed && (later != 0 || tree.nodes[int step.node].kind == parse.Call)
     }
   }
+  let held = item.kind == types.Fixed && stack_record t item
   var base = source
-  if base == 0 || capture then {
+  if base == 0 || capture && !held then {
     base = aggregate.slot f s bytes
     if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array capture capacity"
   }
@@ -1028,7 +1034,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       _ => { return "unsupported array use" }
     }
     let block = scopes > (if parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match then 1 else 0)
-    if wide && (choice || block) && source != 0 then {
+    if wide && (choice || block) && source != 0 && !held then {
       base = aggregate.slot f s bytes
       if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
     }
@@ -3587,6 +3593,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     }
     if stack_record t item && writes[int id] > 0 && writes[int id] <= u32 input.STACKS then {
       if !place_record f s imports item (int writes[int id]) s.path.slots[local] then return "choice copy capacity"
+      if item.kind == types.Fixed then return inline_result f s imports targets tree stack t item (take s) false
       return ""
     }
     if owns_fields t item then {
@@ -4046,6 +4053,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     } else if stack_record t item then {
       if !invoke f s target (int (boot.count tree n.b)) layout.FIRST then return "call capacity"
       if home != 0 && !place_record f s imports item home (take s) then return "record call capacity"
+      if item.kind == types.Fixed then {
+        let why = inline_result f s imports targets tree stack[0..copy depth] t item (take s) false
+        if why.len != 0 then return why
+      }
     } else if inline_value t item then {
       let bytes = inline_size imports tree t item
       if bytes == 0 then return "unsupported array result"
@@ -6071,7 +6082,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           s.top = s.top - 1
           join f s s.frames[s.top]
           if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
-            if stack_record t (instance.outer t inferred[int step.node]) then continue
+            let joined = instance.outer t inferred[int step.node]
+            if stack_record t joined && joined.kind != types.Fixed then continue
             let base = take s
             let why = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred step.node output_type) base true
             if why.len != 0 then return why
