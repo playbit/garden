@@ -4,7 +4,8 @@ Garden Home answers a thread with a model that writes G. The model runs
 in a system cell, `llm`, which serves text generation to clients. Home
 runs one coroutine per thread. Each coroutine holds that thread's
 conversation, asks the cell over a Channel, and puts the G it gets back
-into the thread's session. The end state is entirely inside Garden: the
+into the thread's session. [Section 6](#6-any-program-can-use-a-model-design-not-built)
+plans the same for every program. The end state is entirely inside Garden: the
 engine in G and WGSL through `std.wgpu`, and the weights an immutable blob
 in the store, which other instances fetch by its hash.
 
@@ -302,3 +303,227 @@ five ids in the embedding and the head, beside the LoRA.
 - **Until such a model exists**, the coroutine reads the fence, and
   records for PUT, PAUSE and RESUME join `cell/llm.h` with their first
   caller.
+
+## 6) Any program can use a model (design, not built)
+
+Today Home is the llm cell's only client. This section opens models to
+every G program and lets the model run in this instance, on another of
+the person's machines, at Playbit or at a vendor. **Decided:** the
+interface is `std.llm`. The rest is a proposal, and **Guess** marks what
+needs checking.
+
+**A program is given a Channel to a model.** It names no vendor, holds no
+key and cannot tell where the model runs. What answers is a program too,
+and whoever starts the asking program chooses it.
+
+For example, I select a paragraph in the text editor and ask for a
+shorter one. Home opened the editor and gave it a writer to the model.
+The editor opens a conversation, sends the paragraph and shows the
+answer as it arrives. It works the same whether the model is on this Mac
+or a hosted one.
+
+```mermaid
+flowchart LR
+  E["text editor"] -- "Open: a conversation's<br/>two Channel ends" --> Q
+  H["Home"] -- "Open" --> Q
+  subgraph L["a model program"]
+    Q["conversations<br/>run in the order of their Go"] --> R["engine or adapter"]
+  end
+  E -- "Say, Go" --> Q
+  Q -- "Loading, Waiting, Piece, Done" --> E
+```
+
+### A conversation is a pair of Channels
+
+```g
+type Role = enum#u32 System#1 | User#2 | Assistant#3
+type Status = enum#u32 Stop#0 | Limit#1 | Failed#2
+type Turn = enum Say role Role, first bool, text buffer PART_MAX byte | Go maxtokens int
+type Event = enum Loading | Waiting ahead int | Piece text buffer PIECE_MAX byte | Done status Status, why buffer 128 byte, prompttokens int, tokens int
+
+-- What a program sends to the model's Channel, and what it keeps.
+type Open = rec turns rchan Turn, events wchan Event
+type Chat = rec turns wchan Turn, events rchan Event
+
+fn rewrite models wchan Open, passage str = {
+  var chat = try open models
+  try say (ref chat) User passage
+  try send chat.turns (Go { 512 })
+  for event in chat.events {
+    match event {
+      Loading => print "loading the model\n"
+      Waiting ahead => print ahead " ahead\n"
+      Piece text => print text
+      Done _ _ _ _ => break
+    }
+  }
+}
+```
+
+- **The only grant is a `wchan Open`.** It takes one attachment slot, and
+  its holder can clone it for a program it starts.
+- **Dropping the `Chat` cancels.** The model program is receiving on
+  `turns`, so it hears the close even while it queues or prefills. A
+  dropped event reader alone would go unnoticed until its next send
+  ([closing](mailbox.md)). Abandoned pieces go with their Channel, so
+  records need no ask id, CANCEL or Busy.
+- **A conversation only grows.** After a Done the program can send more
+  turns and another Go. It cannot edit what was said. To try again from
+  an earlier point it opens another conversation. Only the newest turn
+  is then new to the model, which is what a kept engine state and a
+  vendor's prompt cache both need.
+- **Every Go gets one Done, or the Channel closes.** `Failed` ends the
+  conversation. The program keeps its own transcript, and replays it into
+  a new conversation when the model program restarts.
+- **Messages have a fixed size and hold no Memory**, so they can cross
+  [a link](concurrency.md#61-channels-between-machines). A Piece is small
+  (`PIECE_MAX` 240 bytes) because all the Channel buffers of a cell share
+  64 KiB.
+
+Tools and images join the records with their first caller. A tool call is
+an Event and its result a Turn. The program runs the tool with its own
+grants, so a model never holds authority. The
+[graph tokens](#5-graph-tokens-design-not-built) would use the same two
+records instead of PUT, PAUSE and RESUME.
+
+### A model is a program
+
+`sys.llm` holds its template, tokenizer and engine as source and its
+weights as a blob constant. Its source hash therefore names all of them,
+where a hash of the weights leaves out how to run them. To use a model
+from a hash is to start the program with that source hash
+([Sharing a program](sharing.md)). A second family, such as Glimmer, is a
+second program. Garden needs no model registry or format of its own.
+
+| Program | Answers with | Needs |
+|---|---|---|
+| `sys.llm` | The engine in this instance | A GPU stream and the weights |
+| The same program on my other Mac | That Mac's engine, through a link | The [machines plan](machines_plan.md#placing-workers-from-g), step 4 |
+| `sys.llm.hosted` | A model Playbit runs | The AP and a signed-in account |
+| `sys.llm.claude` | Claude, with the person's API key | A path to the vendor |
+
+Models that make images or hear speech have other inputs, progress and
+results. Each gets a protocol of its own beside `std.llm` when it has a
+caller. A workflow of several models is a G program that calls them.
+
+### Who chooses
+
+**Proposed: the person chooses, through the program that hands out the
+Channel.** The desktop's source already names its optional local model
+([`sys.garden.model`](../src/sys/garden.g)), and a hosted one is chosen
+in the same place. The choice decides who reads the text and who pays, so
+the asking program should not make it silently. The desktop shows where a
+model runs before text first leaves the person's machines.
+
+The cost is that an author does not know which model answers. A program
+that depends on one can start that model program itself, if it is given
+the GPU. When two providers exist, Open can also state what a program
+requires, such as tools or staying on my machines, and a provider that
+cannot comply refuses the conversation.
+
+### The queue
+
+There is one queue per engine, because the GPU's memory is what runs out.
+A machine with two engines has two, and a hosted model queues where it
+runs.
+
+- Each conversation has at most one answer running or waiting. They run
+  in the order of their Go, as asks do today, and `Waiting` says how many
+  are ahead.
+- `sys.llm` holds four open conversations, today's `ASKS`, and refuses a
+  fifth with `Failed`. An idle conversation holds a place, so a program
+  drops one it is done with.
+- **Debt:** fairness is per conversation, so a program that opens several
+  gets several places. Clones of one writer look alike to the model
+  program. A budget or a share for each program needs a Channel for each
+  (step 21).
+- By need: interactive work ahead of batch work, several answers in one
+  GPU step, and swapping models. The 33.5 GB model loads in 25 to 33 s,
+  so swapping must group work by model.
+
+**A kept state** saves the most in a long conversation. The engine now
+prefills everything at each ask, at about 570 tokens a second. If the
+history of the last conversation stays on the GPU, its next Go prefills
+only the new turns. The cost is 21.25 KiB a token, or 170 MiB for 8,192
+tokens. Another conversation's Go replaces it. The cell keeps each
+conversation's token ids, as sampled, so it can rebuild a replaced state
+without asking the program or tokenizing an answer again.
+
+### Playbit's hosted models
+
+**Proposed: sell the G model first.** People whose machine cannot hold
+33.5 GB, and everyone running Garden in a [browser tab](web.md), have no
+local one. An author needs no server or key, since use is billed to the
+account of the person running the program.
+
+```mermaid
+flowchart LR
+  P["any program"] -- "Open" --> C["sys.llm.hosted"]
+  C -- "a stream per conversation,<br/>on the account's session" --> A["Garden AP<br/>admits, meters, limits"]
+  A --> M["the model on a rented GPU"]
+```
+
+- A conversation is one bidirectional stream of the
+  [AP session](../ap/protocol.md), as a topic or an upload is. Ending the
+  stream drops the conversation. The session has already proved the
+  account.
+- The AP counts tokens by account and refuses past a limit the person
+  set. The count is the server's. The desktop shows it.
+- **The server reads the text.** Frames between a person's own instances
+  are sealed from the relay, and these cannot be. Say so where the person
+  chooses, with how long text is kept.
+- Before a price: cost per million tokens at real load, and the time from
+  no running GPU to the first token with weights this large.
+
+### Claude and other vendors
+
+**Proposed: the person's own API key, held on the Mac.** A Mac helper
+makes the HTTPS request and `sys.llm.claude` reaches it over a port, as
+the first round reached `q4 serve`. No cell holds the key.
+
+- **Garden cannot call the API itself.** Its network path is QUIC, and
+  [std.http3](../src/std/http3.g) makes anonymous GETs only. On
+  2026-12-27 `api.anthropic.com` answered one request over HTTP/2 and
+  advertised no HTTP/3.
+- **A Claude subscription is not a route for programs.** Anthropic does
+  not let a third-party product send requests through subscription
+  credentials for its users
+  ([terms](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)).
+  Check how these terms apply to [`garden agent`](m6.md#7-garden-on-the-mac),
+  which runs the person's own Claude Code.
+- **Resale needs an agreement.** The same page bars reselling usage of
+  Claude Code. The API's commercial terms have not been read for this
+  plan.
+- **The adapter keeps what only Claude understands.** Claude's thinking
+  blocks go back unchanged with later turns, and the adapter holds them
+  while the conversation is open. **Guess:** a transcript replayed
+  without them is accepted.
+- A refusal by the vendor is a `Failed` that says so.
+
+### Steps
+
+Each step builds and runs before the next.
+
+| Step | What | Acceptance |
+|---|---|---|
+| 17 | Conversations in `std.llm` | `sys.llm` serves `Open`, and Home uses it. The supervisor makes the Channel once and clones its writer for each new Home. GLM1's records go from `cell/llm.h` and `std.llm`, which leaves init's grant. `tests.llm_ask` gives the same text, counts and statuses. Dropping a `Chat` while it queues, prefills and decodes frees its place each time, and the next conversation answers. Home shows the load while its first conversation waits. |
+| 18 | A second program | The text editor rewrites a selection. Home sends it the writer in [`text_editor.Ask`](../src/sys/text_editor.g), since its `Open` already uses all eight attachments. With an answer running in a Home thread, the editor shows one ahead, then its text. Closing the editor midway leaves Home's answers unchanged. |
+| 19 | A kept state | The second turn of a 2,830-token conversation prefills only what is new. Its ids equal those of the same ids prefilled whole, or the difference is explained. Check first that prefill can start between chunks and off a pool of four tokens. Record the time to the first token before and after. |
+| 20 | Another machine | Step 4 of the [machines plan](machines_plan.md#placing-workers-from-g), with Home and the editor unchanged. A link has eight directions, so it carries four conversations. |
+| 21 | A hosted model | On an instance with no weights and a signed-in account, the editor rewrites a selection. The account's count matches the tokens in Done. A second account's count is unchanged. Past its limit, a Go is `Failed` with the reason. Dropping a `Chat` stops the GPU's work. |
+| 22 | Claude | With the person's key, a two-turn conversation that uses a tool. The key appears in no cell's Memory, log or store. A missing key is `Failed` with the reason. |
+
+Before step 17 fixes the records, write out step 22's conversation in
+them by hand, so that Claude's tools and thinking do not force a second
+redesign.
+
+### Open questions
+
+- Whether the person's choice covers all programs or can differ by
+  program, and where a person sees and changes it.
+- What Playbit charges by, and whether an author gets a share.
+- Which GPU host serves the model. Modal
+  [trained the Glimmer adapter](measurements/llm-glimmer.md). Serving
+  there is unmeasured.
+- Whether the browser tab reaches the hosted model through the AP as
+  other instances do.
