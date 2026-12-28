@@ -7437,7 +7437,9 @@ fn push_record f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     depth = instance.save stack (copy depth) Step { base, 0 }
   } else if step.phase == 1 then {
     let stride = stride_of t seq
-    if stride == 0 || !holder.begin_push f s imports.split imports.clear stride stride then return "holder push capacity"
+    -- Any other value is copied over the whole element.
+    let cleared = if tree.nodes[int value].kind == parse.Construct then stride else 0
+    if stride == 0 || !holder.begin_push f s imports.split imports.clear stride cleared then return "holder push capacity"
     depth = instance.save stack (copy depth) Step { step.node, 2 }
     depth = instance.save stack (copy depth) Step { value, 0 }
   } else {
