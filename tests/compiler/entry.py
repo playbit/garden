@@ -2329,6 +2329,23 @@ fn main = {
 """)
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+    # No scope releases these, so nothing can have such a name.
+    nested = """type Held = rec n int, m cap Memory
+fn held n int -> opt Held = if n == 0 then None else Some Held { n, try memcreate 4096 }
+fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
+"""
+    for text in ("fn main = { let m = deep 2; assert m }",
+                 "fn main = { let _ = deep 2 }",
+                 "fn main = { for i in 0..2 { var m = deep i; if m then m = None } }",
+                 "fn test m opt opt Held -> bool = if m then true else false\nfn main = { assert (test (deep 2)) }",
+                 "fn pair -> opt opt Held, int = deep 2, 3\nfn main = { let m, n = pair (); if m then assert n == 3 }",
+                 "global kept opt opt Held\nfn main = { kept = deep 2 }",
+                 "fn main = { let t = spawn coro held 1; let m = await t; assert m }"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(nested + text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
 
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:

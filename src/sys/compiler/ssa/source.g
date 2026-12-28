@@ -2453,6 +2453,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       locals = locals + 1
       let _, offset, _ = field_layout imports tree t item (u32 (i + 1))
       let part = t.items[int imports.fields[int plain.first + i]]
+      if nested_owner t (instance.outer t part.plain) then return "unsupported nested option"
       let addr = aggregate.address f s base offset
       if t.layouts[int part.plain].shape >= placement.SIZED then {
         let home = int targets[int binding]
@@ -2599,6 +2600,7 @@ fn parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let item = t.items[int param]
     let value = storage_type t item.a
     if handle_buffer t value || owned_array t value then return "unsupported handle buffer parameter"
+    if nested_owner t value then return "unsupported nested option"
     let indirect = stack_record t value || inline_value t value && inline_size imports tree t value != 0 || supported_ref imports tree t value || sequence_ref t value || instance.stack_sequence value.kind
     let ty = representation t item.a
     if !indirect && ty <= input.UNIT || copy locals == input.PARAMETERS then return "unsupported parameter"
@@ -5695,6 +5697,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
   let port = instance.split_port tree init
   let binding = binding_type t inferred n
   let item = instance.outer t binding
+  if nested_owner t item then return "unsupported nested option"
   let channel = init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "channel"
   if port != 0 || channel then {
     var op = input.SPLIT_MAILBOX
@@ -6204,6 +6207,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if arm.a != 0 then {
             if subject.kind == types.Optional then {
               if owning_option t (instance.outer t inferred[int n.a]) then consume_owner f s tree tree.nodes[int n.a]
+              if nested_owner t (instance.outer t subject.a) then return "unsupported nested option"
               if locals == limit then return "option binding capacity"
               locals = locals + 1
               lastset[locals] = 0
@@ -6250,6 +6254,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if entry == 0 && !logical then depth = instance.save stack depth (restore locals inferred[int step.node])
           if n.kind == parse.IfLet then {
             if owning_option t condition then consume_owner f s tree tree.nodes[int n.a]
+            if nested_owner t (instance.outer t condition.a) then return "unsupported nested option"
             if locals == limit || subject == 0 then return "option binding capacity"
             locals = locals + 1
             lastset[locals] = 0
@@ -7560,6 +7565,10 @@ fn binds_payload tree ref types.Source, n parse.Node -> bool = {
 -- An option whose handle, task or record must be released once. Every
 -- binding of one retains it and every move out clears its live flag.
 fn owning_option t ref types.Table, item types.Type -> bool = optional_handle t item || optional_record t item || item.kind == types.Optional && (instance.outer t item.a).kind == types.Task
+
+-- An option that owns something in any other form, as opt opt R. Its scope
+-- would not release it, so it cannot have a name.
+fn nested_owner t ref types.Table, item types.Type -> bool = item.kind == types.Optional && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0 && !owning_option t item
 
 -- Collect sequence results of blocks and branches in reverse evaluation
 -- order. All of its calls copy to the same binding before leaving

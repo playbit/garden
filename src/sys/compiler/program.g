@@ -306,6 +306,7 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
       if t.error.len != 0 then return "unsupported application global"
       var alignment = 0
       var size = 0
+      if source.nested_owner t item then return "unsupported nested option"
       if decl.kind == parse.Persist && t.layouts[int item.plain].shape >= placement.SIZED then {
         if imports.objects == 32 then return "persistent object capacity"
         imports.objects = imports.objects + 1
