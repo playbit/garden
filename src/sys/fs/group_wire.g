@@ -183,7 +183,7 @@ fn replaces c ref publication.Command, base view resolver.Row, heads view resolv
 type Trailer = rec link collection.Link, offset int, form int
 
 -- Read a branched record's trailer from its bytes or its stored record.
--- wire takes the parents as stored.
+-- wire starts empty and takes the parents as stored.
 fn trailerof k str, size int, packet str, out ref Trailer, wire ref buffer byte -> std.fs.Status = {
   use std.fs
   var last = arr collection.TRAILER byte
@@ -199,7 +199,6 @@ fn trailerof k str, size int, packet str, out ref Trailer, wire ref buffer byte 
   out.form = int (load u32 last 20)
   if branch < 0 || out.form != 7 && out.form != 8 || count > publication.GROUPS || 24 * count > end || branch == 0 != (count == 0) || count == 0 && time != 0 then return fs.Damaged
   out.offset = end - 24 * count
-  trim wire
   for _ in out.offset..end { push wire 0 }
   if packet.len != 0 then std.blit wire packet[out.offset..end] else if count != 0 then {
     let read = archive.readexact k out.offset wire size
