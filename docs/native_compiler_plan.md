@@ -879,7 +879,13 @@ stack for its result: its value lies where the body named it. The caller copies
 such an argument as soon as it is evaluated (`settle_value`), before a later
 operand can change it or take the stack it lies on. The values of the body's
 returns join its last expression's first, all in one form (`join_form`), so
-one copy covers every path. Include a
+one copy covers every path. The same copy is made of a call that a choice ends
+in, that a field, an element or a `try` is read from, or that a loop goes
+through (`settled_values`). Discovery notes a node's stack and the use of its
+value once. `conflicts` refuses a program where a second note would replace
+either. [Kept values](../tests/compiler/kept_values.g) has a case for each way
+that a value lost its stack, its form or its content, and
+[random programs](../tests/compiler/values.py) mix them. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
 Include the [late validation](../tests/compiler/late.c)

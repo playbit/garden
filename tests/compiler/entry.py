@@ -2350,12 +2350,18 @@ fn main = {
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm.
+    # exporter ends an unnamed value with its statement, not its arm, and
+    # copies a record that a block ends in before one of its fields is read.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
                        'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
+        ("block_field", "type Row = rec n int, xs buffer int\n"
+                        "fn last xs view int, n int -> int = { xs[xs.len - 1] = n; n }\n"
+                        "fn main = { var xs = buffer int; push xs 1; push xs 2; var r = Row { 0, xs }\n"
+                        '  for x in { print "block "; r }.xs { print x " " (last r.xs (x + 20)) " " }\n'
+                        '  print r.xs[1] "\\n" }'),
         ("packed_byte", 'type Flag = enum#byte First#2 | Last#255\n'
                         'type Reply = rec data str, mode Flag, out wchan int\n'
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
@@ -2365,6 +2371,7 @@ fn main = {
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
+        ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
         ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
         ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
@@ -2579,6 +2586,8 @@ fn main = {
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
+                          "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
+                          "block_field": b"block 1 21 21 41 41\n",
                           "never_arm": b"11 1\n12 1\n12 1\n12 1\n13 1\n14 1\n15 1\n16 1\n16 1\n17 1\n18 1\n",
                           "inline_returns": b"inline: 4 12 6\n"
                                             b"1 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"

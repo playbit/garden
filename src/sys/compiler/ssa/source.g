@@ -1309,6 +1309,7 @@ fn float_bits value float, ty int -> u64 = {
 -- Each statement releases its temporaries. On block exit
 -- the result can still read a local stack, even through a call
 -- or a scalar projection. Only the departing locals are retired.
+-- A block that lends keeps them all, since its value can be one of them.
 -- An inlined call's scope has its block's node, which returns name, and
 -- the stack of the binding that the call initializes, if it does.
 type Scope = rec
@@ -1317,6 +1318,7 @@ type Scope = rec
   held u64,
   result u16,
   wide bool,
+  lends bool,
   node u32,
   home u32
 
@@ -1354,12 +1356,16 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
 }
 
 -- A block supplies the value of its last expression.
+fn block_value tree ref types.Source, block u32 -> u32 = {
+  var id = tree.nodes[int block].b
+  while id != 0 && tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
+  id
+}
+
+-- The same, through the blocks that end blocks.
 fn sequence_tail tree ref types.Source, node u32 -> u32 = {
   var id = node
-  while id != 0 && tree.nodes[int id].kind == parse.Block {
-    id = tree.nodes[int id].b
-    while id != 0 && tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
-  }
+  while id != 0 && tree.nodes[int id].kind == parse.Block { id = block_value tree id }
   id
 }
 
@@ -1401,6 +1407,9 @@ fn sequence_result tree ref types.Source, t ref types.Table, inferred slice u32,
   } else if !sequence_source tree t inferred targets writes node then return "unsupported sequence result"
   ""
 }
+
+-- An inlined call names itself in its block.
+fn inlined_call tree ref types.Source, node u32 -> bool = node != 0 && tree.nodes[int node].kind == parse.Block && tree.nodes[int node].c == node
 
 fn sequence_choice tree ref types.Source, node u32 -> bool = {
   let kind = tree.nodes[int node].kind
@@ -1951,16 +1960,18 @@ fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializ
   if initializing then catalog.initial = catalog.initial | mask
 }
 
--- Each owner that a choice can name keeps its handles: the arms of a match,
--- the last expressions of blocks and the choices within them.
-fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
+-- What a choice can end in: the arms of a match, the last expressions of
+-- blocks and those of the choices within them. With calls, an inlined call
+-- ends it too.
+fn choice_ends tree ref types.Source, node u32, calls bool -> buffer u32 = {
+  var ends = buffer u32
   var waiting = buffer u32
   push waiting node
   var i = 0
   while i < waiting.len {
-    let id = sequence_tail tree waiting[i]
+    let id = waiting[i]
     let n = tree.nodes[int id]
-    if n.kind == parse.Name then push writes Write { id, BORROW_HANDLE } else if n.kind == parse.If || n.kind == parse.IfLet then {
+    if n.kind == parse.Block && !(calls && inlined_call tree id) then push waiting (block_value tree id) else if n.kind == parse.If || n.kind == parse.IfLet then {
       push waiting n.b
       push waiting n.c
     } else if n.kind == parse.Match then {
@@ -1969,9 +1980,28 @@ fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
         push waiting tree.nodes[int arm].b
         arm = tree.nodes[int arm].next
       }
-    }
+    } else push ends id
     i = i + 1
   }
+  ends
+}
+
+-- Each owner that a choice can name keeps its handles.
+fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
+  for id in choice_ends tree node false {
+    if tree.nodes[int id].kind == parse.Name then push writes Write { id, BORROW_HANDLE }
+  }
+}
+
+-- Whether a block's value can be a place, which can lie on a local's stack.
+-- A direct call and a constructor have stacks of the statement's.
+fn lends_place tree ref types.Source, node u32 -> bool = {
+  for id in choice_ends tree node false {
+    let n = types.operand tree id
+    let direct = n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] != 0
+    if !direct && n.kind != parse.Construct then return true
+  }
+  false
 }
 
 -- A sequence returned by a call or produced by copy needs a
@@ -2072,7 +2102,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         scopes[open - 1].held = scope.held | active
         active = scope.before
       } else if id == statement_end then active = scope.before | scope.owned else {
-        active = (if scope.wide then active else active ^ scope.owned) | scope.held
+        active = (if scope.wide || scope.lends then active else active ^ scope.owned) | scope.held
         open = open - 1
       }
       continue
@@ -2157,7 +2187,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
         }
         if n.kind == parse.Block then {
-          var scope = Scope { before = active }
+          var scope = Scope { before = active, lends = variable t (instance.outer t inferred[id]) && lends_place tree (u32 id) }
           if n.d == u32 id then {
             scope.node = n.d
             scope.home = targets[id] & ADDRESS - 1
@@ -2255,7 +2285,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if home == 0 then return "data stack capacity"
             if copies != 0 then push writes Write { n.a, home }
             home = home + u32 copies
-            settle_arguments catalog tree t inferred writes n.b callee.signature home
+            let full = settle_arguments catalog tree t inferred targets writes n.b callee.signature home
+            if full.len != 0 then return full
           }
         }
         if symbols[target] == 0 then {
@@ -2383,6 +2414,13 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if targets[id] == 0 then return "data stack capacity"
           }
           if instance.stack_sequence kind && !sequence_source tree t inferred targets writes n.a then return "unsupported sequence iterable"
+          let settled = settled_values tree t inferred n.a
+          if settled.len != 0 then {
+            let home = take_stack scopes[0..open] TEMPORARY active need
+            if home == 0 then return "data stack capacity"
+            let why = settle catalog tree t inferred targets writes settled home false
+            if why.len != 0 then return why
+          }
           if kind == types.Bound && (types.operand tree n.a).kind == parse.Field then push writes Write { n.a, ADDRESS }
           if tree.nodes[int n.a].kind != parse.Range then {
             let seq = instance.through t inferred[int n.a]
@@ -7673,46 +7711,86 @@ fn join_form f ref Func, s ref Builder, t ref types.Table, ty types.Type, use_fl
   putwide s data length
 }
 
+fn tried tree ref types.Source, node u32 -> u32 = {
+  var id = node
+  while tree.nodes[int id].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int id].token].kind == lex.Try {
+    id = tree.nodes[int id].a
+  }
+  id
+}
+
 -- An explicit copy of a record or in a try lowers to the original's address.
 -- An inlined call lowers to the place its body named, which can be a global or
 -- a stack of the body's. Return the node of such a value, or 0.
 fn settled_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32 -> u32 = {
   let item = instance.outer t inferred[int arg]
   if !variable t item then return 0
-  var id = arg
-  while tree.nodes[int id].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int id].token].kind == lex.Try {
-    id = tree.nodes[int id].a
-  }
+  let id = tried tree arg
   let n = tree.nodes[int id]
   let copying = n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
   if n.kind == parse.Block || copying && (stack_record t item || id != arg) then id else 0
+}
+
+-- The nodes whose values an operand reads after other code has run, so that
+-- each is copied to the operand's one stack as soon as it ends. That is the
+-- operand, or each end of a choice that is an inlined call or a copy, and the
+-- same for what a field, an element or a try is read from. A sequence under a
+-- field or an element is noted with SEQUENCE_DATA, the form it is read in. The
+-- other ends of a choice are read where they lie, like any place.
+fn settled_values tree ref types.Source, t ref types.Table, inferred slice u32, operand u32 -> buffer Write = {
+  var values = buffer Write
+  var ends = buffer Write
+  push ends Write { operand, 0 }
+  var i = 0
+  while i < ends.len {
+    let end = ends[i]
+    let inner = tried tree end.node
+    let n = tree.nodes[int inner]
+    let passes = n.kind == parse.Block && !inlined_call tree inner
+    let id = if passes then 0 else settled_argument tree t inferred end.node
+    let item = instance.outer t inferred[int end.node]
+    if id != 0 then push values Write { id, end.value } else if passes || sequence_choice tree inner then {
+      for node in choice_ends tree inner true { push ends Write { node, end.value } }
+    } else if (n.kind == parse.Field || n.kind == parse.Index) && (variable t item || item.kind == types.View || item.kind == types.Slice) then push ends Write { n.a, SEQUENCE_DATA }
+    i = i + 1
+  }
+  values
 }
 
 fn settled_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> int = {
   var count = 0
   var arg = first
   while arg != 0 {
-    if settled_argument tree t inferred arg != 0 then count = count + 1
+    if (settled_values tree t inferred arg).len != 0 then count = count + 1
     arg = tree.nodes[int arg].next
   }
   count
 }
 
-fn settle_arguments catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, first u32, signature u32, start u32 = {
+fn settle catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, values view Write, home u32, lent bool -> str = {
+  for v in values {
+    let _ = remember catalog t inferred[int v.node]
+    let item = instance.outer t inferred[int v.node]
+    if v.value != 0 && split_buffer t item && !block_source tree t inferred targets writes v.node then return "unsupported sequence argument"
+    let data = if (lent || v.value != 0) && instance.stack_sequence item.kind then SEQUENCE_DATA else 0
+    push writes Write { v.node, home | SETTLED_VALUE | data }
+  }
+  ""
+}
+
+fn settle_arguments catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, first u32, signature u32, start u32 -> str = {
   var home = start
   var arg = first
   var param = t.items[int signature].a
   while arg != 0 {
-    let id = settled_argument tree t inferred arg
-    if id != 0 then {
-      let _ = remember catalog t inferred[int id]
-      let lent = id == arg && instance.borrows t t.items[int param].a
-      push writes Write { id, home | SETTLED_VALUE | (if lent then SEQUENCE_DATA else 0) }
-      home = home + 1
-    }
+    let values = settled_values tree t inferred arg
+    let why = settle catalog tree t inferred targets writes values home (instance.borrows t t.items[int param].a)
+    if why.len != 0 then return why
+    if values.len != 0 then home = home + 1
     arg = tree.nodes[int arg].next
     param = t.items[int param].b
   }
+  ""
 }
 
 -- The value on top is a header, or the address and count of its elements.

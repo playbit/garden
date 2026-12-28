@@ -151,7 +151,11 @@ fn bound n int, f (fn int -> buffer int) = {
   print kept[0] " " other[0] " " own[0] " " own.len " " last[0] "\n"
 }
 
-fn three a view int, b view int, c buffer int = print a[0] " " b[0] " " c[0] "\n"
+fn three a view int, b view int, c buffer int = {
+  for x in a { print x " " }
+  for x in b { print x " " }
+  print c[0] "\n"
+}
 fn passed n int, f (fn int -> buffer int) = three (f n) (f (n + 1)) (one 7)
 fn looped n int, f (fn int -> buffer int) = for x in f n {
   let other = one 7
