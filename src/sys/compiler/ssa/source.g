@@ -1997,7 +1997,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         scopes[open - 1].held = scope.held | active
         active = scope.before
       } else if id == param_end then {
-        let borrowed = active ^ (active & kept)
+        let borrowed = active ^ active & kept
         scopes[open - 1].held = scope.held | borrowed
       } else if id == statement_end then active = kept | scope.held else {
         if !scope.wide then active = active ^ scope.owned | scope.held
