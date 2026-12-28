@@ -2206,6 +2206,9 @@ def qualify(model_dir, scanners):
         ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
         (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
         (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        # The value is built in x after what x held is closed.
+        ('type Own = rec n int, name str, tx wchan int\nfn next o ref opt Own, tx wchan int -> opt Own = Some Own { 1, "abc", tx }\n'
+         'fn main = { let a, _ = channel int; let b, _ = channel int; var x = Some Own { 0, "abc", a }; x = next (ref x) b }', 27, 4),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
@@ -2347,6 +2350,9 @@ fn main = {
                   'global g opt C\nfn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; g = C { i, "wxyz" }; '
                   'if let c = x then assert c.n == i && c.text.len == 4 else panic "none"; '
                   'if let c = g then assert c.n == i && c.text.len == 4 else panic "none" } }'))
+    # An option built in its place is None if its value leaves. The C build
+    # leaks the next owner there, or closes the last one twice.
+    tasks.append(("option_leaves", Path("tests/compiler/option_leaves.g").read_text()))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
@@ -2366,6 +2372,7 @@ fn main = {
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
+        ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2424,7 +2431,7 @@ fn main = {
     # Run the C build of each. The native image built from source has to
     # print the same lines below. The exporter has no form for the first.
     controls = {}
-    for name in ("deep_arrays",):
+    for name in ("deep_arrays", "operand_owners"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:

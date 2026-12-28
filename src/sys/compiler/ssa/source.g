@@ -4334,7 +4334,6 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     }
     if owning_option t item && optional_record_stack t item then {
       if target.kind != types.Ref then return "unsupported owner assignment"
-      if !release_value f s imports tree t item s.path.slots[local] then return "owner release capacity"
     } else if owning_option t item then {
       let size = inline_size imports tree t item
       if size == 0 then return "unsupported owner assignment"
@@ -6823,6 +6822,8 @@ fn wrap_record f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 -- stack when a receive replaces the previous value in a loop.
 -- The RHS can read or replace this global. Drop the current
 -- owners only after the entire replacement has been captured.
+-- An option on a data stack is built in its place, so its old owner
+-- is dropped first, and it is None if the value leaves.
 fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, locals int, homes slice byte -> str = {
   let n = tree.nodes[int step.node]
   let place = types.operand tree n.a
@@ -6863,13 +6864,16 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     if slot > ADDRESS + u32 locals then return "expected local record"
     let local = int (slot - ADDRESS)
     let port = receive_port tree tree.nodes[int n.b]
+    let owned = owning_option t lhs
     if phase == 0 then {
+      if owned then {
+        if !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
+        aggregate.store_value f s s.path.slots[local] (emit f s { op = CONST, ty = BOOL })
+      }
       depth = instance.save stack (copy depth) Step { step.node, 1 }
       depth = instance.save stack (copy depth) Step { (if port != 0 then port else n.b), 0 }
       return ""
     }
-    let owned = owning_option t lhs
-    if owned && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
     if port != 0 then {
       if !optional_array t lhs || homes[local] == 0 then return "unsupported receive destination"
       let issue = receive_array f s pool imports tree t (instance.outer t lhs.a) (imports.base + int homes[local]) 8
@@ -6911,6 +6915,15 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     let target = instance.outer t inferred[int n.a]
     let through_ref = target.kind == types.Ref && (instance.outer t target.a).kind == types.Optional && (instance.outer t inferred[int n.b]).kind != types.Ref
+    let slot = tree.refs[int place.token]
+    if through_ref && slot > ADDRESS && slot <= ADDRESS + u32 locals && !(targets[int n.a] > instance.NARROWED && targets[int n.a] < ADDRESS) then {
+      let item = instance.outer t target.a
+      if owning_option t item && optional_record_stack t item then {
+        let addr = s.path.slots[int (slot - ADDRESS)]
+        if !release_value f s imports tree t item addr then return "owner release capacity"
+        aggregate.store_value f s addr (emit f s { op = CONST, ty = BOOL })
+      }
+    }
     if target.kind == types.Slice then depth = schedule_field tree t inferred stack (copy depth) n.b inferred[int n.a] else depth = schedule_value t inferred stack (copy depth) n.b (if through_ref then target.a else inferred[int n.a])
   } else {
     let why = store_name f s imports tree t inferred targets writes n place locals
