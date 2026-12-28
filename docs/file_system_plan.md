@@ -61,7 +61,7 @@ cell address spaces.
 ### Sessions and data stacks
 
 Nothing in the service is arranged to save data stacks any more. With ten
-sessions and a linked peer a project [holds 50 of 64](measurements/fs-missing-contents.md).
+sessions and a linked peer a project [holds 53 of 64](measurements/fs-missing-contents.md).
 
 Ten [sessions](../src/sys/fs.g) use 78 of 96 channel records, which leaves
 room for six more. Raise the number when a workload needs it.
