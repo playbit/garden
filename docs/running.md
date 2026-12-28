@@ -16,8 +16,8 @@ store for the Home desktop.
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | The image builds the [G compiler](../src/sys/compiler/guest.g) into Source. Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
-| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
+| Native guest compiler | The image builds the [G compiler](../src/sys/compiler/guest.g) into Source, and the same compiler builds every G program of the image in a [VM of its own](#g-programs), which needs a Mac that can run one. Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
+| Signed comparison compiler | The LLVM control image and its parity test compile the cell runtime with the pinned Mac LLVM package, verified and unpacked under `_build/deps`. `host/macos/package.sh` takes its notices. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
 On self-hosted GitHub Actions runners, Garden caches blobs in `$HOME/ci/blobs`.
@@ -112,12 +112,44 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `sys.quic.main` build to `_build/apps/gardenap.g.bin` and
 `_build/apps/quicprovider.g.bin`.
 
-The host build also writes a sibling `.g.deps` file. For a separate
-build use `_build/lang build src tests.prog_spawn.main parent.deps > parent.c`.
-The first line gives the program and structural boot hashes. Each subsequent
+The host build also writes a sibling `.g.deps` file. For a separate build
+use `python3 tools/programs.py --build DIR --inputs _build/native
+tests.prog_spawn.main=parent.bin`, which writes `DIR/parent.bin` and
+`DIR/parent.deps`. The first line gives the program and structural boot
+hashes, then 1 if the program writes its one store. Each subsequent
 line names a direct requirement as `prog <code hash> <name>` or
 `binary <content hash> <name>`. These are build outputs for host preparation.
 The executable and its trailer stay unchanged.
+
+### G programs
+
+Every G program is compiled by the [G compiler](../src/sys/compiler/guest.g)
+in a Garden VM, for the image and for one app. C, Clang and LLD are used only
+for C cells, the cell runtime and the seed of the compiler.
+
+```mermaid
+flowchart LR
+    T["Source tree"] -->|each root| L["lang: program, boot type, requirements, store right"]
+    L -->|key with the compiler and target inputs| K{"Binary there already?"}
+    K -->|yes| Keep["Leave its bytes and time"]
+    K -->|no| V["native-build.py: one VM for all of them"]
+    V -->|binary| A{"Same program as lang said?"}
+    A -->|yes| P["Publish .g.deps, then .g.bin"]
+    A -->|no| F["Fail, naming the root"]
+    V -->|diagnostic| F
+```
+
+[tools/programs.py](../tools/programs.py) takes a tree and `ROOT=PATH` pairs.
+The Makefile runs it once per tree: `src/`, the QUIC vectors, the store
+fixtures, the blob worker with its fixed clock and, for the web, the gradient
+fixture. A comment changes no program, so it compiles nothing. A program the
+compiler refuses fails the build with the compiler's reason after the others
+are published, and the files it had before stay as they were. Nothing falls
+back to C. The compiler in the VM is the one the last make built. After a
+change in `src/sys/compiler`, `gmake native-seed` makes it again.
+
+`gmake runtime-app APP=<program> RUNTIME_SRC=<file>` links a program with
+another cell runtime by the same path.
 
 ### Bare starts
 
