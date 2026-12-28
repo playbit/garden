@@ -31,7 +31,7 @@ global closing int = -1
 type Prepared = rec status int, entry opt cap prog std.start.Grants
 
 fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.start.Grants = sys.prepare.ask service entry (sourceof std.start.Grants)
-fn checker service wchan arr byte -> int, opt cap prog compiler.constants.Start = sys.prepare.ask service (sourceof compiler.constants.main) (sourceof compiler.constants.Start)
+fn checker service wchan arr byte, entry arr 32 byte -> int, opt cap prog compiler.constants.Start = sys.prepare.ask service entry (sourceof compiler.constants.Start)
 
 fn prepare service wchan arr byte, entry arr 32 byte, reply wchan Prepared -> bool = {
   let status, program = request service entry
@@ -84,16 +84,17 @@ fn editing t views.Target -> int = {
 -- With its path in its project, a G file gets controls. begin is one of
 -- the file's versions when it has several.
 fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str, path str, begin text_editor.document.Version = {
+  use std.fs
   var version = begin
   assert frame.isbrowser window
   let open = editing views.Target { view, target.file }
   if open >= 0 then {
-    if std.fs.same version.revision (std.fs.any ()) then return frame.open (frame.APP - open)
+    if fs.same version.revision (fs.any ()) then return frame.open (frame.APP - open)
     let sent = ask open { begin = text_editor.document.Version { version.revision, version.size, version.text } }
     note window (if sent then "" else "This file's window is busy. Try again.")
     return if sent then frame.open (frame.APP - open)
   }
-  if owner == window && edited.view == view && edited.file == target.file && std.fs.same version.revision (std.fs.any ()) then return
+  if owner == window && edited.view == view && edited.file == target.file && fs.same version.revision (fs.any ()) then return
   if owner != 0 || sharing.phase != sharing.Closed then return note window "Finish the current program request first."
   if target.file <= 1 || name.len == 0 || name.len > 255 then return note window "Select an existing file to edit."
   if !drawings.room () then return note window "Close a window to make room, then try again."
@@ -111,25 +112,30 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     let reply, result = channel starter.Started 1
     started = Some result
     named = free ()
-    let tx, rx = channel bool 1
+    let tx, rx = channel arr 32 byte 1
     found = Some tx
     job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
-    if !code || kept then retained code else if !real.queue real.AskOnDemand (-2) "" (fs.shared.hex (sourceof compiler.constants.main)) "" then retained false
+    if !code || !std.ap.equal check (arr 32 byte) then checked check else if !real.queue real.AskHash (-2) CHECK "main" "" then checked (arr 32 byte)
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
 
--- An editor being opened waits here for whether Source has the check's
--- source. Without the check the file opens as text.
-global found opt wchan bool
+-- The check by name. Its sourceof would make the compiler's source a part of
+-- Home's, which everyone who changes their desktop then builds with. What it
+-- takes is bound by sourceof, so a check with another argument is refused.
+const CHECK str = "sys.compiler.constants.main"
 
--- Source has it. A preparation that fails asks again.
-global kept bool
+-- An editor being opened waits here for the check's source hash. Zeros say
+-- that Source has none, and the file opens as text.
+global found opt wchan arr 32 byte
+
+-- What the last check was prepared from. One that failed is asked for again.
+global check arr 32 byte
 
 -- The answer to one that was canceled can come during the next.
-fn retained has bool = {
+fn checked entry arr 32 byte = {
   if found then select {
-    send found has _ => { }
+    send found entry _ => { }
     default => { }
   }
 }
@@ -147,12 +153,12 @@ fn cancel = {
 
 -- Resolving the starter itself can suspend, too. Cancellation drops
 -- this task's Cell handle and closes the private reply in Home.
-fn run source opt rchan bool, asked starter.Request -> bool = {
+fn run source opt rchan arr 32 byte, asked starter.Request -> bool = {
   var request = asked
-  if let answer = source then if let has = recv answer then if has then if let service = drawings.writer (ref drawings.preparer) then {
-    let status, check = checker service
-    kept = status == 0
-    request.check = check
+  if let answer = source then if let entry = recv answer then if !std.ap.equal entry (arr 32 byte) then if let service = drawings.writer (ref drawings.preparer) then {
+    let status, program = checker service entry
+    check = if status == 0 then entry else arr 32 byte
+    request.check = program
   }
   if let worker = spawn prog starter.main request then {
     let _ = await worker

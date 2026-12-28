@@ -534,9 +534,13 @@ sequenceDiagram
 The editor holds a session on the file that it may change. The program that
 it edits gets no such grant. Its constants are compiled in as usual.
 
-In Home the check is built the first time a G file opens. Home has Source
-keep its source, asks the preparation service for the program and
-hands that to the editor with the file and its path in the project. The
+In Home the check is built the first time a G file opens. Home asks Source
+for the source hash of `sys.compiler.constants.main` on main, has the
+preparation service build it, and hands the program to the editor with the
+file and its path in the project. Home's own source names only what the check
+takes, [`sourceof`](lang.md#source-identity) `Start`, and a check that takes
+something else is refused. `sourceof` of its `main` would have bound Home to
+the compiler's source, which every desktop somebody edits then loads. The
 editor has no gateway and cannot ask for another program. While this goes
 on, the file's page says so and has **Cancel**. When any of it fails, or
 Home has not read the file's folder, the file opens as text. The desktop's
