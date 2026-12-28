@@ -1281,8 +1281,13 @@ static void channel_event(const struct sys_event* e) {
         && (e->kind == SYS_EVENT_CELLS || e->kind == SYS_EVENT_SPACES
             || e->kind == SYS_EVENT_REVISION))
     {
-        if (e->kind == SYS_EVENT_REVISION && !cell_replica_revision((int64_t)word))
-            return;
+        if (e->kind == SYS_EVENT_REVISION) {
+            int64_t handle; /* the generation follows it */
+            cell_assert(e->size == 2 * sizeof handle);
+            memcpy(&handle, e->payload, sizeof handle);
+            if (!cell_replica_revision(handle))
+                return;
+        }
         if (!channels[index_of(changes.reader)].stored) {
             const struct sys_event wake = { .size = 1, .payload = { 1 } };
             deliver(changes.reader, &wake);
