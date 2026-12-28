@@ -23,12 +23,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 LANG = ROOT / "_build/lang"
 COMPILER = ROOT / "_build/native/seed/batch.bin"
+JOB_MIB = 2048  # Home's programs take 1.5 GiB. The VM takes from the Mac what it uses.
 TRAILER = 140  # struct sys_program, cell/sys.h
 ONE_WRITER = 1  # SYS_BINARY_ONE_WRITER
 
 
 def jobs():
-    """Cells at once. Each compiler cell may take 1 GiB for Home's programs."""
+    """Cells at once, with twice what the VM gives each to spare for the Mac."""
     ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     return max(1, min(8, os.cpu_count(), ram >> 32))
 
@@ -117,8 +118,10 @@ def main():
             stale = [p for p, ok in zip(checked, pool.map(lambda p: p.current(tools), checked)) if not ok]
         if stale:
             print(f"native {stale[0].root}" if len(stale) == 1 else f"native {len(stale)} programs of {args.tree}", flush=True)
+            count = min(jobs(), len(stale))
             built = subprocess.run([sys.executable, "-B", ROOT / "tools/native-build.py", "--tree", args.tree,
-                                    "--inputs", inputs, "--out", directory, "--jobs", str(min(jobs(), len(stale))),
+                                    "--inputs", inputs, "--out", directory, "--jobs", str(count),
+                                    "--memory", str(count * JOB_MIB),
                                     *(p.root for p in stale)]).returncode
         for program in stale:
             result = directory / (program.root + ".bin")
