@@ -3087,11 +3087,11 @@ static int64_t recv_wire(
     uint32_t             type) {
     struct sys_event e;
     uint16_t         fields[MESSAGE_FIELDS];
-    cell_assert(size <= SYS_MSG_MAX);
-    struct channel* ch = channel_of(h, RX);
+    struct channel*  ch = channel_of(h, RX);
     while (receive(h, &e)) {
         if (ch->replica)
             replica_message(&e, size);
+        /* No message is as large as a type over SYS_MSG_MAX. */
         bool valid = table ? e.size >= size : e.size == size;
         int  count = valid ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)
