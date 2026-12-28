@@ -1430,7 +1430,7 @@
 #define SYS_BOOT_CLIENT_CLIPBOARD \
     (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
-#define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: its Channel to the llm cell */
+#define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: SEND to the llm cell (std.llm.Open) */
 #define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
 /* An automatic boot of current: init may confirm the source build on readiness. */
@@ -1859,6 +1859,7 @@ struct sys_boot_message {
     struct sys_cap_slot gpu_recv; /* GPU_CELL */
     union {
         struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: grant inbox */
+        struct sys_cap_slot models; /* CLIENT_LLM: SEND to open conversations with the llm cell */
         struct {
             uint64_t reserved;
             uint64_t incarnation; /* EXITED to init: full launch incarnation or zero */
@@ -1883,6 +1884,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
     if (m->kind == SYS_BOOT_CLIENT || m->kind == SYS_BOOT_GPU_CELL) {
         if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_CLIPBOARD && n == 1) {
             m->clipboard_grant.tag = 1;
+            return 1;
+        }
+        if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_LLM && n == 1) {
+            m->models.tag = 1;
             return 1;
         }
         if (n != 2) {

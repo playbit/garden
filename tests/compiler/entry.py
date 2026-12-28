@@ -2244,6 +2244,20 @@ fn main = {
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
 
+    # The value lies behind two tags.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Held = rec n int, m cap Memory
+fn held on bool -> opt Held = if on then Some Held { 4, try memcreate 4096 } else None
+fn main = {
+  let t = spawn coro held false
+  let m = await t
+  if m then if m then exit m.n else exit 1
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -2362,6 +2376,7 @@ fn main = {
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
@@ -2571,7 +2586,7 @@ fn main = {
             if left == "ask":
                 assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
             if left == "compiler.grants":
-                assert "grants: GPU" in log and "grants: client" in log, log[-1600:]
+                assert "grants: GPU" in log and "grants: conversation" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]
@@ -2590,6 +2605,7 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
+                          "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
