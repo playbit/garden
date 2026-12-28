@@ -2252,7 +2252,7 @@ fn held on bool -> opt Held = if on then Some Held { 4, try memcreate 4096 } els
 fn main = {
   let t = spawn coro held false
   let m = await t
-  if m then if m then print m.n "\\n" else print "none\\n"
+  if m then if m then exit m.n else exit 1
 }
 """)
         root, pack, _ = snapshot.source(tree, "probe.main")
