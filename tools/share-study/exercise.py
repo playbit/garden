@@ -130,19 +130,15 @@ def receiver(b):
     tree = b.home / "src"
     shutil.copytree("src", tree)
     shutil.copy(FIXTURE / "receiver.g", tree)
+    subprocess.run(["sh", "-ec", """
+        . ./_build/app.env
+        $APP_CC -c "$2/pin.c" -o "$1/pin.o"
+        python3 -B tools/native-sdk.py --wrap cell_cached_program _build/native "$1/native" "$1/pin.o"
+        python3 -B tools/programs.py --build "$1" --inputs "$1/native" --tree "$1/src" receiver.main=main.bin receiver.check=check.bin
+    """, "receiver", b.home, FIXTURE], check=True)
     for entry in ("main", "check"):
-        source = b.home / (entry + ".c")
-        with source.open("wb") as out:
-            subprocess.run([BUILD / "lang", "build", tree, "receiver." + entry], stdout=out, check=True)
-        subprocess.run(["sh", "-ec", """
-            . ./_build/app.env
-            $APP_CC -c "$2/pin.c" -o "$1/pin.o"
-            $APP_CC -c "$3" -o "$1/read.o"
-            $APP_LD -Wl,--wrap=cell_cached_program $APP_OBJS "$1/pin.o" "$1/read.o" -o "$1/app.elf"
-            $APP_OBJCOPY -O binary "$1/app.elf" "$1/app.bin"
-        """, "receiver", b.home, FIXTURE, source], check=True)
-        archive(b, entry, {"init.bin": b.home / "app.bin"})
-    b.target = (b.home / "app.bin").read_bytes()[20:56]  # ISA and embedded runtime
+        archive(b, entry, {"init.bin": b.home / (entry + ".bin")})
+    b.target = (b.home / "check.bin").read_bytes()[20:56]  # ISA and embedded runtime
 
 
 def staged(a):
