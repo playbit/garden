@@ -81,7 +81,7 @@ struct channel {
     uint32_t       start, capacity, head, count, stride, size, tail;
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
-    bool           strict, malformed, sole, foreign, replica;
+    bool           strict, malformed, sole, foreign, replica, alias;
     uint8_t        batch, count_in, first, room, base;
     uint64_t       saved;
     uint64_t       lo, hi;
@@ -111,7 +111,14 @@ static struct queue   waiting;
 static uint32_t       sleepers;
 static uint32_t       watchers;
 static uint64_t       readiness;
-static const char*    child_name;
+
+/* The pulls pushed since the last doorbell, and the slots of their results. */
+struct pushed {
+    uint32_t slot, id;
+};
+static struct pushed pushed[CO_CHANNELS_MAX];
+static uint32_t      pushed_count;
+static const char*   child_name;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -300,8 +307,9 @@ void app_forget_cell(uint64_t h) {
         cell_end(h, false);
 }
 
-static bool pulls(void);
-static void channel_event(const struct sys_event* e);
+static bool    pulls(bool last);
+static int64_t doze(void);
+static void    channel_event(const struct sys_event* e);
 
 static _Noreturn void start_failure(const char* name, int64_t code) {
     write_text(name ? "spawn cell " : "spawn prog");
@@ -355,15 +363,13 @@ void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t)
 static void dispatch(void) {
     for (;;) {
         notices();
-        bool external = pulls();
-        if (cell_event_peek(0))
+        bool external = pulls(!runnable.first);
+        if (!pushed_count && cell_event_peek(0))
             continue;
         if (runnable.first)
             break;
-        if (sleepers)
-            wake_due(cell_wait_clock((uint64_t)tasks[earliest()].deadline));
-        else if (watchers || external)
-            (void)cell_wait();
+        if (sleepers || watchers || external)
+            wake_due(doze());
         else
             deadlock();
     }
@@ -727,7 +733,7 @@ static void cancel(uint32_t id) {
             t->seq = 0;
         }
         ready(id);
-        (void)pulls();
+        (void)pulls(false);
     }
 }
 
@@ -1203,10 +1209,64 @@ struct ends app_wire_channel(int64_t depth) {
     return ends;
 }
 
+/* The one place that leaves a slot in the ring. Whoever pushes rings
+ * before anything else can run, so none waits for a later doorbell. */
+static volatile struct sys_ring* const ring = (volatile struct sys_ring*)SYS_RING_IPA;
+
+static uint32_t enqueue(uint32_t op, uint64_t a, uint64_t b) {
+    uint32_t slot = ring->head;
+    hcall_push(op, a, b, 0, 0, 0, 0);
+    return slot;
+}
+
+static void push_pull(uint32_t id) {
+    cell_assert(pushed_count < CO_CHANNELS_MAX);
+    pushed[pushed_count++] = (struct pushed){ enqueue(SYS_OP_MSG_RECV, channels[id].rx, 1), id };
+    channels[id].credit = true;
+}
+
+/* Read the results of the pulls rung with a WAIT. Another handle of this
+ * cell can own the credit of the same receiver. Its refusal ends the WAIT
+ * at once (cell/sys.h, SYS_OP_WAIT), so such a channel asks before the
+ * WAIT from then on, as pulls() does, and the next WAIT sleeps. */
+static bool settle(void) {
+    bool refused = false;
+    for (uint32_t i = 0; i < pushed_count; ++i) {
+        struct channel* ch = &channels[pushed[i].id];
+        int64_t         r = ring->slots[pushed[i].slot].result;
+        if (r == SYS_E_BUSY) {
+            ch->credit = false;
+            ch->alias = refused = true;
+        } else if (r < 0 && r != SYS_E_CLOSED)
+            fail("recv: Bedrock refused a pull\n");
+    }
+    pushed_count = 0;
+    return refused;
+}
+
+/* The cell's last doorbell before it sleeps carries the pulls of all its
+ * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
+ * the time, or 0 if no task has a deadline. */
+static int64_t doze(void) {
+    uint64_t until = sleepers ? (uint64_t)tasks[earliest()].deadline : 0;
+    int64_t  now = 0;
+    cell_stack_offer_free();
+    uint32_t slot = enqueue(SYS_OP_WAIT, until, 0);
+    if (until)
+        now = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+    else
+        hcall_flush();
+    bool    refused = settle();
+    int64_t r = ring->slots[slot].result;
+    cell_assert((r >= 0 || (refused && r == SYS_E_INVALID)) && now >= 0);
+    return now;
+}
+
 /* All waiters of a given local end share one pull. Withdraw it when
  * its last waiter leaves, e.g. because another arm of a select won.
- * A message posted before withdrawal is saved for the next receive. */
-static bool pulls(void) {
+ * A message posted before withdrawal is saved for the next receive.
+ * With last, the caller sleeps next, so push the pulls for its WAIT. */
+static bool pulls(bool last) {
     bool     need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
     uint8_t  order[CO_CHANNELS_MAX];
     uint32_t count = 0;
@@ -1237,12 +1297,17 @@ static bool pulls(void) {
         /* Zero means a delivery is already in our completion queue. */
         ch->credit = !r;
     }
+    last = last && (external || watchers || sleepers); /* else dispatch reports a deadlock */
     /* A returned alias shares the receiver, not its authority. Retire
      * lost demand before assigning its credit to the oldest waiter. */
     for (uint32_t i = 0; i < count; ++i) {
         struct channel* ch = &channels[order[i]];
         if (ch->closed || ch->credit || ch->batch)
             continue;
+        if (last && !ch->alias) {
+            push_pull(order[i]);
+            continue;
+        }
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_BUSY)
             continue; /* An earlier alias owns the pull. */
@@ -1374,7 +1439,7 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
     if (ch->strict && ch->malformed)
         return 0;
     notices();
-    (void)pulls(); /* An earlier waiter receives first. */
+    (void)pulls(false); /* An earlier waiter receives first. */
     if (ch->rx && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
@@ -1403,7 +1468,7 @@ static void choices(void) {
     for (uint32_t id = waiting.first; id; id = tasks[id].next) {
         if (tasks[id].state == SELECT) {
             notices();
-            (void)pulls();
+            (void)pulls(false);
             return;
         }
     }
@@ -3325,7 +3390,6 @@ int64_t app_mail_many(
     static uint8_t bytes[SYS_CHANNEL_DEPTH * SYS_MSG_MAX];
     memcpy(bytes, src, n);
     _Static_assert(SYS_CHANNEL_DEPTH < SYS_RING_SLOT_COUNT, "a batch fits an empty ring");
-    volatile struct sys_ring* ring = (volatile struct sys_ring*)SYS_RING_IPA;
     notices();
     hcall_flush();
     uint32_t first = ring->head;
