@@ -50,6 +50,25 @@ int64_t app_check_links(const uint8_t* src, const uint8_t* shape, uint32_t len, 
     return schema_check(&parsed, src, size) == 0;
 }
 
+/* A record's strings follow it in a message. The start itself refuses one
+ * that does not fit. */
+int64_t app_check_packed(
+    const void*          src,
+    const uint8_t*       shape,
+    uint32_t             len,
+    uint32_t             size,
+    const struct layout* table,
+    uint32_t             type) {
+    static _Alignas(8) uint8_t packed[SYS_MSG_MAX];
+    uint64_t                   n = app_pack(table, type, packed, src);
+    if (n > sizeof packed)
+        return 1;
+    if (!check_tags(packed, &shape, &len, size))
+        return 0;
+    read_schema(shape, len, size, 1);
+    return schema_check(&parsed, packed, n) == 0;
+}
+
 /* Validate the whole live array as a fixed array. Checking each
  * element separately would reject links to another element. Exclude
  * the count word from the address space of valid targets. */

@@ -69,7 +69,7 @@ fn lends t ref types.Table, tree ref types.Source, locals slice instance.Local, 
     let n = tree.nodes[int id]
     let token = tree.input.tokens[int n.token].kind
     match n.kind {
-      parse.Call | parse.Construct => return !part
+      parse.Call | parse.Construct | parse.Await => return !part
       parse.Field => part = true
       parse.Prefix => if token != lex.Try then return token == lex.Copy && !part
       parse.Name => {
@@ -175,7 +175,7 @@ fn fresh tree ref types.Source, node u32 -> bool = {
     if token != lex.Try then return token == lex.Copy
     n = tree.nodes[int n.a]
   }
-  n.kind == parse.Call || n.kind == parse.Construct
+  n.kind == parse.Call || n.kind == parse.Construct || n.kind == parse.Await
 }
 
 -- An argument that is not copied is either a local's own storage

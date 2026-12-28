@@ -88,7 +88,9 @@ static int asset(const char* name, struct sha256* hash, int copy) {
         fallback(name);
     struct sha256 h;
     sha256_init(&h);
-    static char buf[65536];
+    // Request large sequential reads from the SD card. With 64 KiB
+    // requests these two files alone took over three seconds on the Pi.
+    static char buf[1 << 20];
     for (off_t left = s.st_size; left > 0;) {
         ssize_t n = read(fd, buf, sizeof buf);
         if (n <= 0 || n > left || (copy >= 0 && write(copy, buf, n) != n))

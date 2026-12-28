@@ -88,6 +88,7 @@ static uint32_t tinfo_fields(
     uint32_t grows = 0;
     uint64_t size = 0;
     int      late = 0;
+    int      apart = 0;
     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
         uint32_t            ft = field_type(st->ck, p);
         const struct tinfo* fi = tinfo_get(st, ft, depth + 1);
@@ -109,6 +110,12 @@ static uint32_t tinfo_fields(
         info->has_slice |= fi->has_slice;
         if (fi->tuple_storage) {
             info->tuple_storage = TUPLE_INDIRECT;
+        }
+        /* A record holds one value on one stack, so a tuple in it has
+         * nowhere to keep a variable-size field of its own. */
+        if (fi->tuple_parts && !apart) {
+            apart = 1;
+            tinfo_error(st, E_STACKS, "Stacks", t, "has a tuple with a variable-size field");
         }
         if (fi->shape > info->shape) {
             info->shape = fi->shape;
