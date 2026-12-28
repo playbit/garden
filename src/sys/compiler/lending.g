@@ -1,7 +1,8 @@
 -- A call reads a variable-size value where its caller has it. The caller
 -- makes a copy for the call only if the call could change the value there
--- first. lang/roots.c arg_borrows makes the same decision, so that both
--- compilers place the same data stacks (docs/lang.md 3, "Data stacks").
+-- first, or its callee writes it. lang/roots.c arg_copied makes the same
+-- decision, so that both compilers place the same data stacks (docs/lang.md
+-- 3, "Data stacks").
 
 -- Set on the argument's node: its caller copies it. A generic body can
 -- hold the mark for one of its instances only. The others then copy too.
@@ -13,8 +14,8 @@ const COPIED byte = 128
 const LENT byte = 64
 
 -- Set on a value parameter's node, or a block's for an implicit one:
--- the body writes the parameter through a view (keep). The parameter
--- has a copy of its own, since its caller's value must not change.
+-- the body writes the parameter through a view (keep). Its caller passes
+-- a new value or a copy, since its own value must not change.
 const KEPT byte = 32
 
 -- No argument of the call can write to the local at slot. No block runs,
@@ -149,6 +150,23 @@ fn keep tree ref types.Source, locals slice instance.Local, node u32 = {
 }
 
 fn kept tree ref types.Source, formal u32 -> bool = tree.nodes[int formal].flags & KEPT != 0
+
+fn formal tree ref types.Source, first u32, index int -> u32 = {
+  var id = first
+  for _ in 0..index { id = tree.nodes[int id].next }
+  id
+}
+
+-- A new value, which only this argument names.
+fn fresh tree ref types.Source, node u32 -> bool = {
+  var n = tree.nodes[int node]
+  while n.kind == parse.Prefix {
+    let token = tree.input.tokens[int n.token].kind
+    if token != lex.Try then return token == lex.Copy
+    n = tree.nodes[int n.a]
+  }
+  n.kind == parse.Call || n.kind == parse.Construct
+}
 
 -- An argument that is not copied is either a local's own storage
 -- or a new value, which is built on a stack of the caller's.

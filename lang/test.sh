@@ -514,8 +514,8 @@ fn start = other ()
 EOF
 builds erased-edge "$OUT/erased-edge.g" "E021 wrap:2 RootEscapes a -> the result"
 
-# A parameter written through a view is copied first (docs/lang.md 3,
-# "Data stacks"), in a global's initializer too. Native G has no blocks in
+# A block's parameter written through a view is a copy that its caller makes
+# (docs/lang.md 3, "Data stacks"), in a global's initializer too. Native G has no blocks in
 # one, so this is not in lang/test/.
 cat > "$OUT/init-block.g" <<'EOF'
 fn list n int -> buffer int = {
@@ -533,7 +533,7 @@ global got int = both xs { nine it; it[0] }
 fn main = { print got "\n" }
 EOF
 builds init-block "$OUT/init-block.g"
-grep -q "v_it_[0-9]* = .*g_slot" "$OUT/init-block.c" || fail init-block "the block writes its caller's value"
+[ "$(grep -c 'g_slot(.*"both:1"' "$OUT/init-block.c")" = 2 ] || fail init-block "the block writes its caller's value"
 
 # Each initializer fits the visible-binding limit, including when the first
 # reads a global whose initializer has not been checked yet.

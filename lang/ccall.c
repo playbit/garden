@@ -6,7 +6,7 @@
  * printers filling one buffer that one write empties (src/, the prelude),
  * or as one write of its literals (docs/lang_plan.md A6e). A variable-size
  * argument is a pointer to the caller's value, which the callee reads
- * there (lang/roots.c arg_borrows); a variable-size result is a
+ * there (lang/roots.c arg_copied); a variable-size result is a
  * pointer to the value on the callee's stack, which the caller copies
  * (lang/cstack.c). Decisions where the plan leaves a choice open are
  * marked "Decision:". */
@@ -36,7 +36,8 @@ static int is_unit(uint32_t t) {
  * converted. A fixed-size value is copied into a temporary of its own, so
  * that a callee reading a parameter after writing through a reference to the
  * same place sees the value it was passed; a variable-size one is copied for
- * the same reason where the call could change it (arg_copy). An argument at a
+ * the same reason where the call could change it or the callee writes it
+ * (arg_copied). An argument at a
  * value parameter is taken by the callee (lang.md 4: a handle passed moves). Blocks are
  * skipped. Returns the count. */
 static uint32_t args_emit(
