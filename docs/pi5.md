@@ -191,6 +191,10 @@ against the UART line `bedrock: shared desktop`. Use `host/pi5/shared.py`
 to select either image or disarm a trial. For a
 [permanent shared installation](running.md#make-a-shared-foundation-permanent),
 read the `[boot_arg1=0]` section of `config.txt` for the default.
+If that section loads `garden-selector`, check
+`python3 host/pi5/shared.py cold status` from Pi OS for the next choice.
+[Cold rollback](running.md#keep-a-fallback-across-power-loss) keeps
+the retained image selected after an interrupted preferred boot.
 A failed warm boot can run the other image. Check the actual UART
 selection before testing. The original development
 profiles do not receive edits made on this copy.

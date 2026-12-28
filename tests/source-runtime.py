@@ -19,16 +19,18 @@ from portbench import DONE, record, send
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HASH = r"[a-f0-9]{64}"
+# Writing b while a is still read makes b a copy of the whole array, its
+# length and text in 31 bytes, which edited.g looks for.
 APP = """persist count int
-
-fn first b arr byte -> int = int b[0]
 
 fn main = {
   count = count + 1
   commit count
+  let a = copy "garden runtime sentinel"
   loop {
-    let b = copy "garden runtime sentinel"
-    print "runtime visit " count " byte " (first b) "\\n"
+    var b = a
+    b[1] = 65
+    print "runtime visit " count " byte " (int b[0]) "\\n"
     std.time.sleep 100ms
   }
 }

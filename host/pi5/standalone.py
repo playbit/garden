@@ -36,8 +36,8 @@ def digest(path):
 
 
 def publish(path, data):
-    # No firmware file refers to the new image until all its bytes are synced.
-    with tempfile.NamedTemporaryFile(dir=boot, delete=False) as f:
+    # Stage on the destination filesystem and sync before making the name visible.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
@@ -183,10 +183,10 @@ def switch(enable):
     else:
         # Recovery from B must not need anything from B, even its receipt.
         other = firmware(old, saved.decode().splitlines(), bank.name)
-        require(config.read_bytes() in (old, other, *defaults()),
+        require(config.read_bytes() in (old, other, *defaults(), *(guarded(i) for i in images)),
                 "config.txt changed. Check garden/pi-os.txt manually.")
         publish(config, old)
-        known = (new, development, other, recovery(),
+        known = (new, development, other, recovery(), once(selector, None),
                  *(once(i, active) for i in images for active in (False, True)))
         if trial.exists() and trial.read_bytes() in known:
             publish(trial, saved)
@@ -407,10 +407,14 @@ def stage_shared():
 
 
 # The firmware consumes tryboot before starting the kernel. A plain reset
-# retains arg1. A deliberate Garden exit requests tryboot, where all three
+# retains arg1. A deliberate Garden exit requests tryboot, where all
 # nonzero markers select Pi OS. Never chain two fallback attempts.
 trial_reset = 72
 default_reset = 73
+# A later failed ordinary boot can reach the retained image with 71.
+# Its clean exit must never qualify an earlier selector trial.
+qualification_reset = 74
+selector = boot / "garden-selector"
 
 
 def recovery():
@@ -442,9 +446,14 @@ def defaults():
 
 def once(image, current):
     result = original.read_bytes() + b"\n[all]\n"
-    for arg in (marker, trial_reset, default_reset):
+    resets = (marker, trial_reset, default_reset)
+    target = trial_reset if current else marker
+    if image == selector:
+        resets += (qualification_reset,)
+        target = qualification_reset
+    for arg in resets:
         result += f"[boot_arg1={arg}]\nset_reboot_arg1=0\n[all]\n".encode()
-    return result + boot_case(image, 0, trial_reset if current else marker, True)
+    return result + boot_case(image, 0, target, True)
 
 
 def shared_review(image, current):
@@ -512,6 +521,103 @@ def shared_action(action):
         raise SystemExit("Unknown shared action")
 
 
+def guarded(retained):
+    # The selector never runs on a warm fallback. Even if the selector,
+    # ticket or preferred image has gone missing, the recovery path is direct.
+    return permanent(selector, retained)
+
+
+def armed(ticket, expected):
+    if not os.path.lexists(ticket):
+        return False
+    st = ticket.lstat()
+    return (st.st_mode == stat.S_IFREG | 0o600 and st.st_uid == st.st_gid == 0
+            and st.st_nlink == 1 and st.st_size == 4096 and st.st_blocks >= 8
+            and ticket.read_bytes() == expected)
+
+
+def cold_action(action):
+    check_root()
+    check_saved(False)
+    os.umask(0o077)
+    active = config.read_bytes()
+    trying = once(selector, None)
+    pending = trial.read_bytes()
+    require(pending in (recovery(), trying), "Unexpected trial")
+    for i, image in enumerate(images):
+        retained = images[1 - i]
+        protected = active == guarded(retained)
+        if protected or active == permanent(image, retained):
+            break
+    else:
+        raise SystemExit("Expected two adopted shared foundations")
+    if action == "cancel":
+        require(not protected, "Already protected")
+        publish(trial, recovery())
+        return
+    if action == "retain":
+        require(protected and pending == recovery(), "Expected cold protection")
+        check_shared(retained, json.loads((shared / "receipt.json").read_text()))
+        publish(config, permanent(retained, None))
+        print("Original shared foundation restored", retained.name)
+        return
+
+    ticket = shared / "next"
+    if action == "status":
+        require(protected, "Cold protection is not enabled")
+        # Read the selector's actual choice even if the peer is absent.
+        identity = (selector / "garden.txt").read_bytes().strip().rpartition(b" preferred=")[2]
+        ready = len(identity) == 64 and armed(ticket, identity.ljust(4096, b"\0"))
+        print("Next cold selection:", (image if ready else retained).name)
+        return
+    info = json.loads((shared / "receipt.json").read_text())
+    for path in images:
+        check_shared(path, info)
+    identity = (image / "garden.txt").read_text().strip().split(" desktop=")[-1]
+    expected = identity.encode().ljust(4096, b"\0")
+    # Leave the secondary cores in the firmware spin table for Garden.
+    line = ("earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200 loglevel=5 "
+            f"nosmp panic=5 bank={'ab'[i]} preferred={identity}\n").encode()
+    if action == "trial":
+        require(not protected and pending == recovery(), "Disarm the pending trial first")
+        files = json.loads(sys.stdin.buffer.readline(4096))
+        require(len(files) == 2 and all(0 < n <= 16 << 20 for n, _ in files)
+                and sum(n for n, _ in files) + (1 << 20) < shutil.disk_usage(boot).free,
+                "Check selector size")
+        selector.mkdir(exist_ok=True)
+        for name, (length, expected_hash) in zip(assets, files):
+            data = sys.stdin.buffer.read(length)
+            require(len(data) == length and hashlib.sha256(data).hexdigest() == expected_hash,
+                    "Incomplete selector")
+            publish(selector / name, data)
+        require(not sys.stdin.buffer.read(1), "Unexpected selector data")
+        publish(selector / "garden.txt", line)
+        publish(selector / "trial.txt", b"qualification=1 " + line)
+        publish(selector / "checksums", json.dumps(files).encode())
+        publish(ticket, bytes(4096))
+        publish(trial, trying)
+        print("Try once with sudo reboot '0 tryboot'. Return directly from Home to Pi OS.")
+        return
+    require((selector / "garden.txt").read_bytes() == line
+            and (selector / "trial.txt").read_bytes() == b"qualification=1 " + line
+            and json.loads((selector / "checksums").read_text()) ==
+            [[(selector / name).stat().st_size, digest(selector / name)] for name in assets[:2]],
+            "Selector changed")
+    if action == "enable":
+        require(not protected and pending == trying and armed(ticket, expected)
+                and (dt / "arg1").read_bytes() == qualification_reset.to_bytes(4, "big")
+                and (dt / "tryboot").read_bytes() == (1).to_bytes(4, "big"),
+                "Return from a successful selector trial first")
+        publish(trial, recovery())
+        publish(config, guarded(retained))
+    elif action == "retry":
+        require(protected and pending == recovery(), "Expected cold protection")
+        publish(ticket, expected)
+    else:
+        raise SystemExit("Unknown cold boot action")
+    print("Cold protection enabled for", image.name, "with fallback to", retained.name)
+
+
 def check_board():
     require(os.geteuid() == 0 and boot.is_mount() and not (boot / "autoboot.txt").exists()
             and Path("/proc/device-tree/model").read_bytes().startswith(b"Raspberry Pi 5 Model B"),
@@ -528,6 +634,8 @@ if __name__ == "__main__":
     require(len(sys.argv) == 2, "Expected one installation command")
     if sys.argv[1].startswith("shared-"):
         shared_action(sys.argv[1])
+    elif sys.argv[1].startswith("cold-"):
+        cold_action(sys.argv[1][5:])
     elif sys.argv[1] == "stage":
         check_root()
         stage()
