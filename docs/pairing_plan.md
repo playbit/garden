@@ -14,7 +14,7 @@ Anna and Ben sit at one table. Each has Garden.app, and neither has an account.
    Heron". The name is made up for as long as the page is open. Ben's page
    lists Blue Heron, and he chooses it.
 2. Both screens show the same four symbols. Anna and Ben look at each
-   other's screen, or read them out over the phone. Each presses **They Match**.
+   other's screen, or read them aloud. Each presses **They Match**.
 3. Each types a name for the other. Ben's Garden is now **Ben** in Anna's Home.
 4. Anna opens Weather and chooses **Share with Ben...**. Ben gets the offer and
    presses **Open Here**.
@@ -49,15 +49,16 @@ flowchart LR
 **A pairing is one 32-byte secret that two vaults share.** There is no device
 identity, certificate or list of keys. Each pairing has its own secret, so Ben
 and Carol can't tell from it that they know the same Garden. Forgetting a
-pairing deletes the secret.
+pairing deletes the secret. Whoever steals it can pose as either one to the
+other until both have forgotten it. A Garden keeps at most eight pairings.
 
 One handshake serves both the first meeting and every later one. Only the
 proof at its end differs.
 
 ```mermaid
 sequenceDiagram
-  participant A as Anna's link cell
-  participant B as Ben's link cell
+  participant A as Anna's link cell, called
+  participant B as Ben's link cell, calling
   Note over A,B: Each makes a fresh key pair and a random number
   A->>B: Hash of A's public key and number
   B->>A: B's public key and number
@@ -72,16 +73,22 @@ sequenceDiagram
     B->>A: They match
     Note over A,B: Derive the pair secret and keep it in the vault
   else Known
-    A->>B: Proof with the pair secret
-    B->>A: Proof with the pair secret
+    B->>A: Eight proofs, one of them for Anna
+    A->>B: Anna's own proof for that pairing
   end
 ```
 
 - **Why the hash goes first.** Four symbols from a set of 64 are 24 bits. Somebody
   in the middle could otherwise try keys until both screens agree. With the
   hash they must choose before they see the other key, so each attempt has one
-  chance in 16.7 million, and a failed one shows two people different symbols.
+  chance in 16.7 million.
   [ZRTP](https://www.rfc-editor.org/rfc/rfc6189.html) uses the same idea.
+- **No quiet second try.** Whoever sends the hash knows the symbols before the
+  other end does, and could hang up and try again until they fit. So the one
+  who is called always sends it, and only a person's press makes a first call.
+  Anna's page shows each call that ended after her key went out, and closes
+  after three. If both choose each other at once, the made-up name that sorts
+  first is the one called. A page shows one set of symbols at a time.
 - **Why the symbols cover only keys and numbers.** Whoever seals a secret last
   could try many of them. If the sealed secrets counted, that would let them
   choose the symbols after all.
@@ -89,11 +96,16 @@ sequenceDiagram
   with ML-KEM-768 and X25519 seals the two secrets, under a purpose of its
   own. HKDF-SHA256 derives keys, and AES-256-GCM seals the traffic with one key
   for each direction and a counter. Fresh keys each time mean that a pair secret
-  stolen later doesn't open recorded traffic.
-- **Whose proof.** The caller doesn't know which candidate is Ben, so it sends
-  eight proofs, one for each pairing and random bytes for the rest. The other
-  end answers if it recognizes one. A stranger learns neither who is paired nor
-  how many.
+  stolen later doesn't open recorded traffic. Erase them once the connection
+  keys exist.
+- **Whose proof.** Pairing makes one end side 1 and the other side 2, and derives
+  a proof key for each from the pair secret. A proof is an HMAC with the sender's
+  key over everything sent so far. Without sides, somebody could connect Anna's
+  call to her own Garden, which would take itself for Ben.
+- **Eight proofs.** The caller doesn't know which candidate is Ben, so it sends one
+  proof for each pairing and random bytes for the rest, in random order. Somebody
+  listening can't tell how many are real. Somebody who passes Anna's call on
+  to other Gardens can still see which one answers.
 - **Where it runs.** In the guest, in the link cell. The pair secret is a
   [vault item](vault.md) that never syncs. The Mac app and the AP carry sealed
   bytes. The app could read the guest's memory anyway, but it needs no code
@@ -104,16 +116,23 @@ independent review of the handshake before anything uses it on a network, as
 [Spaces](spaces.md#implementation-plan) already requires.
 
 If one side stops between the two approvals, one vault can hold a secret that
-the other lacks. That Garden never recognizes the proof. Home then says that
-Ben's Garden doesn't know this one, and offers to pair again.
+the other lacks. The proof then fails. Home says only that it hasn't found Ben,
+since a stranger can cause the same silence. It never suggests pairing again. A
+person can start that from Ben's page. The new secret replaces the old one only
+after the symbols matched.
+
+**A connection that died quietly.** A sleeping laptop or a pulled cable leaves
+the other end waiting. Send a sealed ping when there is nothing else to send, and
+end a connection that stays silent past a deadline. A new connection that proves
+to be Ben replaces the old one at once.
 
 ## Find
 
 ### On the local network
 
 Garden.app announces a Bonjour service and listens on a TCP port. It hands
-each connection to the guest through the peer port, which only
-`garden boot` attaches today. The [cable test](measurements/direct-link.md)
+each connection to the guest through the peer port, which an
+installed Garden.app doesn't attach when it runs Home. The [cable test](measurements/direct-link.md)
 showed that this path works between two Macs.
 
 | Another way | Why not first |
@@ -122,15 +141,19 @@ showed that this path works between two Macs.
 | TLS or QUIC in the Mac app | Its keys would live in the Mac, outside the vault, and a Pi would need another design. |
 
 - **What strangers see.** That a Garden is here, and a random name that changes
-  at each start. Blue Heron shows only while the Pair page is open. An
-  unpaired connection is refused unless that page is open. One caller at a
-  time may be unproven, for five seconds unless symbols are on screen.
+  at each start. With the Pair page closed, that also says it has a pairing.
+  Bonjour normally gives the Mac's own name beside it. Check what the app
+  can leave out. Blue Heron shows only while the page is open.
+- **Strangers who call.** Without a proof they are refused unless the page is
+  open. A few may be unproven at a time, one for each address, for five seconds,
+  or a minute with symbols on screen. **Accepted:** somebody on the same network
+  can still keep two Gardens apart. It gains them nothing else.
 - **When.** A Garden with no pairing announces nothing until somebody opens the page.
   One with pairings announces itself while it runs, so the other can find it.
 - **macOS asks.** Announcing, looking and calling out need the
   [local network permission](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
   Accepting a call doesn't. The app can't ask in advance or read the answer,
-  so it opens the page's explanation first and then tries. If a person
+  so Home explains first and then tries. If a person
   refused, Bonjour fails with −65570 and Home says where to change it.
   Programs started from Terminal are allowed without asking. Only the signed
   app shows what a person will see.
@@ -139,7 +162,8 @@ showed that this path works between two Macs.
 while nobody is linked and gives it to whoever comes next, which is why
 [a project's name](kvts.md#projects-on-one-port) may go out only as an answer.
 Give it a few records instead: a candidate came or went, call it, connected,
-bytes, closed. Sealed bytes left over from Ben are then noise to Carol.
+bytes, closed. Each connection has a number, and the app drops bytes for one that has
+closed, so nothing left over from Ben reaches Carol.
 `garden link` becomes one more way to be connected and goes through the same
 handshake, so there is one path to test.
 
@@ -152,17 +176,18 @@ follows stay the same.
 Two paired Gardens that aren't on one network can meet at the AP, as
 [Channels between instances](../ap/guest.md#channels-between-instances) do.
 Both derive the topic from the pair secret instead of the account key.
-Nobody else can compute it, and the handshake runs again inside. The AP sees
-which accounts meet, when, and how much they send.
+Nobody else can compute it, and the handshake runs again inside, with side 1 as
+the one called. The AP sees which accounts meet, when, and how much they send.
 
 Each Garden needs an account here, and the two can differ. Today's client
 looks for a member of its own account, so that check has to become the proof.
 
 **An account finds, and never vouches.** Anna's laptop and studio Mac, signed
 in to one account, already [see each other](../ap/guest.md#instance-discovery).
-Home can offer to pair them from that list, over the AP. She still compares the
-symbols. A stolen account key then can't add a Garden to hers, and there is one
-rule for her own Macs and for a friend's.
+Home can offer to pair them from that list, over a topic made from the account
+key. She still compares the symbols. A stolen account key then can't add a Garden
+to hers, and there is one rule for her own Macs and for a friend's. Two people with
+different accounts pair on one network first.
 
 A connection may move from one way to the other. A project's transport
 [compares both ends again](kvts.md#paired-filesystem-link) at each new connection, so
@@ -191,8 +216,9 @@ They converge, but Carol waits until Ben has gone. Serving several at once is st
 | Remove a lost laptop everywhere | Anna forgets it on her studio Mac. Ben has to forget it too. |
 | Open a Space, or Personal | A [Space](spaces.md#membership-and-removal) has a roster and a key for each device. Joining one takes its own approval. |
 
-[Membership](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts) is
-the answer to all five, and needs a connection to the right Garden first. A
+[Membership](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts) answers
+these, except that no design can take back what Ben has read, and it has no grant
+for a single branch yet. It needs a connection to the right Garden first. A
 pairing introduces a device to it and grants nothing. Its checks stay as they
 are, and a paired project must never be shown as one with members.
 
@@ -200,27 +226,32 @@ are, and a paired project must never be shown as one with members.
 
 Each is a change of its own with its own review.
 
-1. **Two Macs by hand.** No product code. Join the peer ports of two installed
-   Gardens on two Macs with the cable test's helper, and run the story in
-   [`tests/home-link.py`](../tests/home-link.py) across them. Time a small edit
-   until the other Home can show it. **Accept** the whole story, with the cable pulled and a
-   power cut on each side.
+1. **Two Macs by hand.** No product code. Two installed Gardens on two Macs, their
+   peer ports joined over TCP. The cable test's
+   [helper](../tools/sharing/direct-link.py) boots a program of its own and stops
+   after a minute, so this needs a small one that joins again after a cut, and a
+   way for [`tests/home-link.py`](../tests/home-link.py) to drive a Garden on another
+   Mac. Time a small edit until the other Home can show it. **Accept** the whole
+   story, with the cable pulled and a power cut on each side.
 2. **The handshake.** A G module with no network in it, test vectors made by an
    independent program, and two cells that pair. **Accept** the vectors. Then put a
-   program in the middle that swaps keys, repeats an old conversation,
-   cuts and reorders messages, and tries keys to match the symbols. Nothing
-   may reach a project before both approvals or a valid proof. Then the
-   cryptographic review.
+   program in the middle that swaps keys, repeats an old conversation, cuts and
+   reorders messages, hangs up before a key is shown, and connects a Garden to
+   itself. With the symbols cut to 8 bits it must win as often as chance says and
+   no more. Nothing may reach a project before both approvals or a valid proof.
+   Then the cryptographic review.
 3. **Pair in Home.** The Pair page, vault items, sealed records on the port and
    **Share with Ben...**, still between two Gardens on one Mac with
-   `garden link`. **Accept** the story from step 1 with pairing in front. Link Carol
-   instead of Ben: she gets no project, name or old byte. Decline on either side,
-   and neither vault keeps anything. This deletes the raw link in Home and its
-   rules for left-over bytes.
-4. **Nearby.** Bonjour and TCP in Garden.app. **Accept** the
-   [two strangers test](spaces.md#acceptance-test-for-two-strangers) with a project
-   in place of Ping and Pong: two signed apps, no accounts, no internet. Repeat
-   with the permission refused, after sleep, and on another network.
+   `garden link`. The test Gardens need a vault that opens. **Accept** the story of
+   `tests/home-link.py` with pairing in front. Link Carol instead of Ben: she gets
+   no project, name or old byte. Decline on either side, and neither vault keeps
+   anything. This deletes the raw link in Home and its rules for left-over bytes.
+4. **Nearby.** Bonjour and TCP in Garden.app. **Accept** the opening story with two
+   signed apps, no accounts and no internet. Repeat with the permission refused,
+   after sleep, and on another network. The
+   [two strangers test](spaces.md#acceptance-test-for-two-strangers) stays open. It
+   wants a Channel between two programs for one conversation, with nothing kept. It
+   can use the same connection and symbols, and skip the vault.
 5. **Away from home.** The AP as a second way. **Accept** two accounts behind two
    routers, a Pi with a Mac, and a move between the two ways during a save.
    A recording at the AP must show no name or content.
@@ -249,9 +280,8 @@ keys and its first permission request.
 ## Open decisions
 
 1. **Nearby or the AP first?** Recommended: nearby. It needs no account, which is
-   what [the vision](project.md#the-vision) asks, and it's the test that Spaces sets
-   for a direct path. The AP needs no Mac code or permission and reaches a Pi. It
-   would come sooner for one person with two Macs and an account.
+   what [the vision](project.md#the-vision) asks for. The AP needs no Mac code
+   or permission and reaches a Pi. It would come sooner for one person with two Macs and an account.
 2. **Do Macs on one account compare symbols?** Recommended: yes, once for each pair.
    Trusting the account key saves that minute, but then whoever has the key
    can connect.
