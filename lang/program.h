@@ -49,9 +49,10 @@ struct program {
     uint32_t cross_depth;
     uint8_t  cross[TYPES_MAX];     /* 0 unknown, 1 open, 2 crosses, else why it does not */
     uint32_t cross_bad[TYPES_MAX]; /* the type inside it that does not */
+    /* the one type each kind of event has in a program */
+    uint32_t frames_type; /* of std.display.frames T, 0 for none */
+    uint32_t inputs_type; /* the same of std.input.events T */
     /* what a backend reads */
-    uint32_t frames_type;       /* the program's std.display.frames T, 0 for none */
-    uint32_t inputs_type;       /* the same of its std.input.events T */
     uint8_t  named[GNODES_MAX]; /* a spawn of it names its cell, which has a table */
     uint8_t  boot_type[32];     /* the digest of its argument's type (lang/run.c) */
     uint32_t blob_count;        /* the program's blob slots, their ids in order (lang/run.c) */

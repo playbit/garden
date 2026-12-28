@@ -815,8 +815,8 @@ static void block(struct program* p, uint32_t n, uint32_t want, bool in_place, b
 }
 
 /* Queues an instance the program reaches. One that runs in its caller's
- * frame goes before the functions called, so that a program's refusals
- * keep the order they are met in along a coroutine. */
+ * frame goes before the functions called, so that the refusals of a
+ * coroutine's body stand together. */
 static void enqueue(struct program* p, uint32_t g) {
     if (g == 0 || p->queued[g]) {
         return;
