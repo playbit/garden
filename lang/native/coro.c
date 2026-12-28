@@ -1420,7 +1420,8 @@ static void channel_event(const struct sys_event* e) {
             deliver(h, e);
         } else if (e->size != sizeof word || e->ncaps) {
             retire(e);
-            (void)malformed(h); /* A reader watched by valid wakes with None. */
+            if (malformed(h)) /* A reader watched by valid wakes with None. */
+                ++readiness;
         } else if (!match(h, &word)) {
             cell_assert(!ch->stored);
             ch->saved = word;
@@ -1445,10 +1446,12 @@ static void consume(struct channel* ch) {
 }
 
 static int wire_recv(struct channel* ch, uint64_t* word) {
-    if (ch->strict && ch->malformed)
-        return 0;
     notices();
     (void)pulls(false); /* An earlier waiter receives first. */
+    /* Report a malformed word before a poll can bring the next one. A
+     * credit from an earlier send or select may have delivered it just now. */
+    if (ch->strict && ch->malformed)
+        return 0;
     if (ch->rx && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)

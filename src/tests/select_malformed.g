@@ -4,7 +4,7 @@
 -- with a writer beside it, and waits for the writer to close before it
 -- goes on. A message kept by its receiver stops the test.
 --   ./run.sh incognito=1 _build/tests/select_malformed.g.bin
--- run: select_malformed: bool record handle text points bytes end word watched beside packets
+-- run: select_malformed: bool record handle text points bytes end word watched answers beside packets
 
 type Pair = rec n int, ok bool
 type Ask = rec n int, reply opt wchan int
@@ -130,6 +130,46 @@ fn watch good T = {
   }
   assert std.mailbox.valid rx
   if let _ = recv tock then panic "tick"
+}
+
+-- A malformed word arrives on the pull that goes with the request, and a
+-- good one is queued behind it. A watched reader hears of the first
+-- before it receives the second, in a receive and in a select.
+fn answers = {
+  let ask, asks = channel int 1
+  let reply, input = channel int 2
+  var replies = input
+  let last, quiet = channel int 1
+  let peer = try spawn cell garble asks reply last
+  assert std.mailbox.valid replies
+  for n in 0..100 {
+    try send ask n
+    if let _ = recv replies then panic "accepted"
+    assert !std.mailbox.valid replies
+    assert try recv replies == n
+  }
+  for n in 0..100 {
+    try send ask n
+    select {
+      recv replies v => if let _ = v then panic "accepted"
+      recv quiet _ => panic "quiet"
+      until (monotime () + 60sec) => panic "missed a malformed message"
+    }
+    assert !std.mailbox.valid replies
+    assert try recv replies == n
+  }
+  drop ask
+  assert try recv quiet == 1
+  assert try await peer == 0
+}
+
+fn garble asks rchan int, reply wchan int, last wchan int = {
+  let junk = arr 9 byte
+  for n in asks {
+    try sendraw reply junk[0..9] None
+    try send reply n
+  }
+  try send last 1
 }
 
 -- Each request shares its doorbell with the wait for its reply, and a
@@ -258,6 +298,8 @@ fn main = {
   watch (clone reply)
   print " watched"
   watch 5
+  answers ()
+  print " answers"
   beside ()
   print " beside"
   packets ()
