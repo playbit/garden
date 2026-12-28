@@ -5331,6 +5331,14 @@ static void stack_limit_trace(void) {
         offer[0] = 0;
         stack_op(UNMAP, 0, block, all - block);
     }
+    /* Another offer pays for that table when the page asks again. */
+    CHECK(stack_op(MAP, 0, block, 1) == 4 && stack_op(MAP, 1, 0, 1) == 6);
+    offer[0] = 1 + (uint32_t)block;
+    offer[1] = 1;
+    CHECK(stack_tight(0, 2 * block, 0) >= 1);
+    CHECK(offer[0] & offer[1] & SYS_STACK_EVICTED);
+    offer[0] = offer[1] = 0;
+    stack_op(UNMAP, 0, block, all - block);
     CHECK(stack_op(UNMAP, 0, 1, 1) == 3);
     /* The end of the half that grows goes, too. */
     CHECK(stack_op(MAP, 0, block, 1) == 4);
