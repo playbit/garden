@@ -496,6 +496,42 @@ fn large state ref sys.gateway.State = {
   print "review: compared a project in pieces\n"
 }
 
+-- 14 functions that each may call the one before it twice and suspend:
+-- 16,384 places to wait if every call were written out in its caller. Anna
+-- edits the first and Ben the last. What they make together is checked
+-- without writing it out, and a program that cannot start is still refused.
+fn chain side int, entry str = {
+  use sys.review
+  var body = buffer byte
+  review.put (ref body) (if side == review.TARGET then "fn s1000 x int -> int = { yield (); x + 2 }\n\n" else "fn s1000 x int -> int = { yield (); x + 1 }\n\n")
+  for i in 1..15 {
+    review.put (ref body) "fn s"
+    digits (ref body) (1000 + i)
+    review.put (ref body) " x int -> int = if x < 3 then s"
+    digits (ref body) (999 + i)
+    review.put (ref body) " (x + 1) else s"
+    digits (ref body) (999 + i)
+    review.put (ref body) (if side == review.SOURCE && i == 14 then " (x - 2)\n\n" else " (x - 1)\n\n")
+  }
+  review.put (ref body) entry
+  var set = buffer byte
+  review.add (ref set) "bindings" "G1\n"
+  review.add (ref set) "chain.g" body
+  review.give side set
+}
+
+fn chains state ref sys.gateway.State = {
+  for n in 0..2 {
+    sys.review.reset ()
+    trim sys.review.decisions
+    for side in 0..3 {
+      chain side (if n == 0 then "fn main = exit (s1014 5)\n" else "type Work = rec work task int\n\nfn main w Work = drop w\n")
+    }
+    assert ask state (none ()) == n && sys.review.items.len == 2 + n && sys.review.open () == n
+  }
+  print "review: checked a merge of 14 branching functions\n"
+}
+
 fn digits out ref buffer byte, n int = {
   var by = 1000
   while by > 0 {
@@ -520,6 +556,7 @@ fn main boots rchan sys.gateway.Boot = {
       destinations (ref state)
       every (ref state)
       large (ref state)
+      chains (ref state)
       unasked (ref state)
       libraries (ref state)
       deleted (ref state)

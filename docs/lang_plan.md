@@ -98,11 +98,11 @@ alias and owned handles still move once. Use the same callee however
 the caller supplies the bytes. Avoid new source annotations, runtime
 ownership flags, reference counts and copy-on-write checks.
 
-Today both compilers [read stable arguments in place](measurements/borrowed-arguments.md).
-Keep that path. Close the gap where the caller protects against an
-alias and the callee separately protects against a write to its parameter.
-In [this call](measurements/private-arguments.md), both arguments name
-the same buffer. One private snapshot suffices.
+Both compilers [read stable arguments in place](measurements/borrowed-arguments.md).
+Where a parameter needs a private value, the caller alone
+[supplies it](measurements/one-argument-copy.md), once. That covers an alias
+at the call and a write in the body. In this call both arguments name the
+same buffer.
 
 ```mermaid
 flowchart LR
@@ -113,7 +113,8 @@ flowchart LR
     E --> F["Return 7 · xs still holds 99"]
 ```
 
-For an ordinary call, decide **once** how to supply each parameter.
+An ordinary call decides **once** how to supply each parameter,
+[in C](../lang/roots.c) (`arg_copied`) and [in G](../src/sys/compiler/lending.g).
 Keep the [capture point](lang.md#the-order-of-evaluation). Evaluate
 operands left to right. A variable-size operand may still name a place
 that a later operand changes. Take any required snapshot of that place
@@ -123,14 +124,15 @@ after the last operand runs and before the body starts.
 |---|---|
 | Stable read throughout the call | Lend the existing address and keep its owner alive. |
 | Private value produced here | Construct once in suitable argument storage. |
-| Private value already available | Reuse a caller snapshot or transfer a compatible whole value at its last use. |
 | Independence still needed or proof missing | Make a private copy of the live contents at capture. |
 
-Start with direct calls. If the callee already copies the parameter
-on entry before any effect, the caller can omit its snapshot. That
-still copies fresh values. Compare requiring the caller to supply
-private storage whenever the parameter can be written. Switch a
-parameter to that convention only when every entry path meets it.
+A task's function, the program and a function that an initializer calls
+have no caller whose stacks outlive them or who can hold the copy. They
+copy every variable-size parameter at entry, and a direct caller then
+copies nothing. Giving a local's stack away at its last use would save nothing in
+[today's programs](measurements/one-argument-copy.md#what-is-left). Their
+copies protect against another argument that may write, and a value that is
+dead after the call can still be written during it.
 
 An incoming address can be borrowed. A forwarding function may pass
 that loan along for stable reads, but cannot give away its backing.
@@ -158,7 +160,7 @@ successful `await`. Keep it live until collection or disposal, including
 when cancellation races completion. Keep spawn and cross-cell transfer
 rules unchanged during the ordinary-call work.
 
-Delete redundant caller or entry copies, claims, moves between temporary
+Delete redundant copies, claims, moves between temporary
 homes and matching cleanup as each case lands. Require the read-only
 chain to stay copy-free, the alias example to need one snapshot, and a
 fresh buffer returned through helpers to reach its consumer in one

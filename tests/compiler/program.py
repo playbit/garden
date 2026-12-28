@@ -68,8 +68,21 @@ def roots(compile):
     reason = "private records and persistent roots need separate stores"
     result = subprocess.run(["_build/lang", "build", conflict], capture_output=True, text=True)
     assert (result.returncode, result.stderr) == (2, f"E030 ?:0 Persistent {reason}\n")
-    subprocess.run([BUILD / "export", "--program", conflict, path], check=True)
-    compile(path.read_bytes(), reason)
+    result = subprocess.run([BUILD / "export", "--program", conflict, path], capture_output=True, text=True)
+    assert (result.returncode, result.stderr) == (2, f"E030 ?:0 Persistent {reason}\n")
+
+    # The compiler cell checks its input again. A negation has the operand
+    # and the result of recordretry, whose record takes its place.
+    def record(text, op):
+        conflict.write_text(text)
+        subprocess.run([BUILD / "export", "--program", conflict, path], check=True)
+        data = path.read_bytes()
+        return data, next(i for i in range(8, len(data), 16) if data[i] == op)
+
+    data, call = record("fn main = {\n  let _ = recordretry 1\n}\n", 37)
+    call = data[call:call + 16]
+    data, negation = record("persist count int\nfn main = {\n  var x = 1\n  count = -x\n  commit count\n}\n", 45)
+    compile(data[:negation] + call + data[negation + 16:], reason)
 
     subprocess.run([BUILD / "export", "--program", "src", "tests.settings.main", path], check=True)
     data = path.read_bytes()

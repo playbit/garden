@@ -14,8 +14,6 @@
 #include "lang/num.h"
 #include "lib/schema.h"
 
-program_validator native_validate;
-
 enum op {
     FN = 1,
     PARAM,
@@ -360,7 +358,7 @@ struct writer {
     uint64_t                   direction;
     uint32_t                   last_child;
     bool                       child[CALLEES];
-    struct emitter*            em;
+    struct program*            pg;
     struct hasher*             hs;
     uint8_t (*blobs)[32];
     uint32_t       blob_count;
@@ -2138,7 +2136,7 @@ static bool prelude_print(struct writer* w, const struct node* e) {
         uint32_t d = names_find(ck, NS_ROOT, fn, (uint32_t)strlen(fn));
         if (!d || ck->defs[d].kind != D_FN)
             return false;
-        uint32_t id = callee(w, d, inst_of_def(w->em, d));
+        uint32_t id = callee(w, d, inst_of_def(ck, d));
         if (!id)
             return false;
         if (i < count) {
@@ -2693,7 +2691,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     for (enum intrinsic op = WALLTIME; op <= INSTANCE_CHANGES; op++) {
         if (!intrinsics[op] || strcmp(name, intrinsics[op]))
             continue;
-        if (op == REPLICA_ADAPT && replica_control(w->em) == TY_ERR)
+        if (op == REPLICA_ADAPT && replica_control(ck) == TY_ERR)
             return false;
         if (op >= READ_BYTES && op <= ATOMIC_CAS)
             return byte_access(w, e, op, type);
@@ -2870,7 +2868,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
      * belong to this invocation and leave with its local bindings. */
     w->inline_floor = captured ? captured->depth : 0;
     /* The first argument was pushed first. All have run, so copy what
-     * the call could change (lang/roots.c arg_borrows). Only a function
+     * the call could change or the callee writes (lang/roots.c
+     * arg_copied). Only a function
      * that is also started has stacks for its parameters. */
     while (count) {
         count--;
@@ -2917,8 +2916,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     return true;
 }
 
-/* Once every operand has run, copy the arguments the call could change
- * (lang/roots.c arg_borrows). They lie on the value stack as the types of
+/* Once every operand has run, copy the arguments the call could change or its
+ * callee writes (lang/roots.c arg_copied). They lie on the value stack as the types of
  * their parameters, so set the later ones aside to reach each. */
 static bool copy_arguments(
     struct writer* w, const uint32_t* args, const enum kind* types, uint32_t count) {
@@ -3060,7 +3059,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             return false;
         if (w->named[g]) {
             char word[SYS_SPAWN_WORD_MAX] = { 0 };
-            if (roots_spawn_word(w->em, n, g, word) != 1
+            if (roots_spawn_word(w->pg, n, g, word) != 1
                 || !text(w, e, STRING, STR, (const uint8_t*)word, sizeof word))
                 return false;
             uint32_t given = spawn_name_node(ck, n);
@@ -5003,7 +5002,7 @@ static bool spaces(struct writer* w) {
 /* Tree roots carry the same catalog key and default spawn word as
  * lang/emit.c. Whole-text fixtures have no catalog identity. Only a channel
  * or a Mailbox can import a raw peer (lang/emit.c, native_peer). */
-static int catalog(struct writer* w, char* passes) {
+static int catalog(struct writer* w) {
     struct checker*    ck = w->ck;
     uint32_t           d = ck->root;
     struct sys_program info = {
@@ -5019,11 +5018,8 @@ static int catalog(struct writer* w, char* passes) {
         info.direction = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
     else if (arg != TY_UNIT)
         info.direction = SYS_PROGRAM_VALUE;
-    struct hasher* hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *hs);
-    if ((!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
-        || hash_boot_type(hs, ck, type_plain(ck, arg), info.key.boot) != HASH_OK)
-        return 2;
     memcpy(info.key.code, ck->program_hash[d], 32);
+    memcpy(info.key.boot, w->pg->boot_type, 32);
     char full[DEF_STR_MAX];
     def_str(ck, d, full);
     char* end = strrchr(full, '.');
@@ -5060,11 +5056,10 @@ int export_program(
         status = prepare_program(ck, passes, root);
         if (status)
             return status;
-        struct stacks* st = (void*)passes;
-        struct co*     co = (void*)(st + 1);
-        if (native_validate((void*)(co + 1), ck, st, co))
-            return 1;
-        w.st = st;
+        struct passes* p = (void*)passes;
+        w.st = &p->st;
+        w.pg = &p->program;
+        w.hs = &p->hs;
         uint32_t arg = program_arg(ck, ck->root);
         if (ck->types[arg].kind == TY_WCHAN || ck->types[arg].kind == TY_RCHAN)
             w.direction = ck->types[arg].kind == TY_WCHAN ? 1 : 2;
@@ -5074,19 +5069,11 @@ int export_program(
             out_put(ck->u->err, "unsupported native input: unsupported entry argument\n");
             return 1;
         }
-        w.hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *w.hs);
-        struct emitter* em = (void*)(co + 1);
-        w.blobs = em->blobs;
-        w.blob_count = blob_slots(ck, w.blobs);
-        if (w.blob_count > BLOBS_MAX) {
-            ck->def = 0;
-            check_error(ck, 4, "Limit", "more than %u blobs in a program", BLOBS_MAX);
-            return 1;
-        }
-        w.named = em->named;
-        w.em = em;
+        w.blobs = p->program.blobs;
+        w.blob_count = p->program.blob_count;
+        w.named = p->program.named;
         w.ntypes = AGGREGATE;
-        w.graph[0] = inst_of_def(em, ck->root);
+        w.graph[0] = inst_of_def(ck, ck->root);
         w.source_print = uses_printers(ck);
         if (!collect_globals(&w)) {
             out_put(ck->u->err, "unsupported native input: global layout or capacity\n");
@@ -5136,7 +5123,7 @@ int export_program(
         return 1;
     }
     if (program && !ck->whole_text) {
-        status = catalog(&w, passes);
+        status = catalog(&w);
         if (status)
             return status;
     }
@@ -5153,7 +5140,7 @@ int export_program(
         return 1;
     }
     put32(w.bytes + 4, w.count);
-    if (control && emit_checked_runtime(ck, passes, w.entry, control))
+    if (control && emit_checked_runtime(passes, w.entry, control))
         return 1;
     const char* body = (const char*)w.bytes + 8;
     out_bytes(file, (const char*)w.bytes, 8);
@@ -5167,64 +5154,22 @@ static void stream(void* arg, const char* bytes, uint32_t len) {
     fwrite(bytes, 1, len, arg);
 }
 
-/* apps/source.c records direct edges after the executable reach
- * pass. Emit one level here too. Compiling each dependency will
- * expose its own edges, not the reach of the original root. */
-static void digest(const uint8_t bytes[32]) {
-    for (unsigned i = 0; i < 32; i++)
-        printf("%02x", bytes[i]);
-}
-
-static int dependencies(struct checker* ck, char* passes, const char* root) {
-    int status = prepare_program(ck, passes, root);
-    if (status)
-        return status;
-    struct stacks* st = (void*)passes;
-    struct co*     co = (void*)(st + 1);
-    if (native_validate((void*)(co + 1), ck, st, co))
-        return 1;
-    struct hasher* hs = (void*)passes;
-    uint32_t       d = ck->root;
-    uint8_t        boot[32];
-    if ((!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
-        || hash_boot_type(hs, ck, type_plain(ck, program_arg(ck, d)), boot) != HASH_OK)
-        return 2;
-    digest(ck->program_hash[d]);
-    putchar(' ');
-    digest(boot);
-    putchar('\n');
-    _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
-    uint32_t* targets = (void*)hs;
-    uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
-    for (uint32_t j = 0; j < count; j++) {
-        uint32_t i = targets[j];
-        char     name[DEF_STR_MAX];
-        printf("%s ", ck->defs[i].binary ? "binary" : "prog");
-        digest(ck->program_hash[i]);
-        printf(" %s\n", def_str(ck, i, name));
-    }
-    return ferror(stdout) ? 2 : 0;
-}
-
 int main(int argc, char** argv) {
-    bool deps = argc > 1 && !strcmp(argv[1], "--dependencies");
-    bool check = argc > 1 && !strcmp(argv[1], "--check");
     bool app = argc > 1 && !strcmp(argv[1], "--app");
     bool program = argc > 1 && !strcmp(argv[1], "--program");
-    if (app || program || check || deps) {
+    if (app || program) {
         argv++;
         argc--;
     }
-    if (deps ? argc != 3 : check ? (argc != 2 && argc != 3) : (argc != 3 && (app || argc != 4))) {
+    if (argc != 3 && (app || argc != 4)) {
         fputs(
             "usage: export src output [control.c] | export --app src output | export --program src "
-            "root output | export --program file.g output | export --check dir-or-file [name] | "
-            "export --dependencies src root\n",
+            "root output | export --program file.g output\n",
             stderr);
         return 2;
     }
-    const char* root = (program && argc == 4) || (check && argc == 3) ? argv[2] : NULL;
-    FILE*       output = check || deps ? stdout : fopen(root ? argv[3] : argv[2], "wb");
+    const char* root = program && argc == 4 ? argv[2] : NULL;
+    FILE*       output = fopen(root ? argv[3] : argv[2], "wb");
     FILE*       control = !program && argc == 4 ? fopen(argv[3], "wb") : NULL;
     size_t      unit = run_unit_bytes();
     char*       arena = malloc(unit + sizeof(struct checker) + run_pass_bytes(RUN_BUILD));
@@ -5240,7 +5185,7 @@ int main(int argc, char** argv) {
     size_t          len = strlen(argv[1]);
     bool            single = len > 2 && !strcmp(argv[1] + len - 2, ".g");
     bool            loaded =
-        (program || check) && single
+        program && single
             ? tree_text(&u, argv[1]) && tree_load(&u, "src", 1)
             : tree_load(&u, argv[1], 0);
     if (!loaded)
@@ -5248,15 +5193,7 @@ int main(int argc, char** argv) {
     else if (!parse(&u)) {
         char*    passes = (void*)(ck + 1);
         uint32_t errors = check_begin(ck, &u);
-        if (deps) {
-            status = dependencies(ck, passes, argv[2]);
-        } else if (check) {
-            struct out report = { stream, stdout };
-            if (single || root)
-                status = run_program(ck, passes, root, 0, &report);
-            else
-                status = check_tree(ck, passes, &report, native_validate);
-        } else if (!errors || program) {
+        if (!errors || program) {
             struct out file = { stream, output }, c = { stream, control };
             status = export_program(ck, passes, &file, control ? &c : NULL, app, program, root);
             if (ferror(output) || (control && ferror(control)))

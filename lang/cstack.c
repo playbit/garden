@@ -293,11 +293,7 @@ void param_bind(
     uint32_t        node,
     const char*     src) {
     char v[CX_MAX];
-    /* A parameter its body writes through a view needs a copy (lang/expr.c
-     * param_keep). The report has none for a block in a global's initializer. */
-    uint32_t name_tok = tok != 0 ? tok : at(em, node)->tok;
-    int      kept = em->ck->kept[name_tok / 8] >> (name_tok % 8) & 1;
-    if (kept || stack_item(em->st, frame_top(em)->gnode, node) != 0) {
+    if (stack_item(em->st, frame_top(em)->gnode, node) != 0) {
         declare_stack_local(em, tok, word, type, node, v);
         held_init(em, type, v);
         copy_line(em, type, v, src);
@@ -396,7 +392,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
             }
             return;
         }
-        default: type_refused(em, t); return;
+        default: return;
     }
 }
 

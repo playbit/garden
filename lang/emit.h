@@ -5,22 +5,23 @@
  * lang/cexpr.c the expressions and statements; lang/ccall.c the calls, the
  * inlining of block-taking instances, the builtins and the sys surface over
  * cell/sys.h. Everything lives in one struct emitter that its caller places
- * after the struct co, with its output after it (lang/run.c), so a compile
+ * after the passes, with its output after it (lang/run.c), so a compile
  * allocates nothing after it starts.
+ *
+ * What a program may not do was said before (lang/program.c): the emitter
+ * reads a program that every check passed and refuses only what outgrows a
+ * limit of its own.
  *
  * A4 emitted everything fixed-size; A5 adds the variable-size values on
  * their data stacks (lang/cstack.c); A6 the coroutines and channels of
  * lang.md 4 (lang/cco.c, with the generated scheduler in lang/crt.c); A6b
  * the handles that move and drop (lang.md 4, "Handles are single-owner"),
  * the stacks a coroutine owns and any value over a channel; A8a and A8b
- * the persistent roots (lang/croot.c). What is not built yet is refused
- * with a diagnostic naming the step that brings it (lang.md 5, E029 to
- * E031). */
+ * the persistent roots (lang/croot.c). */
 #ifndef LANG_EMIT_H
 #define LANG_EMIT_H
 
-#include "lang/co.h"
-#include "lang/hash.h"
+#include "lang/program.h"
 
 /* ---- limits ----------------------------------------------------------- */
 
@@ -35,7 +36,6 @@
 #define EFRAMES_MAX    256u  /* inlined instances and blocks nested at one point */
 #define LEVELS_MAX     4096u /* scopes and statements open at one point */
 #define EBINDS_MAX     SCOPE_MAX /* bindings visible at one point */
-#define REFUSALS_MAX   4096u     /* distinct refusals remembered, so each prints once */
 #define ATFNS_MAX      1024u     /* the g_at functions of one program: a type, a link's target */
 
 /* The set of the program's names longer than CWORD_MAX (tok_cstr): more
@@ -57,15 +57,6 @@ _Static_assert(
 _Static_assert(
     FRAME_FIELDS_SLOTS > EMIT_FRAME_MAX / 9 && (FRAME_FIELDS_SLOTS & (FRAME_FIELDS_SLOTS - 1)) == 0,
     "the set of a frame's field names never fills, and a mask indexes it");
-
-/* ---- the refusals (lang.md 5) ----------------------------------------- */
-
-#define E_ACTOR 29 /* Actor: a variable-size message across cells or decoded */
-#define E_PERSISTENT                                                                       \
-    30            /* Persistent: a spawn's name where its cell has none, or none to be had \
-                   */
-#define E_RAW  31 /* Raw: raw fn, asm, at, align, section (A9) */
-#define E_PROG 36 /* Prog: prog f (until A8g and G4) or a constant of a rec in a program */
 
 /* ---- the scope ----------------------------------------------------------- */
 
@@ -142,7 +133,7 @@ struct emitter {
     struct checker* ck;
     struct stacks*  st;
     struct co*      co;
-    struct hasher*  hs;   /* a persistent root's schema hash (lang/croot.c) */
+    struct program* pg;   /* what the last checks found (lang/program.h) */
     const char*     path; /* the source file, for the header comment */
     struct ebuf     types;
     struct ebuf     decls;
@@ -174,9 +165,8 @@ struct emitter {
     uint32_t     scope;
     uint32_t     kept_call; /* the call whose result's stacks are in g_kept, yet to be owned */
     uint32_t     bind_node; /* the node lang/roots.c keyed the next binding's item by */
-    uint32_t     seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
-    uint8_t      dropfn[TYPES_MAX];  /* g_drop: 1 visiting, 2 declared or defined */
-    uint8_t      okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
+    uint8_t      dropfn[TYPES_MAX]; /* g_drop: 1 visiting, 2 declared or defined */
+    uint8_t      okfn[TYPES_MAX];   /* its g_ok function (lang/cmsg.c) */
     uint32_t okin[TYPES_MAX];   /* a type holding a link: the root its g_ok was last emitted for */
     uint32_t ats[ATFNS_MAX][2]; /* the g_at functions emitted: a type, a link's target in it */
     uint32_t at_count;
@@ -211,9 +201,8 @@ struct emitter {
     uint8_t
         spawned[GNODES_MAX]; /* a root spawn starts: an entry of the binary (lang/crtbedrock.c) */
     uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
-    uint32_t frames_tag; /* the message type of the program's std.display.frames T, 0 for none */
-    uint32_t frames_type;
-    bool     channel_caps;                /* a Channel message can carry attachments */
+    uint32_t frames_tag;   /* the message type of the program's std.display.frames T, 0 for none */
+    bool     channel_caps; /* a Channel message can carry attachments */
     bool     mailbox_grants;              /* a message may carry a raw Mailbox */
     bool     lending;                     /* the current send contains lend */
     bool     prefetch;                    /* the program calls std.mailbox.prefetch */
@@ -221,21 +210,10 @@ struct emitter {
     uint32_t control_tag;                 /* local KVR handoff input */
     uint32_t changes_tag;                 /* std.instance.changes, one pending wake */
     uint32_t inputs_tag;                  /* the same of its std.input.events T */
-    uint32_t inputs_type;
-    uint8_t  cross_open; /* a type being computed met one still open (lang/cmsg.c) */
-    uint32_t cross_depth;
-    uint8_t  cross[TYPES_MAX];     /* whether a message type crosses cells (lang/cmsg.c) */
-    uint32_t cross_bad[TYPES_MAX]; /* the type inside it that does not */
     /* persistent roots (lang/croot.c) */
-    uint8_t  spawns;            /* the program has a spawn */
-    uint8_t  named[GNODES_MAX]; /* a spawn of it names its cell, which has a table */
-    uint8_t  has_assets;        /* the binary requires read-only startup slots */
-    uint32_t blob_count;        /* its blob slots, their ids in order (lang/run.c) */
-    uint8_t  blobs[BLOBS_MAX][32];
-    uint8_t  entry_named;             /* cell_main asks g_entry_named (lang/crtbedrock.c) */
-    uint8_t  reach_state[GNODES_MAX]; /* the walk of what reaches a root: 0, 1 open, 2 done */
-    uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */
-    uint32_t reach_stack[GNODES_MAX]; /* the open nodes */
+    uint8_t spawns;      /* the program has a spawn */
+    uint8_t has_assets;  /* the binary requires read-only startup slots */
+    uint8_t entry_named; /* cell_main asks g_entry_named (lang/crtbedrock.c) */
     /* the coroutine frame's field names, a set (cvar): each one's offset in
      * frame.s, plus one */
     uint32_t co_fields[FRAME_FIELDS_SLOTS];
@@ -243,31 +221,16 @@ struct emitter {
     uint32_t long_names[LONG_NAMES_SLOTS];
 };
 
-/* Late diagnostics used by both build paths. These checks never produce
- * code. They run on a typed instance after stack and coroutine analysis. */
-bool build_entry(struct checker* ck);
-bool build_global(struct emitter* em, const struct node* node);
-bool build_function(struct emitter* em, uint32_t d);
-bool build_constant(struct emitter* em, uint32_t d);
-void value_conversion(struct emitter* em, uint32_t from, uint32_t to);
-bool decode_type(struct emitter* em, uint32_t elem);
-bool event_type(struct emitter* em, uint32_t n);
-int  transferable(struct emitter* em, uint32_t t, int report);
-
 /* ---- lang/emit.c ------------------------------------------------------- */
 
-/* Emits the C of a checked, clean unit whose stacks pass ran, to out, or
- * with out NULL emits it and writes none, for the refusals alone.
- * Returns the error count, having printed one line per refusal in the
- * format of lang.md section 5. */
+/* Emits the C of the program p, which passed its last checks, to out; or
+ * with runtime that of the runtime page's three functions. Returns the
+ * errors, each said: a limit of the emitter's, or a bug. */
 uint32_t emit(
     struct emitter* em,
-    struct checker* ck,
-    struct stacks*  st,
-    struct co*      co,
-    struct hasher*  hs,
+    struct program* p,
     const char*     path,
-    const uint32_t  runtime[3],
+    const uint32_t* runtime,
     struct out*     out);
 
 void ebuf_printf(struct ebuf* b, const char* fmt, ...); /* into one output region */
@@ -279,8 +242,7 @@ void eopen(struct emitter* em);                       /* "{" and in */
 void eclose(struct emitter* em);                      /* out and "}" */
 
 /* The C type of t, into buf: "int64_t", "struct T_Item", "g_opt_int". Emits
- * its declaration first when needed. A refused type reports and gives a
- * placeholder. A variable-size type's C type is the struct of its fixed
+ * its declaration first when needed. A variable-size type's C type is the struct of its fixed
  * prefix, which lives on a data stack and is reached through a pointer:
  * ctype_val gives that pointer type, the type of a local, a parameter, a
  * temporary or a result of t. */
@@ -288,8 +250,6 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf);
 const char* ctype_val(struct emitter* em, uint32_t t, char* buf);
 int         varsize(struct emitter* em, uint32_t t); /* sized or growable (lang/stacks.c) */
 const char* tname(struct emitter* em, uint32_t t, char* buf); /* a name of t's own in C */
-int         type_refused(struct emitter* em, uint32_t t);     /* reports, returns whether */
-void        refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...);
 /* A G name in the emitted C, one for each: the name, or, when it is longer
  * than CWORD_MAX bytes, "_7_" and its first 24 bytes, 7 the number of that
  * long name. No name of the language spells that, since each begins with a
@@ -330,9 +290,6 @@ void for_head(struct emitter* em, const char* name, const char* init, const char
 uint32_t label_new(struct emitter* em);
 /* The message a failed check writes before brk: "<def>:<stmt> <what>". */
 void fail_line(struct emitter* em, const char* what);
-
-/* The function of the prelude, the root namespace, with this name; 0 for none. */
-uint32_t def_named(struct emitter* em, const char* name);
 
 /* Scopes and frames. */
 uint32_t      scope_mark(struct emitter* em);
@@ -384,9 +341,6 @@ const char* inst_name(struct emitter* em, uint32_t g, char* buf);
 /* Queues an instance for emission as a C function; its name. */
 const char* inst_need(struct emitter* em, uint32_t g, char* buf);
 void        hash_literal(const uint8_t hash[32], char out[161]);
-
-/* The instance of a non-generic function of the program, by definition. */
-uint32_t inst_of_def(struct emitter* em, uint32_t d);
 
 /* The handles the bindings made since the scope mark from still hold are
  * dropped, newest binding first (lang.md 4, "Handles are single-owner"):
@@ -482,7 +436,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst);
  * stack lang/stacks.c gave the node; out names the pointer. */
 void xnew(struct emitter* em, uint32_t n, char* out);
 /* Puts the argument n, at v, on the stack of its caller's copy if it has
- * one (lang/roots.c arg_borrows), and leaves the copy's address in v. */
+ * one (lang/roots.c arg_copied), and leaves the copy's address in v. */
 void arg_copy(struct emitter* em, uint32_t n, char* v);
 
 /* A variable-size local on its stack, bound; its pointer name into out.
@@ -516,8 +470,8 @@ void xempty(struct emitter* em, uint32_t n, char* out);
 void link_read(struct emitter* em, uint32_t t, const char* f, char* out);
 void link_write(struct emitter* em, const char* f, const char* v, uint32_t vt);
 /* Binds a variable-size value parameter to its caller's value at src, or to
- * a copy on the parameter's own stack where it has one: a task's and the
- * program's (lang/roots.c bind_new). */
+ * a copy on the parameter's own stack where it has one: a task's, the
+ * program's and an initializer's call (lang/roots.c params_owned). */
 void param_bind(
     struct emitter* em,
     uint32_t        tok,
@@ -528,8 +482,7 @@ void param_bind(
 
 /* ---- lang/ccall.c ------------------------------------------------------- */
 
-uint32_t replica_control(struct emitter* em);
-void     xcall(struct emitter* em, uint32_t n, char* out);
+void xcall(struct emitter* em, uint32_t n, char* out);
 /* A sys call pushed onto the ring without a doorbell. */
 void push_emit(struct emitter* em, uint32_t n);
 /* The sys op n is a statement of, for a run: its builtin index, or 0. */
@@ -583,13 +536,10 @@ void try_fail(struct emitter* em, uint32_t v);
 /* The tag of a message type in the generated table (lang.md 3: the T of a
  * wchan T, an rchan T, decode T, encode or store), from 1; 0 for none. */
 uint32_t msg_tag(struct emitter* em, uint32_t t);
-uint32_t argument_tag(struct emitter* em, uint32_t t);
-/* Whether a value of t crosses a Channel of Bedrock: fixed-size and flat, its
- * handles a wchan, an rchan, a Memory capability or a cell, or an arr of
- * fixed-size elements with no handle, whose length is the message's size.
- * elem gets the element's C size expression for an arr, "" otherwise. When
- * report is set a type that cannot is refused (lang.md 5). */
-int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report);
+/* Whether a value of t crosses a Channel of Bedrock (lang/program.h
+ * transferable). elem gets the element's C size expression for an arr, ""
+ * otherwise. */
+int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem);
 /* g_check_<tname>(p, n): whether n bytes at p are a value of t (lang.md 3:
  * framing, every tag, every length, every link); emitted once into the
  * declarations; the name into buf. */
@@ -633,16 +583,7 @@ uint32_t emit_roots(struct emitter* em);
 /* commit a b: the roots named written back and made durable (lang.md 3). */
 void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out);
 void xcommit(struct emitter* em, uint32_t n);
-/* Which spawns of the program name their cell (lang.md 4, "Cells"),
- * computed once before anything is emitted, into em->named. */
-void roots_named(struct emitter* em);
-/* The spawn n of the instance g: 1 and its word into word when it names
- * its cell, the word given or the last word of g's namespace; 0 when it
- * names none; -1, refused, for a word given to a spawn that names none or
- * none to be had. */
-void     emit_namespaces(struct emitter* em);
-uint32_t roots_bindings(struct emitter* em, uint32_t n, uint32_t g, const char* word);
-int      roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word);
+void emit_namespaces(struct emitter* em);
 
 /* ---- lang/crt.c ----------------------------------------------------------- */
 

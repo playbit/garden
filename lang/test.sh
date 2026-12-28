@@ -514,8 +514,8 @@ fn start = other ()
 EOF
 builds erased-edge "$OUT/erased-edge.g" "E021 wrap:2 RootEscapes a -> the result"
 
-# A parameter written through a view is copied first (docs/lang.md 3,
-# "Data stacks"), in a global's initializer too. Native G has no blocks in
+# A block's parameter written through a view is a copy that its caller makes
+# (docs/lang.md 3, "Data stacks"), in a global's initializer too. Native G has no blocks in
 # one, so this is not in lang/test/.
 cat > "$OUT/init-block.g" <<'EOF'
 fn list n int -> buffer int = {
@@ -533,7 +533,7 @@ global got int = both xs { nine it; it[0] }
 fn main = { print got "\n" }
 EOF
 builds init-block "$OUT/init-block.g"
-grep -q "v_it_[0-9]* = .*g_slot" "$OUT/init-block.c" || fail init-block "the block writes its caller's value"
+[ "$(grep -c 'g_slot(.*"both:1"' "$OUT/init-block.c")" = 2 ] || fail init-block "the block writes its caller's value"
 
 # Each initializer fits the visible-binding limit, including when the first
 # reads a global whose initializer has not been checked yet.
@@ -575,6 +575,36 @@ if "$lang" build "$OUT/blobs61" p.main > /dev/null 2> "$OUT/blobs61.err" \
   || ! grep -q '^E004 .* Limit more than 60 blobs in a program$' "$OUT/blobs61.err"; then
   cat "$OUT/blobs61.err" >&2
   fail blobs61 "expected E004 for a program of 61 blobs"
+else
+  passed=$((passed + 1))
+fi
+
+# A chain of 14 functions that each may call the one before it twice and
+# suspend gives the emitted C 2^14 resume sites, past what the emitter holds.
+# A check makes no C, so the tree, its assets and the program's requirements
+# are answered, and only a build is refused.
+mkdir -p "$OUT/branches"
+cp src/prelude.g "$OUT/branches/prelude.g"
+awk 'BEGIN {
+  print "fn leaf x int -> int = { yield (); x + 1 }"
+  f = "leaf"
+  for (i = 0; i < 14; i++) {
+    printf "fn step%d x int -> int = if x < %d then %s (x + 1) else %s (x - 1)\n", i, i + 1, f, f
+    f = "step" i
+  }
+  printf "fn main = print (%s 5) \"\\n\"\n", f
+}' > "$OUT/branches/app.g"
+branches_status=0
+"$lang" build "$OUT/branches" app.main > /dev/null 2> "$OUT/branches.build" || branches_status=$?
+if ! "$lang" check "$OUT/branches" > /dev/null 2> "$OUT/branches.err" \
+  || ! "$lang" assets "$OUT/branches" app.main > /dev/null 2>> "$OUT/branches.err" \
+  || ! "$lang" check "$OUT/branches" app.main "$OUT/branches.deps" > "$OUT/branches.out" 2>> "$OUT/branches.err" \
+  || [ -s "$OUT/branches.err" ] || [ -s "$OUT/branches.out" ] \
+  || ! grep -q '^[0-9a-f]\{64\} [0-9a-f]\{64\}$' "$OUT/branches.deps"; then
+  cat "$OUT/branches.err" >&2
+  fail branches "expected checks that make no C"
+elif [ "$branches_status" = 0 ]; then
+  fail branches "the emitter held it: give the chain more functions"
 else
   passed=$((passed + 1))
 fi

@@ -49,7 +49,7 @@ class Program:
     def check(self, tree, directory):
         """What lang says of the program, or None and its diagnostic."""
         out = directory / (self.root + ".deps")
-        run = subprocess.run([LANG, "build", tree, self.root, out], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        run = subprocess.run([LANG, "check", tree, self.root, out], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.want = out.read_bytes() if run.returncode == 0 else None
         return run.stderr or f"{self.root}: lang ended with status {run.returncode}"
 

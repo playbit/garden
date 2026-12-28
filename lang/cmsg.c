@@ -83,163 +83,14 @@ static uint32_t ntype(const struct emitter* em, uint32_t n) {
 uint32_t msg_tag(struct emitter* em, uint32_t t) {
     if (t != TY_ERR && has_handle(em->st, t))
         em->channel_caps = true;
-    return argument_tag(em, t);
+    return message_tag(em->st, t);
 }
 
-uint32_t argument_tag(struct emitter* em, uint32_t t) {
-    struct stacks* st = em->st;
-    if (t == TY_ERR) {
-        return 0;
-    }
-    for (uint32_t i = 0; i < st->msg_count; i++) {
-        if (st->msgs[i].type == t) {
-            return i + 1;
-        }
-    }
-    msg_check(st, t); /* every channel's type was checked: a type met here first is a bug */
-    return st->msg_count != 0 && st->msgs[st->msg_count - 1].type == t ? st->msg_count : 0;
-}
-
-/* Why a value of t, a message, does not cross cells, with the type inside it
- * that says so in *bad: 0 it crosses; 3 *bad stays in its cell, a task,
- * whose coroutine is this cell's, or a capability whose kind the type does
- * not say; 4 *bad is a variable-size message, whose bytes have no check
- * yet. A channel's handle crosses when its values do, since the channel
- * follows it (lang/crtbedrock.c). Kept per type in em->cross (1 while it is
- * being computed: a type that carries a channel of itself crosses if the
- * rest of it does), except an answer that leaned on a type still open,
- * which is asked again, so that what is reported does not turn on which
- * type of a cycle was met first. */
-static uint8_t cross_why(struct emitter* em, uint32_t t, uint32_t* bad);
-
-static uint8_t cross_fields(struct emitter* em, uint32_t fields, uint32_t* bad) {
-    for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
-        uint8_t why = cross_why(em, field_type(em->ck, p), bad);
-        if (why != 0) {
-            return why;
-        }
-    }
-    return 0;
-}
-
-/* The same for a part of a fixed-size message: its handles. */
-static uint8_t cross_part(struct emitter* em, uint32_t t, uint32_t* bad) {
-    const struct type* x = ty(em, t);
-    if (!has_handle(em->st, t)) {
-        return 0;
-    }
-    switch (x->kind) {
-        case TY_TASK: *bad = t; return 3;
-        case TY_CAP:
-            if (x->a == CAP_MEMORY || x->a == CAP_DISPLAY || x->a == CAP_INPUT
-                || x->a == CAP_CLIPBOARD || x->a == CAP_SPACE || x->a == CAP_MAILBOX
-                || x->a == CAP_INSTANCE)
-            {
-                return 0;
-            }
-            *bad = t;
-            return 3;
-        case TY_PROGRAM:
-        case TY_CELL:    return 0;
-        case TY_WCHAN:
-        case TY_RCHAN:   return cross_why(em, x->a, bad);
-        case TY_REC:  return cross_fields(em, at(em, at(em, em->ck->defs[x->a].node)->a)->a, bad);
-        case TY_ENUM: {
-            const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
-            for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
-                uint8_t why = cross_fields(em, at(em, v)->a, bad);
-                if (why != 0) {
-                    return why;
-                }
-            }
-            return 0;
-        }
-        case TY_TUPLE:
-            for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
-                uint8_t why = cross_why(em, ty(em, l)->a, bad);
-                if (why != 0) {
-                    return why;
-                }
-            }
-            return 0;
-        default: return cross_why(em, x->a, bad);
-    }
-}
-
-static uint8_t cross_why(struct emitter* em, uint32_t t, uint32_t* bad) {
-    const struct type* x = ty(em, t);
-    if (t == TY_ERR || em->cross[t] == 2) {
-        return 0;
-    }
-    if (em->cross[t] == 1) {
-        em->cross_open = 1; /* the answer for whoever asked depends on t's, still open */
-        return 0;
-    }
-    if (em->cross[t] != 0) {
-        *bad = em->cross_bad[t];
-        return em->cross[t];
-    }
-    em->cross[t] = 1;
-    em->cross_depth++;
-    uint8_t why = 0;
-    if (x->kind == TY_ARR && !varsize(em, x->a) && !has_handle(em->st, x->a)) {
-        why = 0; /* its elements alone are the message */
-    } else if (is_resized(em->st, t)) {
-        *bad = t;
-        why = 4;
-    } else {
-        why = cross_part(em, t, bad);
-    }
-    em->cross_depth--;
-    if (why == 0 && em->cross_open && em->cross_depth != 0) {
-        em->cross[t] = 0; /* it crosses if a type still open does: not kept */
-    } else {
-        em->cross[t] = why != 0 ? why : 2;
-        em->cross_bad[t] = why != 0 ? *bad : 0;
-    }
-    if (em->cross_depth == 0) {
-        em->cross_open = 0;
-    }
-    return why;
-}
-
-int transferable(struct emitter* em, uint32_t t, int report) {
-    char     buf[TYPE_STR_MAX];
-    char     sb[TYPE_STR_MAX];
-    uint32_t bad = 0;
-    if (t == TY_ERR) {
-        return 0;
-    }
-    uint8_t why = cross_why(em, t, &bad);
-    if (why == 3 && report && bad == t) {
-        refuse(em, E_SCHEMA, "Schema", "%s stays in its cell", type_str(em->ck, t, buf));
-    } else if (why == 3 && report) {
-        refuse(
-            em,
-            E_SCHEMA,
-            "Schema",
-            "%s holds %s, which stays in its cell",
-            type_str(em->ck, t, buf),
-            type_str(em->ck, bad, sb));
-    } else if (why == 4 && report) {
-        refuse(
-            em,
-            E_ACTOR,
-            "Actor",
-            "a variable-size message across cells, %s",
-            type_str(em->ck, bad, buf));
-    }
-    if (why != 0) {
-        return 0;
-    }
-    return 1;
-}
-
-int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem, int report) {
+int msg_bedrock_ok(struct emitter* em, uint32_t t, char* elem) {
     const struct type* x = ty(em, t);
     char               cb[CX_MAX];
     elem[0] = 0;
-    if (!transferable(em, t, report))
+    if (!transferable(em->pg, t, false))
         return 0;
     if (x->kind == TY_ARR) {
         snprintf(elem, CX_MAX, "(int64_t)sizeof(%s)", ctype(em, x->a, cb));
@@ -326,7 +177,8 @@ static int at_seen(struct emitter* em, uint32_t c, uint32_t u) {
         }
     }
     if (em->at_count == ATFNS_MAX) {
-        refuse(em, 4, "Limit", "more than %u pairs of a type and a link's target", ATFNS_MAX);
+        check_error(
+            em->ck, 4, "Limit", "more than %u pairs of a type and a link's target", ATFNS_MAX);
         return 1;
     }
     em->ats[em->at_count][0] = c;
@@ -869,7 +721,7 @@ void out_check(struct emitter* em, uint32_t t, const char* p, const char* what) 
     char               fn[CX_MAX];
     char               cb[CX_MAX];
     if (t == TY_ERR || !has_link(em->st, x->kind == TY_ARR ? x->a : t)
-        || !msg_bedrock_ok(em, t, elem, 0))
+        || !msg_bedrock_ok(em, t, elem))
     {
         return;
     }
@@ -958,7 +810,9 @@ static uint32_t caps_walk(
                     case CAP_INSTANCE:  object = "SYS_OBJ_INSTANCE"; break;
                     case CAP_CLIPBOARD: object = "SYS_OBJ_CLIPBOARD"; break;
                     case CAP_MAILBOX:   object = "SYS_OBJ_CHANNEL"; break;
-                    default: refuse(em, E_SCHEMA, "Schema", "invalid attachment"); return 0;
+                    default:
+                        check_error(em->ck, E_SCHEMA, "Schema", "invalid attachment");
+                        return 0;
                 }
             }
             ebuf_printf(b, "%u, %s, %s },\n", elem, kind, object);
@@ -1019,13 +873,13 @@ void emit_msg_table(struct emitter* em) {
     uint32_t mark = b->len;
     for (uint32_t i = 0; i < st->msg_count; i++) {
         uint32_t t = st->msgs[i].type;
-        if (msg_bedrock_ok(em, t, elem, 0) && elem[0] == 0) {
+        if (msg_bedrock_ok(em, t, elem) && elem[0] == 0) {
             (void)caps_walk(em, ctype(em, t, cb), t, "", NULL, 0); /* its channels' types met */
         }
     }
     b->len = mark; /* nothing of that walk is kept: the table is written below */
     for (uint32_t i = 0; i < st->msg_count; i++) {
-        if (msg_bedrock_ok(em, st->msgs[i].type, elem, 0)) {
+        if (msg_bedrock_ok(em, st->msgs[i].type, elem)) {
             check_fn(em, st->msgs[i].type, fn); /* the checks' definitions, before the table */
         }
     }
@@ -1051,7 +905,7 @@ void emit_msg_table(struct emitter* em) {
         uint32_t t = st->msgs[i].type;
         first[i] = total;
         count[i] = 0;
-        if (msg_bedrock_ok(em, t, elem, 0) && elem[0] == 0) {
+        if (msg_bedrock_ok(em, t, elem) && elem[0] == 0) {
             count[i] = caps_walk(em, ctype(em, t, cb), t, "", NULL, 0);
             total += count[i];
         }
@@ -1081,7 +935,7 @@ void emit_msg_table(struct emitter* em) {
             snprintf(take, sizeof take, "g_hcopy_%s", tname(em, t, fn));
         }
         type_str(em->ck, t, tn);
-        if (!msg_bedrock_ok(em, t, elem, 0)) {
+        if (!msg_bedrock_ok(em, t, elem)) {
             ebuf_printf(b, "    { 0, 0, 0, 0, %s }, /* %u: %s */\n", take, i + 1, tn);
         } else if (elem[0] != 0) {
             ebuf_printf(b, "    { 0, %s, 0, 0, 0 }, /* %u: %s */\n", elem, i + 1, tn);
@@ -1108,7 +962,7 @@ void emit_msg_table(struct emitter* em) {
         "static int g_msg_ok(uint32_t tag, const uint8_t* p, int64_t n) {\n"
         "    switch (tag) {\n");
     for (uint32_t i = 0; i < st->msg_count; i++) {
-        if (msg_bedrock_ok(em, st->msgs[i].type, elem, 0)) {
+        if (msg_bedrock_ok(em, st->msgs[i].type, elem)) {
             check_fn(em, st->msgs[i].type, fn);
             ebuf_printf(b, "    case %u: return %s(p, n);\n", i + 1, fn);
         }
@@ -1135,32 +989,6 @@ static void view_arg(struct emitter* em, uint32_t a, char* out) {
  * holds it with WRITE, which can change a tag between a check of the
  * bytes and a copy of them. A size that is not the type's is no value and
  * copies nothing. */
-bool decode_type(struct emitter* em, uint32_t elem) {
-    char buf[TYPE_STR_MAX];
-    if (type_refused(em, elem)) {
-        return false;
-    }
-    if (has_handle(em->st, elem)) {
-        refuse(
-            em,
-            E_SCHEMA,
-            "Schema",
-            "%s holds a handle, which bytes cannot carry",
-            type_str(em->ck, elem, buf));
-        return false;
-    }
-    if (varsize(em, elem) && !slice_message(em->st, elem)) {
-        refuse(
-            em,
-            E_ACTOR,
-            "Actor",
-            "decode of a variable-size type, %s",
-            type_str(em->ck, elem, buf));
-        return false;
-    }
-    return true;
-}
-
 void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
     uint32_t t = ntype(em, n);
     uint32_t a = at(em, n)->b;
@@ -1173,8 +1001,6 @@ void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
         return;
     }
     uint32_t elem = ty(em, t)->a;
-    if (!decode_type(em, elem))
-        return;
     while (a != 0 && at(em, a)->next != 0) { /* the type's words, then the bytes */
         a = at(em, a)->next;
     }
@@ -1214,36 +1040,6 @@ void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst) {
     eclose(em);
 }
 
-/* The type a report or an event of Bedrock's is read as, as decode reads
- * bytes: fixed-size and flat, with no handle. 1, or 0 refused. */
-static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
-    char buf[TYPE_STR_MAX];
-    if (type_refused(em, t)) {
-        return 0;
-    }
-    if (has_handle(em->st, t)) {
-        refuse(
-            em,
-            E_SCHEMA,
-            "Schema",
-            "%s %s holds a handle, which Bedrock's bytes cannot carry",
-            what,
-            type_str(em->ck, t, buf));
-        return 0;
-    }
-    if (varsize(em, t)) {
-        refuse(
-            em,
-            E_SCHEMA,
-            "Schema",
-            "%s %s: a type of variable size, where Bedrock writes a fixed record",
-            what,
-            type_str(em->ck, t, buf));
-        return 0;
-    }
-    return 1;
-}
-
 /* std.display.frames T and std.input.events T -> rchan T: the record the runtime feeds with the
  * cell's FRAME or INPUT events (cell/sys.h: a FRAME's payload is the frame,
  * when it was shown and the period, three uint64_t; an INPUT's a struct
@@ -1253,47 +1049,12 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
  * (lang/crtbedrock.c g_events_start) and no event before the first use of the
  * word is lost; the record is the cell's for its life, so a second use
  * does not make another and the drops of its handles reach nothing. */
-bool event_type(struct emitter* em, uint32_t n) {
-    uint32_t    t = ntype(em, n);
-    int         input = sys_at(builtin_of(em->ck, n))->special == SB_INPUTS;
-    const char* word = sys_at(builtin_of(em->ck, n))->name;
-    uint32_t*   tag = input ? &em->inputs_tag : &em->frames_tag;
-    uint32_t*   type = input ? &em->inputs_type : &em->frames_type;
-    if (t == TY_ERR || ty(em, t)->kind != TY_RCHAN) {
-        return false;
-    }
-    uint32_t msg = ty(em, t)->a;
-    if (!sys_record_ok(em, msg, word)) {
-        return false;
-    }
-    if (*tag == 0) {
-        *tag = msg_tag(em, msg);
-        *type = msg;
-    } else if (*type != msg) {
-        char want[TYPE_STR_MAX];
-        char got[TYPE_STR_MAX];
-        refuse(
-            em,
-            8,
-            "Type",
-            "%s %s: the %s events are %s in this program",
-            word,
-            type_str(em->ck, msg, got),
-            input ? "input" : "frame",
-            type_str(em->ck, *type, want));
-        return false;
-    }
-    return true;
-}
-
 void xevents(struct emitter* em, uint32_t n, char* out) {
-    strcpy(out, "0");
-    if (!event_type(em, n))
-        return;
     uint32_t msg = ty(em, ntype(em, n))->a;
     int      input = sys_at(builtin_of(em->ck, n))->special == SB_INPUTS;
     char     cb[CX_MAX];
     if (input) {
+        em->inputs_tag = msg_tag(em, msg);
         eline(
             em,
             "_Static_assert(sizeof(%s) == sizeof(struct sys_input), \"std.input.events T: T is not "
@@ -1301,6 +1062,7 @@ void xevents(struct emitter* em, uint32_t n, char* out) {
             "of struct sys_input\");",
             ctype(em, msg, cb));
     } else {
+        em->frames_tag = msg_tag(em, msg);
         eline(
             em,
             "_Static_assert(sizeof(%s) == 3 * sizeof(uint64_t), \"std.display.frames T: a frame "
@@ -1327,9 +1089,6 @@ void xdisplayinfo(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     uint32_t elem = ty(em, t)->a;
-    if (!sys_record_ok(em, elem, "std.display.info")) {
-        return;
-    }
     while (a != 0 && at(em, a)->next != 0) { /* the type's words, then the Display */
         a = at(em, a)->next;
     }
@@ -1370,7 +1129,7 @@ void pack_message(
     const char*     what) {
     char fn[CX_MAX], elem[CX_MAX];
     eline(em, "%s = g_pack_%s(%s, %s);", size, tname(em, t, fn), dst, src);
-    if (has_link(em->st, t) && msg_bedrock_ok(em, t, elem, 0)) {
+    if (has_link(em->st, t) && msg_bedrock_ok(em, t, elem)) {
         eline(
             em,
             "if ((uint64_t)%s <= SYS_MSG_MAX && !%s((const uint8_t*)(%s), %s)) {",
@@ -1395,7 +1154,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
         return;
     }
     uint32_t t = ntype(em, a);
-    if (t == TY_ERR || type_refused(em, t)) {
+    if (t == TY_ERR) {
         return;
     }
     xemit(em, a, v);
@@ -1454,7 +1213,7 @@ void xerasebytes(struct emitter* em, uint32_t n) {
  * binding the gift came from dead after (lang.md 4), its handle and
  * mapping the giver's still; or a channel's sending handle, which moves
  * as a typed message's does and is dropped where nothing was sent, and
- * whose channel's values are ones that cross cells (msg_bedrock_ok). The
+ * whose channel's values are ones that cross cells (lang/program.c). The
  * bytes are evaluated last, after the gift, so that their view is checked
  * against what the gift's evaluation left (lang.md 2, "The order of
  * evaluation"). */
@@ -1484,10 +1243,6 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     int how = call && sys_at(call)->special == SB_CLONE;
     if (ty(em, ntype(em, gift))->kind == TY_WCHAN) {
         how = 2;
-        /* An exported writer needs the same wire layout as a typed gift. */
-        if (!msg_bedrock_ok(em, ntype(em, gift), v, 1)) {
-            return;
-        }
     }
     xoperand(em, ch, may_run_list(em, msg), c);
     xoperand(em, gift, may_run(em, msg), g);
@@ -1535,7 +1290,7 @@ void xstore(struct emitter* em, uint32_t n) {
         return; /* reported by the checker */
     }
     uint32_t t = ntype(em, val);
-    if (t == TY_ERR || type_refused(em, t) || varsize(em, t)) {
+    if (t == TY_ERR || varsize(em, t)) {
         return; /* a variable-size value was refused by lang/roots.c */
     }
     xoperand(em, off, may_run(em, val) || may_run(em, b), o);

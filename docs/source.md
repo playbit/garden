@@ -168,7 +168,7 @@ flowchart LR
   and everything that function reaches: `tools/build-app.sh
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
-- The emitter rejects [raw code](lang.md#raw-code) in every package.
+- A program check rejects [raw code](lang.md#raw-code) in every package.
   [sys.runtime](../src/sys/runtime.g) uses ordinary G functions. The
   [guest runtime build](source-build.md#selecting-a-runtime) gives those
   three functions the C calling convention at the shared page boundary.
@@ -1721,10 +1721,10 @@ Open:
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).
-  Two things are not asked of it. What only the
-  emitter refuses, a message type it cannot carry across cells, a
-  function declared and never defined, is said when a program reaches
-  it: the emitter emits a program. And a function with type variables
+  Two things are not asked of it. What only a
+  [program's last checks](../lang/program.c) refuse, a message type that
+  cannot cross cells or a spawn with no word for its cell, is said when a
+  program reaches it. And a function with type variables
   or block parameters that nothing uses is checked where it is used,
   so not at all, and is held to its syntax and its qualified names; its
   plain names resolving is the least to ask, and the resolver cannot
