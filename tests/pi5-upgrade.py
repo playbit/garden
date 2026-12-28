@@ -125,8 +125,38 @@ dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
         assert decision(adopted, 72) == (new.name, 71)
         assert decision(adopted, 73) == (old.name, 71)
         assert decision(adopted, 71) == ("pi-os", 0)
+        guarded = pi.guarded(old)
+        assert decision(guarded, 0) == (pi.selector.name, 73)
+        assert decision(guarded, 73) == (old.name, 71)
+        assert decision(guarded, 71) == ("pi-os", 0)
+        qualification = pi.once(pi.selector, None)
+        assert decision(qualification, 0) == (pi.selector.name, 74)
+        assert decision(qualification, 74) == ("pi-os", 0)
+        # Power loss after presentation, then a failed ordinary boot.
+        # A clean exit from the retained bank still has tryboot=1.
+        _, after_failure = decision(adopted, 0)
+        _, after_return = decision(adopted, after_failure)
+        assert after_return != pi.qualification_reset
         for arg in (71, 72, 73):
             assert decision(trial, arg) == decision(pi.recovery(), arg) == ("pi-os", 0)
+
+    # A torn ticket, stale image identity or extra link cannot authorize a boot.
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    expected = binding.encode().ljust(4096, b"\0")
+    state = SimpleNamespace(st_mode=0o100600, st_uid=0, st_gid=0, st_nlink=1,
+                            st_size=4096, st_blocks=8)
+    ticket = Mock()
+    ticket.lstat.return_value = state
+    with patch.object(pi.os.path, "lexists", return_value=True):
+        for bad in (bytes(4096), expected[:17].ljust(4096, b"\0"),
+                    bedrock.encode().ljust(4096, b"\0"), expected[:-1] + b"x"):
+            ticket.read_bytes.return_value = bad
+            assert not pi.armed(ticket, expected)
+        ticket.read_bytes.return_value = expected
+        assert pi.armed(ticket, expected)
+        state.st_nlink = 2
+        assert not pi.armed(ticket, expected)
 
 base, challenge = command.rsplit(" ", 1)
 paired = challenge + " " + base.replace("garden-dev-b", "garden-shared") + f" desktop={binding}"

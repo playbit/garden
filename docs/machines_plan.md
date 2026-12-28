@@ -524,7 +524,10 @@ carry later edits back. [Shared Pi trials](running.md#sharing-edits-between-two-
 keep two independent desktop selections on one copy, with identical build
 grants and compatible readers. [Adoption](running.md#make-a-shared-foundation-permanent)
 checks a physical trial before changing the default. A warm reset on
-failure can start the retained foundation. Changing the store format
+failure can start the retained foundation. An optional
+[Pi selector](running.md#keep-a-fallback-across-power-loss) consumes a
+persistent attempt before kernel handoff and restores it on a second
+page flip. Changing the store format
 and replacing an occupied bank remain separate work.
 
 **Design.** I update the display driver on RPi5-a. If the new kernel

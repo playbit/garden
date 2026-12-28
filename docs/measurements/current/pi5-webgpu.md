@@ -1,5 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With optional persistent rollback, the first KMS frame arrived 17.524 s
+after the first firmware log line on one cold fallback to A, including
+a second firmware pass. One normal restart to B took 13.692 s from
+the same log point. [Dec 27, cold rollback](../pi5-cold-rollback.md)
+
 Two warm upgrade trials reached the first KMS frame 2.726 and 3.155 s
 after the first Linux message. The first ran a fresh local frame build.
 [Dec 27, second Pi foundation](../pi5-foundation-trial.md#trial)
