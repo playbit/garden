@@ -286,6 +286,7 @@ fn persistent pool ref ssa.Pool, tree ref types.Source, t ref types.Table, membe
 -- Bind SDK printers only when their prelude closures match.
 -- The initializer can have the payload type of an option.
 -- Keep its declared destination alongside the expression types.
+-- A global array of owners is refused, because nothing releases its elements.
 fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, t ref types.Table, imports ref ssa.source.Imports, offsets ref buffer ssa.source.Global, inferred view u32, prefix str -> str = {
   var signed = 0
   var unsigned = 0
@@ -318,10 +319,9 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         if offsets[int member].descriptor == 0 then return "missing root descriptor"
         alignment = 8
         size = 8
-      } else if item.kind == types.Buffer || source.stack_record t item && decl.kind == parse.Global then {
-        if item.kind == types.Buffer then {
-          if source.stride_of t item == 0 then return "unsupported global buffer"
-        }
+      } else if instance.stack_sequence item.kind || source.stack_record t item && decl.kind == parse.Global then {
+        if instance.stack_sequence item.kind && source.stride_of t item == 0 then return "unsupported global buffer"
+        if item.kind == types.Array && t.layouts[int item.plain].flags & placement.HANDLE != 0 then return "unsupported global array"
         stacks = stacks + 1
         offsets[int member].stack = stacks
         alignment = 8

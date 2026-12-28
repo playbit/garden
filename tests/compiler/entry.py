@@ -2255,6 +2255,9 @@ def qualify(model_dir, scanners):
         ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
         (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
         (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        ("global a arr byte\nfn main = { a = encode 5; let v = a[0..3]; a = encode 6; assert v[0] == 5 }", 22, 3),
+        ("global a arr byte\nfn set = { a = encode 6 }\n"
+         "fn main = { a = encode 5; let v = a[0..3]; set (); assert v[0] == 5 }", 22, 3),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
@@ -2439,6 +2442,7 @@ fn main = {
         ("startup_tasks", Path("tests/compiler/startup_tasks.g").read_text()),
         ("entry_again", Path("tests/compiler/entry_again.g").read_text()),
         ("block_results", Path("tests/compiler/block_results.g").read_text()),
+        ("global_arrays", Path("tests/compiler/global_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         *tasks,
     ]:
@@ -2502,7 +2506,8 @@ fn main = {
     # of each. The native image has to print the same lines below.
     controls = {}
     for name in ("packet_channel", "child_records", "held_links", "startup_tasks", "entry_again",
-                 "block_results", "branch_encodes"):
+                 "block_results", "branch_encodes",
+                 "global_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
