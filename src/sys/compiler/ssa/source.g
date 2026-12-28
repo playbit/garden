@@ -822,6 +822,17 @@ fn place_record f ref Func, s ref Builder, imports ref Imports, item types.Type,
   descriptor >= layout.FIRST && holder.local f s imports.desc imports.place descriptor (slot - 1) src
 }
 
+-- A slice borrowed from a record or a fixed array outlives an assignment
+-- of the whole value. The new elements go behind the old ones on the same
+-- stack, as they do when the assignment is through a reference. An option
+-- takes a record without its Some.
+fn replace_holder f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, wraps bool, dst int, src int -> bool = {
+  let part = if wraps then instance.outer t item.a else item
+  let descriptor = int imports.descriptors[int part.plain]
+  if wraps then aggregate.store_value f s dst (emit f s { op = CONST, ty = BOOL, imm = 1 })
+  descriptor >= layout.FIRST && holder.assign_with f s imports.desc imports.assign descriptor (if wraps then aggregate.address f s dst 8 else dst) src
+}
+
 -- Addressable owners keep their slots. Their live flags
 -- record the move. Raw handles use a null value for cleanup.
 -- Capturing an optional argument can already have moved it.
@@ -5632,11 +5643,18 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
         let member = if parent.kind == parse.Global then outer.phase - 1 else compiler.fold.declaration tree place
         if member < 0 || imports.offsets[member].stack == 0 then return "missing record global"
         home = 0 - int imports.offsets[member].stack
+        if parent.kind == parse.Assign && t.layouts[int item.plain].shape == placement.HELD then {
+          home = int ADDRESS
+          if phase == 1 then {
+            let base, _ = global_place f s imports.offsets[member] false
+            put s (aggregate.read f s base PTR)
+          }
+        }
       } else {
         if slot >= ADDRESS + u32 homes.len then return "missing record local"
         let local = int (slot - ADDRESS)
         if owns_fields t item && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
-        home = int homes[local]
+        home = if t.layouts[int item.plain].shape == placement.HELD then int slot else int homes[local]
       }
     }
     if dynamic && t.layouts[int item.plain].shape == placement.HELD then {
@@ -7077,6 +7095,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
     return replace_array f s imports tree t whole (lhs.kind == types.Ref) place locals
   }
   if stack_record t lhs then {
+    let held = t.layouts[int lhs.plain].shape == placement.HELD
     let wraps = optional_record_stack t lhs && (instance.outer t inferred[int n.b]).plain == (instance.outer t lhs.a).plain
     if owns_fields t lhs && tree.refs[int place.token] > ADDRESS && tree.nodes[int n.b].kind != parse.Construct then return "unsupported owner assignment"
     let slot = tree.refs[int place.token]
@@ -7098,6 +7117,11 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
         if owned then {
           let previous, _ = global_place f s g false
           if !release_value f s imports tree t lhs (aggregate.read f s previous PTR) then return "global release capacity"
+        }
+        if held then {
+          if !wraps && built_there tree t n.b lhs then return ""
+          let base, _ = global_place f s g false
+          return if replace_holder f s imports t lhs wraps (aggregate.read f s base PTR) (take s) then "" else "global record copy capacity"
         }
         if wraps then {
           if !wrap_record f s imports t lhs (0 - int g.stack) (take s) then return "option payload capacity"
@@ -7122,6 +7146,9 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
       let issue = receive_array f s pool imports tree t (instance.outer t lhs.a) (imports.base + int homes[local]) 8
       if issue.len != 0 then return issue
       s.path.slots[local] = take s
+    } else if held then {
+      if tree.nodes[int n.b].kind == parse.Construct && !wraps then s.path.slots[local] = take s else if !replace_holder f s imports t lhs wraps s.path.slots[local] (take s) then return "record assignment capacity"
+      if owns_fields t lhs then retain f s imports local lhs.plain
     } else if wraps then {
       if !wrap_record f s imports t lhs (int homes[local]) (take s) then return "option payload capacity"
       s.path.slots[local] = take s
