@@ -390,7 +390,8 @@ fn finish result int = {
   if a.cell == -1 && a.kind == AskStatus then files.checked result text
   if a.cell == -1 && a.kind == AskOnDemand then files.retained result text
   if a.cell == 0 && a.kind == AskOnDemand then programs.retained result text
-  if a.cell == -2 && a.kind == AskOnDemand then launch.retained (result == 0 && starts text "ready locally")
+  if a.cell == -2 && a.kind == AskHash then launch.resolved (if result == 0 && text.len >= 64 && look.ishex text[0..64] then text[0..64] else "")
+  if a.cell == -2 && a.kind == AskOnDemand then launch.checked (if result == 0 && starts text "ready locally" then look.unhex a.where else arr 32 byte)
   if a.kind == AskHash && here && result == 0 then readhash name text
   if a.kind == AskCommitted && a.cell == data.mainrequest && nodeis name && data.same a.where (data.refname current) then {
     source.committed = data.Filled
