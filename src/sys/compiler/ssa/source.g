@@ -2868,7 +2868,7 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
     if boot && field.kind == types.Program then direction = direction + int (u64 input.tasks.PROGRAM_BITS << u64 count)
     let offset = start + (if optional then 8 else 0)
     if offset % 8 != 0 || offset + 8 > size || frame.base + offset >= 4096 then return 0
-    slots[count] = frame.base + offset + role + (if optional then 4 else 0)
+    slots[count] = frame.base + offset + role + (if optional then 4 else 0) + object_kind field * 4096
     direction = direction + scale * role
     scale = scale * 4
     count = count + 1
@@ -4808,6 +4808,14 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
   ""
 }
 
+-- The kind that Bedrock reports with an attachment, or 0 for cap Any.
+fn object_kind item types.Type -> int = match item.kind {
+  types.Cap => if memory_handle item then 1 else if item.a == types.capability "Mailbox" then 2 else if item.a == types.capability "Space" then 3 else 0
+  types.Cell => 7
+  types.Program => 13
+  _ => 0
+}
+
 -- SYS_ENTRY kinds occupy four bits per word after the count.
 -- Zero marks a plain integer. Add one to distinguish a child
 -- taking no arguments from an ordinary function.
@@ -4822,10 +4830,8 @@ fn child_shape t ref types.Table, signature u32, plan ref TaskPlan -> int = {
     let item = instance.outer t formal.a
     let kind = match item.kind {
       types.Int => 0
-      types.Cap => if memory_handle item then 1 else if item.a == types.capability "Mailbox" then 2 else if item.a == types.capability "Space" then 3 else -1
+      types.Cap | types.Cell | types.Program => if object_kind item == 0 then -1 else object_kind item
       types.Named | types.Fixed => 15
-      types.Cell => 7
-      types.Program => 13
       types.Send => 9
       types.Receive => 10
       types.Byte => 11

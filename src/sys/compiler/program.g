@@ -824,7 +824,7 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
       if ssa.source.attachments imports tree t plan.payloads[i] slots false checked == 0 then return "unsupported child attachments"
       for slot in slots {
         if slot == 0 then break
-        if slot % 4 == 3 then return "unsupported child handle"
+        if slot % 4 == 3 && slot < 4096 then return "unsupported child handle"
         if used == plan.slots.len then return "unsupported child attachments"
         plan.slots[used] = base + slot
         used = used + 1
