@@ -1893,6 +1893,29 @@ fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializ
   if initializing then catalog.initial = catalog.initial | mask
 }
 
+-- Each owner that a choice can name keeps its handles: the arms of a match,
+-- the last expressions of blocks and the choices within them.
+fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
+  var waiting = buffer u32
+  push waiting node
+  var i = 0
+  while i < waiting.len {
+    let id = sequence_tail tree waiting[i]
+    let n = tree.nodes[int id]
+    if n.kind == parse.Name then push writes Write { id, BORROW_HANDLE } else if n.kind == parse.If || n.kind == parse.IfLet then {
+      push waiting n.b
+      push waiting n.c
+    } else if n.kind == parse.Match then {
+      var arm = n.b
+      while arm != 0 {
+        push waiting tree.nodes[int arm].b
+        arm = tree.nodes[int arm].next
+      }
+    }
+    i = i + 1
+  }
+}
+
 -- A sequence returned by a call or produced by copy needs a
 -- temporary header until its field or element has been read.
 -- Projecting from an owner selected in place borrows whichever
@@ -1900,16 +1923,7 @@ fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializ
 fn discover_projection tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, n parse.Node = {
   let id_base = int n.a
   let base = tree.nodes[id_base]
-  if n.kind == parse.Field && owns_fields t (instance.outer t inferred[id_base]) then {
-    var selected = n.a
-    loop {
-      let node = tree.nodes[int selected]
-      if node.kind == parse.Name then push writes Write { selected, BORROW_HANDLE }
-      if node.kind != parse.If && node.kind != parse.IfLet then break
-      if tree.nodes[int node.b].kind == parse.Name then push writes Write { node.b, BORROW_HANDLE }
-      selected = node.c
-    }
-  }
+  if n.kind == parse.Field && owns_fields t (instance.outer t inferred[id_base]) then lend_owners tree writes n.a
   let call = (base.kind == parse.Call || base.kind == parse.Prefix && tree.input.tokens[int base.token].kind == lex.Copy) && instance.stack_sequence (instance.outer t inferred[id_base]).kind
   if call && base.kind == parse.Prefix then {
     targets[id_base] = TEMPORARY
