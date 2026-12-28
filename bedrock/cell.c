@@ -3689,15 +3689,20 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
     if (pages > HALF_PAGES - first) {
         pages = HALF_PAGES - first;
     }
-    if (!cell_share_fits(share, limit, half_cost(c, i, first, 1))) {
-        return SYS_E_FULL;
-    }
-    uint64_t room = limit - share_held(share);
-    uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
-    pages = half_fit(c, i, first, (uint32_t)pages, above < room ? above : room);
-    if (!pages) { /* an eviction frees no less than it adds to what the page costs */
-        bedrock_die("bug: no room for a stack page in a share that made it");
-    }
+    uint64_t room;
+    uint32_t fit;
+    do {
+        if (!cell_share_fits(share, limit, half_cost(c, i, first, 1))) {
+            return SYS_E_FULL;
+        }
+        room = limit - share_held(share);
+        uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
+        fit = half_fit(c, i, first, (uint32_t)pages, above < room ? above : room);
+        /* Making room can evict pages of this very half, which its cell may
+         * have offered, and the page then costs more than was asked for.
+         * Bound: only an eviction gets here, and each uses up an offer. */
+    } while (!fit);
+    pages = fit;
     room = room_up_to(
         half_cost(c, i, first, 1), half_cost(c, i, first, (uint32_t)pages), ROOM_STACK);
     pages = half_fit(c, i, first, (uint32_t)pages, room);

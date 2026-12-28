@@ -822,8 +822,6 @@ static void check_stack_backing(const struct cell* c, const struct grant* g) {
     CHECK(false);
 }
 
-/* Grants do not overlap, so checking containment and the byte totals
- * also checks for holes. The boot block is separate even after growth. */
 /* The page tables that the live aliases of c's data stacks need, counted
  * from the grants: each level's table for every range that has one. */
 static uint32_t check_stack_tables(const struct cell* c) {
@@ -850,6 +848,8 @@ static uint32_t check_stack_tables(const struct cell* c) {
     return n;
 }
 
+/* Grants do not overlap, so checking containment and the byte totals
+ * also checks for holes. The boot block is separate even after growth. */
 static void check_grants(struct cell* c) {
     for (uint32_t e = 1; e < CELL_RAM_EXTENTS; e++) {
         uint32_t first = e * SYS_RAM_UNIT_STEP;
@@ -5319,7 +5319,20 @@ static void stack_limit_trace(void) {
         stack_op(UNMAP, 0, 0, all);
         CHECK(stack_op(MAP, 0, 0, 1) == 3);
     }
-    /* So does the end of the half that grows. */
+    /* A cell can offer pages of the half that it grows. Page 512 pays for the
+     * page's record and one table, and the page then needs a second. */
+    CHECK(stack_op(MAP, 0, 1, 1) == 3);
+    for (uint64_t room = 0; room <= 2 * STACK_TABLE_ROOM; room += STACK_RECORD_ROOM) {
+        CHECK(stack_op(MAP, 0, block, 1) == 4);
+        offer[0] = 1 + (uint32_t)block;
+        int64_t got = stack_tight(0, 2 * block, room);
+        CHECK(room < STACK_TABLE_ROOM ? got == SYS_E_FULL : got >= 1);
+        CHECK(offer[0] == (1 + block) + (room < first - STACK_TABLE_ROOM ? SYS_STACK_EVICTED : 0));
+        offer[0] = 0;
+        stack_op(UNMAP, 0, block, all - block);
+    }
+    CHECK(stack_op(UNMAP, 0, 1, 1) == 3);
+    /* The end of the half that grows goes, too. */
     CHECK(stack_op(MAP, 0, block, 1) == 4);
     offer[0] = 2;
     CHECK(stack_tight(0, block + 1, 0) == 1);
@@ -5497,6 +5510,27 @@ static void ram_refusals(void) {
         CHECK(c->ram_next == SYS_RAM_UNIT_STEP && !grant_at(1, SYS_BOOT_END));
         CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
         CHECK(!m.promised && !m.nextents);
+    }
+}
+
+/* The kernel refuses a trim of a stack's first half, or of its second when the
+ * first is gone. Either ends the cell, and what is left is given back. */
+static void stack_refusals(void) {
+    const uint32_t gib = 512 * (SYS_BLOCK_SIZE / SYS_PAGE_SIZE);
+    for (uint32_t call = 1; call <= 2; call++) {
+        struct cell* c = boot_cell_blocks(0, SYS_RAM_BLOCKS_MAX, SYS_RAM_BLOCKS_MAX + SHARE_BLOCKS);
+        cell_wake(c);
+        CHECK(stack_op(SYS_OP_STACK_MAP, 0, 0, 2) == 3);
+        CHECK(stack_op(SYS_OP_STACK_MAP, 0, gib, 4) == 5);
+        c->ring->slots[c->ring_tail] = (struct sys_slot){
+            .op = SYS_OP_STACK_UNMAP, .a = SYS_DATA_STACK_VA, .b = SYS_DATA_STACK_SIZE
+        };
+        c->ring->head = (c->ring_tail + 1) % SYS_RING_SLOT_COUNT;
+        host_refuse = call;
+        CHECK(!mail_step(0) && !host_refuse && c->stopping);
+        CHECK(c->stack_pages == (call == 1 ? 6 : 4) && c->stack_tables == (call == 1 ? 5 : 3));
+        CHECK(!mail_step(0) && c->state == CELL_FREE);
+        CHECK(!share_stacks_held(&c->share) && !m.promised);
     }
 }
 
@@ -7995,6 +8029,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     grant_trace();
     ram_trace();
     ram_reuse();
+    stack_refusals();
     ram_refusals();
     world_end();
     run_start(bytes, size, seed);

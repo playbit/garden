@@ -46,7 +46,8 @@ fn large = {
 }
 
 -- Hold all the memory that the share has room for, to the last piece, for a
--- moment. Bedrock takes every offered page back before it refuses one.
+-- moment. Bedrock takes offered pages back before it refuses one that they
+-- would make room for.
 fn take = {
   var held = buffer cap Memory
   var piece = MOST

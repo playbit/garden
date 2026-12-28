@@ -95,7 +95,7 @@ fn owner ready wchan int, resume rchan int, done wchan int = {
   try send done 1
 }
 
--- Leave 104 MiB of the measured share for private backing and stack aliases.
+-- Leave 100 MiB of the measured share for private backing and stack aliases.
 -- Enough for the 96 MiB backing and a 16 KiB live prefix, too little for
 -- both that backing and the charge for 72 MiB of aliases, over 9 MiB.
 fn requestsize -> int = {
@@ -108,8 +108,8 @@ fn requestsize -> int = {
       lo = mid
     } else hi = mid
   }
-  assert lo > 52
-  (lo - 52) * BLOCK
+  assert lo > 50
+  (lo - 50) * BLOCK
 }
 
 -- WAIT can race the arrival of the ready message. Only the borrower
