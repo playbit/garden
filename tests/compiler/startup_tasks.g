@@ -133,9 +133,9 @@ fn bytes n int -> arr byte = {
   yield ()
   encode n
 }
-fn port tx wchan int -> wchan int = {
+fn port tx wchan int -> Ends = {
   yield ()
-  tx
+  Ends { Some tx, None }
 }
 fn later -> int = try await next
 fn main = {
@@ -188,10 +188,10 @@ fn main = {
   {
     let waiter = outrun ()
     let tx, rx = channel int 1
-    let t = spawn coro port tx
+    let t = spawn coro port (clone tx)
     cancel waiter
-    let own = try await t
-    try send own 4
+    var made = try await t
+    if let own = made.tx then try send own 4
     print "port " (try recv rx) "\n"
   }
 }
