@@ -98,54 +98,65 @@ fn grows t ref types.Table, tree ref types.Source, signature u32 -> bool = {
   false
 }
 
--- The place at node is written through a view. Mark each value parameter
--- whose storage it may lie in. A choice may be any of its places. One
--- sibling waits for each nested form, and 64 nest.
-fn keep tree ref types.Source, locals slice instance.Local, node u32 = {
-  var waiting = arr 64 u32
+-- An expression, and whether only the elements of its value are read.
+type Place = rec node u32, elements bool
+
+-- Visit the expressions whose storage the value at first may lie in, while
+-- visit asks for more: what a field or an element is read from, and every
+-- arm of a choice. One sibling waits for each nested form, and 64 nest.
+fn places tree ref types.Source, first Place, visit (fn Place -> bool) = {
+  var waiting = arr 64 Place
   var top = 0
-  var id = node
+  var place = first
   loop {
-    let n = tree.nodes[int id]
-    var next = u32 0
-    match n.kind {
-      parse.Name => {
-        let slot = instance.local_slot tree locals n
-        if slot >= 0 && locals[slot].node != 0 then {
-          let formal = int locals[slot].node
-          tree.nodes[formal].flags = tree.nodes[formal].flags | KEPT
-        }
-      }
-      parse.Field | parse.Index => next = n.a
-      parse.Prefix => if tree.input.tokens[int n.token].kind == lex.Try then next = n.a
+    let n = tree.nodes[int place.node]
+    var next = Place { 0, place.elements }
+    var other = u32 0
+    if visit place then match n.kind {
+      parse.Field | parse.Index => next = Place { n.a, n.kind == parse.Index }
+      parse.Prefix => if tree.input.tokens[int n.token].kind == lex.Try then next = Place { n.a, false }
       parse.If | parse.IfLet => {
-        next = n.b
-        if n.c != 0 then {
-          waiting[top] = n.c
-          top = top + 1
-        }
+        next.node = n.b
+        other = n.c
       }
-      parse.Match => next = n.b
-      parse.Select => next = n.a
+      parse.Match => next.node = n.b
+      parse.Select => next.node = n.a
       parse.Arm | parse.Case => {
-        next = if n.kind == parse.Arm then n.b else n.c
-        if n.next != 0 then {
-          waiting[top] = n.next
-          top = top + 1
-        }
+        next.node = if n.kind == parse.Arm then n.b else n.c
+        other = n.next
       }
       parse.Block => {
-        next = n.b
-        while next != 0 && tree.nodes[int next].next != 0 { next = tree.nodes[int next].next }
+        next.node = n.b
+        while next.node != 0 && tree.nodes[int next.node].next != 0 { next.node = tree.nodes[int next.node].next }
       }
       _ => { }
     }
-    if next == 0 then {
+    if other != 0 then {
+      waiting[top] = Place { other, place.elements }
+      top = top + 1
+    }
+    if next.node == 0 then {
       if top == 0 then return
       top = top - 1
       next = waiting[top]
     }
-    id = next
+    place = next
+  }
+}
+
+-- The place at node is written through a view. Mark each value parameter
+-- whose storage it may lie in. A choice may be any of its places.
+fn keep tree ref types.Source, locals slice instance.Local, node u32 = {
+  places tree Place { node, false } { place =>
+    let n = tree.nodes[int place.node]
+    if n.kind == parse.Name then {
+      let slot = instance.local_slot tree locals n
+      if slot >= 0 && locals[slot].node != 0 then {
+        let formal = int locals[slot].node
+        tree.nodes[formal].flags = tree.nodes[formal].flags | KEPT
+      }
+    }
+    true
   }
 }
 

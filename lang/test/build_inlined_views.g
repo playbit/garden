@@ -1,0 +1,119 @@
+-- expect: ok
+-- run: sliced 5 left 1, twice 5 left 1, of a copy 5 left 1
+-- run: chosen 5 left 1, nested 5 left 1, matched 5 left 1, sliced after 5 left 1
+-- run: to a block's function 5 left 1, sliced 5 left 1, returned early 55 left 1
+-- run: before a later operand 13 13 13 left 7
+-- run: a field 1 before 7, a tuple's part 1 before 3
+-- run: over a slice 1,2, a choice's 1, a copy's 1, left 9 9
+-- run: each time 5 5 5 left 1
+-- run: out of an option 5 5 5 left 1
+-- The value of a call with a block can lie where the block's caller has it,
+-- and an explicit copy of a record is read where the original is. Slicing or
+-- choosing such a value, or passing it to another call with a block, must not
+-- let a view or a later operand reach the original (docs/lang.md 3, "Data
+-- stacks"). build_written_args.g passes such a value whole.
+type Row = rec n int, xs buffer int
+type Seen = rec s slice int, n int
+fn list n int -> buffer int = {
+  var xs = buffer int
+  push xs n
+  xs
+}
+fn part r ref Row, f (fn int -> int) -> buffer int = {
+  let _ = f 1
+  r.xs
+}
+fn soon n int, r ref Row, f (fn int -> int) -> buffer int = {
+  if f n == 1 then return r.xs
+  if n == 2 then list 4 else list 3
+}
+fn set xs view int -> int = {
+  xs[0] = 5
+  xs[0]
+}
+fn set_with xs view int, f (fn int -> int) -> int = {
+  xs[0] = 5
+  f xs[0]
+}
+fn see xs slice int, n int -> int = xs[0] * 10 + n
+fn maybe r ref Row, f (fn int -> int) -> opt buffer int = {
+  let _ = f 1
+  Some r.xs
+}
+fn options r ref Row -> opt int = {
+  print "out of an option " (set (try maybe r { it })[0..1])
+  print " " (set_with (try maybe r { it }) { it })
+  print " " (set_with (try maybe r { it })[0..1] { it }) " left " r.xs[0] "\n"
+  Some 0
+}
+fn hit r ref Row -> int = {
+  r.xs[0] = 7
+  3
+}
+fn pair r ref Row -> buffer int, int = part (ref r) { it }, hit (ref r)
+fn main = {
+  var r = Row { 1, list 1 }
+  let c = r.n > 0
+  print "sliced " (set (part (ref r) { it })[0..1]) " left " r.xs[0]
+  print ", twice " (set (part (ref r) { it })[0..1][0..1]) " left " r.xs[0]
+  print ", of a copy " (set (copy ref r).xs[0..1]) " left " r.xs[0] "\n"
+  print "chosen " (set (if c then part (ref r) { it } else list 3)) " left " r.xs[0]
+  print ", nested " (set (if !c then list 2 else if c then part (ref r) {
+    it
+  } else list 3)) " left " r.xs[0]
+  print ", matched " (set (match r.n {
+    1 => part (ref r) { it }
+    _ => list 3
+  })) " left " r.xs[0]
+  print ", sliced after " (set (if c then part (ref r) {
+    it
+  } else list 3)[0..1]) " left " r.xs[0] "\n"
+  print "to a block's function " (set_with (part (ref r) { it }) { it }) " left " r.xs[0]
+  print ", sliced " (set_with (part (ref r) { it })[0..1] { it }) " left " r.xs[0]
+  print ", returned early " (set_with (soon 1 (ref r) {
+    it
+  }) {
+    it
+  }) (set (soon 2 (ref r) {
+    it
+  })[0..1]) " left " r.xs[0] "\n"
+  print "before a later operand " (see (part (ref r) { it })[0..1] (hit (ref r)))
+  r.xs[0] = 1
+  print " " (see (copy ref r).xs (hit (ref r)))
+  r.xs[0] = 1
+  print " " (see (if c then part (ref r) { it } else list 3) (hit (ref r))) " left " r.xs[0] "\n"
+  r.xs[0] = 1
+  let seen = Seen { (part (ref r) { it })[0..1], hit (ref r) }
+  print "a field " seen.s[0] " before " r.xs[0]
+  r.xs[0] = 1
+  let first, last = pair (ref r)
+  print ", a tuple's part " first[0] " before " last "\n"
+  r.xs[0] = 1
+  push r.xs 2
+  print "over a slice "
+  for x in (part (ref r) {
+    it
+  })[0..2] {
+    r.xs[1] = 9
+    print x ","
+  }
+  print " a choice's "
+  for x in if c then (part (ref r) {
+    it
+  })[0..1] else r.xs[0..1] {
+    r.xs[0] = 9
+    print x ","
+  }
+  r.xs[0] = 1
+  print " a copy's "
+  for x in (copy ref r).xs[0..1] {
+    r.xs[0] = 9
+    print x ","
+  }
+  print " left " r.xs[0] " " r.xs[1] "\n"
+  r.xs[0] = 1
+  print "each time"
+  for _ in 0..3 { print " " (set (part (ref r) { it })[0..1]) }
+  print " left " r.xs[0] "\n"
+  let _ = options (ref r)
+}
