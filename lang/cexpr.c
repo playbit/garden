@@ -842,7 +842,8 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
             break;
         case TY_LINK:
             /* a reference into a link field: only emit_assign and xcons
-             * know the field's address (lang/cstack.c) */
+             * know the field's address (lang/cstack.c); anywhere else is a
+             * bug: lang/program.c conversion refuses it */
             check_error(em->ck, E_STACKS, "Stacks", "a link is stored only into a field");
             strcpy(out, "0");
             return;

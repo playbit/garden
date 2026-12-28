@@ -28,7 +28,9 @@
 #                        without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
 #                        these lines, the refusals of lang.md 5 (E026 and
-#                        up), instead of emitting C
+#                        up), instead of emitting C. They are the checks':
+#                        a refusal of the emitter's alone ends in a line
+#                        that says so (lang/run.c emit_program)
 #     -- run: <line>     what the program prints on the Garden image; not
 #                        checked here, since running is a boot
 #   lang/test/<name>/    a source tree (docs/lang.md 2, "Namespaces and

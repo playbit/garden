@@ -583,8 +583,11 @@ static void conversion(struct program* p, uint32_t from, uint32_t to) {
     switch (t->kind) {
         case TY_REF:
         case TY_VIEW:
-        case TY_SLICE:
-        case TY_LINK:  return; /* a borrow */
+        case TY_SLICE: return; /* a borrow */
+        case TY_LINK:
+            /* an offset from its own address, which only a field has */
+            check_error(p->ck, E_STACKS, "Stacks", "a link is stored only into a field");
+            return;
         case TY_OPT:
             if ((f->kind == TY_OPT && from != t->a) || ty(p, t->a)->kind == TY_LINK) {
                 return; /* an opt of the same layout */
@@ -706,6 +709,14 @@ static void stacked(struct program* p, uint32_t n) {
         char buf[TYPE_STR_MAX];
         check_error(
             p->ck, E_STACKS, "Stacks", "a value of %s has no stack", type_str(p->ck, t, buf));
+    }
+}
+
+/* The same of what the task a gives, in the opt an await builds at site. */
+static void awaited(struct program* p, uint32_t a, uint32_t site) {
+    const struct type* t = ty(p, ntype(p, a));
+    if (t->kind == TY_TASK && varsize(p, t->a) && stack_item(p->st, p->node, site) == 0) {
+        check_error(p->ck, E_STACKS, "Stacks", "an awaited value has no stack");
     }
 }
 
@@ -1148,7 +1159,11 @@ static void construction(struct program* p, uint32_t n) {
     for (uint32_t a = e->a; a != 0; a = at(p, a)->next) {
         uint32_t f = given_field(ck, fields, a, &next);
         if (f != 0) {
-            into(p, at(p, a)->kind == N_NAMED ? at(p, a)->a : a, field_type(ck, f));
+            uint32_t t = field_type(ck, f);
+            into(
+                p,
+                at(p, a)->kind == N_NAMED ? at(p, a)->a : a,
+                ty(p, t)->kind == TY_LINK ? 0 : t); /* the field's own address is known */
         }
     }
 }
@@ -1208,7 +1223,12 @@ static void expression(struct program* p, uint32_t n) {
                 spawn_program(p, n);
             }
             break;
-        case N_AWAIT:  values(p, e->a); break;
+        case N_AWAIT:
+            for (uint32_t a = e->a; a != 0; a = at(p, a)->next) {
+                value(p, a, 0);
+                awaited(p, a, ty(p, t)->kind == TY_TUPLE ? a : n);
+            }
+            break;
         case N_AT:     refuse(p, E_RAW, "Raw", "at (A9)"); break;
         case N_ASM:    refuse(p, E_RAW, "Raw", "asm (A9)"); break;
         case N_LET:
@@ -1229,8 +1249,14 @@ static void expression(struct program* p, uint32_t n) {
     }
 }
 
-static bool receives(struct program* p, uint32_t n) {
-    uint32_t s = at(p, n)->kind == N_CALL ? builtin_of(p->ck, n) : 0;
+/* Whether n is a recv or an await of one task, whose value lands straight
+ * in the place it goes to, and with it what the n of a try n gives. */
+static bool lands(struct program* p, uint32_t n) {
+    const struct node* e = at(p, n);
+    if (e->kind == N_AWAIT) {
+        return at(p, e->a)->next == 0;
+    }
+    uint32_t s = e->kind == N_CALL ? builtin_of(p->ck, n) : 0;
     return s != 0 && strcmp(sys_at(s)->name, "recv") == 0;
 }
 
@@ -1253,9 +1279,21 @@ static void place(struct program* p, uint32_t n, uint32_t want) {
         case N_MATCH:
         case N_SELECT:
         case N_BLOCK:  stmt(p, n, want, true); return; /* built in each branch */
-        case N_PREFIX: /* try recv r: the message lands in the place */
-            if (p->ck->u->toks[at(p, n)->tok].kind == T_TRY && receives(p, at(p, n)->a)) {
-                expression(p, at(p, n)->a);
+        case N_PREFIX:
+            if (p->ck->u->toks[at(p, n)->tok].kind == T_TRY && lands(p, at(p, n)->a)) {
+                n = at(p, n)->a;
+                if (at(p, n)->kind == N_AWAIT) {
+                    value(p, at(p, n)->a, 0);
+                } else {
+                    expression(p, n);
+                }
+                return;
+            }
+            break;
+        case N_AWAIT:
+            if (lands(p, n)) {
+                value(p, at(p, n)->a, 0);
+                laid(p, t, LAID_VALUE);
                 return;
             }
             break;
@@ -1389,8 +1427,12 @@ static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
                     ch = ty(p, ch)->kind == TY_OPT ? ty(p, ch)->a : ch;
                     uint32_t elem = ty(p, ch)->a;
                     value(p, cs->b, varsize(p, elem) ? 0 : elem);
+                    if (ntype(p, cs->b) != TY_NEVER) {
+                        hold(p, elem); /* dropped unless its case is the one */
+                    }
                 }
             }
+            close_scope(p, mark);
             for (uint32_t c = e->a; c != 0; c = at(p, c)->next) {
                 if (at(p, c)->d != 0) {
                     bound(p, ntype(p, at(p, c)->d));
