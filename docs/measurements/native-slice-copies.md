@@ -3,9 +3,9 @@
 **The service that native G builds opens a project with 500 saves in
 321 ms, where it took 553 ms.** The C path's service went from 282 to
 186 ms. Almost all of it comes from a resolver that no longer copies the
-heads of a project for every save. The copy itself now takes about half
-as long in native G. A copy generated for each type gave the open nothing
-more.
+heads of a project for every save. In native G assigning such a buffer now
+takes 43 to 66 % of the time and a push 76 %. A copy generated for each type
+gave the open nothing more.
 
 ## The open
 
@@ -34,7 +34,7 @@ still rebuilds the buffer. Counted in one open of the native service:
 | Elements in assigned buffers | 6,800,000 | 33,514 |
 
 A replaced head's 64 bytes stay behind the buffer's slices until the
-snapshot is built again. The snapshot's own facts hold as much for each save.
+snapshot is built. The snapshot's own facts hold as much for each save.
 
 ## The copy
 
@@ -52,8 +52,9 @@ elements. A `Head` is 64 bytes with one slice, here of 64 bytes.
 
 The runtime still reads a table of each type's layout. It now reads it once
 for a buffer, then places each element's slices in a loop. A short slice
-needs nothing, since its bytes came with the element. A push no longer clears
-an element that the pushed value then overwrites.
+needs nothing, since its bytes came with the element. When the compiler
+builds from source, a push no longer clears an element that the pushed value
+then overwrites.
 
 ## Not worth its size: a copy for each type
 

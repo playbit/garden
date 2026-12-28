@@ -243,28 +243,22 @@ struct pair app_range(struct pair slice, uint64_t original, uint64_t stride) {
 uint64_t  app_rows_room(const void* dst);
 uintptr_t app_slice_alloc(const void* dst, uint64_t n);
 
-/* Put more than 15 bytes of elements behind the top of the field's stack.
- * An object, which has no top here, finds the room itself. The region is
- * new, so it overlaps nothing. */
-static void put_slice(
-    struct pair* field, uint64_t* top, const void* data, uint64_t count, uint64_t n) {
-    uintptr_t at;
-    if (!top) {
-        at = app_slice_alloc(field, n);
-    } else {
-        at = *top;
-        uint64_t end = (uintptr_t)top + SYS_DATA_STACK_SIZE;
-        cell_assert(at > (uintptr_t)top && at <= end);
-        if (n > end - at) {
-            static const char msg[] = "slices past their stack\n";
-            cell_write(msg, sizeof msg - 1);
-            __asm__ volatile("brk #0");
-            __builtin_unreachable();
-        }
-        *top = (at + n + 7) & ~UINT64_C(7);
+/* Room for more than 15 bytes of elements behind the top of the field's
+ * stack. An object, which has no top here, finds the room itself. */
+static uintptr_t slice_room(const struct pair* field, uint64_t* top, uint64_t n) {
+    if (!top)
+        return app_slice_alloc(field, n);
+    uintptr_t at = *top;
+    uint64_t  end = (uintptr_t)top + SYS_DATA_STACK_SIZE;
+    cell_assert(at > (uintptr_t)top && at <= end);
+    if (n > end - at) {
+        static const char msg[] = "slices past their stack\n";
+        cell_write(msg, sizeof msg - 1);
+        __asm__ volatile("brk #0");
+        __builtin_unreachable();
     }
-    memcpy((void*)at, data, n);
-    *field = (struct pair){ at - (uintptr_t)field, count | KEPT };
+    *top = (at + n + 7) & ~UINT64_C(7);
+    return at;
 }
 
 void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
@@ -283,12 +277,11 @@ void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
         *dst = small;
         return;
     }
-    put_slice(
-        dst,
-        (uintptr_t)dst >= SYS_SPACE_VA ? NULL : top_of(dst),
-        (const void*)(uintptr_t)value.lo,
-        value.hi,
-        n);
+    uintptr_t at = slice_room(dst, (uintptr_t)dst >= SYS_SPACE_VA ? NULL : top_of(dst), n);
+    /* A record built over itself reads its own old slices, which can
+     * overlap the room that it now has. */
+    memmove((void*)at, (const void*)(uintptr_t)value.lo, n);
+    *dst = (struct pair){ at - (uintptr_t)dst, value.hi | KEPT };
 }
 
 /* The generated table contains only layout constants. A record has
@@ -339,7 +332,9 @@ static bool keep_slice(
         cell_assert(!__builtin_mul_overflow(count, stride, &n) && n > 15);
         if (!to->top && (uintptr_t)field < SYS_SPACE_VA)
             to->top = top_of(field);
-        put_slice(field, to->top, data, count, n);
+        uintptr_t at = slice_room(field, to->top, n);
+        memcpy((void*)at, data, n);
+        *field = (struct pair){ at - (uintptr_t)field, count | KEPT };
         return true;
     }
     uint64_t at = (to->used + 7) & ~UINT64_C(7);
