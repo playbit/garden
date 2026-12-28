@@ -273,9 +273,10 @@ def compare(name):
         inspect_frame(elf, "memset", 0, [])
         inspect(elf, "g_mailbox_reach")
     if name == "discard":
-        inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_discard"])
+        inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_finish", "c_discard"])
         inspect_frame(elf, "shell_collect", 16, ["shell_reach", "shell_handoff"])
-        inspect_frame(elf, "shell_handoff", 160, ["g_mailbox_handoff", "shell_discard"])
+        inspect_frame(elf, "shell_handoff", 160,
+                      ["g_mailbox_handoff", "shell_finish", "shell_discard"])
         inspect(elf, "g_mailbox_handoff")
         inspect_frame(elf, "c_finish", 32, ["c_discard", "c_unbind", "c_teardown"])
         inspect_frame(elf, "shell_finish", 80,
@@ -347,7 +348,8 @@ def compare(name):
     if name == "release":
         labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
-        labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain "]
+        labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain ",
+                  "sweep ", "mixed "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
     if name == "unbind":

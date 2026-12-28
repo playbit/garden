@@ -3336,11 +3336,14 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver). Finally
+512-endpoint cycle without and with a dormant receiver).
 `retire` and `retain` run discard, unbinding and pair teardown over
 120 queues and two blob tables. The first frees every pair, the
-second keeps each pair through an outside SEND. Look for
-`discard comparison passed`.
+second keeps each pair through an outside SEND. Finally `sweep` and
+`mixed` start with reachability and check the candidates after all
+three passes. The first frees a 120-queue cycle. The second keeps
+60 reachable queues and one discarded pair with an outside sender.
+Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
 and unchanged input against `reach_unreached`. Cases include a dormant
