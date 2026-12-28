@@ -2608,8 +2608,9 @@ replacement of a live owner before passing its successor to a helper.
 Start the source-built compiler job worker with Memory and a reply
 channel in its first message. Check the mapping, reply and both exits.
 Bind the source-built compiler cell to the source-built driver and compare
-the images it links for both profiles. Exercise a mailbox reply with a short record string and a
-read-only Memory clone against the packet receiver on Mac.
+the images it links for both profiles. Exercise a mailbox reply with a short
+record string and a read-only Memory clone against the packet receiver on
+Mac.
 In `tests.entry.worker`, receive a record with two endpoints. Drop
 the input in a helper, then reply and wait on the transferred endpoints.
 Construct nested records containing strings in their enclosing storage,

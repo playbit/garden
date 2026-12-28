@@ -124,11 +124,11 @@ sequenceDiagram
 ```
 
 The example shows native G. In the C path `xs` and `helper` each claim a
-stack before the call, copy the result there and give the callee's back. A function's result keeps the stacks it
-lies on, and the caller owns them from then on. `spawn coro` claims
-only for the arguments it copies. A finished coroutine keeps only what
-its result lies on, until `await` copies it or the task is dropped.
-Globals on stacks hold theirs from the start.
+stack before the call, copy the result there and give the callee's back. A
+function's result keeps the stacks it lies on, and the caller owns them from
+then on. `spawn coro` claims only for the arguments it copies. A finished
+coroutine keeps only what its result lies on, until `await` copies it or the
+task is dropped. Globals on stacks hold theirs from the start.
 
 The two compilers record ownership in different places.
 
