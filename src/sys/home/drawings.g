@@ -49,7 +49,8 @@ fn mount -> opt std.fs.Root = {
   let tx, rx = channel std.fs.Attach 1
   let ask, requests = channel volume.Request 1
   history = Some ask
-  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, false, requests } then {
+  let _, links = channel fs.peer.Ends 1
+  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, false, requests, links } then {
     service = Some child
     return Some std.fs.Root { tx }
   }
