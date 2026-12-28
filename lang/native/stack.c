@@ -410,6 +410,15 @@ uint64_t app_extent(const struct layout* table, uint32_t type, const uint8_t* sr
     return 0;
 }
 
+/* What the slices of a buffer's old elements held is free for the new
+ * ones, as in lang/emit.c g_hcopy. Allocations of an object stay. */
+static void empty_slices(void* dst) {
+    if ((uintptr_t)dst >= SYS_SPACE_VA)
+        return;
+    uint64_t* top = top_of(dst);
+    *top = (uintptr_t)top + SPLIT;
+}
+
 void app_assign(const struct layout* table, uint32_t type, void* dst, const void* src) {
     if (dst == src)
         return;
@@ -426,6 +435,8 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
     }
     cell_stack_claim_write(dst, n);
     memmove(dst, src, n);
+    if (t.shape == VECTOR)
+        empty_slices(dst);
     if (t.shape != TAIL && t.shape != CHOICE)
         keep_fields(table, type, dst, src, NULL);
 }
@@ -474,8 +485,5 @@ int64_t app_split_room(const void* dst, uint64_t n, uint64_t stride) {
 
 void app_split_trim(int64_t* dst, int replace) {
     app_stack_trim(dst, replace);
-    if ((uintptr_t)dst >= SYS_SPACE_VA)
-        return;
-    uint64_t* top = top_of(dst);
-    *top = (uintptr_t)top + SPLIT;
+    empty_slices(dst);
 }

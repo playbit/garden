@@ -174,10 +174,11 @@ fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes vi
   for f in changes { push facts f }
   var missing = buffer Stamp
   var known = buffer u64
-  for i in 0..edit.context.len {
-    let dep = edit.context[i]
-    let slot = if i < groups.len && same groups[i].edit.stamp dep then i else groupof groups dep
+  var next = 0
+  for dep in edit.context {
+    let slot = groupnear groups dep next 1
     if slot < 0 then push missing dep else {
+      next = slot + 1
       let word = slot / 64
       while known.len <= word { push known 0 }
       known[word] = known[word] | u64 1 << u64 (slot % 64)
@@ -190,6 +191,18 @@ fn receive groups ref buffer Group, facts ref buffer Fact, edit Edit, changes vi
 
 fn groupof groups view Group, stamp Stamp -> int = {
   for i in 0..groups.len { if same groups[i].edit.stamp stamp then return i }
+  -1
+}
+
+-- A context and the groups are nearly in the same order. A walk along one
+-- searches the other from its last match, by 1 or -1 and then around.
+fn groupnear groups view Group, stamp Stamp, start int, step int -> int = {
+  var i = start
+  for _ in 0..groups.len {
+    if i < 0 then i = groups.len - 1 else if i >= groups.len then i = 0
+    if same groups[i].edit.stamp stamp then return i
+    i = i + step
+  }
   -1
 }
 
