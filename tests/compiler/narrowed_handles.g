@@ -9,9 +9,12 @@
 -- run: dropped, closed
 -- run: kept 3, closed
 -- run: looped 12
+-- run: record 4 8, closed
 -- A test of an immutable option gives its name the handle inside. The handle
 -- lies behind the option's tag. Using it leaves the option its owner, and
 -- moving it out ends that. A channel closes only when its last end is gone.
+type Port = rec n int, tx wchan int
+
 fn size m opt cap Memory -> int = if m then memsize m else 0
 fn take m cap Memory -> int = {
   let n = memsize m
@@ -87,6 +90,15 @@ fn channels n int = {
     sum = sum + try recv rc
   }
   print "looped " sum "\n"
+  let td, rd = channel int 1
+  let port = Some (Port { 4, td })
+  if port then {
+    try send port.tx (port.n * 2)
+    print "record " port.n " "
+    drop port
+  }
+  print (try recv rd)
+  rest rd
 }
 
 fn main = {
