@@ -2743,7 +2743,7 @@ static int64_t send_record(
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
-        cell_assert(size <= SYS_MSG_MAX || (!lo && !hi && !table && size == ch->size));
+        cell_assert(size <= SYS_MSG_MAX || (!table && size == ch->size));
         if (lo) {
             cell_assert(!table && size == ch->size);
             cell_assert(!ch->endpoints || (ch->lo == lo && ch->hi == hi));
@@ -2793,9 +2793,15 @@ static int64_t send_record(
             retire_ends(ch, src);
         return result;
     }
-    cell_assert(ch && ch->tx && size <= sizeof bytes);
+    cell_assert(ch && ch->tx);
     int count = record_fields(fields, lo, hi, src, size, false);
     cell_assert(count >= 0);
+    if (size > sizeof bytes) { /* only a private channel takes more */
+        cell_assert(!table);
+        if (!select)
+            release_fields(src, fields, count);
+        return 0;
+    }
     struct task* me = &tasks[current];
     for (;;) {
         uint64_t n = size;
@@ -2989,6 +2995,8 @@ struct packet {
 int64_t app_recv_packet(int64_t h, struct packet* dst) {
     struct channel*  ch = channel_of(h, RX);
     struct sys_event e;
+    if (ch && ch->size) /* sent whole within the cell */
+        return app_fixed_recv(h, dst, sizeof *dst);
     memset(dst, 0, sizeof *dst);
     while (receive(h, &e)) {
         if (ch->duplex && e.size <= SYS_MSG_MAX && e.ncaps <= 1

@@ -2350,12 +2350,16 @@ fn main = {
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
+        ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             (tree / "prelude.g").write_text(prelude)
+            if name == "packet_channel":
+                (tree / "std").mkdir()
+                (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
@@ -2405,6 +2409,16 @@ fn main = {
     # Each sequence keeps the same program path on its own disk.
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
+    # The checked exporter has no form for these programs. Run the C build
+    # of each. The native image has to print the same lines below.
+    controls = {}
+    for name in ("packet_channel",):
+        path = Path(f"tests/compiler/{name}.g")
+        obj = suite.OUT / (name + ".control.o")
+        with obj.with_suffix(".c").open("wb") as f:
+            subprocess.run(["_build/lang", "build", path], stdout=f, check=True)
+        controls[name] = suite.markers(path, "run")
+        suite.observe(hello.link(obj, control=True), controls[name])
     target = profiles[0][0]
     receiver = model_dir / (catalog.PROMOTION + ".bin")
     receiver.write_bytes(images["channel_promotion", target])
@@ -2643,6 +2657,8 @@ fn main = {
                             expect(start, name, b"duplicate:4 clone failed")
                         if name in output:
                             expect(start, name, output[name])
+                        for line in controls.get(name, ()):
+                            expect(start, name, line.encode() + b"\n")
                         if name == "hello":
                             runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
                                 errors="replace").replace("\r\n", "\n")), name)

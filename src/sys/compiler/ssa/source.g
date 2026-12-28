@@ -2830,7 +2830,7 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
     if role == 0 || count == slots.len || boot && role == 3 && !memory_handle field && field.kind != types.Program then return 0
     if boot && field.kind == types.Program then direction = direction + int (u64 input.tasks.PROGRAM_BITS << u64 count)
     let offset = start + (if optional then 8 else 0)
-    if offset % 8 != 0 || offset + 8 > size then return 0
+    if offset % 8 != 0 || offset + 8 > size || frame.base + offset >= 4096 then return 0
     slots[count] = frame.base + offset + role + (if optional then 4 else 0)
     direction = direction + scale * role
     scale = scale * 4
@@ -2911,7 +2911,7 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     let prefix, _, _ = field_layout imports tree t item t.items[int item.plain].count
     size = prefix - 8
   }
-  if !packed && row.shape != placement.FIXED || size <= 0 || size > 65536 - 8 || (packed || owning || op == input.SELECT_RECORD) && size > 4000 || owning && row.shape == placement.FIXED && row.alignment != 8 then return "unsupported record message"
+  if !packed && row.shape != placement.FIXED || size <= 0 || size > 65536 - 8 || packed && size > 4000 || owning && row.shape == placement.FIXED && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   var checked = false
   if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false checked == 0 then return "unsupported record attachments"
@@ -5538,8 +5538,6 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       } else if sized_message t payload then {
         if imports.channels[int n.b] == 0 || size > 64 then return "invalid sized channel"
         op = input.SIZED_CHANNEL
-      } else if size <= 16 && mailbox_packet tree t imports.fields payload then {
-        op = input.WIRE_CHANNEL
       } else if size <= 16 && (imports.channels[int n.b] == 0 || handle_role payload == 3) && !((payload.kind == types.Named || payload.kind == types.Fixed) && t.layouts[int payload.plain].size > 4000) then {
         op = input.WIRE_CHANNEL
       } else if array_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
@@ -5548,7 +5546,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
         let row = t.layouts[int payload.plain]
         var slots = arr input.MESSAGE_FIELDS int
         var checked = false
-        if row.shape != placement.FIXED || row.size > 4000 || attachments imports tree t payload.plain slots false checked == 0 then return "unsupported private message"
+        if row.shape != placement.FIXED || row.size > 65536 - 8 || attachments imports tree t payload.plain slots false checked == 0 then return "unsupported private message"
         width = int row.size
         op = input.FIXED_CHANNEL
       } else {
