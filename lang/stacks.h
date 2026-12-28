@@ -108,7 +108,7 @@ struct root {
 
 enum wbind_kind {
     WB_PARAM_REF, /* a ref or view parameter: its target is the caller's */
-    WB_PARAM_VAL, /* a value parameter, which lies where its caller has it (arg_borrows) */
+    WB_PARAM_VAL, /* a value parameter, which lies where its caller has it (arg_copied) */
     WB_BLOCK,     /* a fn-typed parameter: only called */
     WB_BLOCK_VAL, /* a block's parameter: bind_new makes it a WB_LOCAL without a stack */
     WB_LOCAL,     /* let, var, for, if let, an arm, a case, a block's parameter */
@@ -149,7 +149,7 @@ struct item {
     uint32_t next;         /* the instance's next item, 0 at the end */
     uint64_t parts;        /* receiver-owned tuple fields, in increasing stack order */
     uint32_t holds;        /* the results that can escape on this stack */
-    uint8_t  copy;         /* an argument its caller copies before the call (arg_borrows) */
+    uint8_t  copy;         /* an argument its caller copies before the call (arg_copied) */
     uint8_t  tuple_source; /* a tuple's shallow copy can still point into this stack */
 };
 

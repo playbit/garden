@@ -2342,6 +2342,12 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 
 ### Native G compiler
 
+After `gmake native-seed` and `gmake TARGET=web native-seed`, run
+`python3 tests/compiler/batch.py`. It needs no other build. It compiles Hello, Home and the compiler in the
+[minimal compiler VM](source-build.md#building-outside-garden), rebuilds
+the VM's own cell with itself and compares every byte. Then it plants a
+fault and a hang, kills a VM and checks that no batch leaves a stale result.
+
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
 Run from the root on Apple silicon. The scripts share build artifacts.
@@ -3531,6 +3537,12 @@ stops the running filesystem cell through the gateway, cuts VM power after
 a synchronous close, boots stored roots with and without the service, boots a payload-only client, forks a stopped disk and
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
+
+Run `./run.sh incognito=1 _build/tests/fs_session.g.bin` after a change to
+a request in `std.fs`. A [stand-in for the service](../src/tests/fs_session.g)
+answers when told to, in the same cell and then in another. The test holds
+a session through both parts of a long path, cancels a wait, loses a reply
+and lets a request find the service gone.
 
 Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions).
 A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
