@@ -154,10 +154,9 @@ see the new value. Three copies are left to remove. `if let`, `match` and
 variable it ends with, and a constructor copies a result into its field
 or option. Preserve old borrows, self-assignment, option
 tags and each tuple field.
-Then test taking over a completed same-cell task's private result on
-successful `await`. Keep it live until collection or disposal, including
-when cancellation races completion. Keep spawn and cross-cell transfer
-rules unchanged during the ordinary-call work.
+An `await` already [takes over a same-cell task's
+result](stacks.md#5-which-stack-a-value-takes). Keep spawn and cross-cell
+transfer rules unchanged during the ordinary-call work.
 
 Delete redundant copies, claims, moves between temporary
 homes and matching cleanup as each case lands. Require the read-only

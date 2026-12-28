@@ -127,8 +127,40 @@ The example shows native G. In the C path `xs` and `helper` each claim a
 stack before the call, copy the result there and give the callee's back. A
 function's result keeps the stacks it lies on, and the caller owns them from
 then on. `spawn coro` claims only for the arguments it copies. A finished
-coroutine keeps only what its result lies on, until `await` copies it or the
+coroutine keeps only what its result lies on, until `await` takes it or the
 task is dropped. Globals on stacks hold theirs from the start.
+
+In native G a coroutine's result stays where the coroutine built it. Each
+variable-size part of it lies alone on a stack, and the owner of that stack
+changes.
+
+```mermaid
+sequenceDiagram
+    participant A as awaiter
+    participant T as task
+    participant C as fn worker
+    Note over A: let t = spawn coro worker
+    C->>C: builds its result on stack 0, scratch on stack 1
+    C->>T: ends, keeps stack 0, gives stack 1
+    Note over T: holds stack 0 however long it takes
+    A->>T: let xs = try await t
+    T-->>A: address on stack 0
+    Note over A: xs is that buffer and owns stack 0
+```
+
+| The task | Who owns its result's stacks |
+|---|---|
+| Runs or waits | The coroutine's own values |
+| Has ended | The task |
+| Was awaited | The awaiter. The task's slot is free |
+| Was dropped, before or after its end | Nobody. The result's handles are dropped and its stacks given back when both have happened |
+
+An awaiter canceled while it waits gets `None` and owns nothing. If the task
+has ended by the time that awaiter runs, it gets the result.
+
+Two forms of `await` still copy. `let r = await t` keeps an option, whose tag
+comes before the value, so the value is copied behind it once. `xs = try await t`
+copies into the stack `xs` already has, where a `ref` to `xs` still finds it.
 
 The two compilers record ownership in different places.
 
@@ -138,6 +170,7 @@ The two compilers record ownership in different places.
 | Binding | Until its scope ends | Until its scope ends |
 | Temporary | Until its statement ends | Until its statement or condition ends |
 | A call's result | Copied, and the callee's stack given back. A tuple's go with the statement | A new variable takes it over without a copy. An assignment copies it into the variable's stack |
+| A task's result | Copied, and the task's stacks given back | Taken over |
 | Coroutine | Masks in its frame | Bytes on its own machine stack |
 
 In native G a block that gives a value of variable size leaves its own
@@ -187,20 +220,29 @@ share and the machine's room. A request for an already committed unit
 can arise when the program has touched it directly before the stack
 allocator reached it. A request for a unit past the next one is refused.
 
-Each live 4 KiB alias costs the owning slot 16 KiB for Linux mapping
-metadata. Bedrock checks machine headroom for that amount before
-the grant. It allows 4 KiB for mapping records and keeps 12 KiB promised
-for the three page tables a later access can need beneath the task's root.
-The charge is conservative for adjacent pages, which can share records
-and tables. Counting every alias alike lets Bedrock keep one count
-per cell. For example, a 1 MiB grant reserves 4 MiB
-of the slot’s share for aliases in addition to its backing RAM. An
-untouched tail is charged until trim, eviction or exit. A buffer of values
-with slices can have one in each half. This can reduce the room
-available for other work in the same share. When only part of a grant
-fits, Bedrock grants that prefix. A trim releases the charge for
-each page the kernel actually unmapped. Ending the cell releases the
-rest. Spawned cells draw on their spawner's share.
+Besides its RAM, a stack costs the owning slot what Linux keeps to map it.
+Each live 4 KiB alias costs 512 bytes, enough for a mapping record of its
+own. The page tables cost 4 KiB each:
+
+- one that all stacks of a cell share
+- one for each half of a stack, a GiB, with a live alias
+- one for each 2 MiB of a half below its end, but never more than the half
+  has live aliases. The end is the furthest that a grant has reached, or
+  where a later trim to it began
+
+A 1 MiB stack costs 140 KiB, 12 KiB of it the tables. For a half that is
+full from its start the charge for tables is what Linux needs. Holes can
+make it larger than the need, never smaller. Bedrock keeps two numbers for
+each half, its live aliases and its end, and no count for each 2 MiB.
+
+Bedrock checks machine headroom for the cost before the grant and keeps
+the tables promised, since a later access can need them. An untouched tail
+is charged until trim, eviction or exit. A buffer of values with slices
+can have one in each half. When only part of a grant fits,
+Bedrock grants that prefix, or its first page. A trim releases the charge
+for each page the kernel actually unmapped, and the tables that the
+shorter stack cannot need. Ending the cell releases the rest. Spawned
+cells draw on their spawner's share.
 
 On a share shortfall, Bedrock checks stacks of stopped cells in that share.
 Each stack has one 32-bit word at the end of the ring. Zero closes the

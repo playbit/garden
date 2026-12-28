@@ -45,14 +45,16 @@ struct receiver {
 _Static_assert(SYS_CAP_SLOTS - 1 <= UINT16_MAX, "a record counts every slot of its table");
 _Static_assert(sizeof(struct receiver) == 40, "a record is 40 bytes");
 
-/* A 4 KiB stack alias may be alone in its VMA and in three new page
- * tables beneath the task's existing root (arm64, 48-bit VA, 4 KiB
- * granule; Linux arch/arm64/include/asm/pgtable-hwdef.h). The backing
- * RAM has its own charge. Budget a page for mapping records at grant and
- * keep the three table pages promised until trim or exit: the task may
- * first touch this address long after Bedrock granted it. */
-#define STACK_TABLE_ROOM   (3 * SYS_PAGE_SIZE)
-#define STACK_ALIAS_CHARGE (SYS_PAGE_SIZE + STACK_TABLE_ROOM)
+/* What Linux keeps for a data stack's aliases, beside the RAM they show,
+ * which has its own charge. An alias may be alone in its VMA: a
+ * vm_area_struct of at most 256 bytes and its part of a maple tree node of
+ * 256, which holds three or more (Linux include/linux/mm_types.h and
+ * maple_tree.h). The rest covers the page's 8 bytes in the table that maps
+ * its RAM where the cell sees it as RAM. The stack's own page tables are
+ * counted apart (bedrock/cell.c, half_tables) and stay promised until trim or
+ * exit: the task may first touch an address long after Bedrock granted it. */
+#define STACK_RECORD_ROOM UINT64_C(512)
+#define STACK_TABLE_ROOM  SYS_PAGE_SIZE
 
 /* What a live cell is counted as: of the machine's room at its start
  * (bedrock/main.c, "The cells' limit", which says what is in the number), and
@@ -95,7 +97,8 @@ struct share {
     uint64_t cap_bytes; /* bytes of its cells' capability tables past their first step */
                         /* (cap_table_bytes), counted with ram against the slot's limit */
                         /* (bedrock/cell.c, cell_cap_grow), until each cell ends */
-    uint64_t stack_pages; /* live data stack aliases across the share's cells */
+    uint64_t stack_pages;  /* live data stack aliases across the share's cells */
+    uint64_t stack_tables; /* and the page tables they can need */
 
     /* The share it hangs from, share_parent_set's; NULL for a top: init's,
      * a root's (bedrock/main.c, root_admit), a cell's Bedrock boots, and one that
@@ -118,6 +121,7 @@ enum share_count {
     SHARE_RAM,
     SHARE_CAP_BYTES,
     SHARE_STACK_PAGES,
+    SHARE_STACK_TABLES,
 };
 
 /* n more, or n fewer, of what in share's count, and its bytes in below of
@@ -153,22 +157,25 @@ bool     share_chain_fits(const struct share* first, uint64_t bytes);
 uint64_t objects_charge(uint32_t n);
 uint64_t queues_charge(uint32_t n);
 
-/* What a share holds of the machine's memory, in bytes: its live cells
- * at BEDROCK_CELL_RAM each, their RAM past each one's first blocks, their
- * Memory objects, their capability tables past the first step, their
- * stack aliases, and what Bedrock keeps for the objects they made, entries and
- * queues; and what the shares hanging from it hold (struct share,
- * below). One count against one limit,
- * the slot's share of memory, cell_ram_limit blocks, what its start
- * gave, so that neither a cell's stacks nor its objects nor its
- * handles nor the cells it spawns take the machine from the others
- * (bedrock/cell.c, cell_ram_limit;
- * cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is
- * 32 bits of blocks, and the other charges were each within a limit of that
- * many. */
+/* The part of share_held that revoking every stack alias gives back. */
+static inline uint64_t share_stacks_held(const struct share* share) {
+    return share->stack_pages * STACK_RECORD_ROOM + share->stack_tables * STACK_TABLE_ROOM;
+}
+
+/* What a share holds of the machine's memory, in bytes: its live cells at
+ * BEDROCK_CELL_RAM each, their RAM past each one's first blocks, their Memory
+ * objects, their capability tables past the first step, their stack aliases
+ * and their page tables, and what Bedrock keeps for the objects they made,
+ * entries and queues; and what the shares hanging from it hold (struct share,
+ * below). One count against one limit, the slot's share of memory,
+ * cell_ram_limit blocks, what its start gave, so that neither a cell's stacks
+ * nor its objects nor its handles nor the cells it spawns take the machine
+ * from the others (bedrock/cell.c, cell_ram_limit; cell/sys.h,
+ * SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is 32 bits of
+ * blocks, and the other charges were each within a limit of that many. */
 static inline uint64_t share_held(const struct share* share) {
     return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes
-         + share->stack_pages * STACK_ALIAS_CHARGE + (uint64_t)share->cells * BEDROCK_CELL_RAM
+         + share_stacks_held(share) + (uint64_t)share->cells * BEDROCK_CELL_RAM
          + objects_charge(share->objects) + queues_charge(share->queues) + share->below;
 }
 
