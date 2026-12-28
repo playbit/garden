@@ -148,7 +148,10 @@ void* app_fill(
     const uint8_t* name,
     uint64_t       where) {
     const int64_t* base = header ? src : src - 1;
-    int64_t* dst = adopt(place, base) ? (int64_t*)(uintptr_t)base : app_stack(place, name, where);
+    bool           own = adopt(place, base);
+    if (own && header)
+        return (void*)(uintptr_t)base;
+    int64_t* dst = own ? (int64_t*)(uintptr_t)base : app_stack(place, name, where);
     return app_stack_copy(dst, src, n, stride, header);
 }
 
