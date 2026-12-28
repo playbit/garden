@@ -5,7 +5,7 @@ and selectable runtimes in a fresh Garden cell on each miss. Source
 independently checks the graph, prepares the input and verifies the
 result. Init owns the executable cache and decides what runs. The host
 still builds the image's G programs through C. The [image build plan](native_compiler_plan.md#building-the-image-in-garden)
-moves them to the same G compiler in a minimal Garden VM. A running
+moves them to the same G compiler in a [minimal Garden VM](#building-outside-garden). A running
 installation already supplies its own execution environment.
 
 ## The private compiler endpoint
@@ -185,6 +185,75 @@ includes. File-reading directives such as `.incbin` and `.include`,
 unknown directives, and text that could introduce another statement
 must fail the check before C emission. The guest SDK filesystem boundary
 also applies to the integrated assembler.
+
+## Building outside Garden
+
+`gmake native-seed` builds the smallest Garden that can run the G
+compiler. [`native-build.py`](../tools/native-build.py) boots it once and
+compiles a batch of programs from one source tree.
+
+```sh
+gmake native-seed
+python3 tools/native-build.py --tree src --out _build/programs tests.hello.main sys.home.main
+```
+
+Each root leaves `ROOT.bin` or `ROOT.err`, never both. The command exits
+0 if all were built, 1 if any was refused and 2 if the VM or the driver
+failed. After a failure a root that had not finished has neither file.
+`--inputs` selects the target by its descriptor, runtime page and
+ordered objects. The web build uses the same Mac VM.
+
+```mermaid
+flowchart LR
+    T["Source tree"] -->|"imported once"| F["freeze"]
+    F -->|"root and records, or a diagnostic"| D["native-build.py"]
+    I["target.bin, runtime.bin, sdk"] --> D
+    subgraph VM["Garden VM, one for the batch"]
+        P["batch cell"] -->|"a new cell for each job"| C1["compile: Hello"]
+        P --> C2["compile: Home"]
+    end
+    D <-->|"peer port: requests, answers"| P
+    D -->|"written aside, then renamed"| O["ROOT.bin or ROOT.err"]
+```
+
+The [batch cell](../tools/compiler/batch.g) gives every job a fresh
+[compiler](../src/sys/compiler/guest.g) in a cell with read-only input
+and one reply Channel. A refusal, a fault or a passed deadline costs only that
+job. Each request is the [`native_request`](../apps/source_native.h) that
+Source sends, but leaves the writer interface for the caller to check. The
+framing around it belongs to the two files and is no interface. A cell
+that runs out of memory fails the batch, since that says nothing about
+the program. The driver checks only sizes. Its caller admits each
+binary against the checked program, as Source does.
+
+### What the seed is made of
+
+The image has seven entries: `/init`, `/cell`, `/first`, `/batch`, `/dev`,
+`/dev/console` and `/proc`. The disk is an empty sparse file for each run. There is no network,
+shared directory, store, key, build grant or resource catalog. No G
+application is an input, and neither are the generated `sys.platform`
+and `src/c` files that a full image adds to the source tree.
+
+| Part | Built from | Still uses C for |
+|---|---|---|
+| Kernel, `gen_init_cpio` | [Pinned Linux package](../linux/package) | All of it |
+| Runner `vzrun` | [Swift and C++](../host/macos/main.swift), pinned Dawn, signed to use Virtualization | [`gpuring.c`](../host/macos/gpuring.c), and C++ for the Dawn bridge |
+| `/init`, Bedrock | [`bedrock/`](../bedrock/main.c), [`dhcp.c`](../linux/dhcp.c), `lib/sha256.c`, `lib/ostore.c` | All of it, with assembly |
+| `/cell`, the launcher | [`linux/cell/`](../linux/cell/) | All of it, with assembly |
+| `/first`, init | [`apps/init.c`](../apps/init.c) | All of it. It passes the peer port to the batch cell. |
+| `/batch`, compiler and parent | [`batch.g`](../tools/compiler/batch.g), [`sys.compiler`](../src/sys/compiler/) | Emitted C, Clang and LLD. This is the only G program built that way. |
+| Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them. `/batch` itself has the runtime alone. |
+| Bootstrap runtime page | [`cell/runtime/mem.c`](../cell/runtime/mem.c) | All of it. It goes into every program. |
+| Target descriptor | [`target.c`](../lang/native/target.c) | 34 bytes of constants |
+| Host `lang` | [`lang/`](../lang/) | All of it. Emits `/batch`. |
+| `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Imports the tree and writes source closures. |
+| Host tests | Tests of `bedrock/` and `lib/` that these parts wait for | All of them. None is in the image. |
+
+The seed's own cell needs C only once. `/batch` built by the seed
+compiles itself again to the same bytes, and gives the same programs as
+the seed built through C. Run
+[`tests/compiler/batch.py`](../tests/compiler/batch.py) to check that
+along with faults, hangs, refusals and a killed VM.
 
 ## From Clicker to an executable
 

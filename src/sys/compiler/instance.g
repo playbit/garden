@@ -84,10 +84,11 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | MailboxMessage#19 | Suspension#20 | Inplace#21 | EnterBlock#22 | LeaveBlock#23
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | MailboxMessage#19 | Suspension#20 | Inplace#21 | EnterBlock#22 | LeaveBlock#23 | CopyStack#24
 
 -- For LoanCheck the statement indexes the loan that carries
--- the actual statement. HoldStack uses zero for a known place
+-- the actual statement. CopyStack claims and holds a copy that a call's
+-- caller may make. HoldStack uses zero for a known place
 -- or a loan index to resolve a choice. For NextArm, JoinArms and EndStatement
 -- it counts pending places contributed by this expression.
 type Use = rec
@@ -1019,6 +1020,7 @@ type Frame = rec
   pattern_stored bool,
   takes_handle bool,
   copied bool,
+  offered bool,
   static_data bool,
   subject u32,
   heads int,
@@ -4498,6 +4500,7 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     frame.access.loan = frame.block_loan
     if types.recovering t && borrows t value then frame.access.loan = loan t { source = frame.access.loan, block_result = tree.nodes[int n.a].token }
     reserve_items t (if frame.fields == 0 then sig else frame.fields) (int frame.use_start)
+    name_callee t frame frame.call.vertex
     if frame.call.vertex != 0 then {
       let _ = join_use t value t.uses.len
       suspension q t tree locals frame.call.vertex frame.held frame.node
@@ -4510,7 +4513,10 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     }
     frame.call.first_use = 0
     let target = call q t edges frame.node frame.call
-    if !start && target != 0 then suspension q t tree locals q.functions[int target - 1].vertex frame.held frame.node
+    if !start && target != 0 then {
+      name_callee t frame q.functions[int target - 1].vertex
+      suspension q t tree locals q.functions[int target - 1].vertex frame.held frame.node
+    }
     if !start && target != 0 && q.has_globals then {
       global_shrink t tree locals 0 (u16 target) 0 frame.held 0 0 false
       if t.recording_body then t.loans[t.loans.len - 1].operation = frame.node
@@ -5349,13 +5355,64 @@ fn hold_temporary t ref types.Table, tree ref types.Source, frames ref buffer Fr
     let send = parent.kind == parse.Call && parent.b != node && lex.same (types.spelling tree tree.nodes[int parent.a]) "send"
     let arm = parent.kind == parse.Select && tree.nodes[int frame.arg].b == node
     let place = n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index
-    let copied = frame.copied && parent.kind == parse.Call
-    if copied || arm && place || (send || arm) && (outer t value).kind == types.Named && contains t tree value InlineSlice then {
+    if frame.offered && parent.kind == parse.Call then {
+      offer t tree parent.b node value frame.copied
+      total = total + 1
+    } else if arm && place || (send || arm) && (outer t value).kind == types.Named && contains t tree value InlineSlice then {
       temporary_stack t value t.uses.len
       total = total + 1
     }
   }
   total
+}
+
+-- The caller may copy this argument once the call has its operands. Whether
+-- the callee writes the parameter is known after its body (place_copies).
+fn offer t ref types.Table, tree ref types.Source, first u32, node u32, value u32, copied bool = {
+  var arg = first
+  var index = u64 0
+  while arg != node {
+    arg = tree.nodes[int arg].next
+    index = index + 1
+  }
+  var site = use_site t.statement value CopyStack
+  site.token = UNNAMED
+  site.ordinal = u32 t.uses.len
+  site.stacks = index << 1 | (if copied then 1 else 0)
+  push t.uses site
+}
+
+-- A block parameter of a function that nothing calls has no callee, zero.
+const UNNAMED u32 = 0xffffffff
+
+fn name_callee t ref types.Table, frame ref Frame, callee u32 = {
+  for i in int frame.use_start..t.uses.len {
+    if t.uses[i].kind == CopyStack && t.uses[i].token == UNNAMED then t.uses[i].token = callee
+  }
+}
+
+-- Every body is checked. Leave token zero on the arguments that the caller
+-- copies: what the call could change first, and what the callee writes. A
+-- callee that copies its own parameters needs neither.
+fn place_copies q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex = {
+  for i in 0..t.uses.len {
+    let site = t.uses[i]
+    if site.kind != CopyStack then continue
+    var copied = false
+    if site.token != 0 && site.token != UNNAMED then {
+      let v = graph[int site.token - 1]
+      if v.site != 0 then {
+        let first = tree.nodes[int v.site].a
+        copied = site.stacks & 1 != 0 || lending.kept tree (if first == 0 then v.site else lending.formal tree first (int (site.stacks >> 1)))
+      } else {
+        let f = q.functions[int v.parent - 1]
+        let first = tree.nodes[int tree.definitions[int f.member].node].a
+        copied = !copies_parameters q f && (site.stacks & 1 != 0 || lending.kept tree (lending.formal tree first (int (site.stacks >> 1))))
+      }
+    }
+    t.uses[i].token = if copied then 0 else 1
+    t.uses[i].stacks = 0
+  }
 }
 
 fn fresh_temporary t ref types.Table, tree ref types.Source, frames ref buffer Frame, depth int, node u32, value u32, global_init bool, result_type u32, n parse.Node -> int = {
@@ -5720,7 +5777,9 @@ fn check_program_argument q ref Queue, t ref types.Table, tree ref types.Source,
 -- A builtin uses its operands in place, and a task is given copies.
 fn lend_argument t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, start bool, locals slice Local, inputs int = {
   frame.copied = false
+  frame.offered = false
   if start || frame.device || tree.refs[int tree.nodes[int n.a].token] == 0 || borrows t t.items[int frame.param].a then return
+  frame.offered = !lending.fresh tree frame.arg
   frame.copied = !lending.lends t tree locals inputs frame.arg n.b frame.call.signature
   if frame.copied then lending.mark tree frame.arg
 }
@@ -6517,7 +6576,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
           id = frame.arg
-          if frame.callbacks then frame.copied = false else lend_argument t tree frame n start locals[0..count] inputs
+          if frame.callbacks then frame.offered = false else lend_argument t tree frame n start locals[0..count] inputs
           depth = save stack depth frame
         } else {
           t.in_callback = q.active != fnc.vertex
@@ -6566,7 +6625,7 @@ fn seed q ref Queue, t ref types.Table, tree ref types.Source, root int, s ref s
 -- The program, one past its definition, and a started function have no
 -- caller whose stacks outlive them. They copy their variable-size parameters,
 -- and so does one that a global's initializer calls, which has no stacks in C.
--- Any other function copies only those it writes through a view (lending.kept).
+-- For any other function the caller copies (lending).
 fn copies_parameters q ref Queue, f Function -> bool = f.started || f.initializes || f.member + 1 == q.program
 
 -- Drain each declaration's calls before starting the next body.
@@ -7363,6 +7422,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
+  place_copies q t tree graph[0..graph.len]
   var effects = buffer u64
   if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len] bodies[0..bodies.len] effects
   if t.error.len != 0 then return

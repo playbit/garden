@@ -184,28 +184,31 @@ fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
 -- The 104-byte native_request header precedes the roots and source
 -- records, optional runtime page and support objects. A runtime has
 -- three roots in ABI order (memcmp, memcpy, memset). An app has one.
--- Reserve a single NUL for an oversized program. Source can report
--- the slot limit even when there is no image to measure.
-fn compile_job job Job = {
-  let b = map slice byte job.input
-  if b.len < 104 then {
-    try send job.reply (copy "short request")
-    return
-  }
+-- A writer byte of 2 leaves the interface for the caller to check.
+fn frozen b str, dst view byte, errors ref buffer byte -> Image = {
+  if b.len < 104 then return fail errors "short request"
   let end = 104 + int (load u32 b 36)
   let limit = end + int (load u32 b 40)
   let size = limit + int (load u32 b 44)
   let runtime = b[34] == 0
   let start = if runtime then 200 else 136
-  if size > b.len || b[34] > 2 || b[35] > 1 || end < start then {
-    try send job.reply (copy "invalid request")
-    return
-  }
+  if size > b.len || b[34] > 2 || b[35] > 2 || end < start then return fail errors "invalid request"
   let supplied = b[34] == 2
-  let request = Request { root = b[104..136], additional = b[136..start], records = b[start..end], target = descriptor b, runtime = runtime, writer = Some (b[35] == 1), objects = b[limit..size], page = b[end..limit], addresses = (if supplied then b[48..72] else ""), digest = (if supplied then b[72..104] else "") }
-  var output = try memcreate (if runtime then 8192 else linker.PROGRAM_MAX)
+  var request = Request { root = b[104..136], additional = b[136..start], records = b[start..end], target = descriptor b, runtime = runtime, objects = b[limit..size], page = b[end..limit], addresses = (if supplied then b[48..72] else ""), digest = (if supplied then b[72..104] else "") }
+  if b[35] != 2 then request.writer = Some (b[35] == 1)
+  compile request dst errors
+}
+
+-- Size the output for either kind before reading the rest.
+fn capacity b str -> int = if b.len > 34 && b[34] == 0 then 8192 else linker.PROGRAM_MAX
+
+-- Reserve a single NUL for an oversized program. Source can report
+-- the slot limit even when there is no image to measure.
+fn compile_job job Job = {
+  let b = map slice byte job.input
+  var output = try memcreate (capacity b)
   var errors = buffer byte
-  let result = compile request (try map output) errors
+  let result = frozen b (try map output) errors
   if result.oversized then {
     try send job.reply (copy "\0")
     return
