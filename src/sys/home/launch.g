@@ -115,7 +115,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     let tx, rx = channel arr 32 byte 1
     found = Some tx
     job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
-    if !code || !std.ap.equal check (arr 32 byte) then checked check else if !real.queue real.AskHash (-2) CHECK "main" "" then checked (arr 32 byte)
+    if !code then checked (arr 32 byte) else if !std.ap.equal check (arr 32 byte) then checked check else if !real.queue real.AskHash (-2) CHECK "main" "" then checked (arr 32 byte)
     note window ""
   } else note window "Windows are unavailable in this Garden."
 }
@@ -125,12 +125,17 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
 -- takes is bound by sourceof, so a check with another argument is refused.
 const CHECK str = "sys.compiler.constants.main"
 
--- An editor being opened waits here for the check's source hash. Zeros say
--- that Source has none, and the file opens as text.
+-- An editor being opened waits here for the source hash of a check that
+-- Source keeps. Zeros say that there is none, and the file opens as text.
 global found opt wchan arr 32 byte
 
 -- What the last check was prepared from. One that failed is asked for again.
 global check arr 32 byte
+
+-- The preparation service takes only source that Source was asked to keep.
+fn resolved hash str = {
+  if found then if hash.len != 64 || !real.queue real.AskOnDemand (-2) "" hash "" then checked (arr 32 byte)
+}
 
 -- The answer to one that was canceled can come during the next.
 fn checked entry arr 32 byte = {
