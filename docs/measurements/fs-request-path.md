@@ -18,7 +18,6 @@ Revision `e03eeb59b`, with the compiler of `5f0aaab5d`.
 | `sys.home.drawings.main` | 2,573,932 | 2,572,108 |
 | `tests.fs_wait.main` | 173,732 | 171,924 |
 | `tests.fs_wait_bench.main` | 125,572 | 123,764 |
-| `tests.fs_session.main` | 130,564 | 128,740 |
 | `sys.text_editor.main` | 513,892 | 514,628 |
 
 The client of `tests/fs-wait.py` holds at most 10 data stacks with either.
@@ -103,8 +102,8 @@ the receive as the only wait. In C that takes 16,888 bytes off Home's drawings
 program, of 3,247,100 at `5f0aaab5d`. Native G writes the waits once in any
 case, so there is little to save. `send` stays, for these reasons:
 
-- `post` has to be a second way to submit a request, and it simplifies
-  nothing. `exchange s q ""` already leaves one place that sends.
+- It simplifies nothing. `exchange s q ""` already leaves one path for every
+  request but `follow`.
 - Native G cannot post a message with a variable-size field, as a request has.
   It waits instead, and the native suite's exporter refuses the program.
 - A canceled long path can stop between its parts today. Posted, the MOVE,
