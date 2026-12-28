@@ -1022,7 +1022,7 @@ static int64_t held_branch[DEVICES][SLOTS];
 /* A file open for writing in one, as the branch showed it then. */
 static struct edit {
     bool       open, create;
-    bool       changed; /* by this device, so it can't be saved over */
+    bool       changed;      /* by this device, so it can't be saved over */
     int64_t    file, parent; /* 0 is a new one, which goes into this folder */
     char       name[32];     /* and gets this name, or path, there */
     char       was[1024];    /* its alternatives and its kind */
@@ -1050,10 +1050,10 @@ static bool differs(const struct replica* r, const char* before, int64_t branch,
     struct entry e, f;
     return old && now && entry_of(old, n, file, &e) && entry_of(now, m, file, &f)
         && !same_bytes(
-            e.body + e.value_size,
-            e.body_size - e.value_size,
-            f.body + f.value_size,
-            f.body_size - f.value_size);
+               e.body + e.value_size,
+               e.body_size - e.value_size,
+               f.body + f.value_size,
+               f.body_size - f.value_size);
 }
 
 /* The path that the file has by now, without the marks of shared names. */
@@ -2077,7 +2077,7 @@ static void perform(struct replica* r, const struct op* o) {
         if (o->kind == EDIT || o->kind == CREATE || o->kind == FINISH)
             edits[n][o->arg[0]].open = false;
         if ((o->kind == EDIT || o->kind == CREATE) && status == 0) {
-            const char* s = held[n][o->arg[0]];
+            const char*  s = held[n][o->arg[0]];
             struct edit* e = &edits[n][o->arg[0]];
             edit_opened(e, s, strlen(s), paths[o->arg[1]], o->kind == CREATE);
             e->had = r->have;
