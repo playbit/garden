@@ -218,20 +218,29 @@ share and the machine's room. A request for an already committed unit
 can arise when the program has touched it directly before the stack
 allocator reached it. A request for a unit past the next one is refused.
 
-Each live 4 KiB alias costs the owning slot 16 KiB for Linux mapping
-metadata. Bedrock checks machine headroom for that amount before
-the grant. It allows 4 KiB for mapping records and keeps 12 KiB promised
-for the three page tables a later access can need beneath the task's root.
-The charge is conservative for adjacent pages, which can share records
-and tables. Counting every alias alike lets Bedrock keep one count
-per cell. For example, a 1 MiB grant reserves 4 MiB
-of the slot’s share for aliases in addition to its backing RAM. An
-untouched tail is charged until trim, eviction or exit. A buffer of values
-with slices can have one in each half. This can reduce the room
-available for other work in the same share. When only part of a grant
-fits, Bedrock grants that prefix. A trim releases the charge for
-each page the kernel actually unmapped. Ending the cell releases the
-rest. Spawned cells draw on their spawner's share.
+Besides its RAM, a stack costs the owning slot what Linux keeps to map it.
+Each live 4 KiB alias costs 512 bytes, enough for a mapping record of its
+own. The page tables cost 4 KiB each:
+
+- one that all stacks of a cell share
+- one for each half of a stack, a GiB, with a live alias
+- one for each 2 MiB of a half below its end, but never more than the half
+  has live aliases. The end is the furthest that a grant has reached, or
+  where a later trim to it began
+
+A 1 MiB stack costs 140 KiB, 12 KiB of it the tables. For a half that is
+full from its start the charge for tables is what Linux needs. Holes can
+make it larger than the need, never smaller. Bedrock keeps two numbers for
+each half, its live aliases and its end, and no count for each 2 MiB.
+
+Bedrock checks machine headroom for the cost before the grant and keeps
+the tables promised, since a later access can need them. An untouched tail
+is charged until trim, eviction or exit. A buffer of values with slices
+can have one in each half. When only part of a grant fits,
+Bedrock grants that prefix, or its first page. A trim releases the charge
+for each page the kernel actually unmapped, and the tables that the
+shorter stack cannot need. Ending the cell releases the rest. Spawned
+cells draw on their spawner's share.
 
 On a share shortfall, Bedrock checks stacks of stopped cells in that share.
 Each stack has one 32-bit word at the end of the ring. Zero closes the

@@ -3017,7 +3017,7 @@ and runs Main. The run is offscreen and stops at any fault.
 
 With `--package _build/release/Garden.app`, the disk is the one that
 Garden.app gives a person. Make it with `host/macos/package.sh`. Otherwise
-the scenario builds this checkout's desktop on the disk first, in 4 GiB.
+the scenario builds this checkout's desktop on the disk first.
 Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
