@@ -54,7 +54,6 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
     }
   } else if parent.kind == parse.Assign then {
     if node == parent.a then {
-      frame.prior_hold = frame.held
       let aside = access.loan != 0 && t.loans[int access.loan - 1].definition != 0 && instance.contains t tree value instance.Handles
       if !aside && n.kind != parse.Name && !instance.borrows t value && instance.contains t tree value instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
     } else if tree.nodes[int parent.a].kind != parse.Name && n.kind != parse.Block && (instance.borrows t value || instance.contains t tree value instance.Handles) then {
