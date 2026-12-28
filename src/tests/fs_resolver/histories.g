@@ -76,6 +76,30 @@ fn generated = {
   print "fs_resolver: generated histories passed, " runs " permutations\n"
 }
 
+-- A save replaces the head it had seen and leaves a concurrent one, and
+-- another file, as they were. It is newer than the concurrent one.
+fn replaced = {
+  use sys.fs.resolver
+  reset ()
+  let root = edit 0 1 "Base"
+  var pair = buffer resolver.Fact
+  push pair (birth root 2 1 "file" "v0")
+  push pair (birth root 3 1 "other" "kept")
+  assert resolver.receive log facts root pair
+  checkout 1
+  let a = edit 1 1 "A"
+  submit a (writebody a 2 "left")
+  let b = edit 1 2 "B"
+  submit b (writebody b 2 "right")
+  checkout 3
+  let c = edit 3 1 "A"
+  submit c (writebody c 2 "newest")
+  let _ = permutations ()
+  checkout (all ())
+  assert heads.len == 3 && resolver.equal heads[0].body.bytes "right"
+  assert resolver.equal heads[1].body.bytes "newest" && resolver.equal heads[2].body.bytes "kept"
+}
+
 fn measure distinct bool = {
   use sys.fs.resolver
   reset ()

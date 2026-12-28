@@ -2310,6 +2310,12 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 
 ### Native G compiler
 
+After `gmake native-seed` and `gmake TARGET=web native-seed`, run
+`python3 tests/compiler/batch.py`. It needs no other build. It compiles Hello, Home and the compiler in the
+[minimal compiler VM](source-build.md#building-outside-garden), rebuilds
+the VM's own cell with itself and compares every byte. Then it plants a
+fault and a hang, kills a VM and checks that no batch leaves a stale result.
+
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
 Run from the root on Apple silicon. The scripts share build artifacts.
@@ -3014,6 +3020,22 @@ the scenario builds this checkout's desktop on the disk first, in 4 GiB.
 Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
+
+### Projects shared between two Gardens
+
+After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
+have an installed Garden each, and `garden link` joins the two. Anna shares
+Weather and Ben opens it, and the other way round with Clock. Diary, which
+she does not share, must not be named at his end. Each edits a branch of the
+other's project and runs what the other wrote. Both lose power after working
+apart, and must have each other's work when they meet again. Nothing may
+pass either way while she has stopped sharing. At last Ben's disk is replaced by an
+empty one. He opens Weather again and finds his own old saves. The options
+are those of the scenario above.
+
+Home must ignore Share when the test presses it as an agent. As in the next
+scenario the person's press comes from an `input=` script, for which the
+Garden starts again.
 
 ### An agent in a project's branch
 
