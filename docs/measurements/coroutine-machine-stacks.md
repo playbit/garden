@@ -65,12 +65,21 @@ A cell keeps as many stacks of a size as it had coroutines of that size at
 once. In the mix, 2,000 small and 20 deep coroutines ran on 101 stacks.
 
 A program that runs in phases can hold more than before. The test had 60
-deep coroutines end before 60 small ones started. Before, the small ones
-took the deep ones' stacks. Now they take 60 stacks of 52 KiB, 3.1 MiB more.
-With a share of 50 or 52 MiB, the program completed before and does not now.
-With 54 MiB it completes both ways. A larger idle stack cannot stand in when
-memory runs out, because Bedrock ends a cell at its first touch of memory
-after a refusal.
+deep coroutines, each with an array of 800,000 bytes, end before 60 small
+ones started.
+
+| | 60 deep | 60 small | Total | Smallest share that works |
+|---|---:|---:|---:|---:|
+| Before | 46.9 MiB | reuse the deep ones' | 46.9 MiB | 50 MiB |
+| With the 48 KiB reserve alone | 48.8 MiB | reuse the deep ones' | 48.8 MiB | 52 MiB |
+| After | 48.8 MiB | 3.0 MiB | 51.8 MiB | 54 MiB |
+
+The stacks are calculated from the coroutines' sizes. The shares were tried
+in steps of 2 MiB.
+
+A small coroutine does not take a larger idle stack. One that lives long
+would keep the large stack from the next deep coroutine, which would then
+need another.
 
 ## Scheduling
 
