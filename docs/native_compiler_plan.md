@@ -590,10 +590,10 @@ For a development start by code identity, init [prepares declared
 children](source-build.md#where-a8g-and-g2-meet) before launch.
 The [native spawn helper](../lang/native/coro.c) issues one
 `SYS_OP_CELL_SPAWN` and follows the ordinary startup wait on success.
-A bare miss (`SYS_E_NO_PROGRAM`) retires the outgoing attachments and
-returns an empty result. The helper never asks for resolution, runs a
-compiler, looks in a cache or retries. The transitional C runtime can
-still request preparation on that miss.
+For a bare identity it first asks Bedrock for the entry. An unselected
+caller whose child is missing [waits for init to prepare it](source-build.md#where-a8g-and-g2-meet).
+The helper packs the argument after that wait, runs no compiler and
+never retries.
 
 Keep `prog T` and `prog0` as copyable 32-byte identities. Today
 [Bedrock](../bedrock/program.c) accepts a Program handle in

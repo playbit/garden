@@ -19,10 +19,13 @@ const VIEWS int = SESSIONS + 1
 
 global slots arr VIEWS View
 
--- The view that `projection.otherrows` and `otherheads` show, or zero.
+-- The rows and heads of the view used last, or of none if cached is zero.
 -- Alternating between two branches projects again. View zero always keeps
 -- its own.
 global cached int
+
+global rows buffer resolver.Row
+global heads buffer resolver.Head
 
 type Selection = buffer publication.GROUPS resolver.Admission
 
@@ -107,7 +110,7 @@ fn moved view int, catalogue view resolver.Row, assignments view resolver.Head, 
 fn show view int = {
   if cached == view then return
   let ready = installed view
-  assert project ready.len ready projection.otherrows projection.otherheads
+  assert project ready.len ready rows heads
   cached = view
 }
 
@@ -156,12 +159,12 @@ fn open asked std.fs.Digest, access std.fs.Access -> std.fs.Status, int = {
   }
   assert slot > 0
   cached = 0
-  if !project count ready projection.otherrows projection.otherheads then return fs.Damaged, -1
+  if !project count ready rows heads then return fs.Damaged, -1
   let nodes, bindings = tree.spare 1
-  if projection.otherrows.len > nodes || projection.otherrows.len > bindings then return fs.Full, -1
+  if rows.len > nodes || rows.len > bindings then return fs.Full, -1
   next.root = tree.addnode slot 1
   slots[slot] = next
-  projection.installview slot (rootrow ()) (buffer resolver.Head) projection.otherrows projection.otherheads count history.len
+  projection.installview slot (rootrow ()) (buffer resolver.Head) rows heads count history.len
   cached = slot
   return fs.Ok, slot
 }
