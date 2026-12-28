@@ -4,11 +4,14 @@
 type Ends = rec out opt wchan int, poke opt wchan int, count int
 type Grant = rec tx wchan int, n int
 type Slot = rec question opt cap Memory, busy bool
+
 global ends Ends
 global grants arr 4 opt Grant
 global ports buffer Ends
 global slots arr 2 Slot
+
 fn close rx rchan int = { let _ = rx }
+
 -- Through a reference to the whole record, as sys.home.llm.pump does.
 fn field tx wchan int -> int = {
   let e = ref ends
@@ -17,6 +20,7 @@ fn field tx wchan int -> int = {
   e.count = e.count + 1
   e.count
 }
+
 -- One element of an array, as sys.home.views.root does.
 fn element tx wchan int -> int = {
   let table = ref grants
@@ -24,6 +28,7 @@ fn element tx wchan int -> int = {
   table[1] = Some Grant { tx, 5 }
   if let g = kept[1] then g.n else 0
 }
+
 -- A growable global, as sys.clipboard.main does with a fixed one.
 fn grown tx wchan int -> int = {
   let p = ref ports[0]
@@ -32,6 +37,7 @@ fn grown tx wchan int -> int = {
   p.count = 3
   p.count + ports[1].count
 }
+
 -- A memory capability, through the one reference that is live, as
 -- sys.home.relay.question does.
 fn asked -> int = {
@@ -48,6 +54,7 @@ fn asked -> int = {
   }
   0
 }
+
 fn main = {
   let tx, rx = channel int 2
   close rx

@@ -7,6 +7,7 @@ type File = rec
   stop int,
   text int,
   token int
+
 fn read data str, u ref lex.Unit, files ref buffer File, out ref buffer byte -> int = {
   var i = 0
   while i < data.len {
@@ -59,6 +60,7 @@ fn read data str, u ref lex.Unit, files ref buffer File, out ref buffer byte -> 
   }
   0
 }
+
 -- An empty file or directory still introduces a namespace.
 fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
   var files = buffer File
@@ -107,7 +109,9 @@ fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Pa
   }
   0
 }
+
 type Import = rec token u32, space int
+
 type Issue = rec
   member int,
   start int,
@@ -115,11 +119,13 @@ type Issue = rec
   token int,
   bare bool,
   dependent bool
+
 type Names = rec
   preparing bool,
   imports ref buffer Import,
   issues ref buffer Issue,
   messages ref buffer byte
+
 fn namespace s ref snapshot.Snapshot, data str, name str -> int = {
   for i in 2..s.spaces.len {
     let ns = s.spaces[i]
@@ -127,6 +133,7 @@ fn namespace s ref snapshot.Snapshot, data str, name str -> int = {
   }
   0
 }
+
 fn site out ref buffer byte, code str, input ref parse.Input, d snapshot.Definition, statement int = {
   parse.put out code
   push out 32
@@ -135,6 +142,7 @@ fn site out ref buffer byte, code str, input ref parse.Input, d snapshot.Definit
   parse.decimal out statement
   push out 32
 }
+
 fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out ref buffer byte -> str = {
   var collisions = buffer byte
   for i in 0..s.definitions.len {
@@ -204,6 +212,7 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
     true
   }
 }
+
 -- Count only statements of the outermost function block. The parser
 -- keeps use directives on a separate list, outside statement numbering.
 fn locate input ref parse.Input, d snapshot.Definition, token int, target int -> int, int, int = {
@@ -236,10 +245,12 @@ fn locate input ref parse.Input, d snapshot.Definition, token int, target int ->
   }
   number, first, token
 }
+
 fn statement input ref parse.Input, d snapshot.Definition, token int -> int = {
   let number, _, _ = locate input d token 0
   number
 }
+
 fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, name str, pending bool, unknown bool = {
   let member = int r.current - 1
   let d = s.definitions[member]
@@ -257,6 +268,7 @@ fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input 
   }
   push names.issues Issue { member, start, names.messages.len, token, false, false }
 }
+
 fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str = {
   let member = int r.current - 1
   let d = s.definitions[member]
@@ -267,6 +279,7 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   parse.put names.messages " is already bound\n"
   push names.issues Issue { member, start, names.messages.len, token, false, false }
 }
+
 -- Search outward only for the first component. Once a namespace
 -- has been selected, a missing child cannot fall back to a sibling.
 fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op resolve.Op, field bool = {
@@ -423,11 +436,13 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     token = parse.after input (parse.after input token)
   }
 }
+
 fn type_name out ref buffer byte, t ref types.Table, tree ref types.Source, id u32 = {
   var text = describe.Text { }
   describe.write text t tree id
   parse.put out text.bytes[0..text.bytes.len]
 }
+
 fn category code byte -> str = match code {
   4 => "Limit"
   5 => "UnknownType"
@@ -464,6 +479,7 @@ fn category code byte -> str = match code {
   38 => "Unused"
   _ => "Error"
 }
+
 fn comma out ref buffer byte, tree ref types.Source, first u32 = {
   let call = tree.nodes[int first]
   let head = tree.nodes[int call.a]
@@ -498,6 +514,7 @@ fn comma out ref buffer byte, tree ref types.Source, first u32 = {
   }
   parse.put out "the values after a comma: a call's arguments are separated by spaces, statements by \";\""
 }
+
 fn place out ref buffer byte, tree ref types.Source, id u32 = {
   var path = arr 64 u32
   var depth = 0
@@ -516,6 +533,7 @@ fn place out ref buffer byte, tree ref types.Source, id u32 = {
     }
   }
 }
+
 fn borrow_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table, message str -> bool = {
   if t.code != 22 then return false
   if lex.same message "shrink ambiguous hold" then {
@@ -541,6 +559,7 @@ fn borrow_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Tab
   } else return false
   true
 }
+
 fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table, message str -> bool = {
   if lex.same message "mapped view requires its owning handle" then {
     if t.subject == 0 then parse.put out "a view with several possible roots" else parse.put out (instance.local_name tree t.subject)
@@ -589,6 +608,7 @@ fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table
   } else return false
   true
 }
+
 fn movement out ref buffer byte, tree ref types.Source, t ref types.Table, message str -> bool = {
   if t.code != 27 || t.subject == 0 then return false
   if lex.same message "ambiguous handle hold" then {
@@ -636,6 +656,7 @@ fn movement out ref buffer byte, tree ref types.Source, t ref types.Table, messa
   parse.put out suffix
   true
 }
+
 fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types.Source, message str -> bool = {
   if lex.same message "a unit must follow a number" && t.code == 8 then {
     let name = parse.spelling tree.input (int t.subject)
@@ -804,6 +825,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
   } else return false
   true
 }
+
 fn layout_diagnostic out ref buffer byte, t ref types.Table, tree ref types.Source, message str -> bool = {
   if t.actual == 0 || t.code != 25 && t.code != 26 then return false
   let id = t.actual
@@ -832,6 +854,7 @@ fn layout_diagnostic out ref buffer byte, t ref types.Table, tree ref types.Sour
   parse.put out suffix
   true
 }
+
 fn heading out ref buffer byte, tree ref types.Source, t ref types.Table, message str = {
   parse.put out "E0"
   if t.code < 10 then push out 48
@@ -840,6 +863,7 @@ fn heading out ref buffer byte, tree ref types.Source, t ref types.Table, messag
   parse.put out (if lex.same message "global has no zero value" then "Missing" else category t.code)
   push out 32
 }
+
 fn transfer out ref buffer byte, tree ref types.Source, t ref types.Table, message str -> bool = {
   if lex.same message "variable-size mailbox message" then {
     parse.put out "a variable-size message across cells, "
@@ -857,6 +881,7 @@ fn transfer out ref buffer byte, tree ref types.Source, t ref types.Table, messa
   } else return false
   true
 }
+
 -- A frozen application can encounter several independent message
 -- refusals. Render each while the type and statement still belong to it.
 fn application_error t ref types.Table, tree ref types.Source = {
@@ -873,6 +898,7 @@ fn application_error t ref types.Table, tree ref types.Source = {
     t.expected = 0
   }
 }
+
 fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
   let message = t.error[0..t.error.len]
   if t.member == types.NO_MEMBER && t.code == 26 then {
@@ -1076,6 +1102,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     type_name out t tree t.actual
   } else value_diagnostic out s tree t message
 }
+
 fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, message str = {
   let d = s.definitions[int t.member]
   if lex.same message "expected unsigned operands" || lex.same message "expected numeric operands" then {
@@ -1254,6 +1281,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     }
   } else if lex.same message "invalid bedrock digest" then parse.put out "bedrock needs a nonzero constant SHA-256 in lowercase hex" else if lex.same message "unknown capability kind" then parse.put out "cap takes a capability kind, prog T or prog0" else if lex.same message "return from outside a block" then parse.put out "not inside a block" else parse.put out message
 }
+
 fn block_site out ref buffer byte, tree ref types.Source, blocks slice u32, index int = {
   let token = tree.nodes[int blocks[index]].token
   let d = tree.definitions[types.member tree.definitions token]
@@ -1273,6 +1301,7 @@ fn block_site out ref buffer byte, tree ref types.Source, blocks slice u32, inde
     parse.decimal out ordinal
   }
 }
+
 fn function_name out ref buffer byte, tree ref types.Source, t ref types.Table, f instance.Function, blocks slice u32, d snapshot.Definition = {
   parse.put out "fn "
   parse.put out tree.input.source[d.name..d.end]
@@ -1292,6 +1321,7 @@ fn function_name out ref buffer byte, tree ref types.Source, t ref types.Table, 
     push out 125
   }
 }
+
 type Frame = rec
   function u32,
   first u32,
@@ -1300,7 +1330,9 @@ type Frame = rec
   root bool,
   need int,
   params u32
+
 type Slot = rec owner u32, item u32, next u32
+
 fn stack_items t ref types.Table, f instance.Function, frames view Frame, slots view Slot = {
   if f.first_use == 0 then return
   var owner = f.vertex
@@ -1318,6 +1350,7 @@ fn stack_items t ref types.Table, f instance.Function, frames view Frame, slots 
     if item.last then break
   }
 }
+
 fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, frame Frame, slots slice Slot, signature u32, names u32, owned bool = {
   if frame.need == 0 then {
     parse.put out " none"
@@ -1355,6 +1388,7 @@ fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, fra
     index = entry.next
   }
 }
+
 -- Function instances and their blocks share vertex numbering.
 -- What only another program reaches (prog f) is left out, blocks too.
 fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16 = {
@@ -1428,6 +1462,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     }
   }
 }
+
 -- In argument position an empty block or one assignment can denote
 -- a record. Resolve the nominal type in the callee's namespace. A use
 -- of the field name as the left side was provisional during the walk.
@@ -1494,6 +1529,7 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
     }
   }
 }
+
 -- A callback parameter can name an alias declared after its caller.
 -- Seed type owners before the walk that records dependencies.
 fn resolve_names names ref Names, t ref types.Table, scope ref resolve.Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, tree ref types.Source -> str = {
@@ -1512,6 +1548,7 @@ fn resolve_names names ref Names, t ref types.Table, scope ref resolve.Scope, b 
   if issue.len == 0 then constructors names b s p tree.input scope
   issue
 }
+
 -- Prelude declarations are a set. Once a prelude supplies any of
 -- them, every system signature must be present, including unused ones.
 fn prelude_signatures out ref buffer byte, names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, all bool = {
@@ -1570,7 +1607,9 @@ fn prelude_signatures out ref buffer byte, names ref Names, b ref bind.Bindings,
     i = i + 1
   }
 }
+
 type Mode = enum#byte Declarations#0 | Program#1 | Definition#2 | Named#3 | Text#4 | Whole#5
+
 -- Each program needs a fresh stack budget and an independent set
 -- of persistence keys. Declarations are checked together first.
 fn raw_sites tree ref types.Source, out ref buffer byte = {
@@ -1604,6 +1643,7 @@ fn raw_sites tree ref types.Source, out ref buffer byte = {
     }
   }
 }
+
 fn duplicate_parameters out ref buffer byte, tree ref types.Source, d snapshot.Definition, first u32, kind str = {
   var id = first
   while id != 0 {
@@ -1624,11 +1664,13 @@ fn duplicate_parameters out ref buffer byte, tree ref types.Source, d snapshot.D
     id = n.next
   }
 }
+
 fn layout_issue tree ref types.Source, item types.Issue -> bool = {
   if item.statement != 0 || item.member == types.NO_MEMBER || item.code < 24 || item.code > 26 then return false
   let kind = tree.nodes[int tree.definitions[int item.member].node].kind
   kind == parse.Type || kind == parse.Persist || kind == parse.Global
 }
+
 -- Unused locals are diagnosed when their block closes. An arm
 -- closes inside its statement, the function block after the last.
 fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
@@ -1642,6 +1684,7 @@ fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
   }
   false
 }
+
 -- Limits from expanding concrete instances follow declaration checks.
 fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> bool = {
   if prior.code == 4 || item.code == 4 then return prior.code == 4 && item.code != 4
@@ -1661,6 +1704,7 @@ fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> boo
   if a == b then return prior.statement > item.statement
   a > b
 }
+
 -- The body and placement passes run in dependency order. A
 -- standalone check presents errors in declaration order.
 fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
@@ -1725,6 +1769,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
     push out 10
   }
 }
+
 -- A bare binding in a single-expression arm has no following
 -- statement in scope, even if a later name fails to resolve.
 fn unused_arms tree ref types.Source, t ref types.Table, index int, d snapshot.Definition = {
@@ -1743,6 +1788,7 @@ fn unused_arms tree ref types.Source, t ref types.Table, index int, d snapshot.D
     }
   }
 }
+
 -- Tag uniqueness belongs to the declaration, even for an enum
 -- that is never constructed.
 -- With found, status 2 says that the file's names cannot be bound. A
@@ -1952,6 +1998,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   }
   0
 }
+
 -- Each root reaches its own definitions.
 fn unmark s ref snapshot.Snapshot = {
   for i in 0..s.definitions.len {
@@ -1959,6 +2006,7 @@ fn unmark s ref snapshot.Snapshot = {
     s.definitions[i].roles = 0
   }
 }
+
 -- With found, check each constant of the first file by itself and add
 -- what the checker knows of it there. One that fails leaves the others,
 -- unless names cannot be bound in the file at all.
