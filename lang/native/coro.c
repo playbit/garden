@@ -675,7 +675,8 @@ int64_t app_await_parts(
         me->state = AWAITING;
         me->waiting = index_of(h);
         dispatch();
-        if (t->state != DONE)
+        /* If another one got it, the slot can hold a later task. */
+        if (task_of(h) != t || t->state != DONE)
             return 0;
     }
     cell_assert(stride == t->result_stride);
