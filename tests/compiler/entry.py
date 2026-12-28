@@ -1052,10 +1052,6 @@ def qualify(model_dir, scanners):
                           'fn main = { let s = Sheet { "h", Table { Row { "123", 1 }, "a" }, '
                           'Table { Row { "456", 2 }, "b" }, 7 }; assert s.x.row.n == 1 && s.y.extra[0] == 98 '
                           '&& s.y.row.bytes[0] == 52 && s.tail == 7 }'),
-        ("nested_replace", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
-                           "type Top = rec t Table, c str\n"
-                           'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
-                           'assert x.t.row.n == 8 }'),
         ("nested_order", "type Row = rec bytes str, n int\ntype T = rec a Row, b int\n"
                          "global counter int\nfn inc -> int = { counter = counter + 1; counter }\n"
                          'fn main = { let s = T { Row { "123", inc () }, inc () }; '
@@ -2364,7 +2360,8 @@ fn main = {
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm.
+    # exporter ends an unnamed value with its statement, not its arm. It
+    # assigns a record with a nested one in place, without a temporary.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
@@ -2375,6 +2372,10 @@ fn main = {
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
+        ("nested_replace", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
+                           "type Top = rec t Table, c str\n"
+                           'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
+                           'assert x.t.row.n == 8 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
