@@ -440,8 +440,8 @@ def output(log, expected, main_bounds=None, *, control=False):
                                  (9, 9, 4, 12, 15, 16, 19, 20),
         "select receivers: 19 23": (2,),
         "selected ends: 19 23": (3,),
-        "select_malformed: bool record handle text points bytes end word watched packets":
-            tuple(range(2, 10)) if control else tuple(range(19, 27)),
+        "select_malformed: bool record handle text points bytes end word watched beside packets":
+            tuple(range(2, 10)) if control else tuple(range(20, 28)),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
@@ -463,7 +463,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     nested = {}
     child_ends = ()
     if expected[0].startswith("select_malformed:"):
-        starts = tuple(tag for tag in starts for _ in range(2)) + starts
+        starts = tuple(tag for tag in starts for _ in range(2)) + starts + (starts[-1] + 1,) * 3
     if expected[0].startswith("sketch: concurrent writers"):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]

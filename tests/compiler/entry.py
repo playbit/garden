@@ -2599,7 +2599,7 @@ fn main = {
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
                           "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
-                          "select_malformed": b"select_malformed: bool record handle text points bytes end word watched packets\n",
+                          "select_malformed": b"select_malformed: bool record handle text points bytes end word watched beside packets\n",
                           "compiler.sized": b"typed queues: 42\n",
                           "held_stacks": b"stacks: held\n",
                           "lend": b"lend: ok\n",

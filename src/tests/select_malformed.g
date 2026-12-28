@@ -4,7 +4,7 @@
 -- with a writer beside it, and waits for the writer to close before it
 -- goes on. A message kept by its receiver stops the test.
 --   ./run.sh incognito=1 _build/tests/select_malformed.g.bin
--- run: select_malformed: bool record handle text points bytes end word watched packets
+-- run: select_malformed: bool record handle text points bytes end word watched beside packets
 
 type Pair = rec n int, ok bool
 type Ask = rec n int, reply opt wchan int
@@ -132,6 +132,49 @@ fn watch good T = {
   if let _ = recv tock then panic "tick"
 }
 
+-- Each request shares its doorbell with the wait for its reply, and a
+-- malformed message for a sibling's select comes in between. Half the
+-- time the reply waits until the sibling has dropped the message. Then
+-- the sibling takes its other arm or a well-formed message.
+fn beside = {
+  for turn in 0..3 {
+    let out, input = channel Pair 2
+    let ask, asks = channel int 1
+    let reply, replies = channel Pair 1
+    let stop, stopped = channel int 1
+    let peer = try spawn cell meddle (clone out) asks reply
+    let other = spawn coro choose input stopped
+    yield ()
+    for n in 0..20 {
+      try send ask n
+      let got = try recv replies
+      assert got.n == n && got.ok
+    }
+    drop ask
+    assert try await peer == 0
+    if turn == 1 then try send stop 1 else try send out Pair { 7, true }
+    assert try await other == (if turn == 1 then -1 else 7)
+  }
+}
+
+fn choose input rchan Pair, stopped rchan int -> int = select {
+  recv input v => (try v).n
+  recv stopped _ => -1
+  until (monotime () + 60sec) => -2
+}
+
+fn meddle out wchan Pair, asks rchan int, reply wchan Pair = {
+  var junk = arr 24 byte
+  for i in 0..junk.len { junk[i] = 255 }
+  for n in asks {
+    let held, closed = channel int
+    try sendraw out junk held
+    if n % 2 == 0 then if let _ = recv closed then panic "unexpected answer"
+    try send reply Pair { n, true }
+    if n % 2 == 1 then if let _ = recv closed then panic "unexpected answer"
+  }
+}
+
 -- The two views of one port, for a channel which carries raw messages
 -- both ways. The bytes are those of a sending handle in a record.
 type Port = rec tx opt wchan arr byte
@@ -215,6 +258,8 @@ fn main = {
   watch (clone reply)
   print " watched"
   watch 5
+  beside ()
+  print " beside"
   packets ()
   print " packets"
   drop stay
