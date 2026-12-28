@@ -1390,6 +1390,7 @@ fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, fra
 }
 
 -- Function instances and their blocks share vertex numbering.
+-- What only another program reaches (prog f) is left out, blocks too.
 fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call = {
   var frames = buffer Frame
   var blocks = buffer u32
@@ -1409,7 +1410,12 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
   for _ in t.uses { push slots Slot { } }
   for i in 0..q.functions.len {
     let f = q.functions[i]
-    if !f.live then continue
+    if !f.live then {
+      for e in edges[f.first..f.end] {
+        if e.destination != 0 && e.caller == 0 && e.target == 0 then blocks[int e.destination - 1] = 0
+      }
+      continue
+    }
     let index = int f.vertex - 1
     frames[index].function = u32 (i + 1)
     frames[index].suspends = f.suspends
