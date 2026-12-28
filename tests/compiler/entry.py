@@ -48,6 +48,55 @@ def scalar_entries(tree):
     return requests
 
 
+def argument_entries(tree):
+    text = Path("tests/compiler/program_arguments.g").read_text()
+    (tree / "probe.g").write_text(text)
+    (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+    requests = {}
+    for name in ["main", *sorted(set(re.findall(r"spawn prog (\w+)", text)))]:
+        root, pack, _, _ = snapshot.freeze(tree, "probe." + name)
+        requests["argument_" + name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    return requests
+
+
+def argument_runs(home, arguments, images, target):
+    # C's programs and native ones start each other. Each pairing prints
+    # the same lines and stops at the same send.
+    tree = home / "tree"
+    tree.mkdir()
+    argument_entries(tree)
+    paths = {}
+    for name in arguments:
+        program = name.removeprefix("argument_")
+        for compiler in ("c", "native"):
+            out = home / compiler / program
+            out.mkdir(parents=True)
+            main = out / "main.c"
+            with main.open("wb") as f:
+                subprocess.run(["_build/lang", "build", tree, "probe." + program, out / "app.deps"], stdout=f, check=True)
+            paths[compiler, program] = out / "app.bin"
+            if compiler == "c":
+                subprocess.run(["_build/app-backend", "--direct", "_build/app.env", main, out], check=True)
+            else:
+                paths[compiler, program].write_bytes(images[name, target])
+    lines = suite.markers(Path("tests/compiler/program_arguments.g"), "run")
+    for caller in ("c", "native"):
+        for callee in ("c", "native"):
+            parent = paths[caller, "main"]
+            args = ["python3", "tools/selection.py", "0", parent]
+            for (compiler, program), path in paths.items():
+                if compiler == callee and program != "main":
+                    args.extend(["--bind", f"probe.{program}={path}"])
+            choice = subprocess.check_output(args, text=True).strip()
+            log = subprocess.run(["./run.sh", "incognito=1", choice, parent], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=90).stdout.decode(errors="replace").replace("\r\n", "\n")
+            at = -1
+            for line in lines:
+                at = log.find(line + "\n", at + 1)
+                assert at >= 0, (caller, callee, line, log[-3000:])
+            assert log.count(": fault:") == 1 and "never\n" not in log, log[-3000:]
+
+
 def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
@@ -2010,7 +2059,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "ride_cases", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi", "compiler.packets",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -2208,6 +2257,12 @@ def qualify(model_dir, scanners):
         ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
         (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
         (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        ("global a arr byte\nfn main = { a = encode 5; let v = a[0..3]; a = encode 6; assert v[0] == 5 }", 22, 3),
+        ("global a arr byte\nfn set = { a = encode 6 }\n"
+         "fn main = { a = encode 5; let v = a[0..3]; set (); assert v[0] == 5 }", 22, 3),
+        # What a loop views stays in place until it is done.
+        ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { a = encode 6; assert b == 5 } }", 22, 2),
+        ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { if b == 5 then a = encode 6 } }", 22, 2),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
@@ -2218,6 +2273,29 @@ def qualify(model_dir, scanners):
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
+
+    # C has E021 for a view of what the block itself holds or makes, and
+    # E027 for a part of a global that its function gives away.
+    block = """global shared arr 2 byte
+fn make n int -> arr byte = encode n
+fn view body (fn -> str) -> int = (body ()).len
+fn main = { assert (view { TAIL }) == 5 }"""
+    for text, why in [
+        *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
+            "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
+            "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
+            "let a = encode 5; if a.len == 5 then a else \"abc\"",
+            "let a = make 5; if a.len == 5 then { let b = make 6; b } else a",
+            "{ let n = 1; let _ = n; shared }", "if shared[0] == 0 then shared else shared",
+            "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
+        ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
+         "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The C compiler checks every function in the file. Reach one at
     # a time here, and expect its code and statement.
@@ -2259,6 +2337,23 @@ fn main = {
 """)
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+    # No scope releases these, so nothing can have such a name.
+    nested = """type Held = rec n int, m cap Memory
+fn held n int -> opt Held = if n == 0 then None else Some Held { n, try memcreate 4096 }
+fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
+"""
+    for text in ("fn main = { let m = deep 2; assert m }",
+                 "fn main = { let _ = deep 2 }",
+                 "fn main = { for i in 0..2 { var m = deep i; if m then m = None } }",
+                 "fn test m opt opt Held -> bool = if m then true else false\nfn main = { assert (test (deep 2)) }",
+                 "fn pair -> opt opt Held, int = deep 2, 3\nfn main = { let m, n = pair (); if m then assert n == 3 }",
+                 "global kept opt opt Held\nfn main = { kept = deep 2 }",
+                 "fn main = { let t = spawn coro held 1; let m = await t; assert m }"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(nested + text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
 
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
@@ -2292,7 +2387,9 @@ fn main = {
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
+        arguments = argument_entries(Path(tmp))
         source_cases.update(scalars)
+        source_cases.update(arguments)
     # Each turn replaces a waiting task, more often than a cell has
     # coroutines. The old one must be canceled and the new one must run.
     tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
@@ -2384,6 +2481,15 @@ fn main = {
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
         ("child_records", Path("tests/compiler/child_records.g").read_text()),
+        ("held_links", Path("tests/compiler/held_links.g").read_text()),
+        ("startup_tasks", Path("tests/compiler/startup_tasks.g").read_text()),
+        ("entry_again", Path("tests/compiler/entry_again.g").read_text()),
+        ("block_results", Path("tests/compiler/block_results.g").read_text()),
+        ("global_sequences", Path("tests/compiler/global_sequences.g").read_text()),
+        ("taken_elements", Path("tests/compiler/taken_elements.g").read_text()),
+        ("child_objects", Path("tests/compiler/child_objects.g").read_text()),
+        ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
+        ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         *tasks,
     ]:
@@ -2447,7 +2553,10 @@ fn main = {
     # Run the C build of each. The native image built from source has to
     # print the same lines below. The exporter has no form for the first two.
     controls = {}
-    for name in ("packet_channel", "child_records", "held_arrays"):
+    for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
+                 "block_results", "branch_encodes",
+                 "global_sequences", "taken_elements", "child_objects",
+                 "replaced_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2539,6 +2648,10 @@ fn main = {
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
+        argument_runs(home, arguments, images, profiles[0][0])
+        for name in arguments:
+            del source_cases[name]
+        print("program arguments passed between both compilers")
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
@@ -2626,6 +2739,7 @@ fn main = {
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
+                          "ride_cases": b"ride_cases: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
                           "build_select": b"select: default\nselect: recv 1\nselect: send\nselect: value 2\nselect: ok\n",
                           "build_until": b"until: ok\n",

@@ -1981,6 +1981,11 @@ discards the queued values and releases their attachments too.
   cost each cell one exit. A refused send returns at once. For a pending
   send the coroutine waits for completion or withdrawal and requests its
   reply when it reaches `recv`.
+  The native compiler finds the same receive in its SSA
+  (`src/sys/compiler/ssa/follow.g`): every step from the accepted send to
+  it is a computation or an access to the function's own frame. Its
+  runtime (`lang/native/coro.c`, `transmit`) sends a message that carries
+  capabilities by itself.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
