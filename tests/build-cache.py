@@ -152,7 +152,7 @@ def main(measure):
             assert binary in cached and "exited with 0" in cached, cached
             start(parent, "g2-parent")
             assert jobs() == before
-            assert console.read_text(errors="replace").count("prog_spawn: committed 41") == 3
+            assert console.read_text(errors="replace").count("prog_spawn: committed 41") == 4
             assert child in garden("binaries")
             garden("pin", "g2-parent", parent)
             # Keep only the installed source root. Neither the parent nor the
