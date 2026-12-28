@@ -85,10 +85,16 @@ void app_stack_give(uint64_t slots) {
         cell_stack_offer_free();
 }
 
-void app_stack_idle(uint8_t* own) {
-    if (*own)
-        app_stack_give(UINT64_C(1) << (*own - 1));
-    *own = 0;
+/* The values in these places are dead, one bit for each from own on. */
+void app_stack_idle(uint8_t* own, uint64_t places) {
+    uint64_t gone = 0;
+    for (; places; places &= places - 1) {
+        uint8_t* place = own + __builtin_ctzll(places);
+        if (*place)
+            gone |= UINT64_C(1) << (*place - 1);
+        *place = 0;
+    }
+    app_stack_give(gone);
 }
 
 /* A function returns. Its n places give their stacks back, except those

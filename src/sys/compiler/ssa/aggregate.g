@@ -33,6 +33,7 @@ fn places f ref Func, s ref Builder, count int = {
 }
 
 -- The runtime takes a global's number, or the address of a local place.
+-- What asks for one can give it a stack.
 fn home f ref Func, s ref Builder, k int -> int = {
   if k < s.globals then return literal f s k
   let id = k - s.globals
@@ -40,7 +41,20 @@ fn home f ref Func, s ref Builder, k int -> int = {
     s.failed = 4
     return 0
   }
+  s.filled = s.filled | u64 1 << u64 id
   address f s s.places id
+}
+
+-- The values in these filled places are dead. Their stacks go back in one
+-- call.
+fn idle f ref Func, s ref Builder, symbol int, dead u64 -> bool = {
+  s.filled = s.filled ^ dead
+  if dead == 0 || s.path.current == 0 then return true
+  var first = 0
+  while dead >> u64 first & 1 == 0 { first = first + 1 }
+  put s (address f s s.places first)
+  put s (literal f s (int (dead >> u64 first)))
+  invoke f s symbol 2 input.UNIT
 }
 
 -- A call that can take a data stack. All of them can hold a value, so the

@@ -196,7 +196,6 @@ type Imports = rec
   homes int,
   parts bool,
   leave int,
-  offers arr input.BINDINGS byte,
   claim int,
   newtask int,
   taskarg int,
@@ -5010,6 +5009,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         put s (aggregate.literal f s (0 - width))
         put s (aggregate.literal f s (int ((u64 1 << u64 count) - 1)))
         put s (aggregate.home f s (imports.base + start - 1))
+        s.filled = s.filled | place_run start count
         if !aggregate.claim f s imports.awaitparts 5 BOOL then return "await tuple capacity"
         aggregate.store_value f s dst (take s)
         put s dst
@@ -5627,7 +5627,6 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     if why.len != 0 then return why
     locals = locals + 1
     homes[locals] = byte targets[int step.node]
-    if item.kind == types.Buffer && init.kind == parse.Call && tree.refs[int tree.nodes[int init.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int init.a]) "buffer" then imports.offers[locals] = homes[locals]
     lastset[locals] = int (writes[int n.a] & ADDRESS - 1)
     s.path.slots[locals] = take s
     if handle_buffer t item then retain f s imports locals item.plain
@@ -5660,18 +5659,45 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
   ""
 }
 
--- At a statement boundary the block cannot lend its result.
--- Offer only private growable buffers created by the block itself.
-fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table, locals int, keep int, result u32 -> bool = {
-  let idle = s.path.current != 0 && result != 0 && (instance.outer t result).kind == types.Unit
-  for local in keep + 1..locals + 1 {
-    let offer = imports.offers[local]
-    imports.offers[local] = 0
-    if offer == 0 || !idle then continue
-    put s (aggregate.home f s (imports.base + int offer - 1))
-    if !invoke f s imports.idle 1 input.UNIT then return false
+-- A data stack goes back when the value on it is dead. marks holds the
+-- places that were filled where a statement or a block began, at the index
+-- of the step that ends it. SETTLED releases none.
+const SETTLED u64 = 0xffffffffffffffff
+
+fn note_filled marks ref buffer u64, index int, filled u64 = {
+  while marks.len <= index { push marks SETTLED }
+  marks[index] = filled
+}
+
+fn filled_before marks ref buffer u64, index int -> u64 = {
+  if index >= marks.len then return SETTLED
+  let filled = marks[index]
+  marks[index] = SETTLED
+  filled
+}
+
+-- The adjacent places from start, which counts from one.
+fn place_run start int, count int -> u64 = (if count == input.STACKS then SETTLED else (u64 1 << u64 count) - 1) << u64 (start - 1)
+
+-- The places of a let. They outlive its statement. A lent one
+-- names whatever its argument lies on.
+fn let_places t ref types.Table, tree ref types.Source, inferred slice u32, targets slice u32, id u32 -> u64 = {
+  let n = types.operand tree id
+  if n.kind != parse.Let then return 0
+  if n.flags == lending.LENT then return SETTLED
+  if tree.nodes[int n.a].next == 0 then {
+    if targets[int id] == 0 then return 0
+    let item = instance.outer t (binding_type t inferred n)
+    let parts = if int item.plain < t.layouts.len then int t.layouts[int item.plain].parts else 0
+    return place_run (int targets[int id]) (if parts == 0 then 1 else parts)
   }
-  true
+  var places = u64 0
+  var binding = n.a
+  while binding != 0 {
+    if targets[int binding] != 0 then places = places | place_run (int targets[int binding]) 1
+    binding = tree.nodes[int binding].next
+  }
+  places
 }
 
 -- The pending tuple supplies the declared field types to inline_result.
@@ -5679,6 +5705,7 @@ fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 -- The final expression of a unit callback may itself return a value.
 -- Borrow the current reader after entering the loop. A
 -- preceding iteration may have replaced a record field.
+-- The return gives back those of the outermost block.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes view u32 -> str = {
   f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT), move = imports.move }
   if entry == 0 then {
@@ -5739,6 +5766,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   }
   var lastset = arr input.BINDINGS int
   var stack = buffer Step
+  var marks = buffer u64
   var choices = buffer Choice
   var fields = buffer u32
   var open = 0
@@ -5809,7 +5837,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       let keep = step.phase % input.BINDINGS
       let save = capture_size t (u32 (step.phase / input.BINDINGS))
       if !release f s imports tree t locals keep save captures then return "drop capacity"
-      if !leave_scope f s imports t locals keep (u32 (step.phase / input.BINDINGS)) then return "stack offer"
+      let before = filled_before marks depth
+      let result = u32 (step.phase / input.BINDINGS)
+      let settled = depth < 2 || result == 0 || scalar (instance.outer t result).kind < 0
+      if !settled && !aggregate.idle f s imports.idle (s.filled & (s.filled ^ before)) then return "stack release"
       while locals > keep {
         s.path.slots[locals] = 0
         s.path.slots[locals + input.LOCALS] = 0
@@ -5838,6 +5869,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if ty != input.UNIT then { let _ = take s }
         if s.failed != 0 || s.count != -1 - phase then return "invalid runtime statement result"
       }
+      let kept = filled_before marks depth | let_places t tree inferred targets step.node
+      if entry == 0 && !aggregate.idle f s imports.idle (s.filled & (s.filled ^ kept)) then return "stack release"
       continue
     }
     if entry == 0 && s.path.current == 0 && n.kind != parse.Global && (phase < 2 || n.kind == parse.Block || n.kind == parse.Construct) then continue
@@ -5853,6 +5886,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               s.top = instance.save s.frames s.top Frame { inlined = true, index = int step.node, exit = locals, saved = s.path, depth = s.count, ty = ty }
               depth = instance.save stack depth Step { step.node, tree.nodes.len }
             }
+            note_filled marks depth s.filled
             depth = instance.save stack depth (restore locals inferred[int step.node])
           }
           if entry == 0 && step.node == decl.c && phase != 0 then s.site = s.site + 1
@@ -5872,9 +5906,13 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if s.count != -1 - stack[depth - 2].phase then return "invalid block result"
             stack[depth - 2] = stack[depth - 1]
             depth = depth - 1
+            note_filled marks (depth - 1) (filled_before marks depth)
           }
           let ignored = n.c == step.node && imports.statements.len != 0 && ty == input.UNIT
-          if !pushed then depth = schedule stack depth child s.count (more || discarded || ignored)
+          if !pushed then {
+            if more || discarded || ignored then note_filled marks depth s.filled
+            depth = schedule stack depth child s.count (more || discarded || ignored)
+          }
         }
       }
       parse.Global => {
@@ -6086,6 +6124,9 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           while keep > 0 && frame.saved.slots[keep] == 0 { keep = keep - 1 }
           if !retire_offers f s imports tree t inferred stack[0..depth] writes true then return "offer cleanup capacity"
           if !release f s imports tree t locals keep 0 captures then return "drop capacity"
+          let filled = s.filled
+          if !aggregate.idle f s imports.idle (filled & (filled ^ frame.filled)) then return "stack release"
+          s.filled = filled
           break
         }
         if !escape f s (if n.kind == parse.Break then input.BREAK else input.CONTINUE) then return "missing loop"
