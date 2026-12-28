@@ -195,6 +195,7 @@ type Imports = rec
   is_root int,
   commit int,
   plans slice TaskPlan,
+  main int,
   start int,
   forkcell int,
   idle int,
@@ -2150,7 +2151,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let stop = arg
         let header = targets[id] & ADDRESS
         let target = int (targets[id] & ADDRESS - 1) - 1
-        if target < 1 || target >= symbols.len then return "unsupported call target"
+        if target < 0 || target >= symbols.len then return "unsupported call target"
         let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop functions[target].signature
         if stop != 0 then {
           targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
@@ -5783,7 +5784,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   let output_type = if entry != 0 || ready != 0 || f.result == input.UNIT then u32 0 else instance.result t signature
   let output = int (instance.outer t output_type).plain
   imports.parts = output_type != 0 && output < t.layouts.len && t.layouts[output].parts != 0
-  var depth = if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
+  var depth = if decl.c == 0 then 0 else if output_type == 0 then schedule stack 0 decl.c 0 (f.result == input.UNIT) else schedule_value t inferred stack 0 decl.c output_type
   var first_initializer = f.nb
   var first_value = f.nv + 1
   if ready != 0 then {
@@ -5833,7 +5834,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           s.path.slots[1] = if input.scalar ty then aggregate.read f s message ty else message
           if imports.message_size == 0 || imports.message_type != 0 then homes[1] = 1
           if imports.owner != 0 then {
-            if t.items[int imports.owner].kind == types.Program then s.path.slots[1] = aggregate.read f s message input.CAP else retain f s imports 1 imports.owner
+            if t.items[int imports.owner].kind == types.Program then s.path.slots[1] = aggregate.read f s message input.CAP else if imports.main == 0 then retain f s imports 1 imports.owner
           }
         }
         put s (aggregate.literal f s imports.direction)
@@ -5841,6 +5842,11 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if peer != 0 then {
           locals = 1
           s.path.slots[1] = peer
+        }
+        if imports.main != 0 then {
+          if locals != 0 then put s s.path.slots[1]
+          if !invoke f s imports.main locals input.UNIT then return "entry body capacity"
+          locals = 0
         }
         continue
       }

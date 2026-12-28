@@ -884,6 +884,8 @@ fn access_table obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Sou
 -- needs a private stack per result part until the awaiter copies it.
 -- A namespace table needs a place in the parent chain even when
 -- the program has no default writer grant.
+-- A program can start its entry again, as a task or a cell. The
+-- entry function then holds only the start, and calls that body.
 fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte, roots slice u32, statements slice u32 -> str = {
   use arm64.object ssa.source
   let d = tree.definitions[root]
@@ -913,9 +915,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   var calls = buffer source.Edge
   push templates Usage { }
   push original 0
-  symbols[0] = 1
   var index = 0
   var first_body_call = 0
+  var again = false
+  for site in sites { if site.target == 1 then again = true }
   var tasks = false
   var children = false
   var catalog = source.Catalog { count = layout.FIRST }
@@ -966,12 +969,20 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     catalog.reads = 0
     let previous = catalog.records
     catalog.records = false
-    let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    let error = source.discover catalog fields tree t functions (if again && index == 0 then 0 else body.c) index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
     templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
     swap_operands t item inferred
     if error.len != 0 then return error
+    if again && index == 0 then {
+      first_body_call = calls.len
+      if symbols[0] == 0 then {
+        push original 0
+        symbols[0] = u32 original.len
+      }
+      push calls source.Edge { 0, u16 symbols[0] }
+    }
     index = index + 1
   }
   push templates Usage { cursor = calls.len, first_write = changes.len }
@@ -1188,6 +1199,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if scrub && imports.scrub_call == 0 then imports.scrub_call = object.symbol obj (if tasks then "app_scrub_call" else "cell_scrub_call")
   }
   imports.signatures = signatures[0..signatures.len]
+  if again then imports.main = int callees[paths[2].cursor - 1].target
   var writes = buffer u32
   for _ in tree.nodes { push writes 0 }
   var f = ssa.Func { }
@@ -1197,6 +1209,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     if t.error.len != 0 then return "missing specialized call"
     var body = tree.nodes[int tree.definitions[int item.member].node]
     if roots.len != 0 && roots[order[i]] != 0 then body.c = roots[order[i]]
+    if again && i == 0 then body.c = 0
     let origin = paths[i + 1].original
     let notes = changes[templates[origin].first_write..templates[origin + 1].first_write]
     for note in notes {
