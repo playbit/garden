@@ -4,11 +4,16 @@
 -- run: nested 1 9 8, returned from another's 1 9 8, in a branch 1 9 8, in an arm 1 9 8
 -- run: grown 1 5 of 201 9, records de 2 9, each time 0 9 1 9 2 9
 -- run: across a wait 1 9 8, after another 3 9 8, encoded 1 2 then 3 4
+-- run: an option's 1 9 8, a field in a branch 1 9 8, received 5 6
+-- run: of a slice 1 1, of records 6 6 4 4
 -- A let or var keeps the buffer that a call with a block returns early, on a
 -- stack of its own as it does the value of the last expression. Bindings after
 -- it take over the stacks that the call's parameters and locals had
--- (docs/lang.md 3, "Data stacks").
+-- (docs/lang.md 3, "Data stacks"). A field, an option's buffer and a received
+-- one take that stack too. The last line reads what such a call returns
+-- without a binding.
 type Row = rec n int, xs buffer int
+type Part = rec n int, s slice int
 type Pair = rec a int, b int
 type Name = rec n int, s slice byte
 fn list n int -> buffer int = {
@@ -58,6 +63,24 @@ fn empty f (fn int -> int) -> buffer int = {
   if f 1 == 1 then return buffer int
   list 6
 }
+fn taken o opt buffer int, f (fn int -> int) -> buffer int = {
+  if f 1 == 1 then return try o
+  list 6
+}
+fn received c rchan arr byte, f (fn int -> int) -> arr byte = {
+  if f 1 == 1 then return try recv c
+  encode Pair { 7, 8 }
+}
+fn lent r ref buffer int, f (fn int -> int) -> slice int = {
+  let _ = f 1
+  r
+}
+fn parts n int -> buffer Part = {
+  var xs = buffer Part
+  push xs Part { n, (list n)[0..1] }
+  xs
+}
+fn either x buffer Part, f (fn int -> int) -> buffer Part = if f 1 == 1 then return x else parts 4
 fn inner x buffer int, y buffer int, f (fn int -> int) -> buffer int = {
   let k = f 0
   pick x y { it + k }
@@ -176,6 +199,36 @@ fn arm c int = {
   let u = list 8
   see v w u
 }
+fn option = {
+  let v = taken (Some (list 1)) { it }
+  let w = list 9
+  let u = list 8
+  see v w u
+}
+fn chosen c int = {
+  var r = Row { 1, list 1 }
+  let v = if c == 1 then r.xs else list 5
+  let w = list 9
+  let u = list 8
+  r.xs[0] = 4
+  see v w u
+}
+fn message = {
+  let tx, rx = channel arr byte 2
+  let _ = send tx (encode Pair { 5, 6 })
+  let v = received rx { it }
+  let _ = encode Pair { 3, 4 }
+  print " "
+  pair v
+}
+fn projected = {
+  var r = list 1
+  print " " (lent (ref r) { it }).len " " (lent (ref r) { it })[0]
+}
+fn sliced = {
+  for x in (either (parts 6) { it })[0..1] { print " " x.n " " x.s[0] }
+  for x in (either (parts 6) { it + 1 })[0..1] { print " " x.n " " x.s[0] }
+}
 fn grown = {
   var v = pick (many 1) (many 3) { it }
   let w = many 9
@@ -229,5 +282,15 @@ fn main = {
   waits 5
   print ", encoded"
   encoded ()
+  print "\nan option's"
+  option ()
+  print ", a field in a branch"
+  chosen 1
+  print ", received"
+  message ()
+  print "\nof a slice"
+  projected ()
+  print ", of records"
+  sliced ()
   print "\n"
 }
