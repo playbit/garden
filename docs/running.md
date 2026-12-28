@@ -3183,7 +3183,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through endpoint teardown](bedrock_plan.md#final-endpoint-pair-teardown)
+[capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3249,7 +3249,10 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver), followed by
+512-endpoint cycle without and with a dormant receiver). Finally
+`retire` and `retain` run discard, unbinding and pair teardown over
+120 queues and two blob tables. The first frees every pair, the
+second keeps each pair through an outside SEND. Look for
 `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates

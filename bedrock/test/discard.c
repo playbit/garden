@@ -1,5 +1,5 @@
-/* The discard worklist in mailbox.c, up to the unbind and final release
- * passes. All data belongs to one thread. No running cell or live queue. */
+/* The mailbox_discard worklists, separately and together. One thread
+ * owns the tables. No running cell or live queue. */
 #include "bedrock/cap.c"
 #include "bedrock/mem.h"
 #include "bedrock/test/trial.h"
@@ -16,9 +16,14 @@ enum {
     ROWS = 2 + 2 * ENDPOINTS,
     RECORDS = ENDPOINTS * SYS_CHANNEL_DEPTH,
     MEMORY = 0,
-    SPACE = 1
+    SPACE = 1,
+    PAYERS = 2,
+    N = ROWS,
+    TABLES = SYS_ASSET_TABLES_MAX,
+    OBJECTS = SYS_ASSET_OBJECTS_MAX
 };
 #include "bedrock/test/reach.h"
+#include "bedrock/test/teardown.h"
 
 enum {
     DONE = 1,
@@ -32,7 +37,12 @@ enum {
     RETURN_CLAIM,
     CLIPBOARD_CLOSED,
     UDP_CLOSED,
-    PORT_CLOSED
+    PORT_CLOSED,
+    LIST_ENDPOINT,
+    FREE_TABLE,
+    OFFER,
+    STORE_NOTIFY,
+    BINDING /* plus the unbind action */
 };
 struct discard {
     uint64_t bits, action;
@@ -54,19 +64,31 @@ struct effect {
     uint32_t kind, index;
 };
 
+static _Alignas(SYS_MAP_ALIGN) uint8_t table_pages[2 * SYS_MAP_ALIGN];
+
 static struct fixture {
-    struct object  rows[ROWS];
-    uint8_t        marks[ROWS];
-    uint32_t       order[ROWS], candidates[ROWS], found, lost;
-    struct message records[RECORDS];
-    uint64_t       used[RECORDS / 64];
-    struct share   payer, parent;
-    uint32_t       list[ENDPOINTS], work;
-    uint32_t       first, top, reserved;
+    struct object   rows[ROWS];
+    uint8_t         marks[ROWS];
+    uint32_t        order[ROWS], candidates[ROWS], found, lost;
+    struct message  records[RECORDS];
+    uint64_t        used[RECORDS / 64];
+    struct share    payer[PAYERS], parent;
+    bool            complete;
+    uint32_t        pending[TABLES], unbound, copy[OBJECTS], unheld;
+    struct worklist endpoints;
+    uint32_t        live, low;
+    uint64_t        map[(ROWS + 63) / 64], owed, taken, whole, pool_debt;
+    bool            kept;
+    uint8_t         lists[sizeof bound_lists], pages[sizeof table_pages];
+    uint32_t        list[ENDPOINTS], work;
+    uint32_t        first, top, reserved;
     /* At most one note and one pop per message, one release and one
-     * loan return per attachment, three closes and a completion per endpoint. */
-    struct effect effects[RECORDS * (2 + 2 * SYS_MSG_CAPS) + 4 * ENDPOINTS];
-    uint32_t      neffects;
+     * loan return per attachment, three closes and a completion per endpoint.
+     * Also one listing per row, a free, detach and refund per table,
+     * a release and possible peer offer per binding and a final notify. */
+    struct effect effects
+        [RECORDS * (2 + 2 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS) + 1];
+    uint32_t neffects;
 } state, expected;
 
 static void record(uint32_t kind, uint32_t index, uint64_t a, uint64_t b) {
@@ -75,21 +97,104 @@ static void record(uint32_t kind, uint32_t index, uint64_t a, uint64_t b) {
     state.effects[state.neffects++] = (struct effect){ a, b, kind, index };
 }
 
+enum { QUEUES = 1, BINDINGS, PAIRS };
+enum { RETAIN = 1, TABLE, ENDPOINT, START_UNBIND, START_PAIRS, NOTIFY };
+_Static_assert(TABLES == 96, "mailbox_finish.g");
+extern int64_t g_mailbox_finish(
+    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+
+/* A last Memory hold must save the list number before object_free
+ * clears its row. No new object can take that slot during this pass. */
+static __attribute__((noinline)) void c_released(uint32_t index) {
+    struct object* o = object_at(index);
+    if (!object_unheld(index))
+        return;
+    if (o->kind == SYS_OBJ_CHANNEL) {
+        if (state.unheld == object_made)
+            finish("too many unheld endpoints\n");
+        list.pending[state.unheld++] = index;
+        record(LIST_ENDPOINT, index, 0, 0);
+    } else {
+        if (o->kind != SYS_OBJ_MEMORY || !o->bound || state.unbound == TABLES)
+            finish("unexpected final object\n");
+        uint32_t bound = o->bound;
+        state.pending[state.unbound++] = bound;
+        object_free(index, payer(state.payer, o->owner));
+        record(FREE_TABLE, index, bound, 0);
+    }
+}
+
+static __attribute__((noinline)) bool shell_released(uint32_t phase, uint32_t index) {
+    struct object* o = object_at(index);
+    uint32_t       bound = o->bound;
+    switch (
+        g_mailbox_finish(phase, o->kind, o->holds, bound, state.unbound, state.unheld, object_made))
+    {
+        case RETAIN: return true;
+        case ENDPOINT:
+            if (state.unheld >= object_made || state.unheld >= N)
+                finish("bad endpoint push\n");
+            list.pending[state.unheld++] = index;
+            record(LIST_ENDPOINT, index, 0, 0);
+            return true;
+        case TABLE:
+            if (state.unbound >= TABLES || !bound || bound > TABLES)
+                finish("bad table push\n");
+            /* Keep the list number locally until both refunds pass. */
+            o->bound = 0;
+            if (shell_release(index, payer(state.payer, o->owner)) != 1) {
+                o->bound = bound;
+                return false;
+            }
+            state.pending[state.unbound++] = bound;
+            record(FREE_TABLE, index, bound, 0);
+            return true;
+        default: return false;
+    }
+}
+
+#include "bedrock/test/unbind.h"
+
+static void binding_effect(uint32_t kind, uint32_t index, uint32_t value, uint32_t closed) {
+    record(BINDING + kind, index, value, closed);
+}
+
+static inline __attribute__((always_inline)) bool release_hold(
+    uint32_t index, uint32_t rights, bool native) {
+    uint32_t closed = object_release(index, rights);
+    binding_effect(rights == SYS_RIGHT_SEND ? SEND : READ, index, rights, closed);
+    if (closed & ENDPOINT_NO_SENDERS)
+        record(OFFER, objects[index].peer, 0, 0);
+    if (native)
+        return shell_released(BINDINGS, index);
+    c_released(index);
+    return true;
+}
+
 /* Capture the calls to note_push and loan_return, before cell lookup.
- * All Space and Memory attachments have an outside holder. Channel
- * attachments carry only RECV. Record release before returning a loan. */
+ * Queue attachments carry only RECV on Channels. Space and catalog
+ * have outside holders. A blob table can lose its last hold here. */
 static void note(const struct message* m) {
     record(CLOSED, m->sender, m->sender_handle, m->seq);
 }
 
 static __attribute__((noinline)) uint32_t release_cap(const struct msg_cap* k, bool repay) {
     if (repay)
-        share_repay(&state.payer, 1);
+        share_repay(&state.payer[0], 1);
     uint32_t closed = object_release(k->object, k->rights);
     record(repay ? REPAY : RELEASE, k->object, k->rights, closed);
+    return closed;
+}
+
+static void return_claim(const struct msg_cap* k) {
     if (k->claim.handle)
         record(RETURN_CLAIM, k->claim.lender, k->claim.handle, k->claim.incarnation);
-    return closed;
+}
+
+static void closes(uint32_t e) {
+    record(CLIPBOARD_CLOSED, e, 0, 0);
+    record(UDP_CLOSED, e, 0, 0);
+    record(PORT_CLOSED, e, 0, 0);
 }
 
 /* C reference for the first loop of mailbox_discard and discard_caps.
@@ -119,7 +224,12 @@ static __attribute__((noinline)) int64_t c_discard(void) {
                         finish("C cascade bound\n");
                     o->discarded = 1;
                     state.list[state.work++] = k->object;
+                    if (state.complete)
+                        closes(k->object);
                 }
+                if (state.complete)
+                    c_released(k->object);
+                return_claim(k);
             }
             record(POP, e, m->seq, q->records[q->head]);
             queue_pop(q);
@@ -211,7 +321,12 @@ static __attribute__((noinline)) int64_t shell_discard(void) {
                 if (x.action == CASCADE) {
                     f.object->discarded = 1;
                     state.list[x.work - 1] = f.cap->object;
+                    if (state.complete)
+                        closes(f.cap->object);
                 }
+                if (state.complete && !shell_released(QUEUES, f.cap->object))
+                    return -1;
+                return_claim(f.cap);
                 break;
             case POP:
                 if (!f.m || x.head >= SYS_CHANNEL_DEPTH || x.count >= SYS_CHANNEL_DEPTH)
@@ -232,6 +347,48 @@ static __attribute__((noinline)) int64_t shell_discard(void) {
         }
     }
     finish("G step bound\n");
+}
+
+static __attribute__((noinline)) int64_t c_finish(void) {
+    c_discard();
+    c_unbind();
+    c_teardown(state.unheld, state.payer);
+    state.unheld = 0;
+    record(STORE_NOTIFY, 0, 0, 0);
+    return 1;
+}
+
+static __attribute__((noinline)) int64_t shell_finish(void) {
+    if (shell_discard() != 1)
+        return -1;
+    uint32_t phase = QUEUES;
+    /* Two more worklists and the request to notify the store. */
+    /* Keep one call site per pass for the linked call check. */
+#pragma clang loop unroll(disable)
+    for (uint32_t step = 0; step < 3; step++) {
+        int64_t action = g_mailbox_finish(
+            phase, 0, state.work, 0, state.unbound, state.unheld, object_made);
+        switch (action) {
+            case START_UNBIND:
+                if (shell_unbind() != 1)
+                    return -1;
+                phase = BINDINGS;
+                break;
+            case START_PAIRS:
+                if (shell_teardown(state.unheld, state.payer) != 1)
+                    return -1;
+                state.unheld = 0;
+                phase = PAIRS;
+                break;
+            case NOTIFY:
+                if (phase != PAIRS || state.work || state.unbound || state.unheld)
+                    finish("unfinished mailbox work\n");
+                record(STORE_NOTIFY, 0, 0, 0);
+                return 1;
+            default: return -1;
+        }
+    }
+    finish("mailbox pass bound\n");
 }
 
 static void setup(uint32_t n) {
@@ -257,7 +414,7 @@ static void setup(uint32_t n) {
     }
 }
 
-static void list(uint32_t e) {
+static void list_endpoint(uint32_t e) {
     if (state.work == ENDPOINTS || objects[e].discarded)
         finish("bad initial worklist\n");
     objects[e].discarded = 1;
@@ -266,17 +423,11 @@ static void list(uint32_t e) {
 
 /* The two loops around mailbox_discard in cell_finish. Capture the
  * requests to the three services in call order. No callback runs. */
-static void closes(uint32_t e) {
-    record(CLIPBOARD_CLOSED, e, 0, 0);
-    record(UDP_CLOSED, e, 0, 0);
-    record(PORT_CLOSED, e, 0, 0);
-}
-
 static __attribute__((noinline)) int64_t c_collect(void) {
     state.lost = reach_unreached(state.candidates);
     for (uint32_t i = 0; i < state.lost; i++) {
         uint32_t e = state.candidates[i];
-        list(e);
+        list_endpoint(e);
         closes(e);
     }
     c_discard();
@@ -369,8 +520,8 @@ static struct msg_cap* attach(struct message* m, uint32_t object, uint32_t right
         finish("too many grants\n");
     object_hold(object, rights);
     if (object == SPACE && m->payer != OBJECT_OWNER_BEDROCK) {
-        state.payer.parent = &state.parent;
-        share_pay(&state.payer, 1);
+        state.payer[0].parent = &state.parent;
+        share_pay(&state.payer[0], 1);
     }
     struct msg_cap* k = &m->caps[m->ncaps++];
     k->object = object;
@@ -383,6 +534,19 @@ static void snapshot(void) {
     state.first = io_first;
     state.top = io_top;
     state.reserved = io_reserved;
+    if (state.complete) {
+        state.endpoints = list;
+        state.live = object_live;
+        state.low = free_low;
+        state.owed = io_owed;
+        state.taken = pool_taken[0];
+        state.whole = pool_whole[0];
+        state.pool_debt = pool_owed;
+        state.kept = pool_kept;
+        memcpy(state.map, free_map, sizeof state.map);
+        memcpy(state.lists, bound_lists, sizeof bound_lists);
+        memcpy(state.pages, table_pages, sizeof table_pages);
+    }
 }
 
 static void compare(attempt* c, attempt* g) {
@@ -398,6 +562,19 @@ static void compare(attempt* c, attempt* g) {
     io_first = state.first;
     io_top = state.top;
     io_reserved = state.reserved;
+    if (state.complete) {
+        list = state.endpoints;
+        object_live = state.live;
+        free_low = state.low;
+        io_owed = state.owed;
+        pool_taken[0] = state.taken;
+        pool_whole[0] = state.whole;
+        pool_owed = state.pool_debt;
+        pool_kept = state.kept;
+        memcpy(free_map, state.map, sizeof state.map);
+        memcpy(bound_lists, state.lists, sizeof bound_lists);
+        memcpy(table_pages, state.pages, sizeof table_pages);
+    }
     if (probe_abi(NULL, NULL, NULL, g) != 1)
         finish("bad G discard\n");
     snapshot();
@@ -408,7 +585,7 @@ static void compare(attempt* c, attempt* g) {
 static void directed(void) {
     setup(1);
     compare(c_discard, shell_discard);
-    list(2);
+    list_endpoint(2);
     compare(c_discard, shell_discard);
 
     /* The front wraps. Two releases list 4 then 6. Finish 2 before
@@ -428,9 +605,9 @@ static void directed(void) {
     m->payer = m->sender = OBJECT_OWNER_BEDROCK;
     attach(m, SPACE, SYS_RIGHT_READ);
     push(6, true);
-    list(2);
+    list_endpoint(2);
     compare(c_discard, shell_discard);
-    if (state.work || state.payer.objects || state.parent.below || state.used[0]
+    if (state.work || state.payer[0].objects || state.parent.below || state.used[0]
         || objects[MEMORY].holds != 1 || objects[MEMORY].writers || !state.neffects
         || state.effects[state.neffects - 1].index != 4)
         finish("wrong cascade\n");
@@ -440,8 +617,8 @@ static void directed(void) {
     setup(2);
     attach(push(2, false), 4, SYS_RIGHT_RECV);
     attach(push(4, true), 2, SYS_RIGHT_RECV);
-    list(2);
-    list(4);
+    list_endpoint(2);
+    list_endpoint(4);
     compare(c_discard, shell_discard);
 
     /* A live record above a shrunken reservation stays where it is. */
@@ -453,7 +630,7 @@ static void directed(void) {
     io_top = 65;
     io_used[0] = 0;
     io_used[1] = 1;
-    list(2);
+    list_endpoint(2);
     compare(c_discard, shell_discard);
 
     /* All steps for one FIFO. The adjacent live record must survive. */
@@ -465,7 +642,7 @@ static void directed(void) {
     }
     push(4, false);
     object_hold(4, SYS_RIGHT_RECV);
-    list(2);
+    list_endpoint(2);
     compare(c_discard, shell_discard);
     if (io_used[0] != (UINT64_C(1) << SYS_CHANNEL_DEPTH) || object_queue(4)->count != 1)
         finish("discard touched another queue\n");
@@ -475,7 +652,7 @@ static void invalid(void) {
     setup(1);
     struct message* m = push(2, true);
     m->ncaps = SYS_MSG_CAPS + 1;
-    list(2);
+    list_endpoint(2);
     snapshot();
     memcpy(&expected, &state, sizeof state);
     int64_t result = shell_discard();
@@ -510,10 +687,10 @@ static void connected(void) {
     attach(push(6, false), 8, SYS_RIGHT_RECV);
     attach(push(8, true), 6, SYS_RIGHT_RECV);
     attach(push(10, true), 4, SYS_RIGHT_RECV);
-    list(10);
+    list_endpoint(10);
     compare(c_collect, shell_collect);
     if (state.lost != 2 || state.candidates[0] != 2 || state.candidates[1] != 4 || state.found != 2
-        || state.payer.objects || state.work || state.neffects < 7 || state.effects[0].index != 2
+        || state.payer[0].objects || state.work || state.neffects < 7 || state.effects[0].index != 2
         || state.effects[3].index != 4 || state.effects[6].kind != RELEASE
         || state.effects[state.neffects - 1].index != 10 || objects[6].discarded
         || objects[8].discarded || !object_queue(8)->count)
@@ -529,7 +706,7 @@ static void connected(void) {
     /* Even an empty sweep must drain earlier work. */
     setup(1);
     push(2, false);
-    list(2);
+    list_endpoint(2);
     compare(c_collect, shell_collect);
     if (state.lost || state.work || io_used[0])
         finish("skipped prior discard\n");
@@ -545,7 +722,7 @@ static void invalid_handoff(void) {
     setup(2);
     root(2);
     object_queue(2)->count = SYS_CHANNEL_DEPTH + 1;
-    list(4);
+    list_endpoint(4);
     if (shell_collect() != -1 || state.work != 1 || state.neffects)
         finish("drained after failed walk\n");
 
@@ -595,6 +772,115 @@ static void cycle(bool kept) {
         root(2);
 }
 
+/* Queue 2 starts a chain of last RECV grants. Its table holds SEND
+ * on the odd-numbered peers starting at 5. Queue 4's table holds
+ * the others. No pair may go until both lists have been released. */
+static void chain(uint32_t n, bool held, bool lent) {
+    if (n < 2 || n % 2 || n > 2 * OBJECTS || 4 + 2 * n > OBJECT_STEP)
+        finish("bad chain size\n");
+    setup(n);
+    state.complete = true;
+    memset(&list, 0, sizeof list);
+    memset(bound_lists, 0, sizeof bound_lists);
+    uint32_t first = object_top;
+    object_top = object_live = first + 2;
+    object_made = OBJECT_STEP;
+    free_low = object_top / 64;
+    memset(free_map, 0, sizeof state.map);
+    for (uint32_t i = object_top; i < object_made; i++)
+        free_map[i / 64] |= UINT64_C(1) << (i % 64);
+    io_owed = io_span(io_reserved);
+    pool = table_pages;
+    memset(pool, 0xab, sizeof table_pages);
+    pool_taken[0] = 3;
+    pool_whole[0] = 1;
+    pool_owed = 0;
+    pool_kept = false;
+    struct share* s = &state.payer[0];
+    s->parent = &state.parent;
+    share_add(s, SHARE_OBJECTS, 2 * n + 2);
+    share_add(s, SHARE_QUEUES, n);
+    share_add(s, SHARE_BYTES, sizeof table_pages);
+    for (uint32_t e = 2; e < first; e += 2) {
+        objects[e + 1].holds = objects[e + 1].senders = held;
+        objects[e + 1].depth = 1;
+    }
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t       table = first + i;
+        struct object* o = &objects[table];
+        o->kind = SYS_OBJ_MEMORY;
+        o->size = SYS_PAGE_SIZE;
+        o->host = pool + i * SYS_MAP_ALIGN;
+        uint32_t ids[OBJECTS];
+        for (uint32_t j = 0; j < n / 2; j++)
+            ids[j] = 5 - 2 * i + 4 * j;
+        if (object_bind(table, ids, n / 2) != 0)
+            finish("cannot bind pager list\n");
+        if (!lent || !i) {
+            state.payer[1].parent = &state.parent;
+            object_bound_adopt(table, NULL, 1, &state.payer[1]);
+        }
+    }
+    for (uint32_t e = 2; e < first; e += 2) {
+        struct message* m = push(e, e == 2);
+        if (e + 2 < first)
+            attach(m, e + 2, SYS_RIGHT_RECV);
+        if (e == 2)
+            attach(m, SPACE, SYS_RIGHT_SNAPSHOT);
+        if (e <= 4)
+            attach(m, first + e / 2 - 1, SYS_RIGHT_READ);
+    }
+    list_endpoint(2);
+    list.pending[state.unheld++] = 2;
+}
+
+static void finish_cases(void) {
+    chain(2, false, true);
+    compare(c_finish, shell_finish);
+    const struct turn turns[] = { { 5, FREE }, { 3, FREE }, { 4, SKIP }, { 2, SKIP } };
+    if (memcmp(list.turns, turns, sizeof turns) || object_live != 2 || io_reserved
+        || state.parent.below || state.neffects == 0
+        || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+        finish("wrong final pair order\n");
+
+    /* Work can already be waiting when the discard stack is empty. */
+    chain(2, false, false);
+    c_discard();
+    if (state.work || state.unbound != 2 || state.unheld != 2)
+        finish("bad pending lists\n");
+    compare(c_finish, shell_finish);
+    uint32_t before = state.neffects;
+    compare(c_finish, shell_finish);
+    if (object_live != 2 || state.neffects != before + 1
+        || state.effects[before].kind != STORE_NOTIFY)
+        finish("wrong empty pass\n");
+
+    if (g_mailbox_finish(QUEUES, SYS_OBJ_MEMORY, 0, 1, TABLES, 0, object_made)
+        || g_mailbox_finish(BINDINGS, SYS_OBJ_CHANNEL, 0, 0, 0, object_made, object_made)
+        || g_mailbox_finish(BINDINGS, SYS_OBJ_MEMORY, 0, 1, 0, 0, object_made)
+        || g_mailbox_finish(PAIRS, 0, 0, 0, 0, 1, object_made))
+        finish("accepted invalid mailbox transition\n");
+
+    /* Stop in the failed pass. No later release or store notification. */
+    chain(2, false, false);
+    queue_peek(object_queue(4))->ncaps = SYS_MSG_CAPS + 1;
+    if (shell_finish() != -1 || state.unbound != 1 || !bound_lists[0].count || list.turns[0].action)
+        finish("continued after bad FIFO\n");
+    chain(2, false, false);
+    bound_lists[1].count = 0;
+    if (shell_finish() != -1 || state.unbound != 2 || list.turns[0].action)
+        finish("continued after bad binding\n");
+    chain(2, false, false);
+    objects[5].peer = 2;
+    if (shell_finish() != -1 || !state.neffects || state.unbound || list.turns[0].action
+        || state.effects[state.neffects - 1].kind == STORE_NOTIFY)
+        finish("continued after bad pair\n");
+}
+
+static void pipeline(bool held) {
+    chain(2 * OBJECTS, held, false);
+}
+
 static void batch(bool cascade) {
     setup(ENDPOINTS);
     for (uint32_t e = 2; e < object_made; e += 2) {
@@ -609,7 +895,7 @@ static void batch(bool cascade) {
             }
         }
         if (!cascade || e == 2)
-            list(e);
+            list_endpoint(e);
     }
 }
 
@@ -645,7 +931,7 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     for (uint32_t cascade = 0; cascade <= 1; cascade++) {
         batch(cascade);
         compare(c_discard, shell_discard);
-        if (state.work || io_first || state.payer.objects || state.payer.parent
+        if (state.work || io_first || state.payer[0].objects || state.payer[0].parent
             || state.parent.below || objects[SPACE].holds != 1 || objects[SPACE].snapshot_holds)
             finish("incomplete discard\n");
         for (uint32_t i = 0; i < RECORDS / 64; i++)
@@ -662,6 +948,19 @@ _Noreturn void bedrock_main(uint64_t* sp) {
             finish("wrong cycle counts\n");
         print_str(BEDROCK_STDERR, kept ? "kept " : "orphan ");
         pairs(c_collect, shell_collect, cycle, kept, 1);
+    }
+    finish_cases();
+    for (uint32_t held = 0; held <= 1; held++) {
+        pipeline(held);
+        compare(c_finish, shell_finish);
+        uint32_t left = held ? 2 * OBJECTS : 0;
+        if (!state.neffects || state.work || state.unbound || state.unheld || pool_taken[0]
+            || object_live != 2 + 2 * left || io_reserved != left * SYS_CHANNEL_DEPTH
+            || state.payer[0].objects != 2 * left || state.payer[1].objects
+            || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+            finish("incomplete mailbox pass\n");
+        print_str(BEDROCK_STDERR, held ? "retain " : "retire ");
+        pairs(c_finish, shell_finish, pipeline, held, 1);
     }
     finish("discard comparison passed\n");
 }
