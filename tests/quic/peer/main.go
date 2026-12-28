@@ -113,11 +113,11 @@ func run(test, alpn, provider, address, mac string) error {
 	}()
 	caller := filepath.Join(dir, "caller.bin")
 	cmd := exec.CommandContext(ctx, "./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac="+mac, provider, caller)
-	// The late case boots the image that holds back DHCP until a byte comes
+	// The late cases boot the image that holds back DHCP until a byte comes
 	// on the peer port, which is a Mac that is still building its NAT network.
 	// The socket's path is relative, to fit sun_path.
 	link := ""
-	if test == "late" {
+	if test == "late" || test == "latename" {
 		link = filepath.Join(dir, "link.sock")
 		cmd = exec.CommandContext(ctx, "_build/vzrun", "_build/linux/Image", "_build/offline-network.cpio",
 			"console=hvc0 share=garden driver_async_probe=virtio-pci quic=0 quic_client=1 first=2 -- /garden/"+provider+" /garden/"+caller+" /garden/_build/apps/init.bin",
@@ -169,13 +169,17 @@ func run(test, alpn, provider, address, mac string) error {
 		default:
 			return fmt.Errorf("server never received the ClientHello")
 		}
+	}
+	// Neither of these callers reaches the server.
+	refused := test == "classical" || test == "latename"
+	if refused {
 		l.Close()
 	}
 	select {
 	case err := <-peer:
-		if test == "classical" {
+		if refused {
 			if !errors.Is(err, quic.ErrServerClosed) {
-				return fmt.Errorf("classical-only %s accepted a connection or failed unexpectedly: %v", alpn, err)
+				return fmt.Errorf("%s: %s accepted a connection or failed unexpectedly: %v", test, alpn, err)
 			}
 		} else if err != nil {
 			return err
@@ -195,9 +199,9 @@ func run(test, alpn, provider, address, mac string) error {
 	return nil
 }
 
-// Holds the guest's network back for longer than a handshake's five seconds,
-// counted from the caller's start. A guest that gives up first powers off,
-// and its console says why.
+// Holds the guest's network back for longer than the five seconds of a
+// handshake or a lookup, counted from the caller's start. It fails when the
+// guest gives up first, or had its route without the release.
 func bootLate(cmd *exec.Cmd, console, link string) error {
 	if err := cmd.Start(); err != nil {
 		return err
@@ -205,10 +209,11 @@ func bootLate(cmd *exec.Cmd, console, link string) error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	started := regexp.MustCompile(`caller\.bin, .*started by cell`)
+	early := errors.New("the guest ended before its network was released")
 	for {
 		select {
 		case err := <-done:
-			return err
+			return errors.Join(early, err)
 		case <-time.After(20 * time.Millisecond):
 		}
 		out, err := os.ReadFile(console)
@@ -221,8 +226,15 @@ func bootLate(cmd *exec.Cmd, console, link string) error {
 	}
 	select {
 	case err := <-done:
-		return err
+		return errors.Join(early, err)
 	case <-time.After(7 * time.Second):
+	}
+	out, err := os.ReadFile(console)
+	if err == nil && bytes.Contains(out, []byte("eth0 address and route ready")) {
+		err = errors.New("the guest's network was not held back")
+	}
+	if err != nil {
+		return errors.Join(err, cmd.Process.Kill(), <-done)
 	}
 	conn, err := net.Dial("unix", link)
 	if err != nil {
@@ -236,7 +248,7 @@ func bootLate(cmd *exec.Cmd, console, link string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, late, gecho, p256, p384, ed25519, pin, pinca, bulk, stream, upload, mixed, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
+	test := flag.String("case", "all", "echo, late, latename, gecho, p256, p384, ed25519, pin, pinca, bulk, stream, upload, mixed, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
 	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -277,7 +289,7 @@ func main() {
 		fmt.Println("quic pqc: PASS")
 		return
 	}
-	tests := []string{"echo", "late", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "stream", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
+	tests := []string{"echo", "late", "latename", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "stream", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
 	if *test == "upload" || *test == "mixed" {
 		tests = []string{*test}
 	}

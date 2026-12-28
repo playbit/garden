@@ -378,7 +378,8 @@ fn preserve connections ref arr 4 Connection, c int, s int = {
 -- took 9 s on a loaded one, and the DHCP task's DISCOVERs then go out at 0,
 -- 1, 3, 7 and 15 s. So until ROUTE_WAIT from the provider's start no
 -- connection or lookup ends for want of a route. A route starts their five
--- seconds. After that wait, each has five seconds from its request.
+-- seconds. After that wait, a connection has five from its request and a
+-- lookup five from its start.
 const ROUTE_WAIT Duration = 30sec
 
 -- Keep the queued incoming streams for ACCEPT. The peer may

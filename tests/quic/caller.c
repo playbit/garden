@@ -553,6 +553,16 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("quic caller: PASS classical\n");
         cell_exit(0);
     }
+    if (CASE("latename")) {
+        EXPECT(
+            connect_peer(
+                service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
+                == QUIC_LOST,
+            "no server has the fixture's name");
+        drop(service);
+        SAY("quic caller: PASS latename\n");
+        cell_exit(0);
+    }
     if (CASE("connections")) {
         connections(service);
         drop(service);

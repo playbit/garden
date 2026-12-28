@@ -57,7 +57,9 @@ So a provider asks the UDP device for its route when it starts, and
 writes no packet until the device answers. It takes connection requests
 meanwhile. For 30 seconds from its start no connection or name lookup ends
 for want of a route, and the route starts each one's five seconds. With no
-route after that, each has five seconds from its request. The device
+route after that, a dial by address has five seconds from its request. A
+name lookup has five from when it starts, shared by the dials that wait on
+that name. The device
 answers at once when no lease is awaited or one is held, and
 otherwise when the task's lease arrives. A datagram sent with no route is
 still lost, as on the wire, and the transport retransmits it: that is what
