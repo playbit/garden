@@ -40,6 +40,7 @@ fn main = {
   print "await_results: discarded\n"
   for i in 0..TURNS { canceled i }
   print "await_results: canceled\n"
+  for i in 0..TURNS { ended i }
   for i in 0..TURNS { races i }
   print "await_results: races\n"
   print "await_results: ok\n"
@@ -378,6 +379,26 @@ fn canceled n int = {
   scribble ()
   drop out
   let _ = recv sums
+}
+
+fn marked n int, done wchan int -> buffer int = {
+  yield ()
+  let b = fill n
+  try send done n
+  b
+}
+
+-- The awaiter is canceled between the task's end and its own next turn. It
+-- still gets the result.
+fn ended n int = {
+  let done, seen = channel int 1
+  let out, sums = channel int 1
+  let t = spawn coro marked n done
+  let w = spawn coro wait_for t out
+  assert try recv seen == n
+  drop w
+  scribble ()
+  assert try recv sums == n
 }
 
 -- Drop the awaiter on every turn around the task's end: before it, on the

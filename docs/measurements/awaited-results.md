@@ -17,7 +17,8 @@ at the end. One copy of each count below is that worker's own.
 ## Bytes copied and stacks held
 
 A result of 1 MiB. A count is of every copy into a data stack, in MiB. *Stacks*
-is the most of the 64 held at once.
+is the most of the 64 held at once. Each form runs in a function of its own, so
+that it holds nothing for the next. *Before* is `110805239` here.
 
 | The awaiter | Array before | Stacks | Array after | Stacks | Buffer after | Stacks |
 |---|---:|---:|---:|---:|---:|---:|
@@ -25,14 +26,14 @@ is the most of the 64 held at once.
 | The same, 4 turns of a loop | 12 | 4 | 4 | 3 | 0 | 2 |
 | `length (try await t)` | 3 | 3 | 1 | 2 | 0 | 1 |
 | A function returns `try await t` | 3 | 3 | 1 | 2 | 0 | 1 |
-| A coroutine returns `try await t` | 4 | 4 | 1 | 3 | 0 | 2 |
-| `if let xs = await t` | 3 | 5 | 1 | 3 | 0 | 2 |
-| `match await t` | 3 | 4 | 1 | 3 | 0 | 2 |
-| `let a, b = try await t`, two results | 6 | 5 | 2 | 4 | 0 | 3 |
-| `xs = try await t` | 4 | 5 | 3 | 4 | 1 | 3 |
-| `let r = await t`, then `if let xs = r` | 4 | 4 | 3 | 4 | 2 | 3 |
-| `let a, b = await t, u`, then `try` of each | 8 | 7 | 6 | 5 | 4 | 5 |
-| Task dropped | 1 | 3 | 1 | 3 | 0 | 2 |
+| A coroutine returns `try await t` | 5 | 4 | 1 | 2 | 0 | 1 |
+| `if let xs = await t` | 3 | 3 | 1 | 2 | 0 | 1 |
+| `match await t` | 3 | 3 | 1 | 2 | 0 | 1 |
+| `let a, b = try await t`, two results | 6 | 4 | 2 | 3 | 0 | 2 |
+| `xs = try await t` | 4 | 4 | 3 | 3 | 1 | 2 |
+| `let r = await t`, then `if let xs = r` | 4 | 3 | 3 | 3 | 2 | 2 |
+| `let a, b = await t, u`, then `try` of each | 8 | 6 | 6 | 4 | 4 | 4 |
+| Task dropped | 1 | 2 | 1 | 2 | 0 | 1 |
 
 An option that is kept costs one copy at the `await` and one where its value
 is read into a binding.
