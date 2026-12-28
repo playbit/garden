@@ -165,7 +165,7 @@ flowchart LR
   of them; `put` takes several at once, an import takes a file of
   `src/` whole (section 7), and the compiler's tests stay single files.
 - **A program** is a function used as a root, named by its full name,
-  and everything that function reaches: `lang build src
+  and everything that function reaches: `tools/build-app.sh
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
 - The emitter rejects [raw code](lang.md#raw-code) in every package.
