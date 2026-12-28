@@ -3494,6 +3494,7 @@ fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 }
 
 -- A guard narrows an immutable option without changing its storage.
+-- A handle lies behind its tag. Moving it ends the option's life.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
 -- A block result or an explicit return transfers ownership
@@ -3529,6 +3530,15 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
     if handle_role item != 0 && f.values[s.path.slots[local]].ty == PTR then {
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then {
+        if targets[int id] != instance.NARROWED then return "unsupported narrowed handle"
+        let handle = aggregate.address f s s.path.slots[local] 8
+        if address then put s handle else {
+          put s (aggregate.read f s handle input.CAP)
+          if writes[int id] != BORROW_HANDLE then consume_owner f s tree n
+        }
+        return ""
+      }
       let ptr = s.path.slots[local]
       if address then put s ptr else {
         put s (aggregate.read f s ptr input.CAP)

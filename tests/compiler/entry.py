@@ -2362,6 +2362,7 @@ fn main = {
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         *tasks,
@@ -2572,6 +2573,7 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
+                          "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "task_frames": b"task frames: 42\n",
