@@ -1,6 +1,6 @@
 -- A record's new value can read the variable-size field of the record that it
 -- replaces, so the field is copied before the old one is emptied (docs/lang.md
--- 4, "The order of evaluation"). The checked exporter empties an enum first.
+-- 2, "The order of evaluation"). The checked exporter empties an enum first.
 type Row = rec n int, xs buffer int
 type Text = rec n int, s arr byte
 type Pair = rec a int, b int
