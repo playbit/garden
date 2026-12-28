@@ -1464,9 +1464,12 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
 
 /* As in g_bedrock_choices, an immediate send must retire losing
  * select credits before the next poll. Otherwise leave deliveries
- * queued until dispatch so a canceled reader cannot take a grant. */
+ * queued until dispatch so a canceled reader cannot take a grant.
+ * After a send that rode with its reply's pull, the reply may be here
+ * already. Leave it to the receive that comes next. Only that sets the
+ * channel's record, which says how to keep a message. */
 static void choices(void) {
-    if (!cell_event_peek(0))
+    if (tasks[current].then || !cell_event_peek(0))
         return;
     for (uint32_t id = waiting.first; id; id = tasks[id].next) {
         if (tasks[id].state == SELECT) {
@@ -1496,7 +1499,8 @@ static struct channel* reply_to(const struct channel* ch) {
  * receive's pull and WAIT, as g_bedrock_ride does. Bedrock pulls only behind
  * a send that completed at once and ends the WAIT behind one it refused.
  * A pending send sleeps for its completion or any other event. Attachments
- * go alone, since releasing what moved can wake a task of this cell. */
+ * go alone, since releasing what moved can wake a task of this cell.
+ * The task keeps its then only behind a send that rode. */
 static int64_t transmit(
     struct channel*              ch,
     const void*                  bytes,
@@ -1505,8 +1509,10 @@ static int64_t transmit(
     uint64_t                     count,
     uint32_t                     flags) {
     struct channel* reply = (flags & SYS_MSG_OFFER) && !count ? reply_to(ch) : NULL;
-    if (!reply)
+    if (!reply) {
+        tasks[current].then = 0;
         return cell_msg_send_attached(ch->tx, bytes, size, caps, count, flags);
+    }
     hcall_flush(); /* the three slots need one doorbell */
     uint32_t slot = enqueue(SYS_OP_MSG_SEND, flags, (uint64_t)ch->tx, (uintptr_t)bytes, size);
     push_pull((uint32_t)(reply - channels), SYS_RECV_IF_SENT);
