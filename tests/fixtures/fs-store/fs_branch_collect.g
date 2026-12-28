@@ -419,6 +419,7 @@ fn crowded = {
   assert fs.retention.reserve () < 0
   let d = std.fs.blobinfo 4096 5 6 (sha256 "not here")
   assert !fs.peer.expect d && fs.peer.needed (sha256 d) && fs.peer.needed (sha256 d) && fs.peer.needs.len == 1
+  assert fs.peer.using (sha256 d)
   assert fs.peer.expect d && fs.peer.unstored
   fs.peer.unstored = false
   fs.peer.settled ()
@@ -427,6 +428,24 @@ fn crowded = {
     for p in 0..16 { store piece (p * 4096) (i * 16 + p + 1) }
     assert recorddrop (sha256 piece) >= 0
   }
+}
+
+-- A record needs two files' contents. A program here saves the second while
+-- the peer is asked for the first.
+fn arrived = {
+  use sys.fs
+  let body = "saved here meanwhile"
+  let d = std.fs.blobinfo body.len 5 6 (sha256 body)
+  let first = std.fs.blobinfo 4096 5 6 (sha256 "still not here")
+  assert fs.peer.needed (sha256 first) && fs.peer.needed (sha256 d)
+  var r = fs.peer.Frame { }
+  assert fs.peer.asks (ref r) && r.op == fs.peer.LACKING && fs.blobs.same r.digest (sha256 first)
+  assert fs.blobs.begin body.len == fs.blobs.Ok && fs.blobs.append body == fs.blobs.Ok
+  assert (fs.blobs.finish 5 6 true).status == fs.blobs.Ok
+  assert fs.peer.asks (ref r) && fs.blobs.same r.digest (sha256 first)
+  fs.peer.answered = 1
+  assert !fs.peer.asks (ref r)
+  fs.peer.settled ()
 }
 
 fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
@@ -459,6 +478,7 @@ fn main = {
       assert sys.fs.retention.spend ()
       run (-1)
       crowded ()
+      arrived ()
       -- The mark of a finished stage needs room too.
       let _ = sys.fs.retention.spend ()
     }

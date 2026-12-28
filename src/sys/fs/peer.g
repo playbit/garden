@@ -318,8 +318,10 @@ fn keep -> bool = {
   true
 }
 
--- Ask for the next of them, if it can be kept.
+-- Ask for the next of them that is still not here, if it can be kept. One of
+-- this end's own programs can have saved it meanwhile.
 fn asks r ref Frame -> bool = {
+  while answered < needs.len && !missing needs[answered] { answered = answered + 1 }
   if answered == needs.len || unstored then return false
   r.op = LACKING
   r.digest = needs[answered]

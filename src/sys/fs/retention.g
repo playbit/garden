@@ -126,7 +126,7 @@ fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
 
 -- Do these saves have contents that the store lacks? Name each, until the
 -- caller has seen enough. A sweep may have taken them while nothing selected
--- them. A lookup takes 3 ms on an M5 Max. A small body is in memory.
+-- them. A small body is in memory.
 fn gap next ref views.Groups, more (fn std.fs.Digest -> bool) -> bool = {
   var found = false
   for i in 0..publication.groups.len {
