@@ -2700,17 +2700,21 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t sig = ck->sys_sig[b - 1];
         if ((op == RANDOM_BYTES || op == ERASE_BYTES) && ck->ntype[e->b] == TY_NEVER)
             return interrupted(w, e, e->b, type, sig, 0);
+        /* Record and replica primitives consume the grant even on refusal.
+         * A name is given up after the call, another argument in its place. */
+        bool     takes = op == RECORD_MOUNT || op == RECORD_MAP || op == REPLICA_ADAPT
+                      || op == REPLICA_IDENTIFY || op == REPLICA_RESTRICT;
+        bool     named = e->b && nodes[e->b].kind == N_NAME;
         uint32_t params = ck->types[sig].a;
         for (uint32_t p = e->b; p; p = nodes[p].next) {
             if (!params || !value(w, p, ck->types[params].a, nodes[p].next != 0))
                 return false;
+            if (takes && !named && p == e->b && !transfer(w, p))
+                return false;
             params = ck->types[params].b;
         }
-        /* Record and replica primitives consume the grant even on refusal. */
-        bool takes = op == RECORD_MOUNT || op == RECORD_MAP || op == REPLICA_ADAPT
-                  || op == REPLICA_IDENTIFY || op == REPLICA_RESTRICT;
         return !params && record(w, e, BUILTIN, type, op, count_list(ck, e->b))
-            && (!takes || transfer(w, e->b));
+            && (!takes || !named || transfer(w, e->b));
     }
     uint32_t count = count_list(ck, e->b);
     bool     print = sys_at(b)->special == SB_PRINT;

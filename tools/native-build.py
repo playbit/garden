@@ -263,7 +263,7 @@ def main():
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
         if not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
-        # Home alone needs over 1536. Memory the guest leaves alone costs the Mac nothing.
+        # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.
         args.memory = args.memory or 2048 * args.jobs
         batch = Batch(args)
         batch.run()

@@ -1653,6 +1653,8 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
   ""
 }
 
+-- The replica calls that consume a grant borrow a name and give it up after
+-- the call. Any other argument, such as a try, gives up its own.
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
   if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
   if op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
@@ -1677,7 +1679,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
         let issue = address_use tree t inferred targets writes child
         if issue.len != 0 then return issue
       }
-      if child == first && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT || op == input.REPLICA_SELECTED) then push writes Write { child, BORROW_HANDLE }
+      if child == first && (op == input.REPLICA_SELECTED || arg.kind == parse.Name && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT)) then push writes Write { child, BORROW_HANDLE }
       if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
       if op == input.CACHE_READ && (arg.kind == parse.Name || arg.kind == parse.Field) then push writes Write { child, ADDRESS }
       if op == input.CACHE_ASSETS && (child == args[0] || child == args[2]) then push writes Write { child, BORROW_HANDLE }
@@ -3610,6 +3612,8 @@ fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 }
 
 -- A guard narrows an immutable option without changing its storage.
+-- A handle lies behind its tag. Moving it ends the option's life.
+-- An option of an option that owns something is refused.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
 -- A block result or an explicit return transfers ownership
@@ -3645,6 +3649,15 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
     if handle_role item != 0 && f.values[s.path.slots[local]].ty == PTR then {
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then {
+        if targets[int id] != instance.NARROWED then return "unsupported narrowed handle"
+        let handle = aggregate.address f s s.path.slots[local] 8
+        if address then put s handle else {
+          put s (aggregate.read f s handle input.CAP)
+          if writes[int id] != BORROW_HANDLE then consume_owner f s tree n
+        }
+        return ""
+      }
       let ptr = s.path.slots[local]
       if address then put s ptr else {
         put s (aggregate.read f s ptr input.CAP)
@@ -3680,6 +3693,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       return ""
     }
     if owning_option t item then {
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then return "unsupported nested option"
       if writes[int id] != BORROW_HANDLE && (stack.len == 0 || stack[stack.len - 1].node == 0 && stack[stack.len - 1].phase >= 0 || tree.nodes[int stack[stack.len - 1].node].kind == parse.Return) then {
         put s s.path.slots[local]
         consume_owner f s tree n
@@ -3723,6 +3737,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         put s (aggregate.address f s s.path.slots[local] 8)
         return ""
       }
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then return "unsupported nested option"
       if stack_record t item then put s s.path.slots[local] else {
         let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
         if why.len != 0 then return why
@@ -3957,6 +3972,8 @@ fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source,
   ""
 }
 
+-- A cached read takes only the address of its digest. One that a call
+-- returned also carries its length.
 fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, locals int, writes slice u32, output_type u32 -> str = {
   let n = tree.nodes[int step.node]
   let home = int writes[int step.node]
@@ -4017,6 +4034,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       if result.kind != types.Tuple || result.count != 2 || inline_size imports tree t result != 24 then return "invalid cache result"
       let gift = instance.outer t imports.fields[int result.first + 1]
       if (instance.outer t imports.fields[int result.first]).kind != types.Int || !optional_handle t gift || !memory_handle (instance.outer t gift.a) then return "invalid cache response"
+      let address = take s
+      put s address
       if !record.access f s imports.builtin[service_id] service_id 1 imports.unpack imports.clear imports.move 24 8 8 then return "cache read capacity"
       return ""
     }
@@ -4293,9 +4312,13 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       let slot = int tree.refs[int operand.token] - 0x80000000
       if slot < 1 || slot > locals then return "unsupported drop"
       let owner = instance.outer t inferred[int n.b]
+      var base = s.path.slots[slot]
+      if targets.len != 0 && targets[int n.b] & instance.NARROWED != 0 then {
+        if targets[int n.b] != instance.NARROWED then return "unsupported narrowed drop"
+        base = aggregate.address f s base 8
+      }
       if owns_fields t owner || owning_option t owner then {
         let size = int t.layouts[int owner.plain].size
-        var base = s.path.slots[slot]
         if !stack_record t owner then {
           let saved = aggregate.slot f s size
           if !aggregate.transfer_bytes f s saved base size imports.clear imports.move then return "drop capacity"
@@ -4306,7 +4329,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         return ""
       }
       if handle_role owner != 0 && f.values[s.path.slots[slot]].ty == PTR then {
-        if !release_value f s imports tree t owner s.path.slots[slot] then return "drop capacity"
+        if !release_value f s imports tree t owner base then return "drop capacity"
         consume_owner f s tree operand
         return ""
       }
