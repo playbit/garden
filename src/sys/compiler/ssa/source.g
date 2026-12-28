@@ -1376,6 +1376,20 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
   true
 }
 
+-- A function's result comes from its last expression or from a return. The
+-- arms of a choice share one stack, which its caller then copies.
+fn sequence_result tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, scopes view Scope, active ref u64, need ref int, arms ref buffer Write, pending ref int, node u32 -> str = {
+  let tail = sequence_tail tree node
+  let kind = tree.nodes[int tail].kind
+  if kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
+    let home = take_stack scopes TEMPORARY active need
+    if home == 0 then return "data stack capacity"
+    pending = sequence_arms tree t inferred targets writes arms (copy pending) tail home
+    if copy pending < 0 then return "unsupported sequence result"
+  } else if !sequence_source tree t inferred targets writes tail then return "unsupported sequence result"
+  ""
+}
+
 fn array_message t ref types.Table, port types.Type -> bool = {
   let item = instance.outer t port.a
   item.kind == types.Array && stride_of t item != 0
@@ -1934,14 +1948,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   var pending = 0
   let output = instance.result t functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
-    let tail = sequence_tail tree body
-    let kind = tree.nodes[int tail].kind
-    if kind == parse.If || kind == parse.IfLet || kind == parse.Match then {
-      let home = take_stack scopes[0..open] TEMPORARY active need
-      if home == 0 then return "data stack capacity"
-      pending = sequence_arms tree t inferred targets writes arms pending tail home
-      if pending < 0 then return "unsupported sequence result"
-    } else if !sequence_source tree t inferred targets writes tail then return "unsupported sequence result"
+    let why = sequence_result tree t inferred targets writes scopes[0..open] active need arms pending body
+    if why.len != 0 then return why
   }
   var initializer = u32 0
   var initializing = root
@@ -2326,7 +2334,10 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         depth = instance.save stack depth (int n.a)
       }
       parse.Return => {
-        if n.a != 0 && instance.stack_sequence (instance.outer t inferred[int n.a]).kind && !sequence_source tree t inferred targets writes n.a then return "unsupported sequence result"
+        if n.a != 0 && instance.stack_sequence (instance.outer t inferred[int n.a]).kind then {
+          let why = sequence_result tree t inferred targets writes scopes[0..open] active need arms pending n.a
+          if why.len != 0 then return why
+        }
         depth = instance.save stack depth (int n.a)
       }
       parse.Unary | parse.Assert | parse.Panic | parse.Loop => depth = instance.save stack depth (int n.a)
