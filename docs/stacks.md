@@ -123,8 +123,8 @@ sequenceDiagram
     A->>W: scope ends, give stack 0
 ```
 
-The example shows native G. The C path claims a stack for `xs`, copies the
-value there and gives stack 0 back. A function's result keeps the stacks it
+The example shows native G. In the C path `xs` and `helper` each claim a
+stack before the call, copy the result there and give the callee's back. A function's result keeps the stacks it
 lies on, and the caller owns them from then on. `spawn coro` claims
 only for the arguments it copies. A finished coroutine keeps only what
 its result lies on, until `await` copies it or the task is dropped.

@@ -44,8 +44,8 @@ What still copies:
 - An assignment, since a `ref` to the variable must see the new value.
 - A result that belongs to someone else, such as an argument, a global or a
   field. The copy is what makes it a value of its own.
-- The payload of an option, and a variable that a block ends with. Neither
-  copy is needed. [Next in the plan](../lang_plan.md#passing-and-returning-values).
+- The payload of an option, a variable that a block ends with, and a result
+  that a record or `Some` is built around. None is needed. [Next in the plan](../lang_plan.md#passing-and-returning-values).
 
 `tests.held_stacks` holds at most 17 stacks, before 20. `tests.live_lifetimes`
 holds 46 both times and copies 600 values, before 1,300.

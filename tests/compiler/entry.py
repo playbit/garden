@@ -19,7 +19,8 @@ import test
 
 
 # The checked stream has the C compiler's stack releases. Native G gives a
-# stack back earlier, so these differ from their control. All of them run.
+# stack back earlier, so these differ from their control. All but guest run
+# here. The driver's compiler cell has its compile function, and runs.
 RELEASES = set("""
     arg_hold arg_set arr_try array_clone array_params array_receive_loop array_recv array_ref array_ref_copy
     array_select array_send buffer_param buffer_record buffer_ref_copy build_arr build_buffer build_lend_some
@@ -2296,7 +2297,8 @@ fn main = {
     # The source and checked paths number some descriptors of these
     # differently. Compare whole images across stages.
     source_cases = {}
-    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main")):
+    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main"),
+                          ("rebuild", "tests.compiler.rebuild.main")):
         root, pack, _, _ = snapshot.freeze(Path("src"), program)
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2423,6 +2425,7 @@ fn main = {
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
+        assert RELEASES <= set(cases), RELEASES - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
@@ -2515,14 +2518,16 @@ fn main = {
         # Run the source-built driver and its per-request compiler cell.
         driver = home / "driver.bin"
         driver.write_bytes(images["driver", profiles[0][0]])
+        worker = home / "rebuild.bin"
+        worker.write_bytes(images["rebuild", profiles[0][0]])
 
         def rebuild(peer):
             for target, sdk, page in profiles:
                 binary = linker.link(peer, target, cases["hello"][1], sdk, page)
                 assert binary == expected["hello", target]
 
-        test.session(rebuild, parent=driver, batch=True)
-        del source_cases["driver"]
+        test.session(rebuild, parent=driver, batch=True, selection=catalog.selection(driver, worker))
+        del source_cases["driver"], source_cases["rebuild"]
         print("source-built driver linked hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = home / "job_caller.bin"
@@ -2539,8 +2544,8 @@ fn main = {
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
-        # The guest compiler itself needs a Source job. Check its
-        # complete bytes above and exercise its reply path with a peer.
+        # The guest compiler itself needs a Source job. Its compile function
+        # ran above. Exercise its reply path with a peer.
         del cases["guest"]
         packets = home / "packets.bin"
         packets.write_bytes(images["compiler.packets", profiles[0][0]])

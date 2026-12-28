@@ -149,9 +149,10 @@ existing copy operation when a value needs new backing or a new layout.
 A return, each arm of a choice and a `let` leave the value where it lies.
 [One free stack](../tests/compiler/one_stack.g) is enough for a loop over
 several helpers. An assignment copies, since a `ref` to the variable must
-see the new value. Two copies are left to remove. `if let`, `match` and
-`try` copy the payload out of a returned option, and a block copies the
-variable it ends with. Preserve old borrows, self-assignment, option
+see the new value. Three copies are left to remove. `if let`, `match` and
+`try` copy the payload out of a returned option, a block copies the
+variable it ends with, and a constructor copies a result into its field
+or option. Preserve old borrows, self-assignment, option
 tags and each tuple field.
 Then test taking over a completed same-cell task's private result on
 successful `await`. Keep it live until collection or disposal, including
