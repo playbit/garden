@@ -12,6 +12,7 @@
 -- run: await_results: discarded
 -- run: await_results: canceled
 -- run: await_results: races
+-- run: await_results: crowded
 -- run: await_results: ok
 
 const TURNS int = 100
@@ -43,6 +44,8 @@ fn main = {
   for i in 0..TURNS { ended i }
   for i in 0..TURNS { races i }
   print "await_results: races\n"
+  for i in 0..TURNS { crowded i 40 }
+  print "await_results: crowded\n"
   print "await_results: ok\n"
 }
 
@@ -343,6 +346,18 @@ fn owners n int = {
   assert try recv rx == n
   drop out
   if let _ = recv rx then panic "closed"
+}
+
+-- Await while others hold depth stacks, so the result lies on a high one.
+fn crowded n int, depth int = {
+  let own = fill depth
+  if depth > 0 then crowded n (depth - 1) else {
+    let t = spawn coro later n 1
+    let xs = try await t
+    scribble ()
+    assert holds xs[0..8] n
+  }
+  assert holds own[0..8] depth
 }
 
 fn discarded n int = {

@@ -90,7 +90,7 @@ void app_stack_give(uint64_t slots) {
 void app_own(uint64_t place, const void* value) {
     uint8_t* own = place_of(place);
     uint64_t bit = stack_bit((uintptr_t)value);
-    cell_assert(bit & cell_stack_used);
+    cell_assert((bit & cell_stack_used) != 0); /* an int loses stacks 32 to 63 */
     if (*own)
         app_stack_give(UINT64_C(1) << (*own - 1));
     *own = (uint8_t)(__builtin_ctzll(bit) + 1);
