@@ -4,7 +4,8 @@
 -- Two of the cell's fixed tables bound the sessions, and running out of
 -- either ends the service. The sessions, the calls, web_read and the transfer
 -- worker take data stacks for the values they hold, of 64. tests/fs-wait.py
--- fills the sessions with 16 of those out of reach. Each also holds three of 96 channel records: its pair and one
+-- fills the sessions with 16 of those out of reach. Channel records are the
+-- nearer bound, of 96. Each session also holds three: its pair and one
 -- question to the custodian or the worker. The rest is at most 48, since a
 -- message's handles take records when it arrives, and one turn can bring
 -- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an
@@ -479,7 +480,29 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     if kept == 0 then return fs.Reply { status = fs.Damaged }
     return fs.Reply { info = history[kept - 1].info }
   }
-  finishclose i info first owner scope id sync now preparation inlinebody
+  info.revision = fs.Token { epoch, u64 (history.len + 1) }
+  var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
+  var command = publication.closecmd tree.nodes[scope].view f.parent f.path first f.fields saved
+  if inlinebody then {
+    var small = buffer compact.LIMIT byte
+    for b in stages[i][0..f.size] { push small b }
+    command.inlinebody = Some small
+  }
+  let result = if epoch_archive.active () then {
+    let granted = epoch_archive.authorize command saved
+    if granted != fs.Ok then return fs.Reply { status = granted }
+    if bodywrite then {
+      let sealed = sealstage i info sync now preparation
+      if sealed != fs.Ok then return fs.Reply { status = sealed }
+    }
+    epoch_archive.install saved true
+  } else publication.local command saved true sync
+  if result != fs.Ok && collection.active && bodywrite && !inlinebody then {
+    copies.rows[copies.rows.len - 1].fresh = true
+    retention.forget ()
+  }
+  if result != fs.Ok then return fs.Reply { status = result }
+  fs.Reply { info = saved.info }
 }
 
 -- A catalogue body that starts as a revision becomes a branch's entry. Any
@@ -497,37 +520,6 @@ fn revisionbody i int, info ref std.fs.FileInfo, first int -> std.fs.Status = {
   std.blit stages[i][0..bytes.len] bytes
   f.size = bytes.len
   if compact.eligible f info first then fs.Ok else fs.Invalid
-}
-
--- Sealing can yield. Build the publication command in the serialized part
--- so a suspended session never holds a data stack for it.
-fn finishclose i int, selected std.fs.FileInfo, first int, owner int, scope int, id std.fs.RequestId, sync bool, now int, preparation blobs.Preparation, inlinebody bool -> std.fs.Reply = {
-  use std.fs
-  let f = ref files[i]
-  var info = selected
-  info.revision = fs.Token { epoch, u64 (history.len + 1) }
-  var saved = Saved { info = info, request = id, grant = tree.nodes[scope].id, session = owner, closed = f.token, sync = sync }
-  var command = publication.closecmd tree.nodes[scope].view f.parent f.path first f.fields saved
-  if inlinebody then {
-    var body = buffer compact.LIMIT byte
-    for b in stages[i][0..f.size] { push body b }
-    command.inlinebody = Some body
-  }
-  let result = if epoch_archive.active () then {
-    let allowed = epoch_archive.authorize command saved
-    if allowed != fs.Ok then return fs.Reply { status = allowed }
-    if f.fields & archive.BODY != 0 then {
-      let sealed = sealstage i info sync now preparation
-      if sealed != fs.Ok then return fs.Reply { status = sealed }
-    }
-    epoch_archive.install saved true
-  } else publication.local command saved true sync
-  if result != fs.Ok && collection.active && f.fields & archive.BODY != 0 && !inlinebody then {
-    copies.rows[copies.rows.len - 1].fresh = true
-    retention.forget ()
-  }
-  if result != fs.Ok then return fs.Reply { status = result }
-  fs.Reply { info = saved.info }
 }
 
 -- A whole body is the client's to map: a capability to the record's own
@@ -680,12 +672,6 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str, gate ref members
     if kept == 0 then return fs.Reply { status = fs.Damaged }
     return fs.Reply { info = history[kept - 1].info }
   }
-  localbinding grant q node parent name occupied
-}
-
--- Keep the publication command off the suspended session's data stacks.
-fn localbinding grant int, q ref std.fs.Request, node int, parent int, name str, occupied int -> std.fs.Reply = {
-  use std.fs
   var saved = Saved { request = q.request, grant = grant, op = q.op }
   let stamp = fs.Token { epoch, u64 (history.len + 1) }
   var command = publication.bindingcmd stamp node parent name occupied q.mode
@@ -961,6 +947,22 @@ fn waited owner int, view int, scope int, resolved ref int, w Wait, gate ref mem
   if fs.same (tree.infoat target history.len).revision w.seen then None else Some fs.Ok
 }
 
+-- Sleep until waited gives a status, or None once the client is gone. Count
+-- the changes before comparing and sleep only if there was none since, as
+-- the access check can yield.
+fn sleep owner int, view int, port ref std.fs.Attach, resolved ref int, w Wait, gate ref membership.journal.Gate -> opt std.fs.Status = {
+  loop {
+    let before = changes
+    if let status = waited owner view port.scope resolved w gate then return Some status
+    if changes != before then continue
+    let next = nextchange (ref turn)
+    select {
+      recv next _ => { }
+      recv port.rx _ => return None
+    }
+  }
+}
+
 fn resolvescope view int, id int, scope ref int -> std.fs.Status = {
   if epoch_archive.fence != std.fs.Ok && id != 1 then return epoch_archive.fence
   let node = tree.byidin view id
@@ -980,8 +982,6 @@ fn releasehandles owner int = {
 
 -- The source cell's ordinary session carries only public share operations
 -- and attaches with scope 0 and no payload. Init's blob lookups go to admit.
--- A wait counts the changes before it compares and sleeps only if there was
--- none since, as the access check can yield.
 -- Capture the complete publication prefix before acknowledging the grant.
 -- Only this worker knows the generation. The client cannot request an older one.
 fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest shared.Client, custody membership.journal.Gate, source bool, done wchan int -> int = {
@@ -1068,21 +1068,8 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
       if !send port.tx reply || keeper.retired then break
     }
     if !waits then break
-    var here = true
-    loop {
-      let before = changes
-      if let status = waited owner view port.scope scope asked keeper then {
-        here = send port.tx fs.Reply { status = status }
-        break
-      }
-      if changes != before then continue
-      let next = nextchange (ref turn)
-      select {
-        recv next _ => { }
-        recv port.rx _ => here = false
-      }
-      if !here then break
-    }
+    let woke = sleep owner view (ref port) scope asked keeper
+    let here = if let status = woke then send port.tx fs.Reply { status = status } else false
     if !here || keeper.retired || keeper.owner != 0 && !authorized owner then break
   }
   leases[slot].payload = None

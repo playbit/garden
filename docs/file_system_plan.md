@@ -56,26 +56,18 @@ cell address spaces.
 
 ### What data stacks shaped
 
-These choices in the filesystem were made when each session reserved the
-data stacks of its worst moment, which filled all 64. A value now [takes one
-only while it lives](stacks.md#5-which-stack-a-value-takes), and
-`tests/fs-wait.py` passes with 20 out of reach. Undo each choice that has no
-other reason.
+One choice in the filesystem is left from when each session reserved the
+data stacks of its worst moment, which filled all 64. The peer's
+[`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that
+needs more is refused. Let it grow. A value now [takes a stack only while
+it lives](stacks.md#5-which-stack-a-value-takes), and `tests/fs-wait.py`
+passes with 16 out of reach. [Channel records](../src/sys/fs.g) are what
+bounds the sessions at ten.
 
-| Choice today | Without the limit |
-|---|---|
-| [`SESSIONS`](../src/sys/fs.g) is 10 | Channel records and memory decide |
-| An archive being staged and the branch view last used share [`projection.otherrows` and `otherheads`](../src/sys/fs/projection.g) | Each has its own |
-| [`group_wire`](../src/sys/fs/group_wire.g) reads a trailer in two steps, `trailerof` and `link` | One function returns the trailer and its parents |
-| [`epochs.settle`](../src/sys/fs/epochs.g) is apart from `project` | It is part of `project` |
-| [`collection.remember`](../src/sys/fs/collection.g) fills buffers of `settle` | It has its own |
-| The peer's [`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that needs more is refused | It grows |
-| [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it |
-| A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits |
-
-The shared rows and heads are globals, which keep a stack each. Keep rows,
-facts and edits borrowed in the resolver, which also saves copies. One Blob
-stream needs its requests in order anyway.
+The rows and heads kept for a branch view and for an archive being staged
+are globals, which keep a stack each once used. Keep rows, facts and edits
+borrowed in the resolver, which also saves copies. One Blob stream needs
+its requests in order anyway.
 
 **Workloads.** Each boots from a fresh disk and ends by itself.
 Run them unchanged before and after each change.
