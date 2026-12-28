@@ -3502,6 +3502,7 @@ fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 
 -- A guard narrows an immutable option without changing its storage.
 -- A handle lies behind its tag. Moving it ends the option's life.
+-- An option of an option that owns something is refused.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
 -- A block result or an explicit return transfers ownership
@@ -3581,6 +3582,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       return ""
     }
     if owning_option t item then {
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then return "unsupported nested option"
       if writes[int id] != BORROW_HANDLE && (stack.len == 0 || stack[stack.len - 1].node == 0 && stack[stack.len - 1].phase >= 0 || tree.nodes[int stack[stack.len - 1].node].kind == parse.Return) then {
         put s s.path.slots[local]
         consume_owner f s tree n
@@ -3623,6 +3625,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
         put s (aggregate.address f s s.path.slots[local] 8)
         return ""
       }
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then return "unsupported nested option"
       if stack_record t item then put s s.path.slots[local] else {
         let why = inline_result f s imports targets tree stack t item s.path.slots[local] false
         if why.len != 0 then return why

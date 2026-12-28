@@ -2244,6 +2244,20 @@ fn main = {
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
 
+    # The value lies behind two tags.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Held = rec n int, m cap Memory
+fn held on bool -> opt Held = if on then Some Held { 4, try memcreate 4096 } else None
+fn main = {
+  let t = spawn coro held false
+  let m = await t
+  if m then if m then print m.n "\\n" else print "none\\n"
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
