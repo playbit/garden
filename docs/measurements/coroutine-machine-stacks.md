@@ -4,7 +4,7 @@ Native G gave every coroutine of a program a machine stack of one size, the
 largest that any of its coroutines needs. Now each spawned function has a
 size of its own, and a stack is kept for the next coroutine of that size.
 The reserve for the C runtime rose from 16 to 48 KiB in the same stack of
-changes, because the runtime's deepest call chain needs 45,184 bytes.
+changes, because the runtime's deepest call chain needs 45,280 bytes.
 "Before" has one size for the program and 16 KiB. "After" has both changes.
 
 Data stacks, where variable-size values lie, are separate and unchanged.
