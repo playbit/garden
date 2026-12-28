@@ -1,5 +1,10 @@
 # Native G program size, M5 Max
 
+Releasing temporaries at the end of their statement added 0.1% to 327
+programs, 1,280 B to Home and 2,000 B to `sys.fs`.
+
+- [Dec 27, results left where they lie](../native-results.md#size-and-compile-time)
+
 Four changes to copies, mostly small ones without a call, added 24,448 B
 to Home, 29,280 B to Home drawings, 3,648 B to `sys.ap` and 21,152 B to
 `sys.fs`, 1 to 2%.
