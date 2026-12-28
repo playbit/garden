@@ -2381,6 +2381,7 @@ fn main = {
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
         ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
+        ("field_order", Path("tests/compiler/field_order.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2439,7 +2440,7 @@ fn main = {
     # Run the C build of each. The native image built from source has to
     # print the same lines below. The exporter has no form for the first.
     controls = {}
-    for name in ("deep_arrays", "operand_owners"):
+    for name in ("deep_arrays", "operand_owners", "field_order"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
