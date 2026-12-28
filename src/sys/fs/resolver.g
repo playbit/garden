@@ -500,6 +500,8 @@ fn parents rows view Row, edges view Edge, work ref Work -> bool = {
 
 -- A selected move base may carry an earlier assignment; only an actual
 -- later body assignment can supersede a concurrent recovery head.
+-- Most assignments supersede one head. Take its place, since dropping
+-- it would copy every head of the project for every save.
 fn candidate heads ref buffer Head, groups view Group, slot int, id int, body ref Value = {
   if body.stamp.clock == 0 || body.bytes.len == 0 then return
   let e = if same body.stamp groups[slot].edit.stamp then slot else groupof groups body.stamp
@@ -528,8 +530,6 @@ fn candidate heads ref buffer Head, groups view Group, slot int, id int, body re
     j = heads.len
     push heads Head { id, copy body, e }
   }
-  -- Most assignments supersede one head. Take its place, since dropping
-  -- it would copy every head of the project for every save.
   while j > 0 && (heads[j - 1].id > id || heads[j - 1].id == id && later heads[j - 1].body.stamp body.stamp) {
     heads[j] = heads[j - 1]
     j = j - 1

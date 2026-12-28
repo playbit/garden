@@ -143,11 +143,10 @@ fn invariants tree view sys.fs.resolver.Row = {
 
 -- Heads go by file, then from the oldest to the newest.
 fn ordered revisions view sys.fs.resolver.Head = {
-  use sys.fs.resolver
   for i in 1..revisions.len {
     let a = ref revisions[i - 1]
     let b = ref revisions[i]
-    assert a.id < b.id || a.id == b.id && resolver.later b.body.stamp a.body.stamp
+    assert a.id < b.id || a.id == b.id && sys.fs.resolver.later b.body.stamp a.body.stamp
   }
 }
 
