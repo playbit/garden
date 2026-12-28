@@ -1,0 +1,13 @@
+# Two devices save one file at the same time, and device 1's save is the one
+# shown. It then opens the file, and only now hears of the other save. What is
+# shown stays, but saving over it would drop a save that nobody saw.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 2
+1 sync 0 0
+0 save Anna a 4
+1 save Anna a 6
+1 hold s0 Anna
+1 edit s0 a
+1 sync 0 0
+1 finish s0 8

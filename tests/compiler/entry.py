@@ -2008,7 +2008,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "ride_cases", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi", "compiler.packets",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -2244,6 +2244,20 @@ fn main = {
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
 
+    # The value lies behind two tags.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Held = rec n int, m cap Memory
+fn held on bool -> opt Held = if on then Some Held { 4, try memcreate 4096 } else None
+fn main = {
+  let t = spawn coro held false
+  let m = await t
+  if m then if m then exit m.n else exit 1
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -2362,6 +2376,7 @@ fn main = {
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("handle_buffer", Path("tests/compiler/handle_buffer.g").read_text()),
@@ -2591,6 +2606,7 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
+                          "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
@@ -2609,6 +2625,7 @@ fn main = {
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
+                          "ride_cases": b"ride_cases: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
                           "build_select": b"select: default\nselect: recv 1\nselect: send\nselect: value 2\nselect: ok\n",
                           "build_until": b"until: ok\n",

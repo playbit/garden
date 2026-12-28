@@ -177,7 +177,7 @@ exec {SEED.resolve()}/vzrun "$@"
 
 def shortage(tmp):
     """A VM too small for Home fails. It does not refuse the program."""
-    assert build(stale(tmp / "small", [HOME]), [HOME], "--jobs", "1", "--memory", "768", status=2) == {}
+    assert build(stale(tmp / "small", [HOME]), [HOME], "--jobs", "1", "--memory", "256", status=2) == {}
 
 
 def broken(tmp):

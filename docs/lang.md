@@ -227,8 +227,8 @@ parentheses: `channel (Pair int str) 4`, `decode (Box int) bytes`.
 
 Elements of arrays and buffers must be fixed-size. A tuple with a
 variable-size field needs separate backing for that field. Using it as an
-array, buffer or slice element is `E026`, including under an option.
-A record or variant
+array, buffer or slice element is `E026`, including under an option, and so
+is using it as a field of a record or variant. A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
 the aarch64 C ABI with natural alignment and padding. The checker represents
@@ -1980,6 +1980,11 @@ discards the queued values and releases their attachments too.
   cost each cell one exit. A refused send returns at once. For a pending
   send the coroutine waits for completion or withdrawal and requests its
   reply when it reaches `recv`.
+  The native compiler finds the same receive in its SSA
+  (`src/sys/compiler/ssa/follow.g`): every step from the accepted send to
+  it is a computation or an access to the function's own frame. Its
+  runtime (`lang/native/coro.c`, `transmit`) sends a message that carries
+  capabilities by itself.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
