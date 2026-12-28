@@ -31,6 +31,14 @@ enum state {
 };
 /* Neither value can denote a local handle (nonzero generation). */
 enum { REFUSED = -1 };
+/* How a reader's values arrive. Other tasks run between a select taking a
+ * value and its arm's receive, and one can close or move the reader. So the
+ * select keeps this from when the arm was offered. */
+struct source {
+    uint32_t size;  /* of a fixed or packed value within the cell, or 0 */
+    bool     local; /* a handle within the cell */
+    bool     replica, duplex;
+};
 struct offer {
     int64_t  h;
     uint64_t word;
@@ -39,7 +47,8 @@ struct offer {
         const struct record_offer* record;
         const struct expected*     expected;
     };
-    uint32_t stride;
+    uint32_t      stride;
+    struct source from;
 };
 /* An array stride is always a positive width at most SYS_MSG_MAX. */
 enum { RECORD_OFFER = UINT32_MAX, MESSAGE_OFFER = UINT32_MAX - 1 };
@@ -68,6 +77,7 @@ struct task {
     bool                 retry;
     struct sys_event*    packet;
     int64_t              selected;
+    struct source        from; /* of selected */
     struct offer         offers[FN_PARAMS_MAX];
     uint32_t             count, filled, chosen, timer;
     bool                 fallback;
@@ -971,6 +981,27 @@ static struct channel* channel_of(int64_t h, enum kind kind) {
     return ch;
 }
 
+static struct source source_of(const struct channel* ch) {
+    return (struct source){
+        .size = ch->size,
+        .local = !ch->rx && !ch->size,
+        .replica = ch->replica,
+        .duplex = ch->duplex
+    };
+}
+
+/* The source of what this task receives next from h. */
+static struct source incoming(int64_t h) {
+    const struct task* me = &tasks[current];
+    if (me->selected) {
+        cell_assert(me->selected == h);
+        return me->from;
+    }
+    const struct channel* ch = channel_of(h, RX);
+    cell_assert(ch != NULL);
+    return source_of(ch);
+}
+
 int64_t app_replica_publish(
     const int64_t* tx, uint64_t generation, const uint8_t* name, size_t size) {
     struct channel* ch = channel_of(*tx, TX);
@@ -1707,11 +1738,9 @@ static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
 }
 
 static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
-    struct channel* ch = channel_of(rx, RX);
-    cell_assert(ch && size && ch->size == size);
     struct task* me = &tasks[current];
+    cell_assert(size && incoming(rx).size == size);
     if (me->selected) {
-        cell_assert(me->selected == rx);
         me->selected = 0;
         /* Both a peer and a buffered sender have already materialized
          * the packed message as a length followed by its bytes. */
@@ -1778,11 +1807,13 @@ void app_select_typed(int64_t h, int64_t slot, const uint8_t* name, uint64_t whe
              * word into the receiver's stack and may exceed a page. */
             void* dst = app_stack((uint64_t)slot, name, where);
             offer(h, (uintptr_t)dst + 8);
-            return;
+        } else {
+            if (ch->rx)
+                ch->record = true;
+            offer(h, (uintptr_t)select_buffer(ch->size));
         }
-        if (ch->rx)
-            ch->record = true;
-        offer(h, (uintptr_t)select_buffer(ch->size));
+        struct task* me = &tasks[current];
+        me->offers[me->filled - 1].from = source_of(ch);
     } else
         offer(DISABLED, 0);
 }
@@ -1794,6 +1825,8 @@ void app_select_cap(int64_t h) {
     if (ch && !ch->rx) {
         cell_assert(!ch->size);
         offer(h, 1);
+        struct task* me = &tasks[current];
+        me->offers[me->filled - 1].from = source_of(ch);
     } else
         app_select_typed(h, -1, NULL, 0);
 }
@@ -2020,8 +2053,10 @@ static int64_t choose(void) {
                 status = try_recv(a.h, typed && a.word != 1 ? &a.word : &me->word);
             if (status >= 0) {
                 me->accepted = status == 1;
-                if (typed)
+                if (typed) {
                     me->selected = a.h;
+                    me->from = a.from;
+                }
                 if (!me->fallback) /* With a default a select never suspends. */
                     turn();
                 return j + 1;
@@ -2049,8 +2084,10 @@ static int64_t choose(void) {
             me->chosen = 0; /* Choose again among the same operands. */
     } while (!me->chosen);
     struct offer choice = me->offers[me->chosen - 1];
-    if (choice.h < 0 && kind_of(choice.h) == RX && choice.word)
+    if (choice.h < 0 && kind_of(choice.h) == RX && choice.word) {
         me->selected = choice.h;
+        me->from = choice.from;
+    }
     return me->chosen;
 }
 
@@ -3214,8 +3251,11 @@ int64_t app_mail_valid(int64_t h) {
     return valid;
 }
 
+/* Whether the receive ends with None. Otherwise it waits for the next. */
 static bool malformed(int64_t h) {
     struct channel* ch = channel_of(h, RX);
+    if (!ch)
+        return true; /* Another task closed the last reader. */
     ch->malformed = true;
     if (!ch->strict)
         return false;
@@ -3224,11 +3264,6 @@ static bool malformed(int64_t h) {
 }
 
 static bool receive(int64_t h, struct sys_event* event) {
-    struct channel* ch = channel_of(h, RX);
-    if (ch && ch->closed && !ch->rx)
-        return false;
-    cell_assert(ch && (ch->rx || ch->events));
-    ch->record = true;
     struct task* me = &tasks[current];
     if (me->selected) {
         cell_assert(me->selected == h);
@@ -3237,6 +3272,11 @@ static bool receive(int64_t h, struct sys_event* event) {
             *event = *selected[current];
         return me->accepted;
     }
+    struct channel* ch = channel_of(h, RX);
+    if (ch && ch->closed && !ch->rx)
+        return false;
+    cell_assert(ch && (ch->rx || ch->events));
+    ch->record = true;
     if (ch->strict && ch->malformed)
         return false;
     if (ch->rx && me->canceled && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
@@ -3266,19 +3306,19 @@ struct packet {
     uint8_t             bytes[SYS_MSG_MAX];
 };
 
-static bool packet_fits(const struct channel* ch, const struct sys_event* e) {
-    return ch->duplex && e->size <= SYS_MSG_MAX && e->ncaps <= 1
+static bool packet_fits(struct source from, const struct sys_event* e) {
+    return from.duplex && e->size <= SYS_MSG_MAX && e->ncaps <= 1
         && (!e->ncaps || hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) >= 0);
 }
 
 int64_t app_recv_packet(int64_t h, struct packet* dst) {
-    struct channel*  ch = channel_of(h, RX);
+    struct source    from = incoming(h);
     struct sys_event e;
-    if (ch && ch->size) /* sent whole within the cell */
+    if (from.size) /* sent whole within the cell */
         return app_fixed_recv(h, dst, sizeof *dst);
     memset(dst, 0, sizeof *dst);
     while (receive(h, &e)) {
-        if (packet_fits(ch, &e)) {
+        if (packet_fits(from, &e)) {
             dst->size = e.size;
             if (e.ncaps) {
                 dst->gift.tag = 1;
@@ -3355,14 +3395,13 @@ bool app_check(
  * check as it imports them, so the two must agree. */
 static bool admissible(struct offer a) {
     const struct expected* x = a.expected;
-    struct channel*        ch = channel_of(a.h, RX);
     struct sys_event*      e = (struct sys_event*)a.word;
     uint16_t               fields[MESSAGE_FIELDS];
     bool                   ok;
     if (x->type == EXPECT_PACKET)
-        ok = packet_fits(ch, e);
+        ok = packet_fits(a.from, e);
     else if (x->size) {
-        if (ch->replica)
+        if (a.from.replica)
             replica_message(e, x->size);
         ok = message_fields(fields, e, x->size, x->lo, x->hi, x->table) >= 0
           && (!x->schema
@@ -3393,10 +3432,10 @@ static int64_t recv_wire(
     uint32_t             type) {
     struct sys_event e;
     uint16_t         fields[MESSAGE_FIELDS];
-    struct channel*  ch = channel_of(h, RX);
+    struct source    from = incoming(h);
     bool             admitted = tasks[current].selected != 0;
     while (receive(h, &e)) {
-        if (ch->replica && !admitted)
+        if (from.replica && !admitted)
             replica_message(&e, size);
         int count = message_fields(fields, &e, size, lo, hi, table != NULL);
         if (count < 0
@@ -3412,7 +3451,7 @@ static int64_t recv_wire(
         for (int i = 0; i < count; ++i) {
             uint32_t k = fields[i] & 3;
             int64_t  value = k == 3 ? (int64_t)e.caps[i] : import_end(e.caps[i], k == 1 ? TX : RX);
-            if (ch->replica && k == 2)
+            if (from.replica && k == 2)
                 app_replica_adapt(value);
             memcpy(dst + (fields[i] & ~7u), &value, sizeof value);
         }
@@ -3430,8 +3469,7 @@ int64_t app_recv_typed(
     uint64_t       hi,
     const uint8_t* schema,
     uint32_t       len) {
-    struct channel* ch = channel_of(h, RX);
-    if (ch && ch->size)
+    if (incoming(h).size)
         return app_fixed_recv(h, dst, size);
     return recv_wire(h, dst, size, lo, hi, schema, len, NULL, 0);
 }
@@ -3445,14 +3483,14 @@ int64_t app_recv_packed(
     uint32_t             len,
     const struct layout* table,
     uint32_t             type) {
-    uint32_t        size = app_holder_size(table, type);
-    struct channel* ch = channel_of(h, RX);
-    cell_assert(ch && table);
-    if (ch->size) {
+    uint32_t size = app_holder_size(table, type);
+    uint32_t local = incoming(h).size;
+    cell_assert(table);
+    if (local) {
         cell_assert(!lo && !hi);
         uint64_t data[1 + SYS_MSG_MAX / 8];
-        cell_assert(ch->size == PACKED_SIZE || ch->size == ARRAY_SIZE);
-        if (!app_fixed_recv(h, data, ch->size))
+        cell_assert(local == PACKED_SIZE || local == ARRAY_SIZE);
+        if (!app_fixed_recv(h, data, local))
             return 0;
         cell_assert(
             app_decode(schema, len, (const uint8_t*)(data + 1), data[0], dst, size, table, type));
@@ -3462,12 +3500,10 @@ int64_t app_recv_packed(
 }
 
 int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
-    struct channel* ch = channel_of(h, RX);
-    if (ch && !ch->rx && !ch->size && size == 8 && lo >= 1 && lo <= 3 && !hi) {
+    if (incoming(h).local && size == 8 && lo >= 1 && lo <= 3 && !hi) {
         struct task* me = &tasks[current];
         if (!me->selected)
             return app_recv(h, (uint64_t*)dst);
-        cell_assert(me->selected == h);
         me->selected = 0;
         if (me->accepted)
             memcpy(dst, &me->word, 8);
@@ -3527,10 +3563,10 @@ int64_t app_send_bytes(int64_t h, const uint64_t* src, int64_t next) {
 }
 
 int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
-    struct channel* ch = channel_of(h, RX);
-    if (ch && ch->size == SIZED_SIZE)
+    uint32_t local = incoming(h).size;
+    if (local == SIZED_SIZE)
         return app_recv_sized(h, dst, 8);
-    if (ch && ch->size == ARRAY_SIZE) {
+    if (local == ARRAY_SIZE) {
         *dst = 0;
         return app_fixed_recv(h, dst, ARRAY_SIZE);
     }
