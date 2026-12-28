@@ -1,6 +1,6 @@
-# Pi 5 selector to interactive Home
+# 2026-12-27, Pi 5 selector, time to interactive Home
 
-Dec 27, 2026. G4 foundation rollback and M7 acceptance 10. On the
+G4 foundation rollback and M7 acceptance 10. On the
 [shared installation](pi5-cold-rollback.md), how much time does the
 selector add before Garden's kernel starts? Can the matching desktop
 respond to a keyboard shortcut after a protected boot?
