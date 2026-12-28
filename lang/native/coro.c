@@ -202,8 +202,12 @@ static uint32_t earliest(void) {
     return first;
 }
 
-/* Turns since the last look at the clock, while some task sleeps. */
-enum { CLOCK_EVERY = 16 };
+/* Turns since the last look at the clock, while some task sleeps. A look
+ * is an exit of over a microsecond, which 16 turns made most of a private
+ * exchange. With 256 a timer beside 50 us of work a turn was 13 ms late
+ * (docs/measurements/native-turns.md). The count must not follow the time,
+ * so that a simulated run repeats itself (docs/sim.md). */
+enum { CLOCK_EVERY = 64 };
 static uint32_t unclocked;
 
 static void wake_due(int64_t now) {
