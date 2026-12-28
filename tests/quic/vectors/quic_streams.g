@@ -125,6 +125,26 @@ fn flow = {
   assert !st.slots[0].used && !std.quic.streams.needed st r
 }
 
+-- A peer may reset after its FIN while it waits for ACKs. Once every
+-- byte is read, that cannot take back the end. Without the FIN it can.
+fn latereset = {
+  start ()
+  assert std.quic.streams.open st == 0
+  assert payload 0 0 "hello" true
+  assert same (std.quic.streams.read st 0).bytes "hello"
+  assert control 4 0 55 5
+  assert (std.quic.streams.read st 0).status == std.quic.Eof
+  assert control 4 0 55 5
+  assert (std.quic.streams.read st 0).status == std.quic.Eof
+
+  start ()
+  assert std.quic.streams.open st == 0
+  assert payload 0 0 "hello" false
+  assert same (std.quic.streams.read st 0).bytes "hello"
+  assert control 4 0 55 5
+  assert (std.quic.streams.read st 0).status == std.quic.StreamReset
+}
+
 -- Send MAX_DATA before a batch fills if other streams leave only
 -- one window free. Even one byte must be returned at the limit.
 fn credit = {
@@ -288,6 +308,7 @@ fn main = {
   isolation ()
   unidirectional ()
   delivery ()
+  latereset ()
   flow ()
   credit ()
   sendwindow ()
