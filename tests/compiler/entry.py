@@ -2366,6 +2366,7 @@ fn main = {
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
         ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
+        ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         *tasks,
     ]:
@@ -2579,6 +2580,25 @@ fn main = {
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
                           "never_arm": b"11 1\n12 1\n12 1\n12 1\n13 1\n14 1\n15 1\n16 1\n16 1\n17 1\n18 1\n",
+                          "inline_returns": b"inline: 4 12 6\n"
+                                            b"1 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"1 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"1 a record 710204 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"1 texts 706, by view 1006 all changed one to this\n"
+                                            b"1 in a chain 5033, before a push 102210133\n"
+                                            b"1 chosen 410221210221, returned 100 left 210221\n"
+                                            b"2 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"2 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"2 a record 710225 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"2 texts 706, by view 1006 all changed one to this\n"
+                                            b"2 in a chain 5033, before a push 102220233\n"
+                                            b"2 chosen 41020233, returned 4102220233 left 220222\n"
+                                            b"4 written 5004 5044 5002, by view 6004 6044 6002 left 102\n"
+                                            b"4 beside a ref 81048002, a view 4049002, itself 11041304\n"
+                                            b"4 a record 710524 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"4 texts 701, by view 1001 all changed one to this\n"
+                                            b"4 in a chain 5044, before a push 404240444\n"
+                                            b"4 chosen 4104240224, returned 4133240224 left 240224\n",
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
