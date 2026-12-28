@@ -294,6 +294,9 @@ fn release s ref State, index int = {
   collect s index
 }
 
+-- Take STREAM data, or a RESET's final size. A reset after every byte up
+-- to the final size is consumed has nothing left to interrupt, so it is
+-- ignored: RFC 9000 section 3.2, "Data Read".
 fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -> int = {
   if offset < 0 || data.len > MAXIMUM - offset then return errors.FRAME_ENCODING
   let end = offset + data.len
@@ -302,6 +305,7 @@ fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -
   if end > p.rxlimit then return errors.FLOW_CONTROL
   let growth = maximum 0 (end - p.highest)
   if growth > s.recvlimit - s.recvbytes then return errors.FLOW_CONTROL
+  if reset && p.final == p.base then return 0
   let rx = ref received[s.bank][index]
   let start = minimum data.len (maximum 0 (p.base - offset))
   if !reset && !p.canceled && !p.peerreset then {
