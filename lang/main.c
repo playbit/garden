@@ -117,7 +117,8 @@ enum command {
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program [requirements] | lang check dir [program] | "
+        "usage: lang build dir program [requirements] | "
+        "lang check dir [program [requirements]] | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
@@ -568,7 +569,12 @@ static int requirements(struct checker* ck, const char* path) {
     char hash[65], type[65], name[DEF_STR_MAX];
     graph_hex(ck->program_hash[ck->root], hash);
     graph_hex(boot, type);
-    fprintf(f, "%s %s\n", hash, type);
+    /* Whether its one store is written, as emit.c declares it. A table of
+     * named stores carries the rights of each. */
+    int writer = ck->raw_store;
+    for (uint32_t i = 0; i < ck->prog_count; i++)
+        writer |= ck->defs[ck->prog[i]].kind == D_PERSIST;
+    fprintf(f, "%s %s %d\n", hash, type, ck->storage_count == 1 && writer);
     _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
     uint32_t* targets = (void*)(ck + 1);
     uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
@@ -601,7 +607,7 @@ int main(int argc, char** argv) {
         return blob_main(argv[2]);
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
-    bool deps = argc == 5 && !strcmp(argv[1], "build");
+    bool deps = argc == 5 && (!strcmp(argv[1], "build") || !strcmp(argv[1], "check"));
     if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
         return usage();
     }
