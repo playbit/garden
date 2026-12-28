@@ -1938,6 +1938,7 @@ fn discover_start tree ref types.Source, t ref types.Table, inferred slice u32, 
 
 -- An explicit Some around a buffer reference lends the header, just
 -- as call_operands does for an implicit one.
+-- An arm that encodes writes to the binding of its branch.
 fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -2127,7 +2128,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
           if kind == types.Array && encoding tree n && u32 id != initializer then {
             if initializing then return "unsupported array in initializer"
-            let home = take_stack scopes[0..open] TEMPORARY active need
+            let home = if targets[id] != 0 then targets[id] | ADDRESS else take_stack scopes[0..open] TEMPORARY active need
             if home == 0 then return "data stack capacity"
             push writes Write { u32 id, home }
           }
@@ -7449,7 +7450,7 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
     if tree.refs[int head.token] != 0 then {
       arms[pending] = a
       pending = pending + 1
-    } else if lex.same (types.spelling tree head) "buffer" then targets[int a.node] = home else return -1
+    } else if encoding tree leaf || lex.same (types.spelling tree head) "buffer" then targets[int a.node] = home else return -1
   }
   pending
 }
