@@ -82,6 +82,7 @@ def qualify(model_dir, scanners):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
     page_source = "type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nfn page n int -> ref Row = ref rows[n]\n"
+    grown = "type E = rec m buffer int\nglobal g E\nfn put e ref int, n int = { e = n }\nfn main = { push g.m 1; "
     forward = ('fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
                'try send tx (Some out); drop tx; for v in rx { let tx2, rx2 = channel opt wchan int')
     closed = '; drop rx2 }; select { recv input _ => {}; default => panic "open" } }'
@@ -2210,6 +2211,11 @@ def qualify(model_dir, scanners):
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
          "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        # The rest of the form holds a reference into the buffer that a later argument or the loop's body replaces.
+        (grown + "put (ref g.m[0]) (0 + { g.m = buffer int; 1 }) }", 22, 2),
+        (grown + "let r = ref g; put (ref r.m[0]) (0 + { r.m = buffer int; 1 }) }", 22, 3),
+        (grown + "let r = ref g; put (ref g.m[0]) (0 + { r.m = buffer int; 1 }) }", 22, 3),
+        (grown + "let r = ref g; for z in r.m[0..1] { r.m = buffer int; print z } }", 22, 3),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)

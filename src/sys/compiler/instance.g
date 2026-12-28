@@ -2895,16 +2895,20 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
   let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
-  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
-    let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
-    global_shrink t tree locals destination.loan 0 0 held 0 through false
-    if !resized && t.recording_body then t.loans[t.loans.len - 1].live = 0
-  }
-  let replaces_handle = types.recovering t && parameter && contains t tree value Handles
   var read_out = false
   if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
   }
+  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+    let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
+    if resized && !read_out && through != 0 then {
+      let site = loan t { source = destination.loan, checked_place = destination.token, statement = t.statement }
+      push t.uses (use_site site value LoanCheck)
+    }
+    global_shrink t tree locals destination.loan 0 0 held 0 through false
+    if !resized && t.recording_body then t.loans[t.loans.len - 1].live = 0
+  }
+  let replaces_handle = types.recovering t && parameter && contains t tree value Handles
   if !read_out && !reference t value && (resized || replaces_handle) then {
     let before = t.uses.len
     let dst = tree.nodes[int destination.token]
@@ -6396,7 +6400,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
           if frame.mark != 0 && types.recovering t then moves.overwrite t tree stack[0..depth] locals[frame.mark - 1]
-          assign t tree locals[0..count] frame.mark frame.param value access frame.access (if tree.nodes[int n.a].kind == parse.Name then frame.held else frame.prior_hold) n.b
+          assign t tree locals[0..count] frame.mark frame.param value access frame.access (if tree.nodes[int n.a].kind == parse.Name || !types.recovering t then frame.held else frame.prior_hold) n.b
           dropped = rebind tree n.a locals[0..count] frame.mark peer dropped
           access = Access { }
           value = types.intern t types.Unit 0 0
