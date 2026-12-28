@@ -779,7 +779,7 @@ fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree r
 fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, catalog ref ssa.source.Catalog, payload u32 -> str = {
   let row = t.layouts[int payload]
   if row.state < placement.COMPLETE || row.shape > placement.HELD || row.size == 0 || row.size > 4000 then return "unsupported application entry"
-  if row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported application entry"
+  if row.flags & (placement.REFERENCE | placement.OBJECT) != 0 then return "unsupported application entry"
   if row.shape == placement.HELD then {
     imports.message_type = ssa.source.remember catalog t payload
     if imports.message_type < layout.FIRST then return "missing entry descriptor"
@@ -900,7 +900,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let param = t.items[int signature.a]
     let arg = instance.outer t param.a
     if param.b != 0 then return "unsupported application entry"
-    if input.scalar (source.scalar arg.kind) || arg.kind == types.Program || arg.kind == types.Optional && (instance.outer t arg.a).kind == types.Program || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
+    if input.scalar (source.scalar arg.kind) || arg.kind == types.Program || source.optional_handle t arg || arg.kind == types.Named && tree.nodes[int tree.nodes[int arg.a].a].kind == parse.Record then {
       payload = arg.plain
     } else if arg.kind != types.Array || (instance.outer t arg.a).kind != types.Byte then return "unsupported application entry"
   }
@@ -1014,7 +1014,10 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.statements = statements
   imports.builtin = catalog.builtin
   imports.programs = programs
-  if catalog.launcher != 0 then imports.spawnprog = object.symbol obj "app_program"
+  if catalog.launcher != 0 then {
+    imports.spawnprog = object.symbol obj "app_program"
+    imports.checkpacked = object.symbol obj "app_check_packed"
+  }
   device_symbols obj imports.builtin[0..imports.builtin.len]
   inventory_symbols obj imports.builtin[0..imports.builtin.len]
   if catalog.records then {

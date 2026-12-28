@@ -183,6 +183,7 @@ type Imports = rec
   tuple_part int,
   programs slice hash.Identity,
   spawnprog int,
+  checkpacked int,
   statements slice u32,
   roots int,
   snapshot int,
@@ -2805,10 +2806,13 @@ fn value_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
 -- The tag takes the first word of an optional grant.
 fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32, slots ref arr input.MESSAGE_FIELDS int, boot bool, checked ref bool -> int = {
   let root = instance.outer t record
-  if boot && (root.kind == types.Program || root.kind == types.Optional && (instance.outer t root.a).kind == types.Program) then {
+  if boot && (root.kind == types.Program || optional_handle t root) then {
     let optional = root.kind == types.Optional
-    slots[0] = if optional then 8 + 4 + 3 else 3
-    return input.tasks.PROGRAM_BITS + 16 * (if optional then 7 else 3) + 4
+    let field = if optional then instance.outer t root.a else root
+    let role = handle_role field
+    if role == 3 && !memory_handle field && field.kind != types.Program then return 0
+    slots[0] = role + (if optional then 8 + 4 else 0)
+    return 4 + 16 * role + (if field.kind == types.Program then input.tasks.PROGRAM_BITS else 0)
   }
   var path = arr 64 Cleanup
   var depth = 1
@@ -3587,7 +3591,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       }
       let origin = tree.nodes[int stack[consumer].node]
       let store = resolve.invocation tree.nodes origin
-      if (origin.kind == parse.Prefix && origin.flags == 1 && n.next == 0 || store.kind == parse.Let && store.b == id) && writes[int id] != BORROW_HANDLE then {
+      if (origin.kind == parse.Prefix && (origin.flags == 1 || origin.flags == 3) && n.next == 0 || store.kind == parse.Let && store.b == id) && writes[int id] != BORROW_HANDLE then {
         put s s.path.slots[local]
         s.path.slots[local + input.LOCALS] = emit f s { op = CONST, ty = BOOL }
         return ""
@@ -4657,6 +4661,27 @@ fn admission f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   ""
 }
 
+-- The links of a program's argument land in the argument. The strings of
+-- a held record follow it in the message, so that one is packed first.
+fn check_message f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, item types.Type -> str = {
+  if owns_fields t item then return "unsupported linked message"
+  let row = t.layouts[int item.plain]
+  let value = s.stack[s.count - 1]
+  let why = schema_literal f s pool tree t item.plain false
+  if why.len != 0 then return why
+  put s (aggregate.literal f s (int row.size))
+  if row.shape == placement.HELD then {
+    let descriptor = int imports.descriptors[int item.plain]
+    if descriptor < layout.FIRST then return "missing program descriptor"
+    put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
+    put s (aggregate.literal f s descriptor)
+    if !invoke f s imports.checkpacked 5 BOOL then return "link check capacity"
+  } else if !invoke f s imports.builtin[input.CHECK_LINKS] 3 BOOL then return "link check capacity"
+  guard f s (take s) true 104
+  put s value
+  ""
+}
+
 -- Target, independently checked interface and one argument, in that
 -- order. The application runtime consumes the arguments on refusal too.
 -- sys_cell_spawn uses a 32-byte boot digest and a 64-byte
@@ -4714,7 +4739,7 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
     putwide s (emit f s { op = DATA, ty = PTR, imm = pool.n }) (aggregate.literal f s size)
     pool.n = pool.n + size
     depth = instance.save stack (copy depth) Step { step.node, 2 }
-    if call.b != 0 then depth = instance.save stack (copy depth) Step { call.b, 0 }
+    if call.b != 0 then depth = schedule_value t inferred stack (copy depth) call.b item.plain
     return ""
   }
   var slots = arr input.MESSAGE_FIELDS int
@@ -4725,12 +4750,16 @@ fn start_program f ref Func, s ref Builder, imports ref Imports, pool ref Pool, 
     direction = 4
     let value = take s
     put s (bind_scalar f s value ADDRESS)
-  } else if item.kind == types.Named then {
+  } else if item.kind == types.Named || optional_handle t item then {
     let row = t.layouts[int item.plain]
-    if row.shape > placement.HELD || row.size == 0 || row.size > 4000 || row.flags & (placement.REFERENCE | placement.LINK | placement.OBJECT) != 0 then return "unsupported program message"
+    if row.shape > placement.HELD || row.size == 0 || row.size > 4000 || row.flags & (placement.REFERENCE | placement.OBJECT) != 0 then return "unsupported program message"
     width = int row.size
     direction = 4
-    if owns_fields t item then {
+    if row.flags & placement.LINK != 0 then {
+      let why = check_message f s imports pool tree t item
+      if why.len != 0 then return why
+    }
+    if message_owner t item then {
       var checked = false
       direction = attachments imports tree t item.plain slots true checked
       if direction == 0 then return "unsupported program attachments"

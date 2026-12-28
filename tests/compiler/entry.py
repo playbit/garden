@@ -48,6 +48,55 @@ def scalar_entries(tree):
     return requests
 
 
+def argument_entries(tree):
+    text = Path("tests/compiler/program_arguments.g").read_text()
+    (tree / "probe.g").write_text(text)
+    (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+    requests = {}
+    for name in ["main", *sorted(set(re.findall(r"spawn prog (\w+)", text)))]:
+        root, pack, _, _ = snapshot.freeze(tree, "probe." + name)
+        requests["argument_" + name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    return requests
+
+
+def argument_runs(home, arguments, images, target):
+    # C's programs and native ones start each other. Each pairing prints
+    # the same lines and stops at the same send.
+    tree = home / "tree"
+    tree.mkdir()
+    argument_entries(tree)
+    paths = {}
+    for name in arguments:
+        program = name.removeprefix("argument_")
+        for compiler in ("c", "native"):
+            out = home / compiler / program
+            out.mkdir(parents=True)
+            main = out / "main.c"
+            with main.open("wb") as f:
+                subprocess.run(["_build/lang", "build", tree, "probe." + program, out / "app.deps"], stdout=f, check=True)
+            paths[compiler, program] = out / "app.bin"
+            if compiler == "c":
+                subprocess.run(["_build/app-backend", "--direct", "_build/app.env", main, out], check=True)
+            else:
+                paths[compiler, program].write_bytes(images[name, target])
+    lines = suite.markers(Path("tests/compiler/program_arguments.g"), "run")
+    for caller in ("c", "native"):
+        for callee in ("c", "native"):
+            parent = paths[caller, "main"]
+            args = ["python3", "tools/selection.py", "0", parent]
+            for (compiler, program), path in paths.items():
+                if compiler == callee and program != "main":
+                    args.extend(["--bind", f"probe.{program}={path}"])
+            choice = subprocess.check_output(args, text=True).strip()
+            log = subprocess.run(["./run.sh", "incognito=1", choice, parent], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=90).stdout.decode(errors="replace").replace("\r\n", "\n")
+            at = -1
+            for line in lines:
+                at = log.find(line + "\n", at + 1)
+                assert at >= 0, (caller, callee, line, log[-3000:])
+            assert log.count(": fault:") == 1 and "never\n" not in log, log[-3000:]
+
+
 def main(scanners=lex.main):
     subprocess.run([*source.MAKE, "guest-input", test.BUILD / "snapshot", test.BUILD / "export"], check=True)
     subprocess.run([*source.MAKE, "TARGET=web", "guest-input"], check=True)
@@ -2276,7 +2325,9 @@ fn main = {
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
+        arguments = argument_entries(Path(tmp))
         source_cases.update(scalars)
+        source_cases.update(arguments)
     # Each turn replaces a waiting task, more often than a cell has
     # coroutines. The old one must be canceled and the new one must run.
     tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
@@ -2523,6 +2574,10 @@ fn main = {
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
+        argument_runs(home, arguments, images, profiles[0][0])
+        for name in arguments:
+            del source_cases[name]
+        print("program arguments passed between both compilers")
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
