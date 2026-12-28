@@ -410,7 +410,6 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 }
 
 -- G forbids recursion. The sum bounds every direct call chain.
--- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
@@ -433,7 +432,8 @@ type Usage = rec
 -- the next and each channel whose queue does. lang/co.h allows 127
 -- tasks and 96 channels, at 80 and 208 bytes: 30,768 bytes with the
 -- frames around them. The next deepest, 25,440 bytes, is a receive
--- that applies a replicated batch to the cell's store.
+-- that applies a replicated batch to the cell's store. The compiler
+-- refuses a message that owns a task, which would need 35,168.
 const RUNTIME_STACK int = 32 * 1024
 
 -- The checked call graph is acyclic. Walk it in postorder, recording
