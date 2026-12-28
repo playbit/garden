@@ -3,6 +3,8 @@
 extern const uint8_t sdk[], sdk_end[], page[], page_end[], target[];
 void                 native_main(const struct sys_boot_info*);
 
+/* writer is 0 or 1 from Source. With 2 the caller checks the program's
+ * writer interface itself (tools/native-build.py). */
 struct native_request {
     uint8_t           target[34], kind, writer;
     uint32_t          size, runtime, objects;

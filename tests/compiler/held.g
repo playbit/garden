@@ -28,7 +28,21 @@ fn reset scratch ref Scratch, label int = { scratch = Scratch { label = label } 
 
 type Event = rec command opt arr byte
 
+type Rest = rec text str, count int
+global line Rest
+
+-- A record built over itself reads its own old text.
+fn shorten = {
+  var rest = Rest { text = "word and the remaining text of the line" }
+  rest = Rest { text = rest.text[5..rest.text.len], count = 1 }
+  assert rest.text.len == 34 && rest.text[0] == 97 && rest.text[33] == 101
+  line = Rest { text = "word and the remaining text of the line" }
+  line = Rest { text = line.text[5..line.text.len], count = 1 }
+  assert line.text.len == 34 && line.text[0] == 97 && line.text[33] == 101
+}
+
 fn main = {
+  shorten ()
   var event = Event { }
   let message = Some (copy "ok")
   event.command = Some (try message)
