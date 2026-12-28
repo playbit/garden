@@ -20,6 +20,7 @@ fn main = {
   gifts ()
   lost ()
   kinds ()
+  waited ()
   leave ()
   print "ride_cases: ok\n"
 }
@@ -133,6 +134,72 @@ fn closed = {
   try send gate 1
 }
 
+type One = rec n int
+type Two = rec n int, m int
+type End = rec n int, back wchan int
+
+-- The first reply on a channel arrives inside the send's doorbell while
+-- another coroutine waits in a select. How to keep it is known only at the
+-- receive. A channel that takes the place of a finished one must not show
+-- the old one's message.
+fn waited = {
+  let stop, done = channel int
+  let w = spawn coro chooser done
+  yield ()
+  for v in 1..4 {
+    let q, qr = channel int
+    let r, rr = channel One
+    let _ = try spawn cell ones qr r
+    try send q v
+    let x = try recv rr
+    assert x.n == v
+  }
+  let q, qr = channel int
+  let r, rr = channel Two
+  let _ = try spawn cell twos qr r
+  try send q 5
+  let two = try recv rr
+  assert two.n == 5 && two.m == 10
+  let a, ar = channel int
+  let b, br = channel End
+  let _ = try spawn cell ends ar b
+  try send a 6
+  let end = try recv br
+  try send end.back 3
+  assert end.n == 6
+  let again = try recv br
+  assert again.n == 3
+  let c, cr = channel int
+  let d, dr = channel arr byte
+  let _ = try spawn cell letters cr d
+  try send c 7
+  let text = try recv dr
+  assert text.len == 7 && text[6] == 103
+  try send stop 1
+  assert try await w == 1
+}
+
+fn chooser done rchan int -> int = select {
+  recv done v => try v
+  until (monotime () + 20sec) => -1
+}
+
+fn ones q rchan int, r wchan One = { for v in q { try send r One { v } } }
+
+fn twos q rchan int, r wchan Two = { for v in q { try send r Two { v, v * 2 } } }
+
+fn ends q rchan int, r wchan End = {
+  for v in q {
+    let back, heard = channel int
+    try send r End { v, back }
+    let n = try recv heard
+    let spare, _ = channel int
+    try send r End { n, spare }
+  }
+}
+
+fn letters q rchan int, r wchan arr byte = { for v in q { try send r (copy "abcdefghi"[0..v]) } }
+
 fn leaver q rchan int, r wchan int, open rchan int = {
   pause 30
   drop q
@@ -212,8 +279,14 @@ fn pairs q rchan int, r wchan int = {
 }
 
 -- The first reply arrives while a select that waits for it takes its other
--- arm, so the runtime keeps it. The second request gets no reply.
+-- arm, so the runtime keeps it. The second request gets no reply. On a
+-- busy machine the reply can win before main goes on, so try again then.
 fn kept = {
+  for _ in 0..50 { if keeps () then return }
+  panic "the reply always came first\n"
+}
+
+fn keeps -> bool = {
   let q, qr = channel int
   let r, rr = channel int
   let _ = try spawn cell once qr r
@@ -222,10 +295,11 @@ fn kept = {
   yield ()
   try send q 4
   pause 5
-  try send open 1
-  assert try await chosen == 1
+  if !(send open 1) then return false
+  if try await chosen == 0 then return false
   try send q 5
   assert try recv rr == 8
+  true
 }
 
 fn choose r rchan int, gate rchan int -> int = select {
@@ -234,7 +308,9 @@ fn choose r rchan int, gate rchan int -> int = select {
 }
 
 fn once q rchan int, r wchan int = {
-  try send r (try recv q * 2)
+  let n = try recv q
+  pause 1
+  try send r (n * 2)
   for _ in q { }
 }
 
