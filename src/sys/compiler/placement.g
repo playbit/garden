@@ -107,6 +107,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
         if !types.collect t then return 0
       }
       if item.shape == GROW && v.value.shape == GROW then types.detail t 26 "multiple growable parts" 0 0 v.id
+      if item.parts != 0 then types.detail t 26 "variable-size tuple field" 0 0 v.id
       if item.shape > v.value.shape then v.value.shape = item.shape
       if item.alignment > v.alignment then v.alignment = item.alignment
       v.value.flags = v.value.flags | item.flags

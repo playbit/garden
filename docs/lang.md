@@ -227,8 +227,8 @@ parentheses: `channel (Pair int str) 4`, `decode (Box int) bytes`.
 
 Elements of arrays and buffers must be fixed-size. A tuple with a
 variable-size field needs separate backing for that field. Using it as an
-array, buffer or slice element is `E026`, including under an option.
-A record or variant
+array, buffer or slice element is `E026`, including under an option, and so
+is using it as a field of a record or variant. A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
 the aarch64 C ABI with natural alignment and padding. The checker represents
