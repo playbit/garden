@@ -623,7 +623,7 @@ def prepare(name, cases):
 
 def control(name):
     path = OUT / (name + ".control")
-    subprocess.run([*hello.MAKE, f"NATIVE_OBJ={path}.o", "NATIVE_CONTROL=1", "native-link"], check=True, capture_output=True)
+    subprocess.run([*hello.MAKE, f"NATIVE_OBJ={path}.o", "NATIVE_CONTROL=1", "native-link"], check=True)
     subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", f"{path}.elf", f"{path}.bin"], check=True)
     return Path(f"{path}.bin").read_bytes()
 
@@ -743,7 +743,7 @@ def main():
             compare(peer, *waiting.popleft())
 
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, runtime.instance(Path(tmp)) as (_, console, garden, _, push), \
-            ThreadPoolExecutor(4) as pool:
+            ThreadPoolExecutor(1) as pool:  # two makes at once can remake one file
         test.session(qualify, parent=args.driver, batch=True)
     print(f"{ran} of {done} cases from seed {args.seed} ran in {time.monotonic() - began:.0f} s, {len(failed)} failed")
     for what, counts in ("C refused", unchecked), ("native G refused", refusals):
