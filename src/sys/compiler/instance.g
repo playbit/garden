@@ -2892,12 +2892,14 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if types.recovering t && !reference t value && contains t tree value Handles then {
     holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
   }
-  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
-    global_shrink t tree locals destination.loan 0 0 held 0 (u16 slot) false
-  }
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
   let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
+  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+    let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
+    global_shrink t tree locals destination.loan 0 0 held 0 through false
+    if !resized && t.recording_body then t.loans[t.loans.len - 1].live = 0
+  }
   let replaces_handle = types.recovering t && parameter && contains t tree value Handles
   var read_out = false
   if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
