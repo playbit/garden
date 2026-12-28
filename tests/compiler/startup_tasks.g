@@ -8,6 +8,15 @@
 -- run: closed over 9
 -- run: last 299 4096
 -- run: waited 202 9
+-- run: late 2 true
+-- run: late 1 false
+-- run: number 60
+-- run: late 2 true
+-- run: late 1 false
+-- run: bytes 8
+-- run: late 2 true
+-- run: late 1 false
+-- run: port 4
 -- A global's initializer can start a task. The tasks run before the entry,
 -- in every cell of the program, and their handles stay in the globals.
 type Big = rec a arr 12 int, n int
@@ -98,6 +107,36 @@ fn wait n int -> int = {
   if let v = await shared then return n * 100 + v
   n
 }
+fn late n int -> int = {
+  if let _ = await shared then print "late " n " true\n" else print "late " n " false\n"
+  n
+}
+-- Give back the waiter that got nothing, with the task's slot free.
+fn outrun -> task int = {
+  shared = spawn coro slow 2
+  let early = spawn coro late 1
+  yield ()
+  let other = spawn coro late 2
+  assert try await other == 2
+  early
+}
+fn cancel waiter task int = {
+  for _ in 0..3 { yield () }
+  drop waiter
+  yield ()
+}
+fn number n int -> int = {
+  yield ()
+  n
+}
+fn bytes n int -> arr byte = {
+  yield ()
+  encode n
+}
+fn port tx wchan int -> Ends = {
+  yield ()
+  Ends { Some tx, None }
+}
 fn later -> int = try await next
 fn main = {
   print "main " ready " " count "\n"
@@ -133,4 +172,26 @@ fn main = {
   yield ()
   drop a
   print "waited " shown " " (try await c) "\n"
+  -- That slot can also hold a finished task of any type by then.
+  {
+    let waiter = outrun ()
+    let t = spawn coro number 60
+    cancel waiter
+    print "number " (try await t) "\n"
+  }
+  {
+    let waiter = outrun ()
+    let t = spawn coro bytes 60
+    cancel waiter
+    print "bytes " (try await t).len "\n"
+  }
+  {
+    let waiter = outrun ()
+    let tx, rx = channel int 1
+    let t = spawn coro port (clone tx)
+    cancel waiter
+    var made = try await t
+    if let own = made.tx then try send own 4
+    print "port " (try recv rx) "\n"
+  }
 }

@@ -2259,6 +2259,17 @@ def qualify(model_dir, scanners):
         ("global a arr byte\nfn main = { a = encode 5; let v = a[0..3]; a = encode 6; assert v[0] == 5 }", 22, 3),
         ("global a arr byte\nfn set = { a = encode 6 }\n"
          "fn main = { a = encode 5; let v = a[0..3]; set (); assert v[0] == 5 }", 22, 3),
+        # What a loop views stays in place until it is done.
+        ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { a = encode 6; assert b == 5 } }", 22, 2),
+        ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { if b == 5 then a = encode 6 } }", 22, 2),
+        # So does mapped memory, until its handle is replaced.
+        *((f"fn main = {{ var a = arr 2 opt cap Memory; a[0] = Some (try memcreate 4096); "
+           f"let v = try map int (try a[0]); {tail}; assert v[0] == 5 }}", 22, 4)
+          for tail in ("a = arr 2 opt cap Memory", "a[0] = None")),
+        ("global a arr 2 opt cap Memory\nfn main = { a[0] = Some (try memcreate 4096); "
+         "let v = try map int (try a[0]); a = arr 2 opt cap Memory; assert v[0] == 5 }", 22, 3),
+        ("fn set m ref cap Memory = { m = try memcreate 4096 }\nfn main = { var a = try memcreate 4096; "
+         "let v = try map int a; set (ref a); assert v[0] == 5 }", 22, 3),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
@@ -2280,6 +2291,9 @@ fn main = { assert (view { TAIL }) == 5 }"""
         *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
             "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
             "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
+            "let a = encode 5; if a.len == 5 then a else \"abc\"",
+            "let a = make 5; if a.len == 5 then { let b = make 6; b } else a",
+            "{ let n = 1; let _ = n; shared }", "if shared[0] == 0 then shared else shared",
             "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
         ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
          "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),

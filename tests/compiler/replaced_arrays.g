@@ -6,6 +6,7 @@
 -- run: records4 open5 closed open7 closed open closed open job 1 job 2
 -- run: blocks open open open closed closed open7 closed open closed open closed open3
 -- run: results open closed closed closed open closed open closed closed
+-- run: maps 4 5 4 9
 -- run: leaves1 closed closed open2 closed closed open3 closed
 -- run: 4 closed open
 -- run:  open
@@ -209,6 +210,42 @@ fn leaves = {
   print (shut 5) "\n"
 }
 
+-- A map ends before its memory is replaced. The reference that names the place
+-- can live on.
+type Page = rec memory opt cap Memory, size int
+global pages arr 2 Page
+
+fn filled n int -> cap Memory = {
+  let m = try memcreate 4096
+  let v = try map int m
+  v[0] = n
+  m
+}
+fn bump i int -> int = {
+  let p = ref pages[i]
+  let held = p.memory
+  let m = try held
+  let n = {
+    let v = try map int m
+    v[0] = v[0] + 1
+    v[0]
+  }
+  p.memory = Some m
+  p.size = p.size + 1
+  n
+}
+fn maps = {
+  pages[1].memory = Some (filled 3)
+  print " " (bump 1) " " (bump 1)
+  var a = arr 2 opt cap Memory
+  a[0] = Some (filled 1)
+  let own = filled 9
+  let v = try map int own
+  a = arr 2 opt cap Memory
+  pages[1] = Page { Some (filled 3), 0 }
+  print " " (bump 1) " " v[0] "\n"
+}
+
 fn main = {
   print "moves"
   moves ()
@@ -226,6 +263,8 @@ fn main = {
   blocks ()
   print "results"
   results ()
+  print "maps"
+  maps ()
   print "leaves"
   leaves ()
 }
