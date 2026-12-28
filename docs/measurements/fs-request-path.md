@@ -22,6 +22,8 @@ Revision `e03eeb59b`, with the compiler of `5f0aaab5d`.
 | `sys.text_editor.main` | 513,892 | 514,628 |
 
 The client of `tests/fs-wait.py` holds at most 10 data stacks with either.
+Home holds at most 15 in the settings test described below. A scratch runtime
+printed each new highest count.
 
 In C the same edit adds 19.5 MB to the 82 programs of 360 that change, and
 `sys.home.drawings.main` does not fit. `lang check` refuses the tree for
