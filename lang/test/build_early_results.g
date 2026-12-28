@@ -3,12 +3,13 @@
 -- run: a call's 1 9 8, a copy's 1 9 8, a field's 1 9 8, empty 7 9 8
 -- run: nested 1 9 8, returned from another's 1 9 8, in a branch 1 9 8, in an arm 1 9 8
 -- run: grown 1 5 of 201 9, records de 2 9, each time 0 9 1 9 2 9
--- run: across a wait 1 9 8, after another 3 9 8
+-- run: across a wait 1 9 8, after another 3 9 8, encoded 1 2 then 3 4
 -- A let or var keeps the buffer that a call with a block returns early, on a
 -- stack of its own as it does the value of the last expression. Bindings after
 -- it take over the stacks that the call's parameters and locals had
 -- (docs/lang.md 3, "Data stacks").
 type Row = rec n int, xs buffer int
+type Pair = rec a int, b int
 type Name = rec n int, s slice byte
 fn list n int -> buffer int = {
   var xs = buffer int
@@ -48,6 +49,10 @@ fn copied r ref buffer int, f (fn int -> int) -> buffer int = {
 fn field r ref Row, f (fn int -> int) -> buffer int = {
   if f 1 == 1 then return r.xs
   list 6
+}
+fn packed n int, f (fn int -> int) -> arr byte = {
+  if f n == 1 then return encode Pair { n, 2 }
+  encode Pair { 7, 8 }
 }
 fn empty f (fn int -> int) -> buffer int = {
   if f 1 == 1 then return buffer int
@@ -135,6 +140,15 @@ fn none = {
   push v 7
   see v w u
 }
+fn pair xs slice byte = if let p = decode Pair xs then print p.a " " p.b
+fn encoded = {
+  let v = packed 1 { it }
+  let w = encode Pair { 3, 4 }
+  print " "
+  pair v
+  print " then "
+  pair w
+}
 fn nested = {
   let v = inner (list 1) (list 3) { it }
   let w = list 9
@@ -213,5 +227,7 @@ fn main = {
   waits 1
   print ", after another"
   waits 5
+  print ", encoded"
+  encoded ()
   print "\n"
 }
