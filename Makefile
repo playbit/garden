@@ -334,8 +334,9 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 
 # Replicas of one project (docs/sim.md). The filesystem and its test program
 # are compiled for this Mac from the C that the compiler gives for a cell.
-# Channels that could leave the cell are the cell's own here, Mach-O has no
-# section for the binary's flags, and the C is built again only if it changed.
+# Channels that could leave the cell are the cell's own here and still carry
+# memory, Mach-O has no section for the binary's flags, and the C is built
+# again only if it changed.
 REPLICA_TREE := $(B)/replica-src
 REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
 $(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(B)/lang.ok $(FORMAT_G)
@@ -343,8 +344,10 @@ $(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(B)/lang.o
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(REPLICA_TREE)/; done
 	@ln -sfn "$(CURDIR)/$<" $(REPLICA_TREE)/tests/replica.g
 	@_build/lang build $(REPLICA_TREE) tests.replica.main > $(@D)/replica.cell.c
-	@sed -e 's/^\(G_RT int64_t g_chan_new(.*int bedrock) {\)$$/\1 bedrock = 0;/' $(@D)/replica.cell.c > $(@D)/replica.tmp
+	@sed -e 's/^\(G_RT int64_t g_chan_new(.*int bedrock) {\)$$/\1 bedrock = 0;/' \
+		-e '/d->kind != G_K_W && d->kind != G_K_R)$$/{n;s/goto refuse;/continue;/;}' $(@D)/replica.cell.c > $(@D)/replica.tmp
 	@grep -q 'int bedrock) { bedrock = 0;$$' $(@D)/replica.tmp
+	@grep -A1 'd->kind != G_K_W && d->kind != G_K_R)$$' $(@D)/replica.tmp | grep -q 'continue;'
 	@if cmp -s $(@D)/replica.tmp $(@D)/replica.c; then rm $(@D)/replica.tmp; else mv $(@D)/replica.tmp $(@D)/replica.c; fi
 	@touch $@
 $(B)/obj/replica.c: $(B)/obj/replica.c.stamp ;

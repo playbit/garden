@@ -2515,7 +2515,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "select_malformed"):
+    for name in ("held_stacks", "select_malformed", "await_results"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2712,7 +2712,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             if left == "ask":
                 assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
             if left == "compiler.grants":
-                assert "grants: GPU" in log and "grants: client" in log, log[-1600:]
+                assert "grants: GPU" in log and "grants: conversation" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]
@@ -2768,6 +2768,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "select_malformed": b"select_malformed: bool record handle text points bytes end word watched answers beside packets\n",
                           "compiler.sized": b"typed queues: 42\n",
                           "held_stacks": b"stacks: held\n",
+                          "await_results": b"".join(
+                              b"await_results: " + part + b"\n"
+                              for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
+                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",

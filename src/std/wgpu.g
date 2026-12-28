@@ -153,7 +153,7 @@ fn runsurface port cap Mailbox, body (fn ref Gpu, opt Surface) = {
 }
 
 -- Open a stream without a surface on a pair of handles, as the llm cell
--- does with its grant from init (cell/llm.h, LLM_GRANT_GPU).
+-- does with its grant from init (cell/llm.h).
 fn runon tx wchan Note, rx rchan Note, body (fn ref Gpu) = connect tx rx false { g => body g }
 
 -- Request a surface on a pair of handles, as the compositor does with

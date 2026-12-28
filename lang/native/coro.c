@@ -452,8 +452,8 @@ static struct task* task_of(int64_t h) {
 
 /* Storage for a task's value comes from the cell's free stacks. The
  * function below adds it to one set of the task's: kept for an argument,
- * until the body has placed it, or slots for the result, until an await has
- * copied it or the task is dropped. */
+ * until the body has placed it, or slots for the result, until an await
+ * takes or copies it or the task is dropped. */
 void* app_fill(uint64_t, const int64_t*, int64_t, int64_t, int64_t, const uint8_t*, uint64_t);
 void* app_place(const struct layout*, uint32_t, uint64_t, const void*, const uint8_t*, uint64_t);
 
@@ -687,51 +687,74 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-void* app_tuple_part(
-    uint64_t, const int64_t*, int64_t, uint64_t, int, int64_t*, const uint8_t*, uint64_t);
-
-int64_t app_await_parts(
-    int64_t        h,
-    void*          result,
-    int64_t        stride,
-    uint64_t       slots,
-    uint64_t       base,
-    const uint8_t* name,
-    uint64_t       where) {
+/* The awaiter waits for the task to end. NULL when there is no result to
+ * collect: an old handle, or the awaiter was canceled first. */
+static struct task* wait_task(int64_t h) {
     struct task* t = task_of(h);
+    if (!t || t->state == DONE)
+        return t;
+    struct task* me = &tasks[current];
+    if (me->canceled)
+        return NULL;
+    /* Coroutines can share a global's task. The last one gets the
+     * result, and the others stay asleep. */
+    t->awaiter = current;
+    me->state = AWAITING;
+    me->waiting = index_of(h);
+    dispatch();
+    /* If another one got it, the slot can hold a later task. */
+    return task_of(h) == t && t->state == DONE ? t : NULL;
+}
+
+void app_own(uint64_t place, const void* value);
+
+/* The result of a finished task is alone on its stacks (app_coro_done), so
+ * an await hands them to the awaiter's place and copies nothing. The task
+ * keeps them until then. 0 for None. */
+uint64_t app_await_take(int64_t h, uint64_t place, int64_t stride) {
+    struct task* t = wait_task(h);
     if (!t)
         return 0;
-    if (t->state != DONE) {
-        struct task* me = &tasks[current];
-        if (me->canceled)
-            return 0;
-        /* Coroutines can share a global's task. The last one gets the
-         * result, and the others stay asleep. */
-        t->awaiter = current;
-        me->state = AWAITING;
-        me->waiting = index_of(h);
-        dispatch();
-        /* If another one got it, the slot can hold a later task. */
-        if (task_of(h) != t || t->state != DONE)
-            return 0;
+    cell_assert(stride && stride == t->result_stride && t->slots && !(t->slots & (t->slots - 1)));
+    uint64_t value = t->word;
+    app_own(place, (const void*)(uintptr_t)value);
+    t->slots = 0;
+    finish_task(t);
+    return value;
+}
+
+/* A tuple's fixed part is copied, and each buffer or array in it goes to
+ * the next of the places that slots names, counted from base. */
+int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint64_t base) {
+    struct task* t = wait_task(h);
+    if (!t)
+        return 0;
+    cell_assert(stride < 0 && stride == t->result_stride && !t->holder);
+    memcpy(result, task_result(t), (size_t)-stride);
+    for (uint32_t i = 0; i < 8; i++) {
+        if (!t->strides[i])
+            continue;
+        cell_assert(slots != 0);
+        app_own(base + (uint32_t)__builtin_ctzll(slots), (const void*)(uintptr_t)t->header[i]);
+        slots &= slots - 1;
     }
+    cell_assert(!slots);
+    t->slots = 0;
+    finish_task(t);
+    return 1;
+}
+
+/* The result copied behind the tag of an option that the awaiter keeps. */
+int64_t app_await(int64_t h, void* result, int64_t stride) {
+    struct task* t = wait_task(h);
+    if (!t)
+        return 0;
     cell_assert(stride == t->result_stride);
     if (t->holder) {
-        app_assign(t->holder, -64 - stride, result, (const void*)(uintptr_t)t->word);
+        app_assign(t->holder, (uint32_t)(-64 - stride), result, (const void*)(uintptr_t)t->word);
     } else if (stride < 0) {
         size_t width = stride < -8192 ? (size_t)(-8192 - stride) : (size_t)-stride;
         memcpy(result, task_result(t), width);
-        for (uint32_t i = 0; i < 8; i++) {
-            if (!t->strides[i])
-                continue;
-            cell_assert(slots != 0);
-            uint32_t k = (uint32_t)__builtin_ctzll(slots);
-            slots &= slots - 1;
-            const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-            void* part = app_tuple_part(base + k, src, t->strides[i], 0, 1, NULL, name, where);
-            ((uint64_t*)result)[i] = (uintptr_t)part;
-        }
-        cell_assert(!slots);
     } else if (stride > 0) {
         const int64_t* src = (const int64_t*)(uintptr_t)t->word;
         app_stack_copy(result, src, *src, stride, 1);
@@ -739,10 +762,6 @@ int64_t app_await_parts(
         memcpy(result, &t->word, sizeof t->word);
     finish_task(t);
     return 1;
-}
-
-int64_t app_await(int64_t h, void* result, int64_t stride) {
-    return app_await_parts(h, result, stride, 0, 0, NULL, 0);
 }
 
 static void cancel(uint32_t id) {
