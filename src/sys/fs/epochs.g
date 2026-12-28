@@ -200,43 +200,12 @@ fn pending closes view Close, claims slice Member -> Outcome = {
   Waiting
 }
 
--- Drop the open edits that conflict and those built on them, then project
--- what is left.
-fn settle fs int, epoch std.fs.Digest, checked view Checked, past int, saves view Save, facts view resolver.Fact, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
-  var suspended = bitmap checked.len
-  for i in past..checked.len {
-    for j in checked[i].rivals {
-      mark suspended i
-      mark suspended j
-    }
-  }
-  var groups = buffer resolver.Group
-  var ready = buffer resolver.Admission
-  var admitted = buffer Key
-  var open = buffer Key
-  for n in 0..checked.len {
-    let entry = ref checked[n]
-    let s = ref saves[entry.slot]
-    if n >= past then {
-      push open s.key
-      var blocked = marked suspended n
-      for w in 0..entry.base.len { if entry.base[w] & suspended[w] != 0 then blocked = true }
-      if blocked then continue
-    }
-    push admitted s.key
-    push groups (group s)
-    push ready resolver.Ready
-  }
-  var work = resolver.Work { }
-  if !resolver.snapshot fs groups facts ready rows heads (ref work) then return Invalid
-  selection = Selection { epoch, admitted, open }
-  Applied
-}
-
 -- Waiting fences a close whose selected records are still in transit.
 -- Waiting and Invalid both leave the caller's last completed view intact.
 -- Closed choices are final. Within a close every selected pair
 -- must be consistent. Open peers are compared after validation.
+-- Drop the open edits that conflict and those built on them, then project
+-- what is left.
 fn project fs int, first std.fs.Digest, closes view Close, saves view Save, facts view resolver.Fact, includeopen bool, selection ref Selection, rows ref buffer resolver.Row, heads ref buffer resolver.Head -> Outcome = {
   var epoch = first
   var checked = buffer Checked
@@ -276,5 +245,32 @@ fn project fs int, first std.fs.Digest, closes view Close, saves view Save, fact
     }
     if e < closes.len then epoch = closes[e].head
   }
-  settle fs epoch checked past saves facts selection rows heads
+  var suspended = bitmap checked.len
+  for i in past..checked.len {
+    for j in checked[i].rivals {
+      mark suspended i
+      mark suspended j
+    }
+  }
+  var groups = buffer resolver.Group
+  var ready = buffer resolver.Admission
+  var admitted = buffer Key
+  var open = buffer Key
+  for n in 0..checked.len {
+    let entry = ref checked[n]
+    let s = ref saves[entry.slot]
+    if n >= past then {
+      push open s.key
+      var blocked = marked suspended n
+      for w in 0..entry.base.len { if entry.base[w] & suspended[w] != 0 then blocked = true }
+      if blocked then continue
+    }
+    push admitted s.key
+    push groups (group s)
+    push ready resolver.Ready
+  }
+  var work = resolver.Work { }
+  if !resolver.snapshot fs groups facts ready rows heads (ref work) then return Invalid
+  selection = Selection { epoch, admitted, open }
+  Applied
 }
