@@ -1923,14 +1923,22 @@ static bool admissible(struct offer);
  * reader watched by valid ends with None. */
 static int try_message(struct offer a) {
     struct channel* ch = channel_of(a.h, RX);
-    int             status;
-    while ((status = try_recv(a.h, &a.word)) == 1 && !admissible(a)) {
+    for (;;) {
+        bool had = ch && ch->stored;
+        int  status = try_recv(a.h, &a.word);
+        if (status != 1 || admissible(a))
+            return status;
+        /* This look brought the message in, and it is gone again. Take
+         * back what deliver counted for it, and nothing else, so that a
+         * peer which sends only these cannot keep the select from
+         * sleeping. */
+        if (!had)
+            --readiness;
         if (malformed(a.h))
             return 0;
         if (!ch->stored)
             return ch->closed ? 0 : -1;
     }
-    return status;
 }
 
 static int64_t choose(void) {
