@@ -247,8 +247,7 @@ fn maps = {
   print " " (bump 1) " " v[0]
   let all = ref a
   all[1] = Some (filled 6)
-  let last = try all[1]
-  let w = try map int last
+  let w = try map int (try all[1])
   var held = Held { filled 7, Page { None, 0 } }
   let x = try map int held.memory
   held.page.memory = Some (filled 5)
