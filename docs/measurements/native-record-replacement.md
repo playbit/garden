@@ -43,10 +43,12 @@ million of these assignments. A `ref`, a field and the C path already
 worked so.
 
 Three variables in the image's main programs are replaced this way. In
-`sys.fs`, accepting a membership event replaces a global `Candidate` with the
-event's bytes, up to 64 KiB, and a new policy replaces `selected`. Home's
-glyph shaping replaces `dots` when the font's weight changes. Services built
-through the C path already grow by as much.
+`sys.fs`, preparing a record of the membership archive replaces a global
+`Candidate` with the record's bytes, up to 64 KiB, and a new policy replaces
+`selected`. An archive holds at most 81 records, so those it keeps leave
+5 MB at most. One that is prepared and then dropped adds its bytes too.
+Home's glyph shaping replaces `dots` when the font's weight changes. Services
+built through the C path already grow by as much.
 
 ## The size
 
