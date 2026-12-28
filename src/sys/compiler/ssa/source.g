@@ -7096,7 +7096,13 @@ fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.S
     let frame = ref s.frames[s.top - i - 1]
     if !frame.inlined || frame.index != int id then continue
     if !release f s imports tree t locals frame.exit (capture_size t inferred[int id]) captures then return "inline cleanup"
-    settle_path f s t (instance.outer t inferred[int id]) writes[int id]
+    let ty = instance.outer t inferred[int id]
+    let home = int writes[int id]
+    if home > 0 && home <= input.STACKS && instance.stack_sequence ty.kind then {
+      let why = copy_choice f s imports t ty home (take s)
+      if why.len != 0 then return why
+    }
+    settle_path f s t ty writes[int id]
     inlinepath f s frame
     finish f s JUMP 0 0 0
     frame.breaks = s.path
@@ -7495,14 +7501,27 @@ fn binds_payload tree ref types.Source, n parse.Node -> bool = {
 -- binding of one retains it and every move out clears its live flag.
 fn owning_option t ref types.Table, item types.Type -> bool = optional_handle t item || optional_record t item || item.kind == types.Optional && (instance.outer t item.a).kind == types.Task
 
+-- Give home to each inlined call that node's last expression lies in and that
+-- can return early.
+fn return_home tree ref types.Source, writes ref buffer Write, node u32, home u32 = {
+  var id = node
+  while id != 0 && tree.nodes[int id].kind == parse.Block {
+    if tree.nodes[int id].d == id then push writes Write { id, home }
+    id = tree.nodes[int id].b
+    while id != 0 && tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
+  }
+}
+
 -- Collect sequence results of blocks and branches in reverse evaluation
 -- order. All of its calls copy to the same binding before leaving
 -- the arm, so later calls cannot overwrite the selected sequence.
+-- An early return from an inlined call copies there too (leave_inline).
 -- An arm that leaves control flow never initializes the binding.
 fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
   var branch = id
   var end = before
   loop {
+    return_home tree writes branch home
     branch = sequence_tail tree branch
     let n = tree.nodes[int branch]
     if n.kind == parse.Match then {
@@ -7530,6 +7549,7 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   var pending = before
   for i in before..end {
     if (instance.outer t inferred[int arms[i].node]).kind == types.Never then continue
+    return_home tree writes arms[i].node home
     let a = Write { sequence_tail tree arms[i].node, home }
     let leaf = types.operand tree a.node
     if leaf.kind == parse.Name then {

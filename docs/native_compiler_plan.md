@@ -871,7 +871,10 @@ original or take the stack it lies on. A record of a fixed size is copied when
 a slice of it is passed or its text printed. What an inlined call's parameter
 borrows keeps its stack until the statement that reads the call's result ends.
 [Inlined views](../lang/test/build_inlined_views.g) and
-[values](../tests/compiler/inlined_values.g) check each. Include a
+[values](../tests/compiler/inlined_values.g) check each. A binding's own stack
+takes the value from the call's last expression and from each early return
+(`return_home`), as [early results](../lang/test/build_early_results.g) checks.
+Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
 Include the [late validation](../tests/compiler/late.c)
