@@ -12,8 +12,10 @@
 -- Each place that takes a value of variable size as an opt and has no
 -- place of its own to build it in: a result of two, a call's results
 -- passed on, a branch, a block's result and return, a block's argument,
--- a generic one and a match. build_place_opt_kept.g has the places that do.
+-- a generic one and a match. A field, an array's element, a global and a
+-- started coroutine's argument have one.
 type Item = rec name str, n int
+type Pair = rec left opt Item, right opt Item
 fn take o opt Item -> int = if let i = o then i.n else 0
 fn item n int -> Item = Item { "x", n }
 fn branch c bool -> int = { let i = item 1; take (if c then i else i) }
@@ -30,11 +32,21 @@ fn from_return -> int = made { x => if x > 1 then return item x; None }
 fn into_block -> int = asked { _ => 3 }
 fn generic -> int = take (mapped (item 1) { x => x })
 fn matched n int -> int = { let i = item n; take (match n { 0 => i; _ => None }) }
+fn spawned n int -> int = { let i = item n; let t = spawn coro take i; try await t }
+fn placed c bool -> int = {
+  let i = item 4
+  let p = Pair { i, if c then i else None }
+  var rows = arr 2 opt Item
+  rows[0] = i
+  rows[1] = if c then i else None
+  take p.left + take p.right + take rows[0]
+}
+global kept opt Item = if true then item 5 else None
 fn main = {
   let a, b = two true
   let c, d = passed ()
   let e, g = given ()
   print (take a) (take c) (take e) "\n"
   print (branch true) (half true) b d g (from_block ()) (from_return ()) (into_block ()) (generic ()) "\n"
-  print (matched 0) "\n"
+  print (matched 0) (spawned 1) (placed true) (take kept) "\n"
 }

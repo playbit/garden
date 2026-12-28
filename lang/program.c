@@ -1283,20 +1283,54 @@ static void assign(struct program* p, uint32_t n) {
     value(p, e->a, 0);
 }
 
-/* The value a pattern takes apart: a new one is held by the arm that names
- * its parts, and one that has a name already by its own scope. */
-static uint32_t scrutinee(struct program* p, uint32_t n) {
-    uint32_t mark = p->held_count;
-    uint8_t  kind = at(p, n)->kind;
+/* The value a pattern takes apart: a new one is held until the pattern's
+ * scope ends, and one that has a name already by its own scope. */
+static void scrutinee(struct program* p, uint32_t n) {
+    uint8_t kind = at(p, n)->kind;
     value(p, n, 0);
     if (kind != N_NAME && kind != N_FIELD && kind != N_INDEX) {
         hold(p, ntype(p, n));
     }
-    return mark;
+}
+
+/* A name of type t that a for, a case or an arm binds: a value of its own,
+ * dropped at the end of the body. */
+static void bound(struct program* p, uint32_t t) {
+    laid(p, t, LAID_VALUE);
+    hold(p, t);
+}
+
+/* What the names of an arm of a match on n hold. */
+static void arm_names(struct program* p, uint32_t arm, uint32_t n) {
+    const struct node* a = at(p, arm);
+    uint32_t           t = type_through(p->ck, ntype(p, n));
+    if (a->a == 0) {
+        return; /* binds no name: a value, a case of none, several or _ */
+    }
+    t = ty(p, t)->kind == TY_PACKED ? ty(p, t)->a : t;
+    if (ty(p, t)->kind == TY_OPT) {
+        bound(p, ty(p, t)->a);
+        return;
+    }
+    uint32_t d = def_in_type(p->ck, t, names_lookup(p->ck, a->tok));
+    for (uint32_t f = at(p, p->ck->defs[d].node)->a; f != 0; f = at(p, f)->next) {
+        bound(p, read_type(p->ck, field_type(p->ck, f)));
+    }
+}
+
+/* What a for over n binds: each value received or a copy of each element. */
+static void loop_name(struct program* p, uint32_t n) {
+    uint32_t t = ntype(p, n);
+    if (ty(p, t)->kind == TY_RCHAN) {
+        bound(p, ty(p, t)->a);
+    } else if (ty(p, t)->kind != TY_RANGE) {
+        bound(p, read_type(p->ck, ty(p, type_through(p->ck, t))->a));
+    }
 }
 
 static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
     const struct node* e = at(p, n);
+    uint32_t           mark = p->held_count;
     switch (e->kind) {
         case N_LET:
             if (varsize(p, ntype(p, e->b))) {
@@ -1318,19 +1352,24 @@ static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
         case N_ASSERT:
         case N_PANIC:    value(p, e->a, 0); return;
         case N_IF:
-        case N_IFLET:    {
-            uint32_t mark = scrutinee(p, e->a);
+        case N_IFLET:
+            scrutinee(p, e->a);
+            if (e->kind == N_IFLET) {
+                bound(p, ty(p, ntype(p, e->a))->a);
+            }
             stmt(p, e->b, e->c ? want : 0, e->c && in_place);
             close_scope(p, mark);
             if (e->c) {
                 stmt(p, e->c, want, in_place);
             }
             return;
-        }
         case N_MATCH: {
-            uint32_t mark = scrutinee(p, e->a);
+            scrutinee(p, e->a);
+            uint32_t inner = p->held_count;
             for (uint32_t arm = e->b; arm != 0; arm = at(p, arm)->next) {
+                arm_names(p, arm, e->a);
                 stmt(p, at(p, arm)->b, want, in_place);
+                close_scope(p, inner);
             }
             close_scope(p, mark);
             return;
@@ -1353,7 +1392,11 @@ static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
                 }
             }
             for (uint32_t c = e->a; c != 0; c = at(p, c)->next) {
+                if (at(p, c)->d != 0) {
+                    bound(p, ntype(p, at(p, c)->d));
+                }
                 stmt(p, at(p, c)->c, want, in_place);
+                close_scope(p, mark);
             }
             return;
         case N_MULTI: {
@@ -1369,7 +1412,11 @@ static void stmt(struct program* p, uint32_t n, uint32_t want, bool in_place) {
         case N_WHILE:
         case N_FOR:
             value(p, e->a, 0);
+            if (e->kind == N_FOR) {
+                loop_name(p, e->a);
+            }
             stmt(p, e->b, 0, false);
+            close_scope(p, mark);
             return;
         default: break;
     }
