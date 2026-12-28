@@ -25,7 +25,7 @@ The client of `tests/fs-wait.py` holds at most 10 data stacks with either.
 Home holds at most 15 in the settings test described below. A scratch runtime
 printed each new highest count.
 
-In C the same edit adds 19.5 MB to the 82 programs of 360 that change, and
+In C the same edit changes 82 of 360 programs. It adds 19.5 MB to 81, and
 `sys.home.drawings.main` does not fit. `lang check` refuses the tree for
 the same reason, so it can be neither built by `gmake` nor imported.
 
@@ -98,14 +98,17 @@ Revision `5f0aaab5d`:
 
 ## Submitting a request without waiting
 
-`std.mailbox.post` in place of `send` leaves one wait in `call` instead of
-two. That took 75,072 bytes off Home in C. It is not worth having in G:
+`std.mailbox.post` in place of the three `send` in `call` and `exchange` leaves
+the receive as the only wait. In C that takes 16,888 bytes off Home's drawings
+program, of 3,247,100 at `5f0aaab5d`. Native G writes the waits once in any
+case, so there is little to save. `send` stays, for these reasons:
 
-- Home is 2,575,324 bytes in native G, more than with either form above.
-- `send` keeps the message until the service accepts it, and canceling takes
-  it back. A posted request stays pending after its caller is gone, so a
-  canceled save could still be made.
-- A long path needs both frames pending, so the request Channel has to grow
-  from one message to two.
-- Native G has no post for a message with a variable-size field, as a request
-  has. It waits instead.
+- `post` has to be a second way to submit a request, and it simplifies
+  nothing. `exchange s q ""` already leaves one place that sends.
+- Native G cannot post a message with a variable-size field, as a request has.
+  It waits instead, and the native suite's exporter refuses the program.
+- A canceled long path can stop between its parts today. Posted, the MOVE,
+  COPY or OPEN in the second part arrives after its caller gave up.
+
+A request without a prefix makes no such difference. The Channel has room for
+it, so a canceled save arrives either way.
