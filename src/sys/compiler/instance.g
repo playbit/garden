@@ -2895,7 +2895,8 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
   }
   if (stack_sequence whole || contains t tree target Mapping || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
-    global_shrink t tree locals destination.loan 0 0 held 0 (u16 slot) false
+    let named = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
+    global_shrink t tree locals destination.loan 0 0 held 0 named false
   }
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
