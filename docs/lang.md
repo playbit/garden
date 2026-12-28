@@ -2079,8 +2079,10 @@ fn twice inbox rchan cap prog0 -> opt cell, opt cell = {
 The caller evaluates the argument once and gives it up on the spawn.
 The child receives that value even if another coroutine changes the source.
 For a development start by code identity, init prepares the declared
-children before starting the caller. Native spawn returns `None` for an
-absent identity. Use a prepared program capability for a dynamic choice.
+children before starting the caller. A caller started from pushed bytes
+has no such set: init prepares each child when it spawns it. The spawn
+returns `None` if no program has the identity. Use a prepared program
+capability for a dynamic choice.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
 A record needs no dedicated Channel. Its attachments move in field order

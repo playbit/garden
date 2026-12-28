@@ -504,11 +504,13 @@ service, keep H for source display and recheck its choice before granting
 access. Admission checks the structural argument and borrows the handle.
 
 **Temporary legacy path.** An unselected caller can use a boot entry.
-Only the C backend handles a bare miss there (`SYS_E_NO_PROGRAM`) by waiting on a private
-`PROGRAM_RESOLVE` reply. The request must name `SYS_OBJ_PROGRAM` as its
-result kind. Bedrock refuses a status-only request before allocating
-a reply endpoint. Siblings keep running. G rebuilds the message
-from the saved value on resumption and drops the offered end on final refusal.
+On a bare miss there it waits on a private `PROGRAM_RESOLVE` reply. The
+request must name `SYS_OBJ_PROGRAM` as its result kind. Bedrock refuses
+a status-only request before allocating a reply endpoint. Siblings keep
+running. Code from the C backend asks after `SYS_E_NO_PROGRAM` and
+rebuilds the message from the saved value. Native code asks before each
+start by identity. It copies the value before the wait and moves the
+attachments after it. Both drop the offered end on final refusal.
 
 Init authenticates each (P, T) row and builds missing programs with
 Source. It uses the [staging work list](../apps/init_build.h) to map
