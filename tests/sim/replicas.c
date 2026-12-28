@@ -1098,8 +1098,7 @@ static void edit_opened(struct edit* e, const char* s, size_t n, const char* pat
             "%.*s",
             (int)(f.body_size - f.value_size),
             f.body + f.value_size);
-        snprintf(
-            e->revision, sizeof e->revision, "%.*s", (int)(f.rest_size - f.body_size), f.rest);
+        snprintf(e->revision, sizeof e->revision, "%.*s", (int)(f.rest_size - f.body_size), f.rest);
     }
     /* The folders on the way that are there already keep their identity. */
     char way[32];
