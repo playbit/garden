@@ -53,9 +53,6 @@ static int native_frozen(
         int status = prepare_program(ck, g->passes, name);
         if (status)
             return status;
-        uint32_t d = ck->root;
-        if (!ck->executable && hash_code((void*)g->passes, ck, d, ck->program_hash[d]) != HASH_OK)
-            return 2;
         native_interface(ck, r);
         SAY("native: checking frozen application\n");
     } else {

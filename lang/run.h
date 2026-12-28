@@ -5,13 +5,21 @@
 
 #include <stddef.h>
 #include "lang/emit.h"
-#include "lang/hash.h"
 
 /* What the passes after the checker are for, which decides their memory. */
 enum run_kind {
-    RUN_CHECK, /* a program's checks: the stacks pass and the coroutine pass */
-    RUN_BUILD, /* and the emitter with its output: a build, and the tree's check */
+    RUN_CHECK, /* a program's checks, all of them, and the tree's: struct passes */
+    RUN_BUILD, /* and the emitter with its output */
     RUN_HASH   /* the hasher */
+};
+
+/* The passes over a program, in the order they run. The hasher gives the
+ * programs it names their identity, before and after the passes. */
+struct passes {
+    struct stacks  st;
+    struct co      co;
+    struct program program;
+    struct hasher  hs;
 };
 
 /* The bytes of a unit's tables and text, and the unit laid out in that
@@ -34,21 +42,19 @@ int    asset_manifest(struct checker* ck, struct out* out);
  * every definition of the unit's text with its main as the root, checked
  * (RUN_CHECK), its stack and suspension reports on out; with build
  * (RUN_BUILD) its C on out in their place.
- * run_tree: the tree's check (RUN_BUILD), one line on out when clean.
+ * run_tree: the tree's check (RUN_CHECK), one line on out when clean.
  * run_hash: a definition's two hashes (RUN_HASH), one line on out. */
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
-/* Check through stack placement and suspension, including dependencies of
- * program values. The caller can then lower the typed program directly. */
-int              prepare_program(struct checker* ck, char* passes, const char* name);
-typedef uint32_t program_validator(struct emitter*, struct checker*, struct stacks*, struct co*);
-int check_tree(struct checker* ck, char* after, struct out* out, program_validator* validate);
+/* Every check of the program named (RUN_CHECK), with those of the programs
+ * it names, and its code hash. A caller can then lower the typed program: C
+ * is one backend (run_program), the native compiler another. */
+int prepare_program(struct checker* ck, char* passes, const char* name);
 /* Build the three sys.runtime functions together, without an app entry. */
 int run_runtime(struct checker* ck, char* passes, struct out* out);
 /* The native compiler experiment consumes the same checked definitions
  * (memcmp, memcpy, memset in that order) before emitting the C control. */
 int check_runtime(struct checker* ck, char* passes, uint32_t exports[3]);
-int emit_checked_runtime(
-    struct checker* ck, char* passes, const uint32_t exports[3], struct out* out);
+int emit_checked_runtime(char* passes, const uint32_t exports[3], struct out* out);
 int run_find_program(
     struct checker* ck,
     char*           after,

@@ -170,33 +170,6 @@ const char* def_cstr(struct emitter* em, uint32_t d, char* buf) {
     return buf;
 }
 
-/* A refusal is printed once per code, place and message, since a refused
- * type is met wherever a value of it is declared, passed or read. The
- * table is open-addressed and full means every later refusal prints. */
-void refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...) {
-    char    msg[512];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(msg, sizeof msg, fmt, ap);
-    va_end(ap);
-    uint32_t h = 2166136261u ^ (uint32_t)code ^ em->ck->def * 2654435761u ^ em->ck->stmt * 40503u;
-    for (const char* c = msg; *c != 0; c++) {
-        h = (h ^ (uint8_t)*c) * 16777619u;
-    }
-    h = h != 0 ? h : 1;
-    for (uint32_t i = 0; i < REFUSALS_MAX; i++) {
-        uint32_t* slot = &em->seen[(h + i) & (REFUSALS_MAX - 1)];
-        if (*slot == h) {
-            return;
-        }
-        if (*slot == 0) {
-            *slot = h;
-            break;
-        }
-    }
-    check_error(em->ck, code, kind, "%s", msg);
-}
-
 void fail_line(struct emitter* em, const char* what) {
     uint32_t    d = em->ck->def;
     int         len = d != 0 ? tok_len(em->ck, em->ck->defs[d].tok) : 1;
@@ -312,37 +285,6 @@ const char* tname(struct emitter* em, uint32_t t, char* buf) {
 
 int varsize(struct emitter* em, uint32_t t) {
     return t != TY_ERR && is_varsize(em->st, t);
-}
-
-/* The later-step types, refused where a value of one would be declared,
- * with the step that brings them (lang.md 5). */
-int type_refused(struct emitter* em, uint32_t t) {
-    const struct type* x = ty(em, t);
-    switch (x->kind) {
-        case TY_CELL:
-        case TY_WCHAN:
-        case TY_RCHAN:
-        case TY_TASK:
-        case TY_PROG:   return 0;
-        case TY_OPT:
-        case TY_REF:
-        case TY_LINK:
-        case TY_VIEW:
-        case TY_SLICE:
-        case TY_FIX:
-        case TY_ARR:
-        case TY_VEC:
-        case TY_BOUND:
-        case TY_PACKED: return type_refused(em, x->a);
-        case TY_TUPLE:
-            for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
-                if (type_refused(em, ty(em, l)->a)) {
-                    return 1;
-                }
-            }
-            return 0;
-        default: return 0;
-    }
 }
 
 static void type_decl(struct emitter* em, uint32_t t);
@@ -1013,14 +955,9 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
             if (x->kind <= TY_CELL && scalar_c[x->kind] != NULL) {
                 strcpy(buf, scalar_c[x->kind]);
             } else {
-                type_refused(em, t);
                 strcpy(buf, "int64_t");
             }
             return buf;
-    }
-    if (type_refused(em, t)) {
-        strcpy(buf, "int64_t");
-        return buf;
     }
     type_decl(em, t);
     snprintf(buf, CX_MAX, "g_%s", tname(em, t, name));
@@ -1508,11 +1445,6 @@ const char* inst_need(struct emitter* em, uint32_t g, char* buf) {
     return inst_name(em, g, buf);
 }
 
-uint32_t inst_of_def(struct emitter* em, uint32_t d) {
-    uint32_t none[FN_VARS_MAX] = { 0 };
-    return instance_get(em->ck, d, none, NULL, 0);
-}
-
 /* Numbers each function's instances in the order the checker made them. */
 static void inst_number(struct emitter* em) {
     struct checker* ck = em->ck;
@@ -1537,7 +1469,6 @@ static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max
     char                cb[CX_MAX];
     char                name[CX_MAX];
     sig[0] = 0;
-    type_refused(em, result);
     sappend(sig, max, "static %s %s(", ctype_val(em, result, cb), inst_name(em, g, name));
     uint32_t l = ty(em, s)->a;
     if (l == 0) {
@@ -1545,7 +1476,6 @@ static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max
     }
     for (uint32_t p = fn->a; p != 0; p = at(em, p)->next, l = ty(em, l)->b) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
-        type_refused(em, t);
         if (varsize(em, t)) {
             char pn[40];
             tok_cstr(em, at(em, p)->tok, pn);
@@ -1614,15 +1544,6 @@ static void scrub_entry(struct emitter* em, uint32_t g, uint32_t mark, const cha
     }
 }
 
-bool build_function(struct emitter* em, uint32_t d) {
-    struct checker* ck = em->ck;
-    if (!(at(em, ck->defs[d].node)->flags & NF_RAW))
-        return true;
-    uint32_t tok = ck->defs[d].tok;
-    refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", (int)tok_len(ck, tok), tok_text(ck, tok));
-    return false;
-}
-
 /* One instance as a C function: its prototype into the declarations, its
  * body into the code. A generic instance has its types refreshed on the
  * nodes first, as the stacks pass does. An instance that suspends is never
@@ -1638,8 +1559,6 @@ static void emit_function(struct emitter* em, uint32_t g) {
     const char*         name = tok_text(ck, ck->defs[d].tok);
     ck->def = d;
     ck->stmt = 0;
-    if (!build_function(em, d))
-        return;
     if (em->co->suspends[g]) {
         check_error(
             ck, 8, "Type", "%.*s suspends and is emitted as a function", len, name); /* a bug */
@@ -1715,22 +1634,6 @@ static int empty_call(struct emitter* em, uint32_t n) {
     return s != 0 && sys_at(s)->special == SB_EMPTY;
 }
 
-bool build_global(struct emitter* em, const struct node* g) {
-    if (g->c != 0) {
-        refuse(
-            em,
-            E_RAW,
-            "Raw",
-            "%s on a global (A9)",
-            at(em, g->c)->kind == N_ALIGN ? "align" : "section");
-        return false;
-    }
-    if (type_refused(em, em->ck->defs[em->ck->def].type)) {
-        return false;
-    }
-    return true;
-}
-
 /* Every global as static data, zero at start and initialized at the top of
  * cell_main in definition order (Decision: an initializer is any
  * expression, so it runs before main rather than being a C constant). A
@@ -1751,8 +1654,6 @@ static void emit_globals(struct emitter* em) {
         if (def->kind != D_GLOBAL) {
             continue;
         }
-        if (!build_global(em, g))
-            continue;
         def_cstr(em, d, name);
         if (def->needs_init) {
             ebuf_printf(&em->decls, "static uint8_t g_ready_%s;\n", name);
@@ -2067,7 +1968,7 @@ static void emit_prologue(struct emitter* em) {
  * the store has no bytes until a use of it, g_blob, maps them, so that a
  * cell pays for the store blobs it uses alone (cell_blob_map). */
 static void emit_assets(struct emitter* em) {
-    uint32_t count = em->blob_count;
+    uint32_t count = em->pg->blob_count;
     if (!count)
         return;
     em->has_assets = 1;
@@ -2079,7 +1980,7 @@ static void emit_assets(struct emitter* em) {
         count);
     for (uint32_t i = 0; i < count; i++) {
         char id[161];
-        hash_literal(em->blobs[i], id);
+        hash_literal(em->pg->blobs[i], id);
         ebuf_printf(&em->decls, "{{%s}},\n", id);
     }
     ebuf_printf(&em->decls, "},{SYS_ASSET_MAGIC,%u,0}};\n", count);
@@ -2120,9 +2021,7 @@ static const char* native_peer(struct emitter* em, uint32_t arg) {
 
 /* Import into the entry frame before any initializer can poll. */
 static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
-    char elem[CX_MAX], rn[CX_MAX];
-    if (!msg_bedrock_ok(em, arg, elem, 1))
-        return;
+    char rn[CX_MAX];
     if (varsize(em, arg)) {
         char key[CX_MAX], ptr[CX_MAX], p[CX_MAX], cb[CX_MAX];
         slot_claim(em, 0, "g_cos[slot].slots", key);
@@ -2134,7 +2033,7 @@ static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
         temp_c(em, cb, ptr, p);
         held_init(em, arg, p);
         eline(em, "g_cos[slot].u->fr_%s.p0 = %s;", root_name(em, g, rn), p);
-        eline(em, "g_argument(%u, %s, 0);", argument_tag(em, arg), p);
+        eline(em, "g_argument(%u, %s, 0);", message_tag(em->st, arg), p);
         eclose(em);
         return;
     }
@@ -2142,7 +2041,7 @@ static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
     eline(
         em,
         "if (!boot->entry) g_argument(%u, &g_cos[slot].u->fr_%s.p0, %s);",
-        argument_tag(em, arg),
+        message_tag(em->st, arg),
         root_name(em, g, rn),
         peer ? peer : "0");
 }
@@ -2178,14 +2077,6 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     if (roots == UINT32_MAX) {
         return UINT32_MAX;
     }
-    if (roots && em->ck->raw_store) {
-        refuse(
-            em,
-            E_PERSISTENT,
-            "Persistent",
-            "private records and persistent roots need separate stores");
-        return UINT32_MAX;
-    }
     if (em->ck->storage_count == 1 && (roots || em->ck->raw_store || em->has_assets)) {
         ebuf_printf(
             &em->decls,
@@ -2212,7 +2103,7 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     if (em->co->conc)
         eline(em, "g_events_start();");
     uint32_t params = ty(em, em->ck->defs[d].type)->a;
-    uint32_t g = inst_of_def(em, d);
+    uint32_t g = inst_of_def(em->ck, d);
     if (em->co->conc) {
         uint32_t tag = root_tag(em, g);
         eline(em, "int32_t slot = boot->entry ? g_enter(boot->entry) : g_co_new(%u);", tag);
@@ -2250,10 +2141,10 @@ void hash_literal(const uint8_t hash[32], char out[161]) {
 /* The wrappers are the only C ABI surface. Lend read-only slices rather
  * than copying (a copy can itself call memcpy). The target attribute is
  * Clang's per-function equivalent of -mgeneral-regs-only on AArch64. */
-static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
+static void runtime_entries(struct emitter* em, const uint32_t* runtime) {
     char names[3][CX_MAX];
     for (uint32_t i = 0; i < 3; i++)
-        inst_need(em, inst_of_def(em, runtime[i]), names[i]);
+        inst_need(em, inst_of_def(em->ck, runtime[i]), names[i]);
     ebuf_put(
         &em->types,
         "#include \"cell/cell.h\"\n"
@@ -2288,42 +2179,20 @@ static void runtime_entries(struct emitter* em, const uint32_t runtime[3]) {
         "    {\"memcpy\",(uintptr_t)rt_copy},{\"memset\",(uintptr_t)rt_set}}};\n");
 }
 
-bool build_entry(struct checker* ck) {
-    uint32_t d = ck->root;
-    if (d == 0) {
-        ck->def = 0;
-        check_unresolved(ck, true, "fn main");
-        return false;
-    }
-    if (ck->defs[d].kind != D_FN || program_arg(ck, d) == TY_ERR) {
-        ck->def = d;
-        ck->stmt = 0;
-        check_error(
-            ck,
-            8,
-            "Type",
-            "a program needs a body, no result and at most one transferable argument");
-        return false;
-    }
-    return true;
-}
-
 uint32_t emit(
     struct emitter* em,
-    struct checker* ck,
-    struct stacks*  st,
-    struct co*      co,
-    struct hasher*  hs,
+    struct program* p,
     const char*     path,
-    const uint32_t  runtime[3],
+    const uint32_t* runtime,
     struct out*     out) {
-    uint32_t errors = ck->errors;
-    char*    mem = (char*)(em + 1);
+    struct checker* ck = p->ck;
+    uint32_t        errors = ck->errors;
+    char*           mem = (char*)(em + 1);
     memset(em, 0, sizeof *em);
     em->ck = ck;
-    em->st = st;
-    em->co = co;
-    em->hs = hs;
+    em->st = p->st;
+    em->co = p->co;
+    em->pg = p;
     em->path = path;
     em->types.s = mem;
     em->types.max = EMIT_TYPES_MAX;
@@ -2337,24 +2206,13 @@ uint32_t emit(
     em->frame_count = 1;
     memset(&em->frames[0], 0, sizeof em->frames[0]);
     inst_number(em);
-    /* The blob slots, before any use of a blob constant is written. */
-    em->blob_count = blob_slots(ck, em->blobs);
-    if (em->blob_count > BLOBS_MAX) {
-        em->blob_count = 0;
-        ck->def = 0;
-        check_error(ck, 4, "Limit", "more than %u blobs in a program", BLOBS_MAX);
-        return ck->errors - errors;
-    }
     /* The program's root: the function named on the command line, or the
      * main of a text (lang/run.c). */
     uint32_t d = ck->root;
     if (runtime) {
         runtime_entries(em, runtime);
     } else {
-        if (!build_entry(ck))
-            return ck->errors - errors;
         emit_prologue(em);
-        roots_named(em);
         if (emit_main(em, d) == UINT32_MAX) {
             return UINT32_MAX;
         }
@@ -2385,29 +2243,17 @@ uint32_t emit(
             EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX);
         return UINT32_MAX;
     }
-    int     catalog = !runtime && !ck->whole_text;
-    uint8_t boot[32];
-    if (!runtime && !ck->whole_text && !ck->executable
-        && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
-        return UINT32_MAX;
-    if (catalog) {
-        uint32_t t = type_plain(ck, program_arg(ck, d));
-        if (hash_boot_type(hs, ck, t, boot) != HASH_OK)
-            return UINT32_MAX;
-    }
-    if (!out)
-        return 0;
     out_bytes(out, em->types.s, em->types.len);
     out_char(out, '\n');
     out_bytes(out, em->decls.s, em->decls.len);
     out_bytes(out, em->code.s, em->code.len);
-    if (!catalog)
+    if (runtime || ck->whole_text)
         return 0;
     char        code[161], type[161], full[DEF_STR_MAX];
     uint32_t    arg = program_arg(ck, d);
     const char* peer = native_peer(em, arg);
     hash_literal(ck->program_hash[d], code);
-    hash_literal(boot, type);
+    hash_literal(p->boot_type, type);
     def_str(ck, d, full);
     char*       end = strrchr(full, '.');
     const char* word = "";
@@ -2425,7 +2271,7 @@ uint32_t emit(
         "{SYS_PROGRAM_MAGIC, {{%s},{%s}}, %u, %s, \"%s\"};\n",
         code,
         type,
-        em->named[inst_of_def(em, d)] || ck->storage_count > 1,
+        p->named[inst_of_def(ck, d)] || ck->storage_count > 1,
         arg == TY_UNIT ? "0"
         : peer         ? peer
                        : "SYS_PROGRAM_VALUE",

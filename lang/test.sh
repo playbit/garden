@@ -579,6 +579,36 @@ else
   passed=$((passed + 1))
 fi
 
+# A chain of 14 functions that each may call the one before it twice and
+# suspend gives the emitted C 2^14 resume sites, past what the emitter holds.
+# A check makes no C, so the tree, its assets and the program's requirements
+# are answered, and only a build is refused.
+mkdir -p "$OUT/branches"
+cp src/prelude.g "$OUT/branches/prelude.g"
+awk 'BEGIN {
+  print "fn leaf x int -> int = { yield (); x + 1 }"
+  f = "leaf"
+  for (i = 0; i < 14; i++) {
+    printf "fn step%d x int -> int = if x < %d then %s (x + 1) else %s (x - 1)\n", i, i + 1, f, f
+    f = "step" i
+  }
+  printf "fn main = print (%s 5) \"\\n\"\n", f
+}' > "$OUT/branches/app.g"
+branches_status=0
+"$lang" build "$OUT/branches" app.main > /dev/null 2> "$OUT/branches.build" || branches_status=$?
+if ! "$lang" check "$OUT/branches" > /dev/null 2> "$OUT/branches.err" \
+  || ! "$lang" assets "$OUT/branches" app.main > /dev/null 2>> "$OUT/branches.err" \
+  || ! "$lang" check "$OUT/branches" app.main "$OUT/branches.deps" > "$OUT/branches.out" 2>> "$OUT/branches.err" \
+  || [ -s "$OUT/branches.err" ] || [ -s "$OUT/branches.out" ] \
+  || ! grep -q '^[0-9a-f]\{64\} [0-9a-f]\{64\}$' "$OUT/branches.deps"; then
+  cat "$OUT/branches.err" >&2
+  fail branches "expected checks that make no C"
+elif [ "$branches_status" = 0 ]; then
+  fail branches "the emitter held it: give the chain more functions"
+else
+  passed=$((passed + 1))
+fi
+
 # The trees: each block of an expect file is a command, its status and its
 # output.
 tree_block() { # <test> <dir> <n> <command line> <status> <expected file>

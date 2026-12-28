@@ -314,6 +314,8 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed);
 
 /* The bytes of the merge's tables, which lie in the graph's passes. */
 size_t graph_merge_bytes(void);
+/* The same of the marks of a collection (lang/share.c). */
+size_t share_marks_bytes(void);
 
 /* How the commit merged in, o, stands to the ref's head, h. */
 enum merge_relation {

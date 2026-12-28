@@ -83,186 +83,6 @@ static const struct node* at(const struct emitter* em, uint32_t n) {
     return &em->ck->u->nodes[n];
 }
 
-/* ---- what reaches a root ------------------------------------------------------ */
-
-/* Accumulate each instance's namespace masks in postorder. Only call edges
- * run in this cell. A spawn edge contributes to naming below. */
-static void storage_reach(struct emitter* em, uint32_t g) {
-    struct checker* ck = em->ck;
-    uint32_t        top = 0;
-    if (em->reach_state[g])
-        return;
-    em->reach_state[g] = 1;
-    em->reach_edge[g] = ck->gnodes[g].edges;
-    em->reach_stack[top++] = g;
-    while (top) {
-        uint32_t n = em->reach_stack[top - 1];
-        uint32_t e = em->reach_edge[n];
-        if (!e) {
-            top--;
-            em->reach_state[n] = 2;
-            continue;
-        }
-        uint32_t to = ck->edges[e].to;
-        if (!em->reach_state[to]) {
-            em->reach_state[to] = 1;
-            em->reach_edge[to] = ck->gnodes[to].edges;
-            em->reach_stack[top++] = to;
-        } else {
-            ck->gnodes[n].reads |= ck->gnodes[to].reads;
-            ck->gnodes[n].writes |= ck->gnodes[to].writes;
-            em->reach_edge[n] = ck->edges[e].next;
-        }
-    }
-}
-
-/* A spawn of g names its cell, and the cell has a table (lang.md 4,
- * "Cells"), when g reaches a root through what it calls, starts with spawn coro
- * and the blocks it runs; when it reaches so a spawn that names its cell,
- * so that a named cell's ancestors are all named and its name holds no
- * entry index (Bedrock refuses a word from a cell spawned without one); and in
- * every program where a global's initializer reaches a root, since every
- * cell runs the initializers. The least fixed point, pass after pass over
- * the calls and the spawns until none marks another node: each pass marks
- * one more node or ends, so there are at most as many as nodes. */
-void roots_named(struct emitter* em) {
-    struct checker* ck = em->ck;
-    for (uint32_t g = 1; g < ck->gnode_count; g++) {
-        storage_reach(em, g);
-        if (ck->gnodes[g].init) {
-            ck->init_reads |= ck->gnodes[g].reads;
-            ck->init_writes |= ck->gnodes[g].writes;
-        }
-    }
-    for (uint32_t g = 1; g < ck->gnode_count; g++) {
-        ck->gnodes[g].reads |= ck->init_reads;
-        ck->gnodes[g].writes |= ck->init_writes;
-        em->named[g] = ck->gnodes[g].reads != 0 || ck->gnodes[g].spawns_program;
-    }
-    int changed = 1;
-    for (uint32_t pass = 0; changed && pass < ck->gnode_count; pass++) { /* Bound: the nodes */
-        changed = 0;
-        for (uint32_t g = 1; g < ck->gnode_count; g++) {
-            if (em->named[g]) {
-                continue;
-            }
-            for (uint32_t e = ck->gnodes[g].edges; e != 0 && !em->named[g]; e = ck->edges[e].next) {
-                em->named[g] = em->named[ck->edges[e].to];
-            }
-            for (uint32_t e = ck->gnodes[g].spawns; e != 0 && !em->named[g]; e = ck->edges[e].next)
-            {
-                em->named[g] = em->named[ck->edges[e].to];
-            }
-            changed |= em->named[g];
-        }
-    }
-}
-
-int roots_spawn_word(struct emitter* em, uint32_t n, uint32_t g, char* word) {
-    struct checker* ck = em->ck;
-    char            f[DEF_STR_MAX];
-    char            full[DEF_STR_MAX];
-    uint32_t        given = spawn_name_node(ck, n);
-    const char*     kind = (at(em, n)->flags & NF_SPAWN_KIND) == NF_SPAWN_PROG ? "prog" : "cell";
-    def_str(ck, ck->gnodes[g].def, f);
-    word[0] = 0;
-    if (!em->named[g]) {
-        if (given == 0) {
-            return 0;
-        }
-        refuse(
-            em,
-            E_PERSISTENT,
-            "Persistent",
-            "spawn %s %s %.*s names a cell that keeps no persistent root",
-            kind,
-            f,
-            (int)ck->u->toks[at(em, given)->tok].len,
-            tok_text(ck, at(em, given)->tok));
-        return -1;
-    }
-    if (given != 0) {
-        uint32_t len = ck->u->toks[at(em, given)->tok].len - 2; /* checked: lang/call.c */
-        memcpy(word, tok_text(ck, at(em, given)->tok) + 1, len);
-        word[len] = 0;
-        return 1;
-    }
-    /* the last word of the function's namespace: f is "a.b.name" */
-    char* last = strrchr(f, '.');
-    if (last == NULL) {
-        refuse(
-            em,
-            E_PERSISTENT,
-            "Persistent",
-            "spawn %s %s names its cell, and the root namespace has no word for it: write "
-            "spawn %s %s \"name\"",
-            kind,
-            f,
-            kind,
-            f);
-        return -1;
-    }
-    *last = 0;
-    const char* ns = strrchr(f, '.');
-    ns = ns != NULL ? ns + 1 : f;
-    if (strlen(ns) > SPAWN_WORD_MAX) {
-        refuse(
-            em,
-            E_PERSISTENT,
-            "Persistent",
-            "spawn %s %s names its cell by %s, longer than a spawn's name of %u bytes",
-            kind,
-            def_str(ck, ck->gnodes[g].def, full),
-            ns,
-            SPAWN_WORD_MAX);
-        return -1;
-    }
-    memcpy(word, ns, strlen(ns) + 1);
-    return 1;
-}
-
-/* All bindings in A8e come from one table. The mask names its aliases in
- * this binary. Check the complete requirements of the callee before moving
- * any arguments into the spawn. */
-uint32_t roots_bindings(struct emitter* em, uint32_t n, uint32_t g, const char* word) {
-    struct checker* ck = em->ck;
-    uint32_t        mask = 0;
-    for (uint32_t p = at(em, n)->b; p; p = at(em, p)->next) {
-        uint32_t tok = at(em, p)->tok;
-        uint32_t bit = storage_mask(ck, tok);
-        if (!bit || !(bit & ck->gnodes[g].reads) || (bit & mask)) {
-            refuse(
-                em,
-                E_PERSISTENT,
-                "Persistent",
-                "%s has an unused or repeated binding %.*s",
-                word,
-                (int)ck->u->toks[tok].len,
-                tok_text(ck, tok));
-            return 0;
-        }
-        mask |= bit;
-    }
-    for (uint32_t i = 1; i < ck->storage_count; i++) {
-        uint32_t bit = 1u << i;
-        if (!(ck->gnodes[g].reads & bit))
-            continue;
-        if (!(mask & bit) || (ck->gnodes[g].writes & bit)) {
-            refuse(
-                em,
-                E_PERSISTENT,
-                "Persistent",
-                "%s %s %.*s",
-                word,
-                (mask & bit) ? "writes" : "needs",
-                (int)ck->u->toks[ck->storage_names[i]].len,
-                tok_text(ck, ck->storage_names[i]));
-            return 0;
-        }
-    }
-    return mask;
-}
-
 /* One ordered row per entry tag and one name per bound slot. Entry zero
  * is a direct start. The compact own-table declaration needs no trailer. */
 void emit_namespaces(struct emitter* em) {
@@ -280,9 +100,9 @@ void emit_namespaces(struct emitter* em) {
         ck->storage_count,
         em->co_count + 1);
     for (uint32_t k = 0; k <= em->co_count; k++) {
-        uint32_t g = k ? em->co_roots[k] : inst_of_def(em, ck->root);
+        uint32_t g = k ? em->co_roots[k] : inst_of_def(ck, ck->root);
         uint32_t own =
-            k == 0 || em->named[g] ? 1u : 0; /* opens and initializes the default store */
+            k == 0 || em->pg->named[g] ? 1u : 0; /* opens and initializes the default store */
         ebuf_printf(b, "    {%uu, %uu},\n", ck->gnodes[g].reads | own, ck->gnodes[g].writes | own);
     }
     ebuf_put(b, "}, {\n");
@@ -1686,12 +1506,12 @@ static void root_cnames(struct emitter* em, uint32_t d, char* place, char* hash)
  * of any other type, an object of its own. */
 static int root_entry(struct emitter* em, uint32_t d) {
     const struct def* def = &em->ck->defs[d];
-    return def->kind == D_PERSIST && !type_refused(em, def->type) && !is_resized(em->st, def->type);
+    return def->kind == D_PERSIST && !is_resized(em->st, def->type);
 }
 
 static int root_object(struct emitter* em, uint32_t d) {
     const struct def* def = &em->ck->defs[d];
-    return def->kind == D_PERSIST && !type_refused(em, def->type) && is_resized(em->st, def->type);
+    return def->kind == D_PERSIST && is_resized(em->st, def->type);
 }
 
 /* Root d's index among the program's objects, in the program's order. */
@@ -2387,13 +2207,9 @@ uint32_t emit_roots(struct emitter* em) {
         }
         ck->def = d;
         ck->stmt = 0;
-        if (type_refused(em, ck->defs[d].type)) {
-            continue;
-        }
         if (emit_root_data(em, d, &len) != 0) {
-            uint32_t tok = ck->defs[d].tok;
-            check_error(ck, 4, "Limit", "the schema of %.*s", tok_len(ck, tok), tok_text(ck, tok));
-            continue;
+            out_put(ck->u->err, "lang: internal: a persistent root lost its schema\n");
+            return UINT32_MAX;
         }
         schema_max = (len + 7) / 8 * 8 > schema_max ? (len + 7) / 8 * 8 : schema_max;
         if (root_object(em, d)) {
@@ -2593,10 +2409,7 @@ void xchild(struct emitter* em, uint32_t n, uint32_t op, char* out) {
     } else {
         if (varsize(em, t) && em->ck->ntype[b] != t) {
             char k[CX_MAX], type[CX_MAX];
-            if (!stack_expr(em, n, k)) {
-                refuse(em, E_STACKS, "Stacks", "the field initializer needs a stack");
-                return;
-            }
+            stack_expr(em, n, k); /* lang/roots.c gave the build its stack */
             ctype(em, t, type);
             strcat(type, "*");
             stack_ptr(em, t, k, init);

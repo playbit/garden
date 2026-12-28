@@ -396,7 +396,7 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
             }
             return;
         }
-        default: type_refused(em, t); return;
+        default: return;
     }
 }
 

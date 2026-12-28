@@ -202,19 +202,14 @@ static void xliteral(struct emitter* em, uint32_t n, char* out) {
         out, CX_MAX, "(%s)%s%llu%s", cb, sign, (unsigned long long)mag, is_unsigned ? "ULL" : "LL");
 }
 
-/* The bytes a string token denotes, counted; an unknown escape is reported
- * where it stands. */
+/* The bytes a string token denotes, counted. Its escapes are known ones
+ * (lang/program.c, string). */
 static uint32_t str_count(struct emitter* em, const struct tok* tk) {
     const char* s = em->ck->u->src + tk->off + 1; /* inside the quotes */
     uint32_t    len = tk->len - 2;
     uint32_t    count = 0;
     for (uint32_t i = 0; i < len; i++) {
         if (s[i] == '\\') {
-            if (i + 1 >= len || str_escape(s[i + 1]) < 0) {
-                check_error(
-                    em->ck, 10, "Literal", "unknown escape \\%c", i + 1 < len ? s[i + 1] : ' ');
-                break;
-            }
             i++;
         }
         count++;
@@ -333,33 +328,13 @@ static void xscalar(struct emitter* em, uint32_t t, uint64_t bits, char* out) {
     }
 }
 
-bool build_constant(struct emitter* em, uint32_t d) {
-    uint32_t t = em->ck->defs[d].type;
-    if (ty(em, t)->kind == TY_REC) {
-        char name[DEF_STR_MAX];
-        refuse(
-            em,
-            E_PROG,
-            "Prog",
-            "%s: a constant of a record, which no program reads yet",
-            def_str(em->ck, d, name));
-        return false;
-    }
-    return true;
-}
-
 /* A constant where its name stands: the folded value as a C literal of its
  * type, since a constant has no storage (lang.md 2; lang/const.c); a
- * string constant is its literal, emitted as the literal would be. A
- * constant of a rec cannot yet be emitted in a program. */
+ * string constant is its literal, emitted as the literal would be. */
 static void xconst(struct emitter* em, uint32_t d, char* out) {
     const struct def* def = &em->ck->defs[d];
     uint32_t          t = def->type;
     if (t == TY_ERR) {
-        strcpy(out, "0");
-        return;
-    }
-    if (!build_constant(em, d)) {
         strcpy(out, "0");
         return;
     }
@@ -368,7 +343,7 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
         /* a blob constant: its slot's slice, a store blob's mapped at the
          * cell's first use of it (lang/emit.c, emit_assets) */
         uint32_t slot = 0;
-        while (slot < em->blob_count && memcmp(em->blobs[slot], blob, 32) != 0) {
+        while (slot < em->pg->blob_count && memcmp(em->pg->blobs[slot], blob, 32) != 0) {
             slot++;
         }
         snprintf(out, CX_MAX, "(*g_blob(%u))", slot);
@@ -515,7 +490,7 @@ int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* 
             snprintf(data, CX_MAX, "((%s*)(%s + 1))", ctype(em, ty(em, t)->a, cb), s);
             snprintf(len, CX_MAX, "%s->len", s);
             return 1;
-        default: type_refused(em, t); return 0;
+        default: return 0;
     }
 }
 
@@ -565,7 +540,6 @@ void xplace(struct emitter* em, uint32_t n, char* out, uint32_t* decl) {
         return; /* reported by the checker */
     }
     snprintf(suffix, sizeof suffix, ".f_%s", tok_cstr(em, e->tok, name));
-    type_refused(em, *decl);
     place_grow(em, bt, out, suffix);
 }
 
@@ -701,7 +675,6 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
     em->indent++;
     emit_fail(em, "index out of bounds");
     eclose(em);
-    type_refused(em, ntype(em, n));
     if (strlen(data) + strlen(i) + 4 > CX_MAX) {
         char tmp[CX_MAX];
         temp_init(em, TY_INT, i, tmp);
@@ -757,27 +730,6 @@ static void xtake(struct emitter* em, uint32_t n, char* out) {
 
 /* ---- conversions --------------------------------------------------------- */
 
-void value_conversion(struct emitter* em, uint32_t from, uint32_t to) {
-    const struct type* t = ty(em, to);
-    if (varsize(em, to) && from != to) {
-        /* Decision: a variable-size opt or packed value is built only
-         * where it goes (a binding, a field, a pushed element, an
-         * assignment, lang/cstack.c); converting a value to one in a
-         * value position would need a stack lang/stacks.c did not
-         * give it. An explicit Some is a new value, which has one. */
-        char x[TYPE_STR_MAX];
-        char y[TYPE_STR_MAX];
-        check_error(
-            em->ck,
-            E_STACKS,
-            "Stacks",
-            "%s converted to %s here needs %s",
-            type_str(em->ck, from, x),
-            type_str(em->ck, to, y),
-            t->kind == TY_OPT ? "an explicit Some" : "a binding first");
-    }
-}
-
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out) {
     const struct type* t = ty(em, to);
     char               tmp[CX_MAX];
@@ -814,7 +766,7 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
                 return;
             }
             if (varsize(em, to)) {
-                break; /* refused below: built only where it goes */
+                break; /* built only where it goes */
             }
             coerce(em, tmp, from, t->a, tmp);
             temp_new(em, to, out);
@@ -896,7 +848,9 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
             return;
         default: break;
     }
-    value_conversion(em, from, to);
+    if (varsize(em, to)) { /* a bug: lang/program.c conversion refuses it */
+        check_error(em->ck, E_STACKS, "Stacks", "a conversion without a place");
+    }
     strcpy(out, tmp);
 }
 
@@ -1060,22 +1014,6 @@ static void xunary(struct emitter* em, uint32_t n, char* out) {
 
 /* ---- construction and the prefix words ------------------------------------ */
 
-/* The field of a construction's argument a: the next positional one, or
- * the named one; 0 when the checker reported it. */
-static uint32_t cons_field(struct emitter* em, uint32_t fields, uint32_t a, uint32_t* next) {
-    uint32_t field = *next;
-    if (at(em, a)->kind == N_NAMED) {
-        for (field = fields; field != 0 && !tok_eq(em->ck, at(em, field)->tok, at(em, a)->tok);
-             field = at(em, field)->next)
-        {}
-        return field;
-    }
-    if (*next != 0) {
-        *next = at(em, *next)->next;
-    }
-    return field;
-}
-
 /* The fields a named construction leaves out, which the checker saw have
  * zero values (lang/const.c), zeroed one by one: a fixed-size field by a
  * memset of the field, a variable-size one by its empty value. Decision:
@@ -1170,7 +1108,7 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CNAME_MAX]) {
     uint32_t next = fields;
     for (uint32_t a = e->a; a != 0 && count < FIELDS_MAX; a = at(em, a)->next, count++) {
         uint32_t value = at(em, a)->kind == N_NAMED ? at(em, a)->a : a;
-        uint32_t field = cons_field(em, fields, a, &next);
+        uint32_t field = given_field(em->ck, fields, a, &next);
         char     v[CX_MAX];
         char     tmp[CX_MAX];
         vals[count][0] = 0;
@@ -1178,7 +1116,6 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CNAME_MAX]) {
             continue;
         }
         uint32_t ft = field_type(em->ck, field);
-        type_refused(em, ft);
         if (varsize(em, ft)) {
             continue;
         }
@@ -1223,7 +1160,7 @@ void cons_store(struct emitter* em, uint32_t n, char vals[][CNAME_MAX], const ch
     uint32_t next = fields;
     for (uint32_t a = e->a; a != 0 && count < FIELDS_MAX; a = at(em, a)->next, count++) {
         uint32_t value = at(em, a)->kind == N_NAMED ? at(em, a)->a : a;
-        uint32_t field = cons_field(em, fields, a, &next);
+        uint32_t field = given_field(em->ck, fields, a, &next);
         char     place[CX_MAX];
         if (field == 0) {
             continue;
@@ -1442,12 +1379,9 @@ static void xraw(struct emitter* em, uint32_t n, char* out) {
         case N_PREFIX: xprefix(em, n, out); return;
         case N_AWAIT:  xawait(em, n, out); return;
         case N_AT:
-            refuse(em, E_RAW, "Raw", "at (A9)");
-            strcpy(out, "0");
-            return;
-        case N_ASM:   refuse(em, E_RAW, "Raw", "asm (A9)"); return;
-        case N_RANGE: strcpy(out, "0"); return; /* reported by the checker */
-        default:      break;
+        case N_ASM:
+        case N_RANGE:  strcpy(out, "0"); return; /* reported by the checks */
+        default:       break;
     }
     /* A block, a branch, a loop or a statement: its value through a
      * temporary when it has one. */
@@ -1465,7 +1399,6 @@ void declare_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* init, int mut) {
     char cb[CX_MAX];
     char name[CX_MAX];
-    type_refused(em, type);
     if (varsize(em, type)) {
         /* the item of the binding's name node, or of the form that binds it */
         declare_stack_local(em, tok, word, type, 0, name);
@@ -2011,7 +1944,6 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
         ty(em, st)->kind == TY_ENUM ? at(em, at(em, em->ck->defs[ty(em, st)->a].node)->a)->a : 0;
     int number = opt_elem == 0 && variants == 0;
     if (number && !type_is_integer(type_scalar(em->ck, st))) {
-        type_refused(em, st);
         return;
     }
     if (number && (ty(em, ntype(em, e->a))->kind == TY_REF || indirect(em, e->a)))

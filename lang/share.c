@@ -264,6 +264,10 @@ struct marks {
     uint8_t bits[KV_PAGES_MAX][KV_PAGE_SIZE / 8];
 };
 
+size_t share_marks_bytes(void) {
+    return sizeof(struct marks);
+}
+
 static int marked(struct graph* g, const uint8_t* value, int set) {
     struct marks* m = (void*)g->passes;
     size_t        offset = (size_t)(value - g->s->base);
@@ -415,7 +419,7 @@ static enum share_result checked(
     memset(g->ck->program_hash, 0, g->ck->def_count * sizeof g->ck->program_hash[0]);
     uint32_t entry = *name ? names_full(g->ck, name) : 0;
     if (entry && g->ck->defs[entry].kind == D_FN) {
-        if (run_program(g->ck, g->passes, name, 1, NULL))
+        if (prepare_program(g->ck, g->passes, name))
             return SHARE_ERROR;
     } else {
         if (mode != SNAPSHOT || (*name && (!entry || g->ck->defs[entry].kind != D_CONST)))
@@ -890,8 +894,6 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
 
 static int collect(struct graph* g, struct share_inventory* inv, uint32_t* removed) {
     struct marks* m = (void*)g->passes;
-    if (sizeof *m > run_pass_bytes(RUN_BUILD))
-        return 0;
     memset(m->initialized, 0, sizeof m->initialized);
     struct share_roots roots;
     if (!share_roots(g, &roots))
