@@ -368,10 +368,10 @@ static void dispatch(void) {
     for (;;) {
         notices();
         bool external = pulls(!runnable.first);
+        if (runnable.first)
+            break; /* Whatever has arrived since waits for its turn. */
         if (!pushed_count && cell_event_peek(0))
             continue;
-        if (runnable.first)
-            break;
         if (sleepers || watchers || external)
             wake_due(doze());
         else
