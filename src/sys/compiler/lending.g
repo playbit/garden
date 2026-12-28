@@ -133,9 +133,7 @@ fn places tree ref types.Source, first Place, visit (fn Place -> bool) = {
       }
       _ => { }
     }
-    if other != 0 then {
-      top = instance.save waiting top Place { other, place.elements }
-    }
+    if other != 0 then { top = instance.save waiting top Place { other, place.elements } }
     if next.node == 0 then {
       if top == 0 then return
       top = top - 1

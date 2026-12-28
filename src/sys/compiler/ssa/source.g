@@ -1995,7 +1995,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       if id == next_arm then {
         scopes[open - 1].held = scope.held | active
         active = scope.before
-      } else if id == param_end then scopes[open - 1].held = scope.held | active ^ (active & (scope.before | scope.owned)) else if id == statement_end then active = scope.before | scope.owned | scope.held else {
+      } else if id == param_end then scopes[open - 1].held = scope.held | active ^ active & (scope.before | scope.owned) else if id == statement_end then active = scope.before | scope.owned | scope.held else {
         if !scope.wide then active = active ^ scope.owned | scope.held
         open = open - 1
       }
