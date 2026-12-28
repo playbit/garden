@@ -61,7 +61,11 @@ cell address spaces.
 One choice in the filesystem is left from when each session reserved the
 data stacks of its worst moment, which filled all 64. The peer's
 [`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that
-needs more is refused. Let it grow. A value now [takes a stack only while
+needs more is refused. That refusal is also what ends the questions, since
+`answer` drops an entry when the list is full. Let it grow, bounded by what
+this owner asked for, and update [the rule for given-up contents](kvts.md).
+Time a record with several thousand, as `retention.listed` searches the list
+in order for each file. A value now [takes a stack only while
 it lives](stacks.md#5-which-stack-a-value-takes).
 
 Ten [sessions](../src/sys/fs.g) use 78 of 96 channel records, which leaves

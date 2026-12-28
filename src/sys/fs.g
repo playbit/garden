@@ -422,6 +422,8 @@ fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -
 
 -- The local group's SYNC waits for a store generation that includes
 -- this blob. A pinned journal still needs the blob durable first.
+-- Other sessions save while this one waits, so take the serial after the
+-- last wait. Nothing from here to the installed command waits.
 fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs membership.journal
   let f = ref files[i]

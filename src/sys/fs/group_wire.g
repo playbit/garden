@@ -179,8 +179,12 @@ fn replaces c ref publication.Command, base view resolver.Row, heads view resolv
 }
 
 -- The end of a branched record: the parents of its save from this offset,
--- in reverse order, then the fixed trailer.
-type Trailer = rec link collection.Link, offset int, form int
+-- in reverse order, then the fixed trailer. wire is the parents as stored.
+type Trailer = rec
+  link collection.Link,
+  offset int,
+  form int,
+  wire buffer byte
 
 -- Read a branched record's trailer from its bytes or its stored record.
 fn trailerof k str, size int, packet str, out ref Trailer -> std.fs.Status = {
@@ -198,15 +202,15 @@ fn trailerof k str, size int, packet str, out ref Trailer -> std.fs.Status = {
   out.form = int (load u32 last 20)
   if branch < 0 || out.form != 7 && out.form != 8 || count > publication.GROUPS || 24 * count > end || branch == 0 != (count == 0) || count == 0 && time != 0 then return fs.Damaged
   out.offset = end - 24 * count
-  var wire = buffer byte
-  for _ in out.offset..end { push wire 0 }
-  if packet.len != 0 then std.blit wire packet[out.offset..end] else if count != 0 then {
-    let read = archive.readexact k out.offset wire size
+  trim out.wire
+  for _ in out.offset..end { push out.wire 0 }
+  if packet.len != 0 then std.blit out.wire packet[out.offset..end] else if count != 0 then {
+    let read = archive.readexact k out.offset out.wire size
     if read != fs.Ok then return read
   }
   var parents = buffer fs.Token
   for i in 0..count {
-    push parents (try decode fs.Token wire[24 * (count - 1 - i)..24 * (count - i)])
+    push parents (try decode fs.Token out.wire[24 * (count - 1 - i)..24 * (count - i)])
   }
   out.link = collection.Link { branch = branch, time = time, parents = parents }
   fs.Ok
@@ -261,14 +265,8 @@ fn admit k str, size int, grant peer.Grant, packet str -> std.fs.Status = {
     let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
     return if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
   }
-  var wire = buffer byte
-  for i in 0..c.link.parents.len {
-    var bytes = arr 24 byte
-    store bytes 0 c.link.parents[c.link.parents.len - 1 - i]
-    for b in bytes { push wire b }
-  }
   var entryctx = buffer resolver.Stamp
-  let known = compact.expand wire c.link.parents.len entryctx
+  let known = compact.expand trail.wire c.link.parents.len entryctx
   if known != fs.Ok then return known
   let result = collection.admit ctx entryctx (ref c) (ref saved) receiving
   if result == fs.Conflict || result == fs.Invalid then fs.Damaged else result
