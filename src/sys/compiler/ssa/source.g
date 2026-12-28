@@ -3523,6 +3523,7 @@ fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 }
 
 -- A guard narrows an immutable option without changing its storage.
+-- A handle lies behind its tag. Moving it ends the option's life.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
 -- A block result or an explicit return transfers ownership
@@ -3558,6 +3559,15 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let local = int (slot - 0x80000000)
     let item = instance.outer t value
     if handle_role item != 0 && f.values[s.path.slots[local]].ty == PTR then {
+      if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then {
+        if targets[int id] != instance.NARROWED then return "unsupported narrowed handle"
+        let handle = aggregate.address f s s.path.slots[local] 8
+        if address then put s handle else {
+          put s (aggregate.read f s handle input.CAP)
+          if writes[int id] != BORROW_HANDLE then consume_owner f s tree n
+        }
+        return ""
+      }
       let ptr = s.path.slots[local]
       if address then put s ptr else {
         put s (aggregate.read f s ptr input.CAP)
@@ -4210,9 +4220,13 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       let slot = int tree.refs[int operand.token] - 0x80000000
       if slot < 1 || slot > locals then return "unsupported drop"
       let owner = instance.outer t inferred[int n.b]
+      var base = s.path.slots[slot]
+      if targets.len != 0 && targets[int n.b] & instance.NARROWED != 0 then {
+        if targets[int n.b] != instance.NARROWED then return "unsupported narrowed drop"
+        base = aggregate.address f s base 8
+      }
       if owns_fields t owner || owning_option t owner then {
         let size = int t.layouts[int owner.plain].size
-        var base = s.path.slots[slot]
         if !stack_record t owner then {
           let saved = aggregate.slot f s size
           if !aggregate.transfer_bytes f s saved base size imports.clear imports.move then return "drop capacity"
@@ -4223,7 +4237,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         return ""
       }
       if handle_role owner != 0 && f.values[s.path.slots[slot]].ty == PTR then {
-        if !release_value f s imports tree t owner s.path.slots[slot] then return "drop capacity"
+        if !release_value f s imports tree t owner base then return "drop capacity"
         consume_owner f s tree operand
         return ""
       }

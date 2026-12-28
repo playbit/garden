@@ -2700,8 +2700,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             return interrupted(w, e, e->b, type, sig, 0);
         /* Record and replica primitives consume the grant even on refusal.
          * A name is given up after the call, another argument in its place. */
-        bool takes = op == RECORD_MOUNT || op == RECORD_MAP || op == REPLICA_ADAPT
-                  || op == REPLICA_IDENTIFY || op == REPLICA_RESTRICT;
+        bool     takes = op == RECORD_MOUNT || op == RECORD_MAP || op == REPLICA_ADAPT
+                      || op == REPLICA_IDENTIFY || op == REPLICA_RESTRICT;
         bool     named = e->b && nodes[e->b].kind == N_NAME;
         uint32_t params = ck->types[sig].a;
         for (uint32_t p = e->b; p; p = nodes[p].next) {
