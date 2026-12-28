@@ -6,6 +6,7 @@
 -- run: options 5 -1 8 3 6 7
 -- run: items 6 32
 -- run: early 3 1606
+-- run: choices 57 802 809 807 809 502
 -- run: ports true 4 true 4 false
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
@@ -67,6 +68,18 @@ fn counted n int, body (fn) -> opt int = {
   n
 }
 
+-- Each path of a choice names a place outside the block.
+fn chosen n int -> int = {
+  let long = encode n
+  let short = encode 9
+  view { if n == 1 then { return 57 from chosen } else if n < 4 then { let half = n / 2; if half == 1 then long else short } else short }
+}
+fn cased n int -> int = {
+  let long = encode n
+  let short = encode 9
+  view { match n { 1 => { let live = encode 3; if live.len == 0 then panic "ended"; short }; _ => long[0..5] } }
+}
+
 fn early n int -> int = {
   let live = encode n
   let r = view { if n == 1 then { return 3 from early }; live }
@@ -84,6 +97,7 @@ fn main = {
   var b = encode 6
   var c = arr 4 byte
   let r = Named { 5, arr 3 byte, "named past fifteen bytes" }
+  let d = encode 7
   var n = 0
   print "views " (view { a }) " " (view { b }) " " (view { shared }) " " (view { r.tag }) " " (view { r.name }) " " (view { rows[2] }) "\n"
   print "uses " (direct { a }) " " (passes { a }) " " (nest { a }) " " (direct { b }) " " (passes { b }) "\n"
@@ -94,6 +108,7 @@ fn main = {
   print "options " (maybe { 5 }) " " (maybe { None }) " " (maybe { n = 1; if n == 1 then return 8; 9 }) " " (maybe { if n == 1 then 3 else 4 }) " " (try counted 6 { n = 7 }) " " n "\n"
   print "items " (item { Some Item { 4, "ab" } }) " " (item { let x = Item { n, "a name past fifteen bytes" }; Some x }) "\n"
   print "early " (early 1) " " (early 3) "\n"
+  print "choices " (chosen 1) " " (chosen 2) " " (chosen 4) " " (view { { let own = encode 5; if own.len == 0 then panic "ended" }; { let m = n; if m == 1 then b else d } }) " " (cased 1) " " (cased 2) "\n"
   let tx, rx = channel int 1
   print "ports " (port { clone tx }) " " (try recv rx) " " (port { let own = clone tx; own }) " " (try recv rx) " " (port { None }) "\n"
   drop tx
