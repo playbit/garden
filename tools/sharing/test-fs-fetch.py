@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -29,15 +30,9 @@ def fixture(private, binaries):
     shutil.copytree(pong.REPO / "src", tree, ignore=shutil.ignore_patterns(".base", "tests"))
     shutil.copytree(pong.REPO / "tests/fixtures/fs-fetch", tree / "tests/fsfetch")
     shutil.copy2(pong.REPO / "src/tests/fs_client.g", tree / "tests/fs_client.g")
-    for entry in ("incoming", "read"):
-        out = binaries / entry
-        out.mkdir()
-        source = out / "fixture.c"
-        with source.open("w") as c:
-            subprocess.run([pong.BUILD / "lang", "build", tree, "tests.fsfetch." + entry + ".main"],
-                           stdout=c, check=True)
-        subprocess.run([pong.BUILD / "app-backend", "--direct", pong.BUILD / "app.env", source, out],
-                       cwd=pong.REPO, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", binaries, "--inputs", pong.BUILD / "native",
+                    "--tree", tree, *(f"tests.fsfetch.{entry}.main={entry}/app.bin" for entry in ("incoming", "read"))],
+                   cwd=pong.REPO, check=True)
 
 
 def run(host, private, binaries, dual):

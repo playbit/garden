@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -45,13 +46,8 @@ class Clipboard:
         # Each producer exits after PUBLISH has completed. Its consumer reads the
         # actual eager bytes from the service in a different process.
         (self.source / "tests/cliptext.g").write_text(program)
-        subprocess.run(["sh", "-ec", """
-            . _build/app.env
-            $APP_LANG build "$1/src" tests.cliptext.main > "$1/text.c"
-            $APP_CC -c "$1/text.c" -o "$1/text.o"
-            $APP_LD $APP_OBJS "$1/text.o" -o "$1/text.elf"
-            $APP_OBJCOPY -O binary "$1/text.elf" "$1/text.bin"
-        """, "build", self.work], check=True)
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", self.work, "--inputs", "_build/native",
+                        "--tree", self.source, "tests.cliptext.main=text.bin"], check=True)
         binary = (self.work / "text.bin").relative_to(self.build.parent)
         self.garden(instance, "load", "-w", "4", binary, "clipboard")
 
