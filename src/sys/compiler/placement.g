@@ -856,22 +856,6 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         nested = nested + 1
         used = 0
         peak = 0
-        var name = tree.nodes[int site.ordinal].a
-        var list = t.items[int id].a
-        while list != 0 {
-          let part = t.items[int list]
-          let kept = lending.kept tree (if name != 0 then name else site.ordinal)
-          if kept && !instance.borrows t part.a then {
-            layout t tree fields values part.a
-            if t.error.len != 0 then return
-            if values[int part.a].shape != FIXED then {
-              used = used | u64 1 << u64 (copy peak)
-              peak = copy peak + 1
-            }
-          }
-          name = tree.nodes[int name].next
-          list = part.b
-        }
       }
       instance.LeaveBlock => {
         if nested != 0 then {
@@ -885,14 +869,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       }
       instance.Inplace => types.detail t 13 "unbound temporary handle" 0 0 (u32 site.ty)
       instance.Layout => layout t tree fields values id
-      instance.BindingStack | instance.ReleaseStack | instance.HoldStack => {
+      instance.BindingStack | instance.ReleaseStack | instance.HoldStack | instance.CopyStack => {
         layout t tree fields values id
         if t.error.len != 0 then return
         let item = values[int id]
-        let count = if item.shape == FIXED then int item.parts else 1
+        let copied = site.kind == instance.CopyStack
+        let count = if copied && site.token != 0 then 0 else if item.shape == FIXED then int item.parts else 1
         var mask = u64 0
         for _ in 0..count {
-          if site.kind == instance.BindingStack then {
+          if site.kind == instance.BindingStack || copied then {
             if used == u64 0xffffffffffffffff then {
               types.reject t 26 "more than 64 data stacks live at once"
               return
@@ -905,17 +890,19 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
             }
             used = used | bit
             t.uses[i].stacks = t.uses[i].stacks | bit
-            slots[depth] = bit
-            depth = depth + 1
+            if copied then mask = mask | bit else {
+              slots[depth] = bit
+              depth = depth + 1
+            }
             if limit > copy peak then peak = limit
           } else {
             depth = depth - 1
             mask = mask | slots[depth]
           }
         }
-        if site.kind == instance.HoldStack then {
+        if site.kind == instance.HoldStack || copied then {
           var keep = true
-          if site.statement != 0 then {
+          if !copied && site.statement != 0 then {
             let choice = t.loans[int site.statement - 1]
             keep = choice.local == choice.receiver || !t.loans[int choice.source - 1].single_place && choice.wide && choice.last_local >= choice.first_closed
           }
@@ -1351,12 +1338,9 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     let signature = t.items[int t.items[int f.signature].plain]
     let copies = instance.copies_parameters q f
     var peak = 0
-    var formal = tree.nodes[int tree.definitions[int f.member].node].a
     var param = signature.a
     while param != 0 {
       let item = t.items[int param]
-      let kept = copies || lending.kept tree formal
-      formal = tree.nodes[int formal].next
       layout t tree fields values item.a
       if t.error.len == 0 then channels t tree fields values seen item.a
       if t.error.len != 0 then {
@@ -1364,7 +1348,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
         param = item.b
         continue
       }
-      if kept && values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
+      if copies && values[int item.a].shape != FIXED && !instance.borrows t item.a then peak = peak + 1
       param = item.b
     }
     if index == 0 then q.entry_stacks = peak

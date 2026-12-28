@@ -6,10 +6,14 @@
 -- run: looped 11
 -- run: large 5 8 8192
 -- run: between cells false false false
+-- run: closed
+-- run: closed
 -- A Packet is larger than one message between cells, so a channel of them
 -- stays inside its cell and takes the whole record with its Memory. The
--- writer of a mailbox can only refuse one.
+-- writer of a mailbox can only refuse one, and its reader waits for the end.
 type Large = rec size int, bytes arr 8192 byte
+type Held = rec gift opt cap Memory, bytes arr 8192 byte
+type Named = rec name str, bytes arr 8192 byte
 
 fn packet n int, first byte -> std.mailbox.Packet = {
   var p = std.mailbox.Packet { size = n }
@@ -39,7 +43,16 @@ fn between = {
     send tx (packet 3 3) ok => print "between cells " sent " " posted " " ok "\n"
   }
   drop rx
+  let next = ask (ref control)
+  let _, large = std.mailbox.split Held (try next)
+  let last = ask (ref control)
+  let _, named = std.mailbox.split Named (try last)
+  drop control
   drop input
+  if let _ = recv large then panic "a record no message holds"
+  print "closed\n"
+  if let _ = recv named then panic "a record with a name no message holds"
+  print "closed\n"
 }
 
 fn main = {
