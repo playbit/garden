@@ -8,8 +8,8 @@ back when their statement or condition ends, where many lasted until the
 function returned.
 
 *Before* is main at `d33b36613` with this entry's test programs, *after* the
-branch at `5625241f3`. Merging [one copy for a written
-argument](one-argument-copy.md) afterwards changed none of the counts.
+branch at `5625241f3`. The counts are the same after merging main at
+`8819ad10b`.
 Both are built by the native compiler, which
 was itself built through the C path. Everything ran on an M4 Pro Mac mini
 (Mac16,11, 14 cores, macOS 27.2) with Garden's Linux 7.3.3 guest and no
