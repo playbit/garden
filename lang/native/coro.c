@@ -687,8 +687,7 @@ uint64_t app_await_take(int64_t h, uint64_t place, int64_t stride) {
 
 /* A tuple's fixed part is copied, and each buffer or array in it goes to
  * the next of the places that slots names, counted from base. */
-int64_t app_await_parts(
-    int64_t h, void* result, int64_t stride, uint64_t slots, uint64_t base) {
+int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint64_t base) {
     struct task* t = wait_task(h);
     if (!t)
         return 0;

@@ -152,10 +152,10 @@ take over a returned stack when its destination is empty. Use the
 [C results](measurements/live-data-stacks.md#loops) as a control.
 Prioritize native lifetime fixes over new C-only optimizations.
 Preserve old borrows, self-assignment, option tags and each tuple field.
-Then test taking over a completed same-cell task's private result on
-successful `await`. Keep it live until collection or disposal, including
-when cancellation races completion. Keep spawn and cross-cell transfer
-rules unchanged during the ordinary-call work.
+A successful `await` already [takes over a same-cell task's
+result](stacks.md#5-which-stack-a-value-takes). Use its owner record for
+ordinary results too. Keep spawn and cross-cell transfer rules unchanged
+during the ordinary-call work.
 
 Delete redundant caller or entry copies, claims, moves between temporary
 homes and matching cleanup as each case lands. Require the read-only

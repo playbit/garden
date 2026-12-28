@@ -7,6 +7,7 @@
 -- run: await_results: choices
 -- run: await_results: tuples
 -- run: await_results: sources
+-- run: await_results: borrows
 -- run: await_results: owners
 -- run: await_results: discarded
 -- run: await_results: canceled
@@ -31,6 +32,8 @@ fn main = {
   print "await_results: tuples\n"
   for i in 0..TURNS { sources i }
   print "await_results: sources\n"
+  for i in 0..TURNS { borrows i }
+  print "await_results: borrows\n"
   for i in 0..TURNS { owners i }
   print "await_results: owners\n"
   for i in 0..TURNS { discarded i }
@@ -248,6 +251,66 @@ fn sources n int = {
   d[0] = 0
   scribble ()
   assert holds mine n && a[7] == n + 7 && shared[0] == 0 && b[0] == 1 && holds c n && d[0] == 0 && holds e n
+}
+
+global latest buffer int
+
+-- The task ends while its awaiter's variable is read and written elsewhere.
+fn replace xs ref buffer int, t task buffer int = {
+  push xs 1
+  xs = try await t
+}
+
+fn first xs buffer int, n int -> int = {
+  let t = spawn coro later n 1
+  let ys = try await t
+  scribble ()
+  xs[0] * 1000 + ys[0]
+}
+
+fn poke xs view int, n int = { xs[0] = n }
+
+-- Writes its parameter through a view, then waits for a task that can take
+-- the slot and the stacks of the one that made it.
+fn spoil xs buffer int, n int -> int = {
+  poke xs 9
+  let t = spawn coro later n 1
+  let ys = try await t
+  scribble ()
+  assert xs.len == 8 && xs[1] == n + 1 && xs[7] == n + 7
+  xs[0] * 1000 + ys[0]
+}
+
+-- A replaced value is reached through every name it had, and a borrow of one
+-- awaited value outlives the awaits after it.
+fn borrows n int = {
+  var a = fill n
+  let t = spawn coro later (n + 1) 2
+  replace a t
+  scribble ()
+  assert holds a[0..8] (n + 1)
+  let u = spawn coro now (n + 2)
+  latest = try await u
+  let v = spawn coro now (n + 3)
+  latest = try await v
+  scribble ()
+  assert holds latest[0..8] (n + 3)
+  let x = spawn coro now n
+  var kept = try await x
+  let view = ref kept
+  var last = copy kept[0..8]
+  for i in 0..4 {
+    let y = spawn coro later (n + i) (i % 2)
+    let c = try await y
+    assert view[7] == n + 7 && holds last[0..8] (if i == 0 then n else n + i - 1)
+    last = copy c[0..8]
+    let z = spawn coro now i
+    if let d = await z then assert view[0] == n && c[7] == n + i + 7 && d[7] == i + 7
+    assert first c 5 == (n + i) * 1000 + 5
+  }
+  assert spoil kept n == 9000 + n && holds view[0..8] n
+  let s = spawn coro now n
+  assert spoil (try await s) n == 9000 + n
 }
 
 fn line tx wchan int, n int -> wchan int, buffer int = {
