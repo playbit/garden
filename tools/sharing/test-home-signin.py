@@ -22,7 +22,7 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
 sys.path.insert(0, str(pong.REPO / "tests"))
-from desktop.recovery import select_window, window_menu
+from desktop.recovery import select_window, wait, window_menu
 
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -226,11 +226,8 @@ def run(host, native, network, public_account, dual):
     # entry: "Sign in" when signed out. That entry opens the dialog.
     def closed(timeout=18):
         """Wait until the sign-in dialog, which covers the + button, is gone."""
-        deadline = time.monotonic() + timeout
-        while any(f'"{word}"' in tree() for word in ("Cancel", "Signing in...", "Signing out...")):
-            if time.monotonic() >= deadline:
-                raise RuntimeError("the sign-in dialog stayed open")
-            time.sleep(.08)
+        words = ('"Cancel"', '"Signing in..."', '"Signing out..."')
+        wait(lambda: not any(word in tree() for word in words), "the sign-in dialog to close", timeout)
 
     def account(text, timeout=18):
         """Wait until the account entry reads `text`."""
@@ -238,6 +235,7 @@ def run(host, native, network, public_account, dual):
         window_menu(cli)
         label(text, timeout=timeout, menu=True)
         key(1)
+        wait(lambda: " surface at " not in tree(), "the + menu to close")
 
     def form(actor, key_owner=None):
         select_window(cli, "Sign in")
@@ -568,6 +566,8 @@ def run(host, native, network, public_account, dual):
         label("Reopen Garden to check your", starts=True)
         assert '"Sign in"' not in tree()
         cli("shot", "-f", str(private / "unconfirmed-sign-out.png"))
+        click("Cancel")
+        account("alice")
         halt()
         boot(vault_exit=True)
         account("alice")
