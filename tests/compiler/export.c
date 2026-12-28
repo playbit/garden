@@ -4796,15 +4796,18 @@ static bool global_layout(struct writer* w) {
 static bool initialize_globals(struct writer* w) {
     struct checker* ck = w->ck;
     w->instance = 0;
-    /* A zero-valued buffer must be readable before its initializer.
-     * Publish all headers before evaluating any user expression. */
+    /* A variable-size global may be read or written before its initializer.
+     * Place them all, empty, before evaluating any user expression. */
     for (uint32_t i = 1; i <= w->nglobals; i++) {
         const struct def* def = &ck->defs[w->globals[i - 1]];
-        if (def->kind != D_GLOBAL || ck->types[def->type].kind != TY_VEC)
+        if (def->kind != D_GLOBAL)
+            continue;
+        uint32_t slot = global_slot(w, i);
+        if (ck->types[def->type].kind != TY_VEC && (!slot || def->needs_init))
             continue;
         const struct node* e = &ck->u->nodes[def->node];
         enum kind          t = wire_type(w, def->type);
-        if (!record(w, e, ZERO, t, global_slot(w, i), 0) || !record(w, e, INIT_GLOBAL, t, i, 0))
+        if (!record(w, e, ZERO, t, slot, 0) || !record(w, e, INIT_GLOBAL, t, i, 0))
             return false;
     }
     for (uint32_t i = 1; i <= w->nglobals; i++) {
@@ -4814,7 +4817,7 @@ static bool initialize_globals(struct writer* w) {
             continue;
         uint32_t  slot = global_slot(w, i);
         enum kind t = wire_type(w, def->type);
-        if (!e->b && (ck->types[def->type].kind == TY_VEC || (!slot && !def->needs_init)))
+        if (!e->b && !def->needs_init)
             continue;
         if (e->b) {
             if (!(slot ? place_value(w, e->b, slot) : value(w, e->b, def->type, false)))

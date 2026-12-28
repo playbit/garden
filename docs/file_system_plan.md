@@ -39,16 +39,19 @@ dedicated to that wait. The [earlier four-slot count](measurements/borrowed-argu
 included an unused prefix. Today only executed paths take stacks.
 
 Use these calls to separate [argument forwarding](lang_plan.md#passing-and-returning-values)
-from packing. Use `exchange s q ""` as the body of `call` to test
-the [native image build](native_compiler_plan.md#building-the-image-in-garden).
-It [shrinks all three native programs measured](measurements/suspending-calls.md#one-filesystem-request-path)
-but [overflows the C emitter for Home](measurements/private-arguments.md#filesystem-calls).
-Delete the duplicate request path when consumers can build the shared
-implementation. Keep `follow` for the separate receive in a select.
-Keep the session exclusive across both parts of a long path. A blocked
-send retains its message until acceptance or withdrawal.
-Check [cancellation, lost replies and all ten sessions](running.md#waiting-for-a-file-to-change)
-under load.
+from packing. Delete the second request path, the body of `call`, once
+the [native image build](native_compiler_plan.md#building-the-image-in-garden)
+can build Home without C. Checks [no longer generate
+it](native_compiler_plan.md#1-check-without-emitting). The branch
+[`claude/std-fs-plain-request-path`](https://github.com/playbit/garden/tree/claude/std-fs-plain-request-path)
+does it with `exchange s q ""`. It [passes the filesystem tests and Home's
+settings in native G](measurements/fs-request-path.md) and shrinks Home, but
+[overflows the C emitter](measurements/private-arguments.md#filesystem-calls).
+Keep `follow` for the separate receive in a select. Keep `send`. It can take
+back the second part of a long path, and [posting saves little](measurements/fs-request-path.md#submitting-a-request-without-waiting).
+Check
+[the session's promises](running.md#local-file-service) and
+[all ten sessions](running.md#waiting-for-a-file-to-change) after a change.
 
 Keep packing as the authority for message layout and size. Consider
 constructing a fresh send directly there only if copying remains costly.
@@ -58,24 +61,21 @@ cell address spaces.
 
 ### What data stacks shaped
 
-These choices in the filesystem were made when each session reserved the
-data stacks of its worst moment, which filled all 64. A value now [takes one
-only while it lives](stacks.md#5-which-stack-a-value-takes), and
-`tests/fs-wait.py` passes with 20 out of reach. Undo each choice that has no
-other reason.
+One choice in the filesystem is left from when each session reserved the
+data stacks of its worst moment, which filled all 64. The peer's
+[`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that
+needs more is refused. That refusal is also what ends the questions, since
+`answer` drops an entry when the list is full. Let it grow, bounded by what
+this owner asked for, and update [the rule for given-up contents](kvts.md).
+Time a record with several thousand, as `retention.listed` searches the list
+in order for each file. A value now [takes a stack only while
+it lives](stacks.md#5-which-stack-a-value-takes).
 
-| Choice today | Without the limit |
-|---|---|
-| [`SESSIONS`](../src/sys/fs.g) is 10 | Channel records and memory decide |
-| An archive being staged and the branch view last used share [`projection.otherrows` and `otherheads`](../src/sys/fs/projection.g) | Each has its own |
-| [`group_wire`](../src/sys/fs/group_wire.g) reads a trailer in two steps, `trailerof` and `link` | One function returns the trailer and its parents |
-| [`epochs.settle`](../src/sys/fs/epochs.g) is apart from `project` | It is part of `project` |
-| [`collection.remember`](../src/sys/fs/collection.g) fills buffers of `settle` | It has its own |
-| The peer's [`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that needs more is refused | It grows |
-| [`finishclose` and `localbinding`](../src/sys/fs.g) build the command outside the session | The session builds it |
-| A wait's `select` is in [`serve`](../src/sys/fs.g) | It is in the function that waits |
+Ten [sessions](../src/sys/fs.g) use 78 of 96 channel records, which leaves
+room for six more. Raise the number when a workload needs it.
 
-The shared rows and heads are globals, which keep a stack each. Keep rows,
+Rows and heads kept for a branch view and for an archive being staged are
+globals, so the service holds a stack for each from the start. Keep rows,
 facts and edits borrowed in the resolver, which also saves copies. One Blob
 stream needs its requests in order anyway.
 

@@ -1243,17 +1243,16 @@ static void place(struct program* p, uint32_t n, uint32_t want) {
         place(p, n, ty(p, want)->a); /* T where opt T is wanted */
         return;
     }
+    if (t != want && ty(p, want)->kind == TY_PACKED) {
+        value(p, n, 0); /* an enum, packed from where it stands */
+        return;
+    }
     switch (at(p, n)->kind) {
         case N_IF:
         case N_IFLET:
         case N_MATCH:
         case N_SELECT:
-        case N_BLOCK:
-            if (t == want || ty(p, want)->kind != TY_PACKED) {
-                stmt(p, n, want, true); /* built in each branch */
-                return;
-            }
-            break;
+        case N_BLOCK:  stmt(p, n, want, true); return; /* built in each branch */
         case N_PREFIX: /* try recv r: the message lands in the place */
             if (p->ck->u->toks[at(p, n)->tok].kind == T_TRY && receives(p, at(p, n)->a)) {
                 expression(p, at(p, n)->a);
@@ -1262,7 +1261,7 @@ static void place(struct program* p, uint32_t n, uint32_t want) {
             break;
         default: break;
     }
-    if (makes(p, n) && (t == want || ty(p, want)->kind != TY_PACKED)) {
+    if (makes(p, n)) {
         expression(p, n);
         laid(p, t, LAID_VALUE);
     } else {

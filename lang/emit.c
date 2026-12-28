@@ -1634,17 +1634,45 @@ static int empty_call(struct emitter* em, uint32_t n) {
     return s != 0 && sys_at(s)->special == SB_EMPTY;
 }
 
+/* Every variable-size global as a pointer to the base of its own stack
+ * (lang/stacks.c), empty before the first initializer runs, since that one
+ * may read or write any of them, itself or through a function. */
+static void place_globals(struct emitter* em) {
+    struct checker* ck = em->ck;
+    char            cb[CX_MAX];
+    char            name[40];
+    char            dst[CX_MAX];
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t          d = ck->prog[i];
+        const struct def* def = &ck->defs[d];
+        if (def->kind != D_GLOBAL || !varsize(em, def->type)) {
+            continue;
+        }
+        def_cstr(em, d, name);
+        snprintf(dst, sizeof dst, "gv_%s", name);
+        ebuf_printf(
+            &em->decls, "static %s* %s __attribute__((unused));\n", ctype(em, def->type, cb), dst);
+        if (is_holder(em->st, def->type)) {
+            eline(em, "%s = (%s*)((uint8_t*)g_home(%u) + 8);", dst, cb, em->st->global_stack[d]);
+            held_init(em, def->type, dst);
+        } else {
+            eline(em, "%s = (%s*)g_home(%u);", dst, cb, em->st->global_stack[d]);
+        }
+        vzero(em, def->type, dst);
+    }
+}
+
 /* Every global as static data, zero at start and initialized at the top of
- * cell_main in definition order (Decision: an initializer is any
- * expression, so it runs before main rather than being a C constant). A
- * variable-size global is a pointer to the base of its own stack
- * (lang/stacks.c), empty until its initializer runs. The persistent roots
- * are lang/croot.c's; placed globals are a later step's. */
+ * cell_main in the program's order (Decision: an initializer is any
+ * expression, so it runs before main rather than being a C constant).
+ * The persistent roots are lang/croot.c's. A global with an align or a
+ * section is a later step's. */
 static void emit_globals(struct emitter* em) {
     struct checker* ck = em->ck;
     char            cb[CX_MAX];
     char            name[40];
     char            v[CX_MAX];
+    place_globals(em);
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t           d = ck->prog[i];
         const struct def*  def = &ck->defs[d];
@@ -1661,26 +1689,12 @@ static void emit_globals(struct emitter* em) {
         if (varsize(em, def->type)) {
             char dst[CX_MAX];
             snprintf(dst, sizeof dst, "gv_%s", name);
-            ebuf_printf(
-                &em->decls,
-                "static %s* %s __attribute__((unused));\n",
-                ctype(em, def->type, cb),
-                dst);
-            if (is_holder(em->st, def->type)) {
-                eline(
-                    em, "%s = (%s*)((uint8_t*)g_home(%u) + 8);", dst, cb, em->st->global_stack[d]);
-                held_init(em, def->type, dst);
-            } else {
-                eline(em, "%s = (%s*)g_home(%u);", dst, cb, em->st->global_stack[d]);
-            }
             if (g->b != 0) {
                 ck->stmt = 1;
                 level_push(em, 1);
                 vemit(em, g->b, dst, def->type);
                 levels_leave(em, em->level_count - 1, NULL, 0);
                 level_pop(em);
-            } else {
-                vzero(em, def->type, dst);
             }
             if (def->needs_init) {
                 eline(em, "g_ready_%s = 1;", name);

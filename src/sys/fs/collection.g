@@ -321,7 +321,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
     if r != fs.Ok then return r
     retention.set retention.whole groups (own || !peer.forgone)
   }
-  if !own then remember groups c saved.op viewrows viewheads else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
+  if !own then remember groups c saved.op else if c.link.branch == 0 then projection.remember publication.facts[start..start + changes] rows heads c saved.op else {
     assert last == c.view
     projection.remember publication.facts[start..start + changes] viewrows viewheads c saved.op
   }
@@ -334,11 +334,11 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   for i in 0..last {
     let view = last - i
     if !views.moved view rows heads ready then continue
-    if i != 0 || !own then assert views.project count ready viewrows viewheads
+    if i != 0 then assert views.project count ready viewrows viewheads
     views.show view
-    projection.installview view projection.otherrows projection.otherheads viewrows viewheads count gen
-    projection.otherrows = viewrows
-    projection.otherheads = viewheads
+    projection.installview view views.rows views.heads viewrows viewheads count gen
+    views.rows = viewrows
+    views.heads = viewheads
     let slot = ref views.slots[view]
     slot.shown = views.packed ready
     for j in 0..slot.seen.bits.len { slot.seen.bits[j] = slot.seen.bits[j] | slot.shown.bits[j] }
@@ -351,7 +351,9 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
 }
 
 -- A remote author's files keep the revisions that author was told.
-fn remember group int, c ref publication.Command, op int, rows ref buffer resolver.Row, heads ref buffer resolver.Head = {
+fn remember group int, c ref publication.Command, op int = {
+  var rows = buffer resolver.Row
+  var heads = buffer resolver.Head
   let start = publication.groups[group].start
   var ready = views.pending publication.groups.len
   revision.mark group ready
@@ -412,12 +414,12 @@ fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status = {
   let ctx = contextof (views.selection c.view count)
   let i = resolver.rowof publication.rows (publication.file branch)
   if i >= 0 && plain publication.rows[i].fields then {
-    return accept projection.otherrows projection.otherheads publication.rows ctx entryctx c saved
+    return accept views.rows views.heads publication.rows ctx entryctx c saved
   }
   var entry = buffer resolver.Row
   var heads = buffer resolver.Head
   if !views.project count (admitted entryctx) entry heads then return std.fs.Damaged
-  return accept projection.otherrows projection.otherheads entry ctx entryctx c saved
+  return accept views.rows views.heads entry ctx entryctx c saved
 }
 
 -- A record from the journal or a peer. The branch must have selected what

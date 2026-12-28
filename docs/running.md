@@ -759,7 +759,7 @@ and all three markers select Pi OS there. The startup menu still offers
 Pi OS. Desktop retries within a foundation keep their existing policy.
 A shared boot which never reaches a second page flip gets a 20-second
 deadline from cell startup. A reset does not rewrite the default.
-A later cold start retries the adopted foundation. To change it, trial
+By default a later cold start retries the adopted foundation. To change it, trial
 and adopt the retained bank or [restore Pi OS](#standalone-pi-5-and-recovery).
 `shared.py restore` only disarms a trial. It leaves the shared store
 and the selected default in place.
@@ -768,6 +768,69 @@ An early firmware hang may require a manual reset. Removing power clears
 the marker. A broken card, a failure before the marker is set, or
 incompatible data can still require the saved Pi OS configuration and
 a backup. Keep `garden/pi-os.txt` and the original images intact.
+
+#### Keep a fallback across power loss
+
+On an adopted pair, enable the optional selector from Pi OS. Use the
+same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
+one-shot boot, leaving the current ordinary boot in place.
+
+```sh
+gmake pi5-selector
+python3 host/pi5/shared.py cold trial
+ssh rpi5.local "sudo reboot '0 tryboot'"
+# Wait for Home, then return directly to Pi OS with the board button
+# or the paired reboot command. Check UART for "selector: confirmed".
+python3 host/pi5/shared.py cold enable
+python3 host/pi5/shared.py cold status
+ssh rpi5.local 'sudo reboot'
+```
+
+`enable` requires a second page flip on the trial, matching firmware
+and both adopted images, and a direct recovery return with marker 74.
+An ordinary failure followed by a clean exit from the retained image
+carries 71 and cannot qualify the selector. Use `cold cancel`
+to disarm an unfinished trial. On an enabled installation, the ordinary
+boot starts a small independent Linux kernel with the other cores still
+parked in firmware. The selector mounts firmware read-only. It uses
+one preallocated 4 KiB file, `/garden-shared/next`, on Pi OS ext4.
+Only the exact preferred identity padded with zeros permits an attempt.
+It clears, flushes and checks the record before reading the preferred
+image. Missing, incomplete and mismatched records take the fallback.
+
+```mermaid
+flowchart TD
+  Start[Ordinary boot] --> S[Selector, firmware reset target A]
+  S -->|Missing or invalid ticket| A[Reset to retained A]
+  S -->|Consume B ticket on SD| L[Check B kernel, archive and command]
+  L -->|Failure| A
+  L -->|kexec with temporary observer| B[Start B]
+  B -->|Reset before display| A
+  B -->|Second page flip| OK[Restore B ticket on SD]
+  B -->|Power lost before confirmation| Start
+  A -->|Another reset| OS[Pi OS]
+  A -->|Power lost| Start
+```
+
+The preferred kernel runs its own initramfs with an additional
+`rdinit` helper. It holds only the open ticket across the SD detach,
+drops privileges in the observer and runs Bedrock as PID 1. The
+observer checks the panel's existing presentation signal for a bounded
+interval. It cannot open the store. This confirms display startup.
+It does not test input or protect against a later crash. A deliberate
+early recovery exit can also leave A selected.
+
+The retained boot takes an extra firmware restart. The selector never
+rearms B on that path. From Pi OS use `cold retry` to explicitly allow B
+again after checking both images, or `cold retain` to make A the direct
+default and leave protection. To switch roles, trial and adopt B again.
+The board button and paired reboot still return to Pi OS. The ordinary
+[Pi OS restore](#standalone-pi-5-and-recovery) accepts a protected
+configuration even if both shared foundations are missing.
+
+Keep the original firmware backup. Power loss before consumption can
+retry B, which has not started yet. This scheme depends on working
+firmware, the selector and SD flushes. It cannot repair a damaged card.
 
 ### Pi 5 serial console
 
@@ -3436,6 +3499,12 @@ stops the running filesystem cell through the gateway, cuts VM power after
 a synchronous close, boots stored roots with and without the service, boots a payload-only client, forks a stopped disk and
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
+
+Run `./run.sh incognito=1 _build/tests/fs_session.g.bin` after a change to
+a request in `std.fs`. A [stand-in for the service](../src/tests/fs_session.g)
+answers when told to, in the same cell and then in another. The test holds
+a session through both parts of a long path, cancels a wait, loses a reply
+and lets a request find the service gone.
 
 Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions).
 A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
