@@ -238,6 +238,8 @@ def finish(d):
     d.see('"Saved in your Clock document."')
     d.click("Edit as Text")
     d.see('"Clock"[\\s\\S]*"offset[^"]*"[\\s\\S]*"Saved"')
+    # The editor would say so a frame or two after the text shows.
+    time.sleep(.5)
     assert "could not check" not in d("tree"), d("tree")
     d.shot("text")
 
