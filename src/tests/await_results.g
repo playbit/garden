@@ -212,6 +212,18 @@ fn tuples n int = {
   push a 3
   assert five == 5 && a.len == 9 && holds a[0..8] n && holds b (n + 1)
   assert holds c[0..8] (n + 2) && holds d (n + 3)
+  let i = spawn coro pair n
+  let j = spawn coro pair (n + 10)
+  let k = spawn coro row (n + 20)
+  let l = spawn coro pair (n + 30)
+  let two, ten, one, last = await i, j, k, l
+  scribble ()
+  let m, _, o = try two
+  let p, _, q = try ten
+  let r = try one
+  let s, _, x = try last
+  assert holds m[0..8] n && holds o (n + 1) && holds p[0..8] (n + 10) && holds q (n + 11)
+  assert holds r (n + 20) && holds s[0..8] (n + 30) && holds x (n + 31)
   let v = spawn coro now (n + 4)
   let w = spawn coro later (n + 5) 2
   let e, f = await v, w

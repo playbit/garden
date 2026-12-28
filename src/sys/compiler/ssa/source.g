@@ -5038,6 +5038,21 @@ fn takes_result tree ref types.Source, t ref types.Table, inferred slice u32, us
   wait.kind == parse.Await && tree.nodes[int wait.a].next == 0 && (optional_array t option || optional_record_stack t option)
 }
 
+-- The first home of one task's result in an await of several. The parts of
+-- the results before it come first.
+fn task_home imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, task u32 -> int = {
+  var start = int targets[int id]
+  var part = int t.items[int (instance.outer t inferred[int id]).plain].first
+  var cursor = tree.nodes[int id].a
+  while cursor != task {
+    let row = t.layouts[int (instance.outer t imports.fields[part]).plain]
+    start = start + (if row.shape == placement.FIXED then int row.parts else 1)
+    part = part + 1
+    cursor = tree.nodes[int cursor].next
+  }
+  start
+}
+
 -- Await borrows a task and takes only the result. A second await
 -- observes an empty result. Scope cleanup still drops the task.
 fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, home int -> str = {
@@ -5064,8 +5079,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       } else if result.kind == types.Tuple && t.layouts[int result.plain].parts != 0 then {
         let width = inline_size imports tree t result
         let count = int t.layouts[int result.plain].parts
-        let start = int targets[int step.node]
-        if start == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
+        let start = task_home imports tree t inferred targets step.node (u32 step.phase)
+        if targets[int step.node] == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
         let dst = aggregate.slot f s (8 + width)
         if !aggregate.transfer_bytes f s dst 0 (8 + width) imports.clear imports.move then return "tuple clear capacity"
         put s (aggregate.address f s dst 8)
@@ -5076,16 +5091,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         aggregate.store_value f s dst (take s)
         put s dst
       } else if task_sequence t result then {
-        var start = home
-        if tree.nodes[int n.a].next != 0 then {
-          start = int targets[int step.node]
-          var cursor = n.a
-          while cursor != u32 step.phase {
-            let prev = instance.outer t inferred[int cursor]
-            if prev.kind == types.Task && task_sequence t (instance.outer t prev.a) then start = start + 1
-            cursor = tree.nodes[int cursor].next
-          }
-        }
+        let several = tree.nodes[int n.a].next != 0
+        let start = if several then task_home imports tree t inferred targets step.node (u32 step.phase) else home
         if start == 0 then return "missing task array stack"
         put s (aggregate.home f s (imports.base + start - 1))
         if !aggregate.claim f s imports.stack 1 layout.FIRST then return "task stack capacity"

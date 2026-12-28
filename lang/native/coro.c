@@ -416,8 +416,8 @@ static struct task* task_of(int64_t h) {
 
 /* Storage for a task's value comes from the cell's free stacks. The
  * function below adds it to one set of the task's: kept for an argument,
- * until the body has placed it, or slots for the result, until an await has
- * copied it or the task is dropped. */
+ * until the body has placed it, or slots for the result, until an await
+ * takes or copies it or the task is dropped. */
 void* app_fill(uint64_t, const int64_t*, int64_t, int64_t, int64_t, const uint8_t*, uint64_t);
 void* app_place(const struct layout*, uint32_t, uint64_t, const void*, const uint8_t*, uint64_t);
 
