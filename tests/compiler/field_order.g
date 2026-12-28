@@ -9,6 +9,7 @@
 -- run: left count 2 part 1, sum 0
 -- run: replaced closed closed, kept open
 -- run: abandoned closed, taken closed
+-- run: chosen part 1 text 1, tried 4 text 4, left 0
 type Part = rec n int, name str
 type Pair = rec a Part, n int, b Part
 type Outer = rec pair Pair, n int
@@ -60,6 +61,27 @@ fn spare -> opt wchan int = {
   Some tx
 }
 
+-- The later operand stores in the option that the field's choice reads.
+type Held = rec part Part, n int
+fn store held ref opt Part, part opt Part -> int = {
+  yield ()
+  held = part
+  2
+}
+fn chosen -> Held = {
+  var held = Some (Part { 3, "3" })
+  Held { (if let p = held then p else part 1), (store (ref held) None) }
+}
+fn tried -> Held = {
+  var held = Some (Part { 3, "3" })
+  Held { (try held), (store (ref held) (Some (Part { 4, "4" }))) }
+}
+fn leaves_chosen -> int = {
+  var held = Some (Part { 3, "3" })
+  let made = Held { (if let p = held then p else return 0), (store (ref held) None) }
+  made.part.n
+}
+
 fn main = {
   print "new"
   let made = Pair { part 1, count 2, (Part { 3, "3" }) }
@@ -86,4 +108,9 @@ fn main = {
   let c, was_c = channel int 1
   assert abandons a b c true == 0
   print "abandoned " (state was_a) ", taken " (state was_c) "\n"
+  print "chosen"
+  let one = chosen ()
+  print " text " (one.part.name[0] - 48)
+  let two = tried ()
+  print ", tried " two.part.n " text " (two.part.name[0] - 48) ", left " (leaves_chosen ()) "\n"
 }
