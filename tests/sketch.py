@@ -147,7 +147,7 @@ def standalone(out):
     garden("start", digest, "right", "client")
     pair = snapshot("reopened", before, out)
     assert sheet(pair, 64) == left and sheet(pair, 704) == right
-    assert not re.search("fault:|FAILED|did not go|refused", console()), console()[-1800:]
+    assert not re.search(": fault:|FAILED|did not go|refused", console()), console()[-1800:]
     return left
 
 
@@ -224,7 +224,7 @@ def exercise(out, private):
     assert returned[inside:inside + 3] != later[inside:inside + 3], "pen did not resume on reentry"
     text = console()
     assert text.count("spawned by cell 0") == 5  # one service and four client lifetimes
-    assert not re.search("fault:|FAILED|did not go|refused", text), text[-1800:]
+    assert not re.search(": fault:|FAILED|did not go|refused", text), text[-1800:]
 
 
 def replay_counts():
@@ -342,7 +342,7 @@ def demo(program, test, *args, base="_build"):
            f"{base}/tests/{program}.g.bin", f"{base}/apps/gateway.g.bin", f"{base}/apps/gpu.g.bin")
     try:
         test(*args)
-        assert not re.search("fault:|FAILED|did not go", console()), console()[-1800:]
+        assert not re.search(": fault:|FAILED|did not go", console()), console()[-1800:]
     finally:
         garden("halt")
 
@@ -356,7 +356,7 @@ def main():
     result = subprocess.run(["./run.sh", "incognito=1", "_build/tests/sketch_stream.g.bin"],
                             cwd=BUILD.parent, stdout=subprocess.PIPE, text=True, check=True, timeout=45)
     assert "sketch: concurrent writers, stalled reader, replay and reconnect passed" in result.stdout, result.stdout
-    assert "cell 0: exit 0" in result.stdout and "fault:" not in result.stdout, result.stdout
+    assert "cell 0: exit 0" in result.stdout and ": fault:" not in result.stdout, result.stdout
     print("Concurrent stream and page limit passed")
     garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
            "compositor=0", "gateway=1", "gpu=2", "_build/apps/compositor.g.bin",

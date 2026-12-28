@@ -1,80 +1,84 @@
 -- A scripted llm= for exercising Home against the real source cell. Withhold
--- Done on the first ask: only a checked, rejected block can trigger a repair.
+-- Done on the first answer: only a checked, rejected block can trigger a repair.
 fn main boot rchan sys.llm.Grant = {
-  for grant in boot {
-    var g = grant
-    if let out = g.tx then if let inbox = g.rx then {
+  var grant = try recv boot
+  let reader = grant.opens
+  let opens = try reader
+  var attempt = 0
+  var cancelled = false
+  var feedback = false
+  var discarded = false
+  for var o in opens {
+    var hold = false
+    var inspect = false
+    var body = false
+    var scrubbed = false
+    var answered = false
+    for turn in o.turns {
       use std.llm
-      std.time.sleep 10000ms
-      try send out (encode llm.Header { magic = llm.MAGIC, kind = u32 llm.Ready })
-      var attempt = 0
-      var cancelled = false
-      var feedback = false
-      var hold = false
-      var held = u32 0
-      var inspect = false
-      var body = false
-      var scrubbed = false
-      for m in inbox {
-        use sys.home.real
-        let h = try llm.header m
-        if h.kind == u32 llm.Ask then {
-          hold = false
-          inspect = false
-          body = false
-          scrubbed = false
+      match turn {
+        llm.Say _ _ said => {
+          let text = said[0..said.len]
+          if sys.home.real.ends text "inspect the code" then inspect = true
+          if sys.home.real.ends text "hold for discard" then hold = true
+          if sys.home.real.starts text "The compiler says:" then feedback = true
+          if sys.home.source.contains text "print (broken ())" then body = true
+          if sys.home.source.contains text "= b.len > 0" then scrubbed = true
         }
-        if h.kind == u32 llm.Text && m.len > 24 then {
-          if real.ends m[24..m.len] "inspect the code" then inspect = true
-          if sys.home.source.contains m[24..m.len] "print (broken ())" then body = true
-          if sys.home.source.contains m[24..m.len] "= b.len > 0" then scrubbed = true
-        }
-        if h.kind == u32 llm.Text && m.len > 24 && real.ends m[24..m.len] "hold for discard" then hold = true
-        if h.kind == u32 llm.Text && m.len > 24 && real.starts m[24..m.len] "The compiler says:" then feedback = true
-        if h.kind == u32 llm.Cancel then {
-          cancelled = true
-          if held == h.id then print "home_stream: discarded ask cancelled\n"
-        }
-        if h.kind == u32 llm.Go then {
+        llm.Go _ => {
           attempt = attempt + 1
+          answered = true
+          if attempt == 1 then {
+            try send o.events llm.Loading
+            std.time.sleep 5000ms
+          }
           if inspect then {
             assert body && scrubbed
             print "home_stream: follow-up received the current main body and scrub fn\n"
-            emit (clone out) h.id "The app prints the result of broken.\n\n```\ntype mismatch: expected int, found bool\nfn main = false\n```\n\n```text\n42\n```\n\n- ```text\n  fn main = {}\n  ```"
-            try send out (sys.llm.done h.id { status = llm.Stop } "")
+            emit (ref o) "The app prints the result of broken.\n\n```\ntype mismatch: expected int, found bool\nfn main = false\n```\n\n```text\n42\n```\n\n- ```text\n  fn main = {}\n  ```"
+            try send o.events llm.Done { status = llm.Stop }
           } else if hold then {
-            held = h.id
-            cancelled = false
-            emit (clone out) h.id "fn helper -> int = 42\nfn pending = {\n"
+            answered = false
+            emit (ref o) "fn helper -> int = 42\nfn pending = {\n"
             print "home_stream: waiting for discard\n"
-          } else if held != 0 then {
-            assert cancelled
-            emit (clone out) h.id "fn main = print 42"
-            try send out (sys.llm.done h.id { status = llm.Stop } "")
+          } else if discarded then {
+            emit (ref o) "fn main = print 42"
+            try send o.events llm.Done { status = llm.Stop }
             print "home_stream: answered after discard\n"
-            held = 0
+            discarded = false
           } else if attempt == 1 then {
-            emit (clone out) h.id "``"
-            emit (clone out) h.id "`g\nfn helper -> int = value ()\n\nfn broken -> int = {\n"
+            answered = false
+            emit (ref o) "``"
+            emit (ref o) "`g\nfn helper -> int = value ()\n\nfn broken -> int = {\n"
             print "home_stream: holding the open fence\n"
             std.time.sleep 5000ms
-            emit (clone out) h.id "  false\n}\nfn value -> int = 42\n```\n"
+            emit (ref o) "  false\n}\nfn value -> int = 42\n```\n"
           } else {
             assert cancelled && feedback
             print "home_stream: repair received compiler feedback before Done\n"
-            emit (clone out) h.id "```g\nfn broken -> int = helper ()\nscrub fn nonempty b view byte -> bool = b.len > 0\nfn main = print (broken ())\n```"
-            try send out (sys.llm.done h.id { status = llm.Stop } "")
+            emit (ref o) "```g\nfn broken -> int = helper ()\nscrub fn nonempty b view byte -> bool = b.len > 0\nfn main = print (broken ())\n```"
+            try send o.events llm.Done { status = llm.Stop }
           }
         }
+      }
+    }
+    if !answered then {
+      cancelled = true
+      if hold then {
+        discarded = true
+        print "home_stream: discarded conversation dropped\n"
       }
     }
   }
 }
 
-fn emit out wchan std.scene.Msg, id u32, payload str = {
-  var record = buffer byte
-  let header = encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Piece, id = id, size = u32 payload.len }
-  for c in header { push record c }
-  for c in payload { push record c }
-  try send out (copy record[0..record.len])
+fn emit o ref std.llm.Open, text str = {
+  var off = 0
+  while off < text.len {
+    let n = if text.len - off < std.llm.PIECE_MAX then text.len - off else std.llm.PIECE_MAX
+    var part = buffer std.llm.PIECE_MAX byte
+    for c in text[off..off + n] { push part c }
+    try send o.events std.llm.Piece { text = part }
+    off = off + n
+  }
 }

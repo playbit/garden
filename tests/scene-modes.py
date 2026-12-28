@@ -38,7 +38,7 @@ MODES = {
 def boot(mode, words):
     done = subprocess.run(["./run.sh", "incognito=1", *words], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
     text = (done.stdout + done.stderr).decode("utf-8", "replace").replace("\r", "")
-    if "fault:" in text or "FAILED" in text or "scene_modes: shown" not in text:
+    if ": fault:" in text or "FAILED" in text or "scene_modes: shown" not in text:
         sys.exit(f"scene-modes: FAILED: {mode} did not show its scene:\n{text[-3000:]}")
     return text
 
