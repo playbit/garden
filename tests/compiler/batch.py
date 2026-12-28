@@ -145,6 +145,36 @@ def failures(tmp):
     assert run.returncode == 2 and "native-build: " in run.stderr, run
 
 
+def stalls(tmp):
+    """A VM that stalls before Bedrock is up is started again, twice at
+    most. One that ends in another way is not. The first case takes 10 s:
+    a kernel without its console stalls as in docs/vzrun.md 8, after the
+    driver has connected. The others only end with vzrun's status."""
+    stall = 'set -- "$1" "$2" console=ttyS0 "$4" "$5" "$6" "$7" "$8"'
+    for name, end, times, starts in (("once", stall, 1, 2), ("always", "exit 3", 9, 3), ("other", "exit 1", 9, 1)):
+        root = tmp / ("stalls-" + name)
+        seed = root / "_build/native/seed"
+        seed.mkdir(parents=True)
+        (root / "tools").mkdir()
+        shutil.copy("tools/native-build.py", root / "tools")
+        (root / "_build/linux").symlink_to(Path("_build/linux").resolve())
+        for path in SEED.resolve().iterdir():
+            if path.name != "vzrun":
+                (seed / path.name).symlink_to(path)
+        vzrun = seed / "vzrun"
+        vzrun.write_text(f"""#!/bin/sh
+echo start >> {root.resolve()}/starts
+[ $(wc -l < {root.resolve()}/starts) -gt {times} ] || {end}
+exec {SEED.resolve()}/vzrun "$@"
+""")
+        vzrun.chmod(0o755)
+        run = subprocess.run([sys.executable, root / "tools/native-build.py", "--tree", SEED / "src", "--out", root / "out",
+                              "batch.main"], capture_output=True, text=True, timeout=300)
+        assert len((root / "starts").read_text().split()) == starts, (name, run.stderr)
+        assert run.returncode == (0 if name == "once" else 2), (name, run.stderr)
+        assert list(results(root / "out")) == (["batch.main.bin"] if name == "once" else []), name
+
+
 def shortage(tmp):
     """A VM too small for Home fails. It does not refuse the program."""
     assert build(stale(tmp / "small", [HOME]), [HOME], "--jobs", "1", "--memory", "768", status=2) == {}
@@ -169,7 +199,7 @@ def main():
         many = pool.submit(build, tmp / "many", [COMPILER, HOME, HELLO], "--jobs", "8")
         web = pool.submit(build, tmp / "web", [HELLO, HOME], "--inputs", WEB)
         native = pool.submit(rebuild, tmp)
-        checks = [pool.submit(f, tmp) for f in (planted, broken, failures, shortage)]
+        checks = [pool.submit(f, tmp) for f in (planted, broken, failures, stalls, shortage)]
         programs = one.result()
         assert sorted(programs) == sorted(root + ".bin" for root in (HELLO, HOME, COMPILER))
         assert programs == many.result() == native.result()
@@ -184,7 +214,7 @@ def main():
                               f"disk={disk}", "timeout=60"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
         assert "cell 0: exit 0:" in run.stdout and "hello" in run.stdout.lower(), run.stdout[-4000:]
     print("Hello, Home, the compiler and its own image: the same bytes at 1 and 8 jobs and after a native rebuild")
-    print("a fault, a hang, a type error, a missing root, a broken tree, too little memory and a killed VM or driver: no stale result")
+    print("a fault, a hang, a type error, a missing root, a broken tree, too little memory, a VM that stalls and a killed VM or driver: no stale result")
 
 
 if __name__ == "__main__":

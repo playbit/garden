@@ -10,8 +10,8 @@
  *   _build/garden load _build/tests/runaway.bin ram=1536
  *   _build/garden console
  *   _build/garden halt
- * Every MiB mapped costs 4 MiB of the share for aliases, plus the RAM
- * it uses past the initial 2 MiB. The second start gets farther before
+ * Every MiB mapped costs about 130 KiB of the share for its mapping, plus
+ * the RAM it uses past the initial 2 MiB. The second start gets farther before
  * its cell ends. */
 #include "cell/cell.h"
 
