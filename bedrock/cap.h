@@ -49,9 +49,10 @@ _Static_assert(sizeof(struct receiver) == 40, "a record is 40 bytes");
  * which has its own charge. An alias may be alone in its VMA: a
  * vm_area_struct of at most 256 bytes and its part of a maple tree node of
  * 256, which holds four or more (Linux include/linux/mm_types.h and
- * maple_tree.h). The page tables are counted apart (bedrock/cell.c,
- * half_tables) and stay promised until trim or exit: the task may first
- * touch an address long after Bedrock granted it. */
+ * maple_tree.h). The rest covers the page's 8 bytes in the table that maps
+ * its RAM where the cell sees it as RAM. The stack's own page tables are
+ * counted apart (bedrock/cell.c, half_tables) and stay promised until trim or
+ * exit: the task may first touch an address long after Bedrock granted it. */
 #define STACK_RECORD_ROOM UINT64_C(512)
 #define STACK_TABLE_ROOM  SYS_PAGE_SIZE
 
