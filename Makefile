@@ -600,14 +600,10 @@ $(STORE_BINS): $(B)/store.programs ;
 
 # The same runtime with a clock that stands still in front of its hcall.
 CLOCK := $(B)/native/clock
-$(CLOCK)/guest/sdk: tests/blob/clock.c $(B)/native/guest/sdk.o tools/native-sdk.py Makefile
-	@mkdir -p $(CLOCK)/guest $(CLOCK)/linker
+$(CLOCK)/guest/sdk: tests/blob/clock.c $(B)/native/guest/sdk.o tools/native-sdk.py Makefile | $(B)/app.env
+	@mkdir -p $(CLOCK)
 	@$(APP_CC) -c $< -o $(CLOCK)/clock.o
-	@$(OBJCOPY) --redefine-sym hcall=real_hcall $(B)/obj/cell/hcall.o $(CLOCK)/hcall.o
-	@{ sed 's,^$(B)/obj/cell/hcall\.o$$,$(CLOCK)/hcall.o,' $(B)/native/linker/objects; echo $(CLOCK)/clock.o; } > $(CLOCK)/linker/objects
-	@cp $(B)/native/linker/support $(B)/native/linker/runtime.bin $(CLOCK)/linker/
-	@cp $(B)/native/target.bin $(CLOCK)/
-	@python3 tools/native-sdk.py $(CLOCK)/guest
+	@python3 -B tools/native-sdk.py --wrap hcall $(B)/native $(CLOCK) $(CLOCK)/clock.o
 $(B)/clock.programs: private G_TREE := $(STORE_FIXTURE_TREE)
 $(B)/clock.programs: private G_FLAGS := --inputs $(CLOCK)
 $(B)/clock.programs: private G_PROGRAMS := $(CLOCK_PROGRAMS)
