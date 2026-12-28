@@ -6,7 +6,7 @@
  * printers filling one buffer that one write empties (src/, the prelude),
  * or as one write of its literals (docs/lang_plan.md A6e). A variable-size
  * argument is a pointer to the caller's value, which the callee reads
- * there (lang/roots.c arg_borrows); a variable-size result is a
+ * there (lang/roots.c arg_copied); a variable-size result is a
  * pointer to the value on the callee's stack, which the caller copies
  * (lang/cstack.c). Decisions where the plan leaves a choice open are
  * marked "Decision:". */

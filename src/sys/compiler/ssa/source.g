@@ -170,7 +170,7 @@ type TaskPlan = rec
   length int,
   slots arr input.MESSAGE_FIELDS int
 
-type Signature = rec ty u32, scrub bool
+type Signature = rec ty u32, formals u32, scrub bool
 
 type Imports = rec
   table layout.Table,
@@ -1921,7 +1921,7 @@ fn discover_start tree ref types.Source, t ref types.Table, inferred slice u32, 
   ""
 }
 
-fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
+fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, q ref instance.Queue, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
   let branch_start = statement_end + 2
@@ -1932,7 +1932,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   let root = function_index == 0
   var arms = buffer Write
   var pending = 0
-  let output = instance.result t functions[order[function_index]].signature
+  let output = instance.result t q.functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
     let tail = sequence_tail tree body
     let kind = tree.nodes[int tail].kind
@@ -2131,7 +2131,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let header = targets[id] & ADDRESS
         let target = int (targets[id] & ADDRESS - 1) - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
-        let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop functions[target].signature
+        let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop q.functions[target].signature
         if stop != 0 then {
           targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
           continue
@@ -2148,11 +2148,14 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             push writes Write { u32 id, home | header }
           }
         }
-        let copies = if spawn_task then 0 else copied_arguments tree t inferred n.b
-        if copies != 0 then {
-          let home = stack_run copies active need
-          if home == 0 then return "data stack capacity"
-          push writes Write { n.a, home }
+        let callee = q.functions[target]
+        if !spawn_task && !instance.copies_parameters q callee then {
+          let _, copies = copied_arguments tree t inferred n.b Signature { callee.signature, tree.nodes[int tree.definitions[int callee.member].node].a, false }
+          if copies != 0 then {
+            let home = stack_run copies active need
+            if home == 0 then return "data stack capacity"
+            push writes Write { n.a, home }
+          }
         }
         if symbols[target] == 0 then {
           push order target
@@ -2524,19 +2527,15 @@ fn parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 }
 
 -- The program and a started function own their variable-size parameters
--- on their first stacks. Any other reads them where the caller has them,
--- except those it writes through a view.
-fn copy_parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, signature u32, names u32, homes view byte -> str = {
-  var formal = names
+-- on their first stacks. Any other uses them where the caller has them.
+fn copy_parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, signature u32, homes view byte -> str = {
   var param = t.items[int signature].a
   var local = 1
   var home = 0
   while param != 0 {
     let item = t.items[int param]
     let ty = instance.outer t item.a
-    let kept = !imports.lent || lending.kept tree formal
-    formal = tree.nodes[int formal].next
-    if kept && (stack_record t ty || instance.stack_sequence ty.kind) then {
+    if !imports.lent && (stack_record t ty || instance.stack_sequence ty.kind) then {
       home = home + 1
       homes[local] = byte home
       let why = copy_whole f s imports t ty home s.path.slots[local]
@@ -4036,7 +4035,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     if phase == 0 then {
       return schedule_arguments s imports tree t inferred stack depth step n.b direct target
     }
-    let copied = copy_arguments f s imports tree t inferred n (if printing then 0 else int writes[int n.a])
+    let copied = copy_arguments f s imports tree t inferred n target (if printing then 0 else int writes[int n.a])
     if copied.len != 0 then return copied
     if printing then {
       let why = print_values f s imports tree t inferred n.b
@@ -5734,7 +5733,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   var captures = arr SLOTS bool
   var homes = arr input.BINDINGS byte
   if ready == 0 && entry == 0 then {
-    let issue = copy_parameters f s imports tree t signature decl.a homes[0..homes.len]
+    let issue = copy_parameters f s imports tree t signature homes[0..homes.len]
     if issue.len != 0 then return issue
   }
   var lastset = arr input.BINDINGS int
@@ -7506,11 +7505,11 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
 
 -- An explicit copy of a record or in a try lowers to the original's address.
 -- An inlined call lowers to the place its body named, which can be a global.
-fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32 -> bool = {
+fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32, formal u32 -> bool = {
   let item = instance.outer t inferred[int arg]
   let record = stack_record t item
   if !record && !instance.stack_sequence item.kind then return false
-  if lending.copied tree arg then return true
+  if lending.copied tree arg || lending.kept tree formal && !lending.fresh tree arg then return true
   var n = tree.nodes[int arg]
   var tried = false
   while n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try {
@@ -7521,29 +7520,44 @@ fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32,
   (record || tried) && n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
 }
 
-fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32 -> int = {
+-- A bit for each argument that its caller copies, and how many there are. A
+-- parameter that borrows keeps its argument's address.
+fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32, callee Signature -> u32, int = {
+  var mask = u32 0
   var count = 0
+  var bit = u32 1
   var arg = first
+  var formal = callee.formals
+  var param = t.items[int callee.ty].a
   while arg != 0 {
-    if copied_argument tree t inferred arg then count = count + 1
+    if !instance.borrows t t.items[int param].a && copied_argument tree t inferred arg formal then {
+      mask = mask | bit
+      count = count + 1
+    }
+    bit = bit << 1
     arg = tree.nodes[int arg].next
+    formal = tree.nodes[int formal].next
+    param = t.items[int param].b
   }
-  count
+  mask, count
 }
 
--- Every operand has run. Replace the arguments that the call could
--- change where they lie by copies on the stacks from first.
-fn copy_arguments f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, first int -> str = {
+-- Every operand has run. Replace the arguments that the call could change
+-- where they lie, or its callee writes, by copies on the stacks from first.
+fn copy_arguments f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, target int, first int -> str = {
+  if first == 0 then return ""
+  var mask, _ = copied_arguments tree t inferred n.b imports.signatures[target - 1]
   var arg = n.b
   var home = first
   var i = s.count - int (boot.count tree arg)
-  while home != 0 && arg != 0 {
-    if copied_argument tree t inferred arg then {
+  while mask != 0 {
+    if mask & 1 != 0 then {
       let why = copy_whole f s imports t (instance.outer t inferred[int arg]) home s.stack[i]
       if why.len != 0 then return why
       s.stack[i] = take s
       home = home + 1
     }
+    mask = mask >> 1
     i = i + 1
     arg = tree.nodes[int arg].next
   }

@@ -1,0 +1,106 @@
+-- expect: ok
+-- run: twice 7, left 7
+-- run: a let 5 left 1, a new value 5, a copy 5
+-- run: forwarded 5 left 1
+-- run: a field 6 left 1, a new record 6
+-- run: an element 6 left 1
+-- run: a block 2 left 1, its new value 2
+-- run: an option 3 left 1
+-- run: a global 5 left 1
+-- run: while waiting 4 left 1
+-- run: a task 8, called 8 left 1
+-- run: a handle 4096 9 left 0
+-- A function that writes a parameter through a view gets a value that only
+-- it can see. Its caller makes the one copy, or passes a new value as it is.
+-- A task's function copies its own (docs/lang.md 3, "Data stacks").
+type Row = rec n int, xs buffer int
+type Part = rec xs arr 1 int, text str
+type Held = rec memory cap Memory, xs buffer int
+fn put xs view int, n int = { xs[0] = n }
+fn list n int -> buffer int = {
+  var xs = buffer int
+  push xs n
+  xs
+}
+fn both old buffer int, dst view int -> int = {
+  put dst 99
+  let saved = old[0]
+  put old 42
+  assert old[0] == 42
+  saved
+}
+fn mark xs buffer int -> int = {
+  put xs 5
+  xs[0]
+}
+fn sized xs arr int -> int = {
+  put xs 5
+  xs[0]
+}
+fn relay xs buffer int -> int = mark xs
+fn field r Row -> int = {
+  put r.xs 6
+  r.xs[0]
+}
+fn piece p Part -> int = {
+  put p.xs 6
+  p.xs[0]
+}
+fn apply x T, f (fn T -> int) -> int = f x
+fn maybe xs opt buffer int -> int = if let v = xs then {
+  put v 3
+  v[0]
+} else 0
+fn wait xs buffer int, rx rchan int -> int = {
+  let n = try recv rx
+  put xs n
+  xs[0]
+}
+fn later p Part, tx wchan int = {
+  put p.xs 8
+  try send tx p.xs[0]
+}
+fn four tx wchan int = { try send tx 4 }
+fn size held Held -> int, int = {
+  put held.xs 9
+  memsize held.memory, held.xs[0]
+}
+global shared buffer int = list 1
+fn main = {
+  var seven = list 7
+  let saved = both seven seven
+  assert seven[0] == 99
+  print "twice " saved ", left " (both (list 7) seven) "\n"
+  let xs = list 1
+  print "a let " (mark xs) " left " xs[0] ", a new value " (mark (list 1)) ", a copy " (sized (copy xs[0..1])) "\n"
+  print "forwarded " (relay xs) " left " xs[0] "\n"
+  let r = Row { 1, list 1 }
+  print "a field " (field r) " left " r.xs[0] ", a new record " (field Row { 1, list 1 }) "\n"
+  var part = Part { arr 1 int, "past fifteen bytes" }
+  part.xs[0] = 1
+  var parts = buffer Part
+  push parts part
+  print "an element " (piece parts[0]) " left " parts[0].xs[0] "\n"
+  print "a block " (apply xs {
+    put it 2
+    it[0]
+  }) " left " xs[0] ", its new value " (apply (list 1) {
+    put it 2
+    it[0]
+  }) "\n"
+  print "an option " (maybe (Some xs)) " left " xs[0] "\n"
+  print "a global " (mark shared) " left " shared[0] "\n"
+  let tx, rx = channel int
+  let four = spawn coro four tx
+  print "while waiting " (wait xs rx) " left " xs[0] "\n"
+  let _ = await four
+  let sent, got = channel int 2
+  let task = spawn coro later part sent
+  let _ = await task
+  print "a task " (try recv got)
+  let again, last = channel int 2
+  later part again
+  print ", called " (try recv last) " left " part.xs[0] "\n"
+  let bytes, n = size Held { try memcreate 4096, list 0 }
+  print "a handle " bytes " " n " left 0\n"
+}
