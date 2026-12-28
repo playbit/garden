@@ -72,6 +72,7 @@ type Visit = rec
   field u32,
   size int,
   alignment byte,
+  apart bool,
   value Value
 
 -- Consume fields in declaration order, pausing for a missing layout.
@@ -107,7 +108,11 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
         if !types.collect t then return 0
       }
       if item.shape == GROW && v.value.shape == GROW then types.detail t 26 "multiple growable parts" 0 0 v.id
-      if item.parts != 0 then types.detail t 26 "variable-size tuple field" 0 0 v.id
+      if item.parts != 0 && !v.apart then {
+        v.apart = true
+        types.detail t 26 "variable-size tuple field" 0 0 v.id
+        if !types.collect t then return 0
+      }
       if item.shape > v.value.shape then v.value.shape = item.shape
       if item.alignment > v.alignment then v.alignment = item.alignment
       v.value.flags = v.value.flags | item.flags
@@ -120,6 +125,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
     v.arm = if record then 0 else tree.nodes[int v.arm].next
     v.size = 0
     v.alignment = 0
+    v.apart = false
   }
   if !record then {
     let tag = if body.b == 0 then byte 1 else width (types.scalar (types.spelling tree tree.nodes[int body.b]))
