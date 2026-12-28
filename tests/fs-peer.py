@@ -10,6 +10,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import ExitStack
@@ -443,11 +444,8 @@ def fault_service(tmp):
     # The contents are here, and the record that names them is not.
     insert(peer, "  if received != size then return false",
            "  if tests.fspeerfault.selected == 3004 then { assert seal size (load int d 16) (load int d 24); tests.fspeerfault.stop 4 }")
-    source = tmp / "cut.c"
-    with source.open("wb") as out:
-        subprocess.run([BUILD / "lang", "build", tree, "sys.fs.peer.main"], stdout=out, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, tmp],
-                   cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", BUILD / "native",
+                    "--tree", tree, "sys.fs.peer.main=app.bin"], cwd=ROOT, check=True)
     return "/garden/" + (tmp / "app.bin").relative_to(ROOT).as_posix()
 
 
