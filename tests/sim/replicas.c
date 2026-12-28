@@ -1047,8 +1047,8 @@ static bool revised(
     int64_t      file = e->file ? e->file : e->parent;
     if (file == 1 || !entry_of(s, n, file, &f))
         return false;
-    bool same = !e->file
-             || same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision));
+    bool same =
+        !e->file || same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision));
     if (!same && f.parent == e->parent && same_bytes(f.name, f.name_size, e->name, strlen(e->name)))
         return true;
     int  fresh = 0;
