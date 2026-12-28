@@ -167,12 +167,10 @@ fn begin_push f ref Func, s ref Builder, split int, clear_symbol int, stride int
   if !room f s split header n stride then return false
   let base = aggregate.address f s header 8
   let slot = emit f s { op = NEXT, ty = PTR, a = base, b = n, imm = stride }
-  if size != 0 then {
-    put s slot
-    put s (aggregate.literal f s 0)
-    put s (aggregate.literal f s size)
-    if !invoke f s clear_symbol 3 input.UNIT then return false
-  }
+  put s slot
+  put s (aggregate.literal f s 0)
+  put s (aggregate.literal f s size)
+  if !invoke f s clear_symbol 3 input.UNIT then return false
   putwide s header n
   put s slot
   true
