@@ -318,6 +318,14 @@ fn keep -> bool = {
   true
 }
 
+-- Ask for the next of them, if it can be kept.
+fn asks r ref Frame -> bool = {
+  if answered == needs.len || unstored then return false
+  r.op = LACKING
+  r.digest = needs[answered]
+  true
+}
+
 -- The next record needs something else.
 fn settled = {
   trim needs
@@ -371,17 +379,14 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
     5 => {
       if stage.start.size == 0 then return Frame { op = -1 }
       var slot = -1
-      let result = if answered < needs.len && !unstored then fs.Unavailable else publish grants (ref stage.start) stage.bytes slot
+      if asks (ref r) then return r
+      let result = publish grants (ref stage.start) stage.bytes slot
       r.index = slot
       if result == fs.Ok && !cache.settled then r.data[0] = 1
       if result == fs.Missing then {
         print "fspeer: group " stage.start.index " waits for an ancestor\n"
         r.op = WITHHELD
-      } else if result == fs.Unavailable && answered < needs.len && !unstored then {
-        r.op = LACKING
-        r.digest = needs[answered]
-        return r
-      } else if result == fs.Full || result == fs.Busy || result == fs.Unavailable then {
+      } else if result == fs.Unavailable && asks (ref r) then return r else if result == fs.Full || result == fs.Busy || result == fs.Unavailable then {
         print "fspeer: no room yet for group " stage.start.index "\n"
         r.op = BLOCKED
         unstored = false
