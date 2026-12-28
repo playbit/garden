@@ -3840,6 +3840,8 @@ fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source,
   ""
 }
 
+-- A cached read takes only the address of its digest. One that a call
+-- returned also carries its length.
 fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, locals int, writes slice u32, output_type u32 -> str = {
   let n = tree.nodes[int step.node]
   let home = int writes[int step.node]
@@ -3900,6 +3902,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       if result.kind != types.Tuple || result.count != 2 || inline_size imports tree t result != 24 then return "invalid cache result"
       let gift = instance.outer t imports.fields[int result.first + 1]
       if (instance.outer t imports.fields[int result.first]).kind != types.Int || !optional_handle t gift || !memory_handle (instance.outer t gift.a) then return "invalid cache response"
+      let address = take s
+      put s address
       if !record.access f s imports.builtin[service_id] service_id 1 imports.unpack imports.clear imports.move 24 8 8 then return "cache read capacity"
       return ""
     }
