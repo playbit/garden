@@ -824,6 +824,32 @@ static void check_stack_backing(const struct cell* c, const struct grant* g) {
 
 /* Grants do not overlap, so checking containment and the byte totals
  * also checks for holes. The boot block is separate even after growth. */
+/* The page tables that the live aliases of c's data stacks need, counted
+ * from the grants: each level's table for every range that has one. */
+static uint32_t check_stack_tables(const struct cell* c) {
+    uint32_t n = 0;
+    for (uint64_t range = SYS_BLOCK_SIZE; range <= 512ull * 512 * SYS_BLOCK_SIZE; range *= 512) {
+        static uint64_t seen[GRANTS * 2];
+        uint32_t        count = 0;
+        for (uint32_t i = 0; i < m.ngrants[c->index]; i++) {
+            const struct grant* g = &m.grants[c->index][i];
+            if (g->va < SYS_DATA_STACK_VA || g->va >= SYS_HEAP_VA)
+                continue;
+            for (uint64_t at = g->va / range; at <= (g->va + g->size - 1) / range; at++) {
+                uint32_t j = 0;
+                while (j < count && seen[j] != at)
+                    j++;
+                if (j == count) {
+                    CHECK(count < sizeof seen / sizeof *seen);
+                    seen[count++] = at;
+                }
+            }
+        }
+        n += count;
+    }
+    return n;
+}
+
 static void check_grants(struct cell* c) {
     for (uint32_t e = 1; e < CELL_RAM_EXTENTS; e++) {
         uint32_t first = e * SYS_RAM_UNIT_STEP;
@@ -885,6 +911,8 @@ static void check_grants(struct cell* c) {
     }
     CHECK(bytes == ram + SYS_BOOT_END - SYS_STACK_BOTTOM);
     CHECK(stack == c->stack_pages * SYS_PAGE_SIZE);
+    uint32_t tables = check_stack_tables(c);
+    CHECK(tables <= c->stack_tables && c->stack_tables <= 3 * c->stack_pages);
     check_windows(c, windows);
     check_spaces(c, spaces);
 }
@@ -1961,9 +1989,16 @@ static const uint8_t ops[] = {
 };
 
 static uint64_t stack_va(void) {
+    static const uint64_t around[] = {
+        0,
+        SYS_BLOCK_SIZE - 4 * SYS_PAGE_SIZE,
+        5 * SYS_BLOCK_SIZE,
+        512 * SYS_BLOCK_SIZE - 4 * SYS_PAGE_SIZE
+    };
     uint64_t stack = next() % 3;
-    return SYS_DATA_STACK_VA + stack * SYS_DATA_STACK_STRIDE
-         + (uint64_t)(next() % 8) * SYS_PAGE_SIZE;
+    uint8_t  at = next();
+    return SYS_DATA_STACK_VA + stack * SYS_DATA_STACK_STRIDE + around[(at >> 3) % 4u]
+         + (uint64_t)(at % 8) * SYS_PAGE_SIZE;
 }
 
 /* The slot of an op with arguments it may accept, then perhaps one field
@@ -2078,6 +2113,8 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_STACK_UNMAP:
             s->a = stack_va();
             s->b = (uint64_t)(1 + b % 8) * SYS_PAGE_SIZE;
+            if (b & 128) /* to the stack's end */
+                s->b = SYS_DATA_STACK_SIZE - (s->a - SYS_DATA_STACK_VA) % SYS_DATA_STACK_STRIDE;
             break;
         case SYS_OP_DISPLAY_INFO:
             s->a = handle(c, SYS_OBJ_DISPLAY);
@@ -2372,13 +2409,14 @@ static void count(uint32_t id, uint32_t rights, bool dormant) {
 
 static void audit(void) {
     host_check_grants();
-    uint64_t promised = 0, ram[CELLS] = { 0 }, stacks[CELLS] = { 0 };
+    uint64_t promised = 0, ram[CELLS] = { 0 }, stacks[CELLS] = { 0 }, tables[CELLS] = { 0 };
     for (uint32_t i = 0; i < CELLS; i++) {
         const struct cell* c = bedrock_cell(i);
         CHECK(c->charged < CELLS);
         ram[c->charged] += c->ram_blocks;
         stacks[c->charged] += c->stack_pages;
-        promised += c->ram_owed + c->stack_pages * STACK_TABLE_ROOM;
+        tables[c->charged] += c->stack_tables;
+        promised += c->ram_owed + c->stack_tables * STACK_TABLE_ROOM;
     }
     CHECK(m.promised == promised);
     uint32_t pending[CELLS] = { 0 };
@@ -2489,7 +2527,7 @@ static void audit(void) {
     for (uint32_t i = 0; i < CELLS;
          i++) { /* nothing charged to a slot is missed, or past its limit */
         const struct share* s = &bedrock_cell(i)->share;
-        CHECK(s->ram == ram[i] && s->stack_pages == stacks[i]);
+        CHECK(s->ram == ram[i] && s->stack_pages == stacks[i] && s->stack_tables == tables[i]);
         CHECK(s->objects == objects[i] && s->queues == queues[i]);
         CHECK(share_held(s) <= (uint64_t)cell_ram_limit(s) * SYS_BLOCK_SIZE);
     }
@@ -5195,6 +5233,53 @@ static uint64_t map_memory(uint32_t slot, uint64_t handle, uint32_t rights) {
     return (uint64_t)va;
 }
 
+static uint32_t stack_op(uint32_t op, uint32_t k, uint64_t page, uint32_t pages) {
+    uint64_t va = SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE + page * SYS_PAGE_SIZE;
+    bool     map = op == SYS_OP_STACK_MAP;
+    int64_t  r = mail_op(
+        0,
+        (struct sys_slot){
+            .op = op,
+            .a = va,
+            .b = map ? SCRATCH_IPA : pages * SYS_PAGE_SIZE,
+            .c = map ? pages : 0 });
+    CHECK(r == (map ? (int64_t)pages : 0));
+    return bedrock_cell(0)->stack_tables;
+}
+
+/* The tables that full, scattered and cut stacks are charged for. */
+static void stack_tables_trace(void) {
+    const uint32_t MAP = SYS_OP_STACK_MAP, UNMAP = SYS_OP_STACK_UNMAP;
+    const uint32_t block = SYS_BLOCK_SIZE / SYS_PAGE_SIZE, gib = 512 * block;
+    struct cell*   c = bedrock_cell(0);
+    CHECK(c->stack_pages == 0 && c->stack_tables == 0);
+    /* A full stack needs a lowest table each 2 MiB, a middle and the top. */
+    for (uint32_t p = 0; p < block; p += 128)
+        CHECK(stack_op(MAP, 0, p, 128) == 3);
+    CHECK(stack_op(MAP, 0, block, 1) == 4);
+    CHECK(share_stacks_held(&c->share) == (block + 1) * STACK_RECORD_ROOM + 4 * SYS_PAGE_SIZE);
+    /* Another stack shares only the top. */
+    CHECK(stack_op(MAP, 1, 0, 1) == 6);
+    /* A lone page far up pays for each table it needs, and no more. */
+    CHECK(stack_op(MAP, 2, gib + 7 * block, 1) == 8);
+    CHECK(stack_op(MAP, 2, 0, 1) == 10);
+    CHECK(stack_op(MAP, 2, 3 * block, 1) == 11);
+    CHECK(stack_op(UNMAP, 2, gib + 7 * block, 1) == 9);
+    CHECK(stack_op(UNMAP, 2, 0, 2 * gib) == 6);
+    /* Both halves of a stack fill from their start. */
+    CHECK(stack_op(MAP, 2, 0, 100) == 8 && stack_op(MAP, 2, gib, 100) == 10);
+    /* Holes cost up to the end, which a trim brings back to its start. */
+    CHECK(stack_op(MAP, 2, gib + 5 * block, 1) == 15);
+    CHECK(stack_op(UNMAP, 2, gib + 4 * block, 2 * block) == 13);
+    CHECK(stack_op(UNMAP, 2, 16, 2 * gib - 16) == 8);
+    CHECK(stack_op(UNMAP, 2, 0, 16) == 6);
+    /* A hole keeps the tables on both sides, a shorter stack does not. */
+    CHECK(stack_op(UNMAP, 0, 1, block - 1) == 6);
+    CHECK(stack_op(UNMAP, 0, block, 1) == 5);
+    CHECK(stack_op(UNMAP, 1, 0, 1) == 3);
+    CHECK(stack_op(UNMAP, 0, 0, 1) == 0 && share_stacks_held(&c->share) == 0);
+}
+
 /* Cut a hole out of one alias, retaining the backing offset on the right.
  * A single trim across the hole must retire both remaining pages. */
 static void stack_trace(void) {
@@ -5369,6 +5454,7 @@ static void ram_refusals(void) {
 
 static void grant_trace(void) {
     stack_trace();
+    stack_tables_trace();
     struct cell*   a = bedrock_cell(0);
     struct cell*   b = bedrock_cell(1);
     const uint32_t rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
