@@ -2346,7 +2346,8 @@ python3 -Bu tests/source-runtime.py
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
-   Any unsupported operation fails the suite. Only the test parent
+   Any unsupported operation fails the suite, except in the two programs
+   that `SOURCE_ONLY` names, which must be refused. Only the test parent
    gets the peer port. The compiler receives read-only Memory and
    a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
