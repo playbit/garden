@@ -807,25 +807,42 @@ fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref type
   ""
 }
 
--- A child can receive one inline aggregate in addition to its words.
--- Its schema and endpoint offsets must agree at spawn and dispatch.
+-- A child can receive inline aggregates in addition to its words. Their
+-- schemas and endpoint offsets must agree at spawn and dispatch. The
+-- message starts with the aggregates, each rounded up to eight bytes.
 fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, plan ref ssa.source.TaskPlan -> str = {
-  let owned = t.layouts[int plan.payload].flags & placement.HANDLE != 0
-  if owned then {
-    var checked = false
-    if ssa.source.attachments imports tree t plan.payload plan.slots false checked == 0 then return "unsupported child attachments"
-    for j in 0..plan.slots.len { if plan.slots[j] % 4 == 3 then return "unsupported child handle" }
-  }
-  var schema = shape.Writer { message = owned }
-  shape.write schema t tree plan.payload false
-  if schema.failed || schema.invalid || t.error.len != 0 || schema.bytes.len == 0 then return "invalid child schema"
-  if !ssa.fits pool schema.bytes.len then return "child schema capacity"
-  if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
+  var base = 0
+  var used = 0
+  var place = 1
   plan.schema = pool.n
-  plan.length = schema.bytes.len
-  ssa.extend pool plan.length
-  std.blit pool.bytes[pool.n..pool.n + plan.length] schema.bytes[0..plan.length]
-  pool.n = pool.n + plan.length
+  for i in 0..plan.records {
+    let row = t.layouts[int plan.payloads[i]]
+    let owned = row.flags & placement.HANDLE != 0
+    if owned then {
+      var slots = arr input.MESSAGE_FIELDS int
+      var checked = false
+      if ssa.source.attachments imports tree t plan.payloads[i] slots false checked == 0 then return "unsupported child attachments"
+      for slot in slots {
+        if slot == 0 then break
+        if slot % 4 == 3 then return "unsupported child handle"
+        if used == plan.slots.len then return "unsupported child attachments"
+        plan.slots[used] = base + slot
+        used = used + 1
+      }
+    }
+    base = base + placement.aligned (int row.size) 8
+    var schema = shape.Writer { message = owned }
+    shape.write schema t tree plan.payloads[i] false
+    let n = schema.bytes.len
+    if schema.failed || schema.invalid || t.error.len != 0 || n == 0 then return "invalid child schema"
+    if n > 4095 || !ssa.fits pool n then return "child schema capacity"
+    plan.lengths = plan.lengths + n * place
+    place = place * 4096
+    ssa.extend pool n
+    std.blit pool.bytes[pool.n..pool.n + n] schema.bytes[0..n]
+    pool.n = pool.n + n
+  }
+  if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
   ""
 }
 
@@ -1128,7 +1145,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
           plan.member = functions[order[i]].member
           plan.reads = templates[paths[i + 1].original].reads
         }
-        if plan.payload != 0 then {
+        if plan.records != 0 then {
           let failure = child_layout obj pool imports tree t plan
           if failure.len != 0 then return failure
         }
@@ -1153,6 +1170,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskholder = object.symbol obj "app_task_holder"
     imports.taskpart = object.symbol obj "app_task_part"
     imports.awaitparts = object.symbol obj "app_await_parts"
+    imports.awaittake = object.symbol obj "app_await_take"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
     if !ssa.fits pool 8 then return "literal pool capacity"
     ssa.extend pool 8

@@ -119,7 +119,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "nested_drop", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "global_record", "global_record_init", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "nested_drop", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "global_record", "global_record_init", "held_arrays", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -445,6 +445,7 @@ def output(log, expected, main_bounds=None, *, control=False):
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
+        "peer 1 2": (2, 3),
         "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
@@ -612,13 +613,22 @@ def output(log, expected, main_bounds=None, *, control=False):
     return text
 
 
+# The checked exporter refuses a coroutine that returns a buffer, which
+# native G builds from source. entry.py runs await_results that way.
+SOURCE_ONLY = {"src.tests.await_bench.main", "src.tests.await_results.main"}
+
+
 def test(case, compile, row):
     path = OUT / (case.name + ".in")
     args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
     p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
     if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
+        if case.name in SOURCE_ONLY:
+            row["runnable"] = False
+            return "source only"
         return "unsupported"
+    assert case.name not in SOURCE_ONLY, "exported, so no longer source only"
     assert (p.returncode, p.stderr) == (case.code, case.error), (case.code, case.error, p.returncode, p.stderr)
     if case.code:
         assert case.check_only or not path.stat().st_size
