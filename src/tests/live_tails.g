@@ -18,8 +18,8 @@
 -- run: live_tails: options around the kept pages
 -- run: live_tails: ok
 const MOST int = 1024 * 1024 * 1024
-const PIECE int = 65536
 
+const PIECE int = 65536
 const LARGE int = 3 * 1024 * 1024
 const COUNT int = 32768
 
