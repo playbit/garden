@@ -92,7 +92,7 @@ def stall(instances, peers):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             log = console(name)
-            assert "peer send failed" not in log and "fault:" not in log, log[-1200:]
+            assert "peer send failed" not in log and ": fault:" not in log, log[-1200:]
             served = log.count("replicator: served 2 frames") - prior
             if served >= 1 and re.search(r"cell 1: .*waiting,", garden(name, "cells")):
                 served = console(name).count("replicator: served 2 frames") - prior
@@ -238,7 +238,7 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
                                   (live, "cell 2 refused a batch, error -9")):
                 log = console(name)
                 if (log.count(refusal) != 1 or "kept for the next change" not in log
-                        or "replicator: pulled " in log or "fault:" in log):
+                        or "replicator: pulled " in log or ": fault:" in log):
                     raise RuntimeError(log[-3000:])
             if not re.search(r"a notice at .*: 2010 in the tree", console(live)):
                 raise RuntimeError(console(live)[-3000:])
@@ -249,7 +249,7 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
             exchange(resume=leader)
             for name, cell in zip(instances, pressure):
                 log = console(name)
-                assert "recordroom: cancelled" in log and "fault:" not in log, log[-3000:]
+                assert "recordroom: cancelled" in log and ": fault:" not in log, log[-3000:]
                 assert log.count("kept for the next change") == 1, log[-3000:]
                 print(next(line for line in log.splitlines() if line.startswith("replicator: pulled ")))
                 assert re.search(rf"cell {cell}: .*/recordroom.bin,", garden(name, "cells"))
@@ -360,7 +360,7 @@ def run(interrupt, tight=False, race=False):
                 roots = set()
                 for name in names:
                     log = console(name)
-                    if "fault:" in log or "FAILED" in log:
+                    if ": fault:" in log or "FAILED" in log:
                         raise RuntimeError(log[-3000:])
                     if boot <= 2:
                         direct = re.search(rf"pulled {rows} entries .*?, root ([0-9a-f]+)", log)

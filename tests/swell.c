@@ -12,8 +12,8 @@
  * touch 6, until a CELL_FORK is refused. Then it grows data stack 0 by 48 MiB,
  * saying each megabyte, and exits when it has them all. Alone, a root's
  * share is spent on its objects and its cells, and its stack has what is
- * left. Each MiB mapped needs 4 MiB of the share for alias metadata plus
- * any additional blocks its backing pool needs. The root, its objects
+ * left. Each MiB mapped needs about 130 KiB of the share for its mapping
+ * plus any additional blocks its backing pool needs. The root, its objects
  * and its cells are one share, a half of what the machine held at
  * startup, run.sh's cellshare=2 (Bedrock's "cells" line). One of this binary on a line is one
  * share, so its CELL_FORK refused and its stack ended are refused for its share:

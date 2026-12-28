@@ -19,9 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 CODES = dict(import_module("home-views").CODES)
 OPTIONS = ["offscreen=1", "service=0", "network=0"]
-# The memory Garden.app gives its machine, and what building the desktop
-# from its source takes.
-MEMORY, BUILDING = "mem=2048", "mem=4096"
+# The memory Garden.app gives its machine. It builds its desktop with it too.
+MEMORY = "mem=2048"
 BOX = r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ '
 
 
@@ -53,7 +52,7 @@ class Desktop:
         shutil.copytree(ROOT / "src", self.profile / "src", ignore=shutil.ignore_patterns(".base"))
         with (self.profile / "disk.img").open("xb") as f:
             f.truncate(1 << 30)
-        self("boot", *OPTIONS, BUILDING, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        self("boot", *OPTIONS, MEMORY, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         self("src", "import", self.profile / "src")
         base = (self.profile / "src/.base").read_text().strip()
         self("src", "merge", "upstream", base)
