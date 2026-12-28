@@ -127,7 +127,9 @@ fn places tree ref types.Source, first Place, visit (fn Place -> bool) = {
       }
       parse.Block => {
         next.node = n.b
-        while next.node != 0 && tree.nodes[int next.node].next != 0 { next.node = tree.nodes[int next.node].next }
+        while next.node != 0 && tree.nodes[int next.node].next != 0 {
+          next.node = tree.nodes[int next.node].next
+        }
       }
       _ => { }
     }
