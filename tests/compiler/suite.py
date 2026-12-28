@@ -22,8 +22,9 @@ OUT = hello.BUILD / "suite"
 LANG = Path("lang/test")
 EXPORT = hello.BUILD / "export"
 # The checked stream starts a record's stack over when the whole record is
-# assigned, so a slice borrowed before that is lost. It also refuses a bare
-# record assigned to an option. entry.py builds and runs these from source.
+# assigned, so a slice borrowed before that is lost. The G compiler also
+# refuses the stream of a bare record with slices assigned to an option.
+# entry.py builds and runs these programs from source.
 SOURCE_ONLY = {"src.tests.keep_slices.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
