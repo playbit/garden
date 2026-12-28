@@ -163,8 +163,8 @@ test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 211 check reports,
 142 accepted build inputs and 258 rejections, including diagnostic
 order and source locations. The test names the 15 that differ: G lacks
-some of the [last checks](../lang/program.c) and finds fewer stacks in one
-report. The project comparison also checks Home,
+some of the [last checks](../lang/program.c), names one missing print
+function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
