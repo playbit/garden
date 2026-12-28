@@ -1820,8 +1820,9 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
 }
 
 -- A type application can itself look like a call. Only the last
--- operand of map and decode is evaluated.
-fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, fields slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, id int, n parse.Node, op int, next_arm int, statement_end int -> u32, str = {
+-- operand of map and decode is evaluated. A block lends the header of
+-- the buffer it ends in, unless a field or element is read from it.
+fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, fields slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, id int, n parse.Node, op int, projected bool, next_arm int, statement_end int -> u32, str = {
   var arg = if n.kind == parse.Construct || n.kind == parse.Multi || n.kind == parse.Await then n.a else n.b
   if n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] == 0 && (op == input.MEM_MAP || lex.same (types.spelling tree tree.nodes[int n.a]) "decode") then {
     while tree.nodes[int arg].next != 0 { arg = tree.nodes[int arg].next }
@@ -1832,10 +1833,11 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
   while arg != 0 {
     let field = tree.nodes[int arg]
     let child = if n.kind == parse.Construct && field.kind == parse.Named then field.a else arg
+    let tail = n.kind == parse.Block && field.next == 0
     if (op == input.PRINT || held || n.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int n.a]) "push") && tree.nodes[int child].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int child].token].kind == lex.Copy && instance.stack_sequence (instance.outer t inferred[int child]).kind then {
       targets[int child] = TEMPORARY
       push writes Write { child, SEQUENCE_DATA }
-    } else if n.kind == parse.Multi && sequence_ref t (instance.outer t inferred[int arg]) && tree.nodes[int arg].kind == parse.Name then {
+    } else if (n.kind == parse.Multi || tail && !projected) && sequence_ref t (instance.outer t inferred[int arg]) && tree.nodes[int arg].kind == parse.Name then {
       push writes Write { arg, ADDRESS }
     } else if n.kind == parse.Multi && instance.stack_sequence (instance.outer t inferred[int arg]).kind then {
       if !sequence_source tree t inferred targets writes arg then return 0, "unsupported tuple sequence"
@@ -1861,7 +1863,7 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
       if held && tree.nodes[int child].kind == parse.Construct && stack_record t (instance.outer t want) then targets[int child] = TEMPORARY
       if held || (instance.outer t want).kind == types.View then depth = instance.save stack (copy depth) (next_arm + int want)
     }
-    let projection = (op == input.SEND_RAW || held && ordinal != 0 && (instance.outer t fields[int (t.items[int record.plain].first + ordinal - 1)]).kind == types.Slice) && returned_sequence tree t inferred child
+    let projection = (op == input.SEND_RAW || held && ordinal != 0 && (instance.outer t fields[int (t.items[int record.plain].first + ordinal - 1)]).kind == types.Slice) && returned_sequence tree t inferred child || tail && projected && field.kind == parse.Block
     depth = instance.save stack (copy depth) (if projection then 0 - tree.nodes.len - int child else int child)
     if n.kind == parse.Block && tree.nodes[int arg].next != 0 then depth = instance.save stack (copy depth) statement_end
     if n.kind == parse.Call && (instance.outer t inferred[int arg]).kind == types.Never then break
@@ -1913,7 +1915,7 @@ fn discover_projection tree ref types.Source, t ref types.Table, inferred slice 
     targets[id_base] = TEMPORARY
     push writes Write { n.a, SEQUENCE_DATA }
   }
-  depth = instance.save stack (copy depth) (if call then 0 - tree.nodes.len - id_base else id_base)
+  depth = instance.save stack (copy depth) (if call || base.kind == parse.Block then 0 - tree.nodes.len - id_base else id_base)
   if n.kind == parse.Index then depth = instance.save stack (copy depth) (int n.b)
 }
 
@@ -1935,6 +1937,8 @@ fn discover_start tree ref types.Source, t ref types.Table, inferred slice u32, 
   ""
 }
 
+-- An explicit Some around a buffer reference lends the header, just
+-- as call_operands does for an implicit one.
 fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref types.Table, functions slice instance.Function, body u32, function_index int, inferred slice u32, targets view u32, order ref buffer int, writes ref buffer Write, symbols view u32, callees ref buffer Edge, printers slice int, need ref int, first_body_call ref int -> str = {
   let statement_end = 2 * tree.nodes.len
   let scope_end = statement_end + 1
@@ -2106,6 +2110,11 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             }
           }
           pending = buffer_operand catalog tree t inferred targets writes arms pending n
+          let lent = types.operand tree n.b
+          if lex.same (types.spelling tree tree.nodes[int n.a]) "Some" && nullable t (instance.outer t inferred[id]) && lent.kind != parse.Prefix && lent.kind != parse.Block && sequence_ref t (instance.outer t inferred[int n.b]) then {
+            let why = address_use tree t inferred targets writes n.b
+            if why.len != 0 then return why
+          }
           if encoding tree n && (instance.outer t inferred[int n.b]).kind == types.Array && !sequence_source tree t inferred targets writes n.b then return "unsupported encode array"
           if encoding tree n && tree.nodes[int n.b].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int n.b].token].kind == lex.Copy && (instance.outer t inferred[int n.b]).kind == types.Array then {
             targets[int n.b] = take_stack scopes[0..open] TEMPORARY active need
@@ -2130,7 +2139,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           if why.len != 0 then return why
         }
         let first = depth
-        let arg, error = discover_args tree t inferred targets fields writes stack depth id n op next_arm statement_end
+        let arg, error = discover_args tree t inferred targets fields writes stack depth id n op projected next_arm statement_end
         if error.len != 0 then return error
         reverse stack[first..depth]
         if printing && arg != 0 then stack[first - 1] = 0
