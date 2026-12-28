@@ -742,6 +742,12 @@ static bool forgone(const char* s, size_t n, int64_t file) {
     return file && entry_of(s, n, file, &e) && memmem(e.rest, e.rest_size, " unread 10", 10);
 }
 
+/* Were the contents of any file given up? If it is a folder, what is in it is
+ * not listed. */
+static bool forgoes(const char* s, size_t n) {
+    return memmem(s, n, " unread 10", 10);
+}
+
 /* Is this path in a folder whose own contents were given up? What is there
  * can't be listed, and yet be worked on. */
 static bool unlisted(const char* s, size_t n, const char* path) {
@@ -1026,21 +1032,26 @@ static struct edit {
     int64_t    file, parent; /* 0 is a new one, which goes into this folder */
     char       name[32];     /* and gets this name, or path, there */
     char       was[1024];    /* its alternatives and its kind */
-    struct set had;          /* the records that the device had */
+    char       revision[80];
+    struct set had; /* the records that the device had */
 } edits[DEVICES][SLOTS];
 
-/* Two records can change a file and change it back, which no look shows. One
- * is then about the file, or a folder it is in that was away in between. */
-static bool twice(const struct replica* r, const struct edit* e, int64_t branch) {
-    int         fresh = 0, about = 0;
-    size_t      n = 0;
-    const char* s = section(r->shown, branch, &n);
-    for (int i = 0; s && i < save_count; i++)
-        if (set_has(&r->have, i) && !set_has(&e->had, i) && saves[i].branch == branch) {
-            fresh++;
-            about += under(s, n, e->file, saves[i].file);
-        }
-    return fresh > 1 && about;
+/* A file can be changed and changed back, which only its revision shows. One
+ * record that moves the file gives it a new revision too, and changes nothing
+ * that is saved over. */
+static bool revised(
+    const struct replica* r, const struct edit* e, const char* s, size_t n, int64_t branch) {
+    struct entry f;
+    if (!entry_of(s, n, e->file, &f)
+        || same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision)))
+        return false;
+    if (f.parent == e->parent && same_bytes(f.name, f.name_size, e->name, strlen(e->name)))
+        return true;
+    int fresh = 0;
+    for (int i = 0; i < save_count; i++) /* a publication brings any number of saves */
+        if (set_has(&r->have, i) && !set_has(&e->had, i))
+            fresh += saves[i].branch == branch ? 1 : !saves[i].branch && saves[i].file == branch ? 2 : 0;
+    return fresh > 1;
 }
 
 /* Has the file other contents or another kind than it had before? */
@@ -1070,13 +1081,16 @@ static bool edit_path(const struct edit* e, const char* s, size_t n, char out[12
 static void edit_opened(struct edit* e, const char* s, size_t n, const char* path, bool create) {
     *e = (struct edit){ .open = true, .create = create, .file = file_at(s, n, path), .parent = 1 };
     struct entry f;
-    if (e->file && entry_of(s, n, e->file, &f))
+    if (e->file && entry_of(s, n, e->file, &f)) {
         snprintf(
             e->was,
             sizeof e->was,
             "%.*s",
             (int)(f.body_size - f.value_size),
             f.body + f.value_size);
+        snprintf(
+            e->revision, sizeof e->revision, "%.*s", (int)(f.rest_size - f.body_size), f.rest);
+    }
     /* The folders on the way that are there already keep their identity. */
     char way[32];
     for (const char* at = path; (at = strchr(at, '/')) != NULL; at++) {
@@ -1802,8 +1816,8 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             struct entry       f;
             s = held[d][a[0]];
             n = strlen(s);
-            if (!edit_path(w, s, n, path))
-                return MISSING; /* the file, or the folder of a new one */
+            if (!edit_path(w, s, n, path)) /* the file, or the folder of a new one */
+                return w->file && forgoes(s, n) ? MISSING | CONFLICT : MISSING;
             if (w->file) {
                 if (w->changed
                     || (entry_of(s, n, w->file, &f)
@@ -1823,7 +1837,7 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                 if (file_from(s, n, w->parent, path))
                     return CONFLICT;
             }
-            uint32_t also = w->file && twice(r, w, held_branch[d][a[0]]) ? CONFLICT : 0;
+            uint32_t also = w->file && revised(r, w, s, n, held_branch[d][a[0]]) ? CONFLICT : 0;
             s = section(r->shown, held_branch[d][a[0]], &n);
             return also | (!s || closing(r, held_branch[d][a[0]], s, n) ? MISSING : OK);
         }
