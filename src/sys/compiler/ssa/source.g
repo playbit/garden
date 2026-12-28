@@ -5385,11 +5385,11 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
 }
 
 -- A record with a counted tail has three phases. Capture the
--- fixed operands, then the tail's address and count, then place
--- the record and copy the tail into it. The tail can read the
--- record that this one replaces, which placing it empties.
--- A record that takes handles is placed before its tail, which can
--- assign to the bindings they came from. That tail can't read the
+-- fixed operands, place the record, then copy the tail into it.
+-- An assignment empties the record that the tail can read, so it
+-- takes the tail's address and count before it places the new one.
+-- A record that takes handles is placed first there too. Its tail
+-- can assign to the bindings they came from, but can't read the
 -- old record, whose handles are gone.
 fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, fields ref buffer u32, output_type u32, homes slice byte -> str = {
   let n = tree.nodes[int step.node]
@@ -5417,7 +5417,8 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
     let empty = !dynamic || held || source == 0 || tail.kind == parse.Call && tree.refs[int tree.nodes[int tail.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int tail.a]) "buffer"
     let data = if ready then take s else 0
     let length = if ready then s.extra[s.count] else 0
-    let placing = if empty || owns_fields t item then !ready else ready
+    let replacing = home > int ADDRESS || home == 0 && copy depth != 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Assign
+    let placing = if empty || !replacing || owns_fields t item then !ready else ready
     if placing then {
       if dynamic && home == 0 then {
         if copy depth == 0 then return "missing record destination"
