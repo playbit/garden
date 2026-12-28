@@ -202,7 +202,12 @@ static uint32_t earliest(void) {
     return first;
 }
 
+/* Dispatches since the last look at the clock, while some task sleeps. */
+enum { CLOCK_EVERY = 16 };
+static uint32_t unclocked;
+
 static void wake_due(int64_t now) {
+    unclocked = 0;
     while (sleepers) {
         uint32_t first = earliest();
         cell_assert(first != 0);
@@ -368,6 +373,11 @@ static void dispatch(void) {
     for (;;) {
         notices();
         bool external = pulls(!runnable.first);
+        /* Tasks that wake each other, or a stream of events, must yield to
+         * deadlines. The clock costs an exit, so look now and then. After
+         * a push no task can run, and doze reads the clock with its WAIT. */
+        if (!pushed_count && sleepers && ++unclocked == CLOCK_EVERY)
+            wake_due(app_monotime());
         if (runnable.first)
             break; /* Whatever has arrived since waits for its turn. */
         if (!pushed_count && cell_event_peek(0))
