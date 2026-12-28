@@ -3,9 +3,9 @@
 -- each offer the whole stack.
 const BLOCK int = 2097152
 
-const LARGE int = 3 * 1024 * 1024
+const LARGE int = 12 * 1024 * 1024
 const SMALL int = 2048
-const STORED int = LARGE / 4
+const STORED int = LARGE / 4 * 3
 
 -- The borrower still holds its Memory while we read the live prefix.
 fn live n int, seed int, ready wchan int, resume rchan int, park bool -> int = {
@@ -95,9 +95,9 @@ fn owner ready wchan int, resume rchan int, done wchan int = {
   try send done 1
 }
 
--- Leave 32 MiB of the measured share for private backing and stack aliases.
--- Enough for the 24 MiB backing and a 16 KiB live prefix, too little for
--- both that backing and 24 MiB of charged aliases.
+-- Leave 104 MiB of the measured share for private backing and stack aliases.
+-- Enough for the 96 MiB backing and a 16 KiB live prefix, too little for
+-- both that backing and the charge for 72 MiB of aliases, over 9 MiB.
 fn requestsize -> int = {
   var lo = 0
   var hi = 131073
@@ -108,8 +108,8 @@ fn requestsize -> int = {
       lo = mid
     } else hi = mid
   }
-  assert lo > 16
-  (lo - 16) * BLOCK
+  assert lo > 52
+  (lo - 52) * BLOCK
 }
 
 -- WAIT can race the arrival of the ready message. Only the borrower

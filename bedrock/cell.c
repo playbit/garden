@@ -3695,8 +3695,8 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
     uint64_t room = limit - share_held(share);
     uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
     pages = half_fit(c, i, first, (uint32_t)pages, above < room ? above : room);
-    if (!pages) {
-        return SYS_E_FULL; /* making room took this cell's last alias, and the top table with it */
+    if (!pages) { /* an eviction frees no less than it adds to what the page costs */
+        bedrock_die("bug: no room for a stack page in a share that made it");
     }
     room = room_up_to(
         half_cost(c, i, first, 1), half_cost(c, i, first, (uint32_t)pages), ROOM_STACK);

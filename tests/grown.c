@@ -15,9 +15,9 @@
  * its units back, and its extents, which Bedrock maps anew.
  *
  * Give the cell a share that holds 5 GiB of backing, its directories and
- * 20 GiB of stack alias charges. In separate terminals, run:
- *   ./run.sh incognito=1 agent=1 gateway=0 mem=32768 _build/apps/gateway.g.bin
- *   _build/garden load -w 180 _build/tests/grown.bin ram=28672
+ * 650 MiB for what maps the stacks. In separate terminals, run:
+ *   ./run.sh incognito=1 agent=1 gateway=0 mem=14336 _build/apps/gateway.g.bin
+ *   _build/garden load -w 180 _build/tests/grown.bin ram=6144
  * Bedrock's last lines then say how far a cell's RAM went: 1,664 units at
  * first touches, where blocks of 2 MiB would be 2,566, in 3 extents. On
  * the usual 2,048 MiB guest init's half runs out on stack 0,

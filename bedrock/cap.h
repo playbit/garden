@@ -161,16 +161,17 @@ static inline uint64_t share_stacks_held(const struct share* share) {
     return share->stack_pages * STACK_RECORD_ROOM + share->stack_tables * STACK_TABLE_ROOM;
 }
 
-/* What a share holds of the machine's memory, in bytes: its live cells
- * at BEDROCK_CELL_RAM each, their RAM past each one's first blocks, their
- * Memory objects, their capability tables past the first step, their
- * stack aliases and their page tables, and what Bedrock keeps for the objects they made, entries
- * and queues; and what the shares hanging from it hold (struct share, below). One count against one
- * limit, the slot's share of memory, cell_ram_limit blocks, what its start gave, so that neither a
- * cell's stacks nor its objects nor its handles nor the cells it spawns take the machine from the
- * others (bedrock/cell.c, cell_ram_limit; cell/sys.h, SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No
- * overflow: ram is 32 bits of blocks, and the other charges were each within a limit of that many.
- */
+/* What a share holds of the machine's memory, in bytes: its live cells at
+ * BEDROCK_CELL_RAM each, their RAM past each one's first blocks, their Memory
+ * objects, their capability tables past the first step, their stack aliases
+ * and their page tables, and what Bedrock keeps for the objects they made,
+ * entries and queues; and what the shares hanging from it hold (struct share,
+ * below). One count against one limit, the slot's share of memory,
+ * cell_ram_limit blocks, what its start gave, so that neither a cell's stacks
+ * nor its objects nor its handles nor the cells it spawns take the machine
+ * from the others (bedrock/cell.c, cell_ram_limit; cell/sys.h,
+ * SYS_MEMORY_SIZE_MAX and SYS_CAP_SLOTS). No overflow: ram is 32 bits of
+ * blocks, and the other charges were each within a limit of that many. */
 static inline uint64_t share_held(const struct share* share) {
     return (uint64_t)share->ram * SYS_BLOCK_SIZE + share->bytes + share->cap_bytes
          + share_stacks_held(share) + (uint64_t)share->cells * BEDROCK_CELL_RAM

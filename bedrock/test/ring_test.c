@@ -5280,6 +5280,54 @@ static void stack_tables_trace(void) {
     CHECK(stack_op(UNMAP, 0, 0, 1) == 0 && share_stacks_held(&c->share) == 0);
 }
 
+/* Grants of up to four pages from page of stack k, with room bytes left in the
+ * share: how many Bedrock maps, or its refusal. */
+static int64_t stack_tight(uint32_t k, uint64_t page, uint64_t room) {
+    struct share* s = &bedrock_cell(0)->share;
+    uint64_t      pad = (uint64_t)cell_ram_limit(s) * SYS_BLOCK_SIZE - share_held(s) - room;
+    share_add(s, SHARE_CAP_BYTES, pad);
+    int64_t r = mail_op(
+        0,
+        (struct sys_slot){
+            .op = SYS_OP_STACK_MAP,
+            .a = SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE + page * SYS_PAGE_SIZE,
+            .b = SCRATCH_IPA,
+            .c = 4 });
+    share_sub(s, SHARE_CAP_BYTES, pad);
+    return r;
+}
+
+/* Stacks at the share's limit. The first page of a stack costs its record and
+ * two tables, and the top one when the cell has no other alias. */
+static void stack_limit_trace(void) {
+    const uint32_t MAP = SYS_OP_STACK_MAP, UNMAP = SYS_OP_STACK_UNMAP;
+    const uint32_t block = SYS_BLOCK_SIZE / SYS_PAGE_SIZE, all = 1024 * block;
+    const uint64_t first = STACK_RECORD_ROOM + 2 * STACK_TABLE_ROOM;
+    volatile uint32_t* offer = bedrock_cell(0)->ring->stack_offer;
+    CHECK(stack_tight(0, 0, first + STACK_TABLE_ROOM - 1) == SYS_E_FULL);
+    CHECK(stack_tight(0, 0, first + STACK_TABLE_ROOM) == 1);
+    CHECK(stack_tight(1, 0, first - 1) == SYS_E_FULL);
+    CHECK(stack_tight(1, 0, first + 2 * STACK_RECORD_ROOM) == 3);
+    CHECK(stack_op(UNMAP, 1, 0, all) == 3);
+    /* The cell's last alias goes to make room, the top table with it. */
+    for (uint64_t room = 0; room <= first; room += STACK_RECORD_ROOM) {
+        offer[0] = 1;
+        CHECK(stack_tight(1, 0, room) >= 1);
+        CHECK(offer[0] == (room < first ? 1 | SYS_STACK_EVICTED : 1));
+        offer[0] = 0;
+        stack_op(UNMAP, 1, 0, all);
+        stack_op(UNMAP, 0, 0, all);
+        CHECK(stack_op(MAP, 0, 0, 1) == 3);
+    }
+    /* So does the end of the half that grows. */
+    CHECK(stack_op(MAP, 0, block, 1) == 4);
+    offer[0] = 2;
+    CHECK(stack_tight(0, block + 1, 0) == 1);
+    CHECK(offer[0] == (2 | SYS_STACK_EVICTED) && bedrock_cell(0)->stack_tables == 4);
+    offer[0] = 0;
+    CHECK(stack_op(UNMAP, 0, 0, all) == 0);
+}
+
 /* Cut a hole out of one alias, retaining the backing offset on the right.
  * A single trim across the hole must retire both remaining pages. */
 static void stack_trace(void) {
@@ -5455,6 +5503,7 @@ static void ram_refusals(void) {
 static void grant_trace(void) {
     stack_trace();
     stack_tables_trace();
+    stack_limit_trace();
     struct cell*   a = bedrock_cell(0);
     struct cell*   b = bedrock_cell(1);
     const uint32_t rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
