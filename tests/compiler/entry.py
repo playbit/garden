@@ -2353,6 +2353,14 @@ fn main = {
     # An option built in its place is None if its value leaves. The C build
     # leaks the next owner there, or closes the last one twice.
     tasks.append(("option_leaves", Path("tests/compiler/option_leaves.g").read_text()))
+    # A later argument that leaves closes the owner a direct call was to
+    # take. The C build leaks it.
+    tasks.append(("call_leaves", 'type Tap = rec n int, tx wchan int\nfn take tap Tap, n int -> int = tap.n + n\n'
+                  'fn give tx wchan int, n int -> int = { let tap = Tap { 1, tx }; '
+                  'take tap (if n == 1 then return 0 else n) }\n'
+                  'fn closed rx rchan int -> bool = select { recv rx m => if let _ = m then false else true; default => false }\n'
+                  'fn main = for i in 0..150 { let a, was = channel int; '
+                  'assert give a (i % 2 + 1) == (if i % 2 == 0 then 0 else 3); assert closed was }'))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The

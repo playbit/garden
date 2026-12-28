@@ -1,5 +1,8 @@
 -- run: built with the old one closed, from a function closed, in a block closed, kept 3
+-- run: left a construction closed, a spawn closed, a turn closed, a try closed
 type Own = rec n int, name str, tx wchan int
+type Tap = rec n int, tx wchan int
+type Pair = rec tap Tap, n int
 
 -- An owner's channel closes with it. A clone of the reader sees that.
 fn state rx rchan int -> str = select {
@@ -33,4 +36,54 @@ fn replace = {
   print ", kept " (if let v = x then v.n + n - 1 else 0) "\n"
 }
 
-fn main = replace ()
+-- An owner given by name stays with its binding until the form that takes
+-- it is complete, so a later operand that leaves closes it.
+fn build tx wchan int, leave bool -> int = {
+  let tap = Tap { 1, tx }
+  let pair = Pair { tap, (if leave then return 0 else 2) }
+  pair.n
+}
+fn hold tap Tap, n int = {
+  yield ()
+  print tap.n n
+}
+fn start tx wchan int, leave bool -> int = {
+  let tap = Tap { 1, tx }
+  let task = spawn coro hold tap (if leave then return 0 else 2)
+  let _ = await task
+  1
+}
+fn turn txs rchan wchan int, leave bool = {
+  for tx in txs {
+    let tap = Tap { 1, tx }
+    let pair = Pair { tap, (if leave then continue else 2) }
+    assert pair.n == 2
+  }
+}
+fn unwrap tx wchan int, leave bool -> int = {
+  let tap = Some (Tap { 1, tx })
+  let pair = Pair { try tap, (if leave then return 0 else 2) }
+  pair.n
+}
+fn leave = {
+  let a, was_a = channel int 1
+  let b, was_b = channel int 1
+  let c, was_c = channel int 1
+  let d, was_d = channel int 1
+  assert build a true == 0
+  print "left a construction " (state was_a)
+  assert start b true == 0
+  print ", a spawn " (state was_b)
+  let txs, given = channel wchan int 1
+  try send txs c
+  drop txs
+  turn given true
+  print ", a turn " (state was_c)
+  assert unwrap d true == 0
+  print ", a try " (state was_d) "\n"
+}
+
+fn main = {
+  replace ()
+  leave ()
+}
