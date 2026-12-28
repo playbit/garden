@@ -438,8 +438,8 @@ request must name `SYS_OBJ_PROGRAM` as its result kind. Bedrock refuses
 a status-only request before allocating a reply endpoint. Siblings keep
 running. Code from the C backend asks after `SYS_E_NO_PROGRAM` and
 rebuilds the message from the saved value. Native code asks before each
-start by identity and packs the message once it has the answer. Both
-drop the offered end on final refusal.
+start by identity. It copies the value before the wait and moves the
+attachments after it. Both drop the offered end on final refusal.
 
 Init authenticates each (P, T) row and builds missing programs with
 Source. It uses the [staging work list](../apps/init_build.h) to map

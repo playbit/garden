@@ -94,6 +94,16 @@ def main(measure):
                 '    write "' + 'x' * (192 << 10) + '"\n'
                 '    let tx, _ = channel std.fs.Attach\n    tests.fs_cross.main tx\n  }\n'
                 '  print "G2 over a megabyte\\n"\n}\n')
+            # Init builds this child while its caller waits. A sibling overwrites
+            # the argument's source, then only yields until the start is through.
+            (tree / "g2kid.g").write_text(
+                'type Pair = rec a int, b int\nfn main p Pair = exit (p.a + p.b)\n')
+            (tree / "g2wait.g").write_text(
+                'global pair g2kid.Pair\nglobal done bool\n'
+                'fn spoil = {\n  pair = g2kid.Pair { 33, 33 }\n  loop { if done then return else yield () }\n}\n'
+                'fn main = {\n  pair = g2kid.Pair { 50, 9 }\n  let sibling = spawn coro spoil\n'
+                '  let child = try spawn prog g2kid.main pair\n  done = true\n  try await sibling\n'
+                '  assert try await child == 59\n  print "child prepared beside a busy sibling\\n"\n}\n')
             boot()
             garden("src", "import", tree)
             assert (profile / "build-cache.key").stat().st_mode & 0o777 == 0o600
@@ -107,9 +117,16 @@ def main(measure):
 
             # Pushed bytes carry no selection. Init has to find each child for
             # this caller, or say that no program has the hash.
-            garden("push", BUILD / "tests/prog_spawn.g.bin")
-            start(hashlib.sha256((BUILD / "tests/prog_spawn.g.bin").read_bytes()).hexdigest(), "shared")
+            def pushed(program, label):
+                binary = Path(garden("src", "build", program).splitlines()[-1])
+                assert b"spawn: malformed program interface" in binary.read_bytes(), "not native"
+                garden("push", binary)
+                start(hashlib.sha256(binary.read_bytes()).hexdigest(), label)
+
+            pushed("tests.prog_spawn.main", "shared")
             assert "prog_spawn: boot type mismatch refused" in console.read_text(errors="replace")
+            pushed("g2wait.main", "waits")
+            assert "child prepared beside a busy sibling" in console.read_text(errors="replace")
             before = jobs()
             exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
             check_program(exported.read_bytes(), (BUILD / "tests/hello.g.bin").read_bytes())
