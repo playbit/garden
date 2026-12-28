@@ -315,7 +315,8 @@ struct cursor {
 };
 
 /* Where the elements of a copy's slices go: behind the top of its data
- * stack, into its object when top is NULL, or behind a message. */
+ * stack, into its object, or behind a message. The first long slice
+ * looks up top, since a copy without one can be anywhere. */
 struct sink {
     uint64_t* top;
     uint8_t*  message;
@@ -336,6 +337,8 @@ static bool keep_slice(
     uint64_t       n;
     if (!to->message) {
         cell_assert(!__builtin_mul_overflow(count, stride, &n) && n > 15);
+        if (!to->top && (uintptr_t)field < SYS_SPACE_VA)
+            to->top = top_of(field);
         put_slice(field, to->top, data, count, n);
         return true;
     }
@@ -528,7 +531,7 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
     memcpy(dst, src, n);
     if (t->shape == VECTOR)
         empty_slices(dst);
-    struct sink to = { .top = (uintptr_t)dst >= SYS_SPACE_VA ? NULL : top_of(dst) };
+    struct sink to = { 0 };
     if (t->shape != RECORD || slices_end(table, t, 0) != t->count)
         keep_fields(table, type, dst, src, &to);
     else
