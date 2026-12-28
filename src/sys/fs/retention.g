@@ -124,29 +124,29 @@ fn brought g ref resolver.Group, f ref resolver.Fact -> bool = {
   resolver.same f.fields.body.stamp g.edit.stamp && d.len == 64 && load int d 8 != 0
 }
 
--- The first contents that these saves have and the store lacks. A sweep may
--- have taken them while nothing selected them. A lookup takes 3 ms on an
--- M5 Max. A small body is in memory. The caller can do without some.
-fn gap next ref views.Groups, without slice std.fs.Digest -> opt std.fs.Digest = {
+-- Do these saves have contents that the store lacks? Name each, until the
+-- caller has seen enough. A sweep may have taken them while nothing selected
+-- them. A small body is in memory.
+fn gap next ref views.Groups, more (fn std.fs.Digest -> bool) -> bool = {
+  var found = false
   for i in 0..publication.groups.len {
     if !has next i || has whole i then continue
     let g = ref publication.groups[i]
-    var skipped = false
+    var entire = true
     for j in g.start..g.start + g.count {
       let f = ref publication.facts[j]
       if !brought g f then continue
       let id = sha256 f.fields.body.bytes
       if compact.find id >= 0 then continue
-      if listed without id then {
-        skipped = true
-        continue
-      }
       var none = arr 1 byte
-      if recordread id 0 none[0..0] < 0 then return Some id
+      if recordread id 0 none[0..0] >= 0 then continue
+      if !more id then return true
+      entire = false
+      found = true
     }
-    if !skipped then set whole i true
+    if entire then set whole i true
   }
-  None
+  found
 }
 
 fn listed ids slice std.fs.Digest, id std.fs.Digest -> bool = {
@@ -166,8 +166,7 @@ fn intact next ref views.Groups -> bool = {
   }
   var rest = copy next
   for i in 0..publication.groups.len { if has (ref kept) i then set rest i false }
-  if let _ = gap rest (buffer std.fs.Digest) then return false
-  true
+  !gap rest { _ => false }
 }
 
 fn mark kept ref views.Groups = {
