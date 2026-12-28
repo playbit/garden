@@ -17,8 +17,9 @@ The starter already chooses a root's data.
 [final object release](#final-object-release),
 [bounded mailbox discard](#bounded-mailbox-discard),
 [bounded mailbox reachability](#bounded-mailbox-reachability),
-[the two together](#from-reachability-to-discard) and
-[bounded mailbox unbinding](#bounded-mailbox-unbinding).
+[the two together](#from-reachability-to-discard),
+[bounded mailbox unbinding](#bounded-mailbox-unbinding) and
+[final endpoint pair teardown](#final-endpoint-pair-teardown).
 
 ## Track A. The core under test
 
@@ -441,8 +442,8 @@ and their charges stay as they were.
 The shell clears entries, updates ancestors and clamps the outstanding
 queue backing estimate. It clears small Memory through `pool_give` and
 records the deferred unmap of a large extent. Actual unmapping, bound
-objects, Space notifications and mailbox worklists remain outside this
-trial. Live Bedrock still uses C.
+objects, Space notifications and mailbox worklists remain outside these
+single-release cases. Live Bedrock still uses C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-release.md)
@@ -607,6 +608,45 @@ this trial. Live unbinding stays in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-unbind.md)
+
+### Final endpoint pair teardown
+
+The [release executable](../bedrock/test/release.c) also compares the
+last loop of [`mailbox_discard`](../bedrock/mailbox.c), after queue
+drain and blob table unbinding. Its C reference pops the unheld
+endpoints in reverse order and calls [`endpoint_unheld` and
+`endpoint_pair_free`](../bedrock/cap.c). Both ends of a Channel can
+be on the stack. Nothing allocates a new entry during this pass.
+
+```mermaid
+flowchart LR
+  A["Pending endpoints 63, 64"] --> B["Pop 64"]
+  B --> C["Both unheld and drained"]
+  C --> D["Free 63 then 64"]
+  D --> E["Pop 63 and skip its cleared row"]
+  F["Only 4 listed"] --> G["Peer 5 still holds SEND"]
+  G --> H["Keep both rows and their charges"]
+```
+
+The shell reads the current row and supplies the peer if needed.
+[G](../bedrock/test/endpoint_teardown.g) takes a private 72-byte record
+and returns one action per pop. It skips a row already cleared with
+its peer. For an unheld endpoint it checks that the two distinct
+Channel rows name each other and have the same owner. A held peer keeps
+both entries. Otherwise neither may have senders, receivers, receiver
+records, messages or waiters. The shell then calls the existing
+[G release](#final-object-release) for the peer and endpoint, publishing
+both refunds together.
+
+At most 16,384 pops and a final stop take 16,385 teardown calls. Each
+pair can add two release calls once. A bad pair or a short reservation
+stops the trial before changing that pair. Earlier releases stand.
+The comparison includes pop order, share and ancestor charges, queue
+reservations, backing debt, table bytes and free bits. It ends before
+`store_notify`. The live path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-teardown.md)
 
 ### C1. Lean from G
 

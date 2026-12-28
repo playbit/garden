@@ -1,29 +1,155 @@
 # Native G compiler
 
-Proposed work for [milestone 14](project.md#6-milestones-after-m0) and
-[A9 D6](lang_plan.md#what-d5-and-d6-must-prove). Start by editing one
-byte copy in [sys.runtime](../src/sys/runtime.g). Build the changed
-runtime in a G cell, restart one app with it and leave a second app
-running on the old code. Finish when a compiler written in G can rebuild
-itself and the installed system locally, survive a failed update and
-dispense with the Linux compiler service.
+**Next for [milestone 14](project.md#6-milestones-after-m0).** Retire
+G-to-C compilation for ordinary programs in the image. [Source](source-build.md)
+already runs the G compiler for development builds. Use that compiler
+in Garden for [building the image](#building-the-image-in-garden) too.
+The end goal is [A9 D6](lang_plan.md#what-d5-and-d6-must-prove).
+On hardware I can edit Garden, rebuild it, boot it and recover from a
+bad change with just the Garden I already have.
 
-[Source](source-build.md) selects the G compiler for development
-builds. Keep the previous C and LLVM path as a signed test control. Use the
-same frozen inputs for both compilers. Compare what the programs do.
-Require identical bytes across repeated builds by the **same** compiler.
+## Building the image in Garden
+
+I remove the duplicate request path from [`std.fs`](../src/std/fs.g).
+I can check, share and merge the change, try Home and rebuild the
+installation. The same program that opens my projects on the installed
+system must fit in a clean image build. Today [the smaller native program
+overflows the C emitter](measurements/suspending-calls.md#one-filesystem-request-path).
+
+For a build started outside Garden, boot a minimal Garden VM once for
+a batch. Inside Garden, use the local compiler cell. The external
+host starts the VM and moves inputs and outputs. The target descriptor
+chooses the generated code even when the compiler runs on another
+kind of machine.
+
+```mermaid
+flowchart TD
+    Seed["Pinned seed compiler and minimal boot files"] --> VM["Garden build VM"]
+    VM -->|start| G["G compiler cell"]
+    Installed["Working Garden on hardware"] -->|start locally| G
+    Inputs["Frozen source, target, runtime and ordered objects"] --> G
+    G -->|binary or diagnostics| B["Build caller"]
+    B -->|verified program and direct requirements| Image["Assemble image"]
+    B -->|prepared program| Trial["Run or stage on this instance"]
+```
+
+Work on all four in parallel. Use the existing [source build driver](../tests/compiler/build.py)
+to agree on the boundary between the VM and image assembly. Give it a
+source tree, selected roots, target inputs and an output directory.
+Return a binary or a diagnostic per root. Keep the test protocol private.
+
+### 1. Check without emitting
+
+Extract the remaining checks and metadata from [emission](../lang/emit.c).
+Start with the [validation walk](../tests/compiler/late.c) and
+[`prepare_program`](../lang/run.c). Visit each concrete instance once per
+program. Preserve entry and transfer checks, diagnostics and their sites,
+program and argument identities, direct requirements, blob limits and
+asset inventories. Compare valid programs and refusals before deleting
+the duplicate checks. A successful check makes no promise that a
+particular target has room for the binary.
+
+Remove discarded C output from whole-tree checks, [assets](../lang/main.c),
+[sharing](../lang/share.c) and [review](../apps/source_review.h).
+Check the branching example and the simplified filesystem, including
+sharing a closure and checking a proposed merge. Keep checking unused
+definitions when a whole tree was requested. Retain independent Source
+admission. Never install a binary just because a compiler returned it.
+
+### 2. Boot the compiler from a clean checkout
+
+Trace every input back to source or an explicit seed. The current
+[driver](../tests/compiler/test.py) boots the full initramfs, and the
+[bootstrap test](../tests/compiler/bootstrap.py) reads its completed
+`initramfs.list`. The [image and loader](../Makefile) already need
+applications and build grants. Neither can be a prerequisite for
+building those applications. Include the runner, kernel, Bedrock,
+launcher, compiler, runtime, objects and any generated platform
+identities in the dependency check. Start with the smallest working
+seed built by the existing bootstrap. Record exactly what still uses C.
+
+Prove a cold start with no previous image, application outputs, cache
+or personal store. Compile Hello, Home and the compiler. Batch roots
+from one immutable tree with the selected target inputs. Reuse the VM,
+preserve isolation between jobs and test success after an error and
+after a failed compiler child. A failed batch must leave no apparently
+successful stale result. Keep the production compiler interface and
+the [native rebuild comparison](#n8-rebuild-in-g-and-retire-the-worker).
+Avoid a second host implementation of the G runtime.
+
+### 3. Switch ordinary image programs
+
+Start against today's compiler fixture while the minimal boot is being
+built. Supply the same frozen records and target inputs to the same
+compiler code as an installed build. Keep the existing program names,
+dependency files, binary metadata, direct child selection, assets and
+grant checks. Regenerate manifests from the actual outputs. Test an
+offline child start after eviction and remove any remaining reliance on
+[C-only program resolution](source-build.md#where-a8g-and-g2-meet).
+
+Qualify the full program set on the Mac and web profiles, including
+Home's session and drawings with the simplified filesystem. Boot the
+resulting images, exercise editing, restart and rollback, and compare
+the Pi image on hardware. Verify repeated bytes for identical compiler
+and inputs, and observable behavior across compilers. Include errors,
+concurrent waits, cancellation, ownership and recovery. Measure clean,
+unchanged and one-edit builds, peak memory, image size and time to usable
+Home. Include VM startup and transport. Compare with the current build
+and run the [500-save project open](measurements/current/record-lookup.md)
+on both services. Review regressions before changing the default.
+
+Switch the default once the clean build and these comparisons pass.
+Remove per-program C generation, Clang and LLD rules for converted G
+targets, including indirect prerequisites. Check [single-app builds](../tools/build-app.sh)
+too. Fail explicitly on an unsupported program. Never retry it through C.
+Keep the signed comparison builds, the seed and named host fixtures
+such as the [replica explorer](../tests/sim/replica_cell.c) while needed.
+
+### 4. Account for coroutine memory
+
+Compile a function once per concrete instance. A direct call uses the
+running coroutine. Only `spawn coro` creates another one in the cell.
+Keep suspension analysis for lifetime checks and restrictions on
+initialization and scrubbed calls. Use the [native stack and context
+switch](../lang/native/coro.c) for waiting. Avoid a new C state machine
+or a second stackful implementation.
+
+Measure [the compiler's stack bound](../src/sys/compiler/program.g),
+the bytes used at peak, pool pages retained after tasks end and
+switch cost. Separate machine stacks from [data stacks](stacks.md).
+Compare the current program-wide size with per-root requirements for
+Home, the filesystem, networking, the compiler and a mix of one deep
+task and many small ones. Include fixed arguments, results, runtime
+headroom and reuse across task generations. Change allocation only
+if the measurements justify it and the bound still holds.
+
+### Retiring the remaining C backend
+
+Track the last consumers separately. Replace the seed through the
+native rebuild and recovery work. Move or retire host fixtures with
+their coverage intact. When the last control and bootstrap users are
+gone, delete the G-to-C emitter, inline suspension expansion, generated
+frames, resume switches, per-root free lists and duplicate scheduler.
+Keep unrelated C applications and foundation objects on their existing
+build paths until their own replacements land. The image switch can
+precede both the Bedrock port and retirement of the Linux service.
+
+## Progress
 
 | Decision | Evidence needed |
 |---|---|
 | Can G generate useful code? | N0–N3 replace one running cell's runtime with a page compiled from its edited G bodies. |
 | Which optimizations pay? | N4 compares each pass with the unoptimized native page. |
-| Can we stop generating C for apps? | N5–N6 run Hello, the language suite and Home against the existing cell objects. |
+| Can G build the apps? | N5–N6 run Hello, the language suite and Home against the existing cell objects. |
+| Can the image build stop generating C for apps? | [Clean bootstrap](#2-boot-the-compiler-from-a-clean-checkout) and [native image qualification](#3-switch-ordinary-image-programs). |
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
 
-**Test image progress.** The [standalone backend
+**Test image progress.** These results qualify the compiler in an
+existing image. A clean build must also produce that image from the
+seed. The [standalone backend
 test](../tests/compiler/bootstrap.py) reproduced the complete compiler
 executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
 The [G source reader and checker](../tests/compiler/snapshot.py) compare
@@ -798,13 +924,13 @@ Publish build traces, stage sizes, times and memory peaks.
 
 #### N8.7. Qualify the installed development compiler
 
-First compare candidate builds beside the installed compiler on identical
-snapshots. Keep preparation, verification, cache lookup and installation
-outside the compiler. Require separate review of the trusted integration
-and the [switch criteria](#measurements-and-decision-to-switch) before
-changing the default. Bind the selected compiler and support inputs to
-the toolchain identity. Exercise a miss on change and zero jobs on a
-verified repeat.
+The [development default switched](measurements/native-default.md).
+Keep preparation, verification, cache lookup and installation outside
+the compiler. Preserve the toolchain identity of the selected compiler
+and support inputs. Exercise a miss on change and zero jobs on a
+verified repeat. Apply the [same checks](#measurements-and-decision-to-switch)
+when replacing the seed. Track [image assembly](#building-the-image-in-garden)
+separately.
 
 **Pass when** an installed development Garden can edit, build, run,
 restart and roll back offline. Recover from a broken candidate compiler

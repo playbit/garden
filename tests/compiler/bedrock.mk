@@ -17,7 +17,7 @@ $(TRIAL)/%.o: bedrock/test/%.c bedrock/test/trial.h $(BEDROCK_TEST_H) tests/comp
 $(TRIAL)/reach.cpio: $(TRIAL)/reach.o $(TRIAL)/mailbox_reach.o
 $(TRIAL)/discard.cpio: $(TRIAL)/discard.o $(TRIAL)/mailbox_reach.o $(TRIAL)/mailbox_handoff.o $(TRIAL)/mailbox_discard.o
 $(TRIAL)/unbind.cpio: $(TRIAL)/unbind.o $(TRIAL)/mailbox_unbind.o
-$(TRIAL)/release.cpio: $(TRIAL)/release.o $(TRIAL)/object_release.o
+$(TRIAL)/release.cpio: $(TRIAL)/release.o $(TRIAL)/object_release.o $(TRIAL)/endpoint_teardown.o
 $(TRIAL)/clone.cpio: $(TRIAL)/clone.o $(TRIAL)/clone_rights.o
 $(TRIAL)/lookup.cpio: $(TRIAL)/lookup.o $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o
 $(TRIAL)/clone_check.cpio $(TRIAL)/reserve.cpio: $(TRIAL)/lookup_index.o $(TRIAL)/lookup_match.o $(TRIAL)/clone_rights.o

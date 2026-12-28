@@ -18,12 +18,10 @@ Settled here unless marked as open.
   For development builds it runs the [native G compiler](native_compiler_plan.md)
   in a separate cell. The repository build and the SDK use `lang mains src`
   to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
-- **The host tool emits one C11 file per program** against `cell/`, compiled with the
-  cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
-  today. The C compiler is trusted. The emitted C has no undefined
-  behavior by construction: `__builtin_*_overflow` for checked arithmetic,
-  explicit wrapping functions, no pointer arithmetic the checker has not
-  bounded, no uninitialized value.
+- **Compile G programs in Garden.** The [image build](native_compiler_plan.md#building-the-image-in-garden)
+  is moving to the same G compiler. Today the host still emits C11 for
+  each program. Keep checked arithmetic, explicit wrapping, bounds
+  checks and initialized values on both paths during the transition.
 - **Every number stays in `cell/sys.h`.** The emitted C includes it. The
   compiler holds the `sys` surface (op name to signature) and parses no
   header.
@@ -40,8 +38,9 @@ Settled here unless marked as open.
 
 ## 2) The compiler
 
-This is the host bootstrap path. [Building in Garden](source-build.md)
-describes compilation from frozen source records inside a running instance.
+The host bootstrap still follows this path. [Building in Garden](source-build.md)
+describes the installed compiler. Separate checking from generation so
+an emitter limit cannot prevent a review, asset lookup or source share.
 
 ```mermaid
 flowchart LR
@@ -50,8 +49,8 @@ flowchart LR
   P --> N["names#59; order-independent, content hashes"]
   N --> C["check#59; types, binding, narrowing, exhaustiveness, discard, no recursion"]
   C --> S["stacks and roots#59; lifetimes, root inference, flatness"]
-  S --> CO["coroutines#59; suspension inference, state machines"]
-  CO --> E["emit#59; C11, the sys surface, the scheduler"]
+  S --> CO["coroutines#59; suspension inference"]
+  CO --> E["C emitter#59; state machines, the sys surface, the scheduler"]
   E --> CL["clang and lld, the cell flags"] --> B["name.bin"]
 ```
 
@@ -75,6 +74,11 @@ identical input. The [host driver](../lang/main.c) and the
 ## 3) Remaining work
 
 ### Data stacks for live values
+
+Keep machine stack sizing separate from data stack ownership.
+A direct call uses the current coroutine. Keep ordinary calls across
+suspension in native G. [Retire the C expansion](native_compiler_plan.md#4-account-for-coroutine-memory)
+with the backend. Do not design another coroutine representation for C.
 
 Each independent owner [takes a stack when its storage is
 made](stacks.md#5-which-stack-a-value-takes). In native G, release
@@ -146,8 +150,9 @@ existing copy operation when a value needs new backing or a new layout.
 or enclosing result directly. In `let xs = make 7`, let `xs` take the
 stack of the buffer built inside `make`. Skip the claim for an empty
 `xs`, the copy and the release after copying. Native G can already
-take over a returned stack when its destination is empty. Compare C
-on [the same loops](measurements/live-data-stacks.md#loops).
+take over a returned stack when its destination is empty. Use the
+[C results](measurements/live-data-stacks.md#loops) as a control.
+Prioritize native lifetime fixes over new C-only optimizations.
 Preserve old borrows, self-assignment, option tags and each tuple field.
 Then test taking over a completed same-cell task's private result on
 successful `await`. Keep it live until collection or disposal, including
@@ -298,11 +303,10 @@ Each demonstration should leave the current system usable.
    Use the previous compiler to build the G compiler. Have the result
    rebuild itself twice from identical inputs.
    Compare outputs, diagnostics and guest behavior across the language
-   suite. Keep the [C backend](source-build.md) as a control while
-   moving optimization and native code generation into the G compiler.
-   The [native compiler plan](native_compiler_plan.md) starts with
-   `sys.runtime`, then covers SSA optimization, ARM64 code generation,
-   linking and the two native rebuilds.
+   suite. [Build the image in Garden](native_compiler_plan.md#building-the-image-in-garden)
+   with a minimal VM on an external host. On hardware use the working
+   Garden directly. Remove the G-to-C backend with its last bootstrap,
+   host fixture and comparison users.
    Retire the separate Linux compiler process when G can build and
    rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,
