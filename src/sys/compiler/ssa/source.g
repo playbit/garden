@@ -1342,7 +1342,7 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
         if scopes.len == 0 then return 0
         let scope = ref scopes[scopes.len - 1]
         scope.owned = scope.owned | mask
-        if binding != 0 && u32 scope.result == binding then scope.held = mask
+        if binding != 0 && u32 scope.result == binding then scope.held = scope.held | mask
       }
       if copy need <= i then need = i + 1
       return u32 (i + 1)
@@ -1992,10 +1992,14 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
     }
     if id >= statement_end then {
       let scope = scopes[open - 1]
+      let kept = scope.before | scope.owned
       if id == next_arm then {
         scopes[open - 1].held = scope.held | active
         active = scope.before
-      } else if id == param_end then scopes[open - 1].held = scope.held | active ^ active & (scope.before | scope.owned) else if id == statement_end then active = scope.before | scope.owned | scope.held else {
+      } else if id == param_end then {
+        let borrowed = active ^ (active & kept)
+        scopes[open - 1].held = scope.held | borrowed
+      } else if id == statement_end then active = kept | scope.held else {
         if !scope.wide then active = active ^ scope.owned | scope.held
         open = open - 1
       }
@@ -2164,7 +2168,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if op == input.PRINT then {
           var value = n.b
           while value != 0 && tree.nodes[int value].next != 0 {
-            if !settle_values catalog tree t inferred targets writes active need value true then return "data stack capacity"
+            let ty = inferred[int value]
+            if (instance.borrows t ty || variable t (instance.outer t ty)) && !settle_values catalog tree t inferred targets writes active need value true then return "data stack capacity"
             value = tree.nodes[int value].next
           }
         }
@@ -7619,18 +7624,23 @@ fn ask_header tree ref types.Source, t ref types.Table, inferred slice u32, targ
   }
 }
 
--- Give a stack to each such value that arg is, or that its value lies in.
--- A record of a fixed size takes a slot of the frame, and its home is 0.
+-- Give a stack to such a value that arg is, or that its value lies in. The
+-- alternatives of a choice share it. A record of a fixed size takes a slot of
+-- the frame, and its home is 0.
 -- Lowering copies the value there as soon as its expression ends.
 fn settle_values catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, active ref u64, need ref int, arg u32, elements bool -> bool = {
+  var stack = u32 0
   var room = true
   lending.places tree lending.Place { arg, elements } { place =>
     let settled = names_place tree t inferred place.node
     if settled then {
       let ty = instance.outer t inferred[int place.node]
       let sized = ty.kind == types.Optional || variable t ty
-      let home = if sized then stack_run 1 active need else 0
-      if sized && home == 0 then room = false
+      if sized && stack == 0 then {
+        stack = stack_run 1 active need
+        room = stack != 0
+      }
+      let home = if sized then stack else 0
       let _ = remember catalog t inferred[int place.node]
       if split_buffer t ty then ask_header tree t inferred targets writes place.node
       push writes Write { place.node, home | SETTLED_VALUE | (if place.elements then SEQUENCE_DATA else 0) }

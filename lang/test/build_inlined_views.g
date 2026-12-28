@@ -9,7 +9,7 @@
 -- run: out of an option 5 5 5 left 1
 -- run: beside a new value 12 310 324 407, a call's result 12
 -- run: from an expression 51 left 1, of either form 1 9 1 9
--- run: of records 13, of text AB3
+-- run: of records 13, of text AB3, a length 2 3
 -- The value of a call with a block can lie where the block's caller has it,
 -- and an explicit copy of a record is read where the original is. Slicing or
 -- choosing such a value, or passing it to another call with a block, must not
@@ -113,7 +113,8 @@ fn others = {
   var t = Text { 1, buffer byte }
   push t.xs 65
   push t.xs 66
-  print ", of text " (text (ref t) { it }) (shout (ref t)) "\n"
+  print ", of text " (text (ref t) { it }) (shout (ref t))
+  print ", a length " (text (ref t) { it }).len " " (shout (ref t)) "\n"
 }
 fn main = {
   var r = Row { 1, list 1 }

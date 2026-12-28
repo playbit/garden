@@ -862,8 +862,8 @@ and functions that initializers call. Check the emitted copies as well as the
 answers in [borrowed](../lang/test/build_borrowed_args.g) and
 [written arguments](../lang/test/build_written_args.g). An inlined call has no
 stack for its result: its value lies where the body named it. An argument, a
-view parameter of another inlined call, a loop, a record's slice field and a
-part of a tuple can be such a value, a slice of one or a choice of several
+view parameter of another inlined call, a task's argument, printed text, a loop,
+a record's slice field and a part of a tuple can be such a value, a slice of one or a choice of several
 (`lending.places`). It is copied as soon as it is evaluated (`settle_value`),
 before a view or a later operand can change the original or take the stack it
 lies on. A record of a fixed size is copied when a slice of it is passed. What
