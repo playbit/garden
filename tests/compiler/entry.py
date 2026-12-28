@@ -2270,6 +2270,20 @@ fn main = {
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
 
+    # The value lies behind two tags.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Held = rec n int, m cap Memory
+fn held on bool -> opt Held = if on then Some Held { 4, try memcreate 4096 } else None
+fn main = {
+  let t = spawn coro held false
+  let m = await t
+  if m then if m then exit m.n else exit 1
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -2389,6 +2403,7 @@ fn main = {
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
         ("source_stacks", Path("tests/compiler/source_stacks.g").read_text()),
@@ -2648,6 +2663,7 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
+                          "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "one_stack": b"one stack\n", "source_stacks": b"source stacks\n", "all_stacks": b"012",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",

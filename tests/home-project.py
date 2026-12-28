@@ -230,6 +230,17 @@ def finish(d):
         d.click("Open")
         d.see('"View Source"')
     print("Opened a file 70 times more", flush=True)
+    # Home keeps the check it opened that with. A document is text all the same.
+    d.click("Close")
+    d.outline("Settings", "Date & Time")
+    d.click("+1 h")
+    d.see('"Saved in your Clock document."')
+    d.click("Edit as Text")
+    d.see('"Clock"[\\s\\S]*"offset[^"]*"[\\s\\S]*"Saved"')
+    # The editor would say so a frame or two after the text shows.
+    time.sleep(.5)
+    assert "could not check" not in d("tree"), d("tree")
+    d.shot("text")
 
 
 def exercise(profile, shots, package):

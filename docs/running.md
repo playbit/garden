@@ -792,7 +792,10 @@ An ordinary failure followed by a clean exit from the retained image
 carries 71 and cannot qualify the selector. Use `cold cancel`
 to disarm an unfinished trial. On an enabled installation, the ordinary
 boot starts a small independent Linux kernel with the other cores still
-parked in firmware. The selector mounts firmware read-only. It uses
+parked in firmware. Only this first kernel uses `mem=1G`. Garden gets
+its own command line and the full board memory. The selector reads
+the kernel and archive from the read-only boot partition in 1 MiB
+[requests](measurements/pi5-selector-startup.md). It uses
 one preallocated 4 KiB file, `/garden-shared/next`, on Pi OS ext4.
 Only the exact preferred identity padded with zeros permits an attempt.
 It clears, flushes and checks the record before reading the preferred
@@ -823,7 +826,9 @@ early recovery exit can also leave A selected.
 The retained boot takes an extra firmware restart. The selector never
 rearms B on that path. From Pi OS use `cold retry` to explicitly allow B
 again after checking both images, or `cold retain` to make A the direct
-default and leave protection. To switch roles, trial and adopt B again.
+default and leave protection. Run `cold retry` from the checkout used
+to install the selector. It verifies both command lines exactly, including
+the memory limit. To switch roles, trial and adopt B again.
 The board button and paired reboot still return to Pi OS. The ordinary
 [Pi OS restore](#standalone-pi-5-and-recovery) accepts a protected
 configuration even if both shared foundations are missing.
@@ -3273,7 +3278,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through endpoint teardown](bedrock_plan.md#final-endpoint-pair-teardown)
+[capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3339,7 +3344,10 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver), followed by
+512-endpoint cycle without and with a dormant receiver). Finally
+`retire` and `retain` run discard, unbinding and pair teardown over
+120 queues and two blob tables. The first frees every pair, the
+second keeps each pair through an outside SEND. Look for
 `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
