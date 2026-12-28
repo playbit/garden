@@ -3071,6 +3071,7 @@ fn mailbox_packet tree ref types.Source, t ref types.Table, fields slice u32, it
 
 -- The sending call consumes the attachments on either outcome.
 -- On receipt only a successful test transfers them to the caller.
+-- SELECT_EXPECT describes that receipt to the select before it.
 fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, op int -> str = {
   if (op == input.SEND_RECORD || op == input.SELECT_RECORD) && sized_message t item then {
     if int item.plain >= imports.descriptors.len then return "missing sized descriptor"
@@ -3084,7 +3085,8 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     } else if !invoke f s imports.builtin[input.SEND_SIZED] 4 BOOL then return "sized send capacity"
     return ""
   }
-  let send_value = op != input.RECV_RECORD
+  let expecting = op == input.SELECT_EXPECT
+  let send_value = op != input.RECV_RECORD && !expecting
   let handle = handle_role item
   let word = handle != 0 || input.scalar (scalar item.kind)
   let optional = optional_handle t item
@@ -3096,6 +3098,11 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if int item.plain >= t.layouts.len then return "missing payload layout"
   let row = t.layouts[int item.plain]
   if !send_value && row.size > 4000 && mailbox_packet tree t imports.fields item then {
+    if expecting then {
+      var none = arr input.MESSAGE_FIELDS int
+      if !tasks.expect f s imports.builtin[op] 0 none 0 0 0 tasks.PACKET then return "select capacity"
+      return ""
+    }
     if !tasks.receive_packet f s imports.builtin[input.RECV_PACKET] (8 + int row.size) 8 then return "packet capacity"
     return ""
   }
@@ -3167,6 +3174,10 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
       if hinted then put s (aggregate.literal f s 0)
       if !invoke f s imports.builtin[op] (if hinted then 6 else 5) BOOL then return "send capacity"
     }
+    return ""
+  }
+  if expecting then {
+    if !tasks.expect f s imports.builtin[op] size slots schema length 0 0 then return "select capacity"
     return ""
   }
   let dst = aggregate.slot f s (size + offset)
@@ -6776,9 +6787,11 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
     }
     if op == input.SELECT_TYPED then {
       if !aggregate.claim f s imports.builtin[op] 2 input.UNIT then return 0, "select capacity"
-      continue
+    } else if !invoke f s imports.builtin[op] (if op == input.SELECT_RECV || op == input.SELECT_CELL || op == input.SELECT_CAP then 1 else 2) input.UNIT then return 0, "select capacity"
+    if op == input.SELECT_TYPED || op == input.SELECT_CAP then {
+      let why = expect_message f s pool imports tree t head
+      if why.len != 0 then return 0, why
     }
-    if !invoke f s imports.builtin[op] (if op == input.SELECT_RECV || op == input.SELECT_CELL || op == input.SELECT_CAP then 1 else 2) input.UNIT then return 0, "select capacity"
   }
   s.count = start
   if !invoke f s imports.builtin[input.SELECT_WAIT] 0 INT then return 0, "select capacity"
@@ -7432,6 +7445,7 @@ fn finish_argument f ref Func, s ref Builder, imports ref Imports, t ref types.T
 
 -- A direct try-receive writes into the binding's stack. Only a
 -- successful decode transfers the attachments to the new local.
+-- Without a home, describe the receive to the select before it.
 fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, home int, optional bool -> str = {
   let row = t.layouts[int item.plain]
   if item.kind != types.Named || row.shape != placement.HELD && !(row.shape == placement.SIZED && owns_fields t item) || row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return "unsupported packed receive"
@@ -7442,6 +7456,11 @@ fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if why.len != 0 then return why
   let schema = take s
   let length = s.extra[s.count]
+  if home == 0 then {
+    let table = emit f s { op = DATA, ty = PTR, imm = imports.desc }
+    if !tasks.expect f s imports.builtin[input.SELECT_EXPECT] 0 slots schema length table (int imports.descriptors[int item.plain]) then return "select capacity"
+    return ""
+  }
   let result = if optional then instance.outer t (types.intern t types.Optional item.plain 0) else item
   if !place_record f s imports result home 0 then return "packed destination capacity"
   let dst = take s
@@ -7494,6 +7513,28 @@ fn release_previous f ref Func, s ref Builder, imports ref Imports, t ref types.
   let old = aggregate.slot f s 16
   if !aggregate.transfer_bytes f s old addr 16 imports.clear imports.move then return false
   release_option f s imports t item old
+}
+
+-- A message from another cell must satisfy the arm's receive before
+-- it can choose the arm. A sized channel is always private.
+fn expect_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, head types.Type -> str = {
+  let item = instance.outer t head.a
+  if sized_message t item then return ""
+  if !array_message t head then {
+    if stack_record t item then return receive_packed f s pool imports tree t item 0 true
+    return record_message f s pool imports tree t item input.SELECT_EXPECT
+  }
+  var schema = 0
+  var length = 0
+  if (instance.outer t item.a).kind != types.Byte then {
+    let why = schema_literal f s pool tree t item.plain false
+    if why.len != 0 then return why
+    schema = take s
+    length = s.extra[s.count]
+  }
+  var slots = arr input.MESSAGE_FIELDS int
+  if !tasks.expect f s imports.builtin[input.SELECT_EXPECT] 0 slots schema length 0 (stride_of t item) then return "select capacity"
+  ""
 }
 
 -- A private queue can copy a record's fixed prefix and counted tail

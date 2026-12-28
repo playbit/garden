@@ -2508,8 +2508,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.held_stacks.main")
-    source_cases["held_stacks"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    for name in ("held_stacks", "select_malformed"):
+        root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
+        source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -2757,6 +2758,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
                           "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
+                          "select_malformed": b"select_malformed: bool record handle text points bytes end word watched answers beside packets\n",
                           "compiler.sized": b"typed queues: 42\n",
                           "held_stacks": b"stacks: held\n",
                           "lend": b"lend: ok\n",

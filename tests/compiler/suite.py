@@ -440,6 +440,8 @@ def output(log, expected, main_bounds=None, *, control=False):
                                  (9, 9, 4, 12, 15, 16, 19, 20),
         "select receivers: 19 23": (2,),
         "selected ends: 19 23": (3,),
+        "select_malformed: bool record handle text points bytes end word watched answers beside packets":
+            tuple(range(2, 10)) if control else tuple(range(21, 29)),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
@@ -451,8 +453,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
-        "ride_cases: ok": (2, 4, 6, 7, 8, 8, 9, 10, 11, 10, 11, 13, 15, 2, 16, 17) if control else
-                          (14, 16, 18, 20, 21, 21, 23, 24, 25, 24, 25, 27, 29, 14, 31, 32),
+        "ride_cases: ok": (2, 4, 6, 7, 8, 8, 9, 10, 11, 10, 11, 13, 15, 2, 16, 18, 18, 18, 19, 20, 21, 22) if control else
+                          (15, 17, 19, 21, 22, 22, 24, 25, 26, 25, 26, 28, 30, 15, 32, 34, 34, 34, 35, 36, 37, 38),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
         "actors: 3 results, sum 60": (2, 2, 3),
@@ -465,6 +467,8 @@ def output(log, expected, main_bounds=None, *, control=False):
     }.get(expected[0])
     nested = {}
     child_ends = ()
+    if expected[0].startswith("select_malformed:"):
+        starts = tuple(tag for tag in starts for _ in range(2)) + starts + (starts[-1] + 1,) + (starts[-1] + 2,) * 3
     if expected[0].startswith("sketch: concurrent writers"):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]
