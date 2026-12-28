@@ -5681,20 +5681,22 @@ fn place_run start int, count int -> u64 = (if count == input.STACKS then SETTLE
 
 -- The places of a let. They outlive its statement. A lent one
 -- names whatever its argument lies on.
-fn let_places t ref types.Table, tree ref types.Source, inferred slice u32, targets slice u32, id u32 -> u64 = {
+fn let_places t ref types.Table, tree ref types.Source, fields slice u32, inferred slice u32, targets slice u32, id u32 -> u64 = {
   let n = types.operand tree id
   if n.kind != parse.Let then return 0
   if n.flags == lending.LENT then return SETTLED
+  let item = instance.outer t (binding_type t inferred n)
+  let parts = if int item.plain < t.layouts.len then int t.layouts[int item.plain].parts else 0
   if tree.nodes[int n.a].next == 0 then {
-    if targets[int id] == 0 then return 0
-    let item = instance.outer t (binding_type t inferred n)
-    let parts = if int item.plain < t.layouts.len then int t.layouts[int item.plain].parts else 0
-    return place_run (int targets[int id]) (if parts == 0 then 1 else parts)
+    if parts != 0 then return place_run (int targets[int id]) parts
+    return if instance.stack_sequence item.kind || stack_record t item then place_run (int targets[int id]) 1 else 0
   }
+  if parts == 0 then return 0
   var places = u64 0
   var binding = n.a
-  while binding != 0 {
-    if targets[int binding] != 0 then places = places | place_run (int targets[int binding]) 1
+  for i in 0..int t.items[int item.plain].count {
+    let part = instance.outer t fields[int t.items[int item.plain].first + i]
+    if t.layouts[int part.plain].shape >= placement.SIZED then places = places | place_run (int targets[int binding]) 1
     binding = tree.nodes[int binding].next
   }
   places
@@ -5869,7 +5871,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if ty != input.UNIT then { let _ = take s }
         if s.failed != 0 || s.count != -1 - phase then return "invalid runtime statement result"
       }
-      let kept = filled_before marks depth | let_places t tree inferred targets step.node
+      let kept = filled_before marks depth | let_places t tree imports.fields inferred targets step.node
       if entry == 0 && !aggregate.idle f s imports.idle (s.filled & (s.filled ^ kept)) then return "stack release"
       continue
     }
