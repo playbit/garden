@@ -1040,7 +1040,8 @@ static struct edit {
  * Mostly its revision tells. One record that moves the file gives it a new
  * revision too, and changes nothing that is saved over. And it has its old
  * revision again once somebody deleted what they had saved beside it, or saved
- * in a folder that was gone. That takes two records about it or what is in it. */
+ * in a folder that was gone. That takes two records, and one of them is about it
+ * or what is in it. */
 static bool revised(
     const struct replica* r, const struct edit* e, const char* s, size_t n, int64_t branch) {
     struct entry f;

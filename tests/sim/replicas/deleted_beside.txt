@@ -1,7 +1,7 @@
 # Two devices save a file apart. One deletes it, which takes back only what it
 # had saved itself. A program on the other has the file open meanwhile. The file
-# is as it was, down to its revision, and saving over it is refused, as somebody
-# has worked on it since.
+# is as it was, down to its revision. Saving over it is refused, as somebody has
+# worked on it since, though it would lose nothing.
 0 save Main a 0
 2 send 0 0
 0 save Main a 0

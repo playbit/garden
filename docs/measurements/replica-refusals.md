@@ -30,7 +30,7 @@ files larger than one block.
 ## Planted bugs
 
 Each was put into a copy of the source. A copy without one passed. The
-explorer finds 51 of 53, up from 34 of 36. Six of the new ones are from reviews.
+explorer finds 51 of 55, up from 34 of 36. Eight of the new ones are from reviews.
 The explorer let five of those through until its checks were made stricter.
 
 | New bug | Found by 1,000 seeds | By a kept scenario |
@@ -52,8 +52,14 @@ The explorer let five of those through until its checks were made stricter.
 | A copy writes in memory that it was given to read | yes | yes |
 | A moved file can't be saved over | yes | no |
 | A publication that brings only other files refuses a save | no | yes |
+| Two devices move a file to the same place, and it can't be saved over | no | no |
+| A file that got its old revision back is saved over | no | no |
 
-The two that it does not find are [as before](replica-exploration.md#planted-bugs).
+Two of the four that it does not find are
+[as before](replica-exploration.md#planted-bugs). The last two in the table are
+allowed. To tell the first of them from a change of the kind and back, the devices
+would have to list more. The second loses nothing, as the file is what the
+program opened.
 
 ## Cost
 
