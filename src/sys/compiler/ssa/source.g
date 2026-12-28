@@ -1769,14 +1769,18 @@ fn tuple_homes tree ref types.Source, t ref types.Table, fields slice u32, targe
     for j in 0..int plain.count {
       if t.layouts[int (instance.outer t fields[int plain.first + j]).plain].shape >= placement.SIZED then count = count + 1
     }
-    var home = part_stacks scopes count active need
-    if home == 0 then return false
-    if count == int t.layouts[int rhs_type.plain].parts then lend_homes tree n.b home targets
+    var home = u32 0
+    if awaited tree n.b != 0 && count == int t.layouts[int rhs_type.plain].parts then {
+      home = part_stacks scopes count active need
+      if home == 0 then return false
+      lend_homes tree n.b home targets
+    }
     var binding = n.a
     for j in 0..int plain.count {
       if t.layouts[int (instance.outer t fields[int plain.first + j]).plain].shape >= placement.SIZED then {
-        targets[int binding] = home
-        home = home + 1
+        targets[int binding] = if home != 0 then home else take_stack scopes 0 active need
+        if targets[int binding] == 0 then return false
+        if home != 0 then home = home + 1
       }
       binding = tree.nodes[int binding].next
     }
