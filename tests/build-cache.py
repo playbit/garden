@@ -105,6 +105,11 @@ def main(measure):
             def jobs():
                 return app_jobs(console.read_text(errors="replace"))
 
+            # Pushed bytes carry no selection. Init has to find each child for
+            # this caller, or say that no program has the hash.
+            garden("push", BUILD / "tests/prog_spawn.g.bin")
+            start(hashlib.sha256((BUILD / "tests/prog_spawn.g.bin").read_bytes()).hexdigest(), "shared")
+            assert "prog_spawn: boot type mismatch refused" in console.read_text(errors="replace")
             before = jobs()
             exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
             check_program(exported.read_bytes(), (BUILD / "tests/hello.g.bin").read_bytes())

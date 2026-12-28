@@ -27,6 +27,7 @@ enum state {
     STARTING,
     WAIT_CELL,
     WAIT_LOAN,
+    WAIT_PROGRAM,
     DONE
 };
 /* Neither value can denote a local handle (nonzero generation). */
@@ -172,7 +173,8 @@ static void ready(uint32_t id) {
             t->deadline = 0;
         }
     }
-    if (t->state == STARTING || t->state == WAIT_CELL || t->state == WAIT_LOAN)
+    if (t->state == STARTING || t->state == WAIT_CELL || t->state == WAIT_LOAN
+        || t->state == WAIT_PROGRAM)
         --watchers;
     t->state = READY;
     push(&runnable, id);
@@ -302,6 +304,30 @@ void app_forget_cell(uint64_t h) {
 
 static bool pulls(void);
 static void channel_event(const struct sys_event* e);
+static void retire(const struct sys_event* e);
+
+/* Init's answer to one resolve below: status zero with a Program, or a refusal. */
+static bool program_event(const struct sys_event* e) {
+    if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
+        return false;
+    for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
+        struct task* t = &tasks[i];
+        if (t->state != WAIT_PROGRAM || t->child != e->endpoint)
+            continue;
+        int64_t status = SYS_E_INVALID;
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
+            memcpy(&status, e->payload, sizeof status);
+        t->accepted = !status && e->ncaps == 1;
+        if (t->accepted)
+            t->word = e->caps[0];
+        else
+            retire(e);
+        cell_assert(!cell_cap_drop((int64_t)e->endpoint));
+        ready(i);
+        return true;
+    }
+    return false;
+}
 
 static _Noreturn void start_failure(const char* name, int64_t code) {
     write_text(name ? "spawn cell " : "spawn prog");
@@ -341,7 +367,7 @@ static void notices(void) {
             }
         } else if (e->kind == SYS_EVENT_RETURNED)
             loan_end(e->endpoint);
-        else
+        else if (!program_event(e))
             channel_event(e);
         cell_event_done();
     }
@@ -2350,6 +2376,27 @@ static bool prepare_argument(
     return ok;
 }
 
+/* A caller that Bedrock started without a selection can name a program the
+ * boot catalog lacks. Init then prepares it and answers with a Program.
+ * Zero leaves the choice to CELL_SPAWN: the entry is there, or the caller
+ * has a selection, whose absences are final. Ask before the argument is
+ * packed, since siblings run during the wait and pack their own. */
+static int64_t resolve(const uint8_t* code, const uint8_t* boot) {
+    static struct sys_program_key key;
+    memcpy(key.code, code, sizeof key.code);
+    memcpy(key.boot, boot, sizeof key.boot);
+    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, SYS_OBJ_PROGRAM, 0, 0, 0, 0);
+    if (reply <= 0)
+        return 0;
+    cell_msg_recv(reply, 1);
+    struct task* me = &tasks[current];
+    me->state = WAIT_PROGRAM;
+    me->child = (uint64_t)reply;
+    ++watchers;
+    dispatch();
+    return me->accepted ? (int64_t)me->word : SYS_E_NO_PROGRAM;
+}
+
 /* Admit once against the prepared set. Only a successful admission
  * waits for startup. A borrowed Program selects the exact entry and
  * leaves key.code zero. Both forms check the structural boot hash.
@@ -2372,8 +2419,11 @@ struct optional_cell app_program(
     if (bytes < header || bytes - header > sizeof names || (bytes - header) % SYS_NAMESPACE_NAME
         || metadata[header - 1] || direction == 3)
         fail("spawn: malformed program interface\n");
+    int64_t resolved = code ? resolve(code, metadata) : 0;
     memset(&request, 0, sizeof request);
-    if (code)
+    if (resolved > 0)
+        request.binary = (uint64_t)resolved;
+    else if (code)
         memcpy(request.key.code, code, 32);
     else
         request.binary = program;
@@ -2388,7 +2438,7 @@ struct optional_cell app_program(
     struct channel* moved[SYS_MSG_CAPS] = { 0 };
     int64_t         h = SYS_E_INVALID;
     if (prepare_argument(&request, value, direction, size, lo, hi, table, type, moved)
-        && (code || program > 0))
+        && resolved >= 0 && (code || program > 0))
         h = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&request, sizeof request, 0, 0, 0, 0);
     const struct sys_attachment* caps = (const void*)(uintptr_t)request.caps;
     for (uint32_t i = 0; i < request.ncaps; ++i) {
@@ -2398,6 +2448,8 @@ struct optional_cell app_program(
         } else if (cell_cap_drop((int64_t)caps[i].handle) < 0)
             fail("spawn: drop refused capability\n");
     }
+    if (resolved > 0 && cell_cap_drop(resolved) < 0)
+        fail("spawn: drop prepared program\n");
     if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL || h == SYS_E_NO_PROGRAM)
         return (struct optional_cell){ 0 };
     return start_result(h, NULL);
