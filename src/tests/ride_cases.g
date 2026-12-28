@@ -185,7 +185,6 @@ fn chooser done rchan int -> int = select {
 }
 
 fn ones q rchan int, r wchan One = { for v in q { try send r One { v } } }
-
 fn twos q rchan int, r wchan Two = { for v in q { try send r Two { v, v * 2 } } }
 
 fn ends q rchan int, r wchan End = {
@@ -295,7 +294,7 @@ fn keeps -> bool = {
   yield ()
   try send q 4
   pause 5
-  if !(send open 1) then return false
+  if !send open 1 then return false
   if try await chosen == 0 then return false
   try send q 5
   assert try recv rr == 8
