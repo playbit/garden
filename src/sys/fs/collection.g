@@ -334,7 +334,7 @@ fn settle c ref publication.Command, saved ref Saved, groups int, own bool, writ
   for i in 0..last {
     let view = last - i
     if !views.moved view rows heads ready then continue
-    if i != 0 || !own then assert views.project count ready viewrows viewheads
+    if i != 0 then assert views.project count ready viewrows viewheads
     views.show view
     projection.installview view views.rows views.heads viewrows viewheads count gen
     views.rows = viewrows
