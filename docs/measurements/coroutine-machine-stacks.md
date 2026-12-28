@@ -1,0 +1,119 @@
+# 2026-12-27, a machine stack sized for each coroutine's function, reserved memory and scheduling time
+
+Native G gave every coroutine of a program a machine stack of one size, the
+largest that any of its coroutines needs. Now each spawned function has a
+size of its own, and a stack is kept for the next coroutine of that size.
+The reserve for the C runtime rose from 16 to 48 KiB in the same stack of
+changes, because the runtime's deepest call chain needs 45,168 bytes.
+"Before" has one size for the program and 16 KiB. "After" has both changes.
+
+Data stacks, where variable-size values lie, are separate and unchanged.
+
+## Stacks reserved
+
+An instrumented runtime recorded every spawn. The live coroutines are the
+same before and after, so the "before" column is their number times the
+program's one size.
+
+| Workload | Coroutine stacks | Before | After |
+|---|---:|---:|---:|
+| Home, drawings open, idle | 5 | 2,800 KiB | 1,308 KiB |
+| `sys.fs` with a project of 500 saves | 4 | 1,024 KiB | 668 KiB |
+| `sys.fs` under `tests.fs_wait` | 6 | 1,536 KiB | 1,244 KiB |
+| One deep coroutine, 100 small at once | 101 | 20,604 KiB | 5,436 KiB |
+
+The compiler (`tests.compiler.scan.main`) spawns no coroutine. It runs on
+the cell's main stack, which did not change.
+
+## What single coroutines need
+
+Frames are the bytes of the deepest call chain that the compiler finds.
+Fixed is the space for arguments and a result of fixed size. Used is the
+highest mark a run left on that stack, runtime calls included.
+
+| Coroutine | Frames | Fixed | Used | Before | After |
+|---|---:|---:|---:|---:|---:|
+| `sys.home.desktop` | 555,424 | 224 | 95,056 | 573,440 | 606,208 |
+| `sys.desktop.own` | 390,112 | 464 | 390,480 | 573,440 | 442,368 |
+| `sys.home.document.keeper` | 81,680 | 16 | 61,024 | 573,440 | 131,072 |
+| `sys.home.drawings.work` | 53,888 | 0 | 41,104 | 573,440 | 106,496 |
+| `sys.home.drawings.forward` | 1,776 | 0 | 10,736 | 573,440 | 53,248 |
+| `sys.fs.serve` | 242,176 | 192 | 216,320 | 262,144 | 294,912 |
+| `sys.fs.shared.worker` | 216,448 | 16 | 89,952 | 262,144 | 266,240 |
+| `sys.fs.shared.installed` | 10,272 | 64 | 11,424 | 262,144 | 61,440 |
+| `sys.ap` `store.connection` | 201,360 | 6,000 | | 225,280 | 258,048 |
+| `sys.ap` `link.verifying` | 58,368 | 8,480 | | 225,280 | 118,784 |
+| `quic.reader` | 6,384 | 0 | | 65,536 | 57,344 |
+| The mix's deep coroutine | 192,096 | 0 | 192,096 | 208,896 | 241,664 |
+| The mix's small coroutine | 64 | 0 | 4,480 | 65,536 alone, 208,896 in the mix | 53,248 |
+
+The networking programs were only compiled, so they have no "used" figure.
+No run used more than its frames, fixed space and the runtime reserve.
+The deepest coroutine of a program grows by the 32 KiB added to the reserve.
+
+## Resident pages
+
+The savings are reserved memory, which counts toward the cell's share.
+Resident memory hardly changes, since a page is resident only once touched.
+After the change, 324 KiB of Home's stacks had been written, 208 KiB of the
+filesystem's while it opened the project, and 988 KiB of the mix's. A finished
+coroutine's stack and its touched pages stay with the cell until it ends.
+
+## What is kept, and where it costs more
+
+A cell keeps as many stacks of a size as it had coroutines of that size at
+once. In the mix, 2,000 small and 20 deep coroutines ran on 101 stacks.
+
+A program that runs in phases can hold more than before. The test had 60
+deep coroutines end before 60 small ones started. Before, the small ones
+took the deep ones' stacks. Now they take 60 stacks of 52 KiB, 3.1 MiB more.
+With a share of 50 or 52 MiB, the program completed before and does not now.
+With 54 MiB it completes both ways. A larger idle stack cannot stand in when
+memory runs out, because Bedrock ends a cell at its first touch of memory
+after a refusal.
+
+## Scheduling
+
+Eight boots of each build, turn about, five rounds in each. The figures are
+the median of the boots' medians, with their range.
+
+| Per operation | Before | After |
+|---|---:|---:|
+| Spawn and await a small coroutine | 55.7 ns (52.5–80.1) | 60.8 ns (52.8–85.1) |
+| The same for a deep one | 2,360 ns (2,346–2,374) | 2,362 ns (2,354–3,198) |
+| Switch | 11.4 ns (11.0–13.0) | 11.4 ns (10.9–11.4) |
+| Scrubbed small coroutine, in a program with a deep one | 3,562 ns (3,455–3,686) | 925 ns (899–1,369) |
+
+A scrubbed coroutine's whole stack is erased when it ends, so that cost
+follows the size. The spawn medians differ by less than their ranges.
+
+`tests/hello` took 1,342 ns (1,309–1,426) for a synchronous round trip before
+and 1,352 ns (1,309–1,372) after, and 6 ns batched both times. Those
+eight pairs ran an earlier version of the change, which differed only in
+what a spawn did after memory was refused.
+
+## Generated code and the compiler
+
+| Bytes | Before | After |
+|---|---:|---:|
+| `sys.home.drawings.main` | 2,603,132 | 2,603,020 |
+| `sys.fs.main` | 1,040,088 | 1,040,088 |
+| `sys.ap.main` | 454,916 | 454,868 |
+| `sys.vault.main` | 335,832 | 335,816 |
+| The native compiler, built by the C path | 1,809,636 | 1,809,732 |
+
+Building those three services, Home and the compiler took 13.9 to 14.3 s
+before and 12.8 to 14.5 s after, three times each.
+
+## Setup and limits
+
+An Apple M4 Pro with 14 CPUs, macOS 27.2 and 16 KiB pages. The Garden VM
+had Linux 7.3.3 with 4 KiB pages, four vCPUs and 2,048 MiB, with EL0 cells.
+CI used the same Mac, with a load average of 70 to 90, so small time
+differences are not evidence. The memory figures are counts and do not
+depend on load. "Before" was main at `4040ff61b` for the times and
+`110805239` for the program sizes.
+
+Home was idle with one drawing folder open and no client windows. Creating a
+drawing fails in a natively built Home, before this change too, so no figure
+covers it.
