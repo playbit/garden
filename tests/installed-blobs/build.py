@@ -5,10 +5,32 @@ from pathlib import Path
 import shlex
 import struct
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CHUNK = 2 << 20
+TAIL = 1 << 16  # objects.c
+
+
+def filled(image, origin):
+    """The program with its zeroed array of objects.c in the file, holding origin.
+
+    A compiled program is at most 4 MiB. The objects are more, so they go into
+    the finished one. What precedes them stays at its address, and what the
+    file now gives of .bss is zero as before. The Blob IDs and the program
+    trailer end every binary (cell/sys.h), so the array holds a copy of them.
+    """
+    base = 0x40000000  # SYS_CELL_RAM_IPA
+    size = 140  # struct sys_program
+    if image[-size - 16:-size - 8] == b"GRNAS02\0":
+        size += 16 + 32 * int.from_bytes(image[-size - 8:-size - 4], "little")
+    marker = b"origin of blobs\0"
+    assert image.count(marker) == 1 and size <= TAIL - 16
+    start = int.from_bytes(image[image.index(marker) + 16:][:8], "little") - base
+    assert start >= len(image)
+    result = image + bytes(start - len(image)) + origin
+    return result + bytes((len(image) - size - len(result)) % 16) + image[-size:]
 
 
 def main():
@@ -23,7 +45,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     source = out / "src"
     source.mkdir(exist_ok=True)
-    for name in ("prelude.g", "sys", "sys.g", "std", "std.g"):
+    for name in ("prelude.g", "sketch", "sketch.g", "sys", "sys.g", "std", "std.g"):
         p = source / name
         if not p.exists():
             p.symlink_to(ROOT / "src" / name)
@@ -58,35 +80,22 @@ def main():
         if descriptor not in descriptors:
             cli.error(f"{file}: descriptor is absent from tools/system-ranges.txt")
         print(f"{file}: {len(body)} bytes, range {keep(descriptor).hex()}")
-    with (out / "objects").open("wb") as stream:
-        for digest, data in objects.items():
-            stream.write(digest + struct.pack("<Q", len(data)) + data)
-    (out / "origin.S").write_text('.section .rodata\n.global origin_start, origin_end\n'
-                                  '.balign 16\norigin_start:\n.incbin "objects"\norigin_end:\n')
+    origin = b"".join(digest + struct.pack("<Q", len(data)) + data for digest, data in objects.items())
 
     def run(argv, **opts):
         subprocess.run(argv, cwd=ROOT, check=True, **opts)
 
-    with (out / "fs.c").open("wb") as compiled:
-        run([ROOT / "_build/lang", "build", source, "fixture.main"], stdout=compiled)
-    entries = [("done", "fixture.done")]
+    native = args.record.resolve().parent / "native"
+    run([*recipe["APP_CC"], f"-DORIGIN_SIZE={len(origin)}", "-c", HERE / "objects.c", "-o", out / "objects.o"])
+    run([sys.executable, "-B", "tools/native-sdk.py", "--wrap", "cell_record_read", native, out / "native", out / "objects.o"])
+    programs = ["fixture.done=done.bin"]
     if args.reader:
-        (source / "reader.g").write_bytes((HERE / "reader.g").read_bytes())
-        entries.append(("reader", "reader.main"))
-        (source / "fallback.g").write_bytes((HERE / "fallback.g").read_bytes())
-        entries.append(("fallback", "fallback.main"))
-    for name, entry in entries:
-        with (out / f"{name}.c").open("wb") as compiled:
-            run([ROOT / "_build/lang", "build", source, entry], stdout=compiled)
-        run([*recipe["APP_CC"], "-c", out / f"{name}.c", "-o", out / f"{name}.o"])
-        run([*recipe["APP_LD"], *recipe["APP_OBJS"], out / f"{name}.o", "-o", out / f"{name}.elf"])
-        run([*recipe["APP_OBJCOPY"], "-O", "binary", out / f"{name}.elf", out / f"{name}.bin"])
-    for src, obj in ((out / "fs.c", "fs.o"), (HERE / "objects.c", "objects.o")):
-        run([*recipe["APP_CC"], "-c", src, "-o", out / obj])
-    run([*recipe["APP_CC"], "-I", out, "-c", out / "origin.S", "-o", out / "origin.o"])
-    run([*recipe["APP_LD"], "-Wl,--wrap=cell_record_read", *recipe["APP_OBJS"],
-         out / "fs.o", out / "objects.o", out / "origin.o", "-o", out / "fs.elf"])
-    run([*recipe["APP_OBJCOPY"], "-O", "binary", out / "fs.elf", out / "fs.g.bin"])
+        for name in ("reader", "fallback"):
+            (source / (name + ".g")).write_bytes((HERE / (name + ".g")).read_bytes())
+            programs.append(f"{name}.main={name}.bin")
+    for inputs, roots in ((out / "native", ["fixture.main=fs.bin"]), (native, programs)):
+        run([sys.executable, "-B", "tools/programs.py", "--build", out, "--inputs", inputs, "--tree", source, *roots])
+    (out / "fs.g.bin").write_bytes(filled((out / "fs.bin").read_bytes(), origin))
 
 
 if __name__ == "__main__":
