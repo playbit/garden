@@ -440,7 +440,8 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s (aggregate.literal f s 0)
   }
   if op.id == input.SELECT_RECORD then put s (aggregate.slot f s (if p.table.types[payload].shape == 2 then 4056 else 32))
-  let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED then 7 else if op.id == input.SELECT_RECORD then 8 else 5
+  if op.id == input.SEND_PACKED || op.id == input.SEND_RECORD then put s (aggregate.literal f s 0)
+  let count = if flat then 4 else if typed || op.id == input.SEND_RECORD then 6 else if op.id == input.SEND_PACKED || op.id == input.SELECT_RECORD then 8 else 5
   if !invoke f s p.builtin[op.id] count (if op.id == input.SELECT_RECORD then input.UNIT else BOOL) then return false
   if dst != 0 then {
     aggregate.store_value f s dst (take s)
@@ -475,7 +476,10 @@ fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
 
 fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
-  if op.id == input.SEND_BYTES then return invoke f s symbol 2 BOOL
+  if op.id == input.SEND_BYTES then {
+    put s (aggregate.literal f s 0)
+    return invoke f s symbol 3 BOOL
+  }
   if op.id == input.SEND_RAW then return send_raw f s symbol p.unpack (op.imm / input.TYPE_RADIX)
   let result = p.table.types[op.ty]
   let offset = if result.kind == layout.SIZED then 0 else p.table.fields[result.first + 1].offset
@@ -560,7 +564,11 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return aggregate.claim f s symbol 2 input.UNIT
   }
   if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
-  if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
+  if op.id == input.YIELD_TASK then return invoke f s symbol op.imm op.ty
+  if op.id == input.SEND_WORD then {
+    put s (aggregate.literal f s 0)
+    return invoke f s symbol 3 BOOL
+  }
   if op.ty == BOOL then {
     put s (aggregate.literal f s 0)
     if op.id == input.SELECT_SENT then return invoke f s symbol 1 BOOL
