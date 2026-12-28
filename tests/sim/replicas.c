@@ -1036,22 +1036,32 @@ static struct edit {
     struct set had; /* the records that the device had */
 } edits[DEVICES][SLOTS];
 
-/* A file can be changed and changed back, which only its revision shows. One
+/* Can the file have changed and changed back? Mostly its revision tells. One
  * record that moves the file gives it a new revision too, and changes nothing
- * that is saved over. */
+ * that is saved over. And a file has its old revision again once somebody
+ * deleted what they had saved beside it, which takes two records. */
 static bool revised(
     const struct replica* r, const struct edit* e, const char* s, size_t n, int64_t branch) {
     struct entry f;
-    if (!entry_of(s, n, e->file, &f)
-        || same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision)))
+    if (!entry_of(s, n, e->file, &f))
         return false;
-    if (f.parent == e->parent && same_bytes(f.name, f.name_size, e->name, strlen(e->name)))
+    bool same = same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision));
+    if (!same && f.parent == e->parent && same_bytes(f.name, f.name_size, e->name, strlen(e->name)))
         return true;
-    int fresh = 0;
-    for (int i = 0; i < save_count; i++) /* a publication brings any number of saves */
-        if (set_has(&r->have, i) && !set_has(&e->had, i))
-            fresh += saves[i].branch == branch ? 1 : !saves[i].branch && saves[i].file == branch ? 2 : 0;
-    return fresh > 1;
+    int  fresh = 0;
+    bool about = !same;
+    for (int i = 0; i < save_count; i++) {
+        if (!set_has(&r->have, i) || set_has(&e->had, i))
+            continue;
+        if (saves[i].branch == branch) {
+            fresh++;
+            about |= saves[i].file == e->file;
+        } else if (!saves[i].branch && saves[i].file == branch) {
+            fresh += 2; /* a publication brings any number of saves */
+            about = true;
+        }
+    }
+    return about && fresh > 1;
 }
 
 /* Has the file other contents or another kind than it had before? */
