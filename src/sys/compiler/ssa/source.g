@@ -2956,7 +2956,8 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
       put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
       put s (aggregate.literal f s ty)
       if op != input.SELECT_RECORD then {
-        if !invoke f s imports.builtin[input.SEND_PACKED] 7 BOOL then return "packed send capacity"
+        put s (aggregate.literal f s 0)
+        if !invoke f s imports.builtin[input.SEND_PACKED] 8 BOOL then return "packed send capacity"
         return ""
       }
     } else if op == input.SELECT_RECORD then {
@@ -2966,7 +2967,11 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     if op == input.SELECT_RECORD then {
       put s (aggregate.slot f s (if packed && row.shape == placement.HELD then 4056 else 32))
       if !invoke f s imports.builtin[op] 8 input.UNIT then return "select capacity"
-    } else if !invoke f s imports.builtin[op] 5 BOOL then return "send capacity"
+    } else {
+      let hinted = op == input.SEND_RECORD
+      if hinted then put s (aggregate.literal f s 0)
+      if !invoke f s imports.builtin[op] (if hinted then 6 else 5) BOOL then return "send capacity"
+    }
     return ""
   }
   let dst = aggregate.slot f s (size + offset)
@@ -4140,7 +4145,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       } else if op == input.SEND_WORD then {
         if array && (instance.outer t (instance.outer t port.a).a).kind != types.Byte then return offer_array f s pool imports tree t port false
         let symbol = imports.builtin[if array then input.SEND_BYTES else input.SEND_WORD]
-        if !invoke f s symbol 2 BOOL then return "send capacity"
+        put s (aggregate.literal f s 0)
+        if !invoke f s symbol 3 BOOL then return "send capacity"
       } else if array then {
         if home == 0 then return "missing receive destination"
         let issue = receive_array f s pool imports tree t (instance.outer t port.a) (imports.base + home) 8
@@ -6252,6 +6258,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   f.peak = f.nv
   if f.storage > 0 then aggregate.copies f imports.move imports.clear (ref captures) result_addr result_size
   simplify f
+  follow.sends f imports.builtin imports.clear
   verify f
 }
 

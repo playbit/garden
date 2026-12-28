@@ -71,6 +71,7 @@ struct task {
     int64_t              deadline;
     uint64_t             word;
     bool                 accepted, canceled, dropped;
+    int64_t              then; /* what it receives from right after the send it makes, or 0 */
 };
 
 struct queue {
@@ -1213,15 +1214,17 @@ struct ends app_wire_channel(int64_t depth) {
  * before anything else can run, so none waits for a later doorbell. */
 static volatile struct sys_ring* const ring = (volatile struct sys_ring*)SYS_RING_IPA;
 
-static uint32_t enqueue(uint32_t op, uint64_t a, uint64_t b) {
+static uint32_t enqueue(uint32_t op, uint32_t flags, uint64_t a, uint64_t b, uint64_t c) {
     uint32_t slot = ring->head;
-    hcall_push(op, a, b, 0, 0, 0, 0);
+    hcall_push(op, a, b, c, 0, 0, 0);
+    ring->slots[slot].flags = flags; /* Bedrock reads the slot at the doorbell */
     return slot;
 }
 
-static void push_pull(uint32_t id) {
+static void push_pull(uint32_t id, uint32_t flags) {
     cell_assert(pushed_count < CO_CHANNELS_MAX);
-    pushed[pushed_count++] = (struct pushed){ enqueue(SYS_OP_MSG_RECV, channels[id].rx, 1), id };
+    pushed[pushed_count++] =
+        (struct pushed){ enqueue(SYS_OP_MSG_RECV, flags, channels[id].rx, 1, 0), id };
     channels[id].credit = true;
 }
 
@@ -1251,7 +1254,7 @@ static int64_t doze(void) {
     uint64_t until = sleepers ? (uint64_t)tasks[earliest()].deadline : 0;
     int64_t  now = 0;
     cell_stack_offer_free();
-    uint32_t slot = enqueue(SYS_OP_WAIT, until, 0);
+    uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
     if (until)
         now = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
     else
@@ -1305,7 +1308,7 @@ static bool pulls(bool last) {
         if (ch->closed || ch->credit || ch->batch)
             continue;
         if (last && !ch->alias) {
-            push_pull(order[i]);
+            push_pull(order[i], 0);
             continue;
         }
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
@@ -1474,6 +1477,46 @@ static void choices(void) {
     }
 }
 
+/* The channel a send to ch can sleep for, or NULL to send at once. The
+ * task receives from it next and would sleep there: nothing else can run
+ * and nothing has arrived. Both ends cross cells, so another cell can end
+ * the WAIT. A credit left after pulls() is another task's. Look for events
+ * last, since that also finishes the cell's own work (cell_sync_idle). */
+static struct channel* reply_to(const struct channel* ch) {
+    int64_t         h = tasks[current].then;
+    struct channel* reply = h && !runnable.first && ch->shared ? channel_of(h, RX) : NULL;
+    if (!reply || !reply->rx || !reply->shared || reply->closed || reply->stored || reply->batch
+        || reply->malformed)
+        return NULL;
+    (void)pulls(false);
+    return reply->credit || cell_event_next() ? NULL : reply;
+}
+
+/* A blocking send whose task receives next shares one doorbell with that
+ * receive's pull and WAIT, as g_bedrock_ride does. Bedrock pulls only behind
+ * a send that completed at once and ends the WAIT behind one it refused.
+ * A pending send sleeps for its completion or any other event. Attachments
+ * go alone, since releasing what moved can wake a task of this cell. */
+static int64_t transmit(
+    struct channel*              ch,
+    const void*                  bytes,
+    uint64_t                     size,
+    const struct sys_attachment* caps,
+    uint64_t                     count,
+    uint32_t                     flags) {
+    struct channel* reply = (flags & SYS_MSG_OFFER) && !count ? reply_to(ch) : NULL;
+    if (!reply)
+        return cell_msg_send_attached(ch->tx, bytes, size, caps, count, flags);
+    hcall_flush(); /* the three slots need one doorbell */
+    uint32_t slot = enqueue(SYS_OP_MSG_SEND, flags, (uint64_t)ch->tx, (uintptr_t)bytes, size);
+    push_pull((uint32_t)(reply - channels), SYS_RECV_IF_SENT);
+    doze();
+    int64_t r = ring->slots[slot].result;
+    if (r)
+        reply->credit = false;
+    return r;
+}
+
 static int wire_send(struct channel* ch, uint64_t word, bool select) {
     struct task*    me = &tasks[current];
     static uint64_t payload;
@@ -1483,7 +1526,7 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
         : me->canceled
             ? SYS_MSG_NOW
             : SYS_MSG_ROOM | SYS_MSG_OFFER;
-    int64_t r = cell_msg_send(ch->tx, &payload, sizeof payload, NULL, 0, flags);
+    int64_t r = transmit(ch, &payload, sizeof payload, NULL, 0, flags);
     if (!r) {
         choices();
         return 1;
@@ -1592,9 +1635,18 @@ static void check_word(int64_t h, enum kind kind) {
     cell_assert(!ch || ch->size == 0);
 }
 
-int64_t app_send(int64_t tx, uint64_t word) {
+/* In next the compiler names the channel this task receives from right
+ * after an accepted send, with nothing between them that another cell can
+ * notice (src/sys/compiler/ssa/follow.g), or 0. It is for this send only. */
+static int64_t follow(int64_t sent) {
+    tasks[current].then = 0;
+    return sent;
+}
+
+int64_t app_send(int64_t tx, uint64_t word, int64_t next) {
     check_word(tx, TX);
-    return send_value(tx, word);
+    tasks[current].then = next;
+    return follow(send_value(tx, word));
 }
 
 static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
@@ -2797,7 +2849,7 @@ static int64_t send_record(
         if (lo == 3 && (int64_t)value <= 0)
             return 0; /* A private queue cannot admit a Memory loan. */
         ch->endpoints = true;
-        if (mode == POST ? try_send(h, value, true) == 1 : app_send(h, value))
+        if (mode == POST ? try_send(h, value, true) == 1 : app_send(h, value, 0))
             return 1;
         if (!app_cap_drop((int64_t)value))
             fail("send: invalid queued endpoint\n");
@@ -2876,8 +2928,8 @@ static int64_t send_record(
             transferred(&out, false);
             break;
         }
-        int64_t r = cell_msg_send_attached(
-            ch->tx,
+        int64_t r = transmit(
+            ch,
             n ? bytes : NULL,
             (uint32_t)n,
             count ? out.caps : NULL,
@@ -2978,16 +3030,19 @@ int64_t app_send_packed(
     uint64_t             lo,
     uint64_t             hi,
     const struct layout* table,
-    uint32_t             type) {
-    return send_record(BLOCK, h, src, size, lo, hi, table, type);
+    uint32_t             type,
+    int64_t              next) {
+    tasks[current].then = next;
+    return follow(send_record(BLOCK, h, src, size, lo, hi, table, type));
 }
 
 int64_t app_post_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
     return send_record(POST, h, src, size, lo, hi, NULL, 0);
 }
 
-int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
-    return app_send_packed(h, src, size, lo, hi, NULL, 0);
+int64_t app_send_record(
+    int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi, int64_t next) {
+    return app_send_packed(h, src, size, lo, hi, NULL, 0, next);
 }
 
 int64_t app_mail_valid(int64_t h) {
@@ -3245,7 +3300,7 @@ int64_t app_recv_sized(int64_t h, void* dst, uint64_t empty) {
 
 /* Message length is authoritative on the wire. Array length
  * belongs to the receiver's own stack, outside the payload. */
-int64_t app_send_bytes(int64_t h, const uint64_t* src) {
+int64_t app_send_bytes(int64_t h, const uint64_t* src, int64_t next) {
     struct channel* ch = channel_of(h, TX);
     if (ch && ch->size == SIZED_SIZE) {
         struct sized msg = { src, 8 + *src };
@@ -3257,7 +3312,7 @@ int64_t app_send_bytes(int64_t h, const uint64_t* src) {
         return 0;
     if (*src > SYS_MSG_MAX)
         return 0;
-    return app_send_packed(h, (const uint8_t*)(src + 1), (uint32_t)*src, 0, 0, NULL, 0);
+    return app_send_packed(h, (const uint8_t*)(src + 1), (uint32_t)*src, 0, 0, NULL, 0, next);
 }
 
 int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
@@ -3292,7 +3347,7 @@ int64_t app_send_array(
         return 0;
     uint64_t packet[1 + SYS_MSG_MAX / 8];
     array_packet(packet, src, stride);
-    return app_send_bytes(h, packet);
+    return app_send_bytes(h, packet, 0);
 }
 
 int64_t app_recv_array(
