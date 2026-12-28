@@ -46,10 +46,9 @@ can check and build Home without C. The branch
 does it with `exchange s q ""`. It [passes the filesystem tests and Home's
 settings in native G](measurements/fs-request-path.md) and shrinks Home, but
 [overflows the C emitter](measurements/private-arguments.md#filesystem-calls).
-Keep `follow` for the separate receive in a select. Keep `send`, which
-retains a blocked message until acceptance or withdrawal. A
-[posted request](measurements/fs-request-path.md#submitting-a-request-without-waiting)
-could still arrive after its caller gave up. Check
+Keep `follow` for the separate receive in a select. Keep `send`. It can take
+back the second part of a long path, and [posting saves little](measurements/fs-request-path.md#submitting-a-request-without-waiting).
+Check
 [the session's promises](running.md#local-file-service) and
 [all ten sessions](running.md#waiting-for-a-file-to-change) after a change.
 

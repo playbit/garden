@@ -6,7 +6,7 @@ const DROP int = 0
 
 const ANSWER int = 1
 
--- Answer, then end the session before it can ask again.
+-- Answer, then end the session at the next turn with nothing more read.
 const LAST int = 2
 
 const LONG int = 2075
@@ -23,7 +23,11 @@ fn peer inbox rchan std.fs.Attach, heard wchan Heard, turns rchan int = {
       try send heard Heard { q.op, q.path.len }
       if q.op == std.fs.PATH_PREFIX then continue
       let turn = try recv turns
-      if turn == DROP || !send port.tx std.fs.Reply { count = q.op } || turn == LAST then break
+      if turn == DROP || !send port.tx std.fs.Reply { count = q.op } then break
+      if turn == LAST then {
+        let _ = try recv turns
+        break
+      }
     }
     try send heard Heard { op = -1 }
   }
@@ -69,6 +73,7 @@ fn ended p ref Peer = {
   assert asking () == std.fs.Offline && opening LONG == std.fs.Offline && opening 1 == std.fs.Offline
 }
 
+-- The Channel has room for the first part. The second waits for the peer.
 fn check root ref std.fs.Root, p ref Peer = {
   use std.fs
   s = connected root
@@ -78,7 +83,7 @@ fn check root ref std.fs.Root, p ref Peer = {
   hears p fs.OPEN (LONG - fs.PART)
   assert try await rival == fs.Busy && opening LONG == fs.Busy && opening 1 == fs.Busy
   try send p.turns ANSWER
-  assert try await first == fs.Ok
+  assert try await first == fs.Ok && !s.busy
   answered p
   let prefix = arr fs.PART byte
   let alone = fs.call (ref s) { op = fs.PATH_PREFIX }
@@ -91,11 +96,12 @@ fn check root ref std.fs.Root, p ref Peer = {
   assert asking () == fs.Busy
   drop canceled
   while s.busy { yield () }
+  assert retired (ref s)
   try send p.turns ANSWER
   ended p
   s = connected root
   try send p.turns DROP
-  assert opening LONG == fs.Offline
+  assert opening LONG == fs.Offline && retired (ref s)
   hears p fs.PATH_PREFIX fs.PART
   hears p fs.OPEN (LONG - fs.PART)
   ended p
@@ -104,10 +110,20 @@ fn check root ref std.fs.Root, p ref Peer = {
     try send p.turns LAST
     assert asking () == fs.Ok
     hears p fs.INFO 0
+    try send p.turns LAST
     hears p (-1) 0
     assert (if long == 1 then opening LONG else asking ()) == fs.Offline
     assert retired (ref s)
   }
+  s = connected root
+  try send p.turns LAST
+  assert asking () == fs.Ok
+  hears p fs.INFO 0
+  let cut = spawn coro opening LONG
+  while !s.busy { yield () }
+  try send p.turns LAST
+  assert try await cut == fs.Offline && retired (ref s)
+  hears p (-1) 0
   var own = connected root
   assert fs.follow (ref own) { file = 1 } (fs.any ())
   hears p fs.WAIT 0
