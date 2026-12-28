@@ -4,6 +4,10 @@ M4 Pro, [Dec 27, a machine stack for each coroutine's function](../coroutine-mac
 Eight alternating pairs without CI measured 1,185.5 → 1,184 ns synchronous
 and 6 → 6 ns batched, medians.
 
+M4 Pro, [Dec 27, stacks charged for their page tables](../stack-page-tables.md#testshello-and-the-first-mib-of-a-stack).
+Eight alternating pairs measured 1,196 → 1,206 ns synchronous and
+6 → 6 ns batched, medians.
+
 M5 Max, [Dec 27, second Pi profile](../pi5-foundation-trial.md#control-and-procedure).
 One headless pair measured 1,563 → 1,252 ns synchronous and 9 → 7 ns batched.
 

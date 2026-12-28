@@ -267,7 +267,8 @@ fn main boot rchan sys.llm.Grant = {{
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
                 recovered = garden("thread", "read", "4")
                 assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
-                assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: client") == 2
+                assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: conversation") == 3
+                assert log().count("llm_probe: held conversation dropped") == 1
                 assert app_jobs(log()) == 0
             assert head("upstream") == base and head("main") == personal
             assert src("hash", "editor") == draft

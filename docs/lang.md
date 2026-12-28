@@ -227,8 +227,8 @@ parentheses: `channel (Pair int str) 4`, `decode (Box int) bytes`.
 
 Elements of arrays and buffers must be fixed-size. A tuple with a
 variable-size field needs separate backing for that field. Using it as an
-array, buffer or slice element is `E026`, including under an option.
-A record or variant
+array, buffer or slice element is `E026`, including under an option, and so
+is using it as a field of a record or variant. A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
 the aarch64 C ABI with natural alignment and padding. The checker represents
@@ -2080,8 +2080,10 @@ fn twice inbox rchan cap prog0 -> opt cell, opt cell = {
 The caller evaluates the argument once and gives it up on the spawn.
 The child receives that value even if another coroutine changes the source.
 For a development start by code identity, init prepares the declared
-children before starting the caller. Native spawn returns `None` for an
-absent identity. Use a prepared program capability for a dynamic choice.
+children before starting the caller. A caller started from pushed bytes
+has no such set: init prepares each child when it spawns it. The spawn
+returns `None` if no program has the identity. Use a prepared program
+capability for a dynamic choice.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
 A record needs no dedicated Channel. Its attachments move in field order

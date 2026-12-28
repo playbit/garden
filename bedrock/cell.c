@@ -3305,13 +3305,14 @@ static void ram_charge_start(struct cell* c) {
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
     uint64_t cap_bytes = cap_table_bytes(&c->caps);
     if (from->ram < c->ram_blocks || from->stack_pages < c->stack_pages
-        || from->cap_bytes < cap_bytes)
+        || from->stack_tables < c->stack_tables || from->cap_bytes < cap_bytes)
     {
         bedrock_die(
             "bug: a cell's RAM, stack aliases or table moved off a share that does not hold it");
     }
     share_move(from, to, SHARE_RAM, c->ram_blocks);
     share_move(from, to, SHARE_STACK_PAGES, c->stack_pages);
+    share_move(from, to, SHARE_STACK_TABLES, c->stack_tables);
     share_move(from, to, SHARE_CAP_BYTES, cap_bytes);
 }
 
@@ -3342,29 +3343,119 @@ static uint64_t ram_absent(struct cell* c) {
     return absent;
 }
 
-/* The kernel counted the aliases in a trim, or the cell's exit removed all of them. */
-static void stack_release(struct cell* c, uint32_t pages) {
+/* A stack's half is what one middle page table maps. A stack fills from the
+ * start of its first half, and from that of its second too where a buffer's
+ * elements keep slices (cell/stack.c), so each half has an end of its own. */
+#define TABLE_ENTRIES (SYS_PAGE_SIZE / sizeof(uint64_t))
+#define HALF_SIZE     (TABLE_ENTRIES * SYS_BLOCK_SIZE)
+#define HALF_PAGES    (HALF_SIZE / SYS_PAGE_SIZE)
+_Static_assert(
+    SYS_BLOCK_SIZE == TABLE_ENTRIES * SYS_PAGE_SIZE && SYS_DATA_STACK_SIZE == 2 * HALF_SIZE
+        && SYS_DATA_STACK_VA % HALF_SIZE == 0 && SYS_DATA_STACK_STRIDE % HALF_SIZE == 0,
+    "no two halves share a lowest or a middle table");
+_Static_assert(
+    SYS_DATA_STACK_VA / (TABLE_ENTRIES * HALF_SIZE)
+        == (SYS_DATA_STACK_VA + SYS_DATA_STACKS_MAX * SYS_DATA_STACK_STRIDE - 1)
+               / (TABLE_ENTRIES * HALF_SIZE),
+    "all stacks share the table under the root");
+
+static uint32_t stack_half_of(uint64_t va) {
+    uint64_t in = va - SYS_DATA_STACK_VA;
+    return (uint32_t)(2 * (in / SYS_DATA_STACK_STRIDE) + in % SYS_DATA_STACK_STRIDE / HALF_SIZE);
+}
+
+/* The most page tables a half can need under the one that all stacks share:
+ * its middle one, and a lowest one for each 2 MiB below end, but no more
+ * than it has aliases (arm64, 48-bit VA, 4 KiB granule; Linux
+ * arch/arm64/include/asm/pgtable-hwdef.h). For a half full from its start
+ * that is what it needs. Linux frees a table with the last mapping in its
+ * range (mm/memory.c, free_pgtables). */
+static uint32_t half_tables(struct stack_half h) {
+    uint32_t lowest = (uint32_t)((h.end + TABLE_ENTRIES - 1) / TABLE_ENTRIES);
+    return (h.pages < lowest ? h.pages : lowest) + (h.pages != 0);
+}
+
+/* What half i holds from here on, charged to the cell's share, its tables
+ * promised to it by the machine too. */
+static void half_charge(struct cell* c, uint32_t i, struct stack_half now) {
     struct share* share = cell_share(c);
-    if (pages > c->stack_pages || c->stack_pages > share->stack_pages) {
-        bedrock_die("bug: released stack aliases exceed the cell's or its share's charge");
+    uint32_t      pages = c->stack_pages, tables = c->stack_tables;
+    c->stack_pages = pages - c->halves[i].pages + now.pages;
+    c->stack_tables = tables - half_tables(c->halves[i]) - (pages != 0) + half_tables(now)
+                    + (c->stack_pages != 0);
+    c->halves[i] = now;
+    if (c->stack_pages >= pages) {
+        share_add(share, SHARE_STACK_PAGES, c->stack_pages - pages);
+    } else {
+        share_sub(share, SHARE_STACK_PAGES, pages - c->stack_pages);
     }
-    room_ram_release(pages * STACK_TABLE_ROOM);
-    c->stack_pages -= pages;
-    share_sub(share, SHARE_STACK_PAGES, pages);
+    if (c->stack_tables >= tables) {
+        share_add(share, SHARE_STACK_TABLES, c->stack_tables - tables);
+        room_ram_promise((c->stack_tables - tables) * STACK_TABLE_ROOM);
+    } else {
+        share_sub(share, SHARE_STACK_TABLES, tables - c->stack_tables);
+        room_ram_release((tables - c->stack_tables) * STACK_TABLE_ROOM);
+    }
+}
+
+/* h with pages more from its page first. */
+static struct stack_half half_grown(struct stack_half h, uint32_t first, uint32_t pages) {
+    h.pages += pages;
+    h.end = first + pages > h.end ? first + pages : h.end;
+    return h;
+}
+
+/* The bytes that those pages of half i would add to the cell's charge. */
+static uint64_t half_cost(const struct cell* c, uint32_t i, uint32_t first, uint32_t pages) {
+    struct stack_half h = c->halves[i];
+    uint32_t          tables =
+        half_tables(half_grown(h, first, pages)) - half_tables(h) + (c->stack_pages == 0);
+    return pages * STACK_RECORD_ROOM + tables * STACK_TABLE_ROOM;
+}
+
+/* How many of the pages fit in room bytes: a prefix with the tables of all
+ * of them, or the first alone, or none. */
+static uint32_t half_fit(
+    const struct cell* c, uint32_t i, uint32_t first, uint32_t pages, uint64_t room) {
+    uint64_t tables = half_cost(c, i, first, pages) - pages * STACK_RECORD_ROOM;
+    if (room >= tables + STACK_RECORD_ROOM) {
+        uint64_t fit = (room - tables) / STACK_RECORD_ROOM;
+        return fit < pages ? (uint32_t)fit : pages;
+    }
+    return room >= half_cost(c, i, first, 1);
 }
 
 /* linux/task-map.h, GARDEN_TASK_UNMAP: the kernel reports only the aliases
- * removed, including when this usable range contains holes. */
+ * removed, including when this usable range contains holes. The range is in
+ * one stack: each half that has aliases is a call of its own, so that the
+ * kernel's count is the half's. */
 static int64_t stack_revoke(struct cell* c, uint64_t va, uint64_t size) {
-    int64_t pages = task_unmap(c->vm.pidfd, va, size);
-    if (pages < 0) {
-        cell_dead(c, "could not revoke a stack grant");
-        return SYS_E_FULL;
+    for (uint64_t at = va; at < va + size;) { /* Bound: a stack's two halves */
+        uint64_t          start = at - at % HALF_SIZE;
+        uint64_t          end = start + HALF_SIZE < va + size ? start + HALF_SIZE : va + size;
+        uint32_t          first = (uint32_t)((at - start) / SYS_PAGE_SIZE);
+        uint32_t          last = (uint32_t)((end - start) / SYS_PAGE_SIZE);
+        uint32_t          i = stack_half_of(at);
+        struct stack_half h = c->halves[i];
+        int64_t           pages = h.pages != 0 ? task_unmap(c->vm.pidfd, at, end - at) : 0;
+        if (pages < 0) {
+            cell_dead(c, "could not revoke a stack grant");
+            return SYS_E_FULL;
+        }
+        if (pages > last - first || pages > h.pages) {
+            bedrock_die("bug: stack trim removed more pages than the range or its half holds");
+        }
+        if (pages != 0) {
+            h.pages -= (uint32_t)pages;
+            if (h.pages == 0) {
+                h.end = 0;
+            } else if (h.end <= last && h.end > first) {
+                h.end = first;
+            }
+            half_charge(c, i, h);
+        }
+        at = end;
     }
-    if ((uint64_t)pages > size / SYS_PAGE_SIZE) {
-        bedrock_die("bug: stack trim removed more pages than the range holds");
-    }
-    stack_release(c, (uint32_t)pages);
     return 0;
 }
 
@@ -3381,7 +3472,7 @@ static bool share_own_fits(const struct share* share, uint64_t limit, uint64_t b
     if (held <= keep) {
         return true;
     }
-    if (held - share->stack_pages * STACK_ALIAS_CHARGE > keep) {
+    if (held - share_stacks_held(share) > keep) {
         return false; /* freeing every alias still leaves too little */
     }
     for (uint32_t i = 0; i < bedrock_cell_count; i++) {
@@ -3443,7 +3534,11 @@ bool cell_share_fits(const struct share* share, uint64_t limit, uint64_t bytes) 
  * ends (bedrock/main.c, bedrock_unmap_later): the slot keeps the first GiB's
  * alone. */
 static void ram_release(struct cell* c) {
-    stack_release(c, c->stack_pages);
+    for (uint32_t i = 0; i < 2 * SYS_DATA_STACKS_MAX; i++) {
+        if (c->halves[i].pages != 0) {
+            half_charge(c, i, (struct stack_half){ 0, 0 });
+        }
+    }
     if (c->ram_blocks != 0) {
         room_ram_release(c->ram_owed);
         c->ram_owed = 0;
@@ -3469,7 +3564,7 @@ uint64_t cell_ram_recount(void) {
     uint64_t owed = 0;
     for (uint32_t i = 0; i < bedrock_cell_count; i++) { /* Bound: the slots */
         struct cell* c = bedrock_cell_slot(i);
-        owed += c->stack_pages * STACK_TABLE_ROOM;
+        owed += c->stack_tables * STACK_TABLE_ROOM;
         if (c->ram_blocks != 0) {
             c->ram_owed = ram_absent(c); /* its part of the sum the caller sets */
             owed += c->ram_owed;
@@ -3566,7 +3661,8 @@ static uint8_t* ram_unit_memory(struct cell* c, uint32_t u) {
 
 /* The request begins on an aligned page in a single committed RAM unit.
  * Clamp at the end of that unit: adjacent extents need not be contiguous
- * in Bedrock, and the runtime may ask just before the reserved boot block. */
+ * in Bedrock, and the runtime may ask just before the reserved boot block.
+ * And at the end of the stack's half, which is counted on its own. */
 static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64_t pages) {
     if (backing < SYS_CELL_RAM_IPA || backing >= SYS_CELL_RAM_END
         || (backing >= SYS_BOOT_BLOCK_IPA && backing < SYS_BOOT_END)
@@ -3588,17 +3684,28 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
      * single faulting page available when the machine cannot fit a batch. */
     struct share* share = cell_share(c);
     uint64_t      limit = share_limit(share);
-    if (!cell_share_fits(share, limit, STACK_ALIAS_CHARGE)) {
-        return SYS_E_FULL;
+    uint32_t      i = stack_half_of(va);
+    uint32_t      first = (uint32_t)(va % HALF_SIZE / SYS_PAGE_SIZE);
+    if (pages > HALF_PAGES - first) {
+        pages = HALF_PAGES - first;
     }
-    uint64_t room = limit - share_held(share);
-    uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
-    uint64_t available = (above < room ? above : room) / STACK_ALIAS_CHARGE;
-    if (pages > available) {
-        pages = available;
-    }
-    pages = room_up_to(STACK_ALIAS_CHARGE, pages * STACK_ALIAS_CHARGE, ROOM_STACK)
-          / STACK_ALIAS_CHARGE;
+    uint64_t room;
+    uint32_t fit;
+    do {
+        if (!cell_share_fits(share, limit, half_cost(c, i, first, 1))) {
+            return SYS_E_FULL;
+        }
+        room = limit - share_held(share);
+        uint64_t above = share_chain_left(share->parent); /* the shares it hangs from */
+        fit = half_fit(c, i, first, (uint32_t)pages, above < room ? above : room);
+        /* Making room can evict pages of this very half, which its cell may
+         * have offered, and the page then costs more than was asked for.
+         * Bound: only an eviction gets here, and each uses up an offer. */
+    } while (!fit);
+    pages = fit;
+    room = room_up_to(
+        half_cost(c, i, first, 1), half_cost(c, i, first, (uint32_t)pages), ROOM_STACK);
+    pages = half_fit(c, i, first, (uint32_t)pages, room);
     if (!pages) {
         return SYS_E_FULL;
     }
@@ -3609,9 +3716,7 @@ static int64_t stack_grant(struct cell* c, uint64_t va, uint64_t backing, uint64
     if (r != 0) {
         return r == TASK_E_NOMEM ? SYS_E_FULL : SYS_E_INVALID;
     }
-    c->stack_pages += (uint32_t)pages;
-    share_add(share, SHARE_STACK_PAGES, (uint64_t)pages);
-    room_ram_promise(pages * STACK_TABLE_ROOM);
+    half_charge(c, i, half_grown(c->halves[i], first, (uint32_t)pages));
     return (int64_t)pages;
 }
 

@@ -576,8 +576,10 @@ def cold_action(action):
     identity = (image / "garden.txt").read_text().strip().split(" desktop=")[-1]
     expected = identity.encode().ljust(4096, b"\0")
     # Leave the secondary cores in the firmware spin table for Garden.
+    # Size the selector for the bounded boot files. Garden gets a separate
+    # command line at kexec and discovers all the board's memory.
     line = ("earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200 loglevel=5 "
-            f"nosmp panic=5 bank={'ab'[i]} preferred={identity}\n").encode()
+            f"nosmp mem=1G panic=5 bank={'ab'[i]} preferred={identity}\n").encode()
     if action == "trial":
         require(not protected and pending == recovery(), "Disarm the pending trial first")
         files = json.loads(sys.stdin.buffer.readline(4096))

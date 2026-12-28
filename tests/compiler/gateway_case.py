@@ -60,6 +60,9 @@ def run(directory, versions):
                 boot("home=0", "gateway=1", "source=2", "gpu=3", "fs=4", "llm=5",
                      image(HOME), image(GATEWAY), "_build/apps/source.bin", image(GPU),
                      "_build/apps/fs.g.bin", image(PROBE))
-                log = seen("llm_probe: client")
-                assert "llm_probe: GPU" in log
+                seen("llm_probe: GPU")
+                seen("home: on screen")
+                garden("input", "move 1096 744", "down left", "up left", "key 30 down", "key 30 up",
+                       "key 28 down", "key 28 up")
+                seen("llm_probe: conversation")
                 garden("halt")
