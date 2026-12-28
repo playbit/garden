@@ -56,22 +56,33 @@ global announced buffer 16 std.fs.Epoch
 
 fn sameepoch a std.fs.Epoch, b std.fs.Epoch -> bool = a[0] == b[0] && a[1] == b[1]
 
-fn granted grants ref arr GRANTS Grant, pulling int, author std.fs.Epoch, scope int -> int = {
+-- The person shared this whole filesystem, whoever wrote in it and through
+-- whichever folder. Home is another writer at each start, so no list of
+-- authors stays complete, and a disk that was lost gets its own old saves
+-- back. The other end can then add saves in any writer's name but this
+-- mount's (publish).
+global whole bool
+
+fn granted grants ref arr GRANTS Grant, pulling int, author std.fs.Epoch, scope int -> opt Grant = {
+  if whole then return Some Grant { author, scope, 1, 9223372036854775807, pulling }
   for i in 0..GRANTS {
-    let g = ref grants[i]
+    var g = grants[i]
     if g.scope != scope || g.pulling != pulling then continue
-    if g.author[0] | g.author[1] != 0 then {
-      if sameepoch g.author author then return i
-    } else if pulling == 0 then {
-      if sameepoch epoch author then return i
-    } else for known in announced {
-      if sameepoch known author then return i
+    var named = false
+    if g.author[0] | g.author[1] != 0 then named = sameepoch g.author author else if pulling == 0 then named = sameepoch epoch author else for known in announced {
+      if sameepoch known author then named = true
+    }
+    if named then {
+      g.author = author
+      return Some g
     }
   }
-  -1
+  None
 }
 
-fn allowed grants ref arr GRANTS Grant, pulling int, slot int -> bool = granted grants pulling history[slot].stamp.epoch history[slot].grant >= 0
+fn allowed grants ref arr GRANTS Grant, pulling int, slot int -> bool = {
+  if let _ = granted grants pulling history[slot].stamp.epoch history[slot].grant then true else false
+}
 
 fn announce author std.fs.Epoch = {
   for known in announced { if sameepoch known author then return }
@@ -103,10 +114,7 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
   if bytes.len < 8 || bytes.len > MAX || bytes.len != start.size || !compact.valid bytes[0..8] bytes.len || !blobs.same (sha256 bytes) start.digest then return fs.Damaged
   if !blobs.same bytes[24..40] filesystem || load int bytes 56 != start.index then return fs.Denied
   let author = try decode fs.Epoch bytes[40..56]
-  let chosen = granted grants 1 author (load int bytes 64)
-  if chosen < 0 then return fs.Denied
-  var g = grants[chosen]
-  g.author = author
+  let g = if let known = granted grants 1 author (load int bytes 64) then known else return fs.Denied
   for i in 0..history.len {
     if fs.same history[i].stamp fs.Token { g.author, u64 start.index } then {
       let old = description i
@@ -114,7 +122,8 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
       return if old.size == bytes.len && blobs.same old.digest start.digest then fs.Ok else fs.Conflict
     }
   }
-  if forgone && (!collection.active || answered.len == tree.FILES) then return fs.Damaged
+  if sameepoch author epoch then return fs.Denied
+  if forgone && !collection.active then return fs.Damaged
   if history.len >= GENERATIONS then return fs.Full
   slot = history.len
   group_wire.receive g bytes
@@ -124,20 +133,19 @@ fn publish grants ref arr GRANTS Grant, start ref Frame, bytes str, slot ref int
 -- that did. The receiver takes only those its last Finish asked for, and keeps
 -- no more than one of them open. It keeps none that would take the room for
 -- closing a branch.
-global lacks std.fs.Digest
+--
+-- Everything this record needs that is not here, each once. One admission
+-- finds all of it, as admitting a large record is slow. A new branch can need
+-- what many imports brought.
+global needs buffer std.fs.Digest
 
--- What the peer answered when asked for this record's contents. It sent them,
--- or gave them up with a closed branch. Later saves follow the record, so it
--- is taken without those, as it is there. Fixed in size for now
--- (docs/file_system_plan.md). A record names no more than fit. The rest can come for saves it builds on, and are asked for again if a
--- sweep takes them meanwhile. A record that needs more given up than fit is
--- refused, or its question would never end.
-global answered buffer tree.FILES std.fs.Digest
+-- The peer has answered this many of them. It sent them, or gave them up with a
+-- closed branch. Later saves follow the record, so it is taken without those,
+-- as it is there. The next one is the only one it may send.
+global answered int
 
 -- The peer gave up some of them.
 global forgone bool
-
-fn answer id std.fs.Digest = { if answered.len < tree.FILES then push answered id }
 
 global unstored bool
 global incoming blobs.Pin
@@ -147,32 +155,42 @@ global outgoing opt blobs.Pin
 -- A sweep must not take what is going out or what a record waits for.
 fn using id std.fs.Digest -> bool = {
   if let open = outgoing then if blobs.same open.id id then return true
-  retention.listed answered id
+  retention.listed needs id
 }
 
 -- A damaged copy here cannot be replaced by a good one.
 fn missing id std.fs.Digest -> bool = {
   let status = (blobs.descriptor id id).status
   if status == blobs.Ok then return false
-  lacks = id
   if status != blobs.Unavailable then unstored = true
   true
 }
 
--- The first file whose contents are not here. A save becomes visible only
--- when all of it can be read.
+-- Does the record still have to wait for these contents? Then ask for them.
+fn needed id std.fs.Digest -> bool = {
+  if retention.listed needs[0..answered] id || !missing id then return false
+  if !retention.listed needs[answered..needs.len] id then push needs id
+  true
+}
+
+-- Are some files' contents not here? A save becomes visible only when all of
+-- it can be read.
 fn lacking c ref publication.Command -> bool = {
   if sameepoch c.stamp.epoch epoch then return false
   if let _ = c.inlinebody then return false
-  for row in copies.rows {
-    if std.fs.hasblob row.info && !retention.listed answered row.info.blob && missing row.info.blob then return true
-  }
-  false
+  var short = false
+  for row in copies.rows { if std.fs.hasblob row.info && needed row.info.blob then short = true }
+  short
 }
 
 -- Does a branch show earlier saves whose contents this device gave up?
 fn incomplete shown ref views.Groups -> bool = {
-  if let id = retention.gap shown answered then missing id else false
+  var short = false
+  let _ = retention.gap shown { id =>
+    if needed id then short = true
+    true
+  }
+  short
 }
 
 -- Who wrote the record that brought this group.
@@ -248,7 +266,7 @@ fn openbody grants ref arr GRANTS Grant, slot int, id std.fs.Digest, r ref Frame
 
 fn expect d std.fs.BlobInfo -> bool = {
   let id = sha256 d
-  if blobs.same lacks (arr 32 byte) || !blobs.same id lacks || !blobs.same d[0..8] "GRDNBLB1" then return false
+  if answered == needs.len || !blobs.same id needs[answered] || !blobs.same d[0..8] "GRDNBLB1" then return false
   incoming = blobs.Pin { id, d, false }
   received = 0
   unstored = cache.adopt transfer.FETCH_SLOT 0 < 0 || collection.active && retention.reserve () < 0
@@ -292,12 +310,30 @@ fn keep -> bool = {
   if received != size then return false
   if !unstored && (collection.active && retention.reserve () < 0 || !seal size (load int d 16) (load int d 24)) then abandon ()
   if !unstored then {
-    answer incoming.id
+    answered = answered + 1
     retention.returned d
   }
   incoming = blobs.Pin { }
   received = 0
   true
+}
+
+-- Ask for the next of them that is still not here, if it can be kept. One of
+-- this end's own programs can have saved it meanwhile.
+fn asks r ref Frame -> bool = {
+  while answered < needs.len && !missing needs[answered] { answered = answered + 1 }
+  if answered == needs.len || unstored then return false
+  r.op = LACKING
+  r.digest = needs[answered]
+  true
+}
+
+-- The next record needs something else.
+fn settled = {
+  trim needs
+  answered = 0
+  forgone = false
+  unstored = false
 }
 
 type Stage = rec start Frame, bytes buffer byte
@@ -337,8 +373,7 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
       if q.index < 1 || q.index > GENERATIONS || q.size < compact.HEADER || q.size > MAX || stage.bytes.len < stage.start.size then return Frame { op = -1 }
       stage.start = q
       stage.bytes = buffer byte
-      trim answered
-      forgone = false
+      settled ()
     }
     4 => {
       if stage.start.size == 0 || q.offset != stage.bytes.len || q.size < 1 || q.size > PART || q.size > stage.start.size - stage.bytes.len then return Frame { op = -1 }
@@ -347,28 +382,23 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
     5 => {
       if stage.start.size == 0 then return Frame { op = -1 }
       var slot = -1
-      lacks = arr 32 byte
+      if asks (ref r) then return r
       let result = publish grants (ref stage.start) stage.bytes slot
       r.index = slot
       if result == fs.Ok && !cache.settled then r.data[0] = 1
       if result == fs.Missing then {
         print "fspeer: group " stage.start.index " waits for an ancestor\n"
         r.op = WITHHELD
-      } else if result == fs.Unavailable && !blobs.same lacks (arr 32 byte) && !unstored then {
-        r.op = LACKING
-        r.digest = lacks
-        return r
-      } else if result == fs.Full || result == fs.Busy || result == fs.Unavailable then {
+      } else if result == fs.Unavailable && asks (ref r) then return r else if result == fs.Full || result == fs.Busy || result == fs.Unavailable then {
         print "fspeer: no room yet for group " stage.start.index "\n"
         r.op = BLOCKED
-        unstored = false
       } else if result != fs.Ok then {
         print "fspeer: refused group " stage.start.index "\n"
         r.op = REFUSED
       }
       stage.start = Frame { }
       trim stage.bytes
-      trim answered
+      settled ()
     }
     7 => openbody grants q.index q.digest r
     8 => if let open = outgoing then {
@@ -382,11 +412,10 @@ fn request grants ref arr GRANTS Grant, pass int, q Frame, stage ref Stage -> Fr
     9 => if stage.start.size == 0 || !expect (try decode fs.BlobInfo q.data[0..64]) then r.op = REFUSED
     10 => if q.size < 1 || q.size > PART || !add q.offset q.data[0..q.size] then return Frame { op = -1 }
     11 => if !keep () then return Frame { op = -1 }
-    12 => if stage.start.size == 0 || blobs.same lacks (arr 32 byte) then r.op = REFUSED else {
+    12 => if stage.start.size == 0 || answered == needs.len then r.op = REFUSED else {
       print "fspeer: group " stage.start.index " comes without contents that were given up\n"
-      answer lacks
+      answered = answered + 1
       forgone = true
-      lacks = arr 32 byte
     }
     6 => announce (try decode fs.Epoch q.data[0..16])
     _ => return Frame { op = -1 }
@@ -447,7 +476,7 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
       cache.settle ()
       due = None
       stage = Stage { }
-      trim answered
+      settled ()
       outgoing = None
       abandon ()
       unstored = false
@@ -459,6 +488,25 @@ fn serve grants arr GRANTS Grant, rx rchan Frame, tx wchan Frame -> int = {
     if !send tx reply || reply.op < 0 then break
   }
   0
+}
+
+-- A program that mounts a project itself has byte channels to its transport.
+type Ends = rec asks rchan arr byte, answers wchan arr byte
+
+fn frames input rchan arr byte, output wchan Frame = {
+  for bytes in input { if let q = decode Frame bytes then if !send output q then return }
+}
+
+fn packets input rchan Frame, output wchan arr byte = {
+  for f in input { if !send output (encode f) then return }
+}
+
+fn attend grants arr GRANTS Grant, ends Ends = {
+  let ask, asked = channel Frame 1
+  let answer, answered = channel Frame 1
+  let _ = spawn coro frames (clone ends.asks) ask
+  let _ = spawn coro packets answered (clone ends.answers)
+  let _ = serve grants asked answer
 }
 
 -- Take both endpoints so that a failed mount promptly closes the peer port.

@@ -1,0 +1,221 @@
+"""The compiler image and tools/native-build.py. Run after gmake native-seed
+and gmake TARGET=web native-seed.
+
+Build Hello, Home and the compiler, rebuild the image's own cell with itself
+and compare every byte. Then plant a fault and a hang in the compiler cell
+and check that each costs one job, and that no batch leaves a stale result.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+SEED = Path("_build/native/seed")
+WEB = Path("_build/web/native")
+HELLO, HOME, COMPILER = "tests.hello.main", "sys.home.main", "sys.compiler.guest.compile_job"
+PLANT = '''  let input = map slice byte job.input
+  for i in 0..job.length - 11 {
+    if compiler.lex.same input[i..i + 11] "PLANT_FAULT" then assert false
+    if compiler.lex.same input[i..i + 11] "PLANT_HANGS" then { loop { } }
+  }
+'''
+CASES = '''fn good = print "good\\n"
+fn last = print "last\\n"
+fn fault = print "PLANT_FAULT\\n"
+fn hang = print "PLANT_HANGS\\n"
+fn wrong = { let _ = 1 + "a string" }
+'''
+
+
+def command(out, roots, *options, tree="src"):
+    return [sys.executable, "tools/native-build.py", "--tree", tree, "--out", out, *options, *roots]
+
+
+def build(out, roots, *options, status=0, **kwargs):
+    run = subprocess.run(command(out, roots, *options, **kwargs), capture_output=True, text=True, timeout=300)
+    assert run.returncode == status, (roots, run.returncode, run.stderr)
+    return results(out)
+
+
+def results(out):
+    return {path.name: path.read_bytes() for path in out.iterdir()}
+
+
+def image(path, first, line=()):
+    """The compiler image with another /batch, or a program alone."""
+    listing = (SEED / "image.list").read_text()
+    assert f" {SEED}/batch.bin " in listing
+    path.with_suffix(".list").write_text(listing.replace(f" {SEED}/batch.bin ", f" {first} "))
+    with path.open("wb") as out:
+        subprocess.run(["_build/linux/gen_init_cpio", path.with_suffix(".list")], check=True, stdout=out)
+    return path
+
+
+def stale(out, roots):
+    out.mkdir()
+    for root in roots:
+        for suffix in (".bin", ".err"):
+            (out / (root + suffix)).write_text("stale")
+    return out
+
+
+def rebuild(tmp):
+    """The image's cell compiles itself, and the result does so again."""
+    first = build(tmp / "first", ["batch.main"], tree=SEED / "src")["batch.main.bin"]
+    again = image(tmp / "again.cpio", tmp / "first/batch.main.bin")
+    with ThreadPoolExecutor() as pool:
+        second = pool.submit(build, tmp / "second", ["batch.main"], "--image", again, tree=SEED / "src")
+        programs = pool.submit(build, tmp / "native", [HELLO, HOME, COMPILER], "--image", again)
+        assert second.result() == {"batch.main.bin": first}
+        return programs.result()
+
+
+def planted(tmp):
+    """A compiler image that faults or hangs on a marked program."""
+    tree = tmp / "planted"
+    shutil.copytree(SEED / "src", tree)
+    text = (tree / "batch.g").read_text()
+    line = PLANT.splitlines(True)[0]
+    assert text.count(line) == 1
+    (tree / "batch.g").write_text(text.replace(line, PLANT))
+    build(tmp / "plant", ["batch.main"], tree=tree)
+    (tree / "cases.g").write_text(CASES)
+    cpio = image(tmp / "plant.cpio", tmp / "plant/batch.main.bin")
+    with ThreadPoolExecutor() as pool:
+        for check in [pool.submit(recovery, tmp, tree, cpio),
+                      *(pool.submit(killed, tmp, tree, cpio, victim) for victim in ("vm", "driver"))]:
+            check.result()
+
+
+def recovery(tmp, tree, cpio):
+    control = build(tmp / "control", ["cases.good", "cases.last"], tree=tree)
+    for jobs in ("1", "4"):
+        roots = ["cases." + name for name in ("fault", "good", "missing", "wrong", "hang", "last")]
+        out = build(stale(tmp / ("recovery" + jobs), roots), roots, "--image", cpio, "--jobs", jobs,
+                    "--deadline", "5", status=1, tree=tree)
+        assert {k: v for k, v in out.items() if k.endswith(".bin")} == control, out.keys()
+        errors = {k: v.decode() for k, v in out.items() if k.endswith(".err")}
+        assert len(errors) == 4, errors
+        for name, text in (("fault", "the compiler cell faulted"), ("hang", "passed its deadline"),
+                           ("missing", "no such definition"), ("wrong", "E008")):
+            assert text in errors[f"cases.{name}.err"], (name, errors)
+
+
+def killed(tmp, tree, cpio, victim):
+    """The VM or the driver dies in the second job. The first keeps its
+    whole result, and no VM outlives the driver."""
+    roots = ["cases.good", "cases.hang", "cases.last"]
+    out = stale(tmp / ("killed-" + victim), roots)
+    with subprocess.Popen(command(out, roots, "--image", cpio, "--jobs", "1", "--deadline", "10", tree=tree),
+                          stderr=subprocess.PIPE, text=True) as driver:
+        deadline = time.monotonic() + 60
+        good = out / "cases.good.bin"
+        while not good.exists() or good.read_bytes() == b"stale":
+            assert time.monotonic() < deadline and driver.poll() is None
+            time.sleep(.05)
+        children = subprocess.check_output(["pgrep", "-P", str(driver.pid), "vzrun"], text=True).split()
+        assert len(children) == 1
+        line = subprocess.check_output(["ps", "-ww", "-o", "command=", "-p", *children], text=True)
+        disk = Path(re.search(r" disk=(/tmp/gbuild-\w+/store) ", line)[1])
+        subprocess.run(["kill", "-9", *(children if victim == "vm" else [str(driver.pid)])], check=True)
+        _, error = driver.communicate(timeout=60)
+    if victim == "vm":
+        assert driver.returncode == 2 and "native-build: " in error, error
+    while subprocess.run(["kill", "-0", *children], capture_output=True).returncode == 0:
+        assert time.monotonic() < deadline, "the VM outlived its driver"
+        time.sleep(.1)
+    if victim == "driver":
+        shutil.rmtree(disk.parent)
+    assert not disk.exists()
+    assert list(results(out)) == ["cases.good.bin"], list(results(out))
+
+
+def failures(tmp):
+    """What is no program's fault ends with 2, and keeps no earlier result."""
+    roots = ["cases.good"]
+    for i, (options, tree) in enumerate(((["--jobs", "0"], SEED / "src"), (["--deadline", str(1 << 40)], SEED / "src"),
+                                         (["--inputs", str(tmp / "none")], SEED / "src"), ([], tmp / "none"))):
+        assert build(stale(tmp / f"failure{i}", roots), roots, *options, status=2, tree=tree) == {}, options
+    (tmp / "file").write_text("")
+    run = subprocess.run(command(tmp / "file", roots), capture_output=True, text=True)
+    assert run.returncode == 2 and "native-build: " in run.stderr, run
+
+
+def stalls(tmp):
+    """A VM that stalls before Bedrock is up is started again, twice at
+    most. One that ends in another way is not. The first case takes 10 s:
+    a kernel without its console stalls as in docs/vzrun.md 8, after the
+    driver has connected. The others only end with vzrun's status."""
+    stall = 'set -- "$1" "$2" console=ttyS0 "$4" "$5" "$6" "$7" "$8"'
+    for name, end, times, starts in (("once", stall, 1, 2), ("always", "exit 3", 9, 3), ("other", "exit 1", 9, 1)):
+        root = tmp / ("stalls-" + name)
+        seed = root / "_build/native/seed"
+        seed.mkdir(parents=True)
+        (root / "tools").mkdir()
+        shutil.copy("tools/native-build.py", root / "tools")
+        (root / "_build/linux").symlink_to(Path("_build/linux").resolve())
+        for path in SEED.resolve().iterdir():
+            if path.name != "vzrun":
+                (seed / path.name).symlink_to(path)
+        vzrun = seed / "vzrun"
+        vzrun.write_text(f"""#!/bin/sh
+echo start >> {root.resolve()}/starts
+[ $(wc -l < {root.resolve()}/starts) -gt {times} ] || {end}
+exec {SEED.resolve()}/vzrun "$@"
+""")
+        vzrun.chmod(0o755)
+        run = subprocess.run([sys.executable, root / "tools/native-build.py", "--tree", SEED / "src", "--out", root / "out",
+                              "batch.main"], capture_output=True, text=True, timeout=300)
+        assert len((root / "starts").read_text().split()) == starts, (name, run.stderr)
+        assert run.returncode == (0 if name == "once" else 2), (name, run.stderr)
+        assert list(results(root / "out")) == (["batch.main.bin"] if name == "once" else []), name
+
+
+def shortage(tmp):
+    """A VM too small for Home fails. It does not refuse the program."""
+    assert build(stale(tmp / "small", [HOME]), [HOME], "--jobs", "1", "--memory", "768", status=2) == {}
+
+
+def broken(tmp):
+    """A tree that does not parse refuses every root and builds none."""
+    tree = tmp / "broken"
+    shutil.copytree(SEED / "src", tree)
+    (tree / "cases.g").write_text(CASES + "fn unfinished = (\n")
+    roots = ["cases.good", "cases.last"]
+    out = build(stale(tmp / "refused", roots), roots, status=1, tree=tree)
+    assert sorted(out) == [root + ".err" for root in roots] and all(text.startswith(b"E0") for text in out.values()), out
+
+
+def main():
+    assert (SEED / "seed.ok").exists() and Path("_build/native/guest/sdk").exists(), "run gmake native-seed"
+    assert (WEB / "guest/sdk").exists(), "run gmake TARGET=web native-seed"
+    with tempfile.TemporaryDirectory(prefix="batch-", dir="_build/native") as path, ThreadPoolExecutor() as pool:
+        tmp = Path(path)
+        one = pool.submit(build, tmp / "one", [HELLO, HOME, COMPILER], "--jobs", "1")
+        many = pool.submit(build, tmp / "many", [COMPILER, HOME, HELLO], "--jobs", "8")
+        web = pool.submit(build, tmp / "web", [HELLO, HOME], "--inputs", WEB)
+        native = pool.submit(rebuild, tmp)
+        checks = [pool.submit(f, tmp) for f in (planted, broken, failures, stalls, shortage)]
+        programs = one.result()
+        assert sorted(programs) == sorted(root + ".bin" for root in (HELLO, HOME, COMPILER))
+        assert programs == many.result() == native.result()
+        assert all(data != programs[name] for name, data in web.result().items()) and len(web.result()) == 2
+        for check in checks:
+            check.result()
+        hello = image(tmp / "hello.cpio", tmp / f"one/{HELLO}.bin")
+        disk = tmp / "store"
+        with disk.open("wb") as f:
+            f.truncate(1 << 30)
+        run = subprocess.run([SEED / "vzrun", "_build/linux/Image", hello, "console=hvc0 -- /batch", "1024", "2",
+                              f"disk={disk}", "timeout=60"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+        assert "cell 0: exit 0:" in run.stdout and "hello" in run.stdout.lower(), run.stdout[-4000:]
+    print("Hello, Home, the compiler and its own image: the same bytes at 1 and 8 jobs and after a native rebuild")
+    print("a fault, a hang, a type error, a missing root, a broken tree, too little memory, a VM that stalls and a killed VM or driver: no stale result")
+
+
+if __name__ == "__main__":
+    main()

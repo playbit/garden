@@ -804,25 +804,42 @@ fn entry_layout pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref type
   ""
 }
 
--- A child can receive one inline aggregate in addition to its words.
--- Its schema and endpoint offsets must agree at spawn and dispatch.
+-- A child can receive inline aggregates in addition to its words. Their
+-- schemas and endpoint offsets must agree at spawn and dispatch. The
+-- message starts with the aggregates, each rounded up to eight bytes.
 fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.source.Imports, tree ref types.Source, t ref types.Table, plan ref ssa.source.TaskPlan -> str = {
-  let owned = t.layouts[int plan.payload].flags & placement.HANDLE != 0
-  if owned then {
-    var checked = false
-    if ssa.source.attachments imports tree t plan.payload plan.slots false checked == 0 then return "unsupported child attachments"
-    for j in 0..plan.slots.len { if plan.slots[j] % 4 == 3 then return "unsupported child handle" }
-  }
-  var schema = shape.Writer { message = owned }
-  shape.write schema t tree plan.payload false
-  if schema.failed || schema.invalid || t.error.len != 0 || schema.bytes.len == 0 then return "invalid child schema"
-  if !ssa.fits pool schema.bytes.len then return "child schema capacity"
-  if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
+  var base = 0
+  var used = 0
+  var place = 1
   plan.schema = pool.n
-  plan.length = schema.bytes.len
-  ssa.extend pool plan.length
-  std.blit pool.bytes[pool.n..pool.n + plan.length] schema.bytes[0..plan.length]
-  pool.n = pool.n + plan.length
+  for i in 0..plan.records {
+    let row = t.layouts[int plan.payloads[i]]
+    let owned = row.flags & placement.HANDLE != 0
+    if owned then {
+      var slots = arr input.MESSAGE_FIELDS int
+      var checked = false
+      if ssa.source.attachments imports tree t plan.payloads[i] slots false checked == 0 then return "unsupported child attachments"
+      for slot in slots {
+        if slot == 0 then break
+        if slot % 4 == 3 then return "unsupported child handle"
+        if used == plan.slots.len then return "unsupported child attachments"
+        plan.slots[used] = base + slot
+        used = used + 1
+      }
+    }
+    base = base + placement.aligned (int row.size) 8
+    var schema = shape.Writer { message = owned }
+    shape.write schema t tree plan.payloads[i] false
+    let n = schema.bytes.len
+    if schema.failed || schema.invalid || t.error.len != 0 || n == 0 then return "invalid child schema"
+    if n > 4095 || !ssa.fits pool n then return "child schema capacity"
+    plan.lengths = plan.lengths + n * place
+    place = place * 4096
+    ssa.extend pool n
+    std.blit pool.bytes[pool.n..pool.n + n] schema.bytes[0..n]
+    pool.n = pool.n + n
+  }
+  if imports.builtin[input.CHECK_LINKS] == 0 then imports.builtin[input.CHECK_LINKS] = arm64.object.symbol obj "app_check_links"
   ""
 }
 
@@ -934,20 +951,17 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let _ = source.remember catalog t (instance.result t item.signature)
     let copies = instance.copies_parameters q item
     var param = t.items[int item.signature].a
-    var formal = body.a
     while param != 0 {
       let parameter = t.items[int param]
-      let kept = copies || lending.kept tree formal
-      formal = tree.nodes[int formal].next
       let _ = source.remember catalog t parameter.a
       let value = instance.outer t parameter.a
-      if kept && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
+      if copies && (instance.stack_sequence value.kind || source.stack_record t value) then templates[index + 1].need = templates[index + 1].need + 1
       param = parameter.b
     }
     catalog.reads = 0
     let previous = catalog.records
     catalog.records = false
-    let error = source.discover catalog fields tree t functions body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
+    let error = source.discover catalog fields tree t q body.c index inferred targets original changes symbols[0..functions.len] calls printers[0..(if local_print then printers.len else 0)] templates[index + 1].need first_body_call
     templates[index + 1].reads = catalog.reads
     templates[index + 1].named = catalog.records || catalog.launcher == index + 1
     catalog.records = previous || catalog.records
@@ -1128,7 +1142,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
           plan.member = functions[order[i]].member
           plan.reads = templates[paths[i + 1].original].reads
         }
-        if plan.payload != 0 then {
+        if plan.records != 0 then {
           let failure = child_layout obj pool imports tree t plan
           if failure.len != 0 then return failure
         }
@@ -1153,6 +1167,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskholder = object.symbol obj "app_task_holder"
     imports.taskpart = object.symbol obj "app_task_part"
     imports.awaitparts = object.symbol obj "app_await_parts"
+    imports.awaittake = object.symbol obj "app_await_take"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
     if !ssa.fits pool 8 then return "literal pool capacity"
     ssa.extend pool 8
@@ -1167,8 +1182,9 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   imports.offsets = offsets[0..offsets.len]
   var signatures = buffer source.Signature
   for id in order {
-    let scrub = tree.nodes[int tree.definitions[int functions[id].member].node].flags == 2
-    push signatures source.Signature { functions[id].signature, scrub }
+    let callee = tree.nodes[int tree.definitions[int functions[id].member].node]
+    let scrub = callee.flags == 2
+    push signatures source.Signature { functions[id].signature, callee.a, scrub }
     if scrub && imports.scrub_call == 0 then imports.scrub_call = object.symbol obj (if tasks then "app_scrub_call" else "cell_scrub_call")
   }
   imports.signatures = signatures[0..signatures.len]

@@ -1147,17 +1147,20 @@ when the destination is empty. Fixed-size globals occupy static storage.
 Variable-size globals and globals owning slice elements have dedicated
 data stacks. Persistent roots occupy separate storage.
 
-A callee reads a variable-size argument where its caller has it, if nothing
-can change it while the call lasts. That holds for a new value, and for a
+The caller decides once where a variable-size argument lies. The callee uses
+it there. The caller lends its own value if nothing can change it while the
+call lasts. That holds for a new value, and for a
 local or a field of one if no block is passed and every reference or view
 among the other arguments visibly names something else. A `var` also needs a
 result of fixed size. The caller copies any other argument once every operand
 has run: a global, an element, what a reference reaches, or a choice between
 places.
 
-A parameter that its function writes through a view is copied onto a stack of
-the function's own. So are all parameters of `main` and of a function that
-`spawn` also starts or a global's initializer calls.
+The caller also copies any argument but a new value if the callee writes that
+parameter through a view. The copy covers both reasons, and lasts until the
+enclosing statement ends. `main`, a function that
+`spawn` also starts and one that a global's initializer calls copy all their
+variable-size parameters onto stacks of their own instead.
 
 A stack holds one value at its base. The value’s length determines its end.
 `push xs v` appends in place and returns `ref T` to the element, or a slice
@@ -1172,8 +1175,8 @@ end of its statement or later in the same function. Leaving by `return`, `break`
 `continue` does the same. A borrow keeps its source's stack. The rule is the
 same in `main`, in a function it calls and in a coroutine. Calling, waiting
 and `spawn coro` take no stack of their own. `spawn coro` takes one for each
-variable-size argument. A task keeps the storage of its result until the
-awaiter has copied it or the task is dropped. Canceling a coroutine ends no
+variable-size argument. A task keeps the storage of its result until an
+`await` takes it or the task is dropped. Canceling a coroutine ends no
 lifetime by itself.
 
 | Resource | Limit and failure |
@@ -1581,11 +1584,12 @@ function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
 fixed-size values and the record of the data stacks its values hold.
 Variable-size arguments are copied when it starts. Every value can live
-across suspension. `await` copies a variable-size result, including each
-variable-size field of a result tuple, before releasing the producer’s
-stacks. A receiver can save the returned option or forward the tuple
-through another coroutine. Its buffers keep their contents when the
-producer’s stacks are reused.
+across suspension. `await` [takes over a variable-size result](stacks.md#5-which-stack-a-value-takes)
+and each variable-size field of a result tuple. Native G copies one only
+to save the option or to assign it to an existing variable. The C backend
+copies it before releasing the producer’s stacks. A receiver can forward
+the tuple through another coroutine. Its buffers keep their contents when
+the producer’s other stacks are reused.
 
 A free stack keeps its pages for the next value that takes it. While the
 cell waits, Bedrock can reclaim them for another allocation in the same RAM
