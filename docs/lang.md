@@ -1581,7 +1581,7 @@ The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `default`, `for` over a channel and calls that transitively suspend,
 `std.time.sleep` among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
-vCPU until it waits or returns. Its frame contains the resume point,
+vCPU until it suspends or returns. Its frame contains the resume point,
 fixed-size values and the record of the data stacks its values hold.
 Variable-size arguments are copied when it starts. Every value can live
 across suspension. `await` copies a variable-size result, including each
@@ -2247,8 +2247,11 @@ flowchart LR
   `t`. It runs it later by what the host takes to wake a cell
   ([measured](measurements/wait-deadline.md)) and by what the cell's other
   coroutines take: the scheduler reads the clock after each `WAIT`, at each
-  `yield ()` and when it hands out events without waiting, and never
-  between two coroutines that keep one another running. Selects found due
+  `yield ()` and when it hands out events without waiting. Between two
+  coroutines that keep one another running a program cannot count on a
+  reading. The C backend makes none, and native G one in 64 turns
+  ([measured](measurements/native-turns.md)). Such a pair calls
+  `yield ()` if a timer beside it matters. Selects found due
   at one reading run in the order of their deadlines. A cell with a
   coroutine waiting until a deadline is not deadlocked.
 - **No deadline.** `until None` leaves the cell's wait untimed. An empty
@@ -2300,6 +2303,17 @@ end has been passed on. The scheduler first submits any queued pulls
 and checks for completions. Bedrock reports inter-cell deadlock. A `print`
 formats and writes after all its arguments have evaluated, without
 interleaving other coroutines’ output in the same cell.
+
+A coroutine reading from another cell may find a message each time it
+asks. A `recv` then still lets the coroutines that are ready run first,
+once for each message, and so does a `select` without `default` whose last
+case has the message. Native G does the same for every case of such a
+`select`. The C backend does not, so there a busy channel written before
+another case can keep the other coroutines waiting. A `select` with a
+`default` never suspends, and a `send` with room at the receiver need not.
+A loop of only those calls `yield ()`. The same goes for two coroutines
+that keep one another running: the C backend takes no message from another
+cell in between, and native G does.
 
 ## 5) What the compiler proves and says
 
