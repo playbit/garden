@@ -45,6 +45,11 @@ def compile_programs(tmp, tree, *roots):
 
 def parts(tree, program, count):
     """The roots of a program that is built once per PART, each part a namespace of its own."""
+    # The whole source and all parts have more tokens than a tree may hold.
+    # Leave out the tests that no part uses.
+    for path in (tree / "tests").iterdir():
+        if not path.name.startswith(("blobs", "fs_", "replica_")):
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
     source = (tree / f"tests/{program}.g").read_text()
     anchor = "const PART int = 0"
     assert source.count(anchor) == 1
