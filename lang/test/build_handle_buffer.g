@@ -4,10 +4,12 @@
 -- run: set 4 2 4 7 17
 -- run: globals 6 1 6
 -- run: replaced 4
+-- run: read 160003
 -- A buffer whose elements have handles owns them. The handles move with the
 -- buffer when a function or a block gives it, an arm chooses it or another
--- variable is set to it. Every handle is dropped once: a missed drop runs
--- the cell out of handles in the last loop.
+-- variable is set to it. They stay when a block or a choice is only read.
+-- Every handle is dropped once: a missed drop runs the cell out of handles in
+-- the last two loops.
 
 type Held = rec name str, m cap Memory
 
@@ -74,6 +76,7 @@ fn main = {
   variables ()
   globals ()
   replaced ()
+  only_read ()
 }
 
 fn passed_on = {
@@ -139,4 +142,27 @@ fn replaced = {
     assert e.len == 1
   }
   print "replaced " (digits (ref c)) "\n"
+}
+
+fn read n int -> int = {
+  let a = one n
+  let c = one 6
+  var all = (if n > 2 then a else c).len + { a }.len
+  all = all + (match n {
+    0 => a
+    _ => c
+  }).len
+  all = all + (if n > 2 then a else c)[0].name.len / 24 + { a }[0].name.len / 24
+  assert (if n > 2 then a else c).len == 1
+  if (if n > 2 then a else c).len == 1 then all = all + 1
+  for _ in 0..{ a }.len { all = all + 1 }
+  all + call 3 { x => (if x > 2 then a else a).len + a.len - 1 }
+}
+
+fn call n int, body (fn int -> int) -> int = body n
+
+fn only_read = {
+  var all = 3
+  for i in 0..20000 { all = all + read (i % 5) }
+  print "read " all "\n"
 }

@@ -2560,7 +2560,7 @@ fn main = {
                           "kept_channels": b"kept: true true 42\n",
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
-                          "build_handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\n",
+                          "build_handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",

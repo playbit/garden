@@ -3495,6 +3495,18 @@ fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table
   return fill_stack f s imports (imports.base + home) (stride_of t item) header (aggregate.read f s header INT) false
 }
 
+-- Whether a field or an element is all that is read of the value that the
+-- blocks and choices on the stack give.
+fn only_read tree ref types.Source, stack slice Step -> bool = {
+  for i in 0..stack.len {
+    let step = stack[stack.len - 1 - i]
+    let kind = tree.nodes[int step.node].kind
+    let gives = kind == parse.If || kind == parse.IfLet || kind == parse.Match || kind == parse.Block || step.phase == tree.nodes.len
+    if step.node != 0 && !gives then return kind == parse.Field || kind == parse.Index
+  }
+  false
+}
+
 -- A guard narrows an immutable option without changing its storage.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
@@ -3530,7 +3542,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if parent.kind != parse.Index && parent.kind != parse.Field && !split_buffer t (instance.outer t value) then return "unsupported handle buffer use"
     let result = next.node == 0 && next.phase >= 0 || parent.kind == parse.Return
     let chosen = (parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match) && parent.a != id
-    if writes[int id] != BORROW_HANDLE && (result || chosen) then consume_owner f s tree n
+    if writes[int id] != BORROW_HANDLE && (result || chosen) && !only_read tree stack then consume_owner f s tree n
   }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
