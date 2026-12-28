@@ -11,6 +11,7 @@
 -- run: 1 7 7 past fifteen bytes
 -- run: 7 past fifteen bytes 17
 -- run: 9 19 2 12 8 28 2 22 12 22
+-- run: 50 -50 7 7;7 -7 8 8;60 -60 9 9;2 -2 10 10;30 11 1111;40 12 12;8 -8 13 13;13 -13 14 14;
 -- run: 1 2 3 past fifteen bytes,past fifteen bytes,past fifteen bytes
 -- run: 1 2 3 past fifteen bytes,past fifteen bytes,past fifteen bytes
 -- run: 16 short 18 short 2
@@ -24,6 +25,7 @@
 -- run: 1 7 7 past fifteen bytes
 -- run: 7 past fifteen bytes 17
 -- run: 9 19 2 12 8 28 2 22 12 22
+-- run: 3 -3 7 7;7 -7 8 8;60 -60 9 9;2 -2 10 10;30 11 1111;40 12 12;8 -8 13 13;13 -13 14 14;
 -- run: 40 41 2;50 51 2;40 41 2;50 51 2;1
 -- run: block 1 11 11 21 21
 -- run: 1 70 5 71 5 2 80 81 2;
@@ -199,12 +201,65 @@ fn viewed = {
   lists (ref xs) 3 (copy (ref xs))
 }
 
+-- A value of a fixed size has no stack, and is captured as its call ends too.
+type Dot = rec x int, y int
+type Fig = enum One n int | Two n int, m int
+type Line = rec a Dot, n int, b Dot
+global origin Dot
+fn dot n int -> Dot = Dot { n, -n }
+fn give_dot n int, f (fn int -> Dot) -> Dot = {
+  if n == 0 then return f n
+  f (n + 1)
+}
+fn give_fig f (fn -> Fig) -> Fig = f ()
+fn give_int f (fn -> opt int) -> opt int = f ()
+fn set_dot a ref Dot, n int -> int = {
+  a = dot n
+  n
+}
+fn set_fig a ref Fig, n int -> int = {
+  a = Two { n, n }
+  n
+}
+fn set_int a ref (opt int), n int -> int = {
+  a = Some n
+  n
+}
+fn dots a Dot, n int, b Dot = print a.x " " a.y " " n " " b.x ";"
+fn sum f Fig -> int = match f {
+  One n => n
+  Two n m => n * 100 + m
+}
+fn figs a Fig, n int, b Fig = print (sum a) " " n " " (sum b) ";"
+fn some_int o opt int -> int = if let n = o then n else 0
+fn whole a opt int, n int, b opt int = print (some_int a) " " n " " (some_int b) ";"
+fn dot_and a Dot, n int -> Dot, int = a, n
+fn fixed i int = {
+  var a = dot 50
+  origin = dot 60
+  var line = Line { a, 1, dot 2 }
+  var o = Some 40
+  var f = One { 30 }
+  dots (give_dot i { j => if j == 0 then return a; dot 3 }) (set_dot (ref a) 7) a
+  dots (give_dot i { a }) (set_dot (ref a) 8) a
+  dots (give_dot i { origin }) (set_dot (ref origin) 9) origin
+  dots (give_dot i { line.b }) (set_dot (ref line.b) 10) line.b
+  figs (give_fig { f }) (set_fig (ref f) 11) f
+  whole (give_int { o }) (set_int (ref o) 12) o
+  let l = Line { (give_dot i { a }), (set_dot (ref a) 13), a }
+  dots l.a l.n l.b
+  let d, n = dot_and (give_dot i { a }) (set_dot (ref a) 14)
+  dots d n a
+  print "\n"
+}
+
 fn main = {
   for i in 0..2 {
     payloads i (part 9)
     pushes i
     bound i
     let _ = beside i
+    fixed i
   }
   forwarded { i =>
     if i == 0 then return ints 40
