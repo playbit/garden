@@ -1045,6 +1045,10 @@ static void say_root(void) {
         print_hash(s->programs[0].code);
         print_str(BEDROCK_STDERR, ", binary ");
         print_hash(s->programs[0].binary);
+        if (desktop_flags) {
+            print_str(BEDROCK_STDERR, "\nbedrock: boot: desktop binding ");
+            print_hash(s->binding);
+        }
         print_str(BEDROCK_STDERR, "\n");
         return;
     }

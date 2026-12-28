@@ -188,7 +188,11 @@ Switching images ends the running session. A RAM store loses its changes.
 For [shared foundation trials](running.md#sharing-edits-between-two-pi-foundations),
 both images use `store=/sd/garden-shared/store`. Check the `desktop=` digest
 against the UART line `bedrock: shared desktop`. Use `host/pi5/shared.py`
-to select either image or restore the saved trial. The original development
+to select either image or disarm a trial. For a
+[permanent shared installation](running.md#make-a-shared-foundation-permanent),
+read the `[boot_arg1=0]` section of `config.txt` for the default.
+A failed warm boot can run the other image. Check the actual UART
+selection before testing. The original development
 profiles do not receive edits made on this copy.
 
 1. To return to Pi OS from paired Garden, run
@@ -203,8 +207,10 @@ profiles do not receive edits made on this copy.
 
    Check that the selected files are the intended trial. Look for
    `pi5debug=1` for paired control and `store=/sd/garden-dev/store`
-   for the installed development profile. On the standalone setup,
-   keep the recovery marker `set_reboot_arg1=71` in `tryboot.txt`.
+   for the installed development profile. Preserve its recovery marker
+   `set_reboot_arg1=71`. On a shared installation, use the generated
+   `tryboot.txt` and the selected bank's `trial.txt`. The marker can
+   be 72 and an unarmed tryboot starts Pi OS.
 3. To run that trial, start UART capture, then use
    `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Wait for the cable
    and ping from the paired checkout. An ordinary reboot from Pi OS

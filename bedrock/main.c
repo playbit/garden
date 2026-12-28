@@ -95,8 +95,10 @@ _Noreturn void bedrock_exit(int64_t code) {
             if (code != BEDROCK_EXIT_BEDROCK_ERROR)
                 host_store_close_sd();
             /* <linux/reboot.h>, drivers/firmware/raspberrypi.c:
-             * RESTART2 sets the firmware's one-shot flag. */
-            if (recovery_trial)
+             * RESTART2 sets the firmware's one-shot flag. On a shared
+             * installation a clean halt requests Pi OS. Leave a failed
+             * launch to config.txt's bounded foundation fallback. */
+            if (recovery_trial || (!code && port_review && boot_desktop_flags()))
                 (void)linux_call6(
                     LINUX_NR_reboot,
                     LINUX_REBOOT_MAGIC1,
@@ -3393,7 +3395,8 @@ int64_t bedrock_events(int64_t timeout) {
 /* A hung desktop can keep its init alive without ever showing a frame.
  * Give each counted Pi attempt 20 s (normally under 3 s), including
  * under continuous input. Check the durable confirmation just once.
- * The successful desktop and the fallback have no ongoing timer. */
+ * Shared foundations must also reach a second scanout, even when
+ * the selected desktop was already confirmed on a different kernel. */
 static int64_t panel_trial_wait(uint64_t* deadline) {
     uint64_t now = bedrock_now_ns();
     if (now < *deadline)
@@ -3403,6 +3406,14 @@ static int64_t panel_trial_wait(uint64_t* deadline) {
     if (boot_root_restarts())
         restart("desktop did not confirm", true);
     bedrock_unlock();
+    if (boot_desktop_flags()) {
+        int64_t fd = linux_openat(LINUX_AT_FDCWD, "/metrics/presented", LINUX_O_RDONLY);
+        if (fd < 0 || linux_close(fd) < 0) {
+            print_str(BEDROCK_STDERR, "operator: foundation did not present\n");
+            bedrock_lock();
+            bedrock_exit(BEDROCK_EXIT_CELL_DEAD);
+        }
+    }
     return -1;
 }
 
@@ -3471,7 +3482,8 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     refuse_from_here(envp);
     uint64_t deadline = 0;
     if (port_review
-        && boot_root_flags(port_review) == (SYS_BOOT_WORDS_PANEL | SYS_BOOT_WORDS_PROMOTE))
+        && (boot_desktop_flags()
+            || boot_root_flags(port_review) == (SYS_BOOT_WORDS_PANEL | SYS_BOOT_WORDS_PROMOTE)))
         deadline = bedrock_start_ns + UINT64_C(20000000000);
     bedrock_unlock(); /* the cells run from here */
 

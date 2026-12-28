@@ -695,16 +695,45 @@ fn argument p ref Buffer, l ref Layout, v ssa.Value, dst int = {
   }
 }
 
+-- The size of a memmove that takes fewer instructions than its call would
+-- run, or zero. The registers of a call are free here.
+fn small_move f ref ssa.Func, v ssa.Value -> int = {
+  if v.c != f.move || v.b != 3 then return 0
+  let size = f.values[f.args[v.a + 2]]
+  if size.op == ssa.CONST && (size.imm == 8 || size.imm >= 16 && size.imm <= 64) then size.imm else 0
+}
+
+-- LDUR and STUR from x1 to x0. Every load precedes the first store, since
+-- the ranges may overlap. The last 16 bytes can repeat some of those before.
+fn inline_move p ref Buffer, size int = {
+  if size == 8 then {
+    word p 0xf8400022
+    word p 0xf8000002
+    return
+  }
+  for store in 0..2 {
+    for r in 0..(size + 15) / 16 {
+      let offset = if 16 * r > size - 16 then size - 16 else 16 * r
+      word p ((if store == 0 then u32 0x3cc00020 else u32 0x3c800000) | u32 offset << 12 | u32 r)
+    }
+  }
+}
+
 -- A call that can take a data stack also gets the function's name and
 -- its statement, packed as app_stack in lang/native/stack.c reads them.
 fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
-  for j in 0..v.b {
+  let size = small_move f v
+  for j in 0..(if size != 0 then 2 else v.b) {
     let id = f.args[v.a + j]
     let src = l.plan.loc[id]
     if l.fold[id] then materialize p l f.values[id] j else if j < 8 then transfer p l j src else {
       let r = reload p l src 14
       word p (stack (8 * (j - 8)) r false)
     }
+  }
+  if size != 0 then {
+    inline_move p size
+    return
   }
   if v.imm != 0 then {
     relocation p l 0 (if v.imm == 1 then f.name else v.imm / 256) v.b
