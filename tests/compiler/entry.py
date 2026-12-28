@@ -2425,10 +2425,10 @@ fn main = {
     # Each sequence keeps the same program path on its own disk.
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
-    # The checked exporter has no form for these programs. Run the C build
-    # of each. The native image has to print the same lines below.
+    # Run the C build of each. The native image built from source has to
+    # print the same lines below. The exporter has no form for the first two.
     controls = {}
-    for name in ("packet_channel", "child_records"):
+    for name in ("packet_channel", "child_records", "held_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2590,7 +2590,6 @@ fn main = {
                           "kept_channels": b"kept: true true 42\n",
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
-                          "held_arrays": b"field changed by its field 9, field past fifteen bytes two 2\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
