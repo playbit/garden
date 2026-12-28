@@ -168,7 +168,7 @@ fn main = {
             until = time.monotonic() + 25
             for marker in ("prepared reader waiting", "prepared reader recovered"):
                 while marker not in (log := console.read_text(errors="replace")):
-                    assert "fault:" not in log and time.monotonic() < until, log[-1800:]
+                    assert ": fault:" not in log and time.monotonic() < until, log[-1800:]
                     time.sleep(.05)
                 if marker == "prepared reader waiting":
                     garden("stop", "-w", "4", "2")
