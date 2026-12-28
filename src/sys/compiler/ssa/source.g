@@ -3614,6 +3614,11 @@ fn patterns f ref Func, s ref Builder, tree ref types.Source, t ref types.Table,
   ""
 }
 
+-- An inline value is one address. An arm that ends in a call's copy of an
+-- array can leave the length too, which the arms do not all have. The reader
+-- of the choice adds it.
+fn end_arm s ref Builder = if s.path.current != 0 then { s.extra[s.count - 1] = 0 }
+
 -- Long statement matches close eight tests at a time. Carry
 -- only whether a later group still needs to test its patterns.
 fn close_arms f ref Func, s ref Builder, choice ref Choice = {
@@ -3664,6 +3669,7 @@ fn match_arm f ref Func, s ref Builder, tree ref types.Source, t ref types.Table
   } else {
     let index = copy open - 1
     let prev = tree.nodes[int choices[index].arm]
+    if inline_value t (instance.outer t result) then end_arm s
     if prev.next == 0 then {
       open = index
       close_arms f s choices[index]
@@ -6405,6 +6411,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           }
           if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed || ty == input.STR then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
         } else if phase == 2 then {
+          if s.frames[s.top - 1].ty == layout.FIRST then end_arm s
           other f s s.frames[s.top - 1]
           depth = instance.save stack depth Step { step.node, 3 }
           if entry == 0 && !logical then depth = instance.save stack depth (restore locals inferred[int step.node])
@@ -6416,6 +6423,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           }
         } else {
           s.top = s.top - 1
+          if s.frames[s.top].ty == layout.FIRST then end_arm s
           join f s s.frames[s.top]
           if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
             let joined = instance.outer t inferred[int step.node]
