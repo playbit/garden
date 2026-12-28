@@ -1167,6 +1167,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.taskholder = object.symbol obj "app_task_holder"
     imports.taskpart = object.symbol obj "app_task_part"
     imports.awaitparts = object.symbol obj "app_await_parts"
+    imports.awaittake = object.symbol obj "app_await_take"
     imports.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
     if !ssa.fits pool 8 then return "literal pool capacity"
     ssa.extend pool 8

@@ -85,6 +85,17 @@ void app_stack_give(uint64_t slots) {
         cell_stack_offer_free();
 }
 
+/* The place takes over the stack that value lies alone on, a finished
+ * coroutine's result. What the place had before is dead. */
+void app_own(uint64_t place, const void* value) {
+    uint8_t* own = place_of(place);
+    uint64_t bit = stack_bit((uintptr_t)value);
+    cell_assert(bit & cell_stack_used);
+    if (*own)
+        app_stack_give(UINT64_C(1) << (*own - 1));
+    *own = (uint8_t)(__builtin_ctzll(bit) + 1);
+}
+
 void app_stack_idle(uint8_t* own) {
     if (*own)
         app_stack_give(UINT64_C(1) << (*own - 1));

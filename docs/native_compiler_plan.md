@@ -168,7 +168,8 @@ functions. App code goes from verified SSA to instruction selection and
 register allocation. The [program suite](../tests/compiler/program.py)
 compares Hello, layout, data stack, arithmetic, atomic and persistence cases
 against separate controls. It also runs Home, Sketch and system services.
-Any unsupported operation fails the suite.
+Any unsupported operation fails the suite, except in the two programs that
+`SOURCE_ONLY` names, which must be refused.
 The [flat linker](../src/sys/compiler/linker.g) consumes G sections and
 pinned cell objects. Host LLD supplies the byte comparison.
 
