@@ -1,6 +1,7 @@
 """N8.5. Compare source-built entry points with the checked-stream control."""
 import operator
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -1329,6 +1330,8 @@ def qualify(model_dir, scanners):
                           "{ let r = ref b; r[0] = 7 }; assert a.len == 0 && b[0] == 7 && c[0] == 42; "
                           "let q = ref b; trim q; assert b.len == 0 }"),
         ("build_trim", Path("lang/test/build_trim.g").read_text()),
+        ("build_trim_return", Path("lang/test/build_trim_return.g").read_text()),
+        ("build_lend_some", Path("lang/test/build_lend_some.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
                           "fn show x ref arr byte = { check x 2; print x x.len }\n"
@@ -1965,7 +1968,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2213,6 +2216,18 @@ def qualify(model_dir, scanners):
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
+
+    # The C compiler checks every function in the file. Reach one at
+    # a time here, and expect its code and statement.
+    text = Path("lang/test/err_trim_live.g").read_text()
+    for site in re.findall(r"^-- expect: E022 (\w+:\d+) ", text, re.M):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            call = site.split(":")[0]
+            call = {"found": "finds", "part": "sliced", "boxed": "boxes", "inplace": "places"}.get(call, call)
+            (tree / "probe.g").write_text(f"{text}fn main = {{ var b = buffer C; push b C {{ 1 }}; {call} b }}\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E022 probe.{site} "))
 
     # The loan forces a cross-cell layout check. A valid first field
     # must not hide the local-only type of the second.
@@ -2582,6 +2597,7 @@ fn main = {
                           "build_move": b"3 0 1 2 6 0",
                           "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
+                          "build_trim_return": b"trim ok\n", "build_lend_some": b"wrap ok\n",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
                           "opt_ref": b"7 23\n",
