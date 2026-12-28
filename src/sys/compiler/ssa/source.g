@@ -6501,7 +6501,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
         readers[int node] = u32 value
         if handle_role (instance.outer t head.a) != 0 then op = input.SELECT_CAP else {
           let payload = instance.outer t head.a
-          let slot = if sized_message t payload || array_message t head && (instance.outer t payload.a).kind == types.Byte then aggregate.home f s (imports.base + int targets[int node] - 1) else aggregate.literal f s (-1)
+          let slot = if sized_message t payload || array_message t head then aggregate.home f s (imports.base + int targets[int node] - 1) else aggregate.literal f s (-1)
           put s slot
           op = input.SELECT_TYPED
         }
@@ -7169,14 +7169,8 @@ fn receive_array f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
   if issue.len != 0 then return issue
   let schema = take s
   let length = s.extra[s.count]
-  if offset != 0 then {
-    let option = types.intern t types.Optional item.plain 0
-    if !place_record f s imports (instance.outer t option) (home - imports.base) 0 then return "array receive destination"
-  } else {
-    put s (aggregate.home f s (home - 1))
-    if !aggregate.claim f s imports.stack 1 layout.FIRST then return "array stack capacity"
-    aggregate.store_value f s s.stack[s.count - 1] (aggregate.literal f s 0)
-  }
+  put s (aggregate.home f s (home - 1))
+  if !aggregate.claim f s imports.stack 1 layout.FIRST then return "array stack capacity"
   let dst = take s
   put s (aggregate.address f s dst offset)
   put s (aggregate.literal f s stride)
