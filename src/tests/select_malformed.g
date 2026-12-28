@@ -4,7 +4,7 @@
 -- with a writer beside it, and waits for the writer to close before it
 -- goes on. A message kept by its receiver stops the test.
 --   ./run.sh incognito=1 _build/tests/select_malformed.g.bin
--- run: select_malformed: bool record handle text points bytes end word watched answers beside packets
+-- run: select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets
 
 type Pair = rec n int, ok bool
 type Ask = rec n int, reply opt wchan int
@@ -172,6 +172,152 @@ fn garble asks rchan int, reply wchan int, last wchan int = {
   try send last 1
 }
 
+-- The malformed word is still in Bedrock when a watched reader looks, so
+-- the look itself brings it in. Nothing comes after it to wake a reader
+-- which goes to sleep on it, or to correct a default chosen over it.
+fn queued = {
+  let out, input = channel int 2
+  var words = input
+  let tick, tock = channel int 1
+  let start, turn = channel int 1
+  let peer = try spawn cell stray out tick turn
+  assert std.mailbox.valid words
+  for step in 0..2 {
+    try send start step
+    let _ = try recv tock
+    if step == 0 then {
+      if let _ = recv words then panic "accepted"
+    } else select {
+      recv words v => if let _ = v then panic "accepted"
+      default => panic "missed a malformed message"
+    }
+    assert !std.mailbox.valid words
+  }
+  drop start
+  assert try await peer == 0
+}
+
+fn stray out wchan int, tick wchan int, turn rchan int = {
+  let junk = arr 3 byte
+  for step in turn {
+    try sendraw out junk[0..3] None
+    try send tick step
+  }
+}
+
+-- Two selects share a watched reader. One keeps a pull for it, so the
+-- malformed word can come in while the other polls its later arm. The
+-- peer sends the next word only when this one is known.
+fn shared = {
+  let out, input = channel int 2
+  var words = input
+  let later, hints = channel int 2
+  let known, acks = channel int 2
+  let stop, stopped = channel int 1
+  let peer = try spawn cell hint out later acks
+  let other = spawn coro linger (clone words) stopped
+  assert std.mailbox.valid words
+  var bad = 0
+  var good = 0
+  while bad < 400 {
+    let chosen = select {
+      recv words v => if let _ = v then panic "accepted" else 0
+      recv hints n => {
+        let _ = try n
+        1
+      }
+      until (monotime () + 60sec) => panic "missed a malformed message"
+    }
+    if chosen == 0 then {
+      assert !std.mailbox.valid words
+      bad = bad + 1
+      try send known 1
+    } else good = good + 1
+  }
+  while good < 400 {
+    let _ = try recv hints
+    good = good + 1
+  }
+  try send stop 1
+  try await other
+  assert try await peer == 0
+}
+
+fn hint out wchan int, later wchan int, acks rchan int = {
+  let junk = arr 3 byte
+  for n in 0..400 {
+    try send later n
+    let t0 = cpuTicks ()
+    while (cpuTicks () - t0) * 1000000 < n % 80 * cpuHz () { }
+    try sendraw out junk[0..3] None
+    let _ = try recv acks
+  }
+}
+
+fn linger words rchan int, stopped rchan int = loop {
+  select {
+    recv stopped _ => return
+    recv words _ => { }
+  }
+  select { until (monotime () + 20us) => { } }
+}
+
+-- Three peers keep a channel each full of malformed messages, and a
+-- select waits on every channel. The task beside them must still get its
+-- turn after a yield, and its timers. The peers count the messages taken
+-- meanwhile, which is a few for each yield and some thousands in 20 ms.
+-- A runtime that starves the task takes them until its luck changes.
+-- The first argument only says which type the channels carry.
+fn floods good T, timers bool = {
+  let count, counts = channel int 3
+  let halt, halted = channel int
+  let stop, stopped = channel int
+  let a, ar = channel T 16
+  let b, br = channel T 16
+  let c, cr = channel T 16
+  let one = try spawn cell flood a (clone halted) (clone count)
+  let two = try spawn cell flood b (clone halted) (clone count)
+  let three = try spawn cell flood c halted count
+  select { until (monotime () + 5ms) => { } }
+  let beside = spawn coro turns stop timers
+  let first = spawn coro refuse ar (clone stopped)
+  let second = spawn coro refuse br (clone stopped)
+  refuse cr stopped
+  try await first
+  try await second
+  try await beside
+  drop halt
+  var taken = 0
+  for _ in 0..3 { taken = taken + try recv counts }
+  assert try await one == 0 && try await two == 0 && try await three == 0
+  assert taken < (if timers then 100000 else 3000)
+}
+
+fn turns stop wchan int, timers bool = {
+  if timers then {
+    for _ in 0..20 { select { until (monotime () + 1ms) => { } } }
+  } else for _ in 0..200 { yield () }
+  drop stop
+}
+
+fn refuse input rchan T, stopped rchan int = select {
+  recv input v => if let _ = v then panic "accepted" else panic "closed"
+  recv stopped _ => { }
+}
+
+fn flood out wchan T, halted rchan int, count wchan int = {
+  let junk = arr 3 byte
+  var n = 0
+  loop {
+    while sendraw out junk[0..3] None { n = n + 1 }
+    select {
+      recv halted _ => break
+      default => { }
+    }
+  }
+  try send count n
+}
+
 -- Each request shares its doorbell with the wait for its reply, and a
 -- malformed message for a sibling's select comes in between. Half the
 -- time the reply waits until the sibling has dropped the message. Then
@@ -300,6 +446,14 @@ fn main = {
   watch 5
   answers ()
   print " answers"
+  queued ()
+  print " queued"
+  shared ()
+  print " shared"
+  floods Pair { 1, true } false
+  floods Pair { 1, true } true
+  floods 5 false
+  print " floods"
   beside ()
   print " beside"
   packets ()
