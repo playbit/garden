@@ -228,6 +228,7 @@ if [ "${1-}" = pi5 ]; then
           echo "dir /review 0750 65534 65533" >> "$OUT/root.list"
           echo "file /review/type $REPO/_build/kms/type 0444 0 0" >> "$OUT/root.list"
           if [ "${PI5_DEBUG-}" != 1 ]; then
+            echo "dir /metrics 0750 65534 65533" >> "$OUT/root.list"
             echo "file /operator $REPO/_build/kms/local 0700 0 0" >> "$OUT/root.list"
           fi
         fi

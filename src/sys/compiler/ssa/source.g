@@ -5679,7 +5679,7 @@ fn leave_scope f ref Func, s ref Builder, imports ref Imports, t ref types.Table
 -- Borrow the current reader after entering the loop. A
 -- preceding iteration may have replaced a record field.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes view u32 -> str = {
-  f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT) }
+  f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT), move = imports.move }
   if entry == 0 then {
     let word = fault_name tree decl
     if !fits pool word.len then return "literal pool capacity"

@@ -67,6 +67,10 @@ fn run target sys.compiler.input.Target = {
   atomic.access p ssa.AADD input.I32 8 9 10 0
   atomic.access p ssa.ASWAP input.U64 8 9 10 0
   atomic.access p ssa.ACAS input.I16 8 9 10 11
+  arm64.inline_move p 8
+  arm64.inline_move p 16
+  arm64.inline_move p 24
+  arm64.inline_move p 56
   var c = arm64.Copies { }
   arm64.assign c 3 4
   arm64.assign c 4 5

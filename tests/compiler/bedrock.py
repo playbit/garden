@@ -19,6 +19,7 @@ LEAVES = [
     ("mailbox_discard.g", "mailbox_discard x 0 0 0 0"),
     ("mailbox_reach.g", "mailbox_reach x"),
     ("mailbox_handoff.g", "mailbox_handoff x"),
+    ("mailbox_unbind.g", "mailbox_unbind x 0"),
     ("object_release.g", "object_release x 1"),
 ]
 
@@ -29,7 +30,8 @@ def checked(source, call):
     path = DIR / "input.g"
     records = {"clone_install": "Install", "cap_drop": "Drop",
                "object_release": "Release", "mailbox_discard": "Discard",
-               "mailbox_reach": "Reach", "mailbox_handoff": "Handoff"}
+               "mailbox_reach": "Reach", "mailbox_handoff": "Handoff",
+               "mailbox_unbind": "Unbind"}
     record = records.get(call.split()[0])
     setup = f"var x = {record} {{ }}\n  " if record else "let _ = "
     path.write_text(source + "\nfn main = {\n  " + setup + call + "\n}\n")
@@ -73,6 +75,10 @@ def compile_leaves(peer):
     wrong = checked("type Handoff = rec a u64, b int, c u32, d u32, e u32, f u32, g u32, "
                     "h u32, i u32, j u32, k u32, l u32, m u32, n u32\n"
                     "fn mailbox_handoff x ref Handoff = { x.a = 1 }", "mailbox_handoff x")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Unbind = rec a u64, b int, c u32, d u32, e u32, f u32, g u32, "
+                    "h u32, i u32, j u32, k u32, l u32, m u32, n u32\n"
+                    "fn mailbox_unbind x ref Unbind, kind u32 = { x.d = kind }", "mailbox_unbind x 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
@@ -139,6 +145,8 @@ def inspect_record(ops, name, start, restore):
         expected = [0, 8, 20, 20, 24, 24, 24, 24, 24, 28, 32, 36, 36, 40, 40]
     if name == "g_mailbox_handoff":
         expected = [0, 8, 24, 28, 28]
+    if name == "g_mailbox_unbind":
+        expected = [0, 0, 8, 16, 32, 40, 40]
     assert sorted(stores) == expected, stores
 
 
@@ -161,7 +169,7 @@ def inspect(elf, name):
         save = ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"]
         restore = ["ldr x29, [sp]", "ldr x30, [sp, #8]", "add sp, sp, #16", "ret"]
     if name in ("g_clone_install", "g_cap_drop", "g_object_release", "g_mailbox_discard",
-                "g_mailbox_reach", "g_mailbox_handoff"):
+                "g_mailbox_reach", "g_mailbox_handoff", "g_mailbox_unbind"):
         inspect_record(ops, name, len(save), restore)
         frame = [op for op in frame if "[x8" not in op]
     assert frame == save + restore * ops.count("ret"), ops
@@ -172,7 +180,7 @@ def inspect_frame(elf, name, limit, expected, tail=None):
     # Check the linked call sites against the static frame reports.
     # Invariant failures terminate the trial and never return.
     ops = instructions(elf, name, tail)
-    if name == "memset":
+    if name in ("memset", "memcpy"):
         assert not any("sp" in op for op in ops)
         size = 0
     else:
@@ -185,7 +193,7 @@ def inspect_frame(elf, name, limit, expected, tail=None):
         assert len(jumps) == 1 and ops[jumps[0] - 1] == f"ldp x29, x30, [sp], #{size}", ops
     assert not any(op.split()[0] in ("br", "blr") for op in ops)
     calls = [op.split("<")[-1].strip(">") for op in ops if op.startswith("bl ")]
-    if elf.name in ("reserve", "release", "discard", "reach"):
+    if elf.name in ("reserve", "release", "discard", "reach", "unbind"):
         calls = [c for c in calls if c not in ("finish", "bug", "bedrock_die", "share_bug")]
     else:
         if name.startswith("shell_"):
@@ -261,6 +269,14 @@ def compare(name):
         inspect_frame(elf, "share_sub", 16, [])
         inspect_frame(elf, "object_release", 16, [])
         inspect(elf, "g_mailbox_discard")
+    elif name == "unbind":
+        inspect_frame(elf, "c_unbind", 112, ["memcpy", "share_sub", "object_release"])
+        inspect_frame(elf, "shell_unbind", 192,
+                      ["g_mailbox_unbind", "object_release", "memcpy", "share_sub"])
+        inspect_frame(elf, "memcpy", 0, [])
+        inspect_frame(elf, "share_sub", 16, [])
+        inspect_frame(elf, "object_release", 16, [])
+        inspect(elf, "g_mailbox_unbind")
     elif name == "clone":
         inspect(elf, "c_clone_rights")
         inspect(elf, "g_clone_rights")
@@ -306,6 +322,8 @@ def compare(name):
         labels = ["buffered ", "cascade ", "orphan ", "kept "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
+    if name == "unbind":
+        labels = ["single ", "full "]
     assert [g[0] for g in groups] == labels
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
@@ -324,7 +342,7 @@ def run():
             _, _, kind, held, request, allowed = map(int, line.split())
             print(f"{{ {kind}u, {held}u, {request}ULL, {allowed} }},", file=out)
     test.session(compile_leaves)
-    trials = ("clone", "lookup", "clone_check", "reserve", "release", "discard", "reach")
+    trials = ("clone", "lookup", "clone_check", "reserve", "release", "discard", "reach", "unbind")
     subprocess.run(["gmake", "-f", "Makefile", "-f", "tests/compiler/bedrock.mk",
                     *(DIR / (name + ".cpio") for name in trials)], check=True)
     for name in trials:

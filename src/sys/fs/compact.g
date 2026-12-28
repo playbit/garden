@@ -34,11 +34,12 @@ fn include seen view u64, i int -> bool = {
 fn parents ctx slice resolver.Stamp -> buffer std.fs.Token = {
   var seen = arr group_wire.WORDS u64
   var tips = buffer std.fs.Token
+  var next = publication.groups.len - 1
   for k in 0..ctx.len {
-    let n = ctx.len - 1 - k
-    let s = ctx[n]
-    let i = if resolver.same s publication.groups[n].edit.stamp then n else resolver.groupof publication.groups s
+    let s = ctx[ctx.len - 1 - k]
+    let i = resolver.groupnear publication.groups s next (-1)
     assert i >= 0
+    next = i - 1
     if include seen i then push tips (publication.token s)
   }
   tips
