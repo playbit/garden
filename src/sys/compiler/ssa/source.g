@@ -2103,7 +2103,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           let item = instance.outer t inferred[id]
           if int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
             let count = int t.layouts[int item.plain].parts
-            let start = part_stacks scopes[0..open] count active need
+            let start = stack_run count active need
             if start == 0 then return "await stack capacity"
             targets[id] = start
           }
@@ -4339,6 +4339,19 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
   ""
 }
 
+-- Store a new value over an old one. The parts of a tuple are copied to the
+-- places that the old value has.
+fn replace_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, dst int, value int, size int -> bool = {
+  var src = value
+  if int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
+    let desc = int imports.descriptors[int item.plain]
+    put s value
+    if desc < layout.FIRST || !aggregate.copy_parts f s imports.table imports.tuple_part imports.clear imports.move 0 desc 0 dst then return false
+    src = take s
+  }
+  aggregate.transfer_bytes f s dst src size imports.clear imports.move
+}
+
 -- A store evaluates the value before the index and the base.
 -- Once an application path returns, skip its remaining operands
 -- and statements. Only an open branch or loop can resume control.
@@ -4407,7 +4420,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         let old = aggregate.slot f s size
         if !aggregate.transfer_bytes f s old addr size imports.clear imports.move || !release_value f s imports tree t item old then return "owner release capacity"
       } else if !release_fields f s imports tree t local addr s.path.slots[local + input.LOCALS] then return "owner release capacity"
-      if !aggregate.transfer_bytes f s addr value size imports.clear imports.move then return "owner assignment capacity"
+      if !replace_value f s imports t item addr value size then return "owner assignment capacity"
       if target.kind != types.Ref then retain f s imports local item.plain
       return ""
     }
@@ -4424,7 +4437,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       if target.kind == types.Ref then {
         if !release_value f s imports tree t item addr then return "owner release capacity"
       } else if !release_fields f s imports tree t local addr s.path.slots[local + input.LOCALS] then return "owner release capacity"
-      if !aggregate.transfer_bytes f s addr saved size imports.clear imports.move then return "owner assignment capacity"
+      if !replace_value f s imports t item addr saved size then return "owner assignment capacity"
       if target.kind != types.Ref then retain f s imports local item.plain
       return ""
     }
@@ -4456,11 +4469,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     }
     base = s.path.slots[local]
     if int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
-      let desc = int imports.descriptors[int item.plain]
-      put s value
-      if desc < layout.FIRST || !aggregate.copy_parts f s imports.table imports.tuple_part imports.clear imports.move 0 desc 0 base then return "tuple assignment capacity"
-      let copied = take s
-      if !aggregate.transfer_bytes f s base copied (int t.layouts[int item.plain].size) imports.clear imports.move then return "tuple assignment capacity"
+      if !replace_value f s imports t item base value (int t.layouts[int item.plain].size) then return "tuple assignment capacity"
       return ""
     }
   } else {

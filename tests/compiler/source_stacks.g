@@ -7,6 +7,7 @@ fn main = {
     optional i
     awaited i
     picked i
+    replaced i
   }
   print "source stacks\n"
 }
@@ -177,4 +178,30 @@ fn awaited n int = {
   let f = row 92
   assert is p n && q == n && is r (n + 1) && is s (n + 2) && is (try c) (n + 3)
   assert is d 90 && is e[0..8] 91 && is f 92 && g + h == 188
+}
+
+fn ported n int -> rchan int, arr int = {
+  let tx, rx = channel int 1
+  let _ = send tx n
+  rx, row n
+}
+
+fn put p ref T, v T = { p = v }
+
+-- A replaced tuple keeps its places, also one that owns a handle.
+fn replaced n int = {
+  let i = spawn coro ported n
+  let j = spawn coro ported (n + 1)
+  let k = spawn coro ported (n + 2)
+  var a = await i
+  var b = await j
+  a = await k
+  let l = spawn coro ported (n + 3)
+  put (ref b) (await l)
+  let c = both_rows 90
+  let d = row 91
+  let p, x = try a
+  let q, y = try b
+  assert try recv p == n + 2 && is x (n + 2) && try recv q == n + 3 && is y (n + 3)
+  assert c == 90 && is d 91
 }
