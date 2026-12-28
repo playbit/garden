@@ -51,7 +51,7 @@ def wrap(symbols, native, out, objects):
         real = [f"--redefine-sym={s}=__real_{s}" for s in symbols if s in defined]
         if real:
             missing.difference_update(defined)
-            renamed = out / Path(path).name
+            renamed = out / f"{len(manifest)}-{Path(path).name}"
             subprocess.run([objcopy, *real, path, renamed], check=True)
             path = renamed
         manifest.append(path)

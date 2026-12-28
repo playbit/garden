@@ -42,7 +42,7 @@ class Clipboard:
                               capture_output=True, text=True, check=True, timeout=45)
 
     def run_client(self, instance, program):
-        # Use the same compiler, freestanding runtime and flags as every G cell.
+        # Use the runtime and target of every G cell.
         # Each producer exits after PUBLISH has completed. Its consumer reads the
         # actual eager bytes from the service in a different process.
         (self.source / "tests/cliptext.g").write_text(program)

@@ -1370,7 +1370,7 @@ NOTO := $(B)/noto
 .PHONY: noto
 noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 
-$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py $(SRC_TREE) $(B)/app.env $(B)/system-assets
+$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py $(SRC_TREE) $(G_TOOLS) $(B)/app.env $(B)/system-assets | $(G_VM)
 	@python3 tests/installed-blobs/build.py $@ $<
 
 $(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(G_TOOLS) | $(G_VM)
