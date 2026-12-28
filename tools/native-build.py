@@ -213,7 +213,7 @@ def main():
     parser.add_argument("--inputs", type=Path, default=Path("_build/native"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4, help="compiler cells at once, 1 to 16")
-    parser.add_argument("--memory", type=int, help="the VM's MiB, 1536 for each job and at least 2048 if not given")
+    parser.add_argument("--memory", type=int, help="the VM's MiB, 2048 for each job if not given")
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
     parser.add_argument("--image", type=Path, default=SEED / "image.cpio", help="another compiler image, for its tests")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
@@ -236,8 +236,8 @@ def main():
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
         if not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
-        # Home's programs take up to 1 GiB each. Memory the guest leaves alone costs the Mac nothing.
-        args.memory = args.memory or max(2048, 1536 * args.jobs)
+        # Home alone needs over 1536. Memory the guest leaves alone costs the Mac nothing.
+        args.memory = args.memory or 2048 * args.jobs
         batch = Batch(args)
         batch.run()
     except (Failure, OSError) as error:
