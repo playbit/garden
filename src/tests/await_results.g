@@ -44,7 +44,7 @@ fn main = {
   for i in 0..TURNS { ended i }
   for i in 0..TURNS { races i }
   print "await_results: races\n"
-  for i in 0..TURNS { crowded i 40 }
+  for i in 0..TURNS { crowded i }
   print "await_results: crowded\n"
   print "await_results: ok\n"
 }
@@ -348,16 +348,34 @@ fn owners n int = {
   if let _ = recv rx then panic "closed"
 }
 
--- Await while others hold depth stacks, so the result lies on a high one.
-fn crowded n int, depth int = {
-  let own = fill depth
-  if depth > 0 then crowded n (depth - 1) else {
-    let t = spawn coro later n 1
-    let xs = try await t
-    scribble ()
-    assert holds xs[0..8] n
-  }
-  assert holds own[0..8] depth
+-- Holds five stacks for some turns.
+fn keep n int -> bool = {
+  let a = fill n
+  let b = fill (n + 1)
+  let c = fill (n + 2)
+  let d = fill (n + 3)
+  let e = fill (n + 4)
+  for _ in 0..3 { yield () }
+  holds a[0..8] n && holds b[0..8] (n + 1) && holds c[0..8] (n + 2) && holds d[0..8] (n + 3) && holds e[0..8] (n + 4)
+}
+
+-- Others hold 40 stacks, so the result lies on a high one.
+fn crowded n int = {
+  let a = spawn coro keep 0
+  let b = spawn coro keep 10
+  let c = spawn coro keep 20
+  let d = spawn coro keep 30
+  let e = spawn coro keep 40
+  let f = spawn coro keep 50
+  let g = spawn coro keep 60
+  let h = spawn coro keep 70
+  yield ()
+  let t = spawn coro now n
+  let xs = try await t
+  scribble ()
+  assert holds xs[0..8] n
+  assert try await a && try await b && try await c && try await d
+  assert try await e && try await f && try await g && try await h
 }
 
 fn discarded n int = {
