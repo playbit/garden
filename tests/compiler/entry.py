@@ -19,8 +19,8 @@ import test
 
 
 # The checked stream has the C compiler's stack releases. Native G gives a
-# stack back earlier, so these differ from their control. All but guest run
-# here. The driver's compiler cell has its compile function, and runs.
+# stack back earlier, so these differ from their control. All but guest run.
+# Its compile function runs in rebuild's image.
 RELEASES = set("""
     arg_hold arg_set arr_try array_clone array_params array_receive_loop array_recv array_ref array_ref_copy
     array_select array_send buffer_param buffer_record buffer_ref_copy build_arr build_buffer build_lend_some
@@ -2518,17 +2518,33 @@ fn main = {
         # Run the source-built driver and its per-request compiler cell.
         driver = home / "driver.bin"
         driver.write_bytes(images["driver", profiles[0][0]])
-        worker = home / "rebuild.bin"
-        worker.write_bytes(images["rebuild", profiles[0][0]])
 
         def rebuild(peer):
             for target, sdk, page in profiles:
                 binary = linker.link(peer, target, cases["hello"][1], sdk, page)
                 assert binary == expected["hello", target]
 
-        test.session(rebuild, parent=driver, batch=True, selection=catalog.selection(driver, worker))
-        del source_cases["driver"], source_cases["rebuild"]
+        test.session(rebuild, parent=driver, batch=True)
+        del source_cases["driver"]
         print("source-built driver linked hello on both profiles")
+        # A cell of this image compiles a whole program for each request.
+        worker = home / "rebuild.bin"
+        worker.write_bytes(images["rebuild", profiles[0][0]])
+        parent = Path("_build/tests/compiler/bootstrap.g.bin")
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", parent, "--bind",
+                                          f"tests.compiler.rebuild.main={worker}", "--fixture", worker], text=True)
+
+        def recompile(peer):
+            body = cases["hello"][1]
+            for target, sdk, page in profiles:
+                sizes = struct.pack("<III56x", len(body), len(page), len(sdk))
+                request = target + bytes([1, 0]) + sizes + body + page + sdk
+                assert test.exchange(peer, request, linker.PROGRAM_MAX) == expected["hello", target]
+
+        log = test.session(recompile, parent=parent, batch=True, selection=choice.strip())
+        assert log.count(f"/garden/{worker}".encode()) == len(profiles), log[-1800:]
+        del source_cases["rebuild"]
+        print("source-built compiler cell built hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = home / "job_caller.bin"
         caller.write_bytes(images["job_caller", profiles[0][0]])
@@ -2544,8 +2560,8 @@ fn main = {
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
-        # The guest compiler itself needs a Source job. Its compile function
-        # ran above. Exercise its reply path with a peer.
+        # The guest compiler itself needs a Source job, so its image is not
+        # run. Exercise its reply path with a peer.
         del cases["guest"]
         packets = home / "packets.bin"
         packets.write_bytes(images["compiler.packets", profiles[0][0]])

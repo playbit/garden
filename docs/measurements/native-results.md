@@ -9,7 +9,8 @@ function returned.
 
 *Before* is main at `d33b36613` with this entry's test programs, *after* the
 branch at `5625241f3`. Merging [one copy for a written
-argument](one-argument-copy.md) afterwards changed none of the counts. Both are built by the native compiler, which
+argument](one-argument-copy.md) afterwards changed none of the counts.
+Both are built by the native compiler, which
 was itself built through the C path. Everything ran on an M4 Pro Mac mini
 (Mac16,11, 14 cores, macOS 27.2) with Garden's Linux 7.3.3 guest and no
 nesting. Other work ran on the machine, so times are the least of all rounds
@@ -106,12 +107,14 @@ The least of four rounds, in milliseconds:
 ## Run it again
 
 ```sh
-python3 -B tests/compiler/build.py tests.live_bench.main tests.result_stacks.main
-./run.sh incognito=1 _build/native/programs/tests.live_bench.main.bin
-./run.sh incognito=1 _build/native/programs/tests.result_stacks.main.bin
+gmake native-seed
+python3 tools/native-build.py --tree src --out _build/programs tests.live_bench.main tests.result_stacks.main
+./run.sh incognito=1 _build/programs/tests.live_bench.main.bin
+./run.sh incognito=1 _build/programs/tests.result_stacks.main.bin
 ```
 
-For *before*, copy `src/tests/live_bench.g` into a checkout of `d33b36613`.
+For *before*, copy `src/tests/live_bench.g` into a checkout of `d33b36613`
+and build with its `tests/compiler/build.py`.
 The counts are from a scratch build whose `app_*` functions in
 `lang/native/stack.c` counted claims, takeovers and copies, and printed them
 as the cell ended.

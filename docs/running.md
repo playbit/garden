@@ -2579,7 +2579,7 @@ each child receives in its first message. Where the checked-stream control
 supports the program, compare complete flat images including program identity
 for Mac and web. The control has the C compiler's stack releases, so the
 programs named in `RELEASES` must differ from it and are checked by running
-the Mac image. Run both profiles in a disposable Mac instance with their matching
+the Mac image. The image of `tests.compiler.guest.main` is not run. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed
@@ -2613,8 +2613,8 @@ record containing a Memory and its mapped view, read the view and check
 replacement of a live owner before passing its successor to a helper.
 Start the source-built compiler job worker with Memory and a reply
 channel in its first message. Check the mapping, reply and both exits.
-Bind the source-built compiler cell to the source-built driver and compare
-the images it links for both profiles. Exercise a mailbox reply with a short
+Give the source-built compiler cell, `tests.compiler.rebuild.main`, a whole
+program and compare the images it returns for both profiles. Exercise a mailbox reply with a short
 record string and a read-only Memory clone against the packet receiver on
 Mac.
 In `tests.entry.worker`, receive a record with two endpoints. Drop
