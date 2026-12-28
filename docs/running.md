@@ -3487,7 +3487,9 @@ gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```
 
-The full run checks C and G callers, a P-256 chain with a cross-signed root,
+The full run checks C and G callers, a connection made while the guest's
+network is held back past the handshake timeout ([fixture](../tests/network/hold-link.c)),
+a P-256 chain with a cross-signed root,
 a P-384 chain, Ed25519 certificates,
 rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
 wildcard and an expired leaf,

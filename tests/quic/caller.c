@@ -613,6 +613,9 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (CASE("streams")) {
         streams(conn, s);
     } else if (CASE("disconnect") || CASE("restart") || CASE("restartlong") || CASE("cleanup")) {
+        /* The peer resets or closes on this byte. A clock from the caller's
+         * start would count the wait for the host's network too. */
+        uint64_t announced = cell_ticks();
         EXPECT(write_bytes(s, 0, 1) == QUIC_OK, "announce stream");
         uint32_t r;
         do {
@@ -625,7 +628,7 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         if (CASE("restart") || CASE("restartlong"))
             EXPECT(
-                deadline - cell_ticks() > 35 * cell_ticks_per_second(), "prompt stateless reset");
+                cell_ticks() - announced < 5 * cell_ticks_per_second(), "prompt stateless reset");
         EXPECT(r == QUIC_LOST, "connection loss");
         release(s);
     } else {

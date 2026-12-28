@@ -374,9 +374,16 @@ fn preserve connections ref arr 4 Connection, c int, s int = {
 
 -- A first flight written before the address is there is lost and sent again
 -- a second later. Nothing is written until the device has a route.
+-- On the Mac the host builds its NAT network after the VM starts, which
+-- took 9 s on a loaded one, and the DHCP task's DISCOVERs then go out at 0,
+-- 1, 3, 7 and 15 s. So until ROUTE_WAIT from the provider's start no
+-- connection or lookup ends for want of a route. A route starts their five
+-- seconds. After that wait, each has five seconds from its request.
+const ROUTE_WAIT Duration = 30sec
+
 -- Keep the queued incoming streams for ACCEPT. The peer may
 -- have sent its control stream in the same flight as CLOSE.
-fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed bool, events wchan Event -> opt MonoTime = {
+fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed bool, routeby MonoTime, events wchan Event -> opt MonoTime = {
   let now = monotime ()
   var next = retrydeadline now
   for c in 0..4 {
@@ -389,7 +396,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
       var wait = 0
       if routed then {
         if flush connections g c now then next = earlier next (now + 1ms)
-      } else wait = transport.held states[c] now
+      } else wait = transport.held states[c] now routeby
       let status = transport.status states[c]
       if status != quic.Again then {
         if let out = connections[c].pending then {
@@ -645,9 +652,16 @@ fn dnsfinish lookup ref Lookup, connections ref arr 4 Connection, ip arr 4 byte 
   lookup.expires = 0
 }
 
+-- The first route. What waited for it gets its five seconds from now.
+fn unhold lookup ref Lookup, connections ref arr 4 Connection = {
+  let now = monotime ()
+  for c in 0..4 { if connections[c].live then std.quic.transport.unheld states[c] now }
+  if lookup.expires != 0 then lookup.expires = now + 5sec
+}
+
 -- Start the oldest remaining name. A failed route request frees all its
 -- callers, so there can be at most four attempts in this turn.
-fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.device.Grants, next opt MonoTime -> opt MonoTime = {
+fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.device.Grants, routed bool, routeby MonoTime, next opt MonoTime -> opt MonoTime = {
   use std.quic.device
   if lookup.count == 0 then return next
   let now = monotime ()
@@ -663,6 +677,7 @@ fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.d
       lookup.query = std.quic.dns.question lookup.name id true
       lookup.retry = now
       lookup.expires = now + 5sec
+      if !routed && routeby > lookup.expires then lookup.expires = routeby
     }
   }
   if lookup.count == 0 then return next
@@ -738,6 +753,7 @@ fn main boot rchan std.quic.device.Grants = {
   var burst = 0
   try std.quic.device.route g
   var routed = false
+  let routeby = monotime () + ROUTE_WAIT
   var connections = arr 4 Connection
   var lookup = Lookup { }
   loop {
@@ -745,8 +761,8 @@ fn main boot rchan std.quic.device.Grants = {
       burst = 0
       yield ()
     }
-    let transportdue = pump connections g routed (clone events)
-    let next = dnspump lookup connections g transportdue
+    let transportdue = pump connections g routed routeby (clone events)
+    let next = dnspump lookup connections g routed routeby transportdue
     if calls[0] then { } else {
       var live = lookup.count != 0 || count != 0
       for c in 0..4 { live = live || connections[c].live }
@@ -762,6 +778,7 @@ fn main boot rchan std.quic.device.Grants = {
       recv g.packets message => {
         let pkt = try message
         if pkt.len == 8 && load u16 pkt 0 == 3 then {
+          if !routed then unhold lookup connections
           routed = true
           std.blit resolver.ip pkt[4..8]
         } else incoming lookup connections pkt

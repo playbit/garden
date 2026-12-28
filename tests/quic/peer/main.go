@@ -111,7 +111,18 @@ func run(test, alpn, provider, address, mac string) error {
 	go func() {
 		peer <- serve(ctx, l, test, restart)
 	}()
-	cmd := exec.CommandContext(ctx, "./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac="+mac, provider, filepath.Join(dir, "caller.bin"))
+	caller := filepath.Join(dir, "caller.bin")
+	cmd := exec.CommandContext(ctx, "./run.sh", "incognito=1", "quic=0", "quic_client=1", "mac="+mac, provider, caller)
+	// The late case boots the image that holds back DHCP until a byte comes
+	// on the peer port, which is a Mac that is still building its NAT network.
+	// The socket's path is relative, to fit sun_path.
+	link := ""
+	if test == "late" {
+		link = filepath.Join(dir, "link.sock")
+		cmd = exec.CommandContext(ctx, "_build/vzrun", "_build/linux/Image", "_build/offline-network.cpio",
+			"console=hvc0 share=garden driver_async_probe=virtio-pci quic=0 quic_client=1 first=2 -- /garden/"+provider+" /garden/"+caller+" /garden/_build/apps/init.bin",
+			"2048", "4", "share=.", "disk=_build/store.img", "incognito=1", "network=1", "mac="+mac, "peer="+link)
+	}
 	log, err := os.CreateTemp("_build", "quic-"+test+"-*.log")
 	if err != nil {
 		return err
@@ -119,7 +130,11 @@ func run(test, alpn, provider, address, mac string) error {
 	defer log.Close()
 	fmt.Printf("quic %s: %s, %s, guest console %s\n", test, alpn, sock.LocalAddr(), log.Name())
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Run(); err != nil {
+	boot := cmd.Run
+	if link != "" {
+		boot = func() error { return bootLate(cmd, log.Name(), link) }
+	}
+	if err := boot(); err != nil {
 		return fmt.Errorf("Garden: %w (console %s)", err, log.Name())
 	}
 	if _, err := log.Seek(0, 0); err != nil {
@@ -180,8 +195,48 @@ func run(test, alpn, provider, address, mac string) error {
 	return nil
 }
 
+// Holds the guest's network back for longer than a handshake's five seconds,
+// counted from the caller's start. A guest that gives up first powers off,
+// and its console says why.
+func bootLate(cmd *exec.Cmd, console, link string) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	started := regexp.MustCompile(`caller\.bin, .*started by cell`)
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(20 * time.Millisecond):
+		}
+		out, err := os.ReadFile(console)
+		if err != nil {
+			return errors.Join(err, cmd.Process.Kill(), <-done)
+		}
+		if started.Match(out) {
+			break
+		}
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(7 * time.Second):
+	}
+	conn, err := net.Dial("unix", link)
+	if err != nil {
+		return errors.Join(err, cmd.Process.Kill(), <-done)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte{1}); err != nil {
+		return errors.Join(err, cmd.Process.Kill(), <-done)
+	}
+	return <-done
+}
+
 func main() {
-	test := flag.String("case", "all", "echo, gecho, p256, p384, ed25519, pin, pinca, bulk, stream, upload, mixed, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
+	test := flag.String("case", "all", "echo, late, gecho, p256, p384, ed25519, pin, pinca, bulk, stream, upload, mixed, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
 	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -222,7 +277,7 @@ func main() {
 		fmt.Println("quic pqc: PASS")
 		return
 	}
-	tests := []string{"echo", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "stream", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
+	tests := []string{"echo", "late", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "stream", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
 	if *test == "upload" || *test == "mixed" {
 		tests = []string{*test}
 	}
