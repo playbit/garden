@@ -1,7 +1,8 @@
 # Native G program size, M5 Max
 
-A faster loop for the slices of copied elements added 1,552 B to `sys.fs`,
-1,104 B each to Home and Home drawings and 752 B to `sys.ap`.
+A faster loop for the slices of copied elements added 1,104 B each to Home
+and Home drawings and 752 B to `sys.ap`. With a change to its resolver,
+`sys.fs` grew by 1,552 B.
 
 - [Dec 27, copies of buffers whose elements keep slices](../native-slice-copies.md#code-size)
 

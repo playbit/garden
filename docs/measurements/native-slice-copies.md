@@ -4,8 +4,9 @@
 348 ms, where it took 607 ms.** The C path's service went from 303 to
 194 ms. Almost all of it comes from a resolver that no longer copies the
 heads of a project for every save. In native G assigning such a buffer now
-takes 44 to 68 % of the time and a push 83 %. A copy generated for each type
-would save 2 % more of the open at best, and is not worth its size.
+takes 44 to 68 % of the time and a push 83 %. A copy written for one type saved
+2 % of the open, less than the boots differ among themselves. Generating one for
+each type is not worth its size.
 
 ## The open
 
@@ -19,7 +20,8 @@ boot. Medians and ranges of nine boots of each service, turn and turn about.
 
 On the version before the last merge of main, nine boots had 562 ms before,
 338 ms with the resolver's change alone and 339 ms with the runtime's and a
-push that cleared less, which was dropped. In a round of five the runtime's change alone went from 557 to 500 ms.
+push that cleared less, which was dropped. In a round of five the runtime's
+change alone went from 557 to 500 ms.
 
 **The resolver.** Each save superseded one head of its file. `candidate` in
 [resolver.g](../../src/sys/fs/resolver.g) dropped it by pushing every other
