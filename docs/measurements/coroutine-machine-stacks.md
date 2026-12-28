@@ -83,23 +83,23 @@ need another.
 
 ## Scheduling
 
-Eight boots of each build, turn about, five rounds in each. The figures are
+Twelve boots of each build, turn about, five rounds in each. The figures are
 the median of the boots' medians, with their range.
 
 | Per operation | Before | After |
 |---|---:|---:|
-| Spawn and await a small coroutine | 55.7 ns (52.5–80.1) | 60.8 ns (52.8–85.1) |
-| The same for a deep one | 2,360 ns (2,346–2,374) | 2,362 ns (2,354–3,198) |
-| Switch | 11.4 ns (11.0–13.0) | 11.4 ns (10.9–11.4) |
-| Scrubbed small coroutine, in a program with a deep one | 3,562 ns (3,455–3,686) | 925 ns (899–1,369) |
+| Spawn and await a small coroutine | 50.8 ns (49.4–52.2) | 51.7 ns (50.7–52.8) |
+| The same for a deep one | 2,316 ns (2,287–2,344) | 2,306 ns (2,262–2,335) |
+| Switch | 10.7 ns (10.6–11.2) | 10.9 ns (10.6–11.2) |
+| Scrubbed small coroutine, in a program with a deep one | 3,452 ns (3,334–3,595) | 884 ns (864–911) |
 
-A scrubbed coroutine's whole stack is erased when it ends, so that cost
-follows the size. The spawn medians differ by less than their ranges.
+A small spawn was slower in 10 of the 12 pairs, by 0.75 ns in the median. A
+switch was slower in 5 of 12. A scrubbed coroutine's whole stack is erased
+when it ends, so that cost follows the size.
 
-`tests/hello` took 1,342 ns (1,309–1,426) for a synchronous round trip before
-and 1,352 ns (1,309–1,372) after, and 6 ns batched both times. Those
-eight pairs ran an earlier version of the change, which differed only in
-what a spawn did after memory was refused.
+Eight pairs of `tests/hello` measured 1,185.5 → 1,184 ns for a synchronous
+round trip and 6 → 6 ns batched, medians. It is a C program without native
+coroutines.
 
 ## Generated code and the compiler
 
@@ -118,10 +118,11 @@ before and 12.8 to 14.5 s after, three times each.
 
 An Apple M4 Pro with 14 CPUs, macOS 27.2 and 16 KiB pages. The Garden VM
 had Linux 7.3.3 with 4 KiB pages, four vCPUs and 2,048 MiB, with EL0 cells.
-CI used the same Mac, with a load average of 70 to 90, so small time
-differences are not evidence. The memory figures are counts and do not
-depend on load. "Before" was main at `4040ff61b` for the times and
-`110805239` for the program sizes.
+The scheduling and hello times were taken with
+no CI job running. CI shared the Mac during the rest, so the build times show
+no more than that they are alike. The memory figures are counts. "Before" is
+main at `110805239` for the program sizes and the scheduling, and
+`c6b0173b9` for `tests/hello`.
 
 Home was idle with one drawing folder open and no client windows. Creating a
 drawing fails in a natively built Home, before this change too, so no figure
