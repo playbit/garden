@@ -553,6 +553,9 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("quic caller: PASS classical\n");
         cell_exit(0);
     }
+    /* No server the harness controls has the name, so LOST is all this can
+     * ask for. It shows that the lookup still waited when the network was
+     * released, not that the route then served it. */
     if (CASE("latename")) {
         EXPECT(
             connect_peer(
