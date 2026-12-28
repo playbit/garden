@@ -53,7 +53,7 @@ fn idle f ref Func, s ref Builder, symbol int, dead u64 -> bool = {
   var first = 0
   while dead >> u64 first & 1 == 0 { first = first + 1 }
   put s (address f s s.places first)
-  put s (literal f s (int (dead >> u64 first)))
+  put s (literal f s (source.literal_bits (dead >> u64 first) false))
   invoke f s symbol 2 input.UNIT
 }
 

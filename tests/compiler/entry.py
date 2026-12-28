@@ -2349,6 +2349,11 @@ fn main = {
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
+        # One call gives all 64 stacks back.
+        ("all_stacks", "fn fill n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                       "fn main = for i in 0..3 { if i >= 0 then { print i; continue }; " +
+                       "; ".join(f"let a{i} = fill {i}" for i in range(64)) + "; assert 0 < " +
+                       " + ".join(f"a{i}[0]" for i in range(64)) + " }"),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         *tasks,
     ]:
@@ -2559,7 +2564,7 @@ fn main = {
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
-                          "one_stack": b"one stack\n",
+                          "one_stack": b"one stack\n", "all_stacks": b"012",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",

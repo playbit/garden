@@ -18,6 +18,8 @@ fn one n int = {
   assert a[7] == n + 7
 }
 
+fn with n int, body (fn int -> int) -> int = body n
+
 fn main = {
   let close, gate = channel int
   var all = buffer task int
@@ -37,6 +39,15 @@ fn main = {
     assert b.len == 9
   }
   for i in 0..20 { one i }
+  for i in 0..20 {
+    let r = with i { x =>
+      let b = fill x
+      if x % 2 == 0 then return b[0]
+      b[1]
+    }
+    let c = fill 3
+    assert r == i + i % 2 && c[0] == 3
+  }
   let last = if (third 1).len == 8 then { let c = third 2; c[0] } else 0
   assert last == 2 && (third 3)[1] == 4
   print "one stack\n"
