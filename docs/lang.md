@@ -355,7 +355,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 - **Global.** `global name T` optionally takes `= expr`. Each cell has its own
   storage. Initializers of reachable globals run after persistent roots open
   and before entry, in the [program's order](#reading-and-checking), or as
-  written for a program in a single file. A global starts at its zero value.
+  written for a standalone `.g` text. A global starts at its zero value.
   An earlier initializer may read or write it. Its own then replaces what is
   there, and a handle stored there early stays open until the cell ends.
   An initializer may start a coroutine but cannot suspend.
