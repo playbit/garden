@@ -2249,12 +2249,14 @@ flowchart LR
   its channels and its deadline. It runs the `until` case no sooner than
   `t`. It runs it later by what the host takes to wake a cell
   ([measured](measurements/wait-deadline.md)) and by what the cell's other
-  coroutines take: the scheduler reads the clock after each `WAIT`, at each
-  `yield ()` and when it hands out events without waiting. Between two
-  coroutines that keep one another running a program cannot count on a
-  reading. The C backend makes none, and native G one in 64 turns
-  ([measured](measurements/native-turns.md)). Such a pair calls
-  `yield ()` if a timer beside it matters. Selects found due
+  coroutines take. The scheduler reads the clock after each `WAIT` and at
+  each `yield ()`. While others keep the cell busy a program can count on
+  no more. Native G reads it once in 64 turns, so a timer beside a
+  coroutine that reads a stream without a pause can come some milliseconds
+  late ([measured](measurements/native-turns.md)). The C backend reads it
+  when it hands out events without waiting, and never between two
+  coroutines that keep one another running. A coroutine that keeps its cell
+  busy calls `yield ()` if a timer beside it matters. Selects found due
   at one reading run in the order of their deadlines. A cell with a
   coroutine waiting until a deadline is not deadlocked.
 - **No deadline.** `until None` leaves the cell's wait untimed. An empty
@@ -2309,9 +2311,10 @@ interleaving other coroutines’ output in the same cell.
 
 A coroutine reading from another cell may find a message each time it
 asks. A `recv` then still lets the coroutines that are ready run first,
-once for each message, and so does a `select` without `default` whose last
-case has the message. Native G does the same for every case of such a
-`select`. The C backend does not, so there a busy channel written before
+once for each message, or once for each batch of at most 16 that
+`std.mailbox.prefetch` has fetched. So does a `select` without `default`
+whose last case has the message. Native G does the same for every case of
+such a `select`. The C backend does not, so there a busy channel written before
 another case can keep the other coroutines waiting. A `select` with a
 `default` never suspends, and a `send` with room at the receiver need not.
 A loop of only those calls `yield ()`. The same goes for two coroutines

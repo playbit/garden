@@ -51,9 +51,9 @@ each task does in a turn.
 | 256 turns | 1.0 ms | 6.5 ms | 13.5 ms | 74 ns |
 | never | | | | 61 ns |
 
-64 is the choice: it takes back three quarters of the cost, and a timer stays
-within 3 ms with 50 µs of work a turn, where 256 lets it slip most of a frame
-at 60 Hz. A trial that went by the counter register, one reading in 50 µs,
+64 is the choice: it takes back three quarters of the cost, and a timer was at
+most 2.6 ms late with 50 µs of work a turn, where 256 lets it slip most of a
+frame at 60 Hz. That is no bound: a run of the same program in review saw 4.3 ms. A trial that went by the counter register, one reading in 50 µs,
 gave 64 ns and 64 µs. It was not taken: the number of readings would follow
 real time, and a [simulated run](../sim.md) could not repeat itself.
 
