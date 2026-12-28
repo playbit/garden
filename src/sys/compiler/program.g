@@ -1,6 +1,6 @@
 -- Runtime calls run on their caller's stack. The build checks that the
 -- deepest one fits (tools/native-stack.py).
-const RUNTIME_STACK int = 40 * 1024
+const RUNTIME_STACK int = 48 * 1024
 
 -- Checked functions have dense IDs in reach order. Private names use
 -- that order so two namespaces can both define the same bare name.
