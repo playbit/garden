@@ -88,6 +88,10 @@ def regressions():
         ("arity", "fn foo = {}\nfn main = { foo 1 }", None, False),
         ("single", "fn foo x int = {}\nfn main = { foo () }", None, False),
         ("empty", "fn main = { use some\n }", "", False),
+        # The source route has no store of a handle into an element of a buffer.
+        ("handle_element", "type Ends = rec out opt wchan int, count int\nglobal ports buffer Ends\nfn put tx wchan int = {\n"
+                           "  let p = ref ports[0]\n  ports[1].out = Some (clone tx)\n  ports[1] = Ends { out = Some tx }\n  p.count = 3\n}\n"
+                           "fn main = { let tx, rx = channel int 1; let _ = rx; put tx }", "app.main", False),
         ("initializer", "global g int = first ()\nfn first -> int = 1\nfn twice n int, body (fn) = { print n; body (); body () }\n"
                         "fn main = twice g { print 2 }", "app.main", False),
         ("other_program", "fn twice body (fn) = { body (); body () }\nfn other = twice { print 1 }\n"
