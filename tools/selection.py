@@ -61,7 +61,7 @@ def selection(root, programs, fixtures, bindings):
                 raise ValueError(f"{path}: changed program")
             if path not in native:
                 header, *edges = path.with_suffix(".deps").read_text().splitlines()
-                if header.split()[:2] != [code, boot]:
+                if header != f"{code} {boot}":
                     raise ValueError(f"{path}: changed program or boot key")
                 for line in edges:
                     target, digest, name = line.split()

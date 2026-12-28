@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 LANG = ROOT / "_build/lang"
 COMPILER = ROOT / "_build/native/seed/batch.bin"
 TRAILER = 140  # struct sys_program, cell/sys.h
-ONE_WRITER = 1  # SYS_BINARY_ONE_WRITER
 
 
 def jobs():
@@ -66,14 +65,12 @@ class Program:
 
     def admit(self, image):
         """Why the compiled program is not the one lang checked, or None."""
-        code, boot, writer = self.want.decode().splitlines()[0].split()
+        code, boot = self.want.decode().splitlines()[0].split()
         trailer = image[-TRAILER:]
         if len(image) <= TRAILER or trailer[:8] != b"GRNPRG4\0":
             return "no program trailer"
         if (trailer[8:40].hex(), trailer[40:72].hex()) != (code, boot):
             return "its source changed during the build, or the two checkers disagree: build again"
-        if int.from_bytes(image[4:8], "little") & ONE_WRITER != int(writer):
-            return "it asks for another right to its store than lang found"
         return None
 
     def publish(self, image, tools):

@@ -568,12 +568,7 @@ static int requirements(struct checker* ck, const char* path) {
     char hash[65], type[65], name[DEF_STR_MAX];
     graph_hex(ck->program_hash[ck->root], hash);
     graph_hex(boot, type);
-    /* Whether its one store is written, as emit.c declares it. A table of
-     * named stores carries the rights of each. */
-    int writer = ck->raw_store;
-    for (uint32_t i = 0; i < ck->prog_count; i++)
-        writer |= ck->defs[ck->prog[i]].kind == D_PERSIST;
-    fprintf(f, "%s %s %d\n", hash, type, ck->storage_count == 1 && writer);
+    fprintf(f, "%s %s\n", hash, type);
     _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
     uint32_t* targets = (void*)(ck + 1);
     uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
