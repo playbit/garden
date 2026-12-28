@@ -1157,7 +1157,8 @@ has run: a global, an element, what a reference reaches, or a choice between
 places.
 
 The caller also copies any argument but a new value if the callee writes that
-parameter through a view. The copy covers both reasons. `main`, a function that
+parameter through a view. The copy covers both reasons, and lasts until the
+enclosing statement ends. `main`, a function that
 `spawn` also starts and one that a global's initializer calls copy all their
 variable-size parameters onto stacks of their own instead.
 

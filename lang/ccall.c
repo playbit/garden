@@ -36,7 +36,8 @@ static int is_unit(uint32_t t) {
  * converted. A fixed-size value is copied into a temporary of its own, so
  * that a callee reading a parameter after writing through a reference to the
  * same place sees the value it was passed; a variable-size one is copied for
- * the same reason where the call could change it (arg_copy). An argument at a
+ * the same reason where the call could change it or the callee writes it
+ * (arg_copied). An argument at a
  * value parameter is taken by the callee (lang.md 4: a handle passed moves). Blocks are
  * skipped. Returns the count. */
 static uint32_t args_emit(

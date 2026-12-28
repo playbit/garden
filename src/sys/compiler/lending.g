@@ -1,7 +1,8 @@
 -- A call reads a variable-size value where its caller has it. The caller
 -- makes a copy for the call only if the call could change the value there
--- first. lang/roots.c arg_borrows makes the same decision, so that both
--- compilers place the same data stacks (docs/lang.md 3, "Data stacks").
+-- first, or its callee writes it. lang/roots.c arg_copied makes the same
+-- decision, so that both compilers place the same data stacks (docs/lang.md
+-- 3, "Data stacks").
 
 -- Set on the argument's node: its caller copies it. A generic body can
 -- hold the mark for one of its instances only. The others then copy too.

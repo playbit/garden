@@ -28,8 +28,8 @@
 -- that is the argument itself comes back into the var it came from. A copy
 -- is made once every operand has run, so it has what a later one wrote.
 -- A let can still be written through a view. A call with such a view beside
--- the let copies it, and a callee that writes its own parameter through a
--- view keeps a copy, whichever branch of a choice the view is of.
+-- the let copies it, and so does a call whose callee writes the parameter
+-- through a view, whichever branch of a choice the view is of.
 type Row = rec n int, text str
 type Pair = rec first Row, second Row
 global shared Row

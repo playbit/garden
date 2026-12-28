@@ -10,9 +10,12 @@
 -- run: while waiting 4 left 1
 -- run: a task 8, called 8 left 1
 -- run: a handle 4096 9 left 0
+-- run: a block's value lent 5 left 1, its text overwritten left past fifteen bytes
+-- run: 1 2 3 beside 9, 1 2 3 beside 9
 -- A function that writes a parameter through a view gets a value that only
 -- it can see. Its caller makes the one copy, or passes a new value as it is.
--- A task's function copies its own (docs/lang.md 3, "Data stacks").
+-- A task's function copies its own (docs/lang.md 3, "Data stacks"). So is the
+-- value of a call with a block, which its body can name in place.
 type Row = rec n int, xs buffer int
 type Part = rec xs arr 1 int, text str
 type Held = rec memory cap Memory, xs buffer int
@@ -30,6 +33,10 @@ fn both old buffer int, dst view int -> int = {
   saved
 }
 fn mark xs buffer int -> int = {
+  put xs 5
+  xs[0]
+}
+fn mark_view xs view int -> int = {
   put xs 5
   xs[0]
 }
@@ -65,7 +72,25 @@ fn size held Held -> int, int = {
   put held.xs 9
   memsize held.memory, held.xs[0]
 }
+fn kept r ref Row, f (fn int -> int) -> buffer int = {
+  let _ = f 1
+  r.xs
+}
+fn texts f (fn int -> int) -> buffer Part = {
+  let _ = f 1
+  pieces
+}
+fn erase all view Part -> str = {
+  all[0].text = "overwritten"
+  all[0].text
+}
+fn show seen slice int, dst view int = {
+  put dst 9
+  for x in seen { print x " " }
+  print "beside " dst[0]
+}
 global shared buffer int = list 1
+global pieces buffer Part
 fn main = {
   var seven = list 7
   let saved = both seven seven
@@ -103,4 +128,15 @@ fn main = {
   print ", called " (try recv last) " left " part.xs[0] "\n"
   let bytes, n = size Held { try memcreate 4096, list 0 }
   print "a handle " bytes " " n " left 0\n"
+  var row = Row { 1, list 1 }
+  pieces = parts
+  print "a block's value lent " (mark_view (kept (ref row) { it })) " left " row.xs[0]
+  print ", its text " (erase (texts { it })) " left " pieces[0].text "\n"
+  push row.xs 2
+  push row.xs 3
+  var other = list 1
+  show (kept (ref row) { it }) other
+  print ", "
+  show (kept (ref row) { it }) row.xs
+  print "\n"
 }

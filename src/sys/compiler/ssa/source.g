@@ -7478,7 +7478,9 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
       if actual == types.Fixed || counted actual then { let _ = remember catalog t param.a }
       if instance.stack_sequence actual || actual == types.Bound && sequence_ref t (instance.outer t inferred[int arg]) then {
         let operand = types.operand tree arg
-        if operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
+        if copied_argument tree t inferred arg 0 true then {
+          if !sequence_source tree t inferred targets writes arg then return "unsupported copied argument"
+        } else if operand.kind == parse.Name then push writes Write { arg, SEQUENCE_DATA } else if returned_sequence tree t inferred arg then {
           stack[index] = 0 - tree.nodes.len - int arg
         } else if operand.kind == parse.Call && tree.refs[int tree.nodes[int operand.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int operand.a]) "buffer" then {
           targets[int arg] = TEMPORARY
@@ -7508,11 +7510,12 @@ fn call_operands catalog ref Catalog, tree ref types.Source, t ref types.Table, 
 
 -- An explicit copy of a record or in a try lowers to the original's address.
 -- An inlined call lowers to the place its body named, which can be a global.
-fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32, formal u32 -> bool = {
+-- A parameter that borrows keeps the address of any other argument.
+fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32, arg u32, formal u32, lent bool -> bool = {
   let item = instance.outer t inferred[int arg]
   let record = stack_record t item
   if !record && !instance.stack_sequence item.kind then return false
-  if lending.copied tree arg || lending.kept tree formal && !lending.fresh tree arg then return true
+  if !lent && (lending.copied tree arg || lending.kept tree formal && !lending.fresh tree arg) then return true
   var n = tree.nodes[int arg]
   var tried = false
   while n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try {
@@ -7523,8 +7526,7 @@ fn copied_argument tree ref types.Source, t ref types.Table, inferred slice u32,
   (record || tried) && n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy
 }
 
--- A bit for each argument that its caller copies, and how many there are. A
--- parameter that borrows keeps its argument's address.
+-- A bit for each argument that its caller copies, and how many there are.
 fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32, first u32, callee Signature -> u32, int = {
   var mask = u32 0
   var count = 0
@@ -7533,7 +7535,7 @@ fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32
   var formal = callee.formals
   var param = t.items[int callee.ty].a
   while arg != 0 {
-    if !instance.borrows t t.items[int param].a && copied_argument tree t inferred arg formal then {
+    if copied_argument tree t inferred arg formal (instance.borrows t t.items[int param].a) then {
       mask = mask | bit
       count = count + 1
     }
@@ -7546,10 +7548,13 @@ fn copied_arguments tree ref types.Source, t ref types.Table, inferred slice u32
 }
 
 -- Every operand has run. Replace the arguments that the call could change
--- where they lie, or its callee writes, by copies on the stacks from first.
+-- where they lie, or its callee writes, by copies on the stacks from first. A
+-- parameter that borrows gets the address and count of the copy's elements.
 fn copy_arguments f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, target int, first int -> str = {
   if first == 0 then return ""
-  var mask, _ = copied_arguments tree t inferred n.b imports.signatures[target - 1]
+  let callee = imports.signatures[target - 1]
+  var mask, _ = copied_arguments tree t inferred n.b callee
+  var param = t.items[int callee.ty].a
   var arg = n.b
   var home = first
   var i = s.count - int (boot.count tree arg)
@@ -7558,11 +7563,17 @@ fn copy_arguments f ref Func, s ref Builder, imports ref Imports, tree ref types
       let why = copy_whole f s imports t (instance.outer t inferred[int arg]) home s.stack[i]
       if why.len != 0 then return why
       s.stack[i] = take s
+      if instance.borrows t t.items[int param].a then {
+        let data, length = aggregate.counted f s s.stack[i]
+        s.stack[i] = data
+        s.extra[i] = length
+      }
       home = home + 1
     }
     mask = mask >> 1
     i = i + 1
     arg = tree.nodes[int arg].next
+    param = t.items[int param].b
   }
   ""
 }
