@@ -296,7 +296,9 @@ fn floods good T, timers bool = {
 fn turns stop wchan int, timers bool = {
   if timers then {
     for _ in 0..20 { select { until (monotime () + 1ms) => { } } }
-  } else for _ in 0..200 { yield () }
+  } else for _ in 0..200 {
+    yield ()
+  }
   drop stop
 }
 
