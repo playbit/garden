@@ -70,7 +70,19 @@ type Start = rec
   orders rchan Order,
   events wchan Event
 
-fn main start Start = {
+-- A root holds sixteen programs (docs/store.md) and has no room for one more,
+-- so the cell that links Gardens (sys.home.link) runs this one too. Only one
+-- of the two ever gets a message, and it is there before the cell starts.
+type Job = rec project rchan Start, link rchan link.Start
+
+fn main job Job = {
+  select {
+    recv job.link message => if let start = message then link.run start
+    recv job.project message => if let start = message then work start
+  }
+}
+
+fn work start Start = {
   var root = std.fs.Root { clone start.root.tx }
   if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
   for order in start.orders {
@@ -293,7 +305,8 @@ type Project = rec
   partial bool,
   bare bool,
   late buffer LATES Late,
-  later buffer LATES Late
+  later buffer LATES Late,
+  links opt wchan fs.peer.Ends
 
 -- Saves that reached a closed branch and that no close of it had seen. No
 -- branch has them until somebody starts one from revision. A look collects
@@ -348,7 +361,10 @@ fn start i int = {
 -- keeps this task, as dropping it ends the cell.
 fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int = {
   let fresh = all[i].mine > 0 && !kept[all[i].mine - 1].begun
-  let child = spawn prog main Start { i, fresh, root, orders, clone events }
+  let tell, project = channel Start 1
+  let _, none = channel link.Start 1
+  let _ = send tell Start { i, fresh, root, orders, clone events }
+  let child = spawn prog main Job { project, none }
   if let running = child then { let _ = await running }
   if send events Event { project = i, kind = Ended } then 1 else 0
 }
@@ -374,6 +390,13 @@ fn ended i int = {
 -- Ask again whoever has not listed a branch yet, or whose cell ended.
 fn advance = {
   due = None
+  if link.missing () then {
+    if link.start () then {
+      for i in 0..count {
+        if all[i].mine > 0 && kept[all[i].mine - 1].sharing == On then { let _ = offer i true }
+      }
+    } else soon AGAIN
+  }
   while mounted < kept.len && count < LIMIT {
     if !mount mounted then {
       soon AGAIN
@@ -419,12 +442,16 @@ fn asking name str = {
 -- Home mounts these itself, as it mounts Personal: each is a program of its
 -- own name, so its saves are in a store that no other program can open.
 -- next is the first File ID that no mount was given. begun says that the
--- first files are in place.
+-- first files are in place. Once shared a project is never known to be this
+-- computer's alone.
+type Sharing = enum#u32 Never#0 | On#1 | Stopped#2
+
 type Kept = rec
   id arr 16 byte,
   next int,
   name buffer 64 byte,
-  begun bool
+  begun bool,
+  sharing Sharing
 
 persist kept buffer Kept
 
@@ -436,11 +463,14 @@ global mounted int
 -- The window whose page shows a new project once it is there.
 global maker int
 
--- Whether nobody but the person at this computer has a version's project.
-fn local v int -> bool = {
+-- Which of this computer's projects a version is of, or -1.
+fn own v int -> int = {
   let i = find (views.filesystem v)
-  i >= 0 && all[i].mine > 0
+  if i < 0 then -1 else all[i].mine - 1
 }
+
+-- Whether nobody but the person at this computer has a version's project.
+fn local v int -> bool = own v >= 0 && kept[own v].sharing == Never
 
 fn bare v int -> bool = {
   let i = find (views.filesystem v)
@@ -461,10 +491,13 @@ fn mount i int -> bool = {
   let id = kept[i].id
   let tx, rx = channel std.fs.Attach 1
   let _, requests = channel drawings.volume.Request 1
-  if let child = serve i drawings.volume.Start { rx, id, start, try decode std.fs.Epoch epoch, true, requests } then {
+  let attach, links = channel fs.peer.Ends 1
+  if let child = serve i drawings.volume.Start { rx, id, start, try decode std.fs.Epoch epoch, true, requests, links } then {
     volumes[i] = Some child
     let _ = supply kept[i].name std.fs.Root { tx }
     all[count - 1].mine = i + 1
+    all[count - 1].links = Some attach
+    if kept[i].sharing == On then { let _ = offer (count - 1) true }
     return true
   }
   false
@@ -490,21 +523,119 @@ fn serve i int, start drawings.volume.Start -> opt cell = {
 fn create pane ref files.Browser = {
   let text = pane.input[0..pane.field.len]
   if !valid text then return tell pane "Use one name of at most 64 bytes, without a slash."
-  for i in 0..count {
-    if data.same all[i].name text then return tell pane "That name is already taken."
-  }
-  for k in kept { if data.same k.name text then return tell pane "That name is already taken." }
+  if named text then return tell pane "That name is already taken."
   if count + kept.len - mounted >= LIMIT then return tell pane "Home holds as many projects as it can."
   var k = Kept { next = 2 }
   if !randombytes k.id then return tell pane "Could not make a project. Try again."
   data.add (ref k.name) text
+  keep pane k
+  pane.editing = files.Browse
+  if frame.front () == pane.window then std.ui.letgo ()
+}
+
+fn keep pane ref files.Browser, k Kept = {
   push kept k
   commit kept
   maker = pane.window
   soon 0
-  pane.editing = files.Browse
-  if frame.front () == pane.window then std.ui.letgo ()
   std.ui.again ()
+}
+
+-- ---- Projects of a linked Garden ----
+
+-- Tell the cell with the port to carry a project, or to stop.
+fn offer i int, on bool -> bool = {
+  let p = ref all[i]
+  let k = ref kept[p.mine - 1]
+  let held = p.links
+  if let volume = held then {
+    p.links = Some (clone volume)
+    return link.put link.Lane { link.Offer { k.id, k.name }, on, Some volume }
+  }
+  false
+}
+
+fn share v int, on bool -> bool = {
+  let k = own v
+  if k < 0 || !offer (find (views.filesystem v)) on then return false
+  kept[k].sharing = if on then On else Stopped
+  commit kept
+  std.ui.again ()
+  true
+}
+
+-- Whether Home has a filesystem already, Personal included.
+fn known id arr 16 byte -> bool = {
+  for k in kept { if std.ap.equal k.id id then return true }
+  find id >= 0 || std.ap.equal id drawings.disk.id || std.ap.equal id (arr 16 byte)
+}
+
+fn named text str -> bool = {
+  for i in 0..count { if data.same all[i].name text then return true }
+  for k in kept { if data.same k.name text then return true }
+  false
+}
+
+-- Two Gardens must never give out one File ID, and neither knows what the
+-- other gave. One that joins starts at a random place far from where a
+-- project's first Garden counts. A File ID then has 16 digits at most.
+fn join pane ref files.Browser, o link.Offer = {
+  if count + kept.len - mounted >= LIMIT then return launch.note pane.window "Home holds as many projects as it can."
+  var random = arr 8 byte
+  if !randombytes random then return launch.note pane.window "Could not open the project. Try again."
+  var k = Kept { id = o.filesystem, next = int (u64 1 << 40 | load u64 random 0 >> 12), begun = true, sharing = On }
+  var n = 1
+  loop {
+    trim k.name
+    if n == 1 then data.add (ref k.name) o.name else {
+      data.add (ref k.name) o.name[0..look.fit o.name 60]
+      data.add (ref k.name) (look.num " " n)
+    }
+    if !named k.name then break
+    n = n + 1
+  }
+  keep pane k
+}
+
+-- What the other Garden shares and this one does not have. Its Home says
+-- what these are, so nothing about them is taken on trust.
+fn offered pane ref files.Browser = {
+  if let offers = link.offers then for i in 0..offers.len {
+    use std.ui
+    let o = offers[i]
+    if known o.filesystem || !valid o.name then continue
+    var text = buffer 128 byte
+    data.add128 (ref text) o.name
+    data.add128 (ref text) " is on the Garden linked to this one."
+    ui.key (300 + i)
+    ui.box (apart.card false) {
+      ui.para text look.colors.text
+      ui.para "Open it to have it here too. Each Garden then gets what is saved on the other." look.colors.quiet
+      if files.button 1 "Open Here" ui.icons.Plus true && pane.editing == files.Browse then join pane o
+    }
+  }
+}
+
+-- Who has a project of this computer, on its own page.
+fn standing v int = {
+  let k = own v
+  if k < 0 then return
+  std.ui.box { w = std.ui.FILL, padx = 8, pady = 8 } {
+    std.ui.para (match kept[k].sharing {
+      On => if link.absent kept[k].id then "Every Garden linked to this one can have this project and change it. The one that is linked now has not opened it, or no longer shares it." else "Every Garden linked to this one can have this project and change it. While they are linked each gets what is saved on the other."
+      Stopped => "This project is no longer shared. A Garden that had it keeps what it got."
+      _ => "This project is not shared with anyone."
+    }) look.colors.quiet
+  }
+}
+
+-- Offer to share only once another Garden has answered.
+fn sharing pane ref files.Browser, v int = {
+  let k = own v
+  if k < 0 then return
+  if kept[k].sharing == On then {
+    if files.button 58 "Stop Sharing" std.ui.icons.Cross false then if !share v false then tell pane (refusal std.fs.Busy)
+  } else if let _ = link.offers then if files.button 58 "Share..." std.ui.icons.CablePlug false then files.edit pane files.ShareProject ""
 }
 
 -- The person who made a project may have gone elsewhere meanwhile.
@@ -725,6 +856,7 @@ fn busy v int -> bool = {
 fn warning action files.Action, v int -> str = match action {
   files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
   files.KeepVersion => if local v then "It becomes this file's text. The other versions stay in the project's history." else "It becomes this file for everyone who has this project. The other versions stay in the project's history."
+  files.ShareProject => "Every Garden linked to this one, now or later, can then have this whole project with its history, and change everything in it."
   files.CloseBranch => "Its saves stay in the project's history and its conversation can still be read. Windows open on it can no longer save."
   _ => "Links to it and its conversation keep working."
 }
@@ -768,6 +900,11 @@ fn submit pane ref files.Browser, action files.Action = {
   let v = (views.node pane.place.id).view
   let i = find (views.filesystem v)
   if i < 0 || waits pane i then return
+  if action == files.ShareProject then {
+    if !share v true then return tell pane (refusal std.fs.Busy)
+    pane.editing = files.Browse
+    return
+  }
   let s = views.all[v].selector
   let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else if action == files.KeepVersion then Keep else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }

@@ -33,10 +33,10 @@ flowchart TD
     B -->|prepared program| Trial["Run or stage on this instance"]
 ```
 
-Work on all four in parallel. Use the existing [source build driver](../tests/compiler/build.py)
-to agree on the boundary between the VM and image assembly. Give it a
-source tree, selected roots, target inputs and an output directory.
-Return a binary or a diagnostic per root. Keep the test protocol private.
+Work on the open steps in parallel. The [batch driver](../tools/native-build.py)
+is the boundary between the VM and image assembly. It takes a source
+tree, selected roots, target inputs and an output directory, and
+returns a binary or a diagnostic per root.
 
 ### 1. Check without emitting
 
@@ -58,30 +58,16 @@ admission. Never install a binary just because a compiler returned it.
 
 ### 2. Boot the compiler from a clean checkout
 
-Trace every input back to source or an explicit seed. The current
-[driver](../tests/compiler/test.py) boots the full initramfs, and the
-[bootstrap test](../tests/compiler/bootstrap.py) reads its completed
-`initramfs.list`. The [image and loader](../Makefile) already need
-applications and build grants. Neither can be a prerequisite for
-building those applications. Include the runner, kernel, Bedrock,
-launcher, compiler, runtime, objects and any generated platform
-identities in the dependency check. Start with the smallest working
-seed built by the existing bootstrap. Record exactly what still uses C.
-
-Prove a cold start with no previous image, application outputs, cache
-or personal store. Compile Hello, Home and the compiler. Batch roots
-from one immutable tree with the selected target inputs. Reuse the VM,
-preserve isolation between jobs and test success after an error and
-after a failed compiler child. A failed batch must leave no apparently
-successful stale result. Keep the production compiler interface and
-the [native rebuild comparison](#n8-rebuild-in-g-and-retire-the-worker).
-Avoid a second host implementation of the G runtime.
+`gmake native-seed` builds the [minimal compiler VM](source-build.md#building-outside-garden)
+without a previous image, application, cache or personal store. One VM
+compiles a batch from one tree and survives a failed job. The table
+there records [what still uses C](source-build.md#what-the-seed-is-made-of).
 
 ### 3. Switch ordinary image programs
 
-Start against today's compiler fixture while the minimal boot is being
-built. Supply the same frozen records and target inputs to the same
-compiler code as an installed build. Keep the existing program names,
+Build with the [batch driver](../tools/native-build.py). It supplies the
+same frozen records and target inputs to the same compiler code as an
+installed build. Keep the existing program names,
 dependency files, binary metadata, direct child selection, assets and
 grant checks. Regenerate manifests from the actual outputs. Test an
 offline child start after eviction and remove any remaining reliance on
@@ -148,8 +134,8 @@ precede both the Bedrock port and retirement of the Linux service.
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
 
 **Test image progress.** These results qualify the compiler in an
-existing image. A clean build must also produce that image from the
-seed. The [standalone backend
+existing image. [The seed](source-build.md#building-outside-garden)
+runs the compiler without one. The [standalone backend
 test](../tests/compiler/bootstrap.py) reproduced the complete compiler
 executable from frozen checked input. See the [paired measurements](measurements/native-bootstrap.md).
 The [G source reader and checker](../tests/compiler/snapshot.py) compare
@@ -870,12 +856,23 @@ exported input so a shared C pass cannot hide a disagreement.
 For [ordinary arguments and results](lang_plan.md#passing-and-returning-values),
 check the interaction of [lending](../src/sys/compiler/lending.g) with
 `copy_arguments` and `copy_parameters` in [SSA construction](../src/sys/compiler/ssa/source.g).
-One private snapshot can cover both an alias at the call and a writable
-view in the body. Check the emitted copies as well as the answers in
-[borrowed arguments](../lang/test/build_borrowed_args.g). Include a
+The caller makes one private snapshot for both an alias at the call and a
+writable view in the body. `copy_parameters` runs only for tasks, the program
+and functions that initializers call. Check the emitted copies as well as the
+answers in [borrowed](../lang/test/build_borrowed_args.g) and
+[written arguments](../lang/test/build_written_args.g). An inlined call has no
+stack for its result: its value lies where the body named it. An argument, a
+view parameter of another inlined call, a task's argument, printed text, a loop,
+a record's slice field and a part of a tuple can be such a value, a slice of
+one or a choice of several (`lending.places`). It is copied as soon as it is
+evaluated (`settle_value`), before a view or a later operand can change the
+original or take the stack it lies on. A record of a fixed size is copied when
+a slice of it is passed or its text printed. What an inlined call's parameter
+borrows keeps its stack until the statement that reads the call's result ends.
+[Inlined views](../lang/test/build_inlined_views.g) and
+[values](../tests/compiler/inlined_values.g) check each. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
-Keep the existing entry checks until all callers meet the same contract.
 Include the [late validation](../tests/compiler/late.c)
 that currently uses C emitter state. Feed the existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback
