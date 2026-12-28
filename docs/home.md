@@ -570,7 +570,7 @@ An **agent** is whatever answers a thread. The conversation is data in
 Garden, in Home's store, in a form no agent's maker owns: who wrote a
 message, its text, and what was done as Garden operations. An agent
 outside Garden reaches the threads as it reaches everything else,
-through the agent port. With a model Channel from the
+through the agent port. With a [model](llm_plan.md) from the
 [installed desktop](running.md#an-optional-model-on-the-installed-desktop)
 or the checkout's `llm=` role, Home answers its threads itself.
 A coroutine for each waiting thread asks the G
@@ -594,7 +594,8 @@ A follow-up reads definitions from the revision the turn opened. If the
 draft changes during those reads, Home reports the change and stops before
 sending the prompt. Discarding or landing the active thread cancels its
 generation so the next request can start.
-The agent outside then sees no thread waiting, until the llm cell ends.
+The agent outside then sees no thread waiting, until Home finds that the
+llm cell has ended.
 
 ```mermaid
 sequenceDiagram
@@ -1544,7 +1545,8 @@ A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
 end for the first-frame acknowledgement. Next comes the gateway record,
 then a clipboard channel, an account channel, the vault's control
-channel, the [llm cell's](llm_plan.md) channel and the
+channel, the writer that opens conversations with the
+[llm cell](llm_plan.md) and the
 [peer port](kvts.md) for each configured service.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its

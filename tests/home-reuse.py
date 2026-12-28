@@ -90,15 +90,13 @@ def metered():
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     path = tree / "sys/llm.g"
     text = path.read_text()
-    text, n = re.subn(r"(?m)^  let t0 = monotime \(\)\n(?=  let most =)", '  print "meter prompt " id " " n "\\\\n"\n\\g<0>', text)
+    text, n = re.subn(r"(?m)^(?=  let most = if maxtokens)", '  print "meter prompt " j.id " " n "\\\\n"\n', text)
     assert n == 1, "sys.llm changed: the prompt's meter"
     first = text.index("  var made = 1")
     last = text.index("  let _ = engine.quiet g", first)
-    log = 'print "meter answer " id " " made "\\n"'
-    part = text[first:last]
-    part, a = re.subn(r"then return release j\.place j\.serial", "then { " + log.replace("\\", "\\\\") + "; return release j.place j.serial }", part)
-    part, b = re.subn(r"then return\n", "then { " + log.replace("\\", "\\\\") + "; return }\n", part)
-    assert a + b == 3, ("sys.llm changed: the answer's meter", a, b)
+    log = 'print "meter answer " j.id " " made "\\n"'
+    part, n = re.subn(r"then return( finish .*)?\n", lambda m: "then { " + log + "; return" + (m[1] or "") + " }\n", text[first:last])
+    assert n == 4, ("sys.llm changed: the answer's meter", n)
     path.write_text(text[:first] + part + "  " + log + "\n" + text[last:])
     return program(tree, "sys.llm.main", tree.parent)
 
