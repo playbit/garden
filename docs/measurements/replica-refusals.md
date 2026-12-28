@@ -7,7 +7,8 @@ that way, no save of an open file had ever been refused, because the explorer
 opened and saved in one step. It now also keeps files open while others save,
 and copies files between branches.
 
-The filesystem is that of `ed21884b9`. No VM and no cell. "Before" is the
+The filesystem is that of `ed21884b9` for the outcomes, `d33b36613` for the
+planted bugs and `cf17a47b5` for the seeds. No VM and no cell. "Before" is the
 explorer of the same commit. The Macs were shared.
 
 ## Outcomes reached
@@ -58,13 +59,13 @@ The two that it does not find are [as before](replica-exploration.md#planted-bug
 
 | Mac mini, M4 Pro, shared | Time |
 |---|---:|
-| Kept scenarios, each order and a stop at each write: 9,418 scenarios | 28.8 s, 200 s CPU |
-| `explore 1 1000` | 5.1 s, 35 s CPU |
-| `explore`, 200,000 new seeds, half on each of two minis, at the lowest priority | 8 min 50 s and 10 min 26 s |
+| Kept scenarios, each order and a stop at each write: 10,530 scenarios | 34.6 s, 233 s CPU |
+| `explore 1 1000` | 7.2 s, 44 s CPU |
+| `explore`, 100,000 new seeds, half on each of two minis, at the lowest priority | 14 and 29 min |
 
-Nothing failed in the 200,000. They are 5,505,579 operations with 72,496 power
-cuts. Of the saves of open files, 45,179 succeeded, 12,371 were a `Conflict`,
-2,242 `Occupied` and 1,966 `Missing`.
+Nothing failed in the 100,000. They are 2,755,785 operations with 36,527 power
+cuts. Of the saves of open files, 22,709 succeeded, 6,365 were a `Conflict`,
+1,086 `Occupied` and 963 `Missing`.
 
 The same machine and flags as [the first entry](replica-exploration.md), whose
 6,512 kept scenarios took 23.1 s.
