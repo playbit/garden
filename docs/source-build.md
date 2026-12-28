@@ -4,8 +4,9 @@ The [native G compiler](../src/sys/compiler/guest.g) builds applications
 and selectable runtimes in a fresh Garden cell on each miss. Source
 independently checks the graph, prepares the input and verifies the
 result. Init owns the executable cache and decides what runs. The host
-still bootstraps the image with the C compiler and builds separate
-LLVM controls for qualification.
+still builds the image's G programs through C. The [image build plan](native_compiler_plan.md#building-the-image-in-garden)
+moves them to the same G compiler in a minimal Garden VM. A running
+installation already supplies its own execution environment.
 
 ## The private compiler endpoint
 
