@@ -874,7 +874,10 @@ The caller makes one private snapshot for both an alias at the call and a
 writable view in the body. `copy_parameters` runs only for tasks, the program
 and functions that initializers call. Check the emitted copies as well as the
 answers in [borrowed](../lang/test/build_borrowed_args.g) and
-[written arguments](../lang/test/build_written_args.g). Include a
+[written arguments](../lang/test/build_written_args.g). An inlined call has no
+stack for its result: its value lies where the body named it. The caller copies
+such an argument as soon as it is evaluated (`settle_value`), before a later
+operand can change it or take the stack it lies on. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
 Include the [late validation](../tests/compiler/late.c)
