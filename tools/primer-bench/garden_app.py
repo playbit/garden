@@ -88,7 +88,8 @@ def sh(args, timeout=60, check=True):
 
 
 def build(src, program, outdir):
-    """The binary's path, or raise Failed with the compiler's words."""
+    """The binary's path, or raise Failed with the compiler's words, or
+    BootFailed when the compiler did not run."""
     src = os.path.abspath(src)
     os.makedirs(outdir, exist_ok=True)
     tmp = os.path.join(outdir, f"tmp.{os.getpid()}")
@@ -96,6 +97,8 @@ def build(src, program, outdir):
     try:
         code, out = sh([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", "_build/native",
                         "--tree", src, program + ".main=app.bin"], timeout=180, check=False)
+        if code not in (0, 1):
+            raise BootFailed("the build VM failed (not your program's fault):\n" + out)
         if code != 0:
             raise Failed("build failed:\n" + out)
         binary = os.path.join(outdir, program.replace(".", "_") + ".g.bin")
