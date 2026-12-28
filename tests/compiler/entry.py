@@ -2365,6 +2365,7 @@ fn main = {
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
+        ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2576,6 +2577,11 @@ fn main = {
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
+                          "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
+                                              b"grown to 104 ending 99, emptied to 0\n"
+                                              b"2 a text past fifteen bytes, part text, its part ex\n"
+                                              b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
+                                              b"handles 4096 8192 4, a global's 8192 12288 2\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
