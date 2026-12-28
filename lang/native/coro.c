@@ -380,10 +380,6 @@ extern uint64_t app_stack_kept;
 void            app_stack_give(uint64_t slots);
 void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t);
 
-/* The running task has taken a message from another cell since its turn
- * began. */
-static bool taken;
-
 static void dispatch(void) {
     for (;;) {
         notices();
@@ -400,7 +396,6 @@ static void dispatch(void) {
         else
             deadlock();
     }
-    taken = false;
     uint32_t old = current;
     tasks[old].kept = app_stack_kept;
     current = pop(&runnable);
@@ -410,12 +405,15 @@ static void dispatch(void) {
         app_switch(&tasks[old].regs, &tasks[current].regs);
 }
 
+/* The receive or select that asks has taken a message from another cell. */
+static bool taken;
+
 /* A task whose peer keeps up finds a message each time it asks, and never
- * waits. Before it takes another, let the tasks that can run go first. */
+ * waits. Let the tasks that can run go first, as when it does wait: it
+ * then holds its message in the same way until it runs again. */
 static void turn(void) {
     if (!taken)
         return;
-    taken = false;
     look();
     if (!runnable.first)
         return;
@@ -1728,10 +1726,12 @@ static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
 
 int64_t app_recv(int64_t rx, uint64_t* word) {
     check_word(rx, RX);
-    turn();
+    taken = false;
     int status = try_recv(rx, word);
-    if (status >= 0)
+    if (status >= 0) {
+        turn();
         return status;
+    }
     if (!park(rx, RECEIVING, 0))
         return 0;
     *word = tasks[current].word;
@@ -1983,8 +1983,6 @@ static int try_message(struct offer a) {
 static int64_t choose(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
-    if (!me->fallback) /* With a default a select never suspends. */
-        turn();
     do {
         uint64_t before = readiness;
         me->deadline = 0;
@@ -2003,6 +2001,7 @@ static int64_t choose(void) {
             }
             bool typed = a.h < 0 && kind_of(a.h) == RX && a.word;
             int  status;
+            taken = false;
             if (a.h > UNTIL)
                 status = take_cell((uint64_t)a.h, &me->word);
             else if (a.stride == RECORD_OFFER)
@@ -2023,6 +2022,8 @@ static int64_t choose(void) {
                 me->accepted = status == 1;
                 if (typed)
                     me->selected = a.h;
+                if (!me->fallback) /* With a default a select never suspends. */
+                    turn();
                 return j + 1;
             }
         }
