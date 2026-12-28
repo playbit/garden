@@ -162,7 +162,8 @@ fn dispatch f ref Func, s ref Builder, symbol int, boot int, id int, sig ref inp
     put s (aggregate.literal f s width)
   }
   attachments f s slots
-  invoke f s symbol 9 input.BOOL
+  put s (aggregate.literal f s (object_kinds slots))
+  invoke f s symbol 10 input.BOOL
 }
 
 -- Select only an entry supplied by a relocation. A matching child
@@ -249,7 +250,8 @@ fn fork f ref Func, s ref Builder, symbol int, op input.Op, dst int, sig ref inp
   put s (emit f s { op = DATA, ty = PTR, imm = sig.child_name })
   put s (aggregate.literal f s width)
   attachments f s slots
-  if !invoke f s symbol 9 input.STR then return false
+  put s (aggregate.literal f s (object_kinds slots))
+  if !invoke f s symbol 10 input.STR then return false
   finish_fork f s dst
 }
 
@@ -266,12 +268,19 @@ fn child_fields p ref input.Program, sig ref input.Signature, slots ref arr inpu
   true
 }
 
+-- A slot of a handle that is no channel end has its kind above the offset.
+fn object_kinds slots ref arr input.MESSAGE_FIELDS int -> int = {
+  var kinds = 0
+  for i in 0..slots.len { kinds = kinds + slots[i] / 4096 * int (u64 1 << u64 (4 * i)) }
+  kinds
+}
+
 -- Five 12-bit entries per word, zero terminated unless full.
 -- The checked offset fits 4,000 bytes with three low bits free.
 fn attachments f ref Func, s ref Builder, slots ref arr input.MESSAGE_FIELDS int = {
   for i in 0..2 {
     var word = 0
-    for j in 0..5 { word = word * 4096 + slots[i * 5 + 4 - j] }
+    for j in 0..5 { word = word * 4096 + slots[i * 5 + 4 - j] % 4096 }
     put s (aggregate.literal f s word)
   }
 }
