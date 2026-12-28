@@ -48,7 +48,7 @@ fn main events rchan std.instance.Boot = {
       if other then panic "data on refusal"
       let opened, heap, data = instance.spaces authority "device"
       assert opened == 0
-      if let _ = std.replica.restrict (try heap) then { } else panic "heap not restricted"
+      let _ = try std.replica.restrict (try heap)
       var space = try data
       assert std.space.write space 0 "short" == -1
       assert std.space.read space (-1) page == -1
