@@ -8,9 +8,10 @@
 -- A system message comes first, if at all, and the last message before a
 -- Go is the user's. What is said cannot be changed, and nothing is said
 -- between a Go and its Done. Failed ends the conversation, and so does a
--- reader that closes: the model's program has gone, or it stopped waiting
--- for a program that takes no events, after 30 s in sys.llm. Dropping the
--- Chat ends it from the other side, whatever the model was doing.
+-- reader that closes: the model's program has gone, or this one had not
+-- taken its events, so that Failed had no room or an answer waited for 30 s
+-- in sys.llm. Dropping the Chat ends it from the other side, whatever the
+-- model was doing.
 
 -- The bytes of a message that one Say carries at most: a Turn is one
 -- message on a Channel, of 4,000 bytes.
