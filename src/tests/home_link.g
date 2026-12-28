@@ -215,6 +215,12 @@ fn bytes = {
   ours[1].filesystem = id 200
   assert data.same replies.text (list ours)
   trim replies.text
+  var stop = link.Lane { link.Offer { filesystem = id 1 }, false, None }
+  link.change (ref stop) (clone out)
+  assert link.settle (clone out)
+  drain (ref replies)
+  assert data.same replies.text (link.say link.NEWS) && replies.text.len == 34
+  trim replies.text
   var seed = u64 7
   for _ in 0..4000 {
     var noise = arr 64 byte
