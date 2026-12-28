@@ -5,7 +5,14 @@
 type Boot = rec port opt cap Mailbox, owner opt cap Mailbox
 
 type Link = rec tx wchan arr byte, rx rchan arr byte
-type Port = rec link Link, pos int, pending arr byte
+
+-- mark goes in front of every message, on a port that several links share.
+type Port = rec
+  link Link,
+  mark buffer MARK byte,
+  window int,
+  pos int,
+  pending arr byte
 
 fn refuse = {
   write "fspeer: refused\n"
@@ -53,10 +60,13 @@ fn local owner ref Link, q peer.Frame -> peer.Frame = {
   reply
 }
 
--- Control bytes cannot occur in escaped data or in a nibble of a connection
--- ID. A reboot can truncate either an escape or a control message.
-const RESTART byte = 253
+-- Control bytes cannot occur in escaped data or in a nibble of an ID. A
+-- reboot can truncate either an escape or a control message. LANE and the
+-- nibbles of a filesystem ID say whose link the bytes after them are, up to
+-- the next LANE. Whoever holds such a port takes them out (sys.home.link).
+const LANE byte = 252
 
+const RESTART byte = 253
 const READY byte = 254
 const ESC byte = 255
 
@@ -64,10 +74,32 @@ const ESC byte = 255
 -- broken frame and a lost peer all end here. Nothing expires on an idle link.
 const PATIENCE Duration = 5sec
 
+const MARK int = 33
+
+-- What a message has room for behind a mark.
+const ROOM int = 4000 - MARK
+
+fn mark id arr 16 byte -> buffer MARK byte = {
+  var out = buffer MARK byte
+  push out LANE
+  for b in id {
+    push out (b >> 4)
+    push out (b & 15)
+  }
+  out
+}
+
 global epochid arr 32 byte
 global ids arr 64 byte
 
-fn emit p ref Port, data str = { if std.mailbox.submit p.link.tx data < 0 then refuse () }
+-- One message is written to the port whole, so its mark stays with it.
+fn emit p ref Port, data str = {
+  var packet = arr 4000 byte
+  let n = p.mark.len
+  std.blit packet[0..n] p.mark
+  std.blit packet[n..n + data.len] data
+  if std.mailbox.submit p.link.tx packet[0..n + data.len] < 0 then refuse ()
+}
 
 -- The connection request answered last.
 global answered arr 32 byte
@@ -87,17 +119,17 @@ fn signal p ref Port, kind byte = {
 }
 
 fn put p ref Port, data str = {
-  var packet = arr 4000 byte
+  var packet = arr ROOM byte
   var n = 0
   for c in data {
     if n >= packet.len - 1 then {
       emit p packet[0..n]
       n = 0
     }
-    if c >= RESTART then {
+    if c >= LANE then {
       packet[n] = ESC
       n = n + 1
-      packet[n] = c - RESTART
+      packet[n] = c - LANE
     } else packet[n] = c
     n = n + 1
   }
@@ -201,8 +233,8 @@ fn read p ref Port, dst view byte -> End = {
       return Again
     }
     if escaped then {
-      if c > ESC - RESTART then return Lost
-      dst[n] = c + RESTART
+      if c > ESC - LANE then return Lost
+      dst[n] = c + LANE
       escaped = false
     } else if c == ESC then {
       escaped = true
@@ -355,6 +387,9 @@ const GONE byte = 12
 const PARTED int = 5 + peer.PART
 const WINDOW int = 512 * 1024
 
+-- Links on one port have that room together, and each end counts alike.
+const SHARED int = WINDOW / 8
+
 type Live = rec
   next int,
   waiting int,
@@ -462,7 +497,7 @@ fn take p ref Port, owner ref Link, l ref Live -> End = {
       let _ = local owner q
       l.taken = l.taken + value
       l.used = l.used + value
-      if l.used >= WINDOW / 4 then {
+      if l.used >= p.window / 4 then {
         answer p CREDIT l.used
         l.used = 0
       }
@@ -558,7 +593,7 @@ fn offer p ref Port, owner ref Link, l ref Live -> bool = {
       l.idle = false
     } else return false
   }
-  if l.window + peer.PART > WINDOW then return false
+  if l.window + peer.PART > p.window then return false
   let part = local owner { op = (if l.item.contents then 8 else 2), index = l.item.slot, offset = l.sent }
   if part.size < 1 || part.size > peer.PART || part.size > l.item.size - l.sent then refuse ()
   var head = arr PARTED byte
@@ -721,13 +756,14 @@ fn main boots rchan Boot = {
   var b = try recv boots
   let device = b.port
   let service = b.owner
-  run (open (try device)) (open (try service))
+  run (open (try device)) (open (try service)) (buffer MARK byte)
 }
 
--- Whoever mounts a project itself has the two channels already.
+-- Whoever mounts a project itself has the two channels already, and gives a
+-- mark if others share the port.
 -- Connections that keep failing are tried less often.
-fn run device Link, service Link = {
-  var p = Port { link = device }
+fn run device Link, service Link, mark buffer MARK byte = {
+  var p = Port { link = device, mark = mark, window = (if mark.len == 0 then WINDOW else SHARED) }
   var owner = service
   let root = local owner { }
   connect p root.data[0..16]
