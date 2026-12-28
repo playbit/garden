@@ -157,6 +157,10 @@ const SPAWNED int = 0x4000
 
 const CHILD int = 0x8000
 
+-- A child's records each have 12 bits of a word for their size, and of
+-- another for the length of their schema.
+const CHILD_RECORDS int = 5
+
 type TaskPlan = rec
   reads u32,
   member u32,
@@ -164,10 +168,11 @@ type TaskPlan = rec
   drops int,
   name int,
   child int,
-  payload u32,
-  width int,
+  records int,
+  payloads arr CHILD_RECORDS u32,
+  widths int,
   schema int,
-  length int,
+  lengths int,
   slots arr input.MESSAGE_FIELDS int
 
 type Signature = rec ty u32, scrub bool
@@ -955,7 +960,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       later = later + 1
     } else if pending.node == 0 && pending.phase <= -3 then {
       next = next - 1
-    } else if pending.phase == 2 && tree.nodes[int pending.node].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int pending.node].token].kind == lex.Spawn then {
+    } else if pending.phase >= 2 && tree.nodes[int pending.node].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int pending.node].token].kind == lex.Spawn then {
       next = next - 1
     } else if pending.node == 0 && pending.phase >= 0 then {
       next = next - 1
@@ -4769,19 +4774,24 @@ fn child_shape t ref types.Table, signature u32, plan ref TaskPlan -> int = {
     }
     if kind < 0 then return 0
     if kind == 15 then {
-      if plan.payload != 0 || item.kind == types.Fixed && (instance.outer t item.a).kind != types.Byte then return 0
-      plan.payload = item.plain
+      if plan.records == CHILD_RECORDS then return 0
+      plan.payloads[plan.records] = item.plain
+      plan.records = plan.records + 1
     }
     shape = shape + kind * scale
     count = count + 1
     scale = scale * 16
     param = formal.b
   }
-  if plan.payload != 0 then {
-    let row = t.layouts[int plan.payload]
+  var bytes = (count - plan.records) * 8
+  var place = 1
+  for i in 0..plan.records {
+    let row = t.layouts[int plan.payloads[i]]
     if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.flags & (placement.REFERENCE | placement.SLICE | placement.OBJECT) != 0 then return 0
-    plan.width = int row.size
-    if plan.width == 0 || plan.width > 4000 - (count - 1) * 8 then return 0
+    bytes = bytes + placement.aligned (int row.size) 8
+    if row.size == 0 || bytes > 4000 then return 0
+    plan.widths = plan.widths + int row.size * place
+    place = place * 4096
   }
   shape + count + 1
 }
@@ -4790,9 +4800,9 @@ fn children f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
   for id in 2..imports.plans.len {
     let plan = imports.plans[id]
     if plan.child == 0 then continue
-    var sig = input.Signature { child_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
+    var sig = input.Signature { child_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.lengths }
     var slots = plan.slots
-    if !tasks.dispatch f s imports.start boot id sig plan.width slots then return false
+    if !tasks.dispatch f s imports.start boot id sig plan.widths slots then return false
     if plan.child > input.CHILD_NAMED && imports.rootread != 0 then {
       if !read_roots f s imports tree boot plan.reads then return false
     } else {
@@ -4847,9 +4857,13 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     let count = (plan.child - 1) % 16
     var arg = call.b
     var kinds = (plan.child - 1) / 16
-    var payload = -1
+    var checks = arr 8 int
+    var records = 0
     for i in 0..count {
-      if kinds % 16 == 15 then payload = i
+      if kinds % 16 == 15 then {
+        checks[i] = 2 + records
+        records = records + 1
+      }
       kinds = kinds / 16
       args[i] = arg
       arg = tree.nodes[int arg].next
@@ -4857,16 +4871,17 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     for i in 0..count {
       let index = count - 1 - i
-      if index == payload then depth = instance.save stack (copy depth) Step { step.node, 2 }
+      if checks[index] != 0 then depth = instance.save stack (copy depth) Step { step.node, checks[index] }
       depth = instance.save stack (copy depth) Step { args[index], 0 }
     }
     return ""
   }
-  if step.phase == 2 then {
+  if step.phase >= 2 then {
     let value = s.stack[s.count - 1]
-    let issue = schema_literal f s pool tree t plan.payload (plan.slots[0] != 0)
+    let row = t.layouts[int plan.payloads[step.phase - 2]]
+    let issue = schema_literal f s pool tree t plan.payloads[step.phase - 2] (row.flags & placement.HANDLE != 0)
     if issue.len != 0 then return issue
-    put s (aggregate.literal f s plan.width)
+    put s (aggregate.literal f s (int row.size))
     if !invoke f s imports.builtin[input.CHECK_LINKS] 3 BOOL then return "child argument check capacity"
     guard f s (take s) true 104
     put s value
@@ -4875,7 +4890,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   let dst = aggregate.slot f s 16
   var sig = input.Signature { child_name = plan.name, reads = plan.reads }
   var slots = plan.slots
-  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.width slots then return "cell spawn capacity"
+  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.widths slots then return "cell spawn capacity"
   ""
 }
 

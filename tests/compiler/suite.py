@@ -445,6 +445,7 @@ def output(log, expected, main_bounds=None, *, control=False):
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
+        "peer 1 2": (2, 3),
         "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),

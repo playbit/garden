@@ -2351,6 +2351,7 @@ fn main = {
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
+        ("child_records", Path("tests/compiler/child_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2412,7 +2413,7 @@ fn main = {
     # The checked exporter has no form for these programs. Run the C build
     # of each. The native image has to print the same lines below.
     controls = {}
-    for name in ("packet_channel",):
+    for name in ("packet_channel", "child_records"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:

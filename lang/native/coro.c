@@ -1997,15 +1997,39 @@ static int record_fields(
     return unpack_fields(fields, lo, hi, bytes, size, incoming, 0);
 }
 
-/* The sole aggregate is inline at its argument position. Scalar
- * slots on either side need not be aligned after packing. */
-static uint32_t aggregate_position(uint64_t shape) {
-    uint32_t n = shape & 15;
+/* The arguments' offsets in the first message. The aggregates come
+ * first, in argument order and each rounded up to eight bytes. Word i
+ * of sizes, 12 bits wide, has the size of aggregate i. The words follow. */
+struct child_message {
+    uint32_t at[8], records, size;
+};
+
+static bool child_kind(uint64_t shape, uint32_t i, uint32_t kind) {
+    return ((shape >> (4 + 4 * i)) & 15) == kind;
+}
+
+static struct child_message child_message(uint64_t shape, uint64_t sizes) {
+    struct child_message m = { 0 };
+    uint32_t             n = shape & 15;
+    cell_assert(n <= 8);
     for (uint32_t i = 0; i < n; ++i) {
-        if (((shape >> (4 + 4 * i)) & 15) == CHILD_AGGREGATE)
-            return i;
+        if (!child_kind(shape, i, CHILD_AGGREGATE))
+            continue;
+        cell_assert(sizes & 4095);
+        m.at[i] = m.size;
+        m.size += ((sizes & 4095) + 7) & ~7u;
+        sizes >>= 12;
     }
-    return n;
+    cell_assert(!sizes);
+    m.records = m.size;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (child_kind(shape, i, CHILD_AGGREGATE))
+            continue;
+        m.at[i] = m.size;
+        m.size += 8;
+    }
+    cell_assert(m.size <= SYS_MSG_MAX);
+    return m;
 }
 
 /* Compute the positions of all active attachments before moving
@@ -2015,34 +2039,28 @@ struct child_field {
 };
 
 static uint32_t child_fields(
-    struct child_field fields[SYS_MSG_CAPS],
-    uint64_t           shape,
-    uint32_t           size,
-    uint64_t           lo,
-    uint64_t           hi,
-    uint8_t*           bytes,
-    bool               incoming) {
-    uint32_t count = 0, pos = 0;
+    struct child_field          fields[SYS_MSG_CAPS],
+    uint64_t                    shape,
+    const struct child_message* m,
+    uint64_t                    lo,
+    uint64_t                    hi,
+    uint8_t*                    bytes,
+    bool                        incoming) {
+    uint32_t count = 0;
+    uint16_t slots[MESSAGE_FIELDS];
+    int      n = record_fields(slots, lo, hi, bytes, m->records, incoming);
+    if (n < 0 || n > SYS_MSG_CAPS)
+        fail("spawn: invalid record attachments\n");
+    for (int j = 0; j < n; ++j) {
+        uint32_t role = slots[j] & 3;
+        cell_assert(role == 1 || role == 2);
+        fields[count++] =
+            (struct child_field){ slots[j] & ~7u, role == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER };
+    }
     for (uint32_t i = 0; i < (shape & 15); ++i) {
         uint32_t k = (shape >> (4 + 4 * i)) & 15;
-        uint32_t off = pos;
-        if (k == CHILD_AGGREGATE) {
-            uint16_t slots[MESSAGE_FIELDS];
-            int      n = record_fields(slots, lo, hi, bytes + off, size, incoming);
-            if (n < 0 || (uint32_t)n > SYS_MSG_CAPS - count)
-                fail("spawn: invalid record attachments\n");
-            for (int j = 0; j < n; ++j) {
-                uint32_t role = slots[j] & 3;
-                cell_assert(role == 1 || role == 2);
-                fields[count++] = (struct child_field){
-                    off + (slots[j] & ~7u), role == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER
-                };
-            }
-            pos += size;
-            continue;
-        }
-        pos += 8;
-        if (!k)
+        uint32_t off = m->at[i];
+        if (!k || k == CHILD_AGGREGATE)
             continue;
         if (k == CHILD_U32 || k == CHILD_BYTE || k == CHILD_BOOL) {
             uint32_t width = k == CHILD_U32 ? 4 : 1;
@@ -2070,8 +2088,8 @@ int64_t app_child(
     uint64_t                    entry,
     const char*                 name,
     const uint8_t*              schema,
-    uint32_t                    length,
-    uint32_t                    size,
+    uint64_t                    lengths,
+    uint64_t                    sizes,
     uint64_t                    lo,
     uint64_t                    hi) {
     if (boot->entry != tag)
@@ -2082,16 +2100,21 @@ int64_t app_child(
         fail("spawn: the cell has no first message\n");
     uint64_t                   n = shape & 15;
     static _Alignas(8) uint8_t payload[SYS_MSG_MAX];
-    uint32_t                   at = aggregate_position(shape);
-    uint32_t                   after = at + (size != 0);
-    if (boot->boot_cap || n > 8 || after > n || e->size > sizeof payload
-        || e->size != size + (n - (size != 0)) * 8)
+    const struct child_message m = child_message(shape, sizes);
+    if (boot->boot_cap || e->size != m.size)
         fail("spawn: the first message is not the entry's arguments\n");
     memcpy(payload, e->payload, e->size);
-    if (size && !app_check_links(payload + at * 8, schema, length, size))
-        fail("spawn: invalid record argument\n");
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!child_kind(shape, i, CHILD_AGGREGATE))
+            continue;
+        if (!app_check_links(payload + m.at[i], schema, lengths & 4095, sizes & 4095))
+            fail("spawn: invalid record argument\n");
+        schema += lengths & 4095;
+        lengths >>= 12;
+        sizes >>= 12;
+    }
     struct child_field fields[SYS_MSG_CAPS];
-    uint32_t           count = child_fields(fields, shape, size, lo, hi, payload, true);
+    uint32_t           count = child_fields(fields, shape, &m, lo, hi, payload, true);
     if (count != e->ncaps)
         fail("spawn: wrong attachment count\n");
     uint32_t kinds = e->entry_kinds;
@@ -2118,10 +2141,11 @@ int64_t app_child(
             cap = (uint64_t)import_end(cap, k == SYS_ENTRY_WRITER ? TX : RX);
         memcpy(payload + fields[i].offset, &cap, 8);
     }
-    memcpy(args, payload, at * 8);
-    if (size)
-        args[at] = (uintptr_t)(payload + at * 8);
-    memcpy(args + after, payload + at * 8 + size, (n - after) * 8);
+    for (uint32_t i = 0; i < n; ++i) {
+        args[i] = (uintptr_t)(payload + m.at[i]);
+        if (!child_kind(shape, i, CHILD_AGGREGATE))
+            memcpy(&args[i], payload + m.at[i], 8);
+    }
     cell_event_done();
     child_entry = entry;
     child_name = name;
@@ -2248,7 +2272,7 @@ struct optional_cell app_cell_spawn(
     const uint8_t*  word,
     uint64_t        size,
     const char*     name,
-    uint32_t        record_size,
+    uint64_t        sizes,
     uint64_t        lo,
     uint64_t        hi) {
     cell_assert(tag > 1 && (shape & 15) <= 8);
@@ -2258,19 +2282,18 @@ struct optional_cell app_cell_spawn(
     } else if (word || size || mask)
         fail("spawn: unexpected child name\n");
     static _Alignas(8) uint8_t bytes[SYS_MSG_MAX];
-    uint32_t                   n = shape & 15;
-    uint32_t                   at = aggregate_position(shape);
-    uint32_t                   after = at + (record_size != 0);
-    cell_assert(after <= n);
-    uint32_t length = record_size + (n - (record_size != 0)) * 8;
-    cell_assert(length <= sizeof bytes);
-    memcpy(bytes, source, at * 8);
-    if (record_size)
-        memcpy(bytes + at * 8, (const void*)(uintptr_t)source[at], record_size);
-    memcpy(bytes + at * 8 + record_size, source + after, (n - after) * 8);
+    const struct child_message m = child_message(shape, sizes);
+    memset(bytes, 0, m.records);
+    for (uint32_t i = 0; i < (shape & 15); ++i) {
+        if (child_kind(shape, i, CHILD_AGGREGATE)) {
+            memcpy(bytes + m.at[i], (const void*)(uintptr_t)source[i], sizes & 4095);
+            sizes >>= 12;
+        } else
+            memcpy(bytes + m.at[i], &source[i], 8);
+    }
     struct child_field fields[SYS_MSG_CAPS];
-    uint32_t           count = child_fields(fields, shape, record_size, lo, hi, bytes, false);
-    return start_result(fork_child(tag, mask, bytes, length, fields, count, word), name);
+    uint32_t           count = child_fields(fields, shape, &m, lo, hi, bytes, false);
+    return start_result(fork_child(tag, mask, bytes, m.size, fields, count, word), name);
 }
 
 struct layout;
