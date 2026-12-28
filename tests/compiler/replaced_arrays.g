@@ -6,7 +6,7 @@
 -- run: records4 open5 closed open7 closed open closed open job 1 job 2
 -- run: blocks open open open closed closed open7 closed open closed open closed open3
 -- run: results open closed closed closed open closed open closed closed
--- run: maps 4 5 4 9
+-- run: maps 4 5 4 9 6 7
 -- run: leaves1 closed closed open2 closed closed open3 closed
 -- run: 4 closed open
 -- run:  open
@@ -211,8 +211,9 @@ fn leaves = {
 }
 
 -- A map ends before its memory is replaced. The reference that names the place
--- can live on.
+-- can live on, and so can a map of another field.
 type Page = rec memory opt cap Memory, size int
+type Held = rec memory cap Memory, page Page
 global pages arr 2 Page
 
 fn filled n int -> cap Memory = {
@@ -243,7 +244,15 @@ fn maps = {
   let v = try map int own
   a = arr 2 opt cap Memory
   pages[1] = Page { Some (filled 3), 0 }
-  print " " (bump 1) " " v[0] "\n"
+  print " " (bump 1) " " v[0]
+  let all = ref a
+  all[1] = Some (filled 6)
+  let last = try all[1]
+  let w = try map int last
+  var held = Held { filled 7, Page { None, 0 } }
+  let x = try map int held.memory
+  held.page.memory = Some (filled 5)
+  print " " w[0] " " x[0] "\n"
 }
 
 fn main = {

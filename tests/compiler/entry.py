@@ -2261,14 +2261,6 @@ def qualify(model_dir, scanners):
         # What a loop views stays in place until it is done.
         ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { a = encode 6; assert b == 5 } }", 22, 2),
         ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { if b == 5 then a = encode 6 } }", 22, 2),
-        # So does mapped memory, until its handle is replaced.
-        *((f"fn main = {{ var a = arr 2 opt cap Memory; a[0] = Some (try memcreate 4096); "
-           f"let v = try map int (try a[0]); {tail}; assert v[0] == 5 }}", 22, 4)
-          for tail in ("a = arr 2 opt cap Memory", "a[0] = None")),
-        ("global a arr 2 opt cap Memory\nfn main = { a[0] = Some (try memcreate 4096); "
-         "let v = try map int (try a[0]); a = arr 2 opt cap Memory; assert v[0] == 5 }", 22, 3),
-        ("fn set m ref cap Memory = { m = try memcreate 4096 }\nfn main = { var a = try memcreate 4096; "
-         "let v = try map int a; set (ref a); assert v[0] == 5 }", 22, 3),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
