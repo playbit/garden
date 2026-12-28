@@ -1624,6 +1624,8 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
   ""
 }
 
+-- The replica calls that consume a grant borrow a name and give it up after
+-- the call. Any other argument, such as a try, gives up its own.
 fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
   if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
   if op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
@@ -1648,7 +1650,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
         let issue = address_use tree t inferred targets writes child
         if issue.len != 0 then return issue
       }
-      if child == first && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT || op == input.REPLICA_SELECTED) then push writes Write { child, BORROW_HANDLE }
+      if child == first && (op == input.REPLICA_SELECTED || arg.kind == parse.Name && (op == input.REPLICA_ADAPT || op == input.REPLICA_IDENTIFY || op == input.REPLICA_RESTRICT)) then push writes Write { child, BORROW_HANDLE }
       if (op == input.RECORD_MAP || op == input.RECORD_MOUNT) && child == first && arg.kind == parse.Name then push writes Write { child, BORROW_HANDLE }
       if op == input.CACHE_READ && (arg.kind == parse.Name || arg.kind == parse.Field) then push writes Write { child, ADDRESS }
       if op == input.CACHE_ASSETS && (child == args[0] || child == args[2]) then push writes Write { child, BORROW_HANDLE }
@@ -3849,6 +3851,8 @@ fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source,
   ""
 }
 
+-- A cached read takes only the address of its digest. One that a call
+-- returned also carries its length.
 fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, locals int, writes slice u32, output_type u32 -> str = {
   let n = tree.nodes[int step.node]
   let home = int writes[int step.node]
@@ -3909,6 +3913,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       if result.kind != types.Tuple || result.count != 2 || inline_size imports tree t result != 24 then return "invalid cache result"
       let gift = instance.outer t imports.fields[int result.first + 1]
       if (instance.outer t imports.fields[int result.first]).kind != types.Int || !optional_handle t gift || !memory_handle (instance.outer t gift.a) then return "invalid cache response"
+      let address = take s
+      put s address
       if !record.access f s imports.builtin[service_id] service_id 1 imports.unpack imports.clear imports.move 24 8 8 then return "cache read capacity"
       return ""
     }
