@@ -172,6 +172,6 @@ fn main = {
   }) (mark other)) "\n"
   shared = list 1
   print "chosen " (first (choice 2 { it }) 0) " " (first (choice 1 { it }) 0)
-  print ", a copy " (mark (copied (ref row.xs) { it })) row.xs.len - 1
+  print ", a copy " (mark (copied (ref row.xs) { it })) (row.xs.len - 1)
   print ", in an initializer " started " and called " (began (view_all { it })) "\n"
 }
