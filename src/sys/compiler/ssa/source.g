@@ -4579,7 +4579,7 @@ fn prepare_globals f ref Func, s ref Builder, imports ref Imports, tree ref type
     let data = tree.nodes[int node]
     if data.kind != parse.Global || data.b == 0 then continue
     depth = instance.save stack (copy depth) Step { node, member + 1 }
-    if imports.offsets[member].stack == 0 then depth = schedule_value t inferred stack (copy depth) data.b inferred[int node] else {
+    if imports.offsets[member].stack == 0 || stack_record t (instance.outer t inferred[int node]) then depth = schedule_value t inferred stack (copy depth) data.b inferred[int node] else {
       let operand, error = sequence_operand tree t inferred targets data.b types.Buffer
       if error.len != 0 then return error
       if operand != 0 then depth = instance.save stack (copy depth) Step { operand, 0 }
@@ -5428,12 +5428,13 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
     if dynamic && targets[int step.node] == TEMPORARY then return nested f s imports tree t item inferred targets stack depth step home
     if dynamic && home == 0 then {
       if copy depth == 0 then return "missing record destination"
-      let parent = tree.nodes[int stack[copy depth - 1].node]
-      if parent.kind != parse.Assign || parent.b != step.node then return "missing record destination"
+      let outer = stack[copy depth - 1]
+      let parent = tree.nodes[int outer.node]
+      if parent.kind != parse.Assign && parent.kind != parse.Global || parent.b != step.node then return "missing record destination"
       let place = types.operand tree parent.a
-      let slot = tree.refs[int place.token]
+      let slot = if parent.kind == parse.Global then u32 0 else tree.refs[int place.token]
       if slot <= ADDRESS then {
-        let member = compiler.fold.declaration tree place
+        let member = if parent.kind == parse.Global then outer.phase - 1 else compiler.fold.declaration tree place
         if member < 0 || imports.offsets[member].stack == 0 then return "missing record global"
         home = 0 - int imports.offsets[member].stack
       } else {
@@ -7228,7 +7229,9 @@ fn optional_record_stack t ref types.Table, item types.Type -> bool = {
 fn initialize_global f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, step Step, n parse.Node, locals int -> str = {
   let g = imports.offsets[step.phase - 1]
   let item = instance.outer t inferred[int step.node]
-  if g.stack != 0 then {
+  if stack_record t item then {
+    if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports item (0 - int g.stack) (take s) then return "global record capacity"
+  } else if g.stack != 0 then {
     let why = place_sequence f s pool imports tree t inferred n item (int g.stack) locals 0
     if why.len != 0 then return why
   }
@@ -7236,7 +7239,7 @@ fn initialize_global f ref Func, s ref Builder, pool ref Pool, imports ref Impor
   let value = take s
   if item.kind == types.Slice then {
     if (instance.outer t inferred[int n.b]).kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string initializer"
-  } else if inline_value t item then {
+  } else if inline_value t item && !stack_record t item then {
     if !aggregate.transfer_bytes f s base value (inline_size imports tree t item) imports.clear imports.move then return "array initializer capacity"
   } else aggregate.store_value f s base value
   if flag != 0 then aggregate.store_value f s flag (emit f s { op = CONST, ty = BOOL, imm = 1 })
