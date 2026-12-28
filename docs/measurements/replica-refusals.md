@@ -48,7 +48,7 @@ bugs all passed until the checks were made stricter.
 | Two saves of other files refuse a save | yes | yes |
 | A file changed and changed back is saved over | yes | yes |
 | A copy brings a file that its source does not have | yes | KEPT_STRANGER |
-| A copy writes in memory that it was given to read | yes | KEPT_WRITES |
+| A copy writes in memory that it was given to read | yes | yes |
 
 The two that it does not find are [as before](replica-exploration.md#planted-bugs).
 
@@ -56,9 +56,9 @@ The two that it does not find are [as before](replica-exploration.md#planted-bug
 
 | Mac mini, M4 Pro, mostly idle | Time |
 |---|---:|
-| Kept scenarios, each order and a stop at each write: 9,231 scenarios | 28.9 s, 226 s CPU |
-| `explore 1 1000` | 5.0 s, 35 s CPU |
-| `explore`, 200,000 new seeds, half on each of two minis, at the lowest priority | 9 min 14 s and 8 min 7 s |
+| Kept scenarios, each order and a stop at each write: 9,418 scenarios | 28.8 s, 200 s CPU |
+| `explore 1 1000` | 5.1 s, 35 s CPU |
+| `explore`, 200,000 new seeds, half on each of two minis, at the lowest priority | 8 min 50 s and 10 min 26 s |
 
 Nothing failed in the 200,000. They are 5,505,579 operations with 72,496 power
 cuts. Of the saves of open files, 45,179 succeeded, 12,371 were a `Conflict`,
