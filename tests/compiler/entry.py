@@ -2448,6 +2448,7 @@ fn main = {
         ("global_arrays", Path("tests/compiler/global_arrays.g").read_text()),
         ("taken_elements", Path("tests/compiler/taken_elements.g").read_text()),
         ("child_objects", Path("tests/compiler/child_objects.g").read_text()),
+        ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         *tasks,
     ]:
@@ -2512,7 +2513,8 @@ fn main = {
     controls = {}
     for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
-                 "global_arrays", "taken_elements", "child_objects"):
+                 "global_arrays", "taken_elements", "child_objects",
+                 "replaced_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:

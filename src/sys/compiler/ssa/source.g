@@ -3525,6 +3525,25 @@ fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table
   return fill_stack f s imports (imports.base + home) (stride_of t item) header (aggregate.read f s header INT) false
 }
 
+-- The end of a function, a block or an arm and the right side of an
+-- assignment take a named array of owners from its binding.
+fn moves_array tree ref types.Source, stack slice Step, id u32 -> bool = {
+  var next = stack.len
+  while next > 0 {
+    let step = stack[next - 1]
+    if step.node == 0 then {
+      if step.phase < 0 && step.phase > -3 then return false
+    } else {
+      let n = tree.nodes[int step.node]
+      if n.kind == parse.Return then return true
+      if n.kind == parse.Assign || n.kind == parse.Let then return step.phase > 0 && (next < stack.len || n.kind == parse.Assign && n.b == id)
+      if step.phase <= 0 || n.kind != parse.Block && n.kind != parse.If && n.kind != parse.IfLet && n.kind != parse.Match then return false
+    }
+    next = next - 1
+  }
+  true
+}
+
 -- A guard narrows an immutable option without changing its storage.
 -- The scheduler copies the last argument before another
 -- expression can mutate its slot.
@@ -3541,6 +3560,12 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   let ty = representation t value
   let slot = tree.refs[int n.token]
   if owned_array t (instance.outer t value) then {
+    if !address && moves_array tree stack id then {
+      if slot <= ADDRESS || slot > ADDRESS + u32 locals then return "expected owner array binding"
+      let why = inline_result f s imports targets tree stack t (instance.outer t value) s.path.slots[int (slot - ADDRESS)] false
+      consume_owner f s tree n
+      return why
+    }
     if stack.len == 0 then return "unsupported owner array result"
     let parent = tree.nodes[int stack[stack.len - 1].node]
     let indexing = parent.kind == parse.Assign && tree.nodes[int parent.a].kind == parse.Index && tree.nodes[int parent.a].a == id
@@ -6854,6 +6879,32 @@ fn wrap_record f ref Func, s ref Builder, imports ref Imports, t ref types.Table
   desc >= layout.FIRST && holder.assign_with f s imports.desc imports.assign desc (aggregate.address f s dst 8) value
 }
 
+-- Replace a whole array of owners. The new value can come from the array it
+-- replaces, so it is captured before the old elements are dropped.
+fn replace_array f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, through bool, place parse.Node, locals int -> str = {
+  let slot = tree.refs[int place.token]
+  let size = inline_size imports tree t item
+  if size == 0 then return "unsupported owner array assignment"
+  let saved = aggregate.slot f s size
+  if !aggregate.transfer_bytes f s saved (take s) size imports.clear imports.move then return "owner array capacity"
+  if slot > ADDRESS then {
+    let local = int (slot - ADDRESS)
+    if local > locals then return "expected local array"
+    let base = s.path.slots[local]
+    if !(if through then release_value f s imports tree t item base else release_fields f s imports tree t local base s.path.slots[local + input.LOCALS]) then return "owner array release capacity"
+    if !aggregate.transfer_bytes f s base saved size imports.clear imports.move then return "owner array capacity"
+    if !through then retain f s imports local item.plain
+    return ""
+  }
+  let member = compiler.fold.declaration tree place
+  if member < 0 || imports.offsets[member].offset == 0 then return "missing array global"
+  let old, _ = global_place f s imports.offsets[member] false
+  if !release_value f s imports tree t item old then return "owner array release capacity"
+  let base, _ = global_place f s imports.offsets[member] false
+  if !aggregate.transfer_bytes f s base saved size imports.clear imports.move then return "owner array capacity"
+  ""
+}
+
 -- Assign through a named place. A local sequence keeps its assigned
 -- stack when a receive replaces the previous value in a loop.
 -- The RHS can read or replace this global. Drop the current
@@ -6863,7 +6914,15 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
   let place = types.operand tree n.a
   let phase = step.phase
   let lhs = instance.outer t inferred[int n.a]
-  if owned_array t lhs then return "unsupported owner array assignment"
+  let whole = instance.through t inferred[int n.a]
+  if owned_array t whole && (instance.outer t inferred[int n.b]).kind != types.Ref then {
+    if phase == 0 then {
+      depth = instance.save stack (copy depth) Step { step.node, 1 }
+      depth = instance.save stack (copy depth) Step { n.b, 0 }
+      return ""
+    }
+    return replace_array f s imports tree t whole (lhs.kind == types.Ref) place locals
+  }
   if stack_record t lhs then {
     let wraps = optional_record_stack t lhs && (instance.outer t inferred[int n.b]).plain == (instance.outer t lhs.a).plain
     if owns_fields t lhs && tree.refs[int place.token] > ADDRESS && tree.nodes[int n.b].kind != parse.Construct then return "unsupported owner assignment"
