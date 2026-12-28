@@ -613,7 +613,10 @@ fn view pane ref files.Browser, w int = {
   if n.state == data.Unasked then want id
   let closed = n.kind != Project && all[n.view].closed
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
-    if n.kind == Project then projects.lates pane n.view
+    if n.kind == Project then {
+      projects.standing n.view
+      projects.lates pane n.view
+    }
     if n.kind == State && granted n.view then apart.standing pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
     var found = 0
@@ -732,6 +735,7 @@ fn footer pane ref files.Browser = {
     }
     if n.kind == Project then {
       if files.button 51 "Open Link..." icons.Globe false then files.edit pane files.OpenLink ""
+      projects.sharing pane n.view
     }
     ui.rect { w = ui.FILL }
     if n.kind == File && n.listing != Gone && granted n.view then {

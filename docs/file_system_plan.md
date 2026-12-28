@@ -58,17 +58,10 @@ Check replaced slices, padding, exact length, moved handles, refusal
 and losing select cases. Keep the existing wire format and separate
 cell address spaces.
 
-### What data stacks shaped
+### Sessions and data stacks
 
-One choice in the filesystem is left from when each session reserved the
-data stacks of its worst moment, which filled all 64. The peer's
-[`answered`](../src/sys/fs/peer.g) holds 4,096 contents, and a record that
-needs more is refused. That refusal is also what ends the questions, since
-`answer` drops an entry when the list is full. Let it grow, bounded by what
-this owner asked for, and update [the rule for given-up contents](kvts.md).
-Time a record with several thousand, as `retention.listed` searches the list
-in order for each file. A value now [takes a stack only while
-it lives](stacks.md#5-which-stack-a-value-takes).
+Nothing in the service is arranged to save data stacks any more. With ten
+sessions and a linked peer a project [holds 53 of 64](measurements/fs-missing-contents.md).
 
 Ten [sessions](../src/sys/fs.g) use 78 of 96 channel records, which leaves
 room for six more. Raise the number when a workload needs it.

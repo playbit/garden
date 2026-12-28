@@ -15,7 +15,8 @@ type Home = rec
   clipboard opt clipboard.Link,
   peer opt Peer
 
--- The bytes to and from another Garden, on a boot whose peer= names Home.
+-- The bytes to and from another Garden, on a boot that has the port
+-- (docs/kvts.md, "Projects on one port").
 type Peer = rec out wchan arr byte, inbox rchan arr byte
 
 -- The Channel to the gateway.

@@ -3021,6 +3021,22 @@ Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
 
+### Projects shared between two Gardens
+
+After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
+have an installed Garden each, and `garden link` joins the two. Anna shares
+Weather and Ben opens it, and the other way round with Clock. Diary, which
+she does not share, must not be named at his end. Each edits a branch of the
+other's project and runs what the other wrote. Both lose power after working
+apart, and must have each other's work when they meet again. Nothing may
+pass either way while she has stopped sharing. At last Ben's disk is replaced by an
+empty one. He opens Weather again and finds his own old saves. The options
+are those of the scenario above.
+
+Home must ignore Share when the test presses it as an agent. As in the next
+scenario the person's press comes from an `input=` script, for which the
+Garden starts again.
+
 ### An agent in a project's branch
 
 After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
