@@ -595,8 +595,8 @@ The [native spawn helper](../lang/native/coro.c) issues one
 `SYS_OP_CELL_SPAWN` and follows the ordinary startup wait on success.
 For a bare identity it first asks Bedrock for the entry. An unselected
 caller whose child is missing [waits for init to prepare it](source-build.md#where-a8g-and-g2-meet).
-The helper packs the argument after that wait, runs no compiler and
-never retries.
+The helper copies the argument before that wait and moves its attachments
+after it. It runs no compiler and never retries.
 
 Keep `prog T` and `prog0` as copyable 32-byte identities. Today
 [Bedrock](../bedrock/program.c) accepts a Program handle in
