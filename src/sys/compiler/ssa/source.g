@@ -2163,6 +2163,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let target = int (targets[id] & ADDRESS - 1) - 1
         if target < 1 || target >= symbols.len then return "unsupported call target"
         let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop functions[target].signature
+        let placed = pending != 0 && arms[pending - 1].node == u32 id
+        if placed then pending = pending - 1
         if stop != 0 then {
           targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
           continue
@@ -2170,14 +2172,9 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if why.len != 0 then return why
         if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
           if initializing then return "unsupported buffer in initializer"
-          if pending != 0 && arms[pending - 1].node == u32 id then {
-            pending = pending - 1
-            push writes Write { u32 id, arms[pending].value | ADDRESS }
-          } else {
-            let home = take_stack scopes[0..open] TEMPORARY active need
-            if home == 0 then return "data stack capacity"
-            push writes Write { u32 id, home | header }
-          }
+          let home = if placed then arms[pending].value else take_stack scopes[0..open] TEMPORARY active need
+          if home == 0 then return "data stack capacity"
+          push writes Write { u32 id, home | (if placed then ADDRESS else header) }
         }
         let copies = if spawn_task then 0 else copied_arguments tree t inferred n.b
         if copies != 0 then {
