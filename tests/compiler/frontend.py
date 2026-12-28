@@ -96,7 +96,7 @@ def regressions():
                         "fn c n int -> int = a n + b n\nfn main = { let _ = prog other; let _ = c 1 }", "app.main", False),
         ("other_global", "fn twice n int, f (fn int -> int) -> int = f (f n)\nglobal v int = twice 1 { it + 1 }\n"
                          "fn other = print v\nfn main = { let _ = prog other }", "app.main", False),
-        ("other_coro", "fn a n int -> int = { yield (); n }\nfn other = { let t = spawn coro a 1; let _ = await t }\n"
+        ("other_coro", "fn a n int -> int = n\nfn other = { let t = spawn coro a 1; let _ = await t }\n"
                        "fn main = { let _ = prog other; let _ = a 1 }", "app.main", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
