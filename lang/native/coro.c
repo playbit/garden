@@ -1268,6 +1268,8 @@ static void remember(uint64_t sequence) {
     pending[pending_count++] = sequence;
 }
 
+static bool malformed(int64_t);
+
 /* A positive sequence has already entered Bedrock. Only WITHDRAW,
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
 static void channel_event(const struct sys_event* e) {
@@ -1350,6 +1352,7 @@ static void channel_event(const struct sys_event* e) {
             deliver(h, e);
         } else if (e->size != sizeof word || e->ncaps) {
             retire(e);
+            (void)malformed(h); /* A reader watched by valid wakes with None. */
         } else if (!match(h, &word)) {
             cell_assert(!ch->stored);
             ch->saved = word;
@@ -1386,8 +1389,8 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
             fail("recv: Bedrock refused a poll\n");
         notices();
     }
-    if (!ch->stored)
-        return ch->closed ? 0 : -1;
+    if (!ch->stored) /* The poll itself can bring a malformed word. */
+        return ch->closed || (ch->strict && ch->malformed) ? 0 : -1;
     if (ch->record) {
         cell_assert(selected[current] && *word == (uintptr_t)selected[current]);
         *selected[current] = *saved[ch - channels];
@@ -1789,7 +1792,6 @@ static int try_bytes(struct offer a) {
 static int  try_record(struct offer);
 static void release_record(struct offer);
 static bool admissible(struct offer);
-static bool malformed(int64_t);
 
 /* A malformed message is dropped and leaves the arm waiting. Only a
  * reader watched by valid ends with None. */

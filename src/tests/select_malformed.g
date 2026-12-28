@@ -214,6 +214,7 @@ fn main = {
   watch (copy "abc")
   watch (clone reply)
   print " watched"
+  watch 5
   packets ()
   print " packets"
   drop stay
