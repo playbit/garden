@@ -192,13 +192,14 @@ fn blocks n int = {
     fill (x + 3)
   }
   assert is f (n + n % 4) && is e 5
-  both n (with n { x =>
+  both n (pass n { x =>
     let y = third (x + 1)
     if x % 2 == 0 then return y
     fill (x + 1)
   }) (fill 6)
 }
 
+fn pass n int, body (fn int -> buffer int) -> buffer int = body n
 fn both n int, a buffer int, b buffer int = { assert is a (n + 1) && is b 6 }
 
 fn word n int -> arr byte = {
