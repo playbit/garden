@@ -227,7 +227,10 @@ def run(host, native, network, public_account, dual):
     def closed(timeout=18):
         """Wait until the sign-in dialog, which covers the + button, is gone."""
         words = ('"Cancel"', '"Signing in..."', '"Signing out..."')
-        wait(lambda: not any(word in tree() for word in words), "the sign-in dialog to close", timeout)
+        def gone():
+            drawn = tree()  # one frame for all three words
+            return not any(word in drawn for word in words)
+        wait(gone, "the sign-in dialog to close", timeout)
 
     def account(text, timeout=18):
         """Wait until the account entry reads `text`."""
