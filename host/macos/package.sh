@@ -40,9 +40,8 @@ done
 [ -f $bundle/Contents/Resources/skill/SKILL.md ] && [ -x $bundle/Contents/Resources/skill/garden ] \
   || _err "$bundle has no skill, or its link to garden leads nowhere (did you run make?)"
 
-# Make the runtime and the release references with the pinned backend.
-gmake release-sdk
-ref=_build/release-sdk
+# Collect the notices of what the guest's build service links.
+gmake _build/release-sdk/clang.ok
 
 part=$out/part
 app=$out/Garden.app
@@ -72,21 +71,16 @@ rm -f _build/package.store.img
 cp -R src "$part/src"
 rm -f "$part/src/.base"
 trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
-# Compare the interface with the release ELF and the full binary with a
-# second native build on a fresh disk, independent of the first cache.
+# The compiler in Source makes the bytes that make's did, the ones shipped.
+# Twice, each on a fresh disk, so the second takes nothing from a cache.
 # Building Home takes more than the 2 GiB that a person's Garden has.
-for pass in first repeat; do
+for _ in first repeat; do
   $garden boot -n package-check incognito=1 offscreen=1 service=0 mem=4096 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
   $garden src -n package-check import "$part/src" >/dev/null
   for pair in "sys.gateway.main apps/gateway.g" "sys.replicator.main apps/replicator.g" "sys.home.drawings.main programs/sys/home/drawings.g" "tests.counter.main tests/counter.g"; do
     set -- $pair
     built=$($garden src -n package-check build "$1") || _err "guest build failed for $1"
-    if [ "$pass" = first ]; then
-      python3 -IB tests/compiler_checks.py "$built" "$ref/$2.bin" || _err "guest and reference disagree for $1"
-      cp "$built" "$part/$1.bin"
-    else
-      cmp "$built" "$part/$1.bin" || _err "guest builds differ for $1"
-    fi
+    cmp "$built" "_build/$2.bin" || _err "the guest's $1 is not make's"
   done
   $garden halt -n package-check >/dev/null
   rm -f "$part/src/.base"
@@ -102,12 +96,12 @@ stage_root() {
   root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
   [ -n "$root" ] || _err "garden stage named no root: $staged"
 }
-set -- gateway=$ref/apps/gateway.g.bin source="$part/source.bin" gpu=$ref/apps/gpu.g.bin \
-  home=$ref/programs/sys/home/drawings.g.bin fs=$ref/apps/fs.g.bin quic=$ref/apps/quicprovider.g.bin gardenap=$ref/apps/gardenap.g.bin \
-  clipboard=$ref/apps/clipboard.g.bin vault=$ref/apps/vault.g.bin
+set -- gateway=_build/apps/gateway.g.bin source="$part/source.bin" gpu=_build/apps/gpu.g.bin \
+  home=_build/programs/sys/home/drawings.g.bin fs=_build/apps/fs.g.bin quic=_build/apps/quicprovider.g.bin gardenap=_build/apps/gardenap.g.bin \
+  clipboard=_build/apps/clipboard.g.bin vault=_build/apps/vault.g.bin
 stage_root "$@"
 $garden activate -n package "$root" >/dev/null
-stage_root "$@" replicator=$ref/apps/replicator.g.bin
+stage_root "$@" replicator=_build/apps/replicator.g.bin
 # The standalone host identifies the starter disk by its active root.
 echo "$root" > "$res/disk.version"
 $garden activate -n package "$root" >/dev/null
@@ -130,7 +124,7 @@ mv _build/package.store.img "$part/disk.img"
 # written is a few hundred KiB, and unpacks in a few hundredths of a second.
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
 
-cp "$ref"/licenses/*.txt "$res/licenses/"
+cp _build/release-sdk/licenses/*.txt "$res/licenses/"
 
 # The bundle's signature seals what was added. codesign says on its
 # standard error that it replaced the signature make made, and says there

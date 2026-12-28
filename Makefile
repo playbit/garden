@@ -84,8 +84,8 @@ B := _build
 CELL_MARCH := armv8.2-a+fp16+dotprod+rcpc+crypto
 CELL_ISA := 0x1097fb
 else ifeq ($(TARGET),web)
-ifneq ($(filter test-compiler-parity release-sdk,$(MAKECMDGOALS)),)
-$(error Makefile: test-compiler-parity and release-sdk require TARGET=macos)
+ifneq ($(filter test-compiler-parity,$(MAKECMDGOALS)),)
+$(error Makefile: test-compiler-parity requires TARGET=macos)
 endif
 B := _build/web
 CELL_MARCH := armv8-a+crypto+crc+lse
@@ -463,7 +463,7 @@ SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 $(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler $(B)/src.programs %.g.bin,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler $(B)/src.programs %.g.bin,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -484,17 +484,21 @@ $(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs
 	@for path in prelude.g sketch sketch.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@for path in $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
 	@touch $@
-STORE_PROGRAMS := $(foreach a,$(STORE_FIXTURE_APPS:.g=),$(subst /,.,$a).main=$a.g.bin)
+STORE_PROGRAMS := $(foreach a,$(filter-out tests/blob_worker,$(STORE_FIXTURE_APPS:.g=)),$(subst /,.,$a).main=$a.g.bin)
+CLOCK_PROGRAMS := tests.blob_worker.main=tests/blob_worker.g.bin
 
 ifeq ($(TARGET),web)
 GRADIENT_FIXTURE := tests/fixtures/source-resource
 GRADIENT_PROGRAMS := gradient.main=tests/gpu_gradient.g.bin
 endif
-# Each is <root>=<binary under $(B)>. blob_worker is built apart, for its clock.
-CLOCK_PROGRAMS := $(filter tests.blob_worker.main=%,$(STORE_PROGRAMS))
+# Each program is <root>=<its binary under $(B)>.
 G_BINS = $(foreach p,$1,$(B)/$(lastword $(subst =, ,$p)))
-G_APP_BINS := $(call G_BINS,$(SRC_PROGRAMS) $(QUIC_PROGRAMS) $(STORE_PROGRAMS) $(GRADIENT_PROGRAMS))
-APP_BINS := $(C_APPS:%=$(B)/%.bin) $(G_APP_BINS)
+SRC_BINS := $(call G_BINS,$(SRC_PROGRAMS))
+QUIC_BINS := $(call G_BINS,$(QUIC_PROGRAMS))
+STORE_BINS := $(call G_BINS,$(STORE_PROGRAMS))
+CLOCK_BINS := $(call G_BINS,$(CLOCK_PROGRAMS))
+GRADIENT_BINS := $(call G_BINS,$(GRADIENT_PROGRAMS))
+APP_BINS := $(C_APPS:%=$(B)/%.bin) $(SRC_BINS) $(QUIC_BINS) $(STORE_BINS) $(CLOCK_BINS) $(GRADIENT_BINS)
 APPS := $(patsubst $(B)/%.bin,%,$(APP_BINS))
 
 # What a C cell is made with, each a variable that the rules below use and
@@ -569,27 +573,27 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 # link to nothing, an editor's lock file. No namespace's file is any of
 # them (the compiler refuses the first two by name), and the directory,
 # which is listed, changes with each.
-MISSING_G = $(if $(filter-out $(wildcard $1),$1),missing-programs)
+# A file missing from a pair runs the step again.
+MISSING = $(if $(filter-out $(wildcard $1 $(1:.bin=.deps)),$1 $(1:.bin=.deps)),missing-programs)
 .PHONY: missing-programs
-MISSING_OF = $(call MISSING_G,$(call G_BINS,$1) $(patsubst %.bin,%.deps,$(call G_BINS,$1)))
 $(B)/%.programs: | $(B)/lang.ok $(LIB_TESTS_OK) $(FORMAT_G)
 	@$(BUILD_G) --build $(B) --tree $(G_TREE) $(G_FLAGS) $(G_PROGRAMS)
 	@touch $@
 
 $(B)/src.programs: private G_TREE := src
 $(B)/src.programs: private G_PROGRAMS := $(SRC_PROGRAMS)
-$(B)/src.programs: $(SRC_TREE) $(G_TOOLS) $(call MISSING_OF,$(SRC_PROGRAMS))
-$(call G_BINS,$(SRC_PROGRAMS)): $(B)/src.programs ;
+$(B)/src.programs: $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(SRC_BINS))
+$(SRC_BINS): $(B)/src.programs ;
 
 $(B)/quic.programs: private G_TREE := $(QUIC_VECTOR_TREE)
 $(B)/quic.programs: private G_PROGRAMS := $(QUIC_PROGRAMS)
-$(B)/quic.programs: $(QUIC_VECTOR_TREE)/.ready $(wildcard tests/quic/vectors/*.g) $(SRC_TREE) $(G_TOOLS) $(call MISSING_OF,$(QUIC_PROGRAMS))
-$(call G_BINS,$(QUIC_PROGRAMS)): $(B)/quic.programs ;
+$(B)/quic.programs: $(QUIC_VECTOR_TREE)/.ready $(wildcard tests/quic/vectors/*.g) $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(QUIC_BINS))
+$(QUIC_BINS): $(B)/quic.programs ;
 
 $(B)/store.programs: private G_TREE := $(STORE_FIXTURE_TREE)
-$(B)/store.programs: private G_PROGRAMS := $(filter-out $(CLOCK_PROGRAMS),$(STORE_PROGRAMS))
-$(B)/store.programs: $(STORE_FIXTURE_TREE)/.ready $(SRC_TREE) $(G_TOOLS) $(call MISSING_OF,$(STORE_PROGRAMS))
-$(call G_BINS,$(filter-out $(CLOCK_PROGRAMS),$(STORE_PROGRAMS))): $(B)/store.programs ;
+$(B)/store.programs: private G_PROGRAMS := $(STORE_PROGRAMS)
+$(B)/store.programs: $(STORE_FIXTURE_TREE)/.ready $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(STORE_BINS))
+$(STORE_BINS): $(B)/store.programs ;
 
 # The same runtime with a clock that stands still in front of its hcall.
 CLOCK := $(B)/native/clock
@@ -604,8 +608,8 @@ $(CLOCK)/guest/sdk: tests/blob/clock.c $(B)/native/guest/sdk.o tools/native-sdk.
 $(B)/clock.programs: private G_TREE := $(STORE_FIXTURE_TREE)
 $(B)/clock.programs: private G_FLAGS := --inputs $(CLOCK)
 $(B)/clock.programs: private G_PROGRAMS := $(CLOCK_PROGRAMS)
-$(B)/clock.programs: $(STORE_FIXTURE_TREE)/.ready $(CLOCK)/guest/sdk $(SRC_TREE) $(G_TOOLS) $(call MISSING_OF,$(CLOCK_PROGRAMS))
-$(call G_BINS,$(CLOCK_PROGRAMS)): $(B)/clock.programs ;
+$(B)/clock.programs: $(STORE_FIXTURE_TREE)/.ready $(CLOCK)/guest/sdk $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(CLOCK_BINS))
+$(CLOCK_BINS): $(B)/clock.programs ;
 
 ifeq ($(TARGET),web)
 # Compile the same entry as the SDK fixture, whose blob is this shader. The
@@ -620,8 +624,8 @@ $(GRADIENT_TREE)/gradient.g: $(GRADIENT_FIXTURE)/gradient.g $(GRADIENT_SHADER) $
 	@_build/lang assets $(@D) gradient.main | cmp - $(GRADIENT_FIXTURE)/slots.txt
 $(B)/gradient.programs: private G_TREE := $(GRADIENT_TREE)
 $(B)/gradient.programs: private G_PROGRAMS := $(GRADIENT_PROGRAMS)
-$(B)/gradient.programs: $(GRADIENT_TREE)/gradient.g $(SRC_TREE) $(G_TOOLS) $(call MISSING_OF,$(GRADIENT_PROGRAMS))
-$(call G_BINS,$(GRADIENT_PROGRAMS)): $(B)/gradient.programs ;
+$(B)/gradient.programs: $(GRADIENT_TREE)/gradient.g $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(GRADIENT_BINS))
+$(GRADIENT_BINS): $(B)/gradient.programs ;
 endif
 
 # Qualify the whole source tree for release, including definitions no
