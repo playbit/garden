@@ -518,11 +518,14 @@ APP_OBJS := $(CELL_OBJS)
 # paths and compiler manifest unchanged. Use the ordinary cell targets
 # and flags, substituting only the entry object at the final app link.
 RUNTIME_SRC ?= cell/runtime/mem.c
-# What builds every G program. The compiler runs in a VM of its own.
+# What builds every G program. The compiler runs in a VM of its own. Its
+# binary dates the programs. The rest of the VM is made again whenever the
+# app bundle is signed and only has to be there.
 BUILD_G := python3 -B tools/programs.py
-G_TOOLS := tools/programs.py tools/native-build.py $(APP_LANG) _build/native/seed/seed.ok $(B)/native/guest/sdk.o
+G_VM := _build/native/seed/seed.ok
+G_TOOLS := tools/programs.py tools/native-build.py $(APP_LANG) _build/native/seed/batch.bin $(B)/native/guest/sdk.o
 .PHONY: runtime-app
-runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(G_TOOLS)
+runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(G_TOOLS) | $(G_VM)
 	@set -eu; test -n "$(APP)" || { echo "set APP to a G main or C source" >&2; exit 1; }; \
 	d=$$(mktemp -d $(B)/runtime-app.XXXXXX); \
 	$(CC) $(CELL_FLAGS) -mgeneral-regs-only -c "$(RUNTIME_SRC)" -o $$d/runtime.o; \
@@ -576,7 +579,7 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 # A file missing from a pair runs the step again.
 MISSING = $(if $(filter-out $(wildcard $1 $(1:.bin=.deps)),$1 $(1:.bin=.deps)),missing-programs)
 .PHONY: missing-programs
-$(B)/%.programs: | $(B)/lang.ok $(LIB_TESTS_OK) $(FORMAT_G)
+$(B)/%.programs: | $(G_VM) $(B)/lang.ok $(LIB_TESTS_OK) $(FORMAT_G)
 	@$(BUILD_G) --build $(B) --tree $(G_TREE) $(G_FLAGS) $(G_PROGRAMS)
 	@touch $@
 
@@ -731,7 +734,7 @@ $(B)/app-backend: tools/app-backend.c cell/build.h Makefile
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
 .PHONY: $(B)/app.env
-$(B)/app.env: $(B)/app-backend $(G_TOOLS) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
+$(B)/app.env: $(B)/app-backend $(G_TOOLS) $(G_VM) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
@@ -1374,7 +1377,7 @@ noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 $(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c $(SRC_TREE) $(B)/app.env $(B)/system-assets
 	@python3 tests/installed-blobs/build.py $@ $<
 
-$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(G_TOOLS)
+$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(G_TOOLS) | $(G_VM)
 	@mkdir -p $(@D)/src/tests/noto
 	@for f in prelude.g sketch sketch.g std std.g sys sys.g; do ln -sfn "$(abspath src)/$$f" $(@D)/src/$$f; done
 	@ln -sfn $(abspath $<) $(@D)/src/tests/noto.g

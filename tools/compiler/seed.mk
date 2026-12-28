@@ -13,6 +13,8 @@ ifeq ($(TARGET),web)
 .PHONY: $(SEED)/seed.ok
 $(SEED)/seed.ok:
 	@$(MAKE) --no-print-directory TARGET=macos native-seed
+$(SEED)/batch.bin: $(SEED)/seed.ok
+	@:
 else ifneq ($(MACOS),)
 # The batch cell and the compiler, from the compiler's own sources alone.
 SEED_LIBS := std/base58.g std/cell.g std/mailbox.g
