@@ -114,6 +114,10 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   toggle SOURCEROW
   toggle DATAROW
   var services = Services { copies = copies }
+  if let port = h.peer then {
+    link.given = link.Port { Some (clone port.out), Some (clone port.inbox) }
+    projects.soon 0
+  }
   if let port = h.clipboard then {
     services.clipboard = Some (clone port.inbox)
     h.clipboard = Some port
@@ -265,6 +269,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
             projects.take (ref e)
           } else projects.events = None
         }
+        recv link.heard offers => link.take offers
         recv review.reports report => review.take report
         recv relay.slots[0].asks question => relay.take 0 question
         recv relay.slots[1].asks question => relay.take 1 question

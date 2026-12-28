@@ -19,16 +19,6 @@ fn author who int, start int -> std.fs.Epoch = {
   epoch
 }
 
-fn frames input rchan arr byte, output wchan sys.fs.peer.Frame = {
-  for bytes in input {
-    if let q = decode sys.fs.peer.Frame bytes then if !send output q then return
-  }
-}
-
-fn packets input rchan sys.fs.peer.Frame, output wchan arr byte = {
-  for f in input { if !send output (encode f) then return }
-}
-
 -- Each names every boot of both. A disk sends only what it wrote itself.
 fn grants who int, start int -> arr sys.fs.peer.GRANTS sys.fs.peer.Grant = {
   use sys.fs.peer
@@ -52,10 +42,6 @@ fn main v Volume = {
   var m = fs.Mount { root = clone v.root, filesystem = try decode arr 16 byte "weather-reviewed", error = fs.MOUNT_COLLECTION, first = first, last = first + 999, epoch = author v.who v.start }
   let mounted = fs.restore m std.fs.Ok
   assert mounted == std.fs.Ok
-  let ask, asked = channel fs.peer.Frame 1
-  let answer, answered = channel fs.peer.Frame 1
-  let _ = spawn coro frames (clone v.asks) ask
-  let _ = spawn coro packets answered (clone v.answers)
-  let _ = spawn coro fs.peer.serve (grants v.who v.start) asked answer
+  let _ = spawn coro fs.peer.attend (grants v.who v.start) fs.peer.Ends { clone v.asks, clone v.answers }
   fs.sessions m mounted
 }

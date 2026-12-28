@@ -2325,7 +2325,10 @@ window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
-**Debt:** this guards one button. Such an agent can still change what is
+The **Share** that answers **Share...** is guarded in the same way. **Open
+Here** takes any click, since nothing that was in this Garden before leaves it.
+
+**Debt:** this guards two buttons. Such an agent can still change what is
 on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
@@ -2342,9 +2345,29 @@ library stays as it was when the project was made, so an update of Garden
 changes nothing in the project. Home keeps the list of its projects in
 its own store and starts one filesystem cell for each. Every cell has a
 name of its own, so no program but that one can open its store. A stopped
-start is done again at the next one. Home keeps eight projects, on this
-computer only, and cannot delete or rename one or send it to anybody yet.
-The pages of such a project say that it is not shared with anyone.
+start is done again at the next one. Home keeps eight projects and cannot
+delete or rename one. The pages of a new project say that it is not shared
+with anyone.
+
+**Share...** is on a project's page once this Garden is
+[linked](kvts.md#projects-on-one-port) to another one. Home asks first,
+because it cannot tell who is at the other end. Every Garden that somebody
+links to this one can then have the whole project and change it. Say Anna
+shares Weather. File Systems' page in Ben's Home says that Weather is on the
+Garden linked to his, and **Open Here** makes it one of his projects. From
+then on each gets what the other saves while the two are linked, and what was
+saved apart when they meet again. Neither has to be there for the other to
+work. If Ben's disk is lost he opens Weather again and has his own old saves
+back. **Stop Sharing** ends that at Anna's side. Ben keeps what he got, and
+his page says that the Garden linked to his no longer shares it, or has not
+opened it. Home cannot tell which.
+
+The names of projects that are not shared stay on this computer. A project
+opened from another Garden gets another name if Home has one of that name.
+Its [`bindings`](source.md) name the library of the Garden it was made on. A
+Garden of another version may not have that library, and then cannot run it.
+Two Gardens are linked with `garden link` for now, and only if `garden boot`
+started both.
 
 [One scenario](running.md#a-project-on-an-installed-garden) goes through
 all of this on an installed Garden, with a restart in the middle. Those

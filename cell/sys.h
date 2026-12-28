@@ -1431,7 +1431,7 @@
     (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: SEND to the llm cell (std.llm.Open) */
-#define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, for peer= naming Home */
+#define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
 /* An automatic boot of current: init may confirm the source build on readiness. */
 #define SYS_BOOT_WORDS_PROMOTE  4
