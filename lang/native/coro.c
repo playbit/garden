@@ -693,12 +693,14 @@ static struct task* wait_task(int64_t h) {
     struct task* me = &tasks[current];
     if (me->canceled)
         return NULL;
-    cell_assert(t->awaiter == 0);
+    /* Coroutines can share a global's task. The last one gets the
+     * result, and the others stay asleep. */
     t->awaiter = current;
     me->state = AWAITING;
     me->waiting = index_of(h);
     dispatch();
-    return t->state == DONE ? t : NULL;
+    /* If another one got it, the slot can hold a later task. */
+    return task_of(h) == t && t->state == DONE ? t : NULL;
 }
 
 void app_own(uint64_t place, const void* value);
@@ -768,7 +770,8 @@ static void cancel(uint32_t id) {
     }
     t->canceled = true;
     if (t->state == AWAITING) {
-        tasks[t->waiting].awaiter = 0;
+        if (tasks[t->waiting].awaiter == id)
+            tasks[t->waiting].awaiter = 0;
         ready(id);
     } else if (t->state == SENDING || t->state == RECEIVING || t->state == WAIT_CELL) {
         if (t->seq) {
@@ -2024,14 +2027,17 @@ int64_t app_is_root(const struct sys_boot_info* boot) {
 }
 
 void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
-    if (!app_is_root(boot)) {
-        cell_ready();
+    bool root = app_is_root(boot);
+    if (root && !direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
+        fail("drop boot\n");
+    cell_ready();
+    /* The entry runs after the tasks that global initializers started. */
+    if (runnable.first)
+        app_yield();
+    if (!root) {
         app_call_child(child_entry, child_args);
         cell_exit(0);
     }
-    if (!direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
-        fail("drop boot\n");
-    cell_ready();
 }
 
 static int64_t import_end(uint64_t cap, enum kind kind) {
@@ -2211,12 +2217,22 @@ struct child_field {
     uint32_t offset, kind;
 };
 
+/* The kind of a handle that is no channel end. Four bits of objects
+ * have it for each field of lo and hi. */
+static uint32_t object_kind(uint16_t slot, uint64_t lo, uint64_t hi, uint64_t objects) {
+    for (uint32_t i = 0; i < MESSAGE_FIELDS; ++i)
+        if ((((i < 5 ? lo : hi) >> (12 * (i % 5))) & 4095) == slot)
+            return (objects >> (4 * i)) & 15;
+    return 0;
+}
+
 static uint32_t child_fields(
     struct child_field          fields[SYS_MSG_CAPS],
     uint64_t                    shape,
     const struct child_message* m,
     uint64_t                    lo,
     uint64_t                    hi,
+    uint64_t                    objects,
     uint8_t*                    bytes,
     bool                        incoming) {
     uint32_t count = 0;
@@ -2226,9 +2242,12 @@ static uint32_t child_fields(
         fail("spawn: invalid record attachments\n");
     for (int j = 0; j < n; ++j) {
         uint32_t role = slots[j] & 3;
-        cell_assert(role == 1 || role == 2);
-        fields[count++] =
-            (struct child_field){ slots[j] & ~7u, role == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER };
+        uint32_t kind =
+            role == 1   ? SYS_ENTRY_WRITER
+            : role == 2 ? SYS_ENTRY_READER
+                        : object_kind(slots[j], lo, hi, objects);
+        cell_assert(kind);
+        fields[count++] = (struct child_field){ slots[j] & ~7u, kind };
     }
     for (uint32_t i = 0; i < (shape & 15); ++i) {
         uint32_t k = (shape >> (4 + 4 * i)) & 15;
@@ -2264,7 +2283,8 @@ int64_t app_child(
     uint64_t                    lengths,
     uint64_t                    sizes,
     uint64_t                    lo,
-    uint64_t                    hi) {
+    uint64_t                    hi,
+    uint64_t                    objects) {
     if (boot->entry != tag)
         return 0;
     uint64_t*               args = child_args;
@@ -2287,7 +2307,7 @@ int64_t app_child(
         sizes >>= 12;
     }
     struct child_field fields[SYS_MSG_CAPS];
-    uint32_t           count = child_fields(fields, shape, &m, lo, hi, payload, true);
+    uint32_t           count = child_fields(fields, shape, &m, lo, hi, objects, payload, true);
     if (count != e->ncaps)
         fail("spawn: wrong attachment count\n");
     uint32_t kinds = e->entry_kinds;
@@ -2447,7 +2467,8 @@ struct optional_cell app_cell_spawn(
     const char*     name,
     uint64_t        sizes,
     uint64_t        lo,
-    uint64_t        hi) {
+    uint64_t        hi,
+    uint64_t        objects) {
     cell_assert(tag > 1 && (shape & 15) <= 8);
     if (shape & named) {
         if (size != SYS_SPAWN_WORD_MAX || !word[0] || word[size - 1])
@@ -2465,7 +2486,7 @@ struct optional_cell app_cell_spawn(
             memcpy(bytes + m.at[i], &source[i], 8);
     }
     struct child_field fields[SYS_MSG_CAPS];
-    uint32_t           count = child_fields(fields, shape, &m, lo, hi, bytes, false);
+    uint32_t           count = child_fields(fields, shape, &m, lo, hi, objects, bytes, false);
     return start_result(fork_child(tag, mask, bytes, m.size, fields, count, word), name);
 }
 
