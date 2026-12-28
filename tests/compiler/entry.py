@@ -2542,7 +2542,9 @@ fn main = {
                 assert test.exchange(peer, request, linker.PROGRAM_MAX) == expected["hello", target]
 
         log = test.session(recompile, parent=parent, batch=True, selection=choice.strip())
-        assert log.count(f"/garden/{worker}".encode()) == len(profiles), log[-1800:]
+        size = worker.stat().st_size
+        assert size != Path("_build/tests/compiler/rebuild.g.bin").stat().st_size
+        assert log.count(f"#0, {size} bytes".encode()) == len(profiles), log[-1800:]
         del source_cases["rebuild"]
         print("source-built compiler cell built hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
