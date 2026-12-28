@@ -280,21 +280,7 @@ fn exchange s ref Session, q Request, prefix str -> Reply = {
   Reply { status = (if s.busy then Busy else Offline) }
 }
 
--- Most calls have no prefix. Sending directly keeps each one small.
-fn call s ref Session, q Request -> Reply = {
-  if q.op == PATH_PREFIX then return Reply { status = Invalid }
-  if let tx = s.tx then if let rx = s.rx then {
-    s.busy = true
-    if send tx q then if let reply = recv rx then {
-      s.tx = Some tx
-      s.rx = Some rx
-      s.busy = false
-      return reply
-    }
-    s.busy = false
-  }
-  Reply { status = (if s.busy then Busy else Offline) }
-}
+fn call s ref Session, q Request -> Reply = exchange s q ""
 
 type Result = rec status Status, file Token, info FileInfo
 
