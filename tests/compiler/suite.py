@@ -613,9 +613,10 @@ def output(log, expected, main_bounds=None, *, control=False):
     return text
 
 
-# The checked exporter refuses a coroutine that returns a buffer, which
-# native G builds from source. entry.py runs await_results that way.
-SOURCE_ONLY = {"src.tests.await_bench.main", "src.tests.await_results.main"}
+# The checked exporter refuses a coroutine that returns a buffer, or any number
+# but an int. Native G builds both from source, and entry.py runs all but the
+# benchmark that way.
+SOURCE_ONLY = {"src.tests.await_bench.main", "src.tests.await_numbers.main", "src.tests.await_results.main"}
 
 
 def test(case, compile, row):

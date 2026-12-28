@@ -3106,7 +3106,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
   var size = 16
   var offset = 8
   if item.kind == types.Int then {
-    if !tasks.word_result f s imports.builtin[input.RECV_WORD] input.RECV_WORD 1 0 false then return "receive capacity"
+    if !tasks.word_result f s imports.builtin[input.RECV_WORD] input.RECV_WORD 1 0 INT then return "receive capacity"
   } else {
     let why = record_message f s pool imports tree t item input.RECV_RECORD
     if why.len != 0 then return why
@@ -3159,7 +3159,7 @@ fn message_argument f ref Func, s ref Builder, imports ref Imports, boot int -> 
 -- owners. Scope cleanup releases the reader before the writer.
 fn pair_binding f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, op int, width int, binding u32, locals int, limit int -> str = {
   if boot.count tree binding != 2 || locals + 2 > limit then return "expected channel pair"
-  if !tasks.word_result f s imports.builtin[op] op 1 width false then return "channel capacity"
+  if !tasks.word_result f s imports.builtin[op] op 1 width input.CAP then return "channel capacity"
   let dst = take s
   let base = aggregate.slot f s 16
   if !aggregate.transfer_bytes f s base dst 16 imports.clear imports.move then return "tuple binding capacity"
@@ -4250,7 +4250,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if home == 0 then return "missing receive destination"
         let issue = receive_array f s pool imports tree t (instance.outer t port.a) (imports.base + home) 8
         if issue.len != 0 then return issue
-      } else if !tasks.word_result f s imports.builtin[op] op 1 0 false then return "receive capacity"
+      } else if !tasks.word_result f s imports.builtin[op] op 1 0 INT then return "receive capacity"
     } else if op == input.MEM_CREATE || op == input.MEM_MAP || op == input.CAP_CLONE then {
       return memory_call f s imports tree t inferred stack depth step op n
     } else if lex.same word "encode" then {
@@ -5150,7 +5150,7 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     if memory_handle task || task.kind == types.Cap && task.a == types.capability "Display" then {
       if !invoke f s imports.builtin[input.WAIT_LOAN] 1 input.UNIT then return "loan wait capacity"
     } else if task.kind == types.Cell then {
-      if !tasks.word_result f s imports.builtin[input.WAIT_CELL] input.WAIT_CELL 1 0 false then return "cell wait capacity"
+      if !tasks.word_result f s imports.builtin[input.WAIT_CELL] input.WAIT_CELL 1 0 INT then return "cell wait capacity"
     } else {
       if task.kind != types.Task then return "expected task"
       let result = instance.outer t task.a
@@ -5210,7 +5210,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
         if width == 0 then return "unsupported await payload"
         if !tasks.wait_record f s symbol (width + offset) offset imports.clear imports.move then return "await capacity"
       } else {
-        if !tasks.word_result f s symbol input.WAIT_TASK 1 0 (placement.width result.kind == 1) then return "await capacity"
+        let ty = if handle_role result != 0 then input.CAP else scalar result.kind
+        if !tasks.word_result f s symbol input.WAIT_TASK 1 0 ty then return "await capacity"
       }
     }
     arg = tree.nodes[step.phase].next
@@ -6719,7 +6720,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
             let width, alignment = payload_layout t item
             size = width + alignment
           }
-        } else if !tasks.word_result f s imports.builtin[input.SELECT_RECEIVED] input.SELECT_RECEIVED 0 0 false then return "select capacity"
+        } else if !tasks.word_result f s imports.builtin[input.SELECT_RECEIVED] input.SELECT_RECEIVED 0 0 INT then return "select capacity"
         let dst = aggregate.slot f s size
         if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "select capacity"
         s.path.slots[copy locals] = dst

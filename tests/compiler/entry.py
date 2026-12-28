@@ -2381,7 +2381,8 @@ fn main = {
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results"):
+    # It refuses await_results and await_numbers (suite.SOURCE_ONLY).
+    for name in ("held_stacks", "await_results", "await_numbers"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2605,6 +2606,8 @@ fn main = {
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                          "await_numbers": "".join(
+                              line + "\n" for line in suite.markers(Path("src/tests/await_numbers.g"), "run")).encode(),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
