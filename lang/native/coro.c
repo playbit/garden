@@ -2314,9 +2314,9 @@ int64_t  app_decode(
 /* A program's argument as its first message holds it. */
 struct argument {
     _Alignas(8) uint8_t payload[SYS_MSG_MAX];
-    uint16_t            fields[MESSAGE_FIELDS];
-    int                 count;
-    uint64_t            size; /* over SYS_MSG_MAX when it does not fit */
+    uint16_t fields[MESSAGE_FIELDS];
+    int      count;
+    uint64_t size; /* over SYS_MSG_MAX when it does not fit */
 };
 
 /* Copy the value before anything can wait: a global's bytes are read in
