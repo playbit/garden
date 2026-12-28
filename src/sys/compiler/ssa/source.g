@@ -7671,9 +7671,11 @@ fn settle_value f ref Func, s ref Builder, imports ref Imports, t ref types.Tabl
   s.stack[i] = take s
   s.extra[i] = 0
   if use_flags & SEQUENCE_DATA != 0 then {
-    let data, length = aggregate.counted f s s.stack[i]
-    s.stack[i] = data
-    s.extra[i] = length
+    if ty.kind == types.Fixed then s.extra[i] = aggregate.literal f s (int ty.b) else {
+      let data, length = aggregate.counted f s s.stack[i]
+      s.stack[i] = data
+      s.extra[i] = length
+    }
   }
   ""
 }

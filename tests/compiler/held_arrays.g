@@ -5,8 +5,10 @@
 -- run: 4 3 past fifteen bytes one
 -- run: 5 past fifteen bytes two, past fifteen bytes one
 -- run: 6 local past fifteen bytes, past fifteen bytes one
+-- run: 7 3 past fifteen bytes one
+-- run: 8 3 past fifteen bytes two
 -- run: element other past fifteen bytes
--- run: loop past fifteen bytes one;changed inside of the loop;
+-- run: loop short;past fifteen bytes one;changed inside of the loop;
 -- run: assigned past fifteen bytes two, copy past fifteen bytes one
 -- run: records
 -- run: 1 3 past fifteen bytes one 1
@@ -15,6 +17,8 @@
 -- run: 4 3 past fifteen bytes one 1
 -- run: 5 past fifteen bytes two 2, past fifteen bytes one 1
 -- run: 6 local past fifteen bytes 3, past fifteen bytes one 1
+-- run: 7 3 past fifteen bytes one 1
+-- run: 8 3 past fifteen bytes two 2
 -- run: element other past fifteen bytes 4
 -- run: loop past fifteen bytes one;changed inside of the loop;
 -- run: assigned past fifteen bytes two 2, copy past fifteen bytes one 1
@@ -27,6 +31,7 @@ type Row = rec text str, n int
 type Words = rec items arr 3 str, n int
 type Rows = rec items arr 3 Row, n int
 
+fn given make (fn -> arr 3 str) -> arr 3 str = make ()
 fn words k int, v view str = print k " " v.len " " v[1] "\n"
 fn both k int, a arr 3 str, b arr 3 str = print k " " a[1] ", " b[1] "\n"
 fn same a arr 3 str -> arr 3 str = a
@@ -42,7 +47,9 @@ fn strings n int = {
   let yes = n == 1
   var a = arr 3 str
   var b = arr 3 str
+  a[0] = "short"
   a[1] = "past fifteen bytes one"
+  b[0] = "short"
   b[1] = "past fifteen bytes two"
   words 1 (if yes then a else b)
   words 2 (if !yes then same a else b)
@@ -50,6 +57,8 @@ fn strings n int = {
   words 4 (match n { 1 => a; _ => b })
   both 5 (same b) (same a)
   both 6 (local yes) (pick a b yes)
+  words 7 (copy (ref a))
+  words 8 (given { b })
   print "element " (local yes)[2] "\nloop "
   for s in a {
     a[2] = "changed inside of the loop"
@@ -63,6 +72,7 @@ fn strings n int = {
 }
 
 fn show r Row = print r.text " " r.n
+fn given_rows make (fn -> arr 3 Row) -> arr 3 Row = make ()
 fn rows k int, v view Row = {
   print k " " v.len " "
   show v[1]
@@ -92,7 +102,9 @@ fn records n int = {
   let yes = n == 1
   var a = arr 3 Row
   var b = arr 3 Row
+  a[0] = Row { "short", 0 }
   a[1] = Row { "past fifteen bytes one", 1 }
+  b[0] = Row { "short", 0 }
   b[1] = Row { "past fifteen bytes two", 2 }
   rows 1 (if yes then a else b)
   rows 2 (if !yes then same_rows a else b)
@@ -100,6 +112,8 @@ fn records n int = {
   rows 4 (match n { 1 => a; _ => b })
   both_rows 5 (same_rows b) (same_rows a)
   both_rows 6 (local_rows yes) (pick_rows a b yes)
+  rows 7 (copy (ref a))
+  rows 8 (given_rows { b })
   print "element "
   show (local_rows yes)[2]
   print "\nloop "
