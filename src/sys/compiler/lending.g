@@ -103,9 +103,9 @@ type Place = rec node u32, elements bool
 
 -- Visit the expressions whose storage the value at first may lie in, while
 -- visit asks for more: what a field or an element is read from, and every
--- arm of a choice. One sibling waits for each nested form, and 64 nest.
+-- arm of a choice. One sibling waits for each nested form.
 fn places tree ref types.Source, first Place, visit (fn Place -> bool) = {
-  var waiting = arr 64 Place
+  var waiting = buffer Place
   var top = 0
   var place = first
   loop {
@@ -134,8 +134,7 @@ fn places tree ref types.Source, first Place, visit (fn Place -> bool) = {
       _ => { }
     }
     if other != 0 then {
-      waiting[top] = Place { other, place.elements }
-      top = top + 1
+      top = instance.save waiting top Place { other, place.elements }
     }
     if next.node == 0 then {
       if top == 0 then return
