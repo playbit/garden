@@ -243,6 +243,30 @@ struct pair app_range(struct pair slice, uint64_t original, uint64_t stride) {
 uint64_t  app_rows_room(const void* dst);
 uintptr_t app_slice_alloc(const void* dst, uint64_t n);
 
+/* Put more than 15 bytes of elements behind the top of the field's stack.
+ * An object, which has no top here, finds the room itself. The region is
+ * new, so it overlaps nothing. */
+static void put_slice(
+    struct pair* field, uint64_t* top, const void* data, uint64_t count, uint64_t n) {
+    uintptr_t at;
+    if (!top) {
+        at = app_slice_alloc(field, n);
+    } else {
+        at = *top;
+        uint64_t end = (uintptr_t)top + SYS_DATA_STACK_SIZE;
+        cell_assert(at > (uintptr_t)top && at <= end);
+        if (n > end - at) {
+            static const char msg[] = "slices past their stack\n";
+            cell_write(msg, sizeof msg - 1);
+            __asm__ volatile("brk #0");
+            __builtin_unreachable();
+        }
+        *top = (at + n + 7) & ~UINT64_C(7);
+    }
+    memcpy((void*)at, data, n);
+    *field = (struct pair){ at - (uintptr_t)field, count | KEPT };
+}
+
 void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
     if (value.hi & SHORT) {
         value.hi &= ~SHORT;
@@ -259,25 +283,12 @@ void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
         *dst = small;
         return;
     }
-    if ((uintptr_t)dst >= SYS_SPACE_VA) {
-        uintptr_t pos = app_slice_alloc(dst, n);
-        memmove((void*)pos, (const void*)(uintptr_t)value.lo, n);
-        *dst = (struct pair){ pos - (uintptr_t)dst, value.hi | KEPT };
-        return;
-    }
-    uint64_t* top = top_of(dst);
-    uint64_t  at = *top;
-    uint64_t  end = (uintptr_t)top + SYS_DATA_STACK_SIZE;
-    cell_assert(at > (uintptr_t)top && at <= end);
-    if (n > end - at) {
-        static const char msg[] = "slices past their stack\n";
-        cell_write(msg, sizeof msg - 1);
-        __asm__ volatile("brk #0");
-        __builtin_unreachable();
-    }
-    *top = (at + n + 7) & ~UINT64_C(7);
-    memmove((void*)(uintptr_t)at, (const void*)(uintptr_t)value.lo, n);
-    *dst = (struct pair){ at - (uintptr_t)dst, value.hi | KEPT };
+    put_slice(
+        dst,
+        (uintptr_t)dst >= SYS_SPACE_VA ? NULL : top_of(dst),
+        (const void*)(uintptr_t)value.lo,
+        value.hi,
+        n);
 }
 
 /* The generated table contains only layout constants. A record has
@@ -303,54 +314,128 @@ struct cursor {
     uint32_t       type, index;
 };
 
-/* The message form uses the same relative offsets as a holder, but
+/* Where the elements of a copy's slices go: behind the top of its data
+ * stack, into its object when top is NULL, or behind a message. */
+struct sink {
+    uint64_t* top;
+    uint8_t*  message;
+    uint64_t  used;
+};
+
+/* The value's bytes are already copied, so a short slice is complete.
+ * The message form uses the same relative offsets as a holder, but
  * places only live extents after the value, in field order, with zero
  * padding. An invalid or oversized message is never published. */
+static bool keep_slice(
+    struct sink* to, struct pair* field, const struct pair* from, uint64_t stride) {
+    if (from->hi < (UINT64_C(16) << 56))
+        return true;
+    cell_assert((from->hi & ~COUNT) == KEPT && stride);
+    const uint8_t* data = (const uint8_t*)from + from->lo;
+    uint64_t       count = from->hi & COUNT;
+    uint64_t       n;
+    if (!to->message) {
+        cell_assert(!__builtin_mul_overflow(count, stride, &n) && n > 15);
+        put_slice(field, to->top, data, count, n);
+        return true;
+    }
+    uint64_t at = (to->used + 7) & ~UINT64_C(7);
+    if (at > SYS_MSG_MAX || count > (SYS_MSG_MAX - at) / stride) {
+        to->used = SYS_MSG_MAX + 1;
+        return false;
+    }
+    memset(to->message + to->used, 0, at - to->used);
+    memcpy(to->message + at, data, count * stride);
+    field->lo = (uintptr_t)(to->message + at) - (uintptr_t)field;
+    to->used = at + count * stride;
+    return true;
+}
+
+/* A record's parts, each a type and an offset. */
+static const uint32_t* parts_of(const struct layout* table, const struct layout* t) {
+    return (const uint32_t*)table + t->first;
+}
+
+/* The first part from i on that is not a slice, or the record's end. */
+static uint32_t slices_end(const struct layout* table, const struct layout* t, uint32_t i) {
+    const uint32_t* parts = parts_of(table, t);
+    while (i < t->count && table[parts[2 * i]].shape == SLICE)
+        i++;
+    return i;
+}
+
+static inline bool keep_slices(
+    const struct layout* table,
+    const struct layout* t,
+    uint32_t             i,
+    uint32_t             end,
+    struct cursor        at,
+    struct sink*         to) {
+    const uint32_t* parts = parts_of(table, t);
+    for (; i < end; i++) {
+        uint32_t off = parts[2 * i + 1];
+        if (!keep_slice(
+                to,
+                (struct pair*)(at.dst + off),
+                (const struct pair*)(at.src + off),
+                table[parts[2 * i]].first))
+            return false;
+    }
+    return true;
+}
+
+/* Most types lead only to slices, directly in the elements of a buffer.
+ * Only a part that is not a slice takes a level of the path. */
 static void keep_fields(
-    const struct layout* table, uint32_t type, void* dst, const void* src, uint64_t* tail) {
+    const struct layout* table, uint32_t type, void* dst, const void* src, struct sink* to) {
     struct cursor path[256];
     size_t        depth = 1;
     path[0] = (struct cursor){ dst, src, type, 0 };
     while (depth) {
-        struct cursor* c = &path[depth - 1];
-        struct layout  t = table[c->type];
-        uint64_t       count = t.shape == VECTOR ? *(const uint64_t*)c->src : t.count;
-        if (c->index == count) {
-            depth--;
-            continue;
-        }
-        uint32_t i = c->index++;
-        uint32_t child = t.first;
-        uint64_t off;
-        if (t.shape == RECORD) {
-            const uint32_t* field = (const uint32_t*)table + t.first + 2 * i;
-            child = field[0];
-            off = field[1];
-        } else {
-            off = (t.shape == VECTOR ? 8 : 0) + (uint64_t)i * table[child].size;
-        }
-        struct layout elem = table[child];
-        if (elem.shape == SLICE) {
-            struct pair  value = app_borrow((const struct pair*)(c->src + off));
-            struct pair* field = (struct pair*)(c->dst + off);
-            if (!tail) {
-                app_keep(field, value, elem.first);
-            } else if (!(value.hi & SHORT)) {
-                uint64_t at = (*tail + 7) & ~UINT64_C(7);
-                if (at > SYS_MSG_MAX || value.hi > (SYS_MSG_MAX - at) / elem.first) {
-                    *tail = SYS_MSG_MAX + 1;
-                    return;
-                }
-                uint8_t* base = dst;
-                memset(base + *tail, 0, at - *tail);
-                memcpy(base + at, (const void*)(uintptr_t)value.lo, value.hi * elem.first);
-                field->lo = (uintptr_t)(base + at) - (uintptr_t)field;
-                *tail = at + value.hi * elem.first;
+        struct cursor*       c = &path[depth - 1];
+        const struct layout* t = &table[c->type];
+        struct cursor        next = *c;
+        if (t->shape == RECORD) {
+            uint32_t end = slices_end(table, t, c->index);
+            if (!keep_slices(table, t, c->index, end, next, to))
+                return;
+            if (end == t->count) {
+                depth--;
+                continue;
             }
-        } else if (elem.shape == RECORD || elem.shape == ARRAY) {
-            cell_assert(depth < 256);
-            path[depth++] = (struct cursor){ c->dst + off, c->src + off, child, 0 };
+            c->index = end + 1;
+            const uint32_t* part = parts_of(table, t) + 2 * end;
+            next = (struct cursor){ c->dst + part[1], c->src + part[1], part[0], 0 };
+        } else {
+            const struct layout* elem = &table[t->first];
+            uint64_t             head = t->shape == VECTOR ? 8 : 0;
+            uint64_t             count = head ? *(const uint64_t*)c->src : t->count;
+            uint32_t             end = elem->shape == RECORD ? slices_end(table, elem, 0) : 0;
+            bool                 whole = elem->shape == SLICE || end == elem->count;
+            uint64_t             i = c->index;
+            next.dst += head + i * elem->size;
+            next.src += head + i * elem->size;
+            next.type = t->first;
+            next.index = end;
+            for (; whole && i < count; i++) {
+                if (elem->shape == SLICE
+                        ? !keep_slice(
+                              to, (struct pair*)next.dst, (const struct pair*)next.src, elem->first)
+                        : !keep_slices(table, elem, 0, end, next, to))
+                    return;
+                next.dst += elem->size;
+                next.src += elem->size;
+            }
+            if (i == count) {
+                depth--;
+                continue;
+            }
+            c->index++;
+            if (!keep_slices(table, elem, 0, end, next, to))
+                return;
         }
+        cell_assert(depth < 256);
+        path[depth++] = next;
     }
 }
 
@@ -366,7 +451,9 @@ uint64_t app_pack(const struct layout* table, uint32_t type, void* dst, const vo
     uint64_t size = table[type].size;
     if (size <= SYS_MSG_MAX) {
         memmove(dst, src, size);
-        keep_fields(table, type, dst, src, &size);
+        struct sink to = { .message = dst, .used = size };
+        keep_fields(table, type, dst, src, &to);
+        return to.used;
     }
     return size;
 }
@@ -422,23 +509,30 @@ static void empty_slices(void* dst) {
 void app_assign(const struct layout* table, uint32_t type, void* dst, const void* src) {
     if (dst == src)
         return;
-    struct layout t = table[type];
-    uint64_t      n = t.size;
-    if (t.shape == CHOICE)
+    const struct layout* t = &table[type];
+    uint64_t             n = t->size;
+    if (t->shape == CHOICE)
         n = app_extent(table, type, src);
-    else if (t.shape == VECTOR || t.shape == TAIL) {
+    else if (t->shape == VECTOR || t->shape == TAIL) {
         uint64_t count = *(const uint64_t*)((const uint8_t*)src + n);
-        uint64_t stride = t.shape == VECTOR ? table[t.first].size : t.first;
-        uint64_t room = t.shape == VECTOR ? SPLIT - 16 : SYS_DATA_STACK_SIZE - 8;
+        uint64_t stride = t->shape == VECTOR ? table[t->first].size : t->first;
+        uint64_t room = t->shape == VECTOR ? SPLIT - 16 : SYS_DATA_STACK_SIZE - 8;
         cell_assert(stride && n <= room && count <= (room - n) / stride);
         n += 8 + count * stride;
     }
     cell_stack_claim_write(dst, n);
-    memmove(dst, src, n);
-    if (t.shape == VECTOR)
+    if (t->shape == TAIL || t->shape == CHOICE) {
+        memmove(dst, src, n);
+        return;
+    }
+    memcpy(dst, src, n);
+    if (t->shape == VECTOR)
         empty_slices(dst);
-    if (t.shape != TAIL && t.shape != CHOICE)
-        keep_fields(table, type, dst, src, NULL);
+    struct sink to = { .top = (uintptr_t)dst >= SYS_SPACE_VA ? NULL : top_of(dst) };
+    if (t->shape != RECORD || slices_end(table, t, 0) != t->count)
+        keep_fields(table, type, dst, src, &to);
+    else
+        keep_slices(table, t, 0, t->count, (struct cursor){ dst, src, type, 0 }, &to);
 }
 
 void* app_place(
