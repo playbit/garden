@@ -504,26 +504,39 @@ fn candidate heads ref buffer Head, groups view Group, slot int, id int, body re
   if body.stamp.clock == 0 || body.bytes.len == 0 then return
   let e = if same body.stamp groups[slot].edit.stamp then slot else groupof groups body.stamp
   assert e >= 0
-  var superseded = false
+  var j = -1
+  var several = false
   for i in 0..heads.len {
     let h = ref heads[i]
     if h.id != id then continue
     if same h.body.stamp body.stamp || sees (ref groups[h.group]) e body.stamp then return
-    if sees (ref groups[e]) h.group h.body.stamp then superseded = true
+    if sees (ref groups[e]) h.group h.body.stamp then {
+      several = j >= 0
+      j = i
+    }
   }
-  if superseded then {
+  if several then {
     var keep = buffer Head
     for i in 0..heads.len {
       let h = ref heads[i]
       if h.id != id || !sees (ref groups[e]) h.group h.body.stamp then push keep (copy h)
     }
     heads = keep
+    j = -1
   }
-  push heads Head { id, copy body, e }
-  var j = heads.len - 1
+  if j < 0 then {
+    j = heads.len
+    push heads Head { id, copy body, e }
+  }
+  -- Most assignments supersede one head. Take its place, since dropping
+  -- it would copy every head of the project for every save.
   while j > 0 && (heads[j - 1].id > id || heads[j - 1].id == id && later heads[j - 1].body.stamp body.stamp) {
     heads[j] = heads[j - 1]
     j = j - 1
+  }
+  while j + 1 < heads.len && heads[j + 1].id == id && later body.stamp heads[j + 1].body.stamp {
+    heads[j] = heads[j + 1]
+    j = j + 1
   }
   heads[j] = Head { id, copy body, e }
 }

@@ -141,6 +141,16 @@ fn invariants tree view sys.fs.resolver.Row = {
   }
 }
 
+-- Heads go by file, then from the oldest to the newest.
+fn ordered revisions view sys.fs.resolver.Head = {
+  use sys.fs.resolver
+  for i in 1..revisions.len {
+    let a = ref revisions[i - 1]
+    let b = ref revisions[i]
+    assert a.id < b.id || a.id == b.id && resolver.later b.body.stamp a.body.stamp
+  }
+}
+
 fn agree tree view sys.fs.resolver.Row, revisions view sys.fs.resolver.Head = {
   use sys.fs.resolver
   assert rows.len == tree.len && heads.len == revisions.len
@@ -183,6 +193,7 @@ fn permutations -> int = {
       deliver i groups changes
       assert resolver.project 1 groups changes result revisions counters
       for h in revisions { assert resolver.same h.body.stamp groups[h.group].edit.stamp }
+      ordered revisions
       invariants result
       let size = changes.len
       deliver i groups changes
@@ -205,6 +216,7 @@ fn main = {
   forks.cases true
   forks.cases false
   histories.generated ()
+  histories.replaced ()
   histories.measure false
   histories.measure true
   print "fs_resolver: passed\n"
