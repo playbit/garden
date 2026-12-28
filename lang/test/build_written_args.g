@@ -66,9 +66,9 @@ fn wait xs buffer int, rx rchan int -> int = {
   put xs n
   xs[0]
 }
-fn later p Part, tx wchan int = {
-  put p.xs 8
-  try send tx p.xs[0]
+fn later xs arr int, tx wchan int = {
+  put xs 8
+  try send tx xs[0]
 }
 fn four tx wchan int = { try send tx 4 }
 fn size held Held -> int, int = {
@@ -142,13 +142,14 @@ fn main = {
   let four = spawn coro four tx
   print "while waiting " (wait xs rx) " left " xs[0] "\n"
   let _ = await four
+  let some = copy xs[0..1]
   let sent, got = channel int 2
-  let task = spawn coro later part sent
+  let task = spawn coro later some sent
   let _ = await task
   print "a task " (try recv got)
   let again, last = channel int 2
-  later part again
-  print ", called " (try recv last) " left " part.xs[0] "\n"
+  later some again
+  print ", called " (try recv last) " left " some[0] "\n"
   let bytes, n = size Held { try memcreate 4096, list 0 }
   print "a handle " bytes " " n " left 0\n"
   var row = Row { 1, list 1 }
