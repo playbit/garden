@@ -14,10 +14,9 @@ from desktop.recovery import HOME, cell_records, show_home, wait
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 ENTRY = "sys.garden.main"
-# Home, its Personal volume and the cell that links shared projects.
+# Home, its Personal volume and the cell that links shared projects. A
+# program that Home starts without a name also gets #0. This test opens none.
 DESKTOP = {HOME, HOME + ".files", HOME + "#0"}
-# Building a desktop in the guest takes more than the default 2 GiB.
-BUILDER = "mem=4096"
 
 
 def exercise(profile):
@@ -64,7 +63,7 @@ def exercise(profile):
 
     def checkout():
         # The role line of run.sh dev, on this test's disk with the host agent off.
-        garden("boot", *options, BUILDER, "home=0", "gateway=1", "source=2", "gpu=3", "clipboard=4", "fs=5", "llm=6",
+        garden("boot", *options, "home=0", "gateway=1", "source=2", "gpu=3", "clipboard=4", "fs=5", "llm=6",
                "_build/apps/home.g.bin", "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin", "_build/apps/fs.g.bin",
                "_build/apps/llm.g.bin")
@@ -120,7 +119,7 @@ def exercise(profile):
         assert "no blob" in garden("blob", "read", blob, ok=False)
         garden("halt")
 
-        garden("boot", *options, BUILDER, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        garden("boot", *options, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("activate", shipped)
         installed(shipped, True)
         assert "desktop: local model unavailable" not in log()
@@ -252,7 +251,7 @@ fn main boot rchan sys.llm.Grant = {{
                 # Even with both cached code and weights, a decoded hash
                 # cannot add a dependency to the installed selection.
                 garden("halt")
-                garden("boot", *options, BUILDER)
+                garden("boot", *options)
                 installed(custom, False)
                 assert "desktop: local model unavailable" in log()
                 assert app_jobs(log()) == 0
