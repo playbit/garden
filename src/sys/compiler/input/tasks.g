@@ -270,8 +270,11 @@ fn packet_record t ref layout.Table, ty int -> bool = {
   t.types[bytes].kind == layout.ARRAY && layout.element t bytes == BYTE && t.types[bytes].size == 4000
 }
 
--- A select checks a message before its arm receives it, so the two
--- describe the same types. The slots are checked with the roles.
+-- A select checks a message before its arm receives it. The two must
+-- describe the same type, but nothing here compares them. The receive
+-- stays safe without that, as it checks each message itself. An arm with
+-- a wrong or missing description loses messages, or is chosen for one
+-- that its receive refuses. The slots are checked with the roles.
 -- A larger record needs no schema, since no message has its size.
 fn expected s ref Check, t ref layout.Table, x Op -> bool = {
   let ty = x.imm % TYPE_RADIX
