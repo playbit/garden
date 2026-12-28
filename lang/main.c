@@ -117,8 +117,7 @@ enum command {
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program [requirements] | "
-        "lang check dir [program [requirements]] | "
+        "usage: lang build dir program [requirements] | lang check dir [program] | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
@@ -607,7 +606,7 @@ int main(int argc, char** argv) {
         return blob_main(argv[2]);
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
-    bool deps = argc == 5 && (!strcmp(argv[1], "build") || !strcmp(argv[1], "check"));
+    bool deps = argc == 5 && !strcmp(argv[1], "build");
     if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
         return usage();
     }
