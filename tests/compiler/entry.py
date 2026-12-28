@@ -72,10 +72,11 @@ def argument_runs(home, arguments, images, target):
             out = home / compiler / program
             out.mkdir(parents=True)
             main = out / "main.c"
-            with main.open("wb") as f:
-                subprocess.run(["_build/lang", "build", tree, "probe." + program, out / "app.deps"], stdout=f, check=True)
+            subprocess.run(["_build/lang", "check", tree, "probe." + program, out / "app.deps"], check=True)
             paths[compiler, program] = out / "app.bin"
             if compiler == "c":
+                with main.open("wb") as f:
+                    subprocess.run(["_build/lang", "build", tree, "probe." + program], stdout=f, check=True)
                 subprocess.run(["_build/app-backend", "--direct", "_build/app.env", main, out], check=True)
             else:
                 paths[compiler, program].write_bytes(images[name, target])

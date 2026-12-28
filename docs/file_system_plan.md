@@ -44,7 +44,8 @@ from packing. Delete the second request path, the body of `call`. The
 emitter refused it. The branch
 [`claude/std-fs-plain-request-path`](https://github.com/playbit/garden/tree/claude/std-fs-plain-request-path)
 does it with `exchange s q ""`. It [passes the filesystem tests and Home's
-settings in native G](measurements/fs-request-path.md) and shrinks Home. Keep `follow` for the separate receive in a select. Keep `send`. It can take
+settings in native G](measurements/fs-request-path.md) and shrinks Home.
+Keep `follow` for the separate receive in a select. Keep `send`. It can take
 back the second part of a long path, and [posting saves little](measurements/fs-request-path.md#submitting-a-request-without-waiting).
 Check
 [the session's promises](running.md#local-file-service) and

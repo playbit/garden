@@ -121,7 +121,7 @@ enum command {
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program [requirements] | "
+        "usage: lang build dir program | "
         "lang check dir [program [requirements]] | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
@@ -559,8 +559,7 @@ static int blob_main(const char* path) {
 }
 
 /* Write the same checked identities as the native compiler's dependency
- * export, after the program's last checks. The optional output of build and
- * check belongs to host tools alone. */
+ * export, after the program's last checks, for host tools alone. */
 static int requirements(struct checker* ck, const char* path) {
     const struct passes* p = (const void*)(ck + 1);
     FILE*                f = fopen(path, "w");
@@ -609,7 +608,7 @@ int main(int argc, char** argv) {
         return blob_main(argv[2]);
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
-    bool deps = argc == 5 && (!strcmp(argv[1], "build") || !strcmp(argv[1], "check"));
+    bool deps = argc == 5 && !strcmp(argv[1], "check");
     if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
         return usage();
     }
@@ -728,9 +727,8 @@ int main(int argc, char** argv) {
         } else if (whole) {
             status = run_tree(ck, (char*)(ck + 1), &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
-            status = deps && cmd == C_CHECK
-                       ? prepare_program(ck, (char*)(ck + 1), name)
-                       : run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
+            status = deps ? prepare_program(ck, (char*)(ck + 1), name)
+                          : run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
             if (!status && deps)
                 status = requirements(ck, argv[4]);
         } else if (cmd == C_HASH) {
