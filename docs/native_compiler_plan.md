@@ -868,11 +868,16 @@ view parameter of another inlined call, a task's argument, printed text, a loop,
 a record's slice field and a part of a tuple can be such a value, a slice of
 one or a choice of several (`lending.places`). It is copied as soon as it is
 evaluated (`settle_value`), before a view or a later operand can change the
-original or take the stack it lies on. A record of a fixed size is copied when
-a slice of it is passed or its text printed. What an inlined call's parameter
-borrows keeps its stack until the statement that reads the call's result ends.
-[Inlined views](../lang/test/build_inlined_views.g) and
-[values](../tests/compiler/inlined_values.g) check each. Include a
+original or take the stack it lies on. The values of the body's returns join its
+last expression's first, all in one form (`join_form`), so one copy covers every
+path. A record of a fixed size is copied when a slice of it is passed or its
+text printed. What an inlined call's parameter borrows keeps its stack until the
+statement that reads the call's result ends. Discovery notes a node's stack and
+the use of its value once. `conflicts` refuses a program where a second note
+would replace either. [Inlined views](../lang/test/build_inlined_views.g),
+[values](../tests/compiler/inlined_values.g) and
+[kept values](../tests/compiler/kept_values.g) check each, and
+[random programs](../tests/compiler/values.py) mix them. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
 Include the [late validation](../tests/compiler/late.c)
