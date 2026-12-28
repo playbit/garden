@@ -5300,9 +5300,9 @@ static int64_t stack_tight(uint32_t k, uint64_t page, uint64_t room) {
 /* Stacks at the share's limit. The first page of a stack costs its record and
  * two tables, and the top one when the cell has no other alias. */
 static void stack_limit_trace(void) {
-    const uint32_t MAP = SYS_OP_STACK_MAP, UNMAP = SYS_OP_STACK_UNMAP;
-    const uint32_t block = SYS_BLOCK_SIZE / SYS_PAGE_SIZE, all = 1024 * block;
-    const uint64_t first = STACK_RECORD_ROOM + 2 * STACK_TABLE_ROOM;
+    const uint32_t     MAP = SYS_OP_STACK_MAP, UNMAP = SYS_OP_STACK_UNMAP;
+    const uint32_t     block = SYS_BLOCK_SIZE / SYS_PAGE_SIZE, all = 1024 * block;
+    const uint64_t     first = STACK_RECORD_ROOM + 2 * STACK_TABLE_ROOM;
     volatile uint32_t* offer = bedrock_cell(0)->ring->stack_offer;
     CHECK(stack_tight(0, 0, first + STACK_TABLE_ROOM - 1) == SYS_E_FULL);
     CHECK(stack_tight(0, 0, first + STACK_TABLE_ROOM) == 1);
