@@ -40,8 +40,8 @@ Settled here unless marked as open.
 ## 2) The compiler
 
 The host bootstrap still follows this path. [Building in Garden](source-build.md)
-describes the installed compiler. Separate checking from generation so
-an emitter limit cannot prevent a review, asset lookup or source share.
+describes the installed compiler. A check, a review, an asset lookup
+and a source share stop before the C emitter, so its limits cannot refuse them.
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,8 @@ flowchart LR
   N --> C["check#59; types, binding, narrowing, exhaustiveness, discard, no recursion"]
   C --> S["stacks and roots#59; lifetimes, root inference, flatness"]
   S --> CO["coroutines#59; suspension inference"]
-  CO --> E["C emitter#59; state machines, the sys surface, the scheduler"]
+  CO --> V["last checks#59; the entry, what crosses cells, layouts, persistent roots, blobs"]
+  V --> E["C emitter#59; state machines, the sys surface, the scheduler"]
   E --> CL["clang and lld, the cell flags"] --> B["name.bin"]
 ```
 

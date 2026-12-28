@@ -49,5 +49,6 @@ in the usual Garden VM, both at `8fa5d440f`.
 ## The Source cell
 
 `run_tree` and `prepare_program` no longer reach the emitter, so the linker
-drops it. `_build/apps/source.bin` went from 3,365,800 to 3,002,232 bytes and
-holds none of the emitter's 149 global functions.
+drops it. With `6f0e3c489` as the base, `_build/apps/source.bin` went from
+3,373,352 to 3,009,864 bytes. It holds none of the emitter's 148 global
+functions.

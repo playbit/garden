@@ -177,7 +177,7 @@ single-user kernel has no UID transition. The filter therefore denies changes
 to process limits after setup, including changes targeting another process.
 [Service](../linux/compiler/service.c) · [Filter](../linux/compiler/confine.c)
 
-G rejects [raw code](lang.md#raw-code) during emission.
+A program that reaches [raw code](lang.md#raw-code) fails its check.
 If a future language change admits inline assembly, the checker must
 parse it against an explicit allow-list of instructions, operands and directives.
 The emitter serializes the checked forms and writes only its fixed C

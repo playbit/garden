@@ -373,7 +373,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   Supply a foldable scalar, a string literal or string constant of at most
   `n` bytes, or `prog f`, respectively. Named construction may omit fields
   with a zero value. The compiler lays out the record as `encode` would and
-  checks its computed sizes, alignments and offsets against C. Emitting a record constant in
+  checks its computed sizes, alignments and offsets against C. A program that reads a record constant in
   executable code is `E036`.
 - **Persistent root.** `persist name T` declares durable state with a zero
   initial value. [Persistent roots](#persistent-roots)
@@ -890,7 +890,7 @@ call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM
 ### Raw code
 
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the
-global attributes `align` and `section`. Emitting any of these forms is
+global attributes `align` and `section`. A program that reaches any of these forms is
 `E031`. The EL0 runtime uses C and assembly for counter reads, memory
 barriers, the call to Bedrock (cell/task.h) and entry at a fixed address.
 
@@ -2346,7 +2346,7 @@ failures use the function’s bare name and statement index.
 | E028 | Namespace | Namespace and definition share a name. |
 | E029 | Actor | Unsupported variable-size type in cross-cell transport or `decode`. |
 | E030 | Persistent | Invalid spawn name or namespace binding, including a missing name or a commit through a read-only binding. |
-| E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
+| E031 | Raw | The program reaches a [raw code](#raw-code) construct. |
 | E032 | Undefined | A bodyless function has an unrecognized builtin name, or the prelude declares only some root builtins. |
 | E033 | Persist | Persistent key, zero value, enum tag type, schema size/depth, entry size or object-root limit violated. |
 | E034 | Select | `select` has no cases, or more than one `until` case. |
