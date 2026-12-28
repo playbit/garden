@@ -157,6 +157,10 @@ const SPAWNED int = 0x4000
 
 const CHILD int = 0x8000
 
+-- A child's records each have 12 bits of a word for their size, and of
+-- another for the length of their schema.
+const CHILD_RECORDS int = 5
+
 type TaskPlan = rec
   reads u32,
   member u32,
@@ -164,10 +168,11 @@ type TaskPlan = rec
   drops int,
   name int,
   child int,
-  payload u32,
-  width int,
+  records int,
+  payloads arr CHILD_RECORDS u32,
+  widths int,
   schema int,
-  length int,
+  lengths int,
   slots arr input.MESSAGE_FIELDS int
 
 type Signature = rec ty u32, formals u32, scrub bool
@@ -204,6 +209,7 @@ type Imports = rec
   taskholder int,
   taskpart int,
   awaitparts int,
+  awaittake int,
   task_bytes int,
   channels slice u32,
   grants int,
@@ -271,7 +277,10 @@ fn owns_fields t ref types.Table, item types.Type -> bool = (item.kind == types.
 
 fn stack_record t ref types.Table, item types.Type -> bool = {
   if item.kind == types.Packed || optional_array t item || optional_record_stack t item then return true
-  if item.kind == types.Fixed && (instance.outer t item.a).kind == types.Slice && int item.plain < t.layouts.len then return t.layouts[int item.plain].shape == placement.HELD
+  if item.kind == types.Fixed && int item.plain < t.layouts.len then {
+    let row = t.layouts[int item.plain]
+    return row.shape == placement.HELD && row.flags & placement.HANDLE == 0
+  }
   if item.kind != types.Named || int item.plain >= t.layouts.len then return false
   let row = t.layouts[int item.plain]
   row.state >= placement.COMPLETE && row.shape >= placement.HELD
@@ -459,7 +468,7 @@ fn handle_buffer t ref types.Table, item types.Type -> bool = {
 fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
   if (seq.kind == types.Fixed || seq.kind == types.View) && item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return 16
-  if split_buffer t seq || (seq.kind == types.View || seq.kind == types.Slice) && item.kind == types.Named && int item.plain < t.layouts.len && !owns_fields t item && t.layouts[int item.plain].shape == placement.HELD then return int t.layouts[int item.plain].size
+  if split_buffer t seq || (seq.kind == types.Fixed || seq.kind == types.View || seq.kind == types.Slice) && item.kind == types.Named && int item.plain < t.layouts.len && !owns_fields t item && t.layouts[int item.plain].shape == placement.HELD then return int t.layouts[int item.plain].size
   if nullable t item && (instance.outer t item.a).kind == types.View then return 16
   if owned_array t seq then {
     let info = t.layouts[int item.plain]
@@ -627,6 +636,13 @@ fn present f ref Func, s ref Builder, address int -> int = {
   emit f s { op = NE, ty = BOOL, a = address, b = null }
 }
 
+-- The address that takes_result describes, tested for None.
+fn take_present f ref Func, s ref Builder -> int, int = {
+  let address = take s
+  put s (present f s address)
+  address, 0
+}
+
 fn test_value f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, bind_value bool -> int, int = {
   if item.kind != types.Optional then return 0, 0
   if nullable t item then {
@@ -682,6 +698,12 @@ fn bind_payload f ref Func, s ref Builder, imports ref Imports, t ref types.Tabl
   if !aggregate.transfer_bytes f s dst value size imports.clear imports.move then return false
   if owns_fields t part || owning_option t part then retain f s imports local part.plain
   true
+}
+
+-- The payload stays on the await's stack, which outlives the arm.
+fn bind_taken f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, value int, local int = {
+  s.path.slots[local] = value
+  if optional_record t item then retain f s imports local (instance.outer t item.a).plain
 }
 
 -- Emit the tag before any payload expressions. Keep its value on
@@ -933,6 +955,8 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- context. Earlier operands must survive later side effects.
 -- The child schema check runs immediately after this value.
 -- Count the remaining arguments beyond it for capture.
+-- The slices of a held array point into its own stack. A copy of
+-- its slots alone would lose them, so it goes by address, as a record.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
@@ -951,7 +975,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       later = later + 1
     } else if pending.node == 0 && pending.phase <= -3 then {
       next = next - 1
-    } else if pending.phase == 2 && tree.nodes[int pending.node].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int pending.node].token].kind == lex.Spawn then {
+    } else if pending.phase >= 2 && tree.nodes[int pending.node].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int pending.node].token].kind == lex.Spawn then {
       next = next - 1
     } else if pending.node == 0 && pending.phase >= 0 then {
       next = next - 1
@@ -1003,8 +1027,9 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       capture = formal.kind != types.Tuple && !borrowed && (later != 0 || tree.nodes[int step.node].kind == parse.Call)
     }
   }
+  let held = item.kind == types.Fixed && stack_record t item
   var base = source
-  if base == 0 || capture then {
+  if base == 0 || capture && !held then {
     base = aggregate.slot f s bytes
     if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array capture capacity"
   }
@@ -1029,7 +1054,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
       _ => { return "unsupported array use" }
     }
     let block = scopes > (if parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match then 1 else 0)
-    if wide && (choice || block) && source != 0 then {
+    if wide && (choice || block) && source != 0 && !held then {
       base = aggregate.slot f s bytes
       if !aggregate.transfer_bytes f s base source bytes imports.clear imports.move then return "array choice capacity"
     }
@@ -1739,15 +1764,41 @@ fn stack_run count int, active ref u64, need ref int -> u32 = {
   0
 }
 
+-- The await that gives a binding its whole value, or zero. It can build
+-- that in the binding's own home.
+fn awaited tree ref types.Source, node u32 -> u32 = {
+  let n = tree.nodes[int node]
+  if n.kind == parse.Await then return node
+  if n.kind != parse.Prefix || tree.input.tokens[int n.token].kind != lex.Try then return 0
+  if tree.nodes[int n.a].kind == parse.Await && tree.nodes[int tree.nodes[int n.a].a].next == 0 then n.a else 0
+}
+
+-- An awaited tuple's variable-size parts go straight to the homes of the
+-- binding, one after another from home.
+fn lend_homes tree ref types.Source, node u32, home u32, targets view u32 = {
+  let wait = awaited tree node
+  if wait != 0 then targets[int wait] = home
+}
+
 fn tuple_homes tree ref types.Source, t ref types.Table, fields slice u32, targets view u32, scopes view Scope, active ref u64, need ref int, n parse.Node, rhs_type types.Type -> bool = {
   if n.kind == parse.Let && rhs_type.kind == types.Tuple && tree.nodes[int n.a].next != 0 && t.layouts[int rhs_type.plain].parts != 0 then {
     let plain = t.items[int rhs_type.plain]
+    var count = 0
+    for j in 0..int plain.count {
+      if t.layouts[int (instance.outer t fields[int plain.first + j]).plain].shape >= placement.SIZED then count = count + 1
+    }
+    var home = u32 0
+    if awaited tree n.b != 0 && count == int t.layouts[int rhs_type.plain].parts then {
+      home = part_stacks scopes count active need
+      if home == 0 then return false
+      lend_homes tree n.b home targets
+    }
     var binding = n.a
     for j in 0..int plain.count {
-      let part = instance.outer t fields[int plain.first + j]
-      if t.layouts[int part.plain].shape >= placement.SIZED then {
-        targets[int binding] = take_stack scopes 0 active need
+      if t.layouts[int (instance.outer t fields[int plain.first + j]).plain].shape >= placement.SIZED then {
+        targets[int binding] = if home != 0 then home else take_stack scopes 0 active need
         if targets[int binding] == 0 then return false
+        if home != 0 then home = home + 1
       }
       binding = tree.nodes[int binding].next
     }
@@ -1800,6 +1851,8 @@ fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, tar
 -- The channel payload is a type expression. A generic
 -- application here has no runtime arguments to evaluate.
 fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, n parse.Node, rhs_type types.Type, home u32 -> int = {
+  let wait = awaited tree n.b
+  if wait != 0 && (instance.outer t inferred[int n.b]).plain == rhs_type.plain && stack_record t (instance.outer t inferred[int wait]) then return instance.save arms before Write { wait, home }
   var pending = before
   if stack_record t rhs_type then {
     let rhs = tree.nodes[int n.b]
@@ -2050,7 +2103,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       parse.Block | parse.Call | parse.Construct | parse.Multi | parse.Await => {
         if n.kind == parse.Await && inferred[id] != 0 then {
           let item = instance.outer t inferred[id]
-          if int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
+          if targets[id] == 0 && int item.plain < t.layouts.len && t.layouts[int item.plain].parts != 0 then {
             let count = int t.layouts[int item.plain].parts
             let start = part_stacks scopes[0..open] count active need
             if start == 0 then return "await stack capacity"
@@ -2237,6 +2290,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           if remember catalog t rhs_type.plain == 0 then return "missing tuple descriptor"
           targets[id] = part_stacks scopes[0..open] (int t.layouts[int rhs_type.plain].parts) active need
           if targets[id] == 0 then return "tuple stack capacity"
+          if (instance.outer t inferred[int n.b]).plain == rhs_type.plain then lend_homes tree n.b targets[id] targets
         }
         if optional_handle t rhs_type && (n.kind != parse.Assign || tree.nodes[int n.a].kind != parse.Index) then {
           let source = raw_operand tree n.b
@@ -2886,7 +2940,7 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
     if role == 0 || count == slots.len || boot && role == 3 && !memory_handle field && field.kind != types.Program then return 0
     if boot && field.kind == types.Program then direction = direction + int (u64 input.tasks.PROGRAM_BITS << u64 count)
     let offset = start + (if optional then 8 else 0)
-    if offset % 8 != 0 || offset + 8 > size then return 0
+    if offset % 8 != 0 || offset + 8 > size || frame.base + offset >= 4096 then return 0
     slots[count] = frame.base + offset + role + (if optional then 4 else 0)
     direction = direction + scale * role
     scale = scale * 4
@@ -2967,7 +3021,7 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     let prefix, _, _ = field_layout imports tree t item t.items[int item.plain].count
     size = prefix - 8
   }
-  if !packed && row.shape != placement.FIXED || size <= 0 || size > 65536 - 8 || (packed || owning || op == input.SELECT_RECORD) && size > 4000 || owning && row.shape == placement.FIXED && row.alignment != 8 then return "unsupported record message"
+  if !packed && row.shape != placement.FIXED || size <= 0 || size > 65536 - 8 || packed && size > 4000 || owning && row.shape == placement.FIXED && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   var checked = false
   if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false checked == 0 then return "unsupported record attachments"
@@ -3649,6 +3703,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     }
     if stack_record t item && writes[int id] > 0 && writes[int id] <= u32 input.STACKS then {
       if !place_record f s imports item (int writes[int id]) s.path.slots[local] then return "choice copy capacity"
+      if item.kind == types.Fixed then return inline_result f s imports targets tree stack t item (take s) false
       return ""
     }
     if owns_fields t item then {
@@ -4108,6 +4163,10 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     } else if stack_record t item then {
       if !invoke f s target (int (boot.count tree n.b)) layout.FIRST then return "call capacity"
       if home != 0 && !place_record f s imports item home (take s) then return "record call capacity"
+      if item.kind == types.Fixed then {
+        let why = inline_result f s imports targets tree stack[0..copy depth] t item (take s) false
+        if why.len != 0 then return why
+      }
     } else if inline_value t item then {
       let bytes = inline_size imports tree t item
       if bytes == 0 then return "unsupported array result"
@@ -4820,19 +4879,24 @@ fn child_shape t ref types.Table, signature u32, plan ref TaskPlan -> int = {
     }
     if kind < 0 then return 0
     if kind == 15 then {
-      if plan.payload != 0 || item.kind == types.Fixed && (instance.outer t item.a).kind != types.Byte then return 0
-      plan.payload = item.plain
+      if plan.records == CHILD_RECORDS then return 0
+      plan.payloads[plan.records] = item.plain
+      plan.records = plan.records + 1
     }
     shape = shape + kind * scale
     count = count + 1
     scale = scale * 16
     param = formal.b
   }
-  if plan.payload != 0 then {
-    let row = t.layouts[int plan.payload]
+  var bytes = (count - plan.records) * 8
+  var place = 1
+  for i in 0..plan.records {
+    let row = t.layouts[int plan.payloads[i]]
     if row.state < placement.COMPLETE || row.shape != placement.FIXED || row.flags & (placement.REFERENCE | placement.SLICE | placement.OBJECT) != 0 then return 0
-    plan.width = int row.size
-    if plan.width == 0 || plan.width > 4000 - (count - 1) * 8 then return 0
+    bytes = bytes + placement.aligned (int row.size) 8
+    if row.size == 0 || bytes > 4000 then return 0
+    plan.widths = plan.widths + int row.size * place
+    place = place * 4096
   }
   shape + count + 1
 }
@@ -4841,9 +4905,9 @@ fn children f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
   for id in 2..imports.plans.len {
     let plan = imports.plans[id]
     if plan.child == 0 then continue
-    var sig = input.Signature { child_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.length }
+    var sig = input.Signature { child_name = plan.name, child = plan.child, arg_shape = plan.schema, arg_len = plan.lengths }
     var slots = plan.slots
-    if !tasks.dispatch f s imports.start boot id sig plan.width slots then return false
+    if !tasks.dispatch f s imports.start boot id sig plan.widths slots then return false
     if plan.child > input.CHILD_NAMED && imports.rootread != 0 then {
       if !read_roots f s imports tree boot plan.reads then return false
     } else {
@@ -4898,9 +4962,13 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     let count = (plan.child - 1) % 16
     var arg = call.b
     var kinds = (plan.child - 1) / 16
-    var payload = -1
+    var checks = arr 8 int
+    var records = 0
     for i in 0..count {
-      if kinds % 16 == 15 then payload = i
+      if kinds % 16 == 15 then {
+        checks[i] = 2 + records
+        records = records + 1
+      }
       kinds = kinds / 16
       args[i] = arg
       arg = tree.nodes[int arg].next
@@ -4908,16 +4976,17 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     for i in 0..count {
       let index = count - 1 - i
-      if index == payload then depth = instance.save stack (copy depth) Step { step.node, 2 }
+      if checks[index] != 0 then depth = instance.save stack (copy depth) Step { step.node, checks[index] }
       depth = instance.save stack (copy depth) Step { args[index], 0 }
     }
     return ""
   }
-  if step.phase == 2 then {
+  if step.phase >= 2 then {
     let value = s.stack[s.count - 1]
-    let issue = schema_literal f s pool tree t plan.payload (plan.slots[0] != 0)
+    let row = t.layouts[int plan.payloads[step.phase - 2]]
+    let issue = schema_literal f s pool tree t plan.payloads[step.phase - 2] (row.flags & placement.HANDLE != 0)
     if issue.len != 0 then return issue
-    put s (aggregate.literal f s plan.width)
+    put s (aggregate.literal f s (int row.size))
     if !invoke f s imports.builtin[input.CHECK_LINKS] 3 BOOL then return "child argument check capacity"
     guard f s (take s) true 104
     put s value
@@ -4926,9 +4995,13 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
   let dst = aggregate.slot f s 16
   var sig = input.Signature { child_name = plan.name, reads = plan.reads }
   var slots = plan.slots
-  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.width slots then return "cell spawn capacity"
+  if !tasks.fork f s imports.forkcell { id = target, imm = plan.child - 1 } dst sig plan.widths slots then return "cell spawn capacity"
   ""
 }
+
+-- A coroutine's result with a stack of its own and no descriptor. The
+-- elements of a buffer that hold handles would need one to be dropped.
+fn task_sequence t ref types.Table, item types.Type -> bool = sequence_payload t item && !handle_buffer t item
 
 -- Spawn arguments are evaluated left to right before starting the task.
 -- The scheduler takes one word directly or receives the saved arguments
@@ -4947,15 +5020,13 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   if parts then {
     width = inline_size imports tree t result
     if width == 0 || width > 64 then return "unsupported task tuple"
-  } else if result.kind == types.Array then {
-    if stride_of t result == 0 then return "unsupported task array"
   } else if stack_record t result then {
     descriptor = int imports.descriptors[int result.plain]
     if descriptor < layout.FIRST then return "missing task result descriptor"
   } else if optional_record t result || optional_handle t result then {
     width = option_size t result
     if width == 0 then return "unsupported coroutine option"
-  } else if result.kind != types.Unit && handle_role result == 0 && !input.scalar (scalar result.kind) then {
+  } else if result.kind != types.Unit && !task_sequence t result && handle_role result == 0 && !input.scalar (scalar result.kind) then {
     let bytes, _ = payload_layout t result
     if bytes == 0 then return "unsupported coroutine result"
     width = bytes
@@ -5000,7 +5071,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     return ""
   }
   let direct = count == 1 && slots == 1 && widths[0] == 0 && records[0] == 0
-  let stride = if result.kind == types.Array then stride_of t result else if width == 0 then 0 else -1 - slots
+  let stride = if task_sequence t result then stride_of t result else if width == 0 then 0 else -1 - slots
   let owners = tasks.drops f s imports.plans[target].drops
   let first = if direct then take s else aggregate.literal f s 0
   let task = tasks.launch f s imports.newtask target first owners stride width imports.task_bytes
@@ -5043,6 +5114,33 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
+-- The await of one task whose result has a stack of its own, used where
+-- the option does not outlive the test: under try, if let or match. It
+-- yields the result's address, 0 for None, and the await's home takes the
+-- stack over. Any other await copies the result behind the option's tag.
+fn takes_result tree ref types.Source, t ref types.Table, inferred slice u32, user u32 -> bool = {
+  let n = tree.nodes[int user]
+  if n.kind != parse.IfLet && n.kind != parse.Match && !(n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try) then return false
+  let wait = tree.nodes[int n.a]
+  let option = instance.outer t inferred[int n.a]
+  wait.kind == parse.Await && tree.nodes[int wait.a].next == 0 && (optional_array t option || optional_record_stack t option)
+}
+
+-- The first home of one task's result in an await of several. The parts of
+-- the results before it come first.
+fn task_home imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, task u32 -> int = {
+  var start = int targets[int id]
+  var part = int t.items[int (instance.outer t inferred[int id]).plain].first
+  var cursor = tree.nodes[int id].a
+  while cursor != task {
+    let row = t.layouts[int (instance.outer t imports.fields[part]).plain]
+    start = start + (if row.shape == placement.FIXED then int row.parts else 1)
+    part = part + 1
+    cursor = tree.nodes[int cursor].next
+  }
+  start
+}
+
 -- Await borrows a task and takes only the result. A second await
 -- observes an empty result. Scope cleanup still drops the task.
 fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, home int -> str = {
@@ -5057,35 +5155,32 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       if task.kind != types.Task then return "expected task"
       let result = instance.outer t task.a
       let symbol = imports.builtin[input.WAIT_TASK]
-      if result.kind == types.Unit then {
+      if copy depth != 0 && takes_result tree t inferred stack[copy depth - 1].node then {
+        if home == 0 then return "missing task result storage"
+        put s (aggregate.home f s (imports.base + home - 1))
+        put s (aggregate.literal f s (if task_sequence t result then stride_of t result else -64 - int imports.descriptors[int result.plain]))
+        if !invoke f s imports.awaittake 3 PTR then return "await capacity"
+      } else if result.kind == types.Unit then {
         put s (aggregate.literal f s 0)
         put s (aggregate.literal f s 0)
         if !invoke f s symbol 3 BOOL then return "await capacity"
       } else if result.kind == types.Tuple && t.layouts[int result.plain].parts != 0 then {
         let width = inline_size imports tree t result
         let count = int t.layouts[int result.plain].parts
-        let start = int targets[int step.node]
-        if start == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
+        let start = task_home imports tree t inferred targets step.node (u32 step.phase)
+        if targets[int step.node] == 0 || width == 0 || width > 64 || count > 8 then return "unsupported await tuple"
         let dst = aggregate.slot f s (8 + width)
         if !aggregate.transfer_bytes f s dst 0 (8 + width) imports.clear imports.move then return "tuple clear capacity"
         put s (aggregate.address f s dst 8)
         put s (aggregate.literal f s (0 - width))
         put s (aggregate.literal f s (int ((u64 1 << u64 count) - 1)))
         put s (aggregate.home f s (imports.base + start - 1))
-        if !aggregate.claim f s imports.awaitparts 5 BOOL then return "await tuple capacity"
+        if !invoke f s imports.awaitparts 5 BOOL then return "await tuple capacity"
         aggregate.store_value f s dst (take s)
         put s dst
-      } else if result.kind == types.Array then {
-        var start = home
-        if tree.nodes[int n.a].next != 0 then {
-          start = int targets[int step.node]
-          var cursor = n.a
-          while cursor != u32 step.phase {
-            let prev = instance.outer t inferred[int cursor]
-            if prev.kind == types.Task && (instance.outer t prev.a).kind == types.Array then start = start + 1
-            cursor = tree.nodes[int cursor].next
-          }
-        }
+      } else if task_sequence t result then {
+        let several = tree.nodes[int n.a].next != 0
+        let start = if several then task_home imports tree t inferred targets step.node (u32 step.phase) else home
         if start == 0 then return "missing task array stack"
         put s (aggregate.home f s (imports.base + start - 1))
         if !aggregate.claim f s imports.stack 1 layout.FIRST then return "task stack capacity"
@@ -5194,7 +5289,8 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       put s (if handle_role (instance.outer t item.a) != 0 then aggregate.read f s addr input.CAP else addr)
       return ""
     }
-    let base, length = test_value f s imports t item true
+    let taken = takes_result tree t inferred step.node
+    let base, length = if taken then take_present f s else test_value f s imports t item true
     if base < 0 then return "unsupported option"
     let call = tree.nodes[int n.a]
     let op = if call.kind == parse.Call && tree.refs[int tree.nodes[int call.a].token] == 0 then service (types.spelling tree tree.nodes[int call.a]) else 0
@@ -5204,11 +5300,11 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       let part = instance.outer t item.a
       if optional_record_stack t item then {
         if flags != BORROW_HANDLE && owns_fields t part then consume_owner f s tree call
-        put s (aggregate.address f s base 8)
+        put s (if taken then base else aggregate.address f s base 8)
         return ""
       }
       if optional_array t item then {
-        let value = aggregate.address f s base 8
+        let value = if taken then base else aggregate.address f s base 8
         if flags & ADDRESS != 0 || copy depth > 0 && (tree.nodes[int stack[copy depth - 1].node].kind == parse.Let || tree.nodes[int stack[copy depth - 1].node].kind == parse.Assign) then put s value else {
           let data, count = aggregate.counted f s value
           putwide s data count
@@ -5589,8 +5685,6 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       } else if sized_message t payload then {
         if imports.channels[int n.b] == 0 || size > 64 then return "invalid sized channel"
         op = input.SIZED_CHANNEL
-      } else if size <= 16 && mailbox_packet tree t imports.fields payload then {
-        op = input.WIRE_CHANNEL
       } else if size <= 16 && (imports.channels[int n.b] == 0 || handle_role payload == 3) && !((payload.kind == types.Named || payload.kind == types.Fixed) && t.layouts[int payload.plain].size > 4000) then {
         op = input.WIRE_CHANNEL
       } else if array_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
@@ -5599,7 +5693,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
         let row = t.layouts[int payload.plain]
         var slots = arr input.MESSAGE_FIELDS int
         var checked = false
-        if row.shape != placement.FIXED || row.size > 4000 || attachments imports tree t payload.plain slots false checked == 0 then return "unsupported private message"
+        if row.shape != placement.FIXED || row.size > 65536 - 8 || attachments imports tree t payload.plain slots false checked == 0 then return "unsupported private message"
         width = int row.size
         op = input.FIXED_CHANNEL
       } else {
@@ -6052,7 +6146,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       parse.Match => {
         let matched = instance.through t inferred[int n.a]
         let subject = if matched.kind == types.Packed then instance.outer t matched.a else matched
-        let tag = if nullable t subject then PTR else if subject.kind == types.Optional then BOOL else enum_tag tree subject
+        let taken = takes_result tree t inferred step.node
+        let tag = if taken || nullable t subject then PTR else if subject.kind == types.Optional then BOOL else enum_tag tree subject
         if phase == 0 then {
           if tag == 0 && !input.integer (representation t inferred[int n.a]) || ty < 0 && !inline_value t (instance.outer t inferred[int step.node]) then return "unsupported match type"
           depth = instance.save stack depth Step { step.node, 1 }
@@ -6079,7 +6174,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
               if locals == limit then return "option binding capacity"
               locals = locals + 1
               lastset[locals] = 0
-              if !bind_payload f s imports t subject choice.subject choice.length locals homes[0..homes.len] (int targets[int choice.arm]) then return "option binding capacity"
+              if taken then bind_taken f s imports t subject choice.subject locals else if !bind_payload f s imports t subject choice.subject choice.length locals homes[0..homes.len] (int targets[int choice.arm]) then return "option binding capacity"
             } else {
               let issue = bind_variant f s imports tree t subject choice.subject arm locals limit lastset (int targets[int choice.arm])
               if issue.len != 0 then return issue
@@ -6114,7 +6209,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           let fixed = entry == 0 && inline_value t (instance.outer t inferred[int step.node])
           if ty < 0 && !fixed then return "unsupported runtime branch result"
           let condition = instance.outer t inferred[int n.a]
-          let subject, length = test_value f s imports t condition (n.kind == parse.IfLet)
+          let taken = takes_result tree t inferred step.node
+          let subject, length = if taken then take_present f s else test_value f s imports t condition (n.kind == parse.IfLet)
           if subject < 0 then return "unsupported option"
           s.top = instance.save s.frames s.top Frame { }
           branch f s s.frames[s.top - 1] (if fixed then layout.FIRST else ty)
@@ -6125,7 +6221,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
             if locals == limit || subject == 0 then return "option binding capacity"
             locals = locals + 1
             lastset[locals] = 0
-            if !bind_payload f s imports t condition subject length locals homes[0..homes.len] (int writes[int step.node]) then return "option binding capacity"
+            if taken then bind_taken f s imports t condition subject locals else if !bind_payload f s imports t condition subject length locals homes[0..homes.len] (int writes[int step.node]) then return "option binding capacity"
           }
           if token.kind == lex.Or then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if fixed || ty == input.STR then depth = schedule_value t inferred stack depth n.b inferred[int step.node] else depth = schedule stack depth n.b s.count (ty == input.UNIT)
         } else if phase == 2 then {
@@ -6142,7 +6238,8 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           s.top = s.top - 1
           join f s s.frames[s.top]
           if s.path.current != 0 && s.frames[s.top].ty == layout.FIRST then {
-            if stack_record t (instance.outer t inferred[int step.node]) then continue
+            let joined = instance.outer t inferred[int step.node]
+            if stack_record t joined && joined.kind != types.Fixed then continue
             let base = take s
             let why = inline_result f s imports targets tree stack[0..depth] t (result_type tree t stack[0..depth] inferred step.node output_type) base true
             if why.len != 0 then return why
@@ -7676,9 +7773,11 @@ fn settle_value f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   s.stack[i] = take s
   s.extra[i] = 0
   if use_flags & SEQUENCE_DATA != 0 then {
-    let data, length = aggregate.counted f s s.stack[i]
-    s.stack[i] = data
-    s.extra[i] = length
+    if ty.kind == types.Fixed then s.extra[i] = aggregate.literal f s (int ty.b) else {
+      let data, length = aggregate.counted f s s.stack[i]
+      s.stack[i] = data
+      s.extra[i] = length
+    }
   }
   ""
 }
