@@ -14,6 +14,7 @@ LEAVES = [
     ("clone_admit.g", "clone_admit 3 1 1 0"),
     ("clone_install.g", "clone_install x 1 1"),
     ("clone_reserve.g", "clone_reserve 0 128 1 1"),
+    ("endpoint_teardown.g", "endpoint_teardown x"),
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
     ("mailbox_discard.g", "mailbox_discard x 0 0 0 0"),
@@ -31,7 +32,7 @@ def checked(source, call):
     records = {"clone_install": "Install", "cap_drop": "Drop",
                "object_release": "Release", "mailbox_discard": "Discard",
                "mailbox_reach": "Reach", "mailbox_handoff": "Handoff",
-               "mailbox_unbind": "Unbind"}
+               "mailbox_unbind": "Unbind", "endpoint_teardown": "Teardown"}
     record = records.get(call.split()[0])
     setup = f"var x = {record} {{ }}\n  " if record else "let _ = "
     path.write_text(source + "\nfn main = {\n  " + setup + call + "\n}\n")
@@ -80,6 +81,10 @@ def compile_leaves(peer):
                     "h u32, i u32, j u32, k u32, l u32, m u32, n u32\n"
                     "fn mailbox_unbind x ref Unbind, kind u32 = { x.d = kind }", "mailbox_unbind x 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Teardown = rec a u64, b int, c u32, d u32, e u32, f u32, g u32, "
+                    "h u32, i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
+                    "fn endpoint_teardown x ref Teardown = { x.a = 1 }", "endpoint_teardown x")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
         obj = test.request(peer, target, data, mode=14)
@@ -111,6 +116,8 @@ def inspect_record(ops, name, start, restore):
     assert ops[start] == "mov x8, x0"
     wide = 32 if name == "g_object_release" else 16
     size = 80 if name in ("g_object_release", "g_mailbox_reach") else 64
+    if name == "g_endpoint_teardown":
+        size = 72
     stores = []
     for i, op in enumerate(ops[start + 1:], start + 1):
         assert not re.match(r"\w+ [wx]8\b", op), op
@@ -147,6 +154,8 @@ def inspect_record(ops, name, start, restore):
         expected = [0, 8, 24, 28, 28]
     if name == "g_mailbox_unbind":
         expected = [0, 0, 8, 16, 32, 40, 40]
+    if name == "g_endpoint_teardown":
+        expected = [0, 8]
     assert sorted(stores) == expected, stores
 
 
@@ -169,7 +178,7 @@ def inspect(elf, name):
         save = ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"]
         restore = ["ldr x29, [sp]", "ldr x30, [sp, #8]", "add sp, sp, #16", "ret"]
     if name in ("g_clone_install", "g_cap_drop", "g_object_release", "g_mailbox_discard",
-                "g_mailbox_reach", "g_mailbox_handoff", "g_mailbox_unbind"):
+                "g_mailbox_reach", "g_mailbox_handoff", "g_mailbox_unbind", "g_endpoint_teardown"):
         inspect_record(ops, name, len(save), restore)
         frame = [op for op in frame if "[x8" not in op]
     assert frame == save + restore * ops.count("ret"), ops
@@ -281,6 +290,9 @@ def compare(name):
         inspect(elf, "c_clone_rights")
         inspect(elf, "g_clone_rights")
     elif name == "release":
+        inspect_frame(elf, "c_teardown", 96, ["endpoint_pair_free"])
+        inspect_frame(elf, "shell_teardown", 160, ["g_endpoint_teardown", "shell_release"])
+        inspect(elf, "g_endpoint_teardown")
         inspect_frame(elf, "c_release", 16, ["endpoint_pair_free", "object_free"])
         inspect_frame(elf, "endpoint_pair_free", 32, ["entry_free", "entry_free"])
         inspect_frame(elf, "object_free", 48, ["pool_give", "share_sub"], tail="entry_free")
@@ -317,7 +329,7 @@ def compare(name):
         labels = ["free ", "room ", "grow ", "admit ", "short ", "grown_short ",
                   "snapshot ", "memory ", "drop_snapshot ", "drop_memory "]
     if name == "release":
-        labels = ["space ", "pair "]
+        labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
         labels = ["buffered ", "cascade ", "orphan ", "kept "]
     if name == "reach":

@@ -3183,7 +3183,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through mailbox unbinding](bedrock_plan.md#bounded-mailbox-unbinding)
+[capability trials through endpoint teardown](bedrock_plan.md#final-endpoint-pair-teardown)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3236,9 +3236,12 @@ ten groups.
 The fifth trial compares final object release, including a held peer,
 two endpoints in one bitmap word or across words, entry reuse, pooled
 Memory clearing and a deferred unmap request. A short reservation on
-the second endpoint must leave both entries intact. Look for `space`
-(16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
-`release comparison passed`.
+the second endpoint must leave both entries intact. The same executable
+checks the final mailbox worklist, including entries already cleared
+with their peers. Look for `space` (16,384 Space entries), `pair` (8,192
+two-way Channel pairs), then `both` (both endpoints listed for every
+pair) and `held` (one listed and its peer held for each pair), followed
+by `release comparison passed`.
 
 The sixth trial compares the order of mailbox effects and the resulting
 queues, records, holds and charges. It checks wraparound, previously
