@@ -1,5 +1,10 @@
 # Native G program size, M5 Max
 
+Assigning a whole record behind its old slices changed 53 of 353 programs
+by −160 B in all. `sys.fs` lost 96 B and Home 16 B.
+
+- [Dec 27, replacing whole records with slices](../native-record-replacement.md#the-size)
+
 Releasing temporaries at the end of their statement added 0.1% to 327
 programs, 1,280 B to Home and 2,000 B to `sys.fs`.
 

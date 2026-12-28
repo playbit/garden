@@ -42,6 +42,9 @@ RELEASES = set("""
     trim_record_assign trim_record_read trim_result trim_then_push try_gate tuple_buffer view_field_buffer
     view_field_ref
 """.split())
+# Assigning a whole record with slices appends to its stack. The checked
+# stream still starts that stack over, so these differ from their control.
+APPENDS = {"held_copy", "set_copy", "set_literal", "set_record"}
 
 
 def inputs(directory):
@@ -2536,7 +2539,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results"):
+    for name in ("held_stacks", "await_results", "keep_slices"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2554,12 +2557,13 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
-        assert RELEASES <= set(cases), RELEASES - set(cases)
+        own = RELEASES | APPENDS
+        assert own <= set(cases), own - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                if name in RELEASES:
+                if name in own:
                     assert expected[name, target] != actual, (name, target, "matches again")
                 else:
                     assert matches(expected[name, target], actual), (name, target)
@@ -2580,7 +2584,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                 assert diagnostics.setdefault((i, target), why) == why, (i, why)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
-        print(len(images), "complete application images,", len(RELEASES), "programs with their own releases")
+        print(len(images), "complete application images,", len(RELEASES | APPENDS), "that differ on purpose")
 
     scanners(check)
     # Each sequence keeps the same program path on its own disk.
@@ -2793,6 +2797,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
                                            b"owners", b"discarded", b"canceled", b"races", b"crowded", b"ok")),
+                          "keep_slices": b"keep_slices: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",

@@ -179,6 +179,14 @@ The [forwarding plan](lang_plan.md#passing-and-returning-values) uses
 these same owner records. Passing an address to another function leaves
 the slot claimed. Exactly one owner must eventually give it back.
 
+Assigning a whole record or fixed array claims nothing. In both compilers the
+new slice elements go behind the old ones on the stack the variable has, so a
+slice borrowed before the assignment [keeps its elements](lang.md). The stack
+grows by the new elements each time and starts over with the variable's next
+lifetime. A whole `buffer` instead starts one half of its stack over.
+[Replacing records with slices](measurements/native-record-replacement.md)
+measures it.
+
 When all 64 hold a value, the claim ends the cell and names the function and
 its statement:
 
