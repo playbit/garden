@@ -407,7 +407,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -451,6 +451,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
+        "ride_cases: ok": (2, 4, 6, 7, 8, 8, 9, 10, 11, 10, 11, 13, 15, 2, 16, 18, 18, 18, 19, 20, 21, 22) if control else
+                          (15, 17, 19, 21, 22, 22, 24, 25, 26, 25, 26, 28, 30, 15, 32, 34, 34, 34, 35, 36, 37, 38),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
         "actors: 3 results, sum 60": (2, 2, 3),
@@ -601,6 +603,10 @@ def output(log, expected, main_bounds=None, *, control=False):
     else:
         normal = "exit 2:" if expected[0] == "timer: slept" else "exit 0:"
         assert sep and rest.startswith("fault: BRK" if fault else normal), rest
+        if expected[0].startswith("pong:"):
+            # Each of 1,000 round trips is one doorbell for main: the send,
+            # the pull of the reply and the WAIT for it.
+            assert int(re.match(r"exit 0: exits=(\d+)", rest)[1]) < 1500, rest
     if expected[-1] == PANIC:
         pc = int(re.search(r"elr=(0x[0-9a-f]+)", rest)[1], 16)
         assert main_bounds and main_bounds[0] <= pc < main_bounds[1], (hex(pc), main_bounds)

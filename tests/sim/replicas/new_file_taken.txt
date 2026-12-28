@@ -1,0 +1,14 @@
+# A person starts two new files. Meanwhile one's name is taken on another
+# device, and so is the folder that the other would have made.
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+0 hold s0 Anna
+0 hold s1 Anna
+0 create s0 a
+0 edit s1 d/a
+1 save Anna a 2
+1 save Anna d/b 4
+0 sync 1 0
+0 finish s0 6
+0 finish s1 8
