@@ -88,6 +88,8 @@ def regressions():
         ("arity", "fn foo = {}\nfn main = { foo 1 }", None, False),
         ("single", "fn foo x int = {}\nfn main = { foo () }", None, False),
         ("empty", "fn main = { use some\n }", "", False),
+        ("initializer", "global g int = first ()\nfn first -> int = 1\nfn twice n int, body (fn) = { print n; body (); body () }\n"
+                        "fn main = twice g { print 2 }", "app.main", False),
         ("other_program", "fn twice body (fn) = { body (); body () }\nfn other = twice { print 1 }\n"
                           "fn main = { let _ = prog other; twice { print 2 } }", "app.main", False),
         ("dotted", "", "", False),

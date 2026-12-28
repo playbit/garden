@@ -6733,7 +6733,6 @@ fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph view Vert
 -- Once all children are visited the erasure cursor is free.
 fn placement_order q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex, sites slice Call, order slice u16, functions ref buffer u16 = {
   var stack = buffer Visit
-  var rank = 0
   for root in order {
     if graph[int root].color != 0 then continue
     var depth = save stack 0 Visit { u32 root, graph[int root].last }
@@ -6746,10 +6745,6 @@ fn placement_order q ref Queue, t ref types.Table, tree ref types.Source, graph 
           v.color = 2
           stack[depth - 1].end = v.last
           continue
-        }
-        if t.check_only then {
-          v.next = u16 rank
-          rank = rank + 1
         }
         if v.site == 0 then {
           let index = v.parent - 1
@@ -7175,7 +7170,8 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- source tree. Specializations may disagree on the same node.
 -- Ownership follows ordinary type checking.
 -- Placement needs just functions. A check report also names
--- literal blocks, in the same graph, including their own calls.
+-- literal blocks, in the same graph, including their own calls,
+-- and gets both in the order the program first reaches them.
 -- The synthetic edge for a block has no caller or predecessor.
 -- Preserve its suspension flag for the check report.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, inferred opt view u32 = {
@@ -7386,8 +7382,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len != 0 then return
   if q.check_only then {
     if t.check_only then {
-      while functions.len < graph.len { push functions 0 }
-      for i in 0..graph.len { functions[int graph[i].next] = u16 i }
+      trim functions
+      for i in order { push functions i }
     }
     for i in 0..sites.len {
       let e = sites[i]

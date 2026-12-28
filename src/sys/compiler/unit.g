@@ -1391,7 +1391,7 @@ fn allocation out ref buffer byte, tree ref types.Source, t ref types.Table, fra
 
 -- Function instances and their blocks share vertex numbering.
 -- What only another program reaches (prog f) is left out, blocks too.
-fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call = {
+fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call, order slice u16 = {
   var frames = buffer Frame
   var blocks = buffer u32
   for _ in 0..q.count {
@@ -1438,7 +1438,8 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
     push out 10
   }
   for pass in 0..2 {
-    for i in 0..q.count {
+    for id in order {
+      let i = int id
       let frame = frames[i]
       if blocks[i] == 0 && frame.function == 0 then continue
       if pass == 1 then {
@@ -1992,7 +1993,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     constants.publish rows tree t s.root
     return 0
   }
-  if mode == Named || mode == Whole then { report out s tree t q edges[0..edges.len] }
+  if mode == Named || mode == Whole then { report out s tree t q edges[0..edges.len] postorder[0..postorder.len] }
   0
 }
 
