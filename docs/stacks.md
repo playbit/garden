@@ -126,8 +126,40 @@ sequenceDiagram
 The example shows the C path. A function's result keeps the stacks it
 lies on, and the caller owns them from then on. `spawn coro` claims
 only for the arguments it copies. A finished coroutine keeps only what
-its result lies on, until `await` copies it or the task is dropped.
+its result lies on, until `await` takes it or the task is dropped.
 Globals on stacks hold theirs from the start.
+
+In native G a coroutine's result stays where the coroutine built it. Each
+variable-size part of it lies alone on a stack, and the owner of that stack
+changes.
+
+```mermaid
+sequenceDiagram
+    participant A as awaiter
+    participant T as task
+    participant C as fn worker
+    Note over A: let t = spawn coro worker
+    C->>C: builds its result on stack 0, scratch on stack 1
+    C->>T: ends, keeps stack 0, gives stack 1
+    Note over T: holds stack 0 however long it takes
+    A->>T: let xs = try await t
+    T-->>A: address on stack 0
+    Note over A: xs is that buffer and owns stack 0
+```
+
+| The task | Who owns its result's stacks |
+|---|---|
+| Runs or waits | The coroutine's own values |
+| Has ended | The task |
+| Was awaited | The awaiter. The task's slot is free |
+| Was dropped, before or after its end | Nobody. The result's handles are dropped and its stacks given back when both have happened |
+
+An awaiter canceled while it waits gets `None` and owns nothing. If the task
+has ended by the time that awaiter runs, it gets the result.
+
+Two forms of `await` still copy. `let r = await t` keeps an option, whose tag
+comes before the value, so the value is copied behind it once. `xs = try await t`
+copies into the stack `xs` already has, where a `ref` to `xs` still finds it.
 
 The two compilers record ownership in different places.
 
@@ -137,6 +169,7 @@ The two compilers record ownership in different places.
 | Binding | Until its scope ends | A buffer until its scope ends, any other value until its function returns |
 | Temporary | Until its statement ends | Until its function returns or its byte is used again |
 | A call's result | Copied, and the callee's stack given back. A tuple's go with the statement | Taken over without a copy when the byte is empty |
+| A task's result | Copied, and the task's stacks given back | Taken over. A binding or temporary in a loop first gives back the stack of the turn before |
 | Coroutine | Masks in its frame | Bytes on its own machine stack |
 
 So native G can hold more stacks at once than the C path for the same source.

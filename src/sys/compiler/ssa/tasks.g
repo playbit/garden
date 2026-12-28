@@ -579,7 +579,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if first == input.STACKS then return false
     put s (aggregate.literal f s (int (slots >> u64 first)))
     put s (aggregate.home f s first)
-    if !aggregate.claim f s p.awaitparts 5 BOOL then return false
+    if !invoke f s p.awaitparts 5 BOOL then return false
     aggregate.store_value f s dst (take s)
     put s dst
     return true
