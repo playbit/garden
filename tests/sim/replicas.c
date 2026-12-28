@@ -1036,16 +1036,19 @@ static struct edit {
     struct set had; /* the records that the device had */
 } edits[DEVICES][SLOTS];
 
-/* Can the file have changed and changed back? Mostly its revision tells. One
- * record that moves the file gives it a new revision too, and changes nothing
- * that is saved over. And a file has its old revision again once somebody
- * deleted what they had saved beside it, which takes two records. */
+/* Can the file, or the folder of a new one, have changed and changed back?
+ * Mostly its revision tells. One record that moves the file gives it a new
+ * revision too, and changes nothing that is saved over. And it has its old
+ * revision again once somebody deleted what they had saved beside it, or saved
+ * in a folder that was gone. That takes two records about it or what is in it. */
 static bool revised(
     const struct replica* r, const struct edit* e, const char* s, size_t n, int64_t branch) {
     struct entry f;
-    if (!entry_of(s, n, e->file, &f))
+    int64_t      file = e->file ? e->file : e->parent;
+    if (file == 1 || !entry_of(s, n, file, &f))
         return false;
-    bool same = same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision));
+    bool same = !e->file
+             || same_bytes(f.rest, f.rest_size - f.body_size, e->revision, strlen(e->revision));
     if (!same && f.parent == e->parent && same_bytes(f.name, f.name_size, e->name, strlen(e->name)))
         return true;
     int  fresh = 0;
@@ -1055,9 +1058,10 @@ static bool revised(
             continue;
         if (saves[i].branch == branch) {
             fresh++;
-            about |= saves[i].file == e->file;
+            about |= under(s, n, saves[i].file, file);
         } else if (!saves[i].branch && saves[i].file == branch) {
-            fresh += 2; /* a publication brings any number of saves */
+            /* A publication brings any number of saves, all at once. */
+            fresh += same ? 1 : 2;
             about = true;
         }
     }
@@ -1846,7 +1850,7 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                 if (file_from(s, n, w->parent, path))
                     return CONFLICT;
             }
-            uint32_t also = w->file && revised(r, w, s, n, held_branch[d][a[0]]) ? CONFLICT : 0;
+            uint32_t also = revised(r, w, s, n, held_branch[d][a[0]]) ? CONFLICT : 0;
             s = section(r->shown, held_branch[d][a[0]], &n);
             return also | (!s || closing(r, held_branch[d][a[0]], s, n) ? MISSING : OK);
         }

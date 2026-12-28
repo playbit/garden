@@ -1,0 +1,17 @@
+# A folder that has contents of its own is there only for a file in it. That one
+# is removed, and another device's save brings the folder back with its old
+# revision. Saving over the folder, which was open all along, is refused.
+0 look Main r0
+0 fork Anna r0
+0 save Anna d/a 2
+1 sync 0 0
+2 sync 0 0
+1 save Anna d/b 4
+2 save Anna d/a 6
+0 remove Anna d
+0 sync 1 0
+0 hold s0 Anna
+0 edit s0 d
+0 remove Anna d/b
+0 sync 2 0
+0 finish s0 8
