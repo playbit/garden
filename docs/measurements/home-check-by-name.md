@@ -14,7 +14,7 @@ Mac mini that others were using too, in Garden VMs with four vCPUs.
 
 | | Before | After |
 |---|---:|---:|
-| Definitions of `sys.compiler` in the source of Home | over 797 | 7 |
+| Definitions of `sys.compiler` in the source of Home | at least 797 | 7 |
 | Least `mem=` to stage Home's drawings as the desktop, steps of 16 MiB | 1,248 | 1,184 |
 | Least `mem=` to stage `sys.garden.main` | 1,248 | 1,184 |
 | Staging the drawings with 2,048 MiB, median of 3 (range), s | 10.1 (10.0–10.8) | 8.5 (8.5–9.4) |
@@ -29,6 +29,6 @@ Garden.app in 2,048 MiB. Three disks of each, taking turns.
 | The first G file, which builds the check, median (range), s | 6.7 (6.7–6.9) | 7.0 (6.3–7.7) |
 | Later ones, medians of 7, ms | 21–22 | 18–22 |
 
-The look up by name is not visible in either. The first opening took 0.92 s on
+The lookup by name is not visible in either. The first opening took 0.92 s on
 an idle M5 Max in [the earlier entry](constant-controls.md#in-home). Here
 the build of the check shared 14 cores with a load of about 90 to 130.
