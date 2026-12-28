@@ -147,8 +147,11 @@ def failures(tmp):
 
 def stalls(tmp):
     """A VM that stalls before Bedrock is up is started again, twice at
-    most. One that ends in another way is not."""
-    for name, status, times, starts in (("once", 3, 1, 2), ("always", 3, 9, 3), ("other", 1, 9, 1)):
+    most. One that ends in another way is not. The first case takes 10 s:
+    a kernel without its console stalls as in docs/vzrun.md 8, after the
+    driver has connected. The others only end with vzrun's status."""
+    stall = 'set -- "$1" "$2" console=ttyS0 "$4" "$5" "$6" "$7" "$8"'
+    for name, end, times, starts in (("once", stall, 1, 2), ("always", "exit 3", 9, 3), ("other", "exit 1", 9, 1)):
         root = tmp / ("stalls-" + name)
         seed = root / "_build/native/seed"
         seed.mkdir(parents=True)
@@ -161,7 +164,7 @@ def stalls(tmp):
         vzrun = seed / "vzrun"
         vzrun.write_text(f"""#!/bin/sh
 echo start >> {root.resolve()}/starts
-[ $(wc -l < {root.resolve()}/starts) -gt {times} ] || exit {status}
+[ $(wc -l < {root.resolve()}/starts) -gt {times} ] || {end}
 exec {SEED.resolve()}/vzrun "$@"
 """)
         vzrun.chmod(0o755)
