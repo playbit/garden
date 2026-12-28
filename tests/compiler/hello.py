@@ -27,7 +27,7 @@ def link(obj, count=None, *, control=False):
     assert (str(BUILD / "observe.o") in objects) == (count is not None), objects
     assert (str(BUILD / "stack.o") in objects) == (not control), objects
     if not control:
-        assert not any(name.endswith(".g.o") for name in objects if name != str(obj)), objects
+        assert not any(name.endswith("control.o") for name in objects), objects
     print(elf.stem, "link", *sorted(objects), flush=True)
     return elf
 
@@ -83,7 +83,7 @@ def main():
     assert "select: frame delivered" in log, log
     obj = BUILD / "hello.o"
     plain = verify(link(obj), False)
-    control = verify(link("_build/obj/tests/hello.g.o", "control", control=True), True)
+    control = verify(link(BUILD / "control.o", "control", control=True), True)
     native = verify(link(obj, "counted"), True)
     assert native == control and native[0] == plain, (control, native, plain)
 
