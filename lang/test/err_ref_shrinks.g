@@ -110,12 +110,12 @@ type BB = rec a Both, b Both
 fn yi c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.b).m; reset x.b; store v 0 (u32 1); }
 fn yj c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map x.a.m; (if c then ref x.b else ref x.a).m = try memcreate 4096; store v 0 (u32 1); }
 fn yk c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.a).m; reset x.b; store v 0 (u32 1); }
-type Pair = rec a S, b S
+type Bag = rec items buffer 4 Item
 global boths buffer Both
-global pair Pair
-fn picks p ref S, q ref S, c bool -> ref S = if c then p else q
+global bags arr 2 Bag
+fn pickb p ref Bag, q ref Bag, c bool -> ref Bag = if c then p else q
 fn gm c bool = { let r = pick boths[0] boths[1] c; r.m = try memcreate 4096; }
-fn gi c bool = { let r = picks pair.a pair.b c; r.items = buffer Item; }
+fn gi c bool = { let r = pickb bags[0] bags[1] c; r.items = buffer 4 Item; }
 fn change p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
 fn nested_local = {
     var m = try memcreate 4096
