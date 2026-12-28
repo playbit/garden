@@ -4388,6 +4388,10 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       if item.kind != types.Slice || !store_string f s tree n.b base value then return "unsupported global string assignment"
       return ""
     }
+    if representation t item.plain == input.CAP then {
+      put s (aggregate.read f s base input.CAP)
+      if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return "drop capacity"
+    }
   }
   if inline_value t item then {
     let size = inline_size imports tree t item

@@ -669,7 +669,8 @@ int64_t app_await_parts(
         struct task* me = &tasks[current];
         if (me->canceled)
             return 0;
-        cell_assert(t->awaiter == 0);
+        /* Coroutines can share a global's task. The last one gets the
+         * result, and the others stay asleep. */
         t->awaiter = current;
         me->state = AWAITING;
         me->waiting = index_of(h);
@@ -716,7 +717,8 @@ static void cancel(uint32_t id) {
     }
     t->canceled = true;
     if (t->state == AWAITING) {
-        tasks[t->waiting].awaiter = 0;
+        if (tasks[t->waiting].awaiter == id)
+            tasks[t->waiting].awaiter = 0;
         ready(id);
     } else if (t->state == SENDING || t->state == RECEIVING || t->state == WAIT_CELL) {
         if (t->seq) {
@@ -1851,14 +1853,17 @@ int64_t app_is_root(const struct sys_boot_info* boot) {
 }
 
 void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
-    if (!app_is_root(boot)) {
-        cell_ready();
+    bool root = app_is_root(boot);
+    if (root && !direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
+        fail("drop boot\n");
+    cell_ready();
+    /* The entry runs after the tasks that global initializers started. */
+    if (runnable.first)
+        app_yield();
+    if (!root) {
         app_call_child(child_entry, child_args);
         cell_exit(0);
     }
-    if (!direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
-        fail("drop boot\n");
-    cell_ready();
 }
 
 static int64_t import_end(uint64_t cap, enum kind kind) {

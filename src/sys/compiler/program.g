@@ -345,8 +345,8 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
         alignment = 8
         size = 16
       } else {
-        let ty = source.scalar item.kind
-        if ty != input.BOOL && !input.numeric ty then return "unsupported application global"
+        let ty = source.representation t inferred[int d.node]
+        if ty != input.BOOL && !input.numeric ty && (ty != input.CAP || decl.kind == parse.Persist) then return "unsupported application global"
         alignment = input.width ty / 8
         size = alignment
       }
@@ -671,7 +671,9 @@ fn child_names paths view Usage, calls slice ssa.source.Edge, initial u32, first
   var changed = true
   while changed {
     changed = false
-    for call in calls[0..first_body_call] { startup = startup | paths[int call.target].reads }
+    for call in calls[0..first_body_call] {
+      startup = startup | paths[int call.target % ssa.source.SPAWNED].reads
+    }
     for i in 1..paths.len - 1 {
       let id = paths.len - 1 - i
       var reads = paths[id].reads | startup
@@ -988,9 +990,6 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
   if message && paths[1].need == 0 && (payload == 0 || int payload < t.layouts.len && t.layouts[int payload].shape == placement.HELD) then paths[1].need = 1
   if q.globals > input.STACKS then return "data stack capacity"
   for path in paths { if path.need > input.STACKS then return "data stack capacity" }
-  for call in callees[0..first_body_call] {
-    if int call.target >= source.SPAWNED then return "spawn in initializer"
-  }
   for path in paths {
     if path.task then tasks = true
     if path.child then children = true
