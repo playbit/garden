@@ -87,7 +87,7 @@ fn subtree node int -> buffer int = {
     for f in resolver.edit.deletion rows root { push ids f.id }
   } else {
     views.show view
-    for f in resolver.edit.deletion projection.otherrows root { push ids f.id }
+    for f in resolver.edit.deletion views.rows root { push ids f.id }
   }
   ids
 }
