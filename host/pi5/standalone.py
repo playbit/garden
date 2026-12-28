@@ -36,8 +36,8 @@ def digest(path):
 
 
 def publish(path, data):
-    # No firmware file refers to the new image until all its bytes are synced.
-    with tempfile.NamedTemporaryFile(dir=boot, delete=False) as f:
+    # Stage on the destination filesystem and sync before making the name visible.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
@@ -57,7 +57,7 @@ def check_trial(garden):
     ], "Expected the KMS tryboot.txt from linux/build.sh")
 
 
-def firmware(base, garden, bank="garden"):
+def garden_block(base, garden, bank, incoming, outgoing, testing=False):
     # Keep Pi OS settings verbatim. Reuse the existing KMS overlay.
     lines = [line.strip() for line in base.decode().splitlines()
              if line.strip() and not line.lstrip().startswith("#")]
@@ -70,19 +70,25 @@ def firmware(base, garden, bank="garden"):
     block = "\n".join(extra).replace("=garden8.img", f"={bank}/garden8.img")
     block = block.replace("=garden.txt", f"={bank}/garden.txt")
     block = block.replace("initramfs garden.cpio ", f"initramfs {bank}/garden.cpio ")
+    if testing:
+        block = block.replace("/garden.txt", "/trial.txt")
+    return f"""[boot_arg1={incoming}]
+set_reboot_arg1={outgoing}
+kernel_watchdog_timeout=15
+auto_initramfs=0
+{block}
+[all]
+""".encode()
+
+
+def firmware(base, garden, bank="garden"):
     return base + f"""
 # Garden Pi 5. Restore garden/pi-os.txt as config.txt for permanent recovery.
 [all]
 [boot_arg1={marker}]
 set_reboot_arg1=0
 [all]
-[boot_arg1=0]
-set_reboot_arg1={marker}
-kernel_watchdog_timeout=15
-auto_initramfs=0
-{block}
-[all]
-""".encode()
+""".encode() + garden_block(base, garden, bank, 0, marker)
 
 
 def standalone_command(line, directory=Path("/garden-dev")):
@@ -110,9 +116,10 @@ def standalone_command(line, directory=Path("/garden-dev")):
         require(directory == Path("/garden-dev") and stores == ["store=/sd/garden.store"] and programs.strip(),
                 "Build pi5-kms with PI5_STORE=installed or PI5_STORE=1")
         store = Path("/garden.store")
+    size = (1 << 30) + (8192 if directory == shared else 0)
     st = store.lstat()
     require(st.st_mode == stat.S_IFREG | 0o600 and st.st_uid == st.st_gid == 0
-            and st.st_nlink == 1 and st.st_size == 1 << 30 and st.st_blocks >= 1 << 21,
+            and st.st_nlink == 1 and st.st_size == size and st.st_blocks >= size // 512,
             f"Provision {store} first")
     if "pi5debug=1" in args or "watchdog.open_timeout=0" in args:
         return line
@@ -176,10 +183,12 @@ def switch(enable):
     else:
         # Recovery from B must not need anything from B, even its receipt.
         other = firmware(old, saved.decode().splitlines(), bank.name)
-        require(config.read_bytes() in (new, old, other),
+        require(config.read_bytes() in (old, other, *defaults(), *(guarded(i) for i in images)),
                 "config.txt changed. Check garden/pi-os.txt manually.")
         publish(config, old)
-        if trial.exists() and trial.read_bytes() in (new, development, other):
+        known = (new, development, other, recovery(), once(selector, None),
+                 *(once(i, active) for i in images for active in (False, True)))
+        if trial.exists() and trial.read_bytes() in known:
             publish(trial, saved)
     print("Next boot:", "Garden" if enable else "Pi OS")
 
@@ -327,6 +336,288 @@ def upgrade(action):
         raise SystemExit("Unknown installation command")
 
 
+shared = Path("/garden-shared")
+images = (boot / "garden-shared-a", boot / "garden-shared-b")
+
+
+def shared_identity(image, command):
+    content = bytes.fromhex(digest(image / "garden8.img") + digest(image / "garden.cpio"))
+    return hashlib.sha256(b"GRDNPI01" + content + command.encode()).hexdigest()
+
+
+def shared_source(name):
+    require(name in ("a", "b"), "Expected source profile a or b")
+    profile = a if name == "a" else b
+    directory = slot if name == "a" else bank
+    line = (directory / "garden.txt").read_text()
+    require(f"store=/sd{profile}/store" in line.split(), "Expected an installed desktop")
+    standalone_command(line, profile)
+    return profile
+
+
+def shared_settings(image):
+    return firmware(original.read_bytes(), saved_trial.read_text().splitlines(), image.name)
+
+
+def check_shared(image, info):
+    # Check only the selected image. Returning must work if its peer is gone.
+    n = images.index(image)
+    for i, name in enumerate(assets):
+        require(digest(image / name) == info["files"][n * len(assets) + i][1], f"Changed {name}")
+    line = (image / "garden.txt").read_text()
+    require(standalone_command(line, shared) == line, "Unexpected shared command")
+    command, sep, identity = line.strip().rpartition(" desktop=")
+    require(sep and "desktop=" not in command and identity == shared_identity(image, command),
+            "Wrong shared image")
+    with (shared / "store").open("rb") as f:
+        data = f.read(136)
+    require(data[:8] == b"GRDNDS01" and hashlib.sha256(data[:104]).digest() == data[104:]
+            and data[40 + n * 32:72 + n * 32].hex() == identity
+            and digest(shared / "build-cache.key") == info["key"], "Wrong shared profile")
+
+
+def stage_shared():
+    require(not any(os.path.lexists(p) for p in (shared, *images)), "Shared trial already exists")
+    saved = trial.read_bytes()
+    require(saved in (development_trial(), shared_settings(bank)), "Unknown pending trial")
+    with gzip.GzipFile(fileobj=sys.stdin.buffer) as stream:
+        info = json.loads(stream.readline(4096))
+        source = shared_source(info["source"])
+        require(digest(source / "store") == info["original"]
+                and digest(source / "build-cache.key") == info["key"], "Source profile changed")
+        files = info["files"]
+        require(len(files) == len(images) * len(assets)
+                and all(0 < size <= 128 << 20 for size, _ in files)
+                and sum(size for size, _ in files) + (1 << 20) < shutil.disk_usage(boot).free
+                and shutil.disk_usage("/").free > 2 << 30, "Check shared trial size")
+        shared.mkdir(mode=0o700)
+        (shared / "saved.txt").write_bytes(saved)
+        shutil.copyfile(source / "build-cache.key", shared / "build-cache.key")
+        receive(stream, shared / "store", (1 << 30) + 8192, info["copy"])
+        entries = iter(files)
+        for image in images:
+            image.mkdir()
+            for name in assets:
+                receive(stream, image / name, *next(entries))
+            check_shared(image, info)
+        require(not stream.read(1), "Trailing bytes in shared trial")
+    (shared / "receipt.json").write_text(json.dumps(info))
+    os.sync()
+    print("Shared trial staged. Boot settings unchanged.")
+
+
+# The firmware consumes tryboot before starting the kernel. A plain reset
+# retains arg1. A deliberate Garden exit requests tryboot, where all
+# nonzero markers select Pi OS. Never chain two fallback attempts.
+trial_reset = 72
+default_reset = 73
+# A later failed ordinary boot can reach the retained image with 71.
+# Its clean exit must never qualify an earlier selector trial.
+qualification_reset = 74
+selector = boot / "garden-selector"
+
+
+def recovery():
+    return original.read_bytes() + b"\n[all]\nset_reboot_arg1=0\n"
+
+
+def boot_case(image, incoming, outgoing, testing=False):
+    return garden_block(original.read_bytes(), saved_trial.read_text().splitlines(),
+                        image.name, incoming, outgoing, testing)
+
+
+def permanent(image, previous):
+    # A failed trial of the other image must land on the current default.
+    result = original.read_bytes() + f"\n[all]\n[boot_arg1={marker}]\nset_reboot_arg1=0\n[all]\n".encode()
+    result += boot_case(image, 0, default_reset if previous else marker)
+    result += boot_case(image, trial_reset, marker)
+    if previous:
+        result += boot_case(previous, default_reset, marker)
+    return result
+
+
+def defaults():
+    entries = {candidate.read_bytes(): None}
+    for i, image in enumerate(images):
+        entries[permanent(image, None)] = image
+        entries[permanent(image, images[1 - i])] = image
+    return entries
+
+
+def once(image, current):
+    result = original.read_bytes() + b"\n[all]\n"
+    resets = (marker, trial_reset, default_reset)
+    target = trial_reset if current else marker
+    if image == selector:
+        resets += (qualification_reset,)
+        target = qualification_reset
+    for arg in resets:
+        result += f"[boot_arg1={arg}]\nset_reboot_arg1=0\n[all]\n".encode()
+    return result + boot_case(image, 0, target, True)
+
+
+def shared_review(image, current):
+    require(current != image and trial.read_bytes() == once(image, current), "Expected the armed trial")
+    expected = trial_reset if current else marker
+    require((dt / "arg1").read_bytes() == expected.to_bytes(4, "big")
+            and (dt / "tryboot").read_bytes() == (1).to_bytes(4, "big"),
+            "Return directly to Pi OS from this trial")
+    info = json.loads((shared / "receipt.json").read_text())
+    check_shared(image, info)
+    if current:
+        check_shared(current, info)
+    command = (image / "trial.txt").read_text().strip()
+    require(command.partition(" ")[2] == (image / "garden.txt").read_text().strip(),
+            "Unexpected trial command")
+    return dict(command=command, config=digest(config), receipt=digest(shared / "receipt.json"),
+                copy=digest(shared / "store"), reset=expected)
+
+
+def shared_action(action):
+    check_root()
+    os.umask(0o077)
+    check_saved(False)
+    choices = defaults()
+    active = config.read_bytes()
+    require(active in choices and candidate.read_bytes() ==
+            firmware(original.read_bytes(), saved_trial.read_text().splitlines()),
+            "Unexpected default or Pi OS recovery")
+    current = choices[active]
+    if action in ("shared-copy-a", "shared-copy-b", "shared-stage"):
+        require(not current, "Already using a shared profile")
+        if action == "shared-stage":
+            stage_shared()
+        else:
+            source = shared_source(action[-1])
+            print(digest(source / "store"), flush=True)
+            snapshot(source)
+        return
+    saved = (shared / "saved.txt").read_bytes()
+    require(saved in (development_trial(), shared_settings(bank))
+            and trial.read_bytes() in (saved, recovery(), *(once(i, current) for i in images)),
+            "Unexpected pending trial")
+    if action == "shared-restore":
+        publish(trial, recovery() if current else saved)
+        return
+    op, _, name = action.rpartition("-")
+    require(name in ("a", "b"), "Unknown shared image")
+    image = images[name == "b"]
+    if op == "shared":
+        check_shared(image, json.loads((shared / "receipt.json").read_text()))
+        command = (image / "garden.txt").read_text().strip()
+        require("garden_trial=" not in command, "Unexpected trial id")
+        publish(image / "trial.txt", f"garden_trial={os.urandom(16).hex()} {command}\n".encode())
+        publish(trial, once(image, current))
+        print("Selected for one boot with sudo reboot '0 tryboot'.")
+    elif op == "shared-inspect":
+        print(json.dumps(shared_review(image, current)), flush=True)
+        snapshot(shared)
+    elif op == "shared-adopt":
+        require(json.load(sys.stdin) == shared_review(image, current), "Trial changed since review")
+        publish(trial, recovery())
+        publish(config, permanent(image, current))
+        print("Next boot: shared Garden", name.upper())
+    else:
+        raise SystemExit("Unknown shared action")
+
+
+def guarded(retained):
+    # The selector never runs on a warm fallback. Even if the selector,
+    # ticket or preferred image has gone missing, the recovery path is direct.
+    return permanent(selector, retained)
+
+
+def armed(ticket, expected):
+    if not os.path.lexists(ticket):
+        return False
+    st = ticket.lstat()
+    return (st.st_mode == stat.S_IFREG | 0o600 and st.st_uid == st.st_gid == 0
+            and st.st_nlink == 1 and st.st_size == 4096 and st.st_blocks >= 8
+            and ticket.read_bytes() == expected)
+
+
+def cold_action(action):
+    check_root()
+    check_saved(False)
+    os.umask(0o077)
+    active = config.read_bytes()
+    trying = once(selector, None)
+    pending = trial.read_bytes()
+    require(pending in (recovery(), trying), "Unexpected trial")
+    for i, image in enumerate(images):
+        retained = images[1 - i]
+        protected = active == guarded(retained)
+        if protected or active == permanent(image, retained):
+            break
+    else:
+        raise SystemExit("Expected two adopted shared foundations")
+    if action == "cancel":
+        require(not protected, "Already protected")
+        publish(trial, recovery())
+        return
+    if action == "retain":
+        require(protected and pending == recovery(), "Expected cold protection")
+        check_shared(retained, json.loads((shared / "receipt.json").read_text()))
+        publish(config, permanent(retained, None))
+        print("Original shared foundation restored", retained.name)
+        return
+
+    ticket = shared / "next"
+    if action == "status":
+        require(protected, "Cold protection is not enabled")
+        # Read the selector's actual choice even if the peer is absent.
+        identity = (selector / "garden.txt").read_bytes().strip().rpartition(b" preferred=")[2]
+        ready = len(identity) == 64 and armed(ticket, identity.ljust(4096, b"\0"))
+        print("Next cold selection:", (image if ready else retained).name)
+        return
+    info = json.loads((shared / "receipt.json").read_text())
+    for path in images:
+        check_shared(path, info)
+    identity = (image / "garden.txt").read_text().strip().split(" desktop=")[-1]
+    expected = identity.encode().ljust(4096, b"\0")
+    # Leave the secondary cores in the firmware spin table for Garden.
+    line = ("earlycon=pl011,0x107d001000,115200n8 console=ttyAMA10,115200 loglevel=5 "
+            f"nosmp panic=5 bank={'ab'[i]} preferred={identity}\n").encode()
+    if action == "trial":
+        require(not protected and pending == recovery(), "Disarm the pending trial first")
+        files = json.loads(sys.stdin.buffer.readline(4096))
+        require(len(files) == 2 and all(0 < n <= 16 << 20 for n, _ in files)
+                and sum(n for n, _ in files) + (1 << 20) < shutil.disk_usage(boot).free,
+                "Check selector size")
+        selector.mkdir(exist_ok=True)
+        for name, (length, expected_hash) in zip(assets, files):
+            data = sys.stdin.buffer.read(length)
+            require(len(data) == length and hashlib.sha256(data).hexdigest() == expected_hash,
+                    "Incomplete selector")
+            publish(selector / name, data)
+        require(not sys.stdin.buffer.read(1), "Unexpected selector data")
+        publish(selector / "garden.txt", line)
+        publish(selector / "trial.txt", b"qualification=1 " + line)
+        publish(selector / "checksums", json.dumps(files).encode())
+        publish(ticket, bytes(4096))
+        publish(trial, trying)
+        print("Try once with sudo reboot '0 tryboot'. Return directly from Home to Pi OS.")
+        return
+    require((selector / "garden.txt").read_bytes() == line
+            and (selector / "trial.txt").read_bytes() == b"qualification=1 " + line
+            and json.loads((selector / "checksums").read_text()) ==
+            [[(selector / name).stat().st_size, digest(selector / name)] for name in assets[:2]],
+            "Selector changed")
+    if action == "enable":
+        require(not protected and pending == trying and armed(ticket, expected)
+                and (dt / "arg1").read_bytes() == qualification_reset.to_bytes(4, "big")
+                and (dt / "tryboot").read_bytes() == (1).to_bytes(4, "big"),
+                "Return from a successful selector trial first")
+        publish(trial, recovery())
+        publish(config, guarded(retained))
+    elif action == "retry":
+        require(protected and pending == recovery(), "Expected cold protection")
+        publish(ticket, expected)
+    else:
+        raise SystemExit("Unknown cold boot action")
+    print("Cold protection enabled for", image.name, "with fallback to", retained.name)
+
+
 def check_board():
     require(os.geteuid() == 0 and boot.is_mount() and not (boot / "autoboot.txt").exists()
             and Path("/proc/device-tree/model").read_bytes().startswith(b"Raspberry Pi 5 Model B"),
@@ -341,7 +632,11 @@ def check_root():
 if __name__ == "__main__":
     check_board()
     require(len(sys.argv) == 2, "Expected one installation command")
-    if sys.argv[1] == "stage":
+    if sys.argv[1].startswith("shared-"):
+        shared_action(sys.argv[1])
+    elif sys.argv[1].startswith("cold-"):
+        cold_action(sys.argv[1][5:])
+    elif sys.argv[1] == "stage":
         check_root()
         stage()
     elif sys.argv[1] in ("enable", "restore"):

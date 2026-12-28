@@ -520,8 +520,15 @@ desktop roots and their collection still need the design below.
 The [supervised Pi 5 upgrade](running.md#trying-a-new-pi-foundation)
 tests an installed desktop with its kernel on an isolated profile copy.
 The copy preserves the edits at staging time. Returning to A does not
-carry later edits back. Sharing live data still requires the common
-readers and retention rules below.
+carry later edits back. [Shared Pi trials](running.md#sharing-edits-between-two-pi-foundations)
+keep two independent desktop selections on one copy, with identical build
+grants and compatible readers. [Adoption](running.md#make-a-shared-foundation-permanent)
+checks a physical trial before changing the default. A warm reset on
+failure can start the retained foundation. An optional
+[Pi selector](running.md#keep-a-fallback-across-power-loss) consumes a
+persistent attempt before kernel handoff and restores it on a second
+page flip. Changing the store format
+and replacing an occupied bank remain separate work.
 
 **Design.** I update the display driver on RPi5-a. If the new kernel
 fails before init, the next reset starts the working map offline.

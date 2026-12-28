@@ -647,6 +647,191 @@ This procedure reserves one candidate. It refuses to replace an existing
 Back up and inspect both before moving them aside. A paired B contains
 debug access just like a paired A. Keep the development board private.
 
+### Sharing edits between two Pi foundations
+
+Use this supervised path for a kernel or presenter change with identical
+build grants, C owner, Source, toolchain and compatible writers. Keep
+[isolated upgrades](#trying-a-new-pi-foundation) for changes to any of
+those contracts. Use two trusted installed KMS boot directories built
+against this checkout. Keep paired archives private. The staging Mac
+temporarily holds a copy of the profile and its compiler key.
+
+```mermaid
+flowchart LR
+  P[Pi OS] -->|tryboot A| A[Kernel A]
+  P -->|tryboot B| B[Kernel B]
+  subgraph S[One shared profile]
+    A -->|image digest| RA[A current, good, trial, previous]
+    B -->|image digest| RB[B current, good, trial, previous]
+    RA --> D[Live Source refs, drafts and files]
+    RB --> D
+    RA --> C[Retained binaries and assets]
+    RB --> C
+  end
+```
+
+Start in Pi OS with the original Garden default and its Pi OS recovery
+marker intact. Choose the **source** profile explicitly. Here `b` means
+copy `/garden-dev-b` once. Use `a` for `/garden-dev`. Do this with the
+current confirmed main desktop, no pending trial, and a card backup.
+There is no merge of two profiles that have already diverged.
+
+```sh
+python3 host/pi5/shared.py stage b /path/to/first/boot /path/to/second/boot
+python3 host/pi5/shared.py b
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+# Edit on B, then restart into Pi OS.
+python3 host/pi5/shared.py a
+ssh rpi5.local "sudo -n reboot '0 tryboot'"
+# Check the edit on A. Back in Pi OS, restore the prior one-shot setting.
+python3 host/pi5/shared.py restore
+```
+
+Staging creates `/garden-shared` on ext4 and puts the images in
+`garden-shared-a` and `garden-shared-b` on the firmware partition.
+It refuses occupied paths. Both images
+start with the same confirmed desktop. Installing a new desktop on B
+changes B's launch choice alone. Returning to A starts A's Home and
+shows the latest source, including a change that A hasn't installed.
+Selecting an image never copies a profile or rolls back a ref. The
+selector verifies the chosen image independently of the other one.
+
+These are one-shot trials. A normal boot still uses the original,
+isolated profile until the first adoption. Keep both images and the
+shared profile together. Never strip its [header](store.md#shared-pi-desktops)
+or open the inner volume with an older collector. To exercise the bank
+transitions in disposable Mac guests after building, run
+`python3 tests/pi5-shared.py`. The reset and evidence checks run with
+`python3 tests/pi5-upgrade.py`.
+
+#### Make a shared foundation permanent
+
+Use the matching build and the [Debug Probe](pi5.md#debug-probe-and-kvm)
+for this supervised step. Start a new capture before each trial. Arming
+a bank gives it a new trial ID. Keep the capture private.
+
+1. From Pi OS run `python3 host/pi5/shared.py a`, then
+   `ssh rpi5.local "sudo -n reboot '0 tryboot'"`. Ping a paired trial
+   within three minutes. Check Home, touch and your edits.
+2. In Sources, open Garden → Refs → main. Choose an uncompiled program.
+   Use **Run Snapshot** as the first window launched in this boot. Check its window.
+   For example, try balloons. Save this single boot through
+   the sample launch as `a.uart`. A cache hit will not pass review.
+3. Return directly to Pi OS with the power button or paired reboot.
+   Review the exact program you started. Review reads a private copy of
+   the store in a fresh VM, checks the running selection against the
+   capture and prints a token. Check the image digest and root before
+   adopting. Reuse the same capture and replace TOKEN below.
+
+```sh
+background=1 python3 host/pi5/shared.py review a a.uart balloons.main
+background=1 python3 host/pi5/shared.py adopt a a.uart balloons.main TOKEN
+ssh rpi5.local 'sudo -n reboot'
+```
+
+Adoption repeats the checks, including the post-trial store digest,
+both firmware choices and the profile key. It disarms the one-shot
+trial before publishing the new default. The UART log is evidence
+provided by a trusted operator. Keep the card under your control.
+The Pi needs no Mac for ordinary startups or failure recovery.
+
+Repeat for B with a new capture and another fresh program such as
+`tide_clock.main`. The first adoption establishes the shared baseline.
+A reset during the first trial returns to Pi OS. The original default remains
+available on the next ordinary boot. Once A is established, the Pi
+sends an unsuccessful B trial back to A. After B is adopted, it retains
+A for one automatic fallback. The same rules apply with A and B reversed.
+
+```mermaid
+flowchart LR
+  T[One-shot B] -->|Reset before adoption| A[Confirmed A]
+  T -->|Clean exit| OS[Pi OS]
+  OS -->|Review and adopt B| B[Default B]
+  B -->|Failure reset| A
+  B -->|Clean exit| OS
+  A -->|Clean exit or second failure| OS
+```
+
+A plain warm reset carries the firmware marker. A trial with a shared
+default sets 72 to return to that default. An adopted pair sets 73 for the retained image,
+and a fallback sets 71 for Pi OS. A deliberate halt requests tryboot
+and all three markers select Pi OS there. The startup menu still offers
+Pi OS. Desktop retries within a foundation keep their existing policy.
+A shared boot which never reaches a second page flip gets a 20-second
+deadline from cell startup. A reset does not rewrite the default.
+By default a later cold start retries the adopted foundation. To change it, trial
+and adopt the retained bank or [restore Pi OS](#standalone-pi-5-and-recovery).
+`shared.py restore` only disarms a trial. It leaves the shared store
+and the selected default in place.
+
+An early firmware hang may require a manual reset. Removing power clears
+the marker. A broken card, a failure before the marker is set, or
+incompatible data can still require the saved Pi OS configuration and
+a backup. Keep `garden/pi-os.txt` and the original images intact.
+
+#### Keep a fallback across power loss
+
+On an adopted pair, enable the optional selector from Pi OS. Use the
+same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
+one-shot boot, leaving the current ordinary boot in place.
+
+```sh
+gmake pi5-selector
+python3 host/pi5/shared.py cold trial
+ssh rpi5.local "sudo reboot '0 tryboot'"
+# Wait for Home, then return directly to Pi OS with the board button
+# or the paired reboot command. Check UART for "selector: confirmed".
+python3 host/pi5/shared.py cold enable
+python3 host/pi5/shared.py cold status
+ssh rpi5.local 'sudo reboot'
+```
+
+`enable` requires a second page flip on the trial, matching firmware
+and both adopted images, and a direct recovery return with marker 74.
+An ordinary failure followed by a clean exit from the retained image
+carries 71 and cannot qualify the selector. Use `cold cancel`
+to disarm an unfinished trial. On an enabled installation, the ordinary
+boot starts a small independent Linux kernel with the other cores still
+parked in firmware. The selector mounts firmware read-only. It uses
+one preallocated 4 KiB file, `/garden-shared/next`, on Pi OS ext4.
+Only the exact preferred identity padded with zeros permits an attempt.
+It clears, flushes and checks the record before reading the preferred
+image. Missing, incomplete and mismatched records take the fallback.
+
+```mermaid
+flowchart TD
+  Start[Ordinary boot] --> S[Selector, firmware reset target A]
+  S -->|Missing or invalid ticket| A[Reset to retained A]
+  S -->|Consume B ticket on SD| L[Check B kernel, archive and command]
+  L -->|Failure| A
+  L -->|kexec with temporary observer| B[Start B]
+  B -->|Reset before display| A
+  B -->|Second page flip| OK[Restore B ticket on SD]
+  B -->|Power lost before confirmation| Start
+  A -->|Another reset| OS[Pi OS]
+  A -->|Power lost| Start
+```
+
+The preferred kernel runs its own initramfs with an additional
+`rdinit` helper. It holds only the open ticket across the SD detach,
+drops privileges in the observer and runs Bedrock as PID 1. The
+observer checks the panel's existing presentation signal for a bounded
+interval. It cannot open the store. This confirms display startup.
+It does not test input or protect against a later crash. A deliberate
+early recovery exit can also leave A selected.
+
+The retained boot takes an extra firmware restart. The selector never
+rearms B on that path. From Pi OS use `cold retry` to explicitly allow B
+again after checking both images, or `cold retain` to make A the direct
+default and leave protection. To switch roles, trial and adopt B again.
+The board button and paired reboot still return to Pi OS. The ordinary
+[Pi OS restore](#standalone-pi-5-and-recovery) accepts a protected
+configuration even if both shared foundations are missing.
+
+Keep the original firmware backup. Power loss before consumption can
+retry B, which has not started yet. This scheme depends on working
+firmware, the selector and SD flushes. It cannot repair a damaged card.
+
 ### Pi 5 serial console
 
 With the Pi powered off and the Raspberry Pi Debug Probe unplugged,
@@ -2063,7 +2248,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
-| A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. |
+| A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It fills one disk before the first cache listing and checks that init survives the refusal. On a second disk it unpins two names of the same binary after all write capacity is consumed and verifies collection after the last unpin. On a fresh disk it forces two write preparations to fail, reads the previous graph, unpins an absent name and tries to stage a missing boot binary. It checks another writer can prepare a block before any extra space is freed, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
@@ -3061,7 +3246,7 @@ operations run in the harness without a Lean comparison.
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
 `python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
-[capability trials through mailbox reachability](bedrock_plan.md#bounded-mailbox-reachability)
+[capability trials through endpoint teardown](bedrock_plan.md#final-endpoint-pair-teardown)
 and runs each alone under Linux. To repeat just the comparisons and
 timings without a compiler or Garden instance, run
 
@@ -3073,6 +3258,7 @@ _build/vzrun _build/linux/Image _build/native/bedrock/reserve.cpio 'console=hvc0
 _build/vzrun _build/linux/Image _build/native/bedrock/release.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/discard.cpio 'console=hvc0 quiet' 512 1 timeout=30
 _build/vzrun _build/linux/Image _build/native/bedrock/reach.cpio 'console=hvc0 quiet' 512 1 timeout=30
+_build/vzrun _build/linux/Image _build/native/bedrock/unbind.cpio 'console=hvc0 quiet' 512 1 timeout=30
 ```
 
 Look for `Space SNAPSHOT: 0 with bit 63: -6`, `clone comparison passed`
@@ -3113,14 +3299,20 @@ ten groups.
 The fifth trial compares final object release, including a held peer,
 two endpoints in one bitmap word or across words, entry reuse, pooled
 Memory clearing and a deferred unmap request. A short reservation on
-the second endpoint must leave both entries intact. Look for `space`
-(16,384 Space entries), `pair` (8,192 two-way Channel pairs) and
-`release comparison passed`.
+the second endpoint must leave both entries intact. The same executable
+checks the final mailbox worklist, including entries already cleared
+with their peers. Look for `space` (16,384 Space entries), `pair` (8,192
+two-way Channel pairs), then `both` (both endpoints listed for every
+pair) and `held` (one listed and its peer held for each pair), followed
+by `release comparison passed`.
 
 The sixth trial compares the order of mailbox effects and the resulting
 queues, records, holds and charges. It checks wraparound, previously
 listed cycles, pending sends, loan return requests and rejected steps.
-Look for `buffered` and `cascade` (8,192 messages each), then
+It also runs reachability through discard with earlier work on the
+stack, repeated walks and malformed candidates. Look for `buffered`
+and `cascade` (8,192 messages each), then `orphan` and `kept` (one
+512-endpoint cycle without and with a dormant receiver), followed by
 `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
@@ -3128,6 +3320,11 @@ and unchanged input against `reach_unreached`. Cases include a dormant
 receiver, a wrapped FIFO, repeated grants, full queues and malformed
 private inputs. Look for `cycle` and `rooted`, each timing one walk of
 the same 4,096 endpoints, then `reach comparison passed`.
+
+The eighth trial checks blob table refunds, hold release order, list
+reuse, the last SEND on a pager and malformed private inputs. Look for
+`single` and `full`, each timing 96 paid lists with one and 60 holds
+per list respectively, then `unbind comparison passed`.
 
 The [conformance workflow](../.github/workflows/conform.yml) runs
 `gmake conform` on pull requests and pushes to `main` that change the

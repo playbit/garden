@@ -2,8 +2,10 @@
 """Exercise the Pi upgrade gates without the board, a store or a private key."""
 from pathlib import Path
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host/pi5"))
+import standalone as pi
 from upgrade import check_boot, selection, trial_command
 
 
@@ -75,4 +77,107 @@ for before, after in (("garden-b/", "garden/"), ("declared good", "attempt 1"),
                       ("frame 2,", "frame 1,"), (frame, binary), ("987 bytes", "986 bytes"),
                       ("home: on screen", ""), ("dev-b/store", "dev/store")):
     refused(check_boot, log.replace(before, after), selected, frame, command)
-print("Pi upgrade selection and boot evidence passed")
+
+
+# An ordinary reset during an unconfirmed trial must reuse the default.
+# A second failure in the fallback, or a clean tryboot return, reaches Pi OS.
+def decision(data, arg):
+    active = True
+    kernel, reset = "pi-os", None
+    for line in data.decode().splitlines():
+        if line.startswith("[boot_arg1="):
+            active = line == f"[boot_arg1={arg}]"
+        elif line == "[all]":
+            active = True
+        elif active and line.startswith("set_reboot_arg1="):
+            reset = int(line.split("=")[1])
+        elif active and line.startswith("kernel="):
+            kernel = line.split("=")[1].split("/")[0]
+    return kernel, reset
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    pi.original = Path(tmp) / "config"
+    pi.original.write_text("arm_64bit=1\ndtoverlay=vc4-kms-v3d\n")
+    pi.saved_trial = Path(tmp) / "kms"
+    pi.saved_trial.write_text("""arm_64bit=1
+enable_uart=1
+dtparam=cooling_fan=on
+kernel=garden8.img
+cmdline=garden.txt
+initramfs garden.cpio followkernel
+max_framebuffers=0
+display_auto_detect=0
+disable_fw_kms_setup=1
+dtoverlay=vc4-kms-v3d
+dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
+""")
+    a, b = pi.images
+    for old, new in ((a, b), (b, a)):
+        trial = pi.once(new, old)
+        default = pi.permanent(old, None)
+        adopted = pi.permanent(new, old)
+        assert decision(pi.once(old, None), 0) == (old.name, 71)
+        assert decision(default, 0) == (old.name, 71)
+        assert decision(trial, 0) == (new.name, 72)
+        assert decision(default, 72) == (old.name, 71)
+        assert decision(adopted, 0) == (new.name, 73)
+        assert decision(adopted, 72) == (new.name, 71)
+        assert decision(adopted, 73) == (old.name, 71)
+        assert decision(adopted, 71) == ("pi-os", 0)
+        guarded = pi.guarded(old)
+        assert decision(guarded, 0) == (pi.selector.name, 73)
+        assert decision(guarded, 73) == (old.name, 71)
+        assert decision(guarded, 71) == ("pi-os", 0)
+        qualification = pi.once(pi.selector, None)
+        assert decision(qualification, 0) == (pi.selector.name, 74)
+        assert decision(qualification, 74) == ("pi-os", 0)
+        # Power loss after presentation, then a failed ordinary boot.
+        # A clean exit from the retained bank still has tryboot=1.
+        _, after_failure = decision(adopted, 0)
+        _, after_return = decision(adopted, after_failure)
+        assert after_return != pi.qualification_reset
+        for arg in (71, 72, 73):
+            assert decision(trial, arg) == decision(pi.recovery(), arg) == ("pi-os", 0)
+
+    # A torn ticket, stale image identity or extra link cannot authorize a boot.
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    expected = binding.encode().ljust(4096, b"\0")
+    state = SimpleNamespace(st_mode=0o100600, st_uid=0, st_gid=0, st_nlink=1,
+                            st_size=4096, st_blocks=8)
+    ticket = Mock()
+    ticket.lstat.return_value = state
+    with patch.object(pi.os.path, "lexists", return_value=True):
+        for bad in (bytes(4096), expected[:17].ljust(4096, b"\0"),
+                    bedrock.encode().ljust(4096, b"\0"), expected[:-1] + b"x"):
+            ticket.read_bytes.return_value = bad
+            assert not pi.armed(ticket, expected)
+        ticket.read_bytes.return_value = expected
+        assert pi.armed(ticket, expected)
+        state.st_nlink = 2
+        assert not pi.armed(ticket, expected)
+
+base, challenge = command.rsplit(" ", 1)
+paired = challenge + " " + base.replace("garden-dev-b", "garden-shared") + f" desktop={binding}"
+trace = log.replace("garden-b/", "garden-shared-b/").replace("/garden.txt", "/trial.txt")
+trace = trace.replace(command, paired).replace("arg1 47", "arg1 48")
+trace = trace.replace("bedrock: boot: the root", f"bedrock: shared desktop {binding} B\nbedrock: boot: the root")
+trace = trace.replace("home: on screen", f"bedrock: boot: desktop binding {binding}\nhome: on screen", 1)
+trace += "compositor: client cell 2147483648, \n"
+check_boot(trace, selected, frame, paired, "b", 72)
+refused(check_boot, trace, dict(selected, binding=code), frame, paired, "b", 72)
+check_boot(trace.replace(paired + "'", paired[:-32]), selected, frame, paired, "b", 72)
+refused(check_boot, trace.replace(paired, paired[:-32] + "0"), selected, frame, paired, "b", 72)
+refused(check_boot, trace, selected, frame, paired, "a", 72)
+refused(check_boot, trace, selected, frame, paired, "b", 71)
+refused(check_boot, trace.replace(binding + " B", binary + " B"), selected, frame, paired, "b", 72)
+unnamed = trace.split("home: no gateway")[0].replace(".starter.frame,", ".starter#0,")
+refused(check_boot, unnamed, selected, frame, paired, "b", 72, "balloons")
+unnamed += "compositor: client cell 2147483648, "
+check_boot(unnamed, selected, frame, paired, "b", 72, "balloons")
+refused(check_boot, unnamed.replace("987 bytes", "42 bytes"), selected, frame, paired, "b", 72, "balloons")
+refused(check_boot, unnamed, selected, frame, paired.replace(challenge, "garden_trial=" + "0"*32), "b", 72, "balloons")
+for bad in ("2147483648 refused: every tile has a client", "2147483648 is gone", "2147483649, "):
+    refused(check_boot, unnamed.replace("2147483648, ", bad), selected, frame, paired, "b", 72, "balloons")
+print("Pi upgrade selection, reset paths and boot evidence passed")

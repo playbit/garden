@@ -15,8 +15,11 @@ The starter already chooses a root's data.
 [installation and charging](#clone-installation-and-charging),
 [drop and uncharging](#capability-drop-and-uncharging),
 [final object release](#final-object-release),
-[bounded mailbox discard](#bounded-mailbox-discard) and
-[bounded mailbox reachability](#bounded-mailbox-reachability).
+[bounded mailbox discard](#bounded-mailbox-discard),
+[bounded mailbox reachability](#bounded-mailbox-reachability),
+[the two together](#from-reachability-to-discard),
+[bounded mailbox unbinding](#bounded-mailbox-unbinding) and
+[final endpoint pair teardown](#final-endpoint-pair-teardown).
 
 ## Track A. The core under test
 
@@ -439,15 +442,15 @@ and their charges stay as they were.
 The shell clears entries, updates ancestors and clamps the outstanding
 queue backing estimate. It clears small Memory through `pool_give` and
 records the deferred unmap of a large extent. Actual unmapping, bound
-objects, Space notifications and mailbox worklists remain outside this
-trial. Live Bedrock still uses C.
+objects, Space notifications and mailbox worklists remain outside these
+single-release cases. Live Bedrock still uses C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-release.md)
 
 ### Bounded mailbox discard
 
-The [sixth trial](../bedrock/test/discard.c) starts with a list of
+The [sixth trial](../bedrock/test/discard.c) first runs with a list of
 Channel endpoints whose queues can no longer be taken. Its C reference
 follows the first loop of [`mailbox_discard`](../bedrock/mailbox.c)
 through `discard_caps`, using Bedrock’s FIFO, share and object operations.
@@ -477,8 +480,8 @@ one pop. Including the final stop, the shell allows at most 82,945
 calls without recursion. A zero action stops the trial before applying
 that step. Earlier steps are not rolled back.
 
-The trial records pending CLOSED and loan return requests before cell
-lookup and records the end of each FIFO. It exercises RECV attachments
+These cases record pending CLOSED and loan return requests before cell
+lookup. They also record the end of each FIFO and exercise RECV attachments
 and Memory and Space grants with another holder. Reachability, cell
 wakeups, actual loan delivery, device callbacks and the later teardown
 passes stay outside the comparison. The live path stays in C.
@@ -525,6 +528,125 @@ in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-reach.md)
+
+### From reachability to discard
+
+The [discard executable](../bedrock/test/discard.c) also starts with the
+same [walk](../bedrock/test/reach.h) as the seventh trial. Its C path
+uses `reach_unreached` and follows `untakeable_discard` and
+`untakeable_check` in [mailbox.c](../bedrock/mailbox.c) around the FIFO
+drain. The fixture keeps object rows allocated throughout.
+
+```mermaid
+flowchart LR
+  A["2 holds RECV on 4<br/>4 holds RECV on 2"] --> B["G reach reports 2, 4"]
+  B --> C["G checks both, then lists 2, 4"]
+  P["10 already waiting"] --> D["Discard stack 10, 2, 4"]
+  C --> D
+  D --> E["Drain 4, 2, 10"]
+  E --> F["Check 2 and 4 have no receivers"]
+```
+
+The [G handoff](../bedrock/test/mailbox_handoff.g) checks that the whole
+list fits above earlier work and each entry names an unreached Channel
+with receivers, in strictly increasing order. It then asks the shell to
+mark and append each endpoint and record the clipboard, UDP and port
+close requests in that order. Marking both sides first prevents a final
+RECV from listing either twice. The shell runs the G discard loop even
+if the walk found nothing new. Only after all work drains does G check
+that each candidate is marked, empty and without receivers.
+
+The shell supplies one candidate in a private 64-byte record. Three
+passes over at most 512 entries, each with an end turn, add at most
+1,539 calls to the separate walk and drain bounds. A failed walk or
+list check stops before any close. A later refusal stops the trial
+without undoing earlier effects. One thread owns all tables. Device
+callbacks, cell delivery, unbinding and final release remain outside
+this comparison. Live Bedrock still uses C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-handoff.md)
+
+### Bounded mailbox unbinding
+
+The [eighth trial](../bedrock/test/unbind.c) starts after the queues
+drain. Freeing a blob table’s Memory left a one-based list number on
+the stack. Bedrock still holds each object on that list. The reference
+follows the second loop of [`mailbox_discard`](../bedrock/mailbox.c)
+with [`object_unbind`, `share_repay` and `object_release`](../bedrock/cap.c).
+
+```mermaid
+flowchart LR
+  A["Pending tables 1, 2"] --> B["Detach table 2"]
+  B --> C["Refund two objects"]
+  C --> D["Release Space READ"]
+  D --> E["Release pager SEND"]
+  E --> F["Detach unpaid table 1"]
+  F --> G["Release catalog READ"]
+```
+
+The shell passes [G](../bedrock/test/mailbox_unbind.g) a private
+64-byte record and an object kind. G takes the last pending list first.
+The shell copies its indices and clears the count and payer. If a share
+paid for the list, G checks that repaying the full count leaves room for
+its queues. The shell applies the refund once and checks the result
+before releasing any hold. A list still on loan from Bedrock has no
+share to repay.
+
+G visits the copy in binding order, choosing READ for a Space or
+unbound Memory and SEND for a pager. No hold grants RECV or names
+another bound table. At most 96 lists with 60 holds each take 5,857
+calls including one detach per list and the final stop. An invalid
+header stops before that detach. A bad hold stops before its release
+and leaves earlier effects in place.
+
+The fixture compares all lists, shares and object rows, including
+repeated holds and the order of refunds and releases. It records the
+last sender signal before peer delivery. Space and catalog have other
+holders. Store callbacks and final object and pair teardown are outside
+this trial. Live unbinding stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-unbind.md)
+
+### Final endpoint pair teardown
+
+The [release executable](../bedrock/test/release.c) also compares the
+last loop of [`mailbox_discard`](../bedrock/mailbox.c), after queue
+drain and blob table unbinding. Its C reference pops the unheld
+endpoints in reverse order and calls [`endpoint_unheld` and
+`endpoint_pair_free`](../bedrock/cap.c). Both ends of a Channel can
+be on the stack. Nothing allocates a new entry during this pass.
+
+```mermaid
+flowchart LR
+  A["Pending endpoints 63, 64"] --> B["Pop 64"]
+  B --> C["Both unheld and drained"]
+  C --> D["Free 63 then 64"]
+  D --> E["Pop 63 and skip its cleared row"]
+  F["Only 4 listed"] --> G["Peer 5 still holds SEND"]
+  G --> H["Keep both rows and their charges"]
+```
+
+The shell reads the current row and supplies the peer if needed.
+[G](../bedrock/test/endpoint_teardown.g) takes a private 72-byte record
+and returns one action per pop. It skips a row already cleared with
+its peer. For an unheld endpoint it checks that the two distinct
+Channel rows name each other and have the same owner. A held peer keeps
+both entries. Otherwise neither may have senders, receivers, receiver
+records, messages or waiters. The shell then calls the existing
+[G release](#final-object-release) for the peer and endpoint, publishing
+both refunds together.
+
+At most 16,384 pops and a final stop take 16,385 teardown calls. Each
+pair can add two release calls once. A bad pair or a short reservation
+stops the trial before changing that pair. Earlier releases stand.
+The comparison includes pop order, share and ancestor charges, queue
+reservations, backing debt, table bytes and free bits. It ends before
+`store_notify`. The live path stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-teardown.md)
 
 ### C1. Lean from G
 

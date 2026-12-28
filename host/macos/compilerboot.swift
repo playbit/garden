@@ -11,7 +11,9 @@ private struct CompilerBootError: Error, CustomStringConvertible {
 
 private let fm = FileManager.default
 private func privateDir(_ parent: URL) throws -> URL {
-    let url = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    // The process id says whose it is. A leftover of an earlier process with
+    // the same id has another UUID.
+    let url = parent.appendingPathComponent("vzrun-\(getpid())-\(UUID().uuidString)", isDirectory: true)
     try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     return url
 }
@@ -30,7 +32,7 @@ private func buildLine(_ line: String) -> Bool {
             guard word.hasPrefix("/"), word.utf8.allSatisfy({ ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || [45,46,47,95].contains($0) }) else { return false }
         } else if word == "--" { paths = true }
         else if !fixed.contains(word) {
-            if let eq = word.firstIndex(of: "="), ["system", "fspayload"].contains(String(word[..<eq])) {
+            if let eq = word.firstIndex(of: "="), ["system", "fspayload", "desktop"].contains(String(word[..<eq])) {
                 let hex = word[word.index(after: eq)...]
                 guard hex.utf8.count == 64,
                       hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
@@ -109,13 +111,16 @@ final class CompilerBoot {
     let root, kernel, initrd: URL
     private let cacheKey: Data
     private let pipe = Pipe()
+    private let stopLock = NSLock() // stop() is called on the VM queue and, by an exit, on others
 
     var attachment: VZSerialPortAttachment {
         VZFileHandleSerialPortAttachment(fileHandleForReading: pipe.fileHandleForReading,
                                          fileHandleForWriting: FileHandle(forWritingAtPath: "/dev/null"))
     }
     func provision() { pipe.fileHandleForWriting.write(cacheKey) }
-    func stop() { try? fm.removeItem(at: root) }
+    // Removes the private copies: once the VM has started, whose helper process
+    // then holds both files open, or at an exit before that.
+    func stop() { stopLock.withLock { try? fm.removeItem(at: root) } }
 
     static func prepare(kernel: URL, initrd: URL, line: String) -> CompilerBoot? {
         guard buildLine(line) else { return nil }

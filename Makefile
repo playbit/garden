@@ -985,6 +985,15 @@ $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
 
+# A separate kernel for the cold-boot selector. No pairing data or store in it.
+.PHONY: pi5-selector
+pi5-selector: _build/linux/gen_init_cpio host/pi5/selector.c lib/sha256.c lib/sha256.h
+	@mkdir -p $(B)/linux-pi5/selector
+	@$(CC) --target=aarch64-linux-gnu --sysroot=$(abspath $(B)/kms/sysroot) \
+	  -Wall -Wextra -Werror -I. -mcpu=cortex-a76 -O2 -static -fuse-ld=lld -Wl,-s \
+	  host/pi5/selector.c lib/sha256.c -o $(B)/linux-pi5/selector/init
+	@sh linux/build.sh pi5 selector
+
 .PHONY: pi5-kms
 pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \

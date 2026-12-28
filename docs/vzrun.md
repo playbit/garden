@@ -277,6 +277,13 @@ or for USB.
   while it waits for the window to be fullscreen, leaves
   `<image>.<pid>` behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
+- A run with the build port copies the kernel and the initramfs to a
+  directory of its own, `vzrun-<pid>-<UUID>` in the Mac user's temporary
+  directory, and boots the copies it verified. It removes them once the
+  VM has started and holds them open, so a `vzrun` that is killed later
+  leaves nothing. One killed before the start completes, which includes a
+  wait for the disk or for fullscreen, leaves the directory behind, to
+  remove by hand. `python3 tests/disk-restart.py` checks this too.
 - The window's content is two `NSView` subclasses, each over all of
   the window whatever its size: `SurfaceView`, whose layer is the
   surface's `CAMetalLayer`, hidden while no stream has the surface,

@@ -1438,13 +1438,17 @@
 #define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
 /* Installed panel trial with a fallback. Require a live display before
  * confirming current or restoring good after the last failed attempt. */
-#define SYS_BOOT_WORDS_PANEL    16
+#define SYS_BOOT_WORDS_PANEL 16
+/* Paired desktops share one protected Space. Each half has the usual
+ * three slots. Only the installed C owner may operate this layout. */
+#define SYS_BOOT_WORDS_BANK_A   32
+#define SYS_BOOT_WORDS_BANK_B   64
 #define SYS_BOOT_WORDS_AP_SETUP 2 /* explicitly enable AP provisioning through the agent */
 #define SYS_BOOT_WORDS_ROOT     1 /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *
- * A raw space of SYS_BOOT_SLOTS blocks whose id Bedrock derives as a heap's,
+ * By default, SYS_BOOT_SLOTS blocks whose id Bedrock derives as a heap's,
  * under the salt "garden boot"; Bedrock creates it when it is missing, gives it
  * to init, and refuses SPACE_OPEN of its id but the replicator's, which is
  * READ alone. Block k
