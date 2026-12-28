@@ -1830,8 +1830,7 @@ cell. Native G runs the entry on the cell's machine stack. Each coroutine
 [takes a machine stack](../lang/native/coro.c) of the size that the
 [compiler](../src/sys/compiler/program.g) finds its function needs, with
 everything it calls. The stack of a coroutine that ended is kept for the
-next one of the same size, or of a smaller size when RAM for a new stack
-is refused. The C backend keeps
+next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
 stack or frame ends the cell.
 

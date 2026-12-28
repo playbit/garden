@@ -453,7 +453,8 @@ static const uint64_t* task_result(const struct task* t) {
 
 /* The compiler sizes each coroutine's stack for the function it runs. A
  * finished one's run of pages waits here, by its number of pages, for the
- * next of that size. The link lies in the STACK_LINK bytes at top
+ * next of that size. So a cell has as many runs of a size as it had such
+ * coroutines at once. The link lies in the STACK_LINK bytes at top
  * (program.g), above frames and results. */
 enum { STACK_LINK = 16 };
 static uintptr_t spare[SYS_STACK_SIZE / SYS_PAGE_SIZE + 1];
@@ -534,26 +535,21 @@ int64_t app_coro_spawn(
     if (id > CO_FRAMES_MAX)
         fail("coroutines: more than G_COROUTINES_MAX live at once\n");
     struct task* t = &tasks[id];
-    uint32_t     pages = bytes / SYS_PAGE_SIZE;
-    uintptr_t    top = spare[pages];
-    if (!top) {
-        void* base = cell_pool_run(pages);
-        if (base)
-            top = (uintptr_t)base + bytes - STACK_LINK;
-    }
-    /* Without RAM for a new run, a larger one will do. */
-    while (!top) {
-        if (++pages > SYS_STACK_SIZE / SYS_PAGE_SIZE)
+    uintptr_t*   idle = &spare[bytes / SYS_PAGE_SIZE];
+    uintptr_t    top = *idle;
+    if (top)
+        *idle = *(uintptr_t*)top;
+    else {
+        void* base = cell_pool_run(bytes / SYS_PAGE_SIZE);
+        if (!base)
             fail("coroutines: no RAM for a frame of coro\n");
-        top = spare[pages];
+        top = (uintptr_t)base + bytes - STACK_LINK;
     }
-    if (top == spare[pages])
-        spare[pages] = *(uintptr_t*)top;
     cell_assert(t->generation != UINT32_MAX);
     *t = (struct task){
         .generation = t->generation + 1,
         .top = top,
-        .stack = pages * SYS_PAGE_SIZE,
+        .stack = bytes,
         .canceled = tasks[current].canceled
     };
     t->result_stride = stride;
