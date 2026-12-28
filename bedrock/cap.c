@@ -615,13 +615,14 @@ static struct share_field share_field(struct share* share, enum share_count what
         bug("a count changed on no share");
     }
     switch (what) {
-        case SHARE_BYTES:       return field64(&share->bytes, "bytes");
-        case SHARE_OBJECTS:     return field32(&share->objects, "objects");
-        case SHARE_QUEUES:      return field32(&share->queues, "queues");
-        case SHARE_CELLS:       return field32(&share->cells, "live cells");
-        case SHARE_RAM:         return field32(&share->ram, "blocks of RAM");
-        case SHARE_CAP_BYTES:   return field64(&share->cap_bytes, "table bytes");
-        case SHARE_STACK_PAGES: return field64(&share->stack_pages, "stack aliases");
+        case SHARE_BYTES:        return field64(&share->bytes, "bytes");
+        case SHARE_OBJECTS:      return field32(&share->objects, "objects");
+        case SHARE_QUEUES:       return field32(&share->queues, "queues");
+        case SHARE_CELLS:        return field32(&share->cells, "live cells");
+        case SHARE_RAM:          return field32(&share->ram, "blocks of RAM");
+        case SHARE_CAP_BYTES:    return field64(&share->cap_bytes, "table bytes");
+        case SHARE_STACK_PAGES:  return field64(&share->stack_pages, "stack aliases");
+        case SHARE_STACK_TABLES: return field64(&share->stack_tables, "stack page tables");
     }
     bug("a share's count of no kind");
 }
@@ -632,13 +633,14 @@ static struct share_field share_field(struct share* share, enum share_count what
  * step (objects_side_table). */
 static uint64_t share_weight(enum share_count what) {
     switch (what) {
-        case SHARE_BYTES:       return 1;
-        case SHARE_OBJECTS:     return objects_charge(1);
-        case SHARE_QUEUES:      return queues_charge(1);
-        case SHARE_CELLS:       return BEDROCK_CELL_RAM;
-        case SHARE_RAM:         return SYS_BLOCK_SIZE;
-        case SHARE_CAP_BYTES:   return 1;
-        case SHARE_STACK_PAGES: return STACK_ALIAS_CHARGE;
+        case SHARE_BYTES:        return 1;
+        case SHARE_OBJECTS:      return objects_charge(1);
+        case SHARE_QUEUES:       return queues_charge(1);
+        case SHARE_CELLS:        return BEDROCK_CELL_RAM;
+        case SHARE_RAM:          return SYS_BLOCK_SIZE;
+        case SHARE_CAP_BYTES:    return 1;
+        case SHARE_STACK_PAGES:  return STACK_RECORD_ROOM;
+        case SHARE_STACK_TABLES: return STACK_TABLE_ROOM;
     }
     bug("a share's count of no kind");
 }

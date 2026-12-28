@@ -1,8 +1,6 @@
-diff --git a/src/sys/home/llm.g b/src/sys/home/llm.g
-index 594805f34..0a49dffc6 100644
 --- a/src/sys/home/llm.g
 +++ b/src/sys/home/llm.g
-@@ -22,7 +22,7 @@ const ANSWER_MAX int = 65536
+@@ -22,7 +22,7 @@
  const TRIED_MAX int = 32768
  
  -- Home puts definitions as they arrive and checks at block boundaries.

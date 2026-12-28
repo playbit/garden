@@ -1,0 +1,13 @@
+# Two devices save a file apart. One deletes it, which takes back only what it
+# had saved itself. A program on the other has the file open meanwhile. The file
+# is as it was, down to its revision. Saving over it is refused, as somebody has
+# worked on it since, though it would lose nothing.
+0 save Main a 0
+2 send 0 0
+0 save Main a 0
+2 save Main a 0
+2 hold s1 Main
+2 edit s1 a
+0 remove Main a
+2 sync 0 0
+2 finish s1 0
