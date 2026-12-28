@@ -1762,8 +1762,8 @@ static void place_globals(struct emitter* em) {
 /* Every global as static data, zero at start and initialized at the top of
  * cell_main in the program's order (Decision: an initializer is any
  * expression, so it runs before main rather than being a C constant).
- * The persistent roots are lang/croot.c's; placed globals are a later
- * step's. */
+ * The persistent roots are lang/croot.c's. A global with an align or a
+ * section is a later step's. */
 static void emit_globals(struct emitter* em) {
     struct checker* ck = em->ck;
     char            cb[CX_MAX];
