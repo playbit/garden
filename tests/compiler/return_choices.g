@@ -22,17 +22,6 @@
 -- run: 1 past fifteen bytes, 1
 -- run: 2
 -- run: each 1008
--- run: 11 1
--- run: 12 1
--- run: 12 1
--- run: 12 1
--- run: 13 1
--- run: 14 1
--- run: 15 1
--- run: 16 1
--- run: 16 1
--- run: 17 1
--- run: 18 1
 -- run: 21 23 1
 -- run: 22 23 0
 -- run: 5 7 5 2 9
@@ -138,24 +127,6 @@ fn show b view int = {
   print b.len "\n"
 }
 
--- An argument can end the function before its call. The arms around it still
--- share the choice's stack.
-fn first i int -> buffer int = {
-  if i < 5 then return if i == 0 then one (if i > 7 then panic "seven" else panic "zero") else if i == 1 then one 11 else one 12
-  if i == 5 then one (if i > 7 then panic "seven" else panic "five") else if i == 6 then one 13 else one 14
-}
-
-fn middle i int -> buffer int = {
-  if i < 5 then return match i {
-    1 => one 15
-    2 => one (if i > 7 then panic "seven" else panic "two")
-    _ => one 16
-  }
-  let kept = if i == 5 then one 17 else if i == 6 then one (if i > 7 then panic "seven" else panic "six") else one 18
-  let other = one 19
-  if other[0] == 19 then kept else other
-}
-
 fn word n int -> str = if n == 0 then "zero" else "past fifteen bytes"
 
 -- A call that fills another buffer takes nothing from the choice around it.
@@ -253,11 +224,6 @@ fn main = {
     if i == 2 then return if i == 3 then one 10 else one 1000
     one i
   }) "\n"
-  for i in 1..5 { show (first i) }
-  for i in 6..8 { show (first i) }
-  show (middle 1)
-  for i in 3..6 { show (middle i) }
-  show (middle 7)
   for i in 0..2 { filling i }
   blocks ()
 }

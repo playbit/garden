@@ -2365,6 +2365,7 @@ fn main = {
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
+        ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         *tasks,
     ]:
@@ -2577,6 +2578,7 @@ fn main = {
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
+                          "never_arm": b"11 1\n12 1\n12 1\n12 1\n13 1\n14 1\n15 1\n16 1\n16 1\n17 1\n18 1\n",
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "task_frames": b"task frames: 42\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
