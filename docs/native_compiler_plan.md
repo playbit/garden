@@ -1,9 +1,9 @@
 # Native G compiler
 
 **Next for [milestone 14](project.md#6-milestones-after-m0).** Retire
-G-to-C compilation for ordinary programs in the image. [Source](source-build.md)
-already runs the G compiler for development builds. Use that compiler
-in Garden for [building the image](#building-the-image-in-garden) too.
+the last users of G-to-C compilation. [Source](source-build.md) runs the
+G compiler for development builds, and [the image's programs](#building-the-image-in-garden)
+come from the same compiler.
 The end goal is [A9 D6](lang_plan.md#what-d5-and-d6-must-prove).
 On hardware I can edit Garden, rebuild it, boot it and recover from a
 bad change with just the Garden I already have.
@@ -13,8 +13,8 @@ bad change with just the Garden I already have.
 I remove the duplicate request path from [`std.fs`](../src/std/fs.g).
 I can check, share and merge the change, try Home and rebuild the
 installation. The same program that opens my projects on the installed
-system must fit in a clean image build. Today [the smaller native program
-overflows the C emitter](measurements/suspending-calls.md#one-filesystem-request-path).
+system must fit in a clean image build. The C emitter [overflowed on the
+smaller native program](measurements/suspending-calls.md#one-filesystem-request-path).
 
 For a build started outside Garden, boot a minimal Garden VM once for
 a batch. Inside Garden, use the local compiler cell. The external
@@ -77,33 +77,23 @@ successful stale result. Keep the production compiler interface and
 the [native rebuild comparison](#n8-rebuild-in-g-and-retire-the-worker).
 Avoid a second host implementation of the G runtime.
 
-### 3. Switch ordinary image programs
+### 3. Keep image programs native
 
-Start against today's compiler fixture while the minimal boot is being
-built. Supply the same frozen records and target inputs to the same
-compiler code as an installed build. Keep the existing program names,
-dependency files, binary metadata, direct child selection, assets and
-grant checks. Regenerate manifests from the actual outputs. Test an
-offline child start after eviction and remove any remaining reliance on
-[C-only program resolution](source-build.md#where-a8g-and-g2-meet).
+The Makefile and [single-app builds](../tools/build-app.sh) compile
+[every G program](running.md#g-programs) in the build VM and publish a
+binary only when its identity, boot type and store right are those the
+host checker found. A program the compiler refuses fails the build.
+There is no retry through C. Give a new language feature its native
+lowering in the change that first uses it in a program.
 
-Qualify the full program set on the Mac and web profiles, including
-Home's session and drawings with the simplified filesystem. Boot the
-resulting images, exercise editing, restart and rollback, and compare
-the Pi image on hardware. Verify repeated bytes for identical compiler
-and inputs, and observable behavior across compilers. Include errors,
-concurrent waits, cancellation, ownership and recovery. Measure clean,
-unchanged and one-edit builds, peak memory, image size and time to usable
-Home. Include VM startup and transport. Compare with the current build
-and run the [500-save project open](measurements/current/record-lookup.md)
-on both services. Review regressions before changing the default.
+These still emit C. Keep each until its replacement lands:
 
-Switch the default once the clean build and these comparisons pass.
-Remove per-program C generation, Clang and LLD rules for converted G
-targets, including indirect prerequisites. Check [single-app builds](../tools/build-app.sh)
-too. Fail explicitly on an unsupported program. Never retry it through C.
-Keep the signed comparison builds, the seed and named host fixtures
-such as the [replica explorer](../tests/sim/replica_cell.c) while needed.
+| Consumer | Why |
+|---|---|
+| [Seed compiler](../lang/native/native.mk) in Source and in the build VM | The first compiler has to come from something other than itself. |
+| [Host language suite](../lang/test.sh) and [native comparison suites](../tests/compiler/) | They hold the two compilers against each other. |
+| [Signed comparison compiler](source-build.md#linux-service-and-llvm-control) | Source's control for a build by another backend. |
+| [Replica explorer](../tests/sim/replica_cell.c) | It runs the filesystem's code on the Mac, outside a cell. |
 
 ### 4. Account for coroutine memory
 
@@ -141,7 +131,6 @@ precede both the Bedrock port and retirement of the Linux service.
 | Can G generate useful code? | N0–N3 replace one running cell's runtime with a page compiled from its edited G bodies. |
 | Which optimizations pay? | N4 compares each pass with the unoptimized native page. |
 | Can G build the apps? | N5–N6 run Hello, the language suite and Home against the existing cell objects. |
-| Can the image build stop generating C for apps? | [Clean bootstrap](#2-boot-the-compiler-from-a-clean-checkout) and [native image qualification](#3-switch-ordinary-image-programs). |
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |

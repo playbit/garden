@@ -81,5 +81,5 @@ For the C path use `_build/lang build TREE ROOT`.
 Each native binary shrank by 1,808 bytes. The validation walk
 accepted both trees with 13,716 definitions and 363 programs each.
 These are build results.
-[Image acceptance](../native_compiler_plan.md#3-switch-ordinary-image-programs)
+[Image acceptance](../native_compiler_plan.md#3-keep-image-programs-native)
 still includes running Home, testing failures and verifying recovery.

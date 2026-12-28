@@ -18,10 +18,11 @@ Settled here unless marked as open.
   For development builds it runs the [native G compiler](native_compiler_plan.md)
   in a separate cell. The repository build and the SDK use `lang mains src`
   to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
-- **Compile G programs in Garden.** The [image build](native_compiler_plan.md#building-the-image-in-garden)
-  is moving to the same G compiler. Today the host still emits C11 for
-  each program. Keep checked arithmetic, explicit wrapping, bounds
-  checks and initialized values on both paths during the transition.
+- **Compile G programs in Garden.** The [image build](running.md#g-programs)
+  uses the same G compiler. The host emits C11 only for the compiler's
+  seed and for [comparisons](native_compiler_plan.md#3-keep-image-programs-native).
+  Keep checked arithmetic, explicit wrapping, bounds checks and
+  initialized values on both paths while those remain.
 - **Every number stays in `cell/sys.h`.** The emitted C includes it. The
   compiler holds the `sys` surface (op name to signature) and parses no
   header.
