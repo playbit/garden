@@ -555,6 +555,11 @@ and [supply the argument in G](system.md#what-a-program-needs).
 Shipped. [Build protocol](source-build.md) · [Cache test and measurement mode](../tests/build-cache.py)
 · [Workspace](measurements/g2-build-workspace.md) · [Cold and warm starts](measurements/g2-init-cache.md)
 
+Use the installed compiler for [image programs](native_compiler_plan.md#building-the-image-in-garden)
+as well. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
+for checking, sharing, review and asset discovery. Preserve the program
+and argument identities that Source checks independently.
+
 ### G3 The loop, end to end
 
 Shipped. [Label replacement](source.md#replacing-an-app) ·
@@ -570,6 +575,9 @@ desktop has the taller bar. I can return offline to the previous
 compatible desktop and reopen my newer document, source edits and
 unfinished draft.
 Drive the UI on one store without host commands between steps.
+Run this with the native-built image, including a direct child needed
+only after restart. Verify that the image and a local rebuild supply the
+same direct requirements without invoking the C backend.
 
 Choosing **RPi5-a** instead changes only [that installation](machines_plan.md#managing-an-instance).
 Sharing source or advancing my personal branch leaves every boot choice alone.

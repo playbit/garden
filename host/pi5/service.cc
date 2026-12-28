@@ -677,7 +677,8 @@ void inspect() {
 }
 
 void start_inspector() {
-    if (access("/metrics", F_OK) < 0)
+    // Both installations signal presentation. Only a paired image carries the bridge.
+    if (access("/debug", F_OK) < 0)
         return;
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;

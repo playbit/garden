@@ -40,7 +40,7 @@ _Static_assert(
     sizeof(struct release) == 80 && SYS_OBJ_MEMORY == 1 && SYS_OBJ_CHANNEL == 2
         && SYS_OBJ_SPACE == 3,
     "object_release.g");
-enum { KEEP = 1, FREE = 2 };
+enum { KEEP = 1, FREE, SKIP, DONE };
 extern void     g_object_release(struct release*, uint32_t);
 typedef int64_t attempt(uint32_t, struct share*);
 extern int64_t  probe_abi(uint32_t, struct share*, void*, attempt*);
@@ -144,7 +144,7 @@ static __attribute__((noinline)) int64_t shell_release(uint32_t i, struct share*
     return 1;
 }
 
-enum { N = 16384 };
+enum { N = 16384, PAYERS = 2 };
 static struct object rows[N];
 static struct share  owner, parent;
 static _Alignas(SYS_MAP_ALIGN) uint8_t pages[3 * SYS_MAP_ALIGN];
@@ -227,17 +227,123 @@ static struct share* setup(struct example e) {
     return &owner;
 }
 
+/* The last worklist in mailbox_discard. No allocation or index reuse
+ * between pops. The trace stops before store_notify. */
+struct turn {
+    uint32_t index, action;
+};
+static struct worklist {
+    struct share payers[PAYERS];
+    uint32_t     pending[N];
+    struct turn  turns[N];
+} list;
+
+struct teardown {
+    uint64_t work, action;
+    uint32_t made, index, kind, holds;
+    uint32_t peer, peer_kind, back, peer_holds;
+    uint32_t owner, peer_owner, senders, receivers;
+    uint32_t listed, queued;
+};
+_Static_assert(sizeof(struct teardown) == 72 && SYS_OBJ_CHANNEL == 2, "endpoint_teardown.g");
+extern void g_endpoint_teardown(struct teardown*);
+
+static struct share* payer(struct share* shares, uint32_t who) {
+    if (who == OBJECT_OWNER_BEDROCK)
+        return NULL;
+    if (who >= PAYERS)
+        finish("bad endpoint owner\n");
+    return &shares[who];
+}
+
+static __attribute__((noinline)) int64_t c_teardown(uint32_t count, struct share* shares) {
+    if (count > object_made || object_made > N)
+        finish("C worklist bound\n");
+    uint32_t i = 0;
+    while (count) {
+        uint32_t e = list.pending[--count];
+        uint32_t action = SKIP;
+        if (endpoint_unheld(e)) {
+            struct share* s = payer(shares, object_at(e)->owner);
+            action = endpoint_pair_free(e, s) ? FREE : KEEP;
+        }
+        list.turns[i++] = (struct turn){ e, action };
+    }
+    return 1;
+}
+
+/* Supply both ends when present. Combine the drain checks across the
+ * pair. G checks the peer relation before using those counts. */
+static bool supply(struct teardown* x) {
+    if (x->work > N)
+        return false;
+    x->index = list.pending[x->work - 1];
+    if (x->index >= x->made)
+        return false;
+    const struct object* o = &rows[x->index];
+    x->kind = o->kind;
+    x->holds = o->holds;
+    x->owner = o->owner;
+    x->peer = o->peer;
+    if (o->kind != SYS_OBJ_CHANNEL || o->holds || x->peer >= x->made)
+        return true;
+    const struct object* p = &rows[x->peer];
+    x->peer_kind = p->kind;
+    if (p->kind != SYS_OBJ_CHANNEL)
+        return true;
+    x->back = p->peer;
+    x->peer_holds = p->holds;
+    x->peer_owner = p->owner;
+    x->senders = o->senders | p->senders;
+    x->receivers = o->receivers | p->receivers;
+    x->listed = o->recv_count || p->recv_count || o->recv_first || p->recv_first;
+    x->queued = o->queue.count || p->queue.count || o->queue.room_slot || p->queue.room_slot;
+    return true;
+}
+
+static __attribute__((noinline)) int64_t shell_teardown(uint32_t count, struct share* shares) {
+    locked();
+    if (object_made > N)
+        return -1;
+    struct teardown x = { .work = count, .made = object_made };
+    for (uint32_t i = 0; i <= object_made; i++) {
+        if (x.work && !supply(&x))
+            return -1;
+        x.action = 0;
+        g_endpoint_teardown(&x);
+        if (!x.action)
+            return -1;
+        if (x.action == DONE) {
+            if (x.work || i != count)
+                finish("unfinished teardown\n");
+            return 1;
+        }
+        if (i >= count || x.work != count - i - 1 || i >= N)
+            finish("bad teardown pop\n");
+        if (x.action == FREE) {
+            if (shell_release(x.index, payer(shares, x.owner)) != 1)
+                return -1;
+        } else if (x.action != SKIP && x.action != KEEP) {
+            finish("bad teardown action\n");
+        }
+        list.turns[i] = (struct turn){ x.index, (uint32_t)x.action };
+    }
+    finish("teardown step bound\n");
+}
+
 struct snapshot {
-    struct object entries[OBJECT_STEP];
-    struct share  payer, ancestor;
-    uint64_t      map[OBJECT_STEP / 64], owed, taken, whole, pool_debt, large, size;
-    uint32_t      low, live, top, made, slots;
-    uint8_t*      unmap;
-    bool          kept;
-    uint8_t       data[sizeof pages];
+    struct worklist list;
+    struct object   entries[N];
+    struct share    payer, ancestor;
+    uint64_t        map[N / 64], owed, taken, whole, pool_debt, large, size;
+    uint32_t        low, live, top, made, slots;
+    uint8_t*        unmap;
+    bool            kept;
+    uint8_t         data[sizeof pages];
 };
 
 static void capture(struct snapshot* x) {
+    memcpy(&x->list, &list, sizeof list);
     memcpy(x->entries, rows, sizeof x->entries);
     memcpy(x->map, free_map, sizeof x->map);
     x->payer = owner;
@@ -361,6 +467,161 @@ static __attribute__((noinline)) uint64_t sample(attempt* run, uint32_t step) {
     return elapsed;
 }
 
+static void pair(uint32_t a, uint32_t b, uint32_t who, uint32_t directions) {
+    channel(a, b, who, directions);
+    uint32_t queues = rows[a].queue.reserved + rows[b].queue.reserved;
+    io_reserved += queues * SYS_CHANNEL_DEPTH;
+    struct share* s = payer(list.payers, who);
+    if (s) {
+        s->parent = &parent;
+        share_add(s, SHARE_OBJECTS, 2);
+        share_add(s, SHARE_QUEUES, queues);
+    }
+}
+
+static void mixed(void) {
+    reset_table(OBJECT_STEP);
+    memset(&list, 0, sizeof list);
+    for (uint32_t i = 0; i < OBJECT_STEP; i++)
+        rows[i] =
+            (struct object){ .kind = SYS_OBJ_SPACE, .holds = 1, .owner = OBJECT_OWNER_BEDROCK };
+    pair(63, 64, 0, CHANNEL_BOTH);
+    pair(0, OBJECT_STEP - 1, OBJECT_OWNER_BEDROCK, CHANNEL_TO_FIRST);
+    pair(1, 2, 1, CHANNEL_TO_SECOND);
+    pair(4, 5, 1, CHANNEL_BOTH);
+    object_hold(5, SYS_RIGHT_SEND);
+    io_owed = io_span(io_reserved);
+    const uint32_t pending[] = { 63, 0, 4, 1, 64, OBJECT_STEP - 1 };
+    memcpy(list.pending, pending, sizeof pending);
+}
+
+static void check_teardown(void) {
+    capture(&actual);
+    if (memcmp(&expected, &actual, sizeof actual))
+        finish("wrong teardown order or state\n");
+}
+
+static void compare_teardown(void (*setup_list)(void), uint32_t count) {
+    setup_list();
+    if (probe_abi(count, list.payers, NULL, c_teardown) != 1)
+        finish("bad C teardown\n");
+    capture(&expected);
+    setup_list();
+    if (probe_abi(count, list.payers, NULL, shell_teardown) != 1)
+        finish("bad G teardown\n");
+    check_teardown();
+}
+
+static void refused(uint32_t count) {
+    capture(&expected);
+    if (shell_teardown(count, list.payers) != -1)
+        finish("accepted broken endpoint\n");
+    check_teardown();
+}
+
+static void teardown_cases(void) {
+    compare_teardown(mixed, 0);
+    compare_teardown(mixed, 6);
+    const struct turn order[] = {
+        { OBJECT_STEP - 1, FREE }, { 64, FREE }, { 1, FREE }, { 4, KEEP }, { 0, SKIP }, { 63, SKIP }
+    };
+    if (memcmp(order, list.turns, sizeof order) || object_live != OBJECT_STEP - 6
+        || list.payers[0].parent || list.payers[1].objects != 2 || list.payers[1].queues != 2
+        || io_reserved != 2 * SYS_CHANNEL_DEPTH || io_owed != io_span(io_reserved)
+        || rows[5].senders != 1
+        || object_new(SYS_OBJ_SPACE, OBJECT_OWNER_BEDROCK, NULL) != &rows[0])
+        finish("wrong paired teardown\n");
+
+    mixed();
+    refused(object_made + 1);
+    list.pending[0] = object_made;
+    refused(1);
+    list.pending[0] = 63;
+    rows[63].peer = object_made;
+    refused(1);
+    rows[63].peer = 63;
+    refused(1);
+    rows[63].peer = 64;
+    rows[64].peer = 1;
+    refused(1);
+    rows[64].peer = 63;
+    rows[64].owner = 1;
+    refused(1);
+    rows[64].owner = 0;
+    rows[64].senders = 1;
+    refused(1);
+    rows[64].senders = 0;
+    rows[63].recv_count = 1;
+    refused(1);
+    rows[63].recv_count = 0;
+    rows[64].queue.count = 1;
+    refused(1);
+    rows[64].queue.count = 0;
+    rows[63].queue.room_slot = 1;
+    refused(1);
+    rows[63].queue.room_slot = 0;
+    io_reserved = SYS_CHANNEL_DEPTH;
+    refused(1);
+
+    /* The entry above a broken pair has already been consumed. */
+    mixed();
+    rows[64].receivers = 1;
+    if (shell_teardown(2, list.payers) != -1 || list.turns[0].action != FREE || list.turns[1].action
+        || rows[0].kind || rows[OBJECT_STEP - 1].kind || rows[63].kind != SYS_OBJ_CHANNEL
+        || rows[64].kind != SYS_OBJ_CHANNEL || object_live != OBJECT_STEP - 2)
+        finish("wrong partial teardown\n");
+}
+
+static void prepare_pairs(bool held) {
+    reset_table(N);
+    memset(&list, 0, sizeof list);
+    for (uint32_t i = 0; i < N; i += 2) {
+        pair(i, i + 1, i / 2 % PAYERS, CHANNEL_BOTH);
+        if (held) {
+            object_hold(i + 1, SYS_RIGHT_SEND);
+            list.pending[i / 2] = i;
+        } else {
+            list.pending[i] = i;
+            list.pending[i + 1] = i + 1;
+        }
+    }
+    io_owed = io_span(io_reserved);
+}
+
+static void both(void) {
+    prepare_pairs(false);
+}
+
+static void held(void) {
+    prepare_pairs(true);
+}
+
+static __attribute__((noinline)) uint64_t
+time_teardown(attempt* run, void (*setup_list)(void), uint32_t count) {
+    setup_list();
+    uint64_t start = ticks();
+    int64_t  result = run(count, list.payers);
+    uint64_t elapsed = ticks() - start;
+    if (result != 1)
+        finish("teardown refused\n");
+    check_teardown();
+    return elapsed;
+}
+
+static void batch(void (*setup_list)(void), uint32_t count) {
+    compare_teardown(setup_list, count);
+    uint32_t left = count == N ? 0 : N;
+    if (object_live != left || io_reserved != left * SYS_CHANNEL_DEPTH)
+        finish("wrong remaining endpoints\n");
+    print_str(BEDROCK_STDERR, count == N ? "both " : "held ");
+    begin_samples(1);
+    for (uint32_t i = 0; i < 10; i++) {
+        uint64_t first = time_teardown(i & 1 ? shell_teardown : c_teardown, setup_list, count);
+        uint64_t next = time_teardown(i & 1 ? c_teardown : shell_teardown, setup_list, count);
+        print_pair(i, first, next);
+    }
+}
+
 _Noreturn void bedrock_main(uint64_t* sp) {
     (void)sp;
     side_bytes = 24;
@@ -399,5 +660,8 @@ _Noreturn void bedrock_main(uint64_t* sp) {
             print_pair(i, first, next);
         }
     }
+    teardown_cases();
+    batch(both, N);
+    batch(held, N / 2);
     finish("release comparison passed\n");
 }
