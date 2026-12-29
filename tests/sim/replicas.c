@@ -1,7 +1,8 @@
 /* tests/sim/replicas.c: explore what replicas of one project do with
  * concurrent saves, publications, closes and copies of branches, records
- * that arrive late, twice or in another order, and power that goes in the
- * middle of a write (docs/sim.md, "Replicas").
+ * that arrive late, twice or in another order, records that no device would
+ * write, and power that goes in the middle of a write (docs/sim.md,
+ * "Replicas").
  *
  *   replicas run|orders|stops <scenario>
  *   replicas explore <first seed> <seeds>
@@ -71,6 +72,7 @@ enum kind {
     COLLECT,
     SEND,
     SYNC,
+    LIE,
     RESTART,
     CUT,
     REFUSE,
@@ -79,7 +81,7 @@ enum kind {
 
 /* What each argument is: a branch, a new branch's name, a path, a value, a
  * register that keeps a revision, a slot that keeps a session, a device or
- * a plain number. */
+ * a plain number, larger for a lie. */
 static const struct {
     const char* word;
     const char* args;
@@ -96,8 +98,9 @@ static const struct {
     [EDIT] = { "edit", "sp", 6 },         [CREATE] = { "create", "sp", 3 },
     [FINISH] = { "finish", "sv", 4 },     [RELEASE] = { "release", "s", 1 },
     [COLLECT] = { "collect", "", 3 },     [SEND] = { "send", "di", 24 },
-    [SYNC] = { "sync", "di", 8 },         [RESTART] = { "restart", "", 4 },
-    [CUT] = { "cut", "ii", 12 },          [REFUSE] = { "refuse", "ii", 6 },
+    [SYNC] = { "sync", "di", 8 },         [LIE] = { "lie", "dil", 60 },
+    [RESTART] = { "restart", "", 4 },     [CUT] = { "cut", "ii", 12 },
+    [REFUSE] = { "refuse", "ii", 6 },
 };
 
 static const char* const names[] = { "Main", "Anna", "Ben", "Cleo", "Dee" };
@@ -122,6 +125,7 @@ static int32_t limit(char type) {
         case 'r': return REGISTERS;
         case 's': return SLOTS;
         case 'd': return DEVICES;
+        case 'l': return 100000;
         default:  return 1000;
     }
 }
@@ -681,8 +685,23 @@ static bool same_state(const struct entry* a, const struct entry* b) {
              ? same_bytes(a->rest, a->rest_size, b->rest, b->rest_size)
              : same_bytes(a->body, a->body_size, b->body, b->body_size);
 }
+#define NAME_ROOM 300 /* for 255 bytes, a few of which print as three */
+
+/* A name without what tells two of one name apart, which comes before the .txt
+ * of a.txt. */
+static void plain_name(const struct entry* e, char out[NAME_ROOM]) {
+    const char *end = e->name + e->label_size, *rest = end;
+    if (e->name_size < e->label_size)
+        while (rest[-1] != ']')
+            rest--;
+    snprintf(out, NAME_ROOM, "%.*s%.*s", (int)e->name_size, e->name, (int)(end - rest), rest);
+}
+
 static bool same_place(const struct entry* a, const struct entry* b) {
-    return a->parent == b->parent && same_bytes(a->name, a->name_size, b->name, b->name_size);
+    char x[NAME_ROOM], y[NAME_ROOM];
+    plain_name(a, x);
+    plain_name(b, y);
+    return a->parent == b->parent && !strcmp(x, y);
 }
 
 /* The next closed branch with late saves in a text, after id. */
@@ -1138,7 +1157,7 @@ static void check_held(struct replica* r) {
         /* A branch moves on, a pin does not. The same revision reads as before,
          * except that contents which were given up can come back. */
         size_t line = strcspn(held[n][i], "\n");
-        bool   same = !strncmp(held[n][i], r->d->answer, line + 1);
+        bool   same = shows && !strncmp(held[n][i], r->d->answer, line + 1);
         if (*held[n][i] && (same || pinned[n][i])
             && !same_text(held[n][i], strlen(held[n][i]), r->d->answer, r->d->answer_size))
             fail(
@@ -1162,6 +1181,26 @@ static void let_go(struct replica* r) {
 
 /* ---- power ---- */
 
+#define LIAR 9 /* a writer that no device is */
+
+/* The writer of a record is no device. Only an installed project passes such a
+ * record on, since it takes any writer (sys.fs.peer.whole). */
+static bool made_up(const uint8_t stamp[24]) {
+    return word_at(stamp) < 1 || word_at(stamp) > DEVICES;
+}
+
+/* Only its receiver ever had what a liar wrote. Without that it never was. */
+static void forget(int i) {
+    for (int d = 0; d < DEVICES; d++)
+        if (set_has(&replica[d].have, i))
+            return;
+    for (int b = 0; b < branch_count; b++) {
+        branches[b].covers.bits[i / 64] &= ~(UINT64_C(1) << (i % 64));
+        branches[b].closed |=
+            !saves[i].branch && saves[i].file == branches[b].id && branches[b].id != MAIN;
+    }
+}
+
 /* The device's process is gone. Its store keeps the durable commits and,
  * by keep, some of those after them. A received record can go. */
 static void lose_power(struct replica* r) {
@@ -1178,6 +1217,8 @@ static void lose_power(struct replica* r) {
                     save_name(i));
             r->have.bits[i / 64] ^= UINT64_C(1) << (i % 64);
             set_add(&r->lost, i);
+            if (made_up(saves[i].stamp))
+                forget(i);
         }
     if (r->scanned > disk->count)
         r->scanned = disk->count;
@@ -1199,7 +1240,7 @@ static int64_t branch_shown(const struct replica* r, const char* name, bool twin
     size_t      n = 0;
     const char* s = section(r->shown, 0, &n);
     char        word[32];
-    int         w = snprintf(word, sizeof word, twin ? "/%s [" : "/%s#", name);
+    int         w = snprintf(word, sizeof word, twin ? " 1/%s [" : " 1/%s#", name);
     const char* at = s ? memmem(s, n, word, (size_t)w) : NULL;
     at = at ? strchr(at, '#') : NULL;
     return at ? atoll(at + 1) : 0;
@@ -1213,9 +1254,15 @@ static struct {
     _Atomic uint64_t digest; /* of every answer, so that two runs can be compared */
 }* totals;
 
-/* Give the device far bytes and ask it to take them. */
+/* Give the device far bytes and ask it to take them, from any writer or by a
+ * grant that names this one and the IDs of its new files. */
 static bool pass_on(
-    struct replica* r, int op, const uint8_t* record, const uint8_t* bytes, uint32_t size) {
+    struct replica* r,
+    int             op,
+    bool            whole,
+    const uint8_t*  record,
+    const uint8_t*  bytes,
+    uint32_t        size) {
     if (size > INCOMING_MAX)
         fail("limit: %u bytes are too long to carry", size);
     memcpy(r->d->incoming, bytes, size);
@@ -1227,7 +1274,7 @@ static bool pass_on(
         .b = first,
         .c = first + BOOT_IDS - 1,
         .number = word_at(record + 64),
-        .len = 16
+        .len = whole ? 0 : 16
     };
     memcpy(c.data, record + 40, 16);
     return ask(r, c);
@@ -1236,16 +1283,44 @@ static bool pass_on(
 /* What the peer's frames answer (sys.fs.peer). */
 enum { TAKEN = 0, WITHHELD = 2, REFUSED = 3, BLOCKED = 4, LACKING = 5, GONE = 7 };
 
+/* The slot of a record in its device's journal. */
+static int slot_of(const struct replica* r, int i) {
+    int slot = 0;
+    for (int k = 0; k < save_count; k++)
+        slot += set_has(&r->have, k) && r->journal[k] < r->journal[i];
+    return slot;
+}
+
+/* What the receiver has just asked for, from the device that offers the record
+ * in this slot: a descriptor, then the file. 0 if that has an answer instead. */
+static uint32_t contents(
+    const struct replica* r,
+    struct replica*       from,
+    int                   slot,
+    bool                  whole,
+    uint8_t               body[INCOMING_MAX]) {
+    struct command c = { .op = 22, .a = slot, .b = whole, .len = 32 };
+    for (int k = 0; k < 32; k++)
+        sscanf(r->d->answer + 4 + 2 * k, "%2hhx", &c.data[k]);
+    if (!ask(from, c))
+        fail("fault: an offer met a planned cut");
+    uint32_t n = 0;
+    if (status_of(from) == 0)
+        for (const char* hex = from->d->answer + 4; *hex != '\n'; hex += 2)
+            if (n == INCOMING_MAX || sscanf(hex, "%2hhx", &body[n++]) != 1)
+                fail("answer: no contents: %.80s", hex);
+    return n;
+}
+
 /* One record goes from one device to another by the frames of a paired link,
  * with the contents that the receiver asks for. False when the power went at
  * the receiver. A sender that has no such contents ends the offer. */
 static bool deliver(struct replica* r, struct replica* from, int i, int* status) {
     const struct disk* disk = &from->d->disk;
-    int                slot = 0;
-    for (int k = 0; k < save_count; k++)
-        slot += set_has(&from->have, k) && from->journal[k] < from->journal[i];
+    int                slot = slot_of(from, i);
+    bool               whole = made_up(saves[i].stamp);
     totals->deliveries++;
-    if (!ask(from, (struct command){ .op = 18, .a = slot }))
+    if (!ask(from, (struct command){ .op = 18, .a = slot, .b = whole }))
         fail("fault: an offer met a planned cut");
     if (status_of(from) != 0 || file_of(from) != slot)
         fail(
@@ -1262,14 +1337,10 @@ static bool deliver(struct replica* r, struct replica* from, int i, int* status)
     if (size > sizeof record)
         fail("limit: a record too long to carry");
     memcpy(record, disk->arena + disk->commit[from->journal[i]].at, size);
-    if (!pass_on(r, 23, record, record, size))
+    if (!pass_on(r, 23, whole, record, record, size))
         return false;
     while ((*status = status_of(r)) == LACKING) {
-        struct command c = { .op = 22, .a = slot, .len = 32 };
-        for (int k = 0; k < 32; k++)
-            sscanf(r->d->answer + 4 + 2 * k, "%2hhx", &c.data[k]);
-        if (!ask(from, c))
-            fail("fault: an offer met a planned cut");
+        n = contents(r, from, slot, whole, body);
         if (status_of(from) != 0) {
             if (!gave_up(from))
                 fail(
@@ -1296,16 +1367,12 @@ static bool deliver(struct replica* r, struct replica* from, int i, int* status)
             if (r->lacks == LACKS_MAX)
                 fail("limit: too many contents given up");
             r->lack[r->lacks].save = i;
-            memcpy(r->lack[r->lacks++].digest, c.data, 32);
-            if (!pass_on(r, 25, record, record, 0))
+            memcpy(r->lack[r->lacks++].digest, from->d->command.data, 32);
+            if (!pass_on(r, 25, whole, record, record, 0))
                 return false;
             continue;
         }
-        n = 0;
-        for (const char* hex = from->d->answer + 4; *hex != '\n'; hex += 2)
-            if (n == sizeof body || sscanf(hex, "%2hhx", &body[n++]) != 1)
-                fail("answer: no contents: %.80s", hex);
-        if (!pass_on(r, 24, record, body, n))
+        if (!pass_on(r, 24, whole, record, body, n))
             return false;
     }
     scan(r);
@@ -1325,6 +1392,398 @@ static bool deliver(struct replica* r, struct replica* from, int i, int* status)
             (int)(r - replica),
             *status,
             save_name(i));
+    return true;
+}
+
+/* ---- somebody who lies ---- */
+
+/* The other end of a link need not be a Garden. Here it has every record of
+ * one device and makes up another from one of them, in the name of a writer
+ * that no device is. A receiver may take what such a writer could have done,
+ * and refuses the rest. Either way it goes on, and whatever it took it keeps
+ * after a restart and passes on to devices that take it too. */
+#define LIES_MAX 19 /* in a scenario; each has LIE_IDS File IDs */
+#define LIE_IDS  5
+#define TRIES    24 /* records made up until one is taken */
+
+static int lies;
+
+struct record {
+    uint8_t  bytes[INCOMING_MAX];
+    uint32_t size;
+};
+
+/* A part of a record that can be changed (sys.fs.group_wire, sys.fs.compact).
+ * One of a list can also go or come twice, and count is where the list has its
+ * length, in units of its items or, for the body of a branch, in bytes. */
+struct part {
+    uint32_t at, size;
+    enum { BYTE, NUMBER, COUNT, FILE_ID, NEW_ID, TOKEN, WRITER, ROW, PART_TYPES } type;
+    uint32_t count, width, unit;
+    bool     end; /* nothing yet, after the last of a list */
+};
+static struct part parts[512];
+static uint32_t    part_count;
+
+static uint32_t uint_at(const struct record* f, uint32_t at, uint32_t size) {
+    uint32_t v = 0;
+    if (at <= f->size && size <= f->size - at)
+        memcpy(&v, f->bytes + at, size);
+    return v;
+}
+
+static void part(const struct record* f, struct part p) {
+    if (part_count < sizeof parts / sizeof *parts && p.at <= f->size
+        && (p.end || p.size <= f->size - p.at))
+        parts[part_count++] = p;
+}
+
+static void one(const struct record* f, uint32_t at, uint32_t size, int type) {
+    part(f, (struct part){ .at = at, .size = size, .type = type });
+}
+
+static void some_bytes(const struct record* f, uint32_t at, uint32_t n) {
+    for (uint32_t i = 0; i < n && at + i < f->size; i++)
+        one(f, at + i, 1, BYTE);
+}
+
+/* Tokens or File IDs, one after another. Where the next part starts. */
+static uint32_t several(
+    const struct record* f,
+    uint32_t             at,
+    uint32_t             n,
+    int                  type,
+    uint32_t             count,
+    uint32_t             width,
+    uint32_t             unit) {
+    struct part p = { at, type == TOKEN ? 24 : 8, type, count, width, unit, false };
+    for (uint32_t i = 0; i < n && p.at < f->size; i++, p.at += p.size)
+        part(f, p);
+    p.end = true;
+    part(f, p);
+    return p.at;
+}
+
+/* All but the request. Whoever has a record with one request ID refuses
+ * another with it (https://github.com/playbit/garden/issues/961). */
+static void take_apart(const struct record* f) {
+    uint32_t end = f->size - 24, at;
+    part_count = 0;
+    one(f, 7, 1, BYTE);  /* the version */
+    one(f, 24, 1, BYTE); /* the filesystem */
+    one(f, 40, 24, WRITER);
+    one(f, 64, 8, FILE_ID); /* the scope of the grant */
+    if (uint_at(f, f->size - 4, 4) == 8) {
+        one(f, 72, 8, word_at(f->bytes + 80) ? NEW_ID : FILE_ID);
+        one(f, 80, 8, FILE_ID); /* the folder of a new file */
+        one(f, 88, 8, NUMBER);  /* created and modified */
+        one(f, 96, 8, NUMBER);
+        one(f, 104, 2, COUNT); /* of tips, and the bytes of a name and a body */
+        one(f, 106, 1, COUNT);
+        one(f, 107, 1, COUNT);
+        at = several(f, 108, uint_at(f, 104, 2), TOKEN, 104, 2, 1);
+        some_bytes(f, at, f->bytes[106]);
+        at += f->bytes[106];
+        if (f->bytes[107] >= 8 && at < end && !memcmp(f->bytes + at, "GRDNREV2", 8)) {
+            one(f, at, 1, BYTE);
+            several(f, at + 8, (f->bytes[107] - 8) / 24, TOKEN, 107, 1, 24);
+        }
+    } else {
+        one(f, 72, 8, NUMBER); /* the operation, the file, its folder and flags */
+        one(f, 80, 8, FILE_ID);
+        one(f, 88, 8, FILE_ID);
+        one(f, 96, 8, NUMBER);
+        one(f, 104, 24, TOKEN); /* the revision that it replaces */
+        for (uint32_t k = 128; k < 144; k += 4)
+            one(f, k, 4, COUNT); /* of tips, rows, files removed and bytes of a name */
+        at = several(f, 144, uint_at(f, 128, 4), TOKEN, 128, 4, 1);
+        at = several(f, at, uint_at(f, 136, 4), FILE_ID, 136, 4, 1);
+        some_bytes(f, at, uint_at(f, 140, 4));
+        at += uint_at(f, 140, 4);
+        for (uint32_t i = uint_at(f, 132, 4); i > 0 && at < end; i--) {
+            uint32_t text = uint_at(f, at + 136, 2) + uint_at(f, at + 138, 2);
+            one(f, at, 8, NUMBER); /* the row of its folder */
+            one(f, at + 8, 8, word_at(f->bytes + 88) ? NEW_ID : FILE_ID);
+            /* Then what it is an alias of. No scenario has one. */
+            one(f, at + 40, 1, BYTE); /* the blob and its descriptor */
+            one(f, at + 72, 1, BYTE);
+            one(f, at + 80, 8, NUMBER);
+            one(f, at + 88, 8, NUMBER);
+            one(f, at + 104, 1, BYTE);
+            one(f, at + 136, 2, COUNT); /* the bytes of its name and kind */
+            one(f, at + 138, 2, COUNT);
+            some_bytes(f, at + 140, text);
+            part(f, (struct part){ at, 140 + text, ROW, 132, 4, 1, false });
+            at += 140 + text;
+        }
+    }
+    uint32_t parents = uint_at(f, end + 16, 4);
+    if (parents < end / 24)
+        several(f, end - 24 * parents, parents, TOKEN, end + 16, 4, 1);
+    one(f, end, 8, FILE_ID); /* the branch, when, how many parents and the form */
+    one(f, end + 8, 8, NUMBER);
+    one(f, end + 16, 4, COUNT);
+    one(f, end + 20, 4, COUNT);
+}
+
+static uint64_t whim; /* what the liar's choices come from, beside the seed's dice */
+static uint32_t choose(uint32_t n) {
+    whim = whim * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+    return (uint32_t)(whim >> 33) % n;
+}
+
+static int64_t other_number(int64_t v) {
+    static const int64_t some[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 32, 64, 128, 256, -1, INT64_MAX, INT64_MIN, INT64_MAX - 1
+    };
+    uint32_t k = choose(24);
+    return k < 18 ? some[k] : k < 20 ? v + 1 : k < 22 ? v - 1 : v ^ (INT64_C(1) << choose(63));
+}
+
+/* The value of a part, changed. A name or a new file's ID is never that of
+ * another record or file, unless the receiver has that one and so refuses this.
+ * If two devices heard different ones, nothing could bring them together. */
+static void change(struct record* f, struct part p, const struct replica* r) {
+    uint8_t*           at = f->bytes + p.at;
+    const struct save* some = &saves[choose((uint32_t)save_count)];
+    int64_t            v = p.size == 8 ? word_at(at) : (int64_t)uint_at(f, p.at, p.size % 8);
+    switch (p.type) {
+        case ROW:
+        case BYTE: {
+            static const uint8_t odd[] = { 0, '/', '.', 'a', 'b', 'd', 0x80, 0xFF };
+            *at = choose(2) ? odd[choose(8)] : *at ^ (uint8_t)(1 << choose(8));
+            return;
+        }
+        case FILE_ID:
+            v = !choose(3) ? other_number(v)
+              : !choose(4) ? word_at(f->bytes + (uint_at(f, f->size - 4, 4) == 8 ? 72 : 80))
+              : choose(2)  ? some->file
+              : choose(2)  ? some->branch
+                           : MAIN;
+            break;
+        case NEW_ID: {
+            const int64_t first = first_id(LIAR, 1);
+            const int64_t ids[] = { 0, 1, -1, MAIN, first - 1 - lies, first + BOOT_IDS + lies };
+            v = ids[choose(6)];
+            for (int i = 0, any = (int)choose(3); any == 0 && i < save_count; i++)
+                if (set_has(&r->have, i) && saves[i].file > 1 && choose(2))
+                    v = saves[i].file;
+            break;
+        }
+        case TOKEN: {
+            uint32_t k = choose(8);
+            if (k < 5)
+                memcpy(at, some->stamp, 24);
+            else if (k == 5)
+                at[23] ^= 0x40; /* an event of the catalogue is a save, or the other way */
+            else if (k == 6)
+                memset(at, 0, 24);
+            else
+                at[choose(24)] ^= (uint8_t)(1 << choose(8));
+            return;
+        }
+        case WRITER: {
+            int64_t name[3] = { LIAR, 1, word_at(at + 16) };
+            switch (choose(5)) {
+                case 0: name[0] = r - replica + 1, name[1] = r->boots; break;
+                case 1: name[0] = name[1] = 0; break;
+                case 2: name[2] = 0; break;
+                case 3:
+                    if (set_has(&r->have, (int)(some - saves)))
+                        memcpy(name, some->stamp, 24);
+                    break;
+                default: name[2] ^= INT64_C(1) << (10 + choose(53));
+            }
+            memcpy(at, name, 24);
+            return;
+        }
+        default: v = other_number(v);
+    }
+    memcpy(at, &v, p.size);
+}
+
+static char told[160]; /* what was made up, for a person */
+
+static void alter(struct record* f, const struct replica* r) {
+    take_apart(f);
+    /* Its kind first, or nearly all would be bytes of names. */
+    uint32_t    type = choose(PART_TYPES);
+    struct part p = parts[choose(part_count)];
+    for (int tries = 0; tries < 100 && p.type != type; tries++)
+        p = parts[choose(part_count)];
+    static const char* const name[] = {
+        "byte", "number", "count", "file", "new ID", "stamp", "writer", "row"
+    };
+    const bool put = p.end || (p.count && choose(2));
+    const bool more = p.end || (put && p.type != ROW && choose(2));
+    size_t     n_told = strlen(told);
+    snprintf(
+        told + n_told,
+        sizeof told - n_told,
+        ", %s %s at %u",
+        !put   ? "another"
+        : more ? "one more"
+               : "no",
+        name[p.type],
+        p.at);
+    if (!put) {
+        change(f, p, r);
+        return;
+    }
+    uint32_t n = uint_at(f, p.count, p.width) + (more ? p.unit : -p.unit);
+    if (f->size + p.size > INCOMING_MAX)
+        return;
+    memcpy(f->bytes + p.count, &n, p.width);
+    uint8_t* at = f->bytes + p.at;
+    if (more) {
+        memmove(at + p.size, at, f->size - p.at);
+        f->size += p.size;
+        if (p.end) {
+            memset(at, 0, p.size);
+            change(f, p, r);
+        } else if (choose(4)) {
+            p.at += choose(2) ? p.size : 0;
+            change(f, p, r);
+        }
+    } else {
+        memmove(at, at + p.size, f->size - p.at - p.size);
+        f->size -= p.size;
+    }
+}
+
+/* The liar did the same at the same time, with files of its own. */
+static void take_over(struct record* f) {
+    const int64_t name[3] = { LIAR, 1, 200 + lies }, request = 900000 + lies;
+    int64_t       id = first_id(LIAR, 1) + LIE_IDS * lies;
+    memcpy(f->bytes + 40, name, 24);
+    memcpy(f->bytes + 16, &request, 8);
+    take_apart(f);
+    uint32_t file = uint_at(f, f->size - 4, 4) == 8 ? 72 : 80;
+    for (uint32_t i = 0; i < part_count; i++)
+        if (parts[i].type == NEW_ID) {
+            int64_t old = word_at(f->bytes + parts[i].at);
+            memcpy(f->bytes + parts[i].at, &id, 8);
+            if (word_at(f->bytes + file) == old)
+                memcpy(f->bytes + file, &id, 8);
+            id++;
+        }
+}
+
+/* The files that a record on a device makes have IDs in a row. */
+static int64_t made(const struct replica* r, int i, uint32_t* count) {
+    const struct commit* c = &r->d->disk.commit[r->journal[i]];
+    const uint8_t*       b = r->d->disk.arena + c->at;
+    uint32_t             form, deps, removed, name;
+    memcpy(&form, b + c->size - 4, 4);
+    *count = word_at(b + (form == 8 ? 80 : 88)) != 0;
+    if (form == 8)
+        return word_at(b + 72);
+    memcpy(&deps, b + 128, 4);
+    memcpy(&removed, b + 136, 4);
+    memcpy(&name, b + 140, 4);
+    if (*count)
+        memcpy(count, b + 132, 4);
+    return word_at(b + 144 + 24 * deps + 8 * removed + name + 8);
+}
+
+/* What the receiver has taken is as it was sent, and was the liar's to write. */
+static void check_lie(const struct replica* r, const struct record* f, bool whole) {
+    int n = (int)(r - replica), i = save_find(f->bytes + 40);
+    if (i < 0 || !set_has(&r->have, i))
+        fail("journal: device %d took a lie and does not have it", n);
+    const struct commit* c = &r->d->disk.commit[r->journal[i]];
+    if (c->size != f->size || memcmp(r->d->disk.arena + c->at, f->bytes, f->size))
+        fail("another record: device %d keeps other bytes of %s than it got", n, save_name(i));
+    if (word_at(f->bytes + 40) == n + 1 && word_at(f->bytes + 48) == r->boots)
+        fail("own name: device %d took %s, which it never wrote", n, save_name(i));
+    uint32_t count, others;
+    int64_t  id = made(r, i, &count), first = first_id(LIAR, 1);
+    if (count && !whole && (id < first || id + count > first + BOOT_IDS))
+        fail("ID of another: device %d took file %lld of %s", n, (long long)id, save_name(i));
+    for (int j = 0; count && j < save_count; j++)
+        if (j != i && set_has(&r->have, j)) {
+            int64_t other = made(r, j, &others);
+            if (id < other + others && other < id + count)
+                fail(
+                    "one ID: device %d took file %lld of %s and of %s",
+                    n,
+                    (long long)id,
+                    save_name(i),
+                    save_name(j));
+        }
+}
+
+/* One made-up record. Contents come right or damaged, or the liar says that
+ * some of Main's are given up, though Main never closes. False when the power
+ * went at the receiver. */
+static bool try_lie(struct replica* r, struct replica* from, int i, bool change_it) {
+    static struct record f;
+    static uint8_t       body[INCOMING_MAX];
+    const int            slot = slot_of(from, i);
+    const struct commit* c = &from->d->disk.commit[from->journal[i]];
+    f.size = c->size;
+    memcpy(f.bytes, from->d->disk.arena + c->at, f.size);
+    take_over(&f);
+    told[0] = 0;
+    /* Mostly one thing, so that nothing else is wrong with it. */
+    for (uint32_t k = change_it ? 1 + choose(8) / 6 : 0; k > 0; k--)
+        alter(&f, r);
+    bool    small = uint_at(&f, f.size - 4, 4) == 8;
+    int64_t branch = word_at(f.bytes + f.size - 24);
+    if (!branch) {
+        /* A new file beside the branches need not be one, and their folder can
+         * have contents. No scenario has either. */
+        uint32_t body = 108 + 24 * uint_at(&f, 104, 2) + f.bytes[106];
+        if (word_at(f.bytes + (small ? 80 : 88))
+            && !(small && body + 8 <= f.size && !memcmp(f.bytes + body, "GRDNREV2", 8)))
+            return true;
+        branch = word_at(f.bytes + (small ? 72 : 80));
+        if (branch == 1)
+            return true;
+    }
+    bool whole = choose(2);
+    if (!pass_on(r, 23, whole, f.bytes, f.bytes, f.size))
+        return false;
+    while (status_of(r) == LACKING) {
+        uint32_t size = contents(r, from, slot, made_up(saves[i].stamp), body);
+        if (branch == MAIN && (!size || !choose(4))) {
+            if (!pass_on(r, 25, whole, f.bytes, f.bytes, 0))
+                return false;
+            continue;
+        }
+        if (!size)
+            break;
+        if (size > 64 && !choose(4))
+            body[64 + choose(size - 64)] ^= 1;
+        if (!pass_on(r, 24, whole, f.bytes, body, size))
+            return false;
+    }
+    totals->answers[LIE][status_of(r)]++;
+    scan(r);
+    if (status_of(r) == TAKEN) {
+        if (talk)
+            printf("  a lie: %u bytes, %s%s\n", f.size, save_name(i), told);
+        check_lie(r, &f, whole);
+        lies++;
+    }
+    return true;
+}
+
+/* One after another until the receiver takes one. The last is a record that
+ * some other device could have written. */
+static bool lie(struct replica* r, struct replica* from, int which, int how) {
+    int list[SAVES_MAX], n = 0;
+    for (int i = 0; i < save_count; i++)
+        if (set_has(&from->have, i))
+            list[n++] = i;
+    if (from == r || n == 0 || lies == LIES_MAX)
+        return true;
+    whim = (uint64_t)how * UINT64_C(0x9E3779B97F4A7C15);
+    for (int k = 0; k < 4; k++) /* the first are alike for numbers near each other */
+        choose(2);
+    for (int k = TRIES, before = lies; k > 0 && lies == before; k--)
+        if (!try_lie(r, from, list[which % n], k > 1))
+            return false;
     return true;
 }
 
@@ -1621,6 +2080,10 @@ static bool changes(int kind) {
     return kind <= KIND || kind == WRITE || kind == FINISH;
 }
 
+static bool sends(int kind) {
+    return kind == SEND || kind == SYNC || kind == LIE;
+}
+
 /* The command for a local operation. */
 static struct command command_of(struct replica* r, const struct op* o) {
     static const int code[KINDS] = {
@@ -1729,6 +2192,7 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
     switch (o->kind) {
         case SEND:
         case SYNC:
+        case LIE:
         case RESTART: return ~0u;
         case COLLECT:
         case RELEASE: return OK;
@@ -1989,6 +2453,8 @@ static bool act(struct replica* r, const struct op* o, int64_t* number) {
                 list[n++] = i;
         return from == r || n == 0 || deliver(r, from, list[o->arg[1] % n], &status);
     }
+    if (o->kind == LIE)
+        return lie(r, from, o->arg[1], o->arg[2]);
     if (o->kind == RESTART) {
         halt(r); /* the machine stays on, and flushes nothing for it */
         let_go(r);
@@ -2084,9 +2550,9 @@ static void perform(struct replica* r, const struct op* o) {
     if (alive) {
         status = status_of(r);
         file = file_of(r);
-        if (talk && o->kind != SYNC && o->kind != SEND && o->kind != RESTART)
+        if (talk && !sends(o->kind) && o->kind != RESTART)
             printf("  answers %.*s\n", (int)strcspn(r->d->answer, "\n"), r->d->answer);
-        if (status >= 0 && status < 20)
+        if (o->kind != LIE && status >= 0 && status < 20)
             totals->answers[o->kind][status]++;
         for (int i = 0; o->kind == FORK && status == 0 && i < branch_count; i++)
             if (branches[i].id == file)
@@ -2146,7 +2612,7 @@ static void perform(struct replica* r, const struct op* o) {
     if (!show(r))
         fail("fault: a look met a planned cut");
     totals->shows++;
-    if (alive && status == 7 && !refused && o->kind != SEND && o->kind != SYNC)
+    if (alive && status == 7 && !refused && !sends(o->kind))
         fail("damaged: device %d answers Damaged to %s", n, what);
     /* A refusal of the store says that there is no room, or that it failed. */
     if (refused && changes(o->kind))
@@ -2234,7 +2700,10 @@ static struct maker maker_of(uint64_t seed) {
     struct maker m = { 0 };
     dice = seed;
     for (int k = 0; k < KINDS; k++)
-        m.sum += m.weight[k] = k == SAVE || k == LOOK || k == SEND || roll(3) ? shape[k].weight : 0;
+        m.sum += m.weight[k] =
+            k == SAVE || k == LOOK || k == SEND || (k == LIE ? !roll(3) : roll(3))
+                ? shape[k].weight
+                : 0;
     m.branch_max = 2 + roll(NAMES - 1);
     m.path_max = 1 + roll(PATHS);
     m.count = 8 + (int)roll(40);
@@ -2464,7 +2933,7 @@ static void reset(void) {
         free(facts[i].revision);
         free(facts[i].text);
     }
-    fact_count = save_count = branch_count = 0;
+    fact_count = save_count = branch_count = lies = 0;
     digest = 0;
     memset(registers, 0, sizeof registers);
     memset(contained, 0, sizeof contained);

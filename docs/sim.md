@@ -306,10 +306,11 @@ end the run. A boot without the word opens none of this.
 
 `_build/replicas` runs three devices of one project through saves, forks,
 publications, closes, late work and full disks, with records that arrive late,
-twice or in another order and power that goes in the middle of a write. It
-compares what each device shows with what it showed before, with the other
-devices and with the records in its store. `gmake _build/replicas.ok` builds
-and runs it on a Mac, and `gmake test-host` has it.
+twice or in another order, records that no device would write and power that
+goes in the middle of a write. It compares what each device shows with what it
+showed before, with the other devices and with the records in its store.
+`gmake _build/replicas.ok` builds and runs it on a Mac, and `gmake test-host`
+has it.
 
 ```sh
 _build/replicas explore 1 1000
@@ -360,6 +361,7 @@ answer and what it may change.
 | **an interrupted operation** | it wrote its one record or none, and its receipt says which. If the record is there, all that was asked is done |
 | **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
+| **a made-up record** | it is refused and changes nothing, or it is one that some other writer could have made. Then it is kept as it was sent, is there after a restart, and every other device takes it too. It is never in the name of the device that gets it, and its new files have IDs that the link allows |
 | **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on |
 
 A selection of a whole revision and the choice between two saves of one file
@@ -388,11 +390,17 @@ that was looked at, and a slot `s0` or `s1` keeps a session open:
 with other things in between. `create` is an `edit` that wants no file there.
 `bring Anna a Ben` copies `a` from branch Anna to the same path in Ben, through
 two sessions as an app does.
+
 `send <device> <n>` brings one record from another device, `sync` all of them
-in an order that the number gives. `cut <n> <keep>` takes the power at a write
-of the device's next operation and keeps some of what was not yet durable.
-`refuse <n> <why>` has the store refuse one instead: 0 is a full disk, 1 an
-error and 2 a full table.
+in an order that the number gives. `lie <device> <n> <how>` makes records up,
+one after another, until the device takes one. Each is a record that the other
+device has, in the name of a writer that no device is and with one or two
+things in it changed, which `how` chooses. Damaged contents can come with it,
+or word that some of Main's were given up. `run` says which one was taken.
+
+`cut <n> <keep>` takes the power at a write of the device's next operation and
+keeps some of what was not yet durable. `refuse <n> <why>` has the store refuse
+one instead: 0 is a full disk, 1 an error and 2 a full table.
 
 A scenario that fails is made smaller while it fails the same check, and is
 written to `_build/sim/`. Each process stops after five. A scenario worth keeping goes into
@@ -415,8 +423,14 @@ Two runs of one build give the same.
 - **Another filesystem.** Files are copied within a project and between its
   branches, not from one project to another. What a copy brings is always
   there already, so nothing tries a refused copy that has to take it back.
-- **A peer that lies.** All devices run this filesystem, so what one says of its
-  records is true.
+- **Two stories.** Nobody tells two devices different things under one name. On
+  a [paired link](kvts.md#5-in-a-cell) the other end can use a writer's name
+  for two records, or a File ID for two files, and devices that heard different
+  ones first then stay apart. So do [two records with one request
+  ID](https://github.com/playbit/garden/issues/961). The other end can also say
+  that it gave up contents of an open branch, which then can't be read here.
+- **Aliases, and ordinary files beside the branches.** Neither a client nor a
+  made-up record makes one.
 - **Limits.** No scenario fills a project's files or a client's open handles.
 - **Large files.** Every body fits one block of the store.
 - **The store below a commit.** A commit is whole or gone, which is what the
