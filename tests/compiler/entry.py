@@ -19,8 +19,10 @@ import test
 
 
 # Assigning a whole record with slices appends to its stack. The checked
-# stream still starts that stack over, so these differ from their control.
-APPENDS = {"held_copy", "set_copy", "set_literal", "set_record"}
+# stream still starts that stack over. It also clears a nested record that
+# is given every field. So these differ from their control.
+DIFFERENT = {"held_copy", "set_copy", "set_literal", "set_record",
+             "nested_order", "nested_replace", "nested_slices"}
 
 
 def inputs(directory):
@@ -2551,12 +2553,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
-        assert APPENDS <= set(cases), APPENDS - set(cases)
+        assert DIFFERENT <= set(cases), DIFFERENT - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                if name in APPENDS:
+                if name in DIFFERENT:
                     assert expected[name, target] != actual, (name, target, "matches again")
                 else:
                     assert matches(expected[name, target], actual), (name, target)
