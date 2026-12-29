@@ -2326,6 +2326,10 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 the VM's own cell with itself and compares every byte. Then it plants a
 fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
 that no batch leaves a stale result.
+Run `python3 tests/compiler/prepare.py` to compare the
+[source records](source-build.md#preparing-source-in-g) that this VM makes
+with the C graph's. Give `--tree DIR ROOT` for the first differences of one
+program.
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
