@@ -36,6 +36,9 @@ garden halt -n studio/dev
 
 Use `dev` locally or `playbit/dev` on a hosted machine. The same CLI
 and MCP operations should work wherever the system offers them.
+Our first [hosted workload](#hosted-garden-for-development) is building
+and testing Garden itself. Start the guest boot and the remote client
+in parallel. Neither requires cross-machine Channels or account sync.
 
 Remote management and [direct Channels](#25-paths) can proceed
 independently. Two running programs can talk before a G program can
@@ -430,13 +433,101 @@ resource limits and meter use there. The guest can boot a root of its
 owner's choosing. Keep host size and billing independent of the memory
 share a supervisor grants one app.
 
+### Hosted Garden for development
+
+**Proposed, M6 and M14.** From a fresh checkout I choose `playbit/dev`,
+run `tests.hello.main`, see its output and exact Cell result, and inspect
+the machine from a second client. I write a value, halt the machine and
+read it after reboot. A second checkout can run a different foundation
+without touching my store. A local build still works offline.
+
+Use the same [boot composition](system.md#reusable-boot-media) everywhere.
+Start just the selected root with its required programs, assets and
+grants. A batch compiler needs its inputs. A managed test system needs
+the gateway. Neither needs Home, a desktop session, a personal Space
+or a mount of the developer's checkout.
+
+```mermaid
+flowchart LR
+    CLI["garden run • playbit/dev"] -->|authorized request| Host["EC2 parent • Firecracker"]
+    Host -->|selected foundation and root| A["Garden A • private store"]
+    Host -->|other selection| B["Garden B • private store"]
+    A -->|Cell result over agent stream| Host
+    Host -->|output and result| CLI
+    A -.->|verified reads| Cache["Optional public blob cache"]
+    B -.->|verified reads| Cache
+```
+
+**First host to test.** Run Firecracker on one Graviton EC2 parent with
+[Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
+Nitro runs the guests alongside the parent. Linux on the parent manages
+the VMs. Each guest boots Garden's own Linux kernel with the task mapping
+interface, Bedrock as PID 1 and the cell launcher. The parent owns
+placement, exclusive disk attachment, accounting, shutdown and cleanup.
+Keep provider credentials and machine provisioning outside the guest.
+
+Start with direct mode for our own jobs on a trusted parent. It can
+read and change guest memory. Before offering private customer workloads,
+decide who must trust the operator and test the required isolation,
+image verification and key delivery. Confidential mode has additional
+[guest kernel and device requirements](https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/getting-started.md).
+Give each new installation its own identity. Never bake keys into a template.
+
+As of December 2026, [Lambda MicroVMs](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images.html)
+default to Arm64 but build on a managed OS image. Reconsider them when
+we can boot our own kernel and initramfs. A direct Graviton AMI remains
+an option for dedicated machines. Defer another provider implementation
+until a workload needs it.
+
+**Measure capacity before buying more hosts.** Nitro reserves guest RAM
+up front and currently lacks [ballooning and snapshots](https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/comparison-with-kvm.md).
+Measure the smallest working allocation for each root, including startup
+peaks. Compare it with [one small local boot](measurements/hosted-builds.md).
+Count parent overhead, idle CPU and wakeups, time to first result, peak
+RAM, persistent bytes, simultaneous successful jobs and cost per completed
+batch including idle time, transfer and retries. Compare with the same
+roots on a Mac. A stopped instance gives back its compute allocation.
+Keep its store and selection. Automatic halt requires an explicit policy
+for work that tolerates restart. A halt loses live cells and connections.
+
+### Sharing large public inputs
+
+Two instances on one host use the same 33.5 GB [model](llm_plan.md).
+The goal is to store the immutable weights once while each instance
+keeps its own programs, conversations and writes. The host cache is
+optional. A cache hit grants no access, retention promise or boot approval.
+
+1. Establish the cost with two private stores. Compare a host cache of
+   verified public objects using [range reads](file_system.md#verified-public-range-reads)
+   and a single immutable, read-only backing shared by the guests.
+   Start with public test data. Keep private and writable data out.
+2. Reuse [blob identities and pins](blobs.md). The existing whole model
+   has a v1 Blob ID. A v2 range ID names a separate descriptor and must
+   come from a trusted publication. Keep the grant and verification in
+   each guest. Never mount another instance's store or add a model API.
+3. [First touch](file_system.md#first-touch-of-a-public-range) currently
+   commits fetched chunks in each guest. A proxy alone can save downloads
+   while still leaving one full copy per reader. Measure after both guests
+   scan **every** chunk. Count unique physical disk bytes, guest writes,
+   upstream bytes, RAM and cold and warm read times separately.
+4. Aim for just metadata and bounded working space per additional
+   reader. Account for all layers and show what scales per guest.
+   Reject corrupt bytes. Exercise concurrent fills, a missing origin,
+   eviction during a read, restart and removal of either instance.
+   Protect active readers and preserve promised offline access. Charge
+   logical retention independently of who else happens to cache a blob.
+
+Keep this experiment independent of the first hosted build. Retain a
+shared backing only if it saves enough storage to justify its lifetime
+and failure rules.
+
 ## 3) Steps
 
 ```mermaid
 flowchart LR
   M["Agent operations over a remote connection"] --> T["Two Macs"]
-  T --> H["Headless aarch64 host"]
-  H --> P["Hosted instances"]
+  H["Headless Garden on Graviton"] --> P["Hosted development instance"]
+  T --> P
   S0["0 · Channel rules"] --> S1["1 · A sender waits for room"]
   S1 --> S2["2 · A link on one instance"]
   S2 --> S3["3 · A link through the AP"]
@@ -456,6 +547,9 @@ building and `tests/hello` running.
 
 ### Management first
 
+Start 1–2 alongside 3. Join them in 4. Use one disposable parent with
+a cost limit and automatic teardown for the first cloud trial.
+
 1. **Exercise the agent protocol over a delayed stream.** Verify
    [targeted completion](m6.md#targeted-completion-and-live-inspection)
    and destination-side runs independently. Count turns and bytes on a
@@ -467,17 +561,24 @@ building and `tests/hello` running.
    reboot and read a persisted value. Refuse an unauthorized target.
    Check that `dev` on the laptop stays untouched. Use the two working
    implementations to decide what belongs in the shared host interface.
-3. **Boot headless on an aarch64 host.** Establish the actual image,
-   device, storage and shutdown requirements on a candidate host.
-   Boot a staged G root without graphics or a build service. Exercise
-   recovery without a gateway and distinguish a failed boot from a
-   running headless service. A Mac running offscreen alone cannot
-   establish that another host can run the image.
-4. **Offer hosted instances.** Repeat the two-Mac checks with a
+3. **Boot headless on Graviton.** Supply an EFI kernel and minimal
+   initramfs for the sandbox's Enclave Image File (EIF). Verify ACPI
+   discovery, console, entropy, virtio PCI and shutdown. Run G Hello
+   before adding the gateway.
+   Boot a staged G root twice against one disposable virtio block store.
+   Observe visits 1 and 2. Refuse a missing or ambiguous disk. Distinguish
+   a failed boot from a running service without an agent. Try vsock for
+   the existing agent stream before adding a network dependency.
+   Keep the [compiler's batch stream](source-build.md#building-outside-garden)
+   separate. A host can drive that boot directly while the CLI work proceeds.
+4. **Run our builds remotely.** Repeat the two-Mac checks with a
    hosted destination. Verify independent names, admission limits,
    exclusive boot, resize across halt, persistence, disposal and host
-   accounting. Check the previous good system still boots offline
-   after a failed update.
+   accounting. Run a [native batch](native_compiler_plan.md#shortening-the-development-cycle)
+   and compare outputs and test results. Use a fresh boot of the exact
+   candidate for kernel, Bedrock, recovery and cold-start tests. Check
+   the previous good system still boots offline after a failed update.
+   Leave Mac display and physical device tests on their actual targets.
 
 ### Boot media by target
 

@@ -166,45 +166,46 @@ def races(tmp):
     print(f"{killed} publishers killed, {hits} whole entries read, {misses} misses, {used(path) >> 10} of {budget >> 10} KiB")
 
 
-HOLDER = '''import subprocess, sys, time
+HOLDER = '''import sys, time
 sys.path.insert(0, "tools")
 from pathlib import Path
 from program_cache import Cache
-with Cache(Path(sys.argv[1])).turn(2) as turn:
-    child = subprocess.Popen(["sleep", "60"], pass_fds=turn, stdout=subprocess.DEVNULL)
-    print(child.pid, flush=True)
+with Cache(Path(sys.argv[1])).turn(int(sys.argv[2])):
+    print("holds", flush=True)
     time.sleep(60)
 '''
 
 
 def turns(tmp):
-    """The turn ends with its last holder, however that one ends."""
+    """The turn ends with its holder, however that ends."""
     path = tmp / "turns"
     path.mkdir(mode=0o700)
-    start = lambda: subprocess.Popen([sys.executable, "-B", "-c", HOLDER, path], cwd=ROOT, stdout=subprocess.PIPE, text=True)
-    first = start()
-    child = int(first.stdout.readline())
-    second = start()
+    start = lambda n: subprocess.Popen([sys.executable, "-B", "-c", HOLDER, path, str(n)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+
+    def stop(holder):
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()
+    first = start(2)
+    assert first.stdout.readline() == "holds\n"
+    second = start(2)
     assert "waits for another build" in second.stdout.readline()
+    # A build of one program waits for nobody.
+    one = start(1)
+    assert one.stdout.readline() == "holds\n"
+    stop(one)
     os.set_blocking(second.stdout.fileno(), False)
-    first.kill()  # its compiler VM may still run
-    first.wait()
     time.sleep(.5)
     assert not second.stdout.readline(), "two builds at once"
-    os.kill(child, signal.SIGKILL)
     os.set_blocking(second.stdout.fileno(), True)
-    last = int(second.stdout.readline())
-    second.kill()
-    second.wait()
-    # A build of one program waits for nobody.
-    with Cache(path).turn(1) as turn:
-        assert turn == ()
-    os.kill(last, signal.SIGKILL)
+    stop(first)
+    assert second.stdout.readline() == "holds\n"
+    stop(second)
 
     # Without a lock a build goes on, and its own error is its own.
     said = io.StringIO()
-    with redirect_stderr(said), Cache(tmp / "deleted").turn(2) as turn:
-        assert turn == ()
+    with redirect_stderr(said), Cache(tmp / "deleted").turn(2):
+        pass
     assert "without the shared programs" in said.getvalue()
     try:
         with Cache(path).turn(2):
@@ -227,18 +228,15 @@ class Tree:
     def write(self, name, text):
         (self.src / (name + ".g")).write_text(text)
 
-    def build(self, *names, inputs="_build/native", cache=True, status=0, during=None, after=None):
+    def build(self, *names, inputs="_build/native", cache=True, status=0, during=None):
         """Build here. Return how many programs a VM compiled."""
         count, compile_batch, here = [0], programs.compile_batch, os.environ["GARDEN_PROGRAM_CACHE"]
 
-        def counted(arguments, turn):
+        def counted(arguments):
             count[0] += len(arguments) - arguments.index("--jobs") - 2
             if during:
                 during()
-            result = compile_batch(arguments, turn)
-            if after:
-                after(Path(arguments[arguments.index("--out") + 1]))
-            return result
+            return compile_batch(arguments)
         arguments = ["programs.py", "--build", self.out, "--inputs", inputs, "--tree", self.src,
                      *(f"{name}.main={name}.bin" for name in names or ("plain", "note", "state"))]
         argv, sys.argv, programs.compile_batch = sys.argv, [str(a) for a in arguments], counted
@@ -347,17 +345,6 @@ def shared(tmp):
     assert one.build("plain", status=1) == 0 and len(os.listdir(cache.path)) == count + 1
     print("an edit during a build and a refused program: not shared")
 
-    # Nor is what was built of other source than lang read, as by a source
-    # freezer of another checkout.
-    one.write("plain", text % "freezer")
-
-    def other(out):
-        path = out / "plain.main.source"
-        assert path.read_text() == programs.sources(one.src, ["plain.main"])[0]
-        path.write_text("0" * 64)
-    assert one.build("plain", after=other) == 1 and len(os.listdir(cache.path)) == count + 1
-    assert one.build("plain") == 1 and len(os.listdir(cache.path)) == count + 2
-
     # A root that does not exist costs the others nothing.
     one.write("plain", text % "beside")
     assert one.build("plain", "gone", status=1) == 1 and b"beside" in one.read("plain")
@@ -373,7 +360,7 @@ def shared(tmp):
     one.write("plain", text % "deleted")
     one.write("note", NOTE % "Deleted.")
     assert one.build(during=lambda: shutil.rmtree(cache.path)) == 2 and one.build() == 0
-    print("a wrong freezer, a missing root and a lost cache: the rest is built")
+    print("a missing root and a lost cache: the rest is built")
 
     # Two trees at once with nothing in the cache: one VM.
     shutil.rmtree(cache.path)

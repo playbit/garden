@@ -52,7 +52,8 @@ def jobs():
 
 def toolchain(inputs):
     """Everything besides its source that decides a program's bytes. The
-    driver writes the request's header."""
+    driver reads the tree and writes the request's header, and the compiler's
+    /batch prepares the source."""
     if not (SEED / "seed.ok").exists():
         raise Failure("no compiler image: run gmake native-seed")
     # The VM boots the image. A make that ended before it leaves one with the
@@ -183,13 +184,8 @@ def build(programs, args, directory, cache, checker, steady):
         if why:
             print(f"{program.root}: {why}", file=sys.stderr)
             continue
-        # The compiler hashes what it is given. Were the source prepared from
-        # another reading of the tree than lang's, the key would be wrong.
-        known = checker and program.source == (directory / (program.root + ".source")).read_text()
-        if checker and program.key and not known:
-            print(f"{program.root}: lang and the source freezer disagree about its source: run gmake", file=sys.stderr)
-        program.publish(image, known and checker, BUILT)
-        if known:
+        program.publish(image, checker, BUILT)
+        if checker and program.key:
             images[program.key] = image
         failed -= 1
     cache.put(images)
@@ -217,7 +213,6 @@ def run():
         return stamp(args.tree) == before and toolchain(args.inputs) == tools
 
     for program, source in zip(programs, sources(args.tree, [p.root for p in programs])):
-        program.source = source
         program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
     cache = Cache.open()
     origins = (BUILT, SHARED) if cache.path else (BUILT,)
