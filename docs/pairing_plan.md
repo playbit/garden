@@ -230,7 +230,8 @@ Each is a change of its own with its own review.
    [`tests/home-two-macs.py`](running.md#projects-shared-between-two-macs) joins the
    peer ports of two installed Gardens over TCP and runs the whole story, with
    a power cut on each side. A connection held still for 12 seconds stands in for a
-   pulled cable. A small edit is on the other screen after
+   pulled cable. **Not tested:** a cable pulled by hand, which also ends the TCP
+   connection and can take the Mac's address away. A small edit is on the other screen after
    [about 110 ms](measurements/home-two-macs.md).
 2. **The handshake.** A G module with no network in it, test vectors made by an
    independent program, and two cells that pair. **Accept** the vectors. Then put a

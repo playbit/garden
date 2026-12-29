@@ -36,30 +36,32 @@ PORT = 53773
 
 
 def reach(role, here, there):
-    """One TCP connection between exactly these two addresses."""
+    """One TCP connection between exactly these two addresses, or None for
+    now. A pulled cable can take the address away until it is back."""
     sock = socket.socket()
-    if role == "call":
-        try:
-            sock.settimeout(1)
+    try:
+        sock.settimeout(1)
+        if role == "call":
             sock.bind((here, 0))
             sock.connect((there, PORT))
             return sock
-        except OSError:
-            sock.close()
-            time.sleep(.05)
-            return None
-    with sock as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((here, PORT))
-        listener.listen(1)
-        listener.settimeout(1)
-        try:
-            sock, peer = listener.accept()
-        except socket.timeout:
-            return None
+        with sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((here, PORT))
+            sock.listen(1)
+            far, peer = sock.accept()
         if peer[0] == there:
-            return sock
+            return far
+        far.close()
+    except OSError:
         sock.close()
+        time.sleep(.05)
+
+
+def orphan():
+    """End with whoever started this."""
+    if os.getppid() == 1:
+        sys.exit()
 
 
 def carry(guest, far):
@@ -68,7 +70,8 @@ def carry(guest, far):
     count = dict.fromkeys(ends, 0)
     try:
         while True:
-            for source in select.select(list(ends), [], [])[0]:
+            orphan()
+            for source in select.select(list(ends), [], [], 1)[0]:
                 data = source.recv(65536)
                 if not data:
                     return count[guest], count[far]
@@ -84,6 +87,7 @@ def cable(role, here, there, port):
     out only with the Garden here in hand, so the other end's bytes always
     have somewhere to go."""
     while True:
+        orphan()
         with socket.socket(socket.AF_UNIX) as guest:
             try:
                 guest.connect(port)
@@ -92,6 +96,7 @@ def cable(role, here, there, port):
                 continue
             far = None
             while far is None:
+                orphan()
                 far = reach(role, here, there)
             with far:
                 far.settimeout(None)
@@ -200,7 +205,10 @@ def serve(who, shots, package):
     """Answer one line of JSON with another until the other end goes away."""
     out = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
-    signal.signal(signal.SIGHUP, lambda *_: sys.exit(1))
+    for end in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(end, lambda *_: sys.exit(1))
+    for old in Path(shots).glob(f"*-{who}.png") if shots else ():
+        old.unlink()
     with tempfile.TemporaryDirectory(prefix="garden-two-macs-") as directory:
         profile = Path(directory)
         garden = Here(profile, Path(shots) if shots else None, who)
@@ -324,11 +332,11 @@ def measure(anna, ben, version, text, count):
             garden.edit_file(version)
         rows = {}
         for writer, reader, sign in ((anna, ben, 1), (ben, anna, -1)):
-            # Put the caret after a digit at the end of the text.
+            # Put the caret after a letter at the end of the text.
             if writer is anna:
-                writer.replace(f'fn greeting -> str = "{text}"', text.split()[-1], text.split()[-1] + " 0")
+                writer.replace(f'fn greeting -> str = "{text}"', text.split()[-1], text.split()[-1] + " n")
             else:
-                writer.replace(f'fn greeting -> str = "{text} {count % 10}"', str(count % 10), str((count + 5) % 10))
+                writer.replace(f'fn greeting -> str = "{text} {count % 10}"', str(count % 10), "n")
             took = []
             for i in range(1, count + 1):
                 time.sleep(1)
@@ -366,6 +374,8 @@ def main():
     parser.add_argument("--edits", type=int, default=20)
     parser.add_argument("--measure", action="store_true", help="only share a project, then time the edits")
     args = parser.parse_args()
+    if args.edits < 2:
+        parser.error("--edits: at least 2, since the first is told apart")
     anna, ben = gardens = [Far(place, who, args) for place, who in ((args.anna, "anna"), (args.ben, "ben"))]
     try:
         for garden in gardens:

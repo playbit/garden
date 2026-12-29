@@ -120,9 +120,11 @@ class Desktop:
             for c in text[i:i + 4]:
                 code, shift = CODES[c]
                 events += ["key 42 down"] * shift + [f"key {code} down", f"key {code} up"] + ["key 42 up"] * shift
+            typed = text[:i + 4]
+            before = self("tree").count(typed)
             self("input", *events)
             if i + 4 < len(text):
-                self.see(re.escape(text[:i + 4].rstrip()))
+                wait(lambda: self("tree").count(typed) > before, "what was typed: " + typed)
 
     def replace(self, line, word, text):
         """Double-click a word in the front editor and type over it. A line is
