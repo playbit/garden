@@ -321,8 +321,8 @@ binary against the checked program, as Source does.
 
 The image has seven entries: `/init`, `/cell`, `/first`, `/batch`, `/dev`,
 `/dev/console` and `/proc`. The disk is an empty sparse file for each run. There is no network,
-shared directory, store, key, build grant or resource catalog. No G
-application is an input, and neither are the generated `sys.platform`
+shared directory, store, key, build grant or resource catalog. The retained
+compiler is the only G program among the inputs. Not among them are the generated `sys.platform`
 and `src/c` files that a full image adds to the source tree.
 
 | Part | Built from | Still uses C for |
@@ -332,19 +332,103 @@ and `src/c` files that a full image adds to the source tree.
 | `/init`, Bedrock | [`bedrock/`](../bedrock/main.c), [`dhcp.c`](../linux/dhcp.c), `lib/sha256.c`, `lib/ostore.c` | All of it, with assembly |
 | `/cell`, the launcher | [`linux/cell/`](../linux/cell/) | All of it, with assembly |
 | `/first`, init | [`apps/init.c`](../apps/init.c) | All of it. It passes the peer port to the batch cell. |
-| `/batch`, compiler and parent | [`batch.g`](../tools/compiler/batch.g), [`sys.compiler`](../src/sys/compiler/) | Emitted C, Clang and LLD. This is the only G program built that way. |
-| Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them. `/batch` itself has the runtime alone. |
+| `/batch`, compiler and parent | [`batch.g`](../tools/compiler/batch.g), [`sys.compiler`](../src/sys/compiler/) | Nothing of its own. The [retained seed](#the-retained-seed) compiles it. |
+| Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them, `/batch` too. |
 | Bootstrap runtime page | [`cell/runtime/mem.c`](../cell/runtime/mem.c) | All of it. It goes into every program. |
 | Target descriptor | [`target.c`](../lang/native/target.c) | 34 bytes of constants |
-| Host `lang` | [`lang/`](../lang/) | All of it. Emits `/batch`. |
 | `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Imports the tree and writes source closures. |
 | Host tests | Tests of `bedrock/` and `lib/` that these parts wait for | All of them. None is in the image. |
 
-The seed's own cell needs C only once. `/batch` built by the seed
-compiles itself again to the same bytes, and gives the same programs as
-the seed built through C. Run
-[`tests/compiler/batch.py`](../tests/compiler/batch.py) to check that
-along with faults, hangs, refusals and a killed VM.
+Run [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check the
+image along with faults, hangs, refusals and a killed VM.
+
+### The retained seed
+
+The compiler is written in G, so a clean checkout needs a compiler
+to begin with. [`tools/compiler/package`](../tools/compiler/package) pins one
+by SHA-256. It is the `image.cpio` of an earlier checkout, 2.8 MB, with a
+`/batch` that compiled itself to the same bytes. The build boots that
+image to compile this checkout's `batch.main`, puts the result in this
+checkout's image, and uses that for every other program.
+
+```mermaid
+flowchart LR
+    P["package: url, sha256"] --> V{"digest matches?"}
+    A["blob cache or blob.garden"] --> V
+    V -->|no| X["stop"]
+    V -->|yes| R["retained image: its Bedrock, its compiler"]
+    S["this checkout's compiler source, runtime and objects"] --> R
+    R -->|batch.main| I["this checkout's image: its Bedrock, its compiler"]
+    I --> G["Hello, Home, every program"]
+```
+
+The pin covers the whole image because a compiler binary runs only on
+the foundation it was built for. Bedrock refuses a binary linked
+against another runtime page, and that page changes with its source and
+with the version of Clang. With its own Bedrock the seed runs whatever
+this checkout does to the ABI. What it shares with the checkout is the kernel, the
+runner's boot line, the framing between `batch.g` and `native-build.py`,
+the frozen records and target inputs, and the language.
+
+An edit of the compiler costs one build by the seed. An edit of any
+other program costs none. `batch.bin` keeps its time when its bytes stay
+the same, so the programs it built stay too. A person's edit is
+compiled once. It is not rebuilt with itself until it becomes a seed.
+
+**When the seed cannot be used** the build stops and keeps the compiler it had.
+It never falls back to C. [`tests/compiler/seed.py`](../tests/compiler/seed.py)
+causes each of these:
+
+| Cause | What the build says |
+|---|---|
+| Not in the cache and no network | `cannot get the compiler seed` and its digest |
+| Other bytes than the pin names | The two digests, or `is not the seed` for a damaged local file |
+| A `/batch` that its Bedrock refuses | Bedrock's reason |
+| Another framing | `the compiler image speaks another protocol` |
+| A language or binary format it does not know | The compiler's diagnostic for `batch.main` |
+
+**Offline.** `GARDEN_BLOB_CACHE` names a directory that holds each pinned
+download under its SHA-256. Build once with it on a connected Mac and take the
+directory along with the checkout. `gmake native-seed` then needs the
+seed, [Linux](../linux/package) and [Dawn](../deps/dawn/package) from it, and
+Homebrew's LLVM and lld on the Mac. Keep the directory of a release for as
+long as someone may want to rebuild it.
+
+**Advancing the pin** is a change of its own. Do it when the compiler should
+be built with something newer, not for each edit.
+
+1. On a commit of main, run `python3 tools/compiler/release.py`. It
+   rebuilds the compiler with itself until the bytes repeat, keeps the
+   image in `_build/deps` and writes the pin.
+2. Run `gmake native-seed`, `python3 tests/compiler/seed.py --rebuild`,
+   `python3 tests/compiler/batch.py` and the
+   [native compiler suites](running.md#native-g-compiler).
+3. Publish the image at the address in the pin, and commit the pin. The
+   review of that commit is the approval. A second person or
+   Mac can repeat step 1 at `revision` with the same Clang and LLD and compare the digest.
+
+Published seeds stay. To go back, restore the earlier pin. The pin's
+own history in git is the list of seeds, and `package` at a seed's
+`revision` names the seed before it. The first one was
+[built through C](measurements/retained-seed.md).
+
+**A change the seed cannot follow** goes in steps, so that some seed can
+always compile the checkout.
+
+- *New syntax.* Teach the compiler to read it in a change that does not use
+  it yet. Advance the pin to that. Then use it in the compiler's own sources.
+- *Binary format, a renamed word, frozen records or target inputs.* Keep the
+  foundation and all other sources as they were, change only the compiler
+  and run `gmake native-seed`. That compiler still runs there and already
+  reads and writes the new form, so it can no longer rebuild itself there. Pin its
+  `image.cpio` as it is, from a commit that stays reachable. The complete
+  change builds with that seed. Advance the pin once it has landed.
+- *Framing, boot line or kernel.* Make the new driver or kernel work with
+  the old seed, advance the pin, then remove what only the old seed used.
+
+An edit of the ABI or the runtime that leaves these alone needs nothing.
+[Trials](measurements/retained-seed.md#incompatible-changes) went through such
+an edit, a new header layout and a renamed word.
 
 ## Selecting the compiler
 
