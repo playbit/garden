@@ -368,11 +368,15 @@ fn live -> int = {
 -- either. Nothing goes past what is kept.
 fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
   var went = false
-  if k != own || kept == 0 then went = select {
-    send t bytes ok => ok
-    default => false
+  var closed = false
+  if k != own || kept == 0 then select {
+    send t bytes ok => {
+      went = ok
+      closed = !ok
+    }
+    default => { }
   }
-  if k == own && !went then went = keep bytes
+  if k == own && !went && !closed then went = keep bytes
   c.txs[k] = Some t
   went
 }
@@ -384,8 +388,9 @@ fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
 -- to it could leave both asleep. So what its channel has no room for
 -- waits here, in order, and a coroutine of the compositor's sends it on
 -- (deliver). Meanwhile the compositor reads no input (sys.desktop.hold),
--- so what waits is what one turn read and what the frames since have to
--- say: far less than KEPT.
+-- so what waits is what one turn read, the answers to what the window
+-- asked and what the frames since have to say. Past KEPT a message is
+-- lost, as to a full queue.
 const KEPT int = 256
 
 -- A message: the longest the compositor sends, a composition, is 224 bytes.
@@ -411,13 +416,16 @@ fn keep bytes Msg -> bool = {
 
 -- Sends what is kept on tx, the window's channel, oldest first, waiting
 -- for each. When nothing is kept it says so on taken, and waits for rung.
+-- A window that has closed its end takes nothing: what waits for it is
+-- dropped, so that its input is read again.
 fn deliver tx wchan Msg, rung rchan bool, taken wchan bool -> int = {
   loop {
     while kept > 0 {
       let m = copy letters[keptfirst].bytes[0..letters[keptfirst].len]
-      if !send tx m then return 0
-      keptfirst = (keptfirst + 1) % KEPT
-      kept = kept - 1
+      if send tx m then {
+        keptfirst = (keptfirst + 1) % KEPT
+        kept = kept - 1
+      } else kept = 0
     }
     select {
       send taken true _ => { }

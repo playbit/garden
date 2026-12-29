@@ -624,9 +624,9 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 
 -- What the pointer and the keys ask of the window of this cell, beside its
 -- messages. It is waited for no more than they are (std.scene.host.offer):
--- a pick its channel has no room for is refused, or, one that ends a
--- gesture or leaves fullscreen (mustpick), waits here for a coroutine to
--- send it on. One record asks for two such at most, and no more records are
+-- a pick its channel has no room for is refused, or, one that mustpick
+-- sends (a swipe's lift or abort, the sky opened or dismissed,
+-- Control-Escape), waits here for a coroutine to send it on. One record asks for two such at most, and no more records are
 -- read while one waits (hold).
 const PICKS int = 4
 
@@ -659,9 +659,10 @@ fn mustpick c ref Caps, p Pick = {
 fn deliverpicks tx wchan Pick, rung rchan bool, taken wchan bool -> int = {
   loop {
     while pickskept > 0 {
-      if !send tx keptpicks[pickfirst] then return 0
-      pickfirst = (pickfirst + 1) % PICKS
-      pickskept = pickskept - 1
+      if send tx keptpicks[pickfirst] then {
+        pickfirst = (pickfirst + 1) % PICKS
+        pickskept = pickskept - 1
+      } else pickskept = 0
     }
     select {
       send taken true _ => { }

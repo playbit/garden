@@ -24,9 +24,10 @@ const PRESSES int = 24
 
 type Alts = rec heard int
 
--- The script presses Alt while the window sleeps, and then, the window
--- having read those, Control-Escape while it sleeps again. Control-Escape
--- is a pick while a window of Home's is fullscreen.
+-- The script presses Alt while the window sleeps. The window then asks
+-- again before it reads those, so replies and input wait for it together.
+-- Last the script presses Control-Escape, a pick while a window of Home's
+-- is fullscreen, while it sleeps again.
 fn main display cap Mailbox = {
   let start = monotime ()
   let ready, init = std.mailbox.split std.scene.host.Boot display
@@ -41,12 +42,8 @@ fn main display cap Mailbox = {
   ask (clone out) (clone inbox) (ref alts)
   print "own_window: replies ok\n"
   select { until (start + 4000000000) => { } }
-  while alts.heard < 2 * ALTS {
-    select {
-      recv inbox m => { let _ = message (try m) (ref alts) }
-      until (start + 7000000000) => { panic "own_window: FAILED: some presses of Alt never came\n" }
-    }
-  }
+  ask (clone out) (clone inbox) (ref alts)
+  while alts.heard < 2 * ALTS { let _ = message (next (clone inbox)) (ref alts) }
   print "own_window: input ok\n"
   select { until (start + 8000000000) => { } }
   ask (clone out) (clone inbox) (ref alts)
@@ -60,7 +57,13 @@ fn main display cap Mailbox = {
 fn ask out wchan std.scene.Msg, inbox rchan std.scene.Msg, alts ref Alts = {
   for _ in 0..ASKS { try send out (encode std.scene.Up { kind = std.scene.MsgInfo }) }
   var replies = 0
-  while replies < ASKS { if message (try recv inbox) alts then replies = replies + 1 }
+  while replies < ASKS { if message (next (clone inbox)) alts then replies = replies + 1 }
+}
+
+-- The window's next message, which a compositor that lost it never sends.
+fn next inbox rchan std.scene.Msg -> std.scene.Msg = select {
+  recv inbox m => try m
+  until (monotime () + 3000000000) => panic "own_window: FAILED: a message never came\n"
 }
 
 -- One message of the window's: whether it is a reply with the window's
