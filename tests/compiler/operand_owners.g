@@ -2,9 +2,11 @@
 -- run: left a construction closed, a spawn closed, a turn closed, a try closed
 -- run: replaced from a late field closed, in a loop closed closed, kept 3 open
 -- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
+-- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
+type Loose = rec tx wchan int, n int
 type Name = rec text str, n int
 type Held = rec tx wchan int, name Name, n int
 
@@ -167,9 +169,52 @@ fn headers = {
   print " " (state was_e) "\n"
 }
 
+-- A handle whose address was taken lives in memory. One that was dropped
+-- or moved is still there when its binding gets a new one.
+fn see tx ref wchan int = { print "" }
+fn after_drop a wchan int, b wchan int = {
+  var tx = a
+  see (ref tx)
+  drop tx
+  tx = b
+  see (ref tx)
+}
+fn after_move a wchan int, b wchan int = {
+  var tx = a
+  see (ref tx)
+  let pair = Loose { tx, 1 }
+  tx = b
+  see (ref tx)
+  assert pair.n == 1
+}
+fn each_turn a wchan int, bs rchan wchan int = {
+  var tx = a
+  see (ref tx)
+  drop tx
+  for b in bs { tx = b }
+  see (ref tx)
+}
+fn assigned = {
+  let a, was_a = channel int 1
+  let b, was_b = channel int 1
+  let c, was_c = channel int 1
+  let d, was_d = channel int 1
+  let e, was_e = channel int 1
+  let g, was_g = channel int 1
+  try send a 1
+  after_drop a b
+  print "assigned after a drop " (state was_a) " " (state was_b)
+  try send c 1
+  after_move c d
+  print ", after a move " (state was_c) " " (state was_d)
+  each_turn e (one g)
+  print ", in a loop " (state was_e) " " (state was_g) "\n"
+}
+
 fn main = {
   replace ()
   leave ()
   swap ()
   headers ()
+  assigned ()
 }

@@ -4700,8 +4700,11 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     }
     if (endpoint item || cap_handle item) && f.values[s.path.slots[local]].ty == PTR then {
       let addr = s.path.slots[local]
-      if !release_value f s imports tree t item addr then return "handle release capacity"
+      let live = s.path.slots[local + input.LOCALS]
+      let owned = live != 0 && f.values[live].ty == BOOL
+      if !(if owned then release_fields f s imports tree t local addr live else release_value f s imports tree t item addr) then return "handle release capacity"
       aggregate.store_value f s addr value
+      if owned then retain f s imports local item.plain
       return ""
     }
     if target.kind == types.Ref && stack_record t item then {
