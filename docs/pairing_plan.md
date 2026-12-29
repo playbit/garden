@@ -1,9 +1,9 @@
 # Pairing two Gardens
 
 Plan for [milestone 13](project.md#6-milestones-after-m0). Nothing here is
-built. Home can already [share a project](home.md) with the Garden at the
+in Garden yet. Home can already [share a project](home.md) with the Garden at the
 other end of [one link](kvts.md#projects-on-one-port). That link is a
-developer's command on one Mac, and neither end can tell who the other is.
+developer's command, and neither end can tell who the other is.
 This plan replaces it with something two people can do on two Macs.
 
 ## What a person does
@@ -226,13 +226,12 @@ are, and a paired project must never be shown as one with members.
 
 Each is a change of its own with its own review.
 
-1. **Two Macs by hand.** No product code. Two installed Gardens on two Macs, their
-   peer ports joined over TCP. The cable test's
-   [helper](../tools/sharing/direct-link.py) boots a program of its own and stops
-   after a minute, so this needs a small one that joins again after a cut, and a
-   way for [`tests/home-link.py`](../tests/home-link.py) to drive a Garden on another
-   Mac. Time a small edit until the other Home can show it. **Accept** the whole
-   story, with the cable pulled and a power cut on each side.
+1. **Two Macs by hand. Done**, with no product code.
+   [`tests/home-two-macs.py`](running.md#projects-shared-between-two-macs) joins the
+   peer ports of two installed Gardens over TCP and runs the whole story, with
+   a power cut on each side. A connection held still for 12 seconds stands in for a
+   pulled cable. A small edit is on the other screen after
+   [about 110 ms](measurements/home-two-macs.md).
 2. **The handshake.** A G module with no network in it, test vectors made by an
    independent program, and two cells that pair. **Accept** the vectors. Then put a
    program in the middle that swaps keys, repeats an old conversation, cuts and
