@@ -1344,10 +1344,10 @@ flowchart LR
 ### Marks of other devices (GRDNFAR1)
 
 A record from a peer is stored as its author wrote it, request ID included.
-Two devices can use one request ID, as two copies of a disk do that both
-retry the same request. Both saves then stand in both journals. A receipt
-answers only for the saves of its own device, on this mount or an earlier one.
-So the service marks each mount of another device. The mark is one record:
+Two devices can use one request ID. Both saves then stand in both journals.
+A receipt answers only for the saves of its own device, on this mount or an
+earlier one. So the service marks each mount of another device. The mark is
+one record:
 
 | Offset | Bytes | Contents |
 | --- | ---: | --- |
@@ -1360,7 +1360,16 @@ the other way around. An epoch that already has records here gets no mark, since
 a device's own saves can come back to it from a peer. Epochs without a mark
 count as this device's. On a disk from before the marks those include the
 other mounts it had heard from. On a copy of a disk whose mount was still
-running they include what that mount saves later.
+running they include what that mount saves later. A disk put back to an older
+copy of itself has no records of its later mounts, so when those come back from
+a peer they count as another device's and have no receipts.
+
+The marks are read once, as the journal is replayed. One that can't be read
+fails the mount, as a record does.
+
+Marks don't make a copied disk a second device. If two copies both retry the
+request that makes a file, they also choose one File ID, and each refuses the
+other's birth. A copy needs a File ID range of its own.
 
 Admission of a peer's record and replay don't look at request IDs. An earlier
 service doesn't read the marks and refuses to mount a journal in which two

@@ -1635,7 +1635,7 @@ static struct command command_of(struct replica* r, const struct op* o) {
         .b = o->arg[1],
         .c = o->arg[o->kind == FINISH ? 1 : 2],
         .number = ++r->number
-    }; /* devices use the same request IDs, as copies of one disk can */
+    }; /* devices use the same request IDs */
     if (o->kind == FORK || o->kind == PIN)
         put_revision(&c, &registers[o->arg[1]]);
     if (o->kind == PUBLISH) {

@@ -1,4 +1,4 @@
--- The other writer uses the same request IDs, as two copies of a disk can.
+-- The other writer uses the same request IDs.
 fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var t = fs_namespace.delegated (ref root) 100

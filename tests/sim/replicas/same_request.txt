@@ -1,4 +1,4 @@
-# Two copies of one disk use the same request IDs. Device 1 has device 0's
+# Two devices use the same request IDs. Device 1 has device 0's
 # save when it makes its own first request, after a restart. That one must
 # write a save, and each device then takes the other's.
 0 save Main a 2

@@ -303,5 +303,6 @@ fn replay k std.fs.Digest, size int, magic str -> std.fs.Status = {
     if read != fs.Ok then return read
   }
   let result = admit k size { } packet
-  if result == fs.Missing then fs.Damaged else result
+  if result != fs.Ok then return if result == fs.Missing then fs.Damaged else result
+  peer.recall history[history.len - 1].stamp.epoch
 }
