@@ -1385,8 +1385,9 @@ const SEQUENCE_DATA u32 = 0x40000000
 
 const BORROW_HANDLE u32 = 0x20000000
 
--- An argument's new value that lowers to a place is copied to a stack of the
--- statement's, whose number is in the low bits, as soon as it is evaluated.
+-- A value that lowers to a place is copied to the stack in the low bits as
+-- soon as it is evaluated: a new value for an argument, or a sequence that a
+-- branch or return gives to a binding.
 const SETTLED_VALUE u32 = 0x10000000
 
 fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u32 = {
@@ -1964,8 +1965,7 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
 
 -- A type application can itself look like a call. Only the last
 -- operand of map and decode is evaluated. A block lends the header of
--- the buffer it ends in, unless a field or element is read from it. One that
--- gives a slice takes the bytes and length from the header itself.
+-- the buffer it ends in, unless a field or element is read from it.
 fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, fields slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, id int, n parse.Node, op int, projected bool, next_arm int, param_end int, statement_end int -> u32, str = {
   var arg = if n.kind == parse.Construct || n.kind == parse.Multi || n.kind == parse.Await then n.a else n.b
   if n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] == 0 && (op == input.MEM_MAP || lex.same (types.spelling tree tree.nodes[int n.a]) "decode") then {
@@ -1978,6 +1978,7 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
     let field = tree.nodes[int arg]
     let child = if n.kind == parse.Construct && field.kind == parse.Named then field.a else arg
     let tail = n.kind == parse.Block && field.next == 0
+    -- schedule_tail takes a slice's bytes and length from the header.
     let viewed = tail && (record.kind == types.View || record.kind == types.Slice)
     if (op == input.PRINT || held || n.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int n.a]) "push") && tree.nodes[int child].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int child].token].kind == lex.Copy && instance.stack_sequence (instance.outer t inferred[int child]).kind then {
       targets[int child] = TEMPORARY
@@ -3752,8 +3753,7 @@ fn read_sequence f ref Func, s ref Builder, tree ref types.Source, t ref types.T
   ""
 }
 
--- Each named arm initializes the binding's stack, even when the
--- header comes from an option payload or a global.
+-- The header can be of an option's payload or a global.
 fn copy_choice f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, home int, header int -> str = {
   if home > input.STACKS then return "unsupported sequence choice"
   if split_buffer t item then {
@@ -3796,7 +3796,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
   let address = writes.len != 0 && writes[int id] & ADDRESS != 0
-  let choice = if address then int (writes[int id] & ADDRESS - 1) else 0
   let ty = representation t value
   let slot = tree.refs[int n.token]
   if owned_array t (instance.outer t value) then {
@@ -3938,8 +3937,9 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       return ""
     }
     if targets.len != 0 && targets[int id] == instance.NARROWED then {
-      if choice != 0 && sequence_payload t item then {
-        return copy_choice f s imports t item choice (aggregate.address f s s.path.slots[local] 8)
+      if address && sequence_payload t item then {
+        put s (aggregate.address f s s.path.slots[local] 8)
+        return ""
       }
       if item.kind == types.Array && (instance.outer t item.a).kind == types.Byte then {
         let header = aggregate.address f s s.path.slots[local] 8
@@ -3950,8 +3950,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
             return ""
           }
         }
-        if address then put s header else return read_sequence f s tree t id stack writes header
-        return ""
+        return read_sequence f s tree t id stack writes header
       }
       if !input.scalar ty && (int item.plain >= t.layouts.len || !inline_value t item) then return "unsupported narrowed value"
       let offset = if input.scalar ty then input.width ty / 8 else int t.layouts[int item.plain].alignment
@@ -3959,7 +3958,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       if input.scalar ty then put s (aggregate.read f s addr ty) else return inline_result f s imports targets tree stack t item addr false
       return ""
     }
-    if choice != 0 && instance.stack_sequence item.kind then return copy_choice f s imports t item choice s.path.slots[local]
     if (address && !lends_view t stack || discarded && instance.stack_sequence (instance.through t value).kind) && counted (instance.through t value).kind then {
       put s s.path.slots[local]
     } else if instance.stack_sequence item.kind || sequence_ref t item then {
@@ -4022,7 +4020,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
       let item = instance.outer t value
       if stack_record t item then put s (aggregate.read f s base PTR) else if instance.stack_sequence item.kind then {
         let header = aggregate.read f s base PTR
-        if choice != 0 then return copy_choice f s imports t item choice header
         if address || discarded then put s header else return read_sequence f s tree t id stack writes header
       } else if optional_handle t item then {
         if writes[int id] != BORROW_HANDLE then {
@@ -7833,7 +7830,8 @@ fn nested_owner t ref types.Table, item types.Type -> bool = item.kind == types.
 -- Collect sequence results of blocks and branches in reverse evaluation
 -- order. All of its calls copy to the same binding before leaving
 -- the arm, so later calls cannot overwrite the selected sequence.
--- A field is copied there once it is evaluated (settle_value).
+-- A call, a copy or a buffer is built there. Any other value is copied there
+-- once it is evaluated (settle_value).
 -- An arm that leaves control flow never initializes the binding.
 -- An inlined call can end at a return, which then initializes it.
 fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
@@ -7868,10 +7866,6 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
     let a = Write { lend_home tree targets arms[i].node home, home }
     if (instance.outer t inferred[int arms[i].node]).kind == types.Never then continue
     let leaf = types.operand tree a.node
-    if leaf.kind == parse.Name then {
-      push writes Write { a.node, home | ADDRESS }
-      continue
-    }
     if leaf.kind == parse.Prefix && tree.input.tokens[int leaf.token].kind == lex.Copy then {
       targets[int a.node] = home
       continue
