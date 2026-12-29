@@ -11,6 +11,9 @@ by then has neither file. Nothing here falls back to C.
 
 --inputs names the target: target.bin, guest/sdk and linker/runtime.bin. A
 .bin is what the compiler returned. The caller admits it.
+
+--connect gives the peer socket of a VM that runs the compiler image
+elsewhere, such as host/firecracker/run.py's. Whoever booted it judges its end.
 """
 import argparse
 import os
@@ -129,6 +132,13 @@ class Batch:
         bytes, and that guest never gets further (docs/vzrun.md 8). It has
         done nothing yet, so start another."""
         args = self.args
+        if args.connect:
+            peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            peer.settimeout(60)
+            peer.connect(str(args.connect))
+            if receive(peer, 1) != b"R":
+                raise Failure("the compiler image speaks another protocol than this driver")
+            return peer
         for left in reversed(range(STARTS)):
             path = f"{tmp}/peer{left}"
             self.vm = subprocess.Popen(
@@ -209,6 +219,8 @@ class Batch:
                         return
                     with self.start(tmp, disk, log) as peer:
                         self.exchange(peer, freezer)
+                        if args.connect:
+                            return
                         if self.vm.wait(timeout=60) != 0:
                             raise Failure(f"the VM ended with status {self.vm.returncode}")
                     log.seek(0)
@@ -243,6 +255,7 @@ def main():
     parser.add_argument("--memory", type=int, help="the VM's MiB, 2048 for each job if not given")
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
     parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
+    parser.add_argument("--connect", type=Path, help="the peer socket of a VM that is already running")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
     args = parser.parse_args()
@@ -261,7 +274,7 @@ def main():
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
-        if not args.image and not (SEED / "seed.ok").exists():
+        if not args.connect and not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
         args.image = args.image or SEED / "image.cpio"
         # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.
