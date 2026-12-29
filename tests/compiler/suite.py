@@ -129,7 +129,7 @@ def tasks():
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
-    for name in ("nested_drop",):
+    for name in ("nested_drop", "stack_sizes"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")

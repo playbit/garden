@@ -1830,10 +1830,11 @@ array queue from crowding out a later local-only queue. A transferable
 queue whose buffer does not fit its arena starts in Bedrock.
 Programs that receive Input events reserve an additional 256 entries
 for that queue (62 KiB including entry headers). Exhaustion ends the
-cell. Native G runs the entry on the cell's machine stack. Each spawned
-task slot [takes a machine stack](../lang/native/coro.c) on first use
-and reuses it across generations. The [compiler](../src/sys/compiler/program.g)
-uses the largest required task size in the program. The C backend keeps
+cell. Native G runs the entry on the cell's machine stack. Each coroutine
+[takes a machine stack](../lang/native/coro.c) of the size that the
+[compiler](../src/sys/compiler/program.g) finds its function needs, with
+everything it calls. The stack of a coroutine that ended is kept for the
+next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
 stack or frame ends the cell.
 
