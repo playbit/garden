@@ -530,7 +530,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("spawn_count:"):
         starts = ("fred", "fred", "spawn_count", 4, 4, 4, 4)
     if expected[-1].startswith("upgraded row:"):
-        starts = ("reader",)
+        starts = ("reader",)  # its reply is a last send, as in LAST_SEND
     if starts:
         seen = []
         live = {}
@@ -578,7 +578,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                 elif expected[0].startswith("actors:") and i == 2:
                     assert end[2] is None, text
                     lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif starts == ("reader",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text
@@ -591,7 +591,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts == ("vault",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
+        if starts in (("vault",), ("reader",)) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
