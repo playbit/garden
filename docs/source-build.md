@@ -339,37 +339,52 @@ does.
 
 ### What determines a result
 
-A cache or another machine may reuse a `ROOT.bin` if all of these are the same:
+The same files under the tree and the same tools give the same bytes. The path
+of the tree, the other roots and their order, `--jobs` and `--deadline` do not
+matter. The bytes behind an asset ID are no input. The build never reads them.
+
+A cache can look further. A `ROOT.bin` can stand in for a new build if all of
+these are the same:
 
 | Input | Compare | Why |
 |---|---|---|
 | The program | The first line that `lang check src ROOT FILE` writes: code hash and boot type | Covers the definitions it reaches, its asset IDs and every `sourceof` hash |
 | Programs it starts | The other lines, one for each | The code hash covers them too. The caller has to have them. |
-| The compiler | `batch.bin` | It knows the prelude's printers by their source hash |
+| The compiler | `batch.bin`, built from this checkout | It knows the prelude's printers by their source hash |
 | The target | `target.bin`, `linker/runtime.bin` | The page's digest is in the binary |
 | The objects | `guest/sdk`, all bytes in their order | Two objects swapped give another binary |
 
-These change nothing: where the tree is, the other roots and their order,
-`--jobs`, definitions the program does not reach, and comments or names of
-locals and fields. A comment does count where `sourceof` names something that reaches it.
-The bytes behind an asset ID are no input. The build never reads them.
+**It is an equivalent program, not always the same bytes.** The code hash
+[leaves out](lang.md#the-two-hashes) which of two equal definitions a program uses, and the
+name of a type that it persists. The compiler emits code for each of the two,
+and stores the name for the warning about data it drops. So check a cached
+binary against the digest noted when it was built, not against a new build. To
+compare two builders, give them the same files.
+
+The code hash also leaves out comments, the names of locals and fields, and
+definitions the program does not reach. They count where the program keeps
+them: all the text of what `sourceof` names, comments included, and the field
+names of a persisted type.
+
+**The compiler has to be from this checkout.** With an older one, a comment
+changed in a prelude printer leaves every compared input the same, but a program
+that uses the printer is refused with `unsupported prelude printer`.
 
 **A diagnostic has no identity.** `lang check` gives none for a refused
-program. Compile it again. Three more things to know about `ROOT.err`:
+program. Compile it again. Two more things to know about `ROOT.err`:
 
-- A tree that does not parse, a duplicate name or a bad blob ID refuses every
-  root, whichever file it is in. `lang check` refuses them all too.
+- A tree that does not parse, a duplicate name, a bad blob ID or a file name
+  that is no namespace refuses every root, whichever file it is in.
+  `lang check` refuses them all too. Such a report can hold the tree's path.
 - `the compiler cell passed its deadline`, `faulted`, `could not start` and
   `ended without a result` describe the run. Never keep them.
-- A compiler refuses to print with a prelude whose printers have other source
-  than the ones it was built with, even if only a comment differs. Build it
-  from the same checkout as the programs.
 
-[`tests/compiler/edit.py`](../tests/compiler/edit.py) builds ten small
+[`tests/compiler/edit.py`](../tests/compiler/edit.py) builds twelve small
 programs before and after one edit and checks what the edit, another place,
 job count, deadline, order of roots and order of objects do to each result.
-With `--out DIR` it keeps both trees, the results and the digest of every
-input and output for another builder to reproduce.
+Two of them keep their identity and get other bytes. With `--out DIR` it keeps
+both trees, the results and the digest of every input and output for another
+builder to reproduce.
 
 ### What the seed is made of
 

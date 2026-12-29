@@ -31,6 +31,14 @@ fn next n int -> int = n + 1
 -- The first form.
 fn form n int -> int = n
 
+-- Two types that differ only in name.
+type Pair = rec a int, b int
+type Couple = rec a int, b int
+fn pick x T, y T, first bool -> T = if first then x else y
+
+type Point = rec x int, y int
+persist point Point
+
 fn kept = print (cpuHz () > 0) "\\n"
 fn noted = print (next 1) "\\n"
 fn changed = print (twice 2) "\\n"
@@ -41,6 +49,8 @@ fn pictured = print PICTURE "\\n"
 fn wrong = { let _ = 1 + "one" }
 fn broken = print (twice 3) "\\n"
 fn mended = print (twice "3") "\\n"
+fn alike = { let p = pick (Pair { 1, 2 }) (Pair { 3, 4 }) (cpuHz () > 0); let q = pick (Pair { 5, 6 }) (Pair { 7, 8 }) (cpuHz () > 0); print p.a q.b "\\n" }
+fn stored = { point.x = point.x + 1; commit point; print point.x "\\n" }
 """
 EDITS = (
     ('1111"', '1112"'),
@@ -50,12 +60,18 @@ EDITS = (
     ('"child\\n"', '"a child\\n"'),
     ("(twice 3)", '(twice "3")'),
     ('fn mended = print (twice "3")', "fn mended = print (twice 3)"),
+    ("(Pair { 5, 6 }) (Pair { 7, 8 })", "(Couple { 5, 6 }) (Couple { 7, 8 })"),
+    ("type Point = rec x int, y int\npersist point Point", "type Place = rec x int, y int\npersist point Place"),
 )
 # What the edit does to a root's identity and to its result. A comment in
 # what a root reaches changes neither, unless the root names that source.
-SAME, CHANGED = ("same", "same"), ("other", "other")
+# lang check calls two programs the same if they differ only in which of two
+# equal types they use, or in the name of a type they store. The compiler
+# makes a function for each type, and keeps the name, so the bytes differ.
+SAME, CHANGED, EQUAL = ("same", "same"), ("other", "other"), ("same", "other")
 ROOTS = {"kept": SAME, "noted": SAME, "changed": CHANGED, "child": CHANGED, "parent": CHANGED, "stamped": CHANGED,
-         "pictured": CHANGED, "wrong": SAME, "broken": CHANGED, "mended": CHANGED}
+         "pictured": CHANGED, "wrong": SAME, "broken": CHANGED, "mended": CHANGED, "alike": EQUAL,
+         "stored": EQUAL}
 REFUSED = {"before": {"wrong", "mended"}, "after": {"wrong", "broken"}}
 
 
@@ -141,7 +157,7 @@ def main():
         assert order.result()["wrong"][1] == wrong["diagnostic"] and order.result()["kept"][1] != kept["binary"], order.result()
         started = [line.split()[1] for line in reports["after"]["parent"]["identity"][1:]]
         assert started == [reports["after"]["child"]["identity"][0].split()[0]], reports["after"]["parent"]
-    print(f"{len(ROOTS)} roots before and after an edit: {sum(want == SAME for want in ROOTS.values())} results kept, the others changed")
+    print(f"{len(ROOTS)} roots before and after an edit: {sum(want == SAME for want in ROOTS.values())} results kept, the others changed as expected")
 
 
 if __name__ == "__main__":

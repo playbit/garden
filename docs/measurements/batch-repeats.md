@@ -7,7 +7,8 @@ Build time stayed within the noise.**
 
 ## Setup
 
-Garden `b5d00ee01` and the same with the change, on an Apple M5 Max (Mac17,7,
+Garden `b5d00ee01`, from the branch of
+https://github.com/playbit/garden/pull/972, and the same with the change, on an Apple M5 Max (Mac17,7,
 18 logical CPUs, macOS 27.2, 16 KiB pages). EL0, Linux 7.3.3 with 4 KiB
 pages, no nesting or network, and an empty disk for each run. The load average
 was between 100 and 180, from other builds on the Mac. Read the pairs, not the
