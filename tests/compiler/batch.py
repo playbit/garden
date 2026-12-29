@@ -120,7 +120,8 @@ def shortage(tmp, tree, cpio):
     run = subprocess.run(command(out, roots, "--image", cpio, "--jobs", "1", "--memory", "1024", tree=tree),
                          capture_output=True, text=True, timeout=300)
     assert run.returncode == 2 and "native-build: a cell ran out of memory" in run.stderr, run
-    assert list(results(out)) == ["cases.good.bin"], list(results(out))
+    kept = results(out)
+    assert list(kept) == ["cases.good.bin"] and kept["cases.good.bin"] != b"stale", list(kept)
 
 
 def killed(tmp, tree, cpio, victim):
