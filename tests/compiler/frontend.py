@@ -102,6 +102,11 @@ def regressions():
                          "fn other = print v\nfn main = { let _ = prog other }", "app.main", False),
         ("other_coro", "fn a n int -> int = n\nfn other = { let t = spawn coro a 1; let _ = await t }\n"
                        "fn main = { let _ = prog other; let _ = a 1 }", "app.main", False),
+        # An array of any length written through one of two places, and through what a record gives.
+        ("array_places", "global a arr byte\nfn pick p ref arr byte, q ref arr byte, c bool -> ref arr byte = if c then p else q\n"
+                         "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
+        ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
+                           "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
