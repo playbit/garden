@@ -92,6 +92,46 @@ fn announce author std.fs.Epoch = {
   }
 }
 
+-- A record is stored as its author wrote it, whoever that was. This mark
+-- beside the records says that a mount was another device's. A request ID
+-- belongs to the device that made the request, which looks for its receipt
+-- after a restart too, as another mount.
+fn markof author std.fs.Epoch -> arr 24 byte = {
+  var bytes = arr 24 byte
+  store bytes 0 (load u64 "GRDNFAR1" 0)
+  store bytes 8 author
+  bytes
+}
+
+-- A failed read is no reason to do a request again.
+fn elsewhere author std.fs.Epoch -> bool = {
+  if sameepoch author epoch then return false
+  var none = arr 1 byte
+  recordread (sha256 (markof author)) 0 none[0..0] >= 0
+}
+
+-- Mark the author of a received record before the first one is written. What
+-- this device wrote on an earlier mount can come back to it, and one with
+-- records here already is not marked. The mark is queued before the record,
+-- so a power cut can't leave the record alone.
+fn mark author std.fs.Epoch -> std.fs.Status = {
+  use std.fs
+  if sameepoch author epoch then return fs.Ok
+  for past in history { if sameepoch past.stamp.epoch author then return fs.Ok }
+  if elsewhere author then return fs.Ok
+  let bytes = markof author
+  let staged = cache.stage bytes.len
+  if staged < 0 then return status (blobs.failure staged)
+  let wrote = cache.write 0 bytes
+  if wrote < 0 then {
+    assert recordfinish "" == 0
+    return status (blobs.failure wrote)
+  }
+  let commit = cache.publish (sha256 bytes)
+  if commit < 0 then return status (blobs.failure commit)
+  fs.Ok
+}
+
 fn description slot int -> Frame = {
   let k = key (slot + 1)
   var header = arr 8 byte

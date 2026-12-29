@@ -1,0 +1,9 @@
+# Two copies of one disk use the same request IDs. Device 1 has device 0's
+# save when it makes its own first request, after a restart. That one must
+# write a save, and each device then takes the other's.
+0 save Main a 2
+1 sync 0 0
+1 restart
+1 save Main b 4
+0 save Main c 6
+0 sync 1 0

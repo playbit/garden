@@ -23,6 +23,8 @@ fn trailer link ref collection.Link, form int -> buffer byte = {
 }
 
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
+  let marked = peer.mark c.stamp.epoch
+  if marked != std.fs.Ok then return marked
   if let body = c.inlinebody then return compact.install c saved ctx body sync
   var deps = buffer std.fs.Token
   let tagged = collection.active && !c.link.plain
