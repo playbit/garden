@@ -92,6 +92,73 @@ fn announce author std.fs.Epoch = {
   }
 }
 
+-- A record is stored as its author wrote it, whoever that was. This mark
+-- beside the records says that a mount was another device's. A request ID
+-- belongs to the device that made the request, which looks for its receipt
+-- after a restart too, as another mount.
+fn markof author std.fs.Epoch -> arr 24 byte = {
+  var bytes = arr 24 byte
+  store bytes 0 (load u64 "GRDNFAR1" 0)
+  store bytes 8 author
+  bytes
+}
+
+-- The marked mounts, read once as the journal is replayed.
+global others buffer GENERATIONS std.fs.Epoch
+
+fn elsewhere author std.fs.Epoch -> bool = {
+  for other in others { if sameepoch other author then return true }
+  false
+}
+
+fn marked author std.fs.Epoch -> std.fs.Status = {
+  let expected = markof author
+  var bytes = arr 24 byte
+  let n = recordread (sha256 expected) 0 bytes
+  if n == -66 then return std.fs.Missing
+  if n < 0 then return status (blobs.failure n)
+  if n == bytes.len && blobs.same bytes expected then std.fs.Ok else std.fs.Damaged
+}
+
+-- Look for the author's mark when the last record replayed is its first here.
+-- One that can't be read fails the mount, as a record does. The receipts of
+-- that author would be wrong either way.
+fn recall author std.fs.Epoch -> std.fs.Status = {
+  use std.fs
+  for i in 0..history.len - 1 { if sameepoch history[i].stamp.epoch author then return fs.Ok }
+  let known = marked author
+  if known == fs.Missing then return fs.Ok
+  if known == fs.Ok then push others author
+  known
+}
+
+-- Mark the author of a received record before the first one is written. What
+-- this device wrote on an earlier mount can come back to it, and one with
+-- records here already is not marked. The mark is queued before the record,
+-- so a power cut can't leave the record alone.
+fn mark author std.fs.Epoch -> std.fs.Status = {
+  use std.fs
+  if sameepoch author epoch || elsewhere author then return fs.Ok
+  for past in history { if sameepoch past.stamp.epoch author then return fs.Ok }
+  if others.len == GENERATIONS then return fs.Full
+  let known = marked author
+  if known != fs.Ok then {
+    if known != fs.Missing then return known
+    let bytes = markof author
+    let staged = cache.stage bytes.len
+    if staged < 0 then return status (blobs.failure staged)
+    let wrote = cache.write 0 bytes
+    if wrote < 0 then {
+      assert recordfinish "" == 0
+      return status (blobs.failure wrote)
+    }
+    let commit = cache.publish (sha256 bytes)
+    if commit < 0 then return status (blobs.failure commit)
+  }
+  push others author
+  fs.Ok
+}
+
 fn description slot int -> Frame = {
   let k = key (slot + 1)
   var header = arr 8 byte

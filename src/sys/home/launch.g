@@ -133,6 +133,7 @@ global found opt wchan arr 32 byte
 global check arr 32 byte
 
 -- The preparation service takes only source that Source was asked to keep.
+-- It then forgets the versions of the check that it kept before.
 fn resolved hash str = {
   if found then if hash.len != 64 || !real.queue real.AskOnDemand (-2) "" hash "" then checked (arr 32 byte)
 }

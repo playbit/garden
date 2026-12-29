@@ -895,7 +895,7 @@ void edge_add(struct checker* ck, uint32_t from, uint32_t to, int go) {
 }
 
 /* A spawn runs in another cell. Keep its edge on a separate list for
- * lang/croot.c to determine which spawns name a cell. */
+ * lang/program.c to determine which spawns name a cell. */
 void spawn_add(struct checker* ck, uint32_t from, uint32_t to) {
     if (from == 0 || to == 0) {
         return; /* a failed node, or a spawn outside a function: reported */

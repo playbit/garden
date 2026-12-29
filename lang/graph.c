@@ -1653,9 +1653,9 @@ struct work_layout {
 };
 
 static struct work_layout work_layout(void) {
-    size_t passes = run_pass_bytes(RUN_BUILD);
-    if (run_pass_bytes(RUN_HASH) > passes) {
-        passes = run_pass_bytes(RUN_HASH);
+    size_t passes = run_pass_bytes(RUN_CHECK); /* which holds the hasher's, RUN_HASH */
+    if (share_marks_bytes() > passes) {
+        passes = share_marks_bytes();
     }
     /* A source walk may run beside an edit or merge. Compiler passes run
      * after that walk. A merge stores the tree it has already resolved.

@@ -129,10 +129,11 @@ fn key generation int -> std.fs.Digest = {
 
 fn receipt grant int, id std.fs.RequestId -> int = receiptin 0 grant id
 
--- Two branches can each use one request ID under the same grant.
+-- Two branches can each use one request ID under the same grant. So can two
+-- devices, whose records then stand beside each other here.
 fn receiptin branch int, grant int, id std.fs.RequestId -> int = {
   for i in 0..history.len {
-    if history[i].branch == branch && history[i].grant == grant && history[i].request.client == id.client && history[i].request.number == id.number then return i + 1
+    if history[i].branch == branch && history[i].grant == grant && history[i].request.client == id.client && history[i].request.number == id.number && !peer.elsewhere history[i].stamp.epoch then return i + 1
   }
   0
 }
