@@ -1,5 +1,8 @@
 # Native G builds
 
+For the size and reproducibility of the batch program and installed
+worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
+
 ## Outside Garden, M4 Pro
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
