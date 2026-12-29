@@ -417,35 +417,47 @@ fn offer c ref PeerCaps, k int, bytes Msg -> bool = {
   went
 }
 
--- Puts bytes in client k's line, at its end or in the place of a message
--- it makes out of date. False when there is no place for it.
+-- Puts bytes at the end of client k's line, or in the place of the last
+-- message there when they make it out of date. False when there is no
+-- place for them.
 fn wait k int, bytes Msg -> bool = {
   let line = ref lines[k]
   assert bytes.len <= line.held[0].bytes.len
   let what = try kind bytes
+  if what == MsgInfo then dropinfo line
+  let last = line.n - 1
   var spot = line.n
-  for i in 1..line.n {
-    if (what == MsgInfo || i == line.n - 1) && replaces what bytes line.held[(line.first + i) % line.held.len] then spot = i
-  }
-  if spot == line.n then {
+  if last > 0 && replaces what bytes line.held[(line.first + last) % PLACES] then spot = last else {
     let kept = what == MsgFrame || what == MsgInfo || what == MsgEnded
-    if line.n >= (if kept then line.held.len else INPUTS) then return false
+    if line.n >= (if kept then PLACES else INPUTS) then return false
     line.n = line.n + 1
   }
-  let h = ref line.held[(line.first + spot) % line.held.len]
+  let h = ref line.held[(line.first + spot) % PLACES]
   h.size = bytes.len
   for i in 0..bytes.len { h.bytes[i] = bytes[i] }
   true
 }
 
+-- Takes the tile's size that waits out of a line, for a newer one goes to
+-- its end: a client that asked for its size has heard all that was said
+-- before the answer once that comes.
+fn dropinfo line ref Line = {
+  var to = 1
+  for i in 1..line.n {
+    let h = ref line.held[(line.first + i) % PLACES]
+    if try decode MessageKind h.bytes[0..4] == MsgInfo then continue
+    if to != i then line.held[(line.first + to) % PLACES] = line.held[(line.first + i) % PLACES]
+    to = to + 1
+  }
+  if line.n > 1 then line.n = to
+}
+
 -- Whether a message of kind what says all that h does, which waits: the
--- tile's size, the pointer's place over the same node or the same
--- group's offset.
+-- pointer's place over the same node or the same group's offset.
 fn replaces what MessageKind, bytes Msg, h ref Held -> bool = {
   let old = h.bytes[0..h.size]
   let before = try decode MessageKind old[0..4]
   if before != what then return false
-  if what == MsgInfo then return true
   if what == MsgScrolled then return (try decode Scrolled old).node == (try decode Scrolled bytes).node
   if what != MsgPointer then return false
   let p = try decode Pointer old
@@ -462,7 +474,7 @@ fn deliver k int, gen int, t wchan Msg -> int = {
     let h = ref line.held[line.first]
     let went = send t (copy h.bytes[0..h.size])
     if clients[k].gone || clients[k].gen != gen then return 0
-    line.first = (line.first + 1) % line.held.len
+    line.first = (line.first + 1) % PLACES
     line.n = if went then line.n - 1 else 0
   }
   0

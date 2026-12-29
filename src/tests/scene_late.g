@@ -4,8 +4,8 @@
 -- Channels this program holds the other ends of.
 -- The first takes nothing. Its Channel holds 16 keys and its line
 -- INPUTS more; the next key is lost. The line has places left for what
--- input must not crowd out: two frames, two sizes, of which the second
--- takes the first's place, and four ends, and after another frame none.
+-- input must not crowd out: two frames, a size, which goes when a newer
+-- one comes to the end, and four ends, and after another frame none.
 -- The second client meanwhile hears each key at once. Then the first
 -- takes them all, in the order they were sent.
 -- A move over a node takes the place of the move over it that waits last,
@@ -36,10 +36,10 @@ fn main = {
   assert host.post peers 0 (size 300)
   for i in 0..16 + host.INPUTS { assert code (try recv slow) == i }
   assert (try decode scene.Frame (try recv slow)).frame == 1
-  assert (try decode scene.Info (try recv slow)).w == 300
   assert (try decode scene.Frame (try recv slow)).frame == 2
   for id in 1..5 { assert (try decode scene.Ended (try recv slow)).node == u32 id }
   assert (try decode scene.Frame (try recv slow)).frame == 3
+  assert (try decode scene.Info (try recv slow)).w == 300
   assert empty (clone slow)
   for i in 0..17 { assert host.post peers 0 (key i) }
   for x in 0..5 { assert host.post peers 0 (point 7 scene.PointerMove x) }
