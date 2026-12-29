@@ -125,7 +125,46 @@ gone, delete the G-to-C emitter, inline suspension expansion, generated
 frames, resume switches, per-root free lists and duplicate scheduler.
 Keep unrelated C applications and foundation objects on their existing
 build paths until their own replacements land. The image switch can
-precede both the Bedrock port and retirement of the Linux service.
+proceed independently of [Linux service removal](#retiring-the-linux-compiler-service)
+and the Bedrock port.
+
+### Retiring the Linux compiler service
+
+Proceed now, in parallel with the native seed and image build. The
+[installed design](source-build.md#compiling-without-a-linux-service)
+requires verified boot inputs and native recovery. Rebuilding Bedrock
+in G and recovering a failed kernel remain separate D6 work.
+
+1. **Prove recovery with native compilers.** In the [Source suite](../tests/compiler/source.py)
+   use one offline profile and key. Build with A, edit and save work,
+   select a changed working B, then a broken C. Count actual compiler
+   starts. Expect a miss on change and zero jobs on repeat and after
+   restart. Reject a substituted compiler. A failed trial must publish
+   nothing and preserve pins. Return to A, hit its retained build,
+   rebuild the edit and reopen saved work. Keep independent differential
+   checks where useful outside the installed path.
+2. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
+   Bind the exact approved inputs in T. Supply private installation
+   grants directly and remove the SDK preface, acknowledgement and INFO.
+   Exercise wrong keys, changed roles, cold fills, corrupt bindings,
+   collection, restart and fallback. Verify a prepared appliance and
+   a minimal builder with no installation authority.
+3. **Remove the transport and its callers.** Use native replies directly.
+   Delete the LLVM comparison boot, GBD1 framing, synthetic replies,
+   Linux service, private pipes, compiler port and Pi's temporary
+   `/dev/vport0p8` file.
+   Remove the service's filesystem, packaging, guest LLVM download,
+   notices for removed components and obsolete tests with their last users.
+   Check release SDK dependencies as well as image contents. Preserve
+   the native link inputs and the host tools still needed for C.
+
+**Pass when** clean development, packaged, Pi and browser builds have
+no service dependency in the build trace or image. Boot, edit, build,
+repeat and recover offline on persistent installations. Check disposable
+stores within one boot. Exercise [the cache suite](../tests/build-cache.py)
+and the [installed desktop](source_plan.md#the-installed-development-garden).
+Compare image bytes, boot time, peak memory and job counts with main.
+Report remaining host tool dependencies and untested targets explicitly.
 
 ## Progress
 
@@ -138,7 +177,8 @@ precede both the Bedrock port and retirement of the Linux service.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
-| Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
+| Can we compile without a Linux service? | [Native recovery and direct grants](#retiring-the-linux-compiler-service) qualify its removal. |
+| Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler and recover on hardware. |
 
 **Test image progress.** These results qualify the compiler in an
 existing image. [The seed](source-build.md#building-outside-garden)
@@ -750,7 +790,7 @@ compiler jobs on repetition and refusal of an incompatible artifact.
 Run the Mac and web profiles, including the browser compiler test, and
 record physical Pi results when available.
 
-### N8. Rebuild in G and retire the worker
+### N8. Rebuild in G
 
 I edit the register allocator, build the compiler and try it on Home.
 I can compare the generated code before choosing **Use this compiler**
@@ -1009,7 +1049,7 @@ using the previous compiler and source reader. Rebuild the edited program
 and reopen saved work under the [stored-data contract](store.md).
 Keep an appliance able to start its prepared selection without a compiler.
 
-#### N8.8. Prove foundation recovery and retire the worker
+#### N8.8. Prove foundation recovery
 
 Coordinate [Bedrock's G work](bedrock_plan.md#track-c-the-core-in-g)
 with [D6](lang_plan.md#what-d5-and-d6-must-prove). On physical hardware
@@ -1021,13 +1061,8 @@ neither the candidate compiler nor Bedrock works. Exercise the
 even when the candidate cannot start a cell.
 
 **Pass when** the device restores the working foundation, reads the
-sources, rebuilds locally and verifies the user's saved work. Once D6
-and the cost checks hold, remove the Linux worker, its startup handshake,
-SDK and grants in a separate change. Repeat the offline rebuild and
-recovery exercise. Require zero dependencies on the removed components
-in both the image manifest and build trace. Retire the C control and
-superseded tests with their final callers. List remaining host and
-kernel build dependencies separately.
+sources, rebuilds locally and verifies the user's saved work. Account
+for remaining host and kernel build dependencies separately.
 
 ## Measurements and decision to switch
 

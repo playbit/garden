@@ -2399,7 +2399,7 @@ root, program, executable, readiness and the child's two visits.
 #### Offline compiler recovery
 
 After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
-[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery-and-retire-the-worker)
+[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery)
 test boots five kernels against one disposable disk on the Mac. It repeats
 the sequence on a second disk by replacing PID 1 within one kernel.
 There is no shared directory, network, build port or compiler service.
