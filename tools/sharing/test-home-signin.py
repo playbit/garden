@@ -21,6 +21,8 @@ spec = importlib.util.spec_from_file_location("adapter", Path(__file__).with_nam
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
+sys.path.insert(0, str(pong.REPO / "tests"))
+from desktop.recovery import select_window, wait, window_menu
 
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -166,11 +168,12 @@ def run(host, native, network, public_account, dual):
             raise RuntimeError("account key in scene")
         return s
 
-    def label(text, last=False, timeout=18, starts=False):
-        """Where Home drew this text, or a line that starts with it."""
+    def label(text, last=False, timeout=18, starts=False, menu=False):
+        """Where Home drew this text, or a line that starts with it, anywhere or in the menu that is up."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            matches = re.findall(r'glyph-run at \S+.* visible (-?[\d.]+),(-?[\d.]+) .* "' + re.escape(text) + ('' if starts else '"'), tree())
+            drawn = tree().partition(" surface at ")[2] if menu else tree()
+            matches = re.findall(r'glyph-run at \S+.* visible (-?[\d.]+),(-?[\d.]+) .* "' + re.escape(text) + ('' if starts else '"'), drawn)
             if matches:
                 return tuple(round(float(v)) for v in matches[-1 if last else 0])
             time.sleep(.08)
@@ -219,8 +222,26 @@ def run(host, native, network, public_account, dual):
             clipboard.paste(name, text)
         time.sleep(.12)
 
+    # Home names the account only in a window's + menu, in its last
+    # entry: "Sign in" when signed out. That entry opens the dialog.
+    def closed(timeout=18):
+        """Wait until the sign-in dialog, which covers the + button, is gone."""
+        words = ('"Cancel"', '"Signing in..."', '"Signing out..."')
+        def gone():
+            drawn = tree()  # one frame for all three words
+            return not any(word in drawn for word in words)
+        wait(gone, "the sign-in dialog to close", timeout)
+
+    def account(text, timeout=18):
+        """Wait until the account entry reads `text`."""
+        closed(timeout)
+        window_menu(cli)
+        label(text, timeout=timeout, menu=True)
+        key(1)
+        wait(lambda: " surface at " not in tree(), "the + menu to close")
+
     def form(actor, key_owner=None):
-        click("Sign in")
+        select_window(cli, "Sign in")
         label("Email")
         email = public_account["email"] if public_account else actor + "@example.invalid"
         if network == "public" and not public_account:
@@ -266,7 +287,6 @@ def run(host, native, network, public_account, dual):
                         *relay_args, unlock, (private / (actor + ".id")).read_text(), private / (actor + ".seed"),
                         actor + "@example.invalid"], capture_output=True, timeout=10)
                     assert refused.returncode and b"AP setup refused (-6)" in refused.stderr
-            account_button = label("Sign in")
             form("alice")
             key(28)
             label("Sign-in service is unreachable.", timeout=45)
@@ -282,23 +302,21 @@ def run(host, native, network, public_account, dual):
             dots(len(keys["alice"]))
             key(28)
             if public_account:
-                # SignedIn closes the form. Opening the same header button then offers Sign out.
-                deadline = time.monotonic() + 45
-                while '"Sign in to your Playbit account"' in tree():
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("public sign-in did not complete")
-                    time.sleep(.1)
-                x, y = account_button
+                # SignedIn closes the form. The account entry, whatever
+                # name it now reads, then offers Sign out.
+                closed(45)
+                window_menu(cli)
+                x, y = label("", last=True, starts=True, menu=True)
                 cli("input", f"move {x + 3} {y + 4}", "down left", "up left")
                 label("Sign out")
                 click("Sign out")
-                label("Sign in")
+                account("Sign in")
                 print("The same Home signed in to the public AP and signed out", flush=True)
             elif network == "public":
                 label("Email or account key was refused.", timeout=45)
                 print("Guest resolved the public AP, verified its TLS chain and received an account refusal", flush=True)
             else:
-                label("alice", timeout=45)
+                account("alice", timeout=45)
                 print("The same Home signed in to the fixture after Ethernet came up", flush=True)
             assert vm.poll() is None
             return
@@ -308,7 +326,7 @@ def run(host, native, network, public_account, dual):
         pong.src(name, "commit", "edit", "My local edit")
         root = pong.src(name, "hash", "main", "local.main").split()[0]
         assert "installed locally" in pong.src(name, "add", root)
-        label("Sign in")
+        account("Sign in")
         paste()  # a Command-V outside an account field never requests the clipboard
         saved_root = re.search(r"staged the root ([0-9a-f]{64})", cli("stage", "bedrock=_build/bedrock",
             "init=_build/apps/init.bin", "gateway=_build/apps/gateway.g.bin",
@@ -317,7 +335,7 @@ def run(host, native, network, public_account, dual):
             "vault=_build/apps/vault.g.bin", *(["fs=_build/apps/fs.g.bin",
             "replicator=_build/apps/replicator.g.bin"] if dual else []))).group(1)
         cli("shot", "-f", str(private / "signed-out.png"))
-        click("Sign in")
+        select_window(cli, "Sign in")
         label("Email")
         cli("shot", "-f", str(private / "dialog.png"))
         click("Cancel")
@@ -328,10 +346,10 @@ def run(host, native, network, public_account, dual):
         key(1)
         (private / "hold-email").unlink()
         time.sleep(.4)
-        assert '"alice"' not in tree()
+        account("Sign in")
         halt()
         boot()
-        label("Sign in")
+        account("Sign in")
         local()
         print("Cancel before submission and during verification preserved the local pin across reboot", flush=True)
         form("unknown", "alice")
@@ -379,7 +397,7 @@ def run(host, native, network, public_account, dual):
             assert refused.returncode != 0 and b"restart this Garden instance" in refused.stderr, refused.stderr
         time.sleep(.5)
         (private / "hold-email").unlink()
-        label("alice")
+        account("alice")
         capture = private / "capture"
         source_join = "10" + hashlib.sha256(b"garden.ap.source.topic.v1\0" + bytes.fromhex(root)).hexdigest()
         assert source_join not in capture.read_text().splitlines()
@@ -391,11 +409,11 @@ def run(host, native, network, public_account, dual):
         print("Wrong key refused. Corrected key admitted with no source topic join, a profile record during its verification notwithstanding", flush=True)
         halt()
         boot()
-        label("alice")
+        account("alice")
         halt()
         staged = saved_root
         boot()
-        label("alice")
+        account("alice")
         print("The staged root retained the account enrolled on a direct boot", flush=True)
         pong.src(name, "publish", root)
         adapter.wait_log(name, b"Garden AP joined")
@@ -406,15 +424,15 @@ def run(host, native, network, public_account, dual):
         assert "exited with 19" in cli("run", "-w", "5", root)
         halt()
         boot()
-        label("alice")
+        account("alice")
         local()
         assert "exited with 19" in cli("run", "-w", "5", root)
-        click("alice")
+        select_window(cli, "alice")
         click("Sign out")
-        label("Sign in")
+        account("Sign in")
         halt()
         boot()
-        label("Sign in")
+        account("Sign in")
         local()
         print("Network loss, sign-out and reboot preserved the source and installed program", flush=True)
         form("bob")
@@ -424,7 +442,7 @@ def run(host, native, network, public_account, dual):
         click("Account key")
         paste(keys["bob"])
         key(28)
-        label("bob")
+        account("bob")
         local()
         print("Second account admitted after reconnect in the same Home", flush=True)
         # Warm this profile, then sign out while its next connection waits for TLS.
@@ -437,7 +455,7 @@ def run(host, native, network, public_account, dual):
                 raise RuntimeError("Bob did not join before the sign-out test")
             time.sleep(.03)
         previous = routes.read_bytes()
-        click("bob")
+        select_window(cli, "bob")
         gate = private / "hold-handshake"
         gate.touch()
         # Publishing again reuses the admitted connection. Drop it while
@@ -450,7 +468,8 @@ def run(host, native, network, public_account, dual):
             time.sleep(.03)
         click("Sign out")
         # The local commit must finish while the peer still holds TLS.
-        label("Sign in", timeout=2)
+        closed(timeout=2)
+        account("Sign in")
         gate.unlink()
         deadline = time.monotonic() + 10
         while not (private / "hold-handshake.closed").exists():
@@ -467,7 +486,7 @@ def run(host, native, network, public_account, dual):
         form("bob")
         submit_held(deadline)
         (private / "hold-email").unlink()
-        label("bob")
+        account("bob")
         print("Bob reached the AP while Alice’s canceled response was held and completed sign-in", flush=True)
         # Another device secret does not open the vault. Home opens signed
         # out and asks before a reset. Until one, the first secret still
@@ -477,7 +496,7 @@ def run(host, native, network, public_account, dual):
         halt()
         unlock.write_bytes(replacement)
         boot(opens=False, builtin=True)
-        label("Sign in")
+        account("Sign in")
         form("alice")
         key(28)
         label("This Garden cannot open its vault.", starts=True)
@@ -494,7 +513,7 @@ def run(host, native, network, public_account, dual):
             adapter.wait_log(name, b"Garden AP profile unlocked")
 
         retry_unlock()
-        label("bob")
+        account("bob")
         halt()
         unlock.write_bytes(replacement)
         boot(opens=False, builtin=True, headless=True)
@@ -503,7 +522,7 @@ def run(host, native, network, public_account, dual):
         halt()
         unlock.write_bytes(replacement)
         boot(opens=False)
-        click("Sign in")
+        select_window(cli, "Sign in")
         paste("xÁlïλce@example.invalid")
         key(102)  # Home, Delete x, move past Á, l and ï, Delete λ
         key(111)
@@ -514,18 +533,18 @@ def run(host, native, network, public_account, dual):
         key(28)
         label("This Garden cannot open its vault.", starts=True)
         click("Reset vault")
-        label("alice")
+        account("alice")
         local()
         halt()
         boot()
-        label("alice")
+        account("alice")
         local()
         print("Staged root admitted a UTF-8 email; a reset the person asked for made a new vault, and the sign-in followed", flush=True)
         console = (pong.BUILD / (name + ".console")).read_bytes()
         assert not any(key.encode() in console for key in keys.values())
         halt()
         boot()
-        label("alice")
+        account("alice")
         click("Add by hash...")
         paste()  # an injected shortcut in the field cannot read the native clipboard
         console = (pong.BUILD / (name + ".console")).read_bytes()
@@ -540,19 +559,21 @@ def run(host, native, network, public_account, dual):
         boot(vault_exit=True)
         form("alice")
         key(28)
-        label("alice")
+        account("alice")
         with socket.socket(socket.AF_UNIX) as port9:
             port9.connect(str(pong.BUILD / (name + ".vault")))
             port9.sendall(bytes([0, 5, 255, 0, 0, 0, 0]))
         adapter.wait_log(name, b"vault_end: ended on its unlock source's word")
-        click("alice")
+        select_window(cli, "alice")
         click("Sign out")
         label("Reopen Garden to check your", starts=True)
         assert '"Sign in"' not in tree()
         cli("shot", "-f", str(private / "unconfirmed-sign-out.png"))
+        click("Cancel")
+        account("alice")
         halt()
         boot(vault_exit=True)
-        label("alice")
+        account("alice")
         print("Home reported an unconfirmed sign-out; the same disk reopened as Alice", flush=True)
         print("Synthetic screenshots:", private, flush=True)
     finally:
