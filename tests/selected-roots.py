@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -67,6 +68,9 @@ def main():
                                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
                     assert (r.returncode == 0) == ok, (args, r.stdout, (tmp / "console").read_text()[-2000:])
                     return r.stdout
+                until = time.monotonic() + 30
+                while not sock.exists() and p.poll() is None and time.monotonic() < until:
+                    time.sleep(.05)
                 binary = re.search(r"\b[0-9a-f]{64}\b", garden("push", str(hello)))[0]
                 assert "exited with 0" in garden("start", binary, "hello")
                 cells = garden("cells")

@@ -29,7 +29,8 @@ def pack(build, *, compiler=True, edit=None):
     """The installed image, one of an installation that omits its compiler, or one with an edited manifest."""
     grants = (BUILD / "build-grants").read_bytes()
     assert len(grants) == MANIFEST and grants[-4:] == b"\1\0\0\0"
-    shutil.copyfile(BUILD / "apps/source.bin", build / "apps/source.bin")
+    for name in ("init.bin", "source.bin"):
+        shutil.copyfile(BUILD / "apps" / name, build / "apps" / name)
     if compiler and not edit:
         shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
     else:
@@ -181,6 +182,8 @@ def refused(at):
     for word in ("cachekey=new", "cachekey=saved", '"cachekey=new"'):
         at.garden("boot", word, *BOOT[1:], ok=False)
         assert b"cachekey= is the runner's own word" in at.console.read_bytes(), word
+    at.boot()
+    assert b"init has the installation and its compiler" in at.console.read_bytes()
 
 
 STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused)}

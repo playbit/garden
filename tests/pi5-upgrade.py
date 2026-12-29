@@ -55,8 +55,10 @@ for args, saved, new, passes in (
     else:
         refused(pi.installation_word, args, saved, new)
 
-# Two banks of one shared profile, A from before cachekey= and B after it.
-# Either must do as the way back from the other.
+# The checks of an installed bank, for A from before cachekey= and B after it.
+# This inspects files only: the header here has no digest of a manifest. Bedrock
+# boots a bank only under a header made for the bank's own manifest, so an old
+# and a new bank cannot share one.
 with tempfile.TemporaryDirectory() as tmp:
     profile, banks = Path(tmp) / "shared", [Path(tmp) / "a", Path(tmp) / "b"]
     profile.mkdir()
