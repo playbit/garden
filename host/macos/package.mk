@@ -1,6 +1,6 @@
 # Compile the cell runtime with the pinned LLVM, for the signed comparison
-# compiler (linux/compiler/worker.mk) and its parity test. Garden.app takes
-# only the notices from here.
+# compiler (linux/compiler/worker.mk). Garden.app takes only the notices
+# from here.
 SDK_REF := $(B)/release-sdk
 SDK_RES := lib/clang/$(firstword $(subst ., ,$(LLVM_RELEASE)))
 # clang reads CPATH and C_INCLUDE_PATH even for freestanding targets. Keep
@@ -60,14 +60,7 @@ $(SDK_REF)/cell/cell.ld: cell/cell.ld Makefile host/macos/package.mk
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),macos)
-SDK_HELPER := $(SDK_REF)/garden-llvm
-
-# The pin is also a prerequisite when switching back to a cached package.
-$(SDK_HELPER): deps/llvm/package $(LLVM_PKG)/package.ok
-	@mkdir -p $(@D)
-	@cp $(LLVM_PKG)/bin/garden-llvm $@
-
 .PHONY: test-compiler-parity
-test-compiler-parity: build $(SDK_HELPER) $(SDK_OBJS) $(SDK_REF)/cell/cell.ld
-	python3 tests/compiler-parity.py $(SDK_HELPER) $(SDK_OBJS)
+test-compiler-parity: build
+	python3 tests/compiler-parity.py
 endif

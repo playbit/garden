@@ -40,7 +40,7 @@ on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
 `build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
 The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
 Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
-`gmake test-compiler-parity` and `python3 tests/source-build.py --llvm`.
+`python3 tests/source-build.py --llvm`.
 Publish the archive on blob.garden under the Base58 spelling of its raw
 SHA-256 and commit the HTTPS pin. Mac development images use the pinned service, including after edits
 to its sources. Rebuilding the control package requires CMake, Ninja,
@@ -191,9 +191,9 @@ argument selects the graph revision (default `main`). Run
 retry and boot without the port. Add `--llvm` to exercise the former
 worker's diagnostics, deadlines and filesystem boundary in a signed
 control image. Run `gmake test-compiler-parity` on Apple silicon to
-compare Hello and Home with the Mac helper. Check the ISA, runtime,
-assets and program metadata across compilers and the exact native
-bytes on a cache hit, including after a reboot.
+build Hello and Home in a running Garden and compare every byte with
+make's. It also checks the cached bytes, including after a reboot, and
+that a cache hit starts no compiler.
 Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
