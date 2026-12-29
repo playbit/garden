@@ -52,6 +52,12 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
+      let ring, rung = channel bool 1
+      host.keptbell = Some ring
+      caps.mail = Some (spawn coro host.deliver (clone ui.replies) rung)
+      let pickring, pickrung = channel bool 1
+      pickbell = Some pickring
+      caps.pickmail = Some (spawn coro deliverpicks (clone ui.picked) pickrung)
       caps.images = Some (clone ui.images)
       caps.issue = ui.issue
     }
@@ -454,6 +460,8 @@ type Caps = rec
   picked opt wchan Pick,
   issue opt wchan std.wgpu.Grant,
   clipworker opt task int,
+  mail opt task int,
+  pickmail opt task int,
   fwd rchan std.scene.host.Fwd
 
 type Stat = rec
@@ -590,10 +598,60 @@ fn mean s Stat -> int = if s.n == 0 then 0 else s.sum / s.n
 -- A pointer, key or scroll message to client k, never a wait
 -- (std.scene.host.offer): a full queue loses it, counted.
 fn tellinput c ref Caps, k int, bytes arr byte = {
+  use std.scene.host
   inputsent = inputsent + 1
+  if k == host.own && host.kept >= host.KEPT_INPUT then {
+    inputlost = inputlost + 1
+    return
+  }
   if let t = c.peers.txs[k] then {
-    if !std.scene.host.offer c.peers k t bytes then inputlost = inputlost + 1
+    if !host.offer c.peers k t bytes then inputlost = inputlost + 1
   } else inputlost = inputlost + 1
+}
+
+-- ---- Picks ----
+
+-- What the pointer and the keys ask of the window of this cell, beside its
+-- messages. It is waited for no more than they are (std.scene.host.offer):
+-- a pick its channel has no room for is refused, or, one that ends a
+-- gesture or is a key's press, waits here for a coroutine to send it on.
+const PICKS int = 16
+
+global keptpicks arr PICKS Pick
+global pickfirst int = 0
+global pickskept int = 0
+global pickbell opt wchan bool
+
+-- A pick, if the window has room for it now and none waits before it.
+fn offerpick c ref Caps, p Pick -> bool = if pickskept > 0 then false else select {
+  send c.picked p ok => ok
+  default => false
+}
+
+-- A pick that must reach the window.
+fn mustpick c ref Caps, p Pick = {
+  if std.scene.host.own < 0 || offerpick c p then return
+  if pickskept == PICKS then {
+    print "compositor: a pick did not go: the window has taken none of the last ones\n"
+    return
+  }
+  keptpicks[(pickfirst + pickskept) % PICKS] = p
+  pickskept = pickskept + 1
+  select {
+    send pickbell true _ => { }
+    default => { }
+  }
+}
+
+fn deliverpicks tx wchan Pick, rung rchan bool -> int = {
+  loop {
+    while pickskept > 0 {
+      if !send tx keptpicks[pickfirst] then return 0
+      pickfirst = (pickfirst + 1) % PICKS
+      pickskept = pickskept - 1
+    }
+    if let _ = recv rung then { } else return 0
+  }
 }
 
 -- A one-slot signal wakes the cell's clipboard owner. The selected bytes
@@ -740,10 +798,7 @@ fn forget k int, hiddenframe int = {
 fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
   use std.scene.host
   if host.own >= 0 && !w.end && w.m.kind == u32 std.scene.MsgExitFullscreen && w.gen == host.clients[w.slot].gen && !host.clients[w.slot].gone && !host.clients[w.slot].dropped then {
-    select {
-      send c.picked Pick { scene = host.clients[w.slot].cell, kind = Restore } _ => { }
-      default => { }
-    }
+    let _ = offerpick c { scene = host.clients[w.slot].cell, kind = Restore }
   }
   host.receive c.peers w
   if w.end && host.live () < host.CLIENTS then { if let boot = c.heldboot then c.boot = Some boot }
@@ -785,10 +840,7 @@ fn velocity previous f32, distance f32, last u64, now u64 -> f32 = {
 
 fn finishswipe c ref Caps, cancel bool = {
   if swiping then {
-    if let pick = c.picked then {
-      try send pick Pick { kind = (if cancel then AbortSwipe else Lift), delta = swiped, speed = speed }
-      c.picked = Some pick
-    }
+    mustpick c { kind = (if cancel then AbortSwipe else Lift), delta = swiped, speed = speed }
   }
   swiping = false
   swipetime = 0
@@ -822,20 +874,14 @@ fn swipe c ref Caps, r InputRecord, moved f32 -> bool = {
     swipetime = r.time
     if !switched && (swiped <= -64 || swiped >= 64) then {
       let step = if swiped < 0 then NextSpace else PreviousSpace
-      select {
-        send c.picked Pick { kind = step } _ => switched = true
-        default => { }
-      }
+      if offerpick c { kind = step } then switched = true
     }
     return true
   }
   if dy != 0 || phase == WHEEL_END then speed = velocity speed dy swipetime r.time
   if phase == WHEEL_END || phase == WHEEL_CANCEL then finishswipe c (phase == WHEEL_CANCEL) else if dy != 0 then {
     swipetime = r.time
-    select {
-      send c.picked Pick { kind = Swipe, delta = swiped } _ => swiped = 0
-      default => { }
-    }
+    if offerpick c { kind = Swipe, delta = swiped } then swiped = 0
   }
   true
 }
@@ -1430,10 +1476,7 @@ fn skygesture c ref Caps, r InputRecord = {
   if skytravel > -48 && skytravel < 48 then return
   skytracking = false
   if skytravel < 0 && !home.rail.overview () || skytravel > 0 && home.rail.mapping then {
-    if let pick = c.picked then {
-      try send pick Pick { kind = (if skytravel < 0 then SkyOpen else SkyDismiss) }
-      c.picked = Some pick
-    }
+    mustpick c { kind = (if skytravel < 0 then SkyOpen else SkyDismiss) }
   }
 }
 
@@ -1446,11 +1489,9 @@ type Panel = rec fingers arr std.scene.TOUCH_SLOTS Finger, direct bool
 global panels arr 9 Panel
 
 fn takefocus c ref Caps, h std.scene.host.Hit = {
+  use std.scene.host
   focus = h
-  if h.slot != std.scene.host.home then select {
-    send c.picked Pick { scene = std.scene.host.cellof h, kind = Press } _ => { }
-    default => { }
-  }
+  if h.slot != host.home then { let _ = offerpick c { scene = host.cellof h, kind = Press } }
   grantafter = -1
   keyswanted = false
 }
@@ -1607,10 +1648,7 @@ fn input c ref Caps, r InputRecord = {
     finishswipe c true
     panned = arr 2 u64
     if r.code == BUTTON_RIGHT && rail.overview () && buttonsheld == 0 then {
-      if r.value != 0 then select {
-        send c.picked Pick { kind = SkyMenu, x = pointerx, y = pointery } _ => { }
-        default => { }
-      }
+      if r.value != 0 then { let _ = offerpick c { kind = SkyMenu, x = pointerx, y = pointery } }
       return
     }
     if r.code < scene.BUTTON_LEFT || r.code > BUTTON_RIGHT then host.fail "a button that is not one"
@@ -1680,9 +1718,8 @@ fn input c ref Caps, r InputRecord = {
     let moved = wheelunits r.value
     if rail.overview () then {
       if swiping then finishswipe c true
-      if moved != 0 then select {
-        send c.picked Pick { kind = (if r.code == 0 then SkyVertical else SkyHorizontal), x = pointerx, y = pointery, delta = moved } _ => { }
-        default => { }
+      if moved != 0 then {
+        let _ = offerpick c { kind = (if r.code == 0 then SkyVertical else SkyHorizontal), x = pointerx, y = pointery, delta = moved }
       }
       return
     }
@@ -1744,10 +1781,7 @@ fn input c ref Caps, r InputRecord = {
     if rail.fullscreen && !rail.overview () && modifiers == scene.MOD_CTRL && r.logical == KEY_ESC && r.value == 1 then {
       if host.chain () then endchain ()
       railheld[int r.code] = RailPress { held = true }
-      if let pick = c.picked then {
-        try send pick Pick { kind = RestoreActive }
-        c.picked = Some pick
-      }
+      mustpick c { kind = RestoreActive }
       return
     }
     if chainkey r then {
@@ -1756,9 +1790,8 @@ fn input c ref Caps, r InputRecord = {
     }
     if host.own >= 0 && railkey c r then return
     if !host.onscreen host.snapshots[host.visible] focus.slot then return
-    if host.own >= 0 && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then select {
-      send c.picked Pick { scene = host.cellof focus, kind = Typing } _ => { }
-      default => { }
+    if host.own >= 0 && focus.slot != host.own && r.value == 1 && heldmods[int r.code] == 0 then {
+      let _ = offerpick c { scene = host.cellof focus, kind = Typing }
     }
     if selection.owner >= 0 && host.clients[focus.slot].caret.field != scene.NoInput then {
       if selection.anchor != selection.head then host.dirty = true

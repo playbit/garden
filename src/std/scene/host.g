@@ -356,24 +356,76 @@ fn live -> int = {
 -- ---- Clients ----
 
 -- Sends bytes to client k on t, the channel taken from its slot, puts t
--- back there, and never waits for a cell: a send waits for room in a
+-- back there, and never waits for a client: a send waits for room in a
 -- queue (docs/lang.md 4, "Limits"), so this is a select's case beside a
 -- default, which goes only if it completes at once. False when the
 -- Channel's buffer is full or it closed. A Channel that init makes for a
 -- client buffers all 16 slots of its queue, so there false is a full
 -- queue. One of less depth, which a worker's program may make, loses
 -- what its program is not there to take. The window of a Home that owns
--- the display is a channel of this cell (own), which Home's coroutine
--- empties in its turn: there the send waits for it, as a send within a
--- cell does.
+-- the display (own) is no exception: what its channel has no room for
+-- is kept for it (keep), and false is that there is no room to keep it
+-- either. Nothing goes past what is kept.
 fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
   var went = false
-  if k == own then went = send t bytes else went = select {
+  if k != own || kept == 0 then went = select {
     send t bytes ok => ok
     default => false
   }
+  if k == own && !went then went = keep bytes
   c.txs[k] = Some t
   went
+}
+
+-- ---- What is kept for the window of this cell ----
+
+-- That window is a coroutine of this cell, and it waits in its sends to
+-- the compositor until they are taken. A compositor that waited in a send
+-- to it could leave both asleep. So what its channel has no room for
+-- waits here, in order, and a coroutine of the compositor's sends it on
+-- (deliver). Input has no bound, so it is kept up to KEPT_INPUT messages
+-- (sys.desktop.tellinput) and lost from there, as a client's is from a
+-- full queue. That leaves room for the rest, a frame's message among them,
+-- without which the window draws no more.
+-- As many as the input records Bedrock holds for a holder that is behind
+-- (SYS_INPUT_QUEUE).
+const KEPT int = 256
+
+const KEPT_INPUT int = 192
+
+-- A message: the longest the compositor sends, a composition, is 224 bytes.
+type Letter = rec len int, bytes arr 256 byte
+
+global letters arr KEPT Letter
+global keptfirst int = 0
+global kept int = 0
+global keptbell opt wchan bool
+
+fn keep bytes Msg -> bool = {
+  if kept == KEPT then return false
+  let i = (keptfirst + kept) % KEPT
+  letters[i].len = bytes.len
+  for j in 0..bytes.len { letters[i].bytes[j] = bytes[j] }
+  kept = kept + 1
+  select {
+    send keptbell true _ => { }
+    default => { }
+  }
+  true
+}
+
+-- Sends what is kept on tx, the window's channel, oldest first, waiting
+-- for each, and waits for rung when nothing is kept.
+fn deliver tx wchan Msg, rung rchan bool -> int = {
+  loop {
+    while kept > 0 {
+      let m = copy letters[keptfirst].bytes[0..letters[keptfirst].len]
+      if !send tx m then return 0
+      keptfirst = (keptfirst + 1) % KEPT
+      kept = kept - 1
+    }
+    if let _ = recv rung then { } else return 0
+  }
 }
 
 -- A message to client k, never a wait (offer): a Channel whose buffer is
