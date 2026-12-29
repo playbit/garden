@@ -2,6 +2,7 @@
 -- run: left a construction closed, a spawn closed, a turn closed, a try closed
 -- run: replaced from a late field closed, in a loop closed closed, kept 3 open
 -- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
+-- run: given a new owner closed closed, by address closed closed, in a loop closed closed, kept used closed
 -- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
@@ -169,9 +170,49 @@ fn headers = {
   print " " (state was_e) "\n"
 }
 
+-- A field on the data stack is built after its record has taken the other
+-- operands, so it can give their names new owners. Both close if it leaves.
+fn see tx ref wchan int = {
+  print ""
+}
+fn renew a wchan int, b wchan int, leave bool -> int = {
+  var tx = a
+  let held = Held { tx, (if true then { tx = b; if leave then return 0; name 2 } else name 1), 5 }
+  held.name.n
+}
+fn lent a wchan int, b wchan int, leave bool -> int = {
+  var tx = a
+  see (ref tx)
+  let held = Held { tx, (if true then { tx = b; if leave then return 0; name 2 } else name 1), 5 }
+  held.name.n
+}
+fn turns a wchan int, bs rchan wchan int, leave bool -> int = {
+  var tx = a
+  let held = Held { tx, (if true then { for b in bs { if leave then return 0; tx = b }; name 2 } else name 1), 5 }
+  held.name.n
+}
+fn renewed = {
+  let a, was_a = channel int 1
+  let b, was_b = channel int 1
+  let c, was_c = channel int 1
+  let d, was_d = channel int 1
+  let e, was_e = channel int 1
+  let g, was_g = channel int 1
+  assert renew a b true == 0
+  print "given a new owner " (state was_a) " " (state was_b)
+  assert lent c d true == 0
+  print ", by address " (state was_c) " " (state was_d)
+  assert turns e (one g) true == 0
+  print ", in a loop " (state was_e) " " (state was_g)
+  let h, was_h = channel int 1
+  let i, was_i = channel int 1
+  try send h 1
+  assert lent h i false == 2
+  print ", kept " (state was_h) " " (state was_i) "\n"
+}
+
 -- A handle whose address was taken lives in memory. One that was dropped
 -- or moved is still there when its binding gets a new one.
-fn see tx ref wchan int = { print "" }
 fn after_drop a wchan int, b wchan int = {
   var tx = a
   see (ref tx)
@@ -216,5 +257,6 @@ fn main = {
   leave ()
   swap ()
   headers ()
+  renewed ()
   assigned ()
 }
