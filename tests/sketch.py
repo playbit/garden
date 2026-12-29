@@ -19,8 +19,8 @@ LOG = BUILD / f"{NAME}.console"
 
 
 def garden(command, *args):
-    subprocess.run([BUILD / "garden", command, "-n", NAME, *args], cwd=BUILD.parent,
-                   check=True, stdout=subprocess.DEVNULL, timeout=30)
+    return subprocess.run([BUILD / "garden", command, "-n", NAME, *args], cwd=BUILD.parent,
+                          check=True, stdout=subprocess.PIPE, timeout=30, text=True).stdout
 
 
 def console():
@@ -28,21 +28,47 @@ def console():
 
 
 def frame():
-    frames = re.findall(r"bedrock: frame (\d+):", console())
-    return int(frames[-1]) if frames else 0
+    return int(re.findall(r"bedrock: frame (\d+):", console())[-1])
 
 
-def settle(before):
-    deadline = time.monotonic() + 15
-    last, since = before, time.monotonic()
-    while time.monotonic() < deadline:
-        current = frame()
-        if current != last:
-            last, since = current, time.monotonic()
-        if current > before and time.monotonic() - since > 0.25:
-            return BUILD / "frames" / f"{current}.png"
-        time.sleep(0.03)
-    raise AssertionError(console()[-1600:])
+def onscreen():
+    # The tree names the frame on the display and the pointer drawn in it,
+    # in units of the display's scale.
+    n, width, x = re.match(r"frame (\d+): (\d+)x[^;]*; pointer ([\d.]+),", garden("tree")).groups()
+    return n, round(float(x) * 1280 / int(width))
+
+
+def programs():
+    # A cell's exits grow with every turn it takes. The compositor, Gateway
+    # and GPU, which are cells 0 to 2, take turns to answer settle.
+    cells = re.findall(r"cell (\d+): [^\n]*, (\w+), (\d+) exits[^\n]*, incarnation (\d+)", garden("cells"))
+    return [cell for cell in cells if int(cell[0]) > 2]
+
+
+def settle():
+    """Return the picture once everything sent so far is drawn.
+
+    A display without new frames can be slow instead of finished. So move
+    the pointer away and back, each time until the display shows it there.
+    The compositor takes input in order: by then it has handled all input
+    from before and drawn what its clients had sent. The drawing is finished
+    when such a round gives no program a turn, and leaves the picture as it
+    was, which a motion the compositor draws by itself would change.
+    """
+    deadline = time.monotonic() + 60
+    last = None
+    while True:
+        for x in (9, 5):
+            garden("input", f"move {x} 5")
+            while (shown := onscreen())[1] != x:
+                assert time.monotonic() < deadline, f"no frame with the pointer at {x}: {console()[-1600:]}"
+                time.sleep(0.01)
+        path = BUILD / "frames" / f"{shown[0]}.png"
+        cells, picture = programs(), path.read_bytes()
+        if (cells, picture) == last and all(state == "waiting" for _, state, _, _ in cells):
+            return path
+        assert time.monotonic() < deadline, f"still drawing: {cells} after {last and last[0]}: {console()[-1600:]}"
+        last = cells, picture
 
 
 def stroke(*points):
@@ -52,9 +78,8 @@ def stroke(*points):
     time.sleep(0.04)
 
 
-def snapshot(label, before, out):
-    garden("input", "move 5 5")
-    path = settle(before)
+def snapshot(label, out):
+    path = settle()
     if out:
         shutil.copyfile(path, out / f"{label}.png")
     print(f"{label} in {path.name}")
@@ -65,8 +90,8 @@ def sheet(pixel, left):
     return bytes(c for y in range(133, 645) for x in range(left, left + 512) for c in pixel(x, y))
 
 
-def capture(label, before, out, pair=False):
-    pixel = snapshot(label, before, out)
+def capture(label, out, pair=False):
+    pixel = snapshot(label, out)
     paper = sheet(pixel, 64 if pair else 384)
     if pair:
         assert paper == sheet(pixel, 704), f"{label}: clients disagree"
@@ -74,7 +99,6 @@ def capture(label, before, out, pair=False):
 
 
 def landscape(label, out):
-    before = frame()
     # Draw the ridgeline, snow and a setting sun.
     stroke((449, 435), (532, 295), (566, 334), (646, 229), (718, 337), (750, 302), (833, 435))
     stroke((502, 346), (526, 337), (541, 351), (561, 330))
@@ -92,7 +116,7 @@ def landscape(label, out):
     for x, y, width in [(450, 461, 46), (772, 468, 60), (476, 499, 65), (730, 518, 53),
                         (554, 550, 23), (632, 566, 48), (510, 574, 33)]:
         stroke((x, y), (x + width, y))
-    solo = capture(label, before, out)
+    solo = capture(label, out)
     horizon = 3 * ((435 - 133) * 512 + 640 - 384)
     red, green, blue = solo[horizon:horizon + 3]
     assert blue > green > red, "first line after switching to blue used the previous ink"
@@ -104,17 +128,14 @@ def standalone(out):
     binary = BUILD / "programs/sketch.g.bin"
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     garden("push", str(binary))
-    before = frame()
     garden("start", digest, "left", "client")
-    settle(before)
+    settle()
     left = landscape("private", out)
 
-    before = frame()
     garden("start", digest, "right", "client")
-    pair = snapshot("windows", before, out)
+    pair = snapshot("windows", out)
     blank = sheet(pair, 704)
     assert sheet(pair, 64) == left and blank == b"\xff" * len(left)
-    before = frame()
     stroke((828, 702))  # green
     for x, y in [(840, 251), (1040, 319), (1108, 274)]:
         stroke((x, y), (x, 501))
@@ -122,39 +143,34 @@ def standalone(out):
             w = dy // 3
             stroke((x - w, y + dy), (x, y + dy - 38), (x + w, y + dy))
     stroke((770, 501), (1158, 501))
-    pair = snapshot("independent", before, out)
+    pair = snapshot("independent", out)
     assert sheet(pair, 64) == left and sheet(pair, 704) != blank
     assert pair(960, 384) == (255, 255, 255)
 
     # Increase display scale. The smaller paper must map input back to
     # paper coordinates. Put a dot in the center and restore the scale.
-    before = frame()
     garden("input", "key 125 down", "key 13 down", "key 13 up", "key 125 up")
-    settle(before)
-    before = frame()
+    settle()
     stroke((960, 384))
-    resized = snapshot("resized", before, out)
+    resized = snapshot("resized", out)
     assert sheet(resized, 64) != left, "the scale did not change"
-    before = frame()
     garden("input", "key 125 down", "key 12 down", "key 12 up", "key 125 up")
-    pair = snapshot("restored", before, out)
+    pair = snapshot("restored", out)
     assert sheet(pair, 64) == left
     red, green, blue = pair(960, 384)
     assert green > blue > red, "the resized paper missed the green dot"
 
     right = sheet(pair, 704)
-    before = frame()
     garden("start", digest, "right", "client")
-    pair = snapshot("reopened", before, out)
+    pair = snapshot("reopened", out)
     assert sheet(pair, 64) == left and sheet(pair, 704) == right
     assert not re.search(": fault:|FAILED|did not go|refused", console()), console()[-1800:]
     return left
 
 
 def button(x, label, out, expected, pair=False):
-    before = frame()
     stroke((x, 86))
-    assert capture(label, before, out, pair) == expected, f"{label}: the drawing changed"
+    assert capture(label, out, pair) == expected, f"{label}: the drawing changed"
 
 
 def mira_x():
@@ -167,21 +183,19 @@ def mira_x():
 
 
 def exercise(out, private):
-    settle(1)
+    opened()
     solo = landscape("solo", out)
     assert solo == private, "same strokes produced different private and shared sheets"
     button(824, "joined", out, solo, True)
-    before = frame()
     # Leo adds the near shore. Mira draws the boat from the left tile.
     for x, y in [(768, 340), (805, 370), (1125, 348)]:
         stroke((x, y), (x, 435))
         for dy in (18, 41, 63):
             w = dy // 3 + 7
             stroke((x - w, y + dy), (x, y + dy - 20), (x + w, y + dy))
-    shore = capture("shore", before, out, True)
+    shore = capture("shore", out, True)
     assert shore != solo
 
-    before = frame()
     stroke((274, 702))
     stroke((538, 702))
     stroke((262, 481), (377, 481), (360, 501), (278, 501), (263, 483), (370, 490))
@@ -195,29 +209,26 @@ def exercise(out, private):
     # the original green pen, independent of Mira's tool selection.
     stroke((1000, 702))
     stroke((914, 529), (943, 529))
-    together = capture("together", before, out, True)
+    together = capture("together", out, True)
     assert together != shore
 
     button(1085, "replaced", out, together, True)
     assert len(re.findall(r"compositor: client cell [0-9]+,", console())) == 3
-    before = frame()
     leo = 640 - mira_x()
     stroke((leo + 349, 541), (leo + 378, 541))
-    together = capture("resumed", before, out, True)
+    together = capture("resumed", out, True)
     mark = 3 * ((541 - 133) * 512 + 1000 - 704)
     red, green, blue = together[mark:mark + 3]
     assert green > blue > red, "replacement did not start with its own green pen"
     button(leo + 537, "alone", out, together)
-    before = frame()
     stroke((600, 518), (622, 518))
-    later = capture("later", before, out)
+    later = capture("later", out)
     assert later != together
     button(824, "rejoined", out, later, True)
 
     # Drag outside the left edge, move down, then return to the paper.
-    before = frame()
     stroke((130, 280), (25, 280), (25, 570), (130, 570), (160, 570))
-    returned = capture("reentry", before, out, True)
+    returned = capture("reentry", out, True)
     edge = 3 * ((425 - 133) * 512)
     assert returned[edge:edge + 6] == later[edge:edge + 6], "motion outside painted the edge"
     inside = 3 * ((570 - 133) * 512 + 150 - 64)
@@ -233,21 +244,27 @@ def replay_counts():
     return [int(n) for _, n in scenes]
 
 
+def opened():
+    # The first view starts after garden boot returns.
+    deadline = time.monotonic() + 60
+    while not replay_counts():
+        assert time.monotonic() < deadline, console()[-1600:]
+        time.sleep(0.03)
+    settle()
+
+
 def clients():
     # An immediate replacement can reuse the same cell number.
-    text = subprocess.check_output([BUILD / "garden", "cells", "-n", NAME],
-                                   cwd=BUILD.parent, timeout=15, text=True)
-    return set(re.findall(r"cell (\d+): [^\n]+sketch_\w+\.g\.bin#\d+,[^\n]*incarnation (\d+)", text))
+    return set(re.findall(r"cell (\d+): [^\n]+sketch_\w+\.g\.bin#\d+,[^\n]*incarnation (\d+)", garden("cells")))
 
 
 def outage(out):
-    settle(1)
+    opened()
     initial = clients()
     assert len(initial) == 2
-    before = frame()
     stroke((594, 702))  # red
     stroke((470, 230), (540, 265))
-    paper = capture("first", before, out)
+    paper = capture("first", out)
     pos = 3 * ((230 - 133) * 512 + 470 - 384)
     red, green, blue = paper[pos:pos + 3]
     assert red > green > blue
@@ -262,9 +279,8 @@ def outage(out):
     survivors = clients()
     assert len(survivors) == 2 and survivors < both
     assert len(initial & survivors) == 1
-    before = frame()
     stroke((526, 352), (648, 270), (784, 355))
-    more = capture("gap", before, out)
+    more = capture("gap", out)
     assert more != paper
     button(824, "mira-back", out, more, True)
     assert replay_counts() == [0, 2, 5]
@@ -279,10 +295,9 @@ def outage(out):
         new = clients()
         assert new & current == survivors and len(new) == 3
         current = new
-    before = frame()
     mira = mira_x()
     stroke((mira + 248, 454), (mira + 345, 454))
-    resumed = capture("new-pen", before, out, True)
+    resumed = capture("new-pen", out, True)
     pos = 3 * ((454 - 133) * 512 + 300 - 64)
     red, green, blue = resumed[pos:pos + 3]
     assert blue > green > red, "Mira kept the old pen"
@@ -295,9 +310,8 @@ def outage(out):
     assert remaining & survivors == initial & survivors
     button(695, "closed", out, resumed)
     button(823, "still-closed", out, resumed)
-    before = frame()
     stroke((637, 510), (715, 510))
-    later = capture("after-close", before, out)
+    later = capture("after-close", out)
     assert later != resumed and clients() == remaining
     assert replay_counts() == [0, 2, 5, 5, 5]
     button(824, "manual-join", out, later, True)
@@ -306,31 +320,27 @@ def outage(out):
 
     # Both tiles can request departure before either receives a status
     # update. Leave one live controller whichever request wins.
-    before = frame()
     garden("input", "move 360 86", "down left", "up left",
            "move 1000 86", "down left", "up left")
-    assert capture("simultaneous", before, out) == later
+    assert capture("simultaneous", out) == later
     assert len(clients()) == 2
     button(824, "recovered", out, later, True)
     assert replay_counts() == [0, 2, 5, 5, 5, 9, 9]
 
 
 def refused(out):
-    settle(1)
+    opened()
     initial = clients()
-    before = frame()
     stroke((824, 86))
-    blank = capture("joined-before-failure", before, out, True)
-    before = frame()
+    blank = capture("joined-before-failure", out, True)
     stroke((808, 402), (968, 275))
-    marked = capture("before-failure", before, out, True)
+    marked = capture("before-failure", out, True)
     assert marked != blank
     button(1085, "failed", out, marked)
     assert console().count("sketch: unavailable view revision") == 1
     assert replay_counts() == [0, 0] and clients() == initial
-    before = frame()
     stroke((648, 275), (814, 402))
-    later = capture("after-failure", before, out)
+    later = capture("after-failure", out)
     assert later != marked and clients() == initial
     button(824, "retry", out, later, True)
     assert replay_counts() == [0, 0, 4] and initial < clients()
