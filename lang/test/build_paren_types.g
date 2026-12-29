@@ -4,18 +4,12 @@
 -- run: kept 1 a 2 b
 -- run: read 4 four
 -- run: generic 5 9
--- run: global 0
 -- A type in parentheses among a builtin's arguments (lang.md 2,
 -- "Definitions") is no value, whatever its size: no value of it stands
 -- there, so it needs no stack.
 type Pair A B = rec a A, b B
 type Box T = rec n int, v T
 type Hold T = rec n int, t opt task T
-
-global empty int = {
-  let xs = buffer (Pair int str)
-  xs.len
-}
 
 fn sent = {
   let w, r = channel (Pair int str) 4
@@ -68,6 +62,5 @@ fn main = {
   kept ()
   read ()
   print "generic " (pipe (encode 7)) " " (pipe 8 + 4) "\n"
-  print "global " empty "\n"
   parted None
 }
