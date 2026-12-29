@@ -61,7 +61,8 @@ whole suite available as an explicit build and in CI.
    across trusted worktrees on one machine. Use one build receipt for
    local and shared hits. Check the root and exact output-affecting
    inputs, including embedded source identities, direct requirements,
-   compiler, target, ordered SDK objects and runtime. Verify the bytes
+   compiler, target, ordered SDK objects and runtime.
+   [They are listed here](source-build.md#what-determines-a-result). Verify the bytes
    and expected program metadata on every hit. Publish complete results
    atomically. A missing, corrupt or evicted entry is a miss. A concurrent
    reader must never see a partial pair. Try lookups before booting the
