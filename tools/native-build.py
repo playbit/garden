@@ -34,6 +34,8 @@ PROGRAM_MAX = 4 << 20  # sys.compiler.linker.PROGRAM_MAX
 DIAGNOSTIC_MAX = 4000
 FAULTED = b"the compiler cell faulted"  # batch.g
 SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
+STALLED = 3  # vzrun ended a guest that stalled before Bedrock was up
+STARTS = 3  # of the VM. A build that stalls this often has another fault.
 STORE_BYTES = 1 << 40  # sparse, as _build/store.img: Bedrock opens a store before any cell
 
 
@@ -78,6 +80,7 @@ class Batch:
         self.lock = threading.Lock()
         self.refused = []
         self.error = None
+        self.vm = None
 
     def finish(self, index, suffix, data):
         """Publish a whole file. A reader never sees part of one."""
@@ -120,10 +123,40 @@ class Batch:
             except OSError:
                 pass
 
+    def start(self, tmp, disk, log):
+        """Start the VM and return its connection, once the batch cell has
+        said that it is there. macOS can refuse a guest's first console
+        bytes, and that guest never gets further (docs/vzrun.md 8). It has
+        done nothing yet, so start another."""
+        args = self.args
+        for left in reversed(range(STARTS)):
+            path = f"{tmp}/peer{left}"
+            self.vm = subprocess.Popen(
+                [SEED / "vzrun", KERNEL, args.image, LINE, str(args.memory), str(min(args.jobs, os.cpu_count())),
+                 f"disk={disk}", f"peer={path}", "timeout=86400"],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                env=os.environ | {"GARDEN_BOOT_PARENT": str(os.getpid())})  # it ends with this driver
+            peer = None
+            try:
+                peer = connect(path, self.vm)
+                peer.settimeout(60)
+                if receive(peer, 1) != b"R":
+                    raise Failure("unexpected greeting from the VM")
+                return peer
+            except (Failure, OSError):
+                if peer:
+                    peer.close()
+                if not left or not self.stalled():
+                    raise
+                print("native-build: the VM stalled before Bedrock was up, starting another", file=sys.stderr)
+
+    def stalled(self):
+        try:
+            return self.vm.wait(timeout=5) == STALLED
+        except subprocess.TimeoutExpired:
+            return False
+
     def exchange(self, peer, freezer):
-        peer.settimeout(60)
-        if receive(peer, 1) != b"R":
-            raise Failure("unexpected greeting from the VM")
         # The guest ends a job at its deadline, so a longer silence is the VM's.
         peer.settimeout(self.args.deadline + 60)
         support = self.page + self.objects
@@ -163,7 +196,6 @@ class Batch:
                 f.truncate(STORE_BYTES)
             with tempfile.TemporaryFile() as errors:
                 freezer = subprocess.Popen([SEED / "freeze", args.tree, *self.roots], stdout=subprocess.PIPE, stderr=errors)
-                vm = None
                 try:
                     if not freezer.stdout.peek(1):
                         status = freezer.wait()
@@ -175,15 +207,10 @@ class Batch:
                         for index in range(len(self.roots)):
                             self.finish(index, ".err", report)
                         return
-                    vm = subprocess.Popen(
-                        [SEED / "vzrun", KERNEL, args.image, LINE, str(args.memory), str(min(args.jobs, os.cpu_count())),
-                         f"disk={disk}", f"peer={tmp}/peer", "timeout=86400"],
-                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                        env=os.environ | {"GARDEN_BOOT_PARENT": str(os.getpid())})  # it ends with this driver
-                    with connect(tmp + "/peer", vm) as peer:
+                    with self.start(tmp, disk, log) as peer:
                         self.exchange(peer, freezer)
-                        if vm.wait(timeout=60) != 0:
-                            raise Failure(f"the VM ended with status {vm.returncode}")
+                        if self.vm.wait(timeout=60) != 0:
+                            raise Failure(f"the VM ended with status {self.vm.returncode}")
                     log.seek(0)
                     if b"batch: done" not in log.read():
                         raise Failure("the batch cell did not finish")
@@ -197,7 +224,7 @@ class Batch:
                     sys.stderr.write(errors.read().decode(errors="replace"))
                     raise Failure(SHORTAGE if short else error) from None
                 finally:
-                    for process in (freezer, vm):
+                    for process in (freezer, self.vm):
                         if process and process.poll() is None:
                             process.kill()
                             process.wait()
@@ -236,7 +263,7 @@ def main():
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
         if not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
-        # Home alone needs over 1536. Memory the guest leaves alone costs the Mac nothing.
+        # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.
         args.memory = args.memory or 2048 * args.jobs
         batch = Batch(args)
         batch.run()

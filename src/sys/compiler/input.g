@@ -329,9 +329,12 @@ fn fits t int, x int -> bool = {
 
 -- The caller supplies the permitted signatures and import bindings.
 -- A pair contains two integers and occupies two argument slots.
+-- The check marks a spawned function by a nonzero stack_size. It is then
+-- the literal pool's offset of the size of the function's machine stack.
 type Signature = rec
   scrub bool,
   stacks int,
+  stack_size int,
   child_name int,
   arg_type int,
   arg_shape int,
@@ -409,7 +412,6 @@ type Program = rec
   taskholder int,
   awaitparts int,
   tasks bool,
-  task_bytes int,
   records bool,
   builtin arr BUILTINS int,
   children bool,
@@ -871,6 +873,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
         if item.kind != layout.SIZED && !(item.kind == layout.RECORD && item.shape == 3) then return false
       }
       if slots > TASK_WORDS then return false
+      sig.stack_size = 1
       p.tasks = true
     } else if ty != sig.result then return false
     for i in 0..sig.n { if !pop s sig.params[sig.n - i - 1] then return false }

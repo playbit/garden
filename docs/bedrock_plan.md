@@ -18,8 +18,10 @@ The starter already chooses a root's data.
 [bounded mailbox discard](#bounded-mailbox-discard),
 [bounded mailbox reachability](#bounded-mailbox-reachability),
 [the two together](#from-reachability-to-discard),
-[bounded mailbox unbinding](#bounded-mailbox-unbinding) and
-[final endpoint pair teardown](#final-endpoint-pair-teardown).
+[bounded mailbox unbinding](#bounded-mailbox-unbinding),
+[final endpoint pair teardown](#final-endpoint-pair-teardown),
+[all three discard passes](#discard-unbinding-and-pair-teardown-together) and
+[reachability through pair teardown](#reachability-through-pair-teardown).
 
 ## Track A. The core under test
 
@@ -647,6 +649,87 @@ reservations, backing debt, table bytes and free bits. It ends before
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-teardown.md)
+
+### Discard, unbinding and pair teardown together
+
+The [discard executable](../bedrock/test/discard.c) also runs all
+three loops of [`mailbox_discard`](../bedrock/mailbox.c) over one
+object table. No entry is reused between passes. One queued message
+can give the two later loops work on opposite ends of the same pair.
+
+```mermaid
+flowchart LR
+  A["Drain queue 2"] --> B["Drop RECV on 4 and drain queue 4"]
+  A --> C["Free blob table and save its list"]
+  B --> D["Unbind after all queues drain"]
+  C --> D
+  D --> E["Refund bindings and drop SEND on 5"]
+  E --> F["Free 4 and 5 once"]
+  F --> G["Record store notification"]
+```
+
+After each release the shell gives [G](../bedrock/test/mailbox_finish.g)
+the pass, object kind, remaining holds, binding list number, two stack
+counts and object table bound. On the last hold of a blob table the
+shell saves its list number across [Memory release](#final-object-release).
+On the last hold of a Channel it lists the endpoint. A queued RECV can
+also list another queue for immediate discard. A bound SEND cannot.
+
+At each pass boundary G chooses the next action. The shell calls the
+shared [unbinding](../bedrock/test/unbind.h) and
+[pair teardown](../bedrock/test/teardown.h) loops even when earlier
+stacks were empty. G requests store notification only after all three
+stacks empty. The existing loop bounds apply, with one extra decision
+per released grant or binding and three more to advance and finish.
+An invalid step stops before the next pass. Earlier effects stand.
+
+The fixture compares the order of releases, service requests, refunds
+and pair decisions, plus queues, binding lists, pooled Memory bytes,
+free bits and shares. It records peer offers and store notification
+without running callbacks. A single thread owns the tables. The trial
+starts with a discard stack, outside the reachability walk. Live
+Bedrock stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-mailbox.md)
+
+### Reachability through pair teardown
+
+The [discard trial](../bedrock/test/discard.c) now also follows the
+three calls at the end of `cell_finish` in [mailbox.c](../bedrock/mailbox.c).
+The reachability walk and [handoff](../bedrock/test/mailbox_handoff.g)
+feed all three discard passes. An empty sweep still runs earlier work.
+The shell records the request to notify the store before the final
+check, just as C calls `store_notify` before `untakeable_check`.
+
+```mermaid
+flowchart LR
+  A["Queues 2 and 4 hold RECV on each other"] --> B["Reachability lists 2 and 4"]
+  B --> C["Drain 4, then 2"]
+  C --> D["Unbind both tables and drop SEND"]
+  D --> E["Free 2 and 3, keep 4 and 5 with an outside SEND"]
+  E --> F["Record store notification"]
+  F --> G["Verify 2 is free and 4 has no receivers"]
+```
+
+Only candidate indices survive across the passes. No allocation or
+reuse can intervene. The shell reads each row again and supplies its
+free bit in the same 64-byte handoff record. G checks that the row
+is either a discarded Channel or a free entry with kind and discard
+flag cleared. Neither may have receivers or queued messages. The
+handoff still takes at most three passes over 512 candidates plus
+three end turns. A failed walk stops before any close. A later failure
+leaves earlier effects in place, including the notification request if
+the final check fails.
+
+The C reference uses `reach_unreached` and `endpoint_receiving` around
+the three passes. The comparison includes discovery order, closes,
+refunds, surviving queues and free entries. The shell records calls
+out without running callbacks. One thread owns the fixture. Live
+Bedrock stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-sweep.md)
 
 ### C1. Lean from G
 

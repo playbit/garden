@@ -1,6 +1,17 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
-With optional persistent rollback, the first KMS frame arrived 17.524 s
+Skipping camera discovery saved about 620 ms in firmware. A protected
+restart reached the first KMS frame at 11.294 s and responded to
+Alt-Space at 11.527 s. An experimental merged tree reached the
+response at 11.236 s. [Dec 27, firmware probes](../pi5-selector-firmware.md)
+
+With persistent rollback, larger SD reads and a memory limit on the
+selector cut the interval between Linux banners from 4.163 to 1.239 s
+on matched restarts. One physical cold start reached the first Home
+frame at 11.677 s and responded to Alt-Space at 11.943 s on the
+firmware clock. [Dec 27, selector startup](../pi5-selector-startup.md)
+
+With the original selector, the first KMS frame arrived 17.524 s
 after the first firmware log line on one cold fallback to A, including
 a second firmware pass. One normal restart to B took 13.692 s from
 the same log point. [Dec 27, cold rollback](../pi5-cold-rollback.md)

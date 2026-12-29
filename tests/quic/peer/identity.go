@@ -147,7 +147,11 @@ func writeFixture(dir, test, alpn string, addr *net.UDPAddr, ca, wrongCA []byte)
 		}
 		header.WriteString("};\n")
 	}
-	array("fixture_ip", addr.IP.To4())
+	ip := addr.IP.To4()
+	if test == "latename" {
+		ip = net.IPv4zero.To4() // the caller dials by name
+	}
+	array("fixture_ip", ip)
 	array("fixture_ca", ca)
 	array("fixture_wrong_ca", wrongCA)
 	return os.WriteFile(filepath.Join(dir, "fixture.h"), header.Bytes(), 0600)

@@ -155,10 +155,10 @@ take over a returned stack when its destination is empty. Use the
 [C results](measurements/live-data-stacks.md#loops) as a control.
 Prioritize native lifetime fixes over new C-only optimizations.
 Preserve old borrows, self-assignment, option tags and each tuple field.
-Then test taking over a completed same-cell task's private result on
-successful `await`. Keep it live until collection or disposal, including
-when cancellation races completion. Keep spawn and cross-cell transfer
-rules unchanged during the ordinary-call work.
+A successful `await` already [takes over a same-cell task's
+result](stacks.md#5-which-stack-a-value-takes). Use its owner record for
+ordinary results too. Keep spawn and cross-cell transfer rules unchanged
+during the ordinary-call work.
 
 Delete redundant copies, claims, moves between temporary
 homes and matching cleanup as each case lands. Require the read-only
@@ -301,13 +301,15 @@ Each demonstration should leave the current system usable.
    source snapshot beside the working compiler. Compare diagnostics and
    output without giving it the trusted cache writer. Keep the previous
    compiler and a compatible source reader available for repairs.
-   Use the previous compiler to build the G compiler. Have the result
-   rebuild itself twice from identical inputs.
-   Compare outputs, diagnostics and guest behavior across the language
-   suite. [Build the image in Garden](native_compiler_plan.md#building-the-image-in-garden)
+   Use the [retained native compiler](native_compiler_plan.md#a-native-compiler-seed)
+   to build its successor once for a trial. For a release, have the
+   result rebuild itself twice from identical inputs. Compare complete
+   binaries, diagnostics and guest behavior across the language suite.
+   [Build the image in Garden](native_compiler_plan.md#building-the-image-in-garden)
    with a minimal VM on an external host. On hardware use the working
-   Garden directly. Remove the G-to-C backend with its last bootstrap,
-   host fixture and comparison users.
+   Garden directly. Retire the G-to-C backend with its last fixture and
+   comparison users. Moving [source preparation](source-build.md#preparing-source-in-g)
+   to G can proceed independently.
    Retire the separate Linux compiler process when G can build and
    rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,

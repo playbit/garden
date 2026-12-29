@@ -23,9 +23,8 @@ from desktop.recovery import caption_menu, select_window, show_home
 NAME = "draw" + uuid.uuid4().hex[:8]
 CONSOLE = BUILD / (NAME + ".console")
 HOME = "_build/programs/sys/home/drawings.g.bin"
-# The development image keeps its test programs in the guest's memory, over
-# 200 MiB that an installed Garden has for its compiler.
-MEMORY = "mem=2304"
+# The memory that Garden.app gives its machine.
+MEMORY = "mem=2048"
 
 
 def garden(op, *args):

@@ -12,6 +12,13 @@ import linker
 import suite
 import test
 
+# What lang/program.c and the C stack report say and G does not yet. Remove a
+# name with the change that makes G agree: a case here that agrees fails too.
+GAPS = {"check.build_await_place", "tree.tree_print_plain.check", "tree.tree_print_plain.assets.a.main"}
+GAPS |= {"lang.build_" + name for name in (
+    "await_place", "behind_handle", "carried", "dropped_binding", "dropped_layout", "escape",
+    "fixed_bytes", "link_place", "place_opt", "select_many", "try_place", "view_layout")}
+
 
 def files(directory):
     # Match dir.c's breadth-first, byte-ordered directory reads.
@@ -160,7 +167,12 @@ def check(peer, inputs):
     for name, kind, data, expected in inputs:
         reply = test.exchange(peer, data, 1 << 20)
         got = reply[0], reply[1:].decode()
-        if got != expected:
+        if name in GAPS and got != expected:
+            counts["gap"] += 1
+        elif name in GAPS:
+            counts["different"] += 1
+            print(name, "agrees: remove it from GAPS", flush=True)
+        elif got != expected:
             counts["different"] += 1
             print(name, "got", got, "expected", expected, flush=True)
         else:

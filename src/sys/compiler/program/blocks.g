@@ -8,7 +8,8 @@ type Scope = rec
   local_return u32,
   home u32,
   site u32,
-  top u32
+  top u32,
+  floor int
 
 type Binding = rec
   prior int,
@@ -23,6 +24,7 @@ type Visit = rec
   source u32,
   dest u32,
   scope Scope,
+  want u32,
   list bool,
   count bool,
   parent int,
@@ -33,7 +35,7 @@ type Visit = rec
   escape u32,
   helper int
 
-type Fault = enum#byte Ok#0 | BodyLimit#1 | LocalLimit#2 | MissingBinding#3 | ExpectedBlock#4
+type Fault = enum#byte Ok#0 | BodyLimit#1 | LocalLimit#2 | MissingBinding#3 | ExpectedBlock#4 | EscapingTail#5
 
 type Expansion = rec
   nodes ref buffer parse.Node,
@@ -96,6 +98,13 @@ fn child e ref Expansion, scope Scope, source u32, list bool -> u32 = {
   id
 }
 
+-- A child whose value is the declared result want, or 0.
+fn tail e ref Expansion, scope Scope, source u32, list bool, want u32 -> u32 = {
+  let id = child e scope source list
+  if id != 0 then e.work[e.work.len - 1].want = want
+  id
+}
+
 fn names e ref Expansion, tree ref types.Source, scope ref Scope, first u32 -> u32 = {
   var name = first
   var head = u32 0
@@ -119,6 +128,37 @@ fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, 
   0
 }
 
+fn branches kind parse.Kind -> bool = match kind {
+  parse.If | parse.IfLet | parse.Match | parse.Select | parse.Arm | parse.Case => true
+  _ => false
+}
+
+-- A block's result can view what encloses the block, but not what the block
+-- holds, nor a value made for the result. If the value converts to a view, a
+-- parameter or a reference in the block counts as held there. One that is a
+-- view already can come from a parameter: fn T -> T can return it.
+-- The paths of a choice each convert where they end, so an array there stays
+-- in its place. One of a fixed size is a new value, as after a nested block.
+fn escapes e ref Expansion, tree ref types.Source, t ref types.Table, scope Scope, source u32, converts bool -> bool = {
+  var id = source
+  var n = types.operand tree id
+  let part = n.kind == parse.Index && tree.nodes[int n.b].kind == parse.Range
+  var refers = !converts && !part
+  loop {
+    if converts || id != source then match (instance.outer t e.inferred[int id]).kind {
+      types.View | types.Slice | types.Ref => { refers = true }
+      _ => { }
+    }
+    if n.kind != parse.Field && n.kind != parse.Index then break
+    id = n.a
+    n = types.operand tree id
+  }
+  if n.kind != parse.Name then return !refers
+  let slot = tree.refs[int n.token]
+  if slot <= 0x80000000 then return false
+  (lookup e scope slot).ordinal > scope.floor && (converts || !refers)
+}
+
 -- Mark the synthetic let with its binding in c. A value parameter
 -- captures its argument even if the formal name is a blank.
 -- Inline parameters in argument order. A block argument occupies
@@ -127,6 +167,7 @@ fn selected q ref instance.Queue, t ref types.Table, sites slice instance.Call, 
 -- A zero target would release its stack after the initializer.
 -- A parameter names the caller's place unless the call needs a copy.
 -- A variable-size result could be the parameter, and is no copy of it.
+-- The body's last value converts to the declared view or option there.
 fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref types.Source, index int, call parse.Node, target u32, closure Binding -> u32 = {
   let current = e.work[index].scope
   var scope = Scope { locals = current.locals, local_return = e.work[index].dest, home = e.work[index].dest }
@@ -140,6 +181,7 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
     scope.site = captured.site
     scope.last = captured.last
     scope.home = captured.home
+    scope.floor = e.bindings[scope.last].ordinal
     callee = closure.signature
     code = closure.closure
     params = tree.nodes[int code].a
@@ -152,6 +194,7 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
     code = decl.c
     scope.top = code
     scope.site = 1
+    scope.floor = input.LOCALS
   }
   signature = t.items[int callee].a
   let grows = lending.grows t tree callee
@@ -190,6 +233,9 @@ fn invoke e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref typ
     signature = param.b
   }
   let body = child e scope code false
+  let want = instance.result t callee
+  let kind = (instance.outer t want).kind
+  if body != 0 && (kind == types.View || kind == types.Slice || kind == types.Optional) then e.work[e.work.len - 1].want = want
   if last == 0 then return body
   e.nodes[int last].next = body
   head
@@ -214,11 +260,29 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
   for operand in t.operands[int f.first_operand..int f.end_operand] {
     if operand.node == step.source then value = operand.ty
   }
+  let last = !step.list || node.next == 0 || node.kind == parse.Arm || node.kind == parse.Case
+  let want = if last then step.want else 0
+  let actual = (instance.outer t value).kind
+  let wanted = (instance.outer t want).kind
+  let views = wanted == types.View || wanted == types.Slice
+  let within = if views && branches node.kind then want else 0
+  if views && value != 0 && actual != types.Never then {
+    let made = if within != 0 || node.kind == parse.Block then actual == types.Fixed && (within != 0 || step.list) else escapes e tree t scope step.source (actual != wanted && actual != types.View && actual != types.Slice)
+    if made then {
+      e.error = EscapingTail
+      return
+    }
+  }
+  if want != 0 && value != 0 && actual != types.Never && actual != wanted && (node.kind == parse.Block || within != 0) then value = want
   if node.kind == parse.Let then node.a = names e tree inner node.a
   var rest = inner
   if step.count then rest.site = rest.site + 1
   node.next = if step.list then child e rest node.next true else 0
-  if step.count && node.next != 0 then e.work[e.work.len - 1].count = true
+  if node.next != 0 then {
+    let next = ref e.work[e.work.len - 1]
+    next.count = step.count
+    next.want = step.want
+  }
   match node.kind {
     parse.Call => {
       let head = tree.nodes[int node.a]
@@ -251,23 +315,27 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
     parse.Block | parse.Let => {
       if node.kind == parse.Block then node.a = 0
       node.b = child e scope node.b (node.kind == parse.Block)
-      if step.source == scope.top && node.b != 0 then e.work[e.work.len - 1].count = true
+      if node.b != 0 then {
+        let first = ref e.work[e.work.len - 1]
+        first.count = step.source == scope.top
+        if node.kind == parse.Block then first.want = want
+      }
     }
     parse.If | parse.IfLet | parse.For | parse.While | parse.Match => {
       if node.kind == parse.IfLet || node.kind == parse.For then bind e inner step.dest 0 0
       node.a = child e scope node.a false
-      node.b = child e inner node.b (node.kind == parse.Match)
-      if node.kind == parse.If || node.kind == parse.IfLet then node.c = child e scope node.c false
+      node.b = tail e inner node.b (node.kind == parse.Match) within
+      if node.kind == parse.If || node.kind == parse.IfLet then node.c = tail e scope node.c false within
     }
     parse.Case => {
       node.d = names e tree inner node.d
       node.a = child e scope node.a false
       node.b = child e scope node.b false
-      node.c = child e inner node.c false
+      node.c = tail e inner node.c false within
     }
     parse.Arm => {
       node.a = names e tree inner node.a
-      node.b = child e inner node.b false
+      node.b = tail e inner node.b false within
     }
     parse.Binary | parse.Index | parse.Assign | parse.Range => {
       if node.kind == parse.Assign && tree.nodes[int node.a].kind == parse.Name then {
@@ -277,7 +345,8 @@ fn visit e ref Expansion, q ref instance.Queue, t ref types.Table, tree ref type
       node.a = child e scope node.a false
       node.b = child e scope node.b false
     }
-    parse.Multi | parse.Select | parse.Await | parse.Construct => node.a = child e scope node.a true
+    parse.Select => node.a = tail e scope node.a true within
+    parse.Multi | parse.Await | parse.Construct => node.a = child e scope node.a true
     parse.Return | parse.Named | parse.Prefix | parse.Assert | parse.Panic | parse.Field | parse.Loop | parse.Unary => {
       if node.kind == parse.Return then {
         node.d = if node.b == 0 then scope.local_return else scope.home
