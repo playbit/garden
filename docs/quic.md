@@ -46,14 +46,21 @@ A test boot names the provider with `quic=` and one caller with
 Mac runner attaches a NAT virtio NIC and puts `dhcp=1` on the line. With
 that word, a Linux DHCP task for `eth0` sleeps until the boot line or a
 stored root requests QUIC. Init immediately receives
-the UDP Channel. The lease comes later: the Mac's DHCP server gave one
-tens to hundreds of milliseconds after boot, and within milliseconds only
-when another VM already had it running.
+the UDP Channel. The lease comes later, after tens or hundreds of
+milliseconds, or within milliseconds when another VM already has the Mac's
+NAT network up. Otherwise the Mac builds that network and starts its DHCP
+server only after the VM has asked, with the guest already running. On a
+loaded Mac that took 9 seconds. The DHCP task's DISCOVERs go out at
+0, 1, 3, 7 and 15 seconds, so its lease then came at about 15.
 
 So a provider asks the UDP device for its route when it starts, and
 writes no packet until the device answers. It takes connection requests
-meanwhile, and a connection's handshake timeout runs from its request. The
-device answers at once when no lease is awaited or one is held, and
+meanwhile. For 30 seconds from its start no connection or name lookup ends
+for want of a route, and the route starts each one's five seconds. With no
+route after that, a dial by address has five seconds from its request. A
+name lookup has five from when it starts, shared by the dials that wait on
+that name. The device
+answers at once when no lease is awaited or one is held, and
 otherwise when the task's lease arrives. A datagram sent with no route is
 still lost, as on the wire, and the transport retransmits it: that is what
 a lease lost later costs. Timers continue to run.
@@ -162,7 +169,8 @@ or drops the connection. Otherwise loss frees the slot immediately. Closing
 the service leaves established connections usable.
 
 The provider sends datagrams of at most 1,200 bytes. The handshake deadline
-is five seconds and the advertised idle timeout is thirty seconds.
+is five seconds, counted as [the route allows](#boot-and-authority), and the
+advertised idle timeout is thirty seconds.
 Certificate dates use the guest’s host-synchronized wall clock.
 
 An all-zero peer address requests an IPv4 lookup from the DHCP resolver.
