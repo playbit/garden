@@ -161,7 +161,10 @@ const CHILD int = 0x8000
 -- another for the length of their schema.
 const CHILD_RECORDS int = 5
 
+-- stack_size is where the literal pool has the size of a spawned
+-- function's machine stack, known once its callees are compiled.
 type TaskPlan = rec
+  stack_size int,
   reads u32,
   member u32,
   owned_result int,
@@ -212,7 +215,6 @@ type Imports = rec
   taskpart int,
   awaitparts int,
   awaittake int,
-  task_bytes int,
   channels slice u32,
   grants int,
   message_size int,
@@ -5319,7 +5321,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   let stride = if task_sequence t result then stride_of t result else if width == 0 then 0 else -1 - slots
   let owners = tasks.drops f s imports.plans[target].drops
   let first = if direct then take s else aggregate.literal f s 0
-  let task = tasks.launch f s imports.newtask target first owners stride width imports.task_bytes
+  let task = tasks.launch f s imports.newtask target first owners stride width imports.plans[target].stack_size
   if task == 0 then return "coroutine capacity"
   if parts then {
     let tuple = t.items[int result.plain]

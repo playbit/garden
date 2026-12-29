@@ -774,6 +774,10 @@ a backup. Keep `garden/pi-os.txt` and the original images intact.
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
 one-shot boot, leaving the current ordinary boot in place.
+Selector boots [skip camera discovery](measurements/pi5-selector-firmware.md).
+The retained foundation and Pi OS keep their existing settings. Use
+the installing checkout for recovery and `cold` commands on an older
+installation. The tools verify the generated firmware settings exactly.
 
 ```sh
 gmake pi5-selector
@@ -3509,7 +3513,10 @@ gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```
 
-The full run checks C and G callers, a P-256 chain with a cross-signed root,
+The full run checks C and G callers, a connection and a name lookup made
+while the guest's network is held back past their five seconds
+([fixture](../tests/network/hold-link.c)),
+a P-256 chain with a cross-signed root,
 a P-384 chain, Ed25519 certificates,
 rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
 wildcard and an expired leaf,
