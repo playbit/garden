@@ -33,7 +33,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
   stay = first.flags & BOOT_DISPLAY_STAY != 0
   let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
-    var caps = Caps { display = d, boot = Some (clone boot), ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
+    var caps = Caps { display = d, boot = Some (clone boot), ready = ready, shown = std.display.frames host.Shown, records = Some (std.input.events InputRecord), fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
     if let i = first.input then {
       caps.input = Some i
       sentcaret = None
@@ -53,11 +53,13 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
       let ring, rung = channel bool 1
-      host.keptbell = Some ring
-      caps.mail = Some (spawn coro host.deliver (clone ui.replies) rung)
       let pickring, pickrung = channel bool 1
+      let took, taken = channel bool 1
+      host.keptbell = Some ring
       pickbell = Some pickring
-      caps.pickmail = Some (spawn coro deliverpicks (clone ui.picked) pickrung)
+      caps.taken = Some taken
+      caps.mail = Some (spawn coro host.deliver (clone ui.replies) rung (clone took))
+      caps.pickmail = Some (spawn coro deliverpicks (clone ui.picked) pickrung took)
       caps.images = Some (clone ui.images)
       caps.issue = ui.issue
     }
@@ -365,6 +367,16 @@ type Turn = rec
   client opt std.scene.host.Fwd,
   command opt std.scene.Msg
 
+-- While the window of this cell has not taken all that was sent it, the
+-- input records are left unread, where they wait as they do for a
+-- compositor that is busy: the runtime keeps the newest of them
+-- (SYS_INPUT_QUEUE). So the window loses none of them here.
+fn hold c ref Caps = {
+  if std.scene.host.kept > 0 || pickskept > 0 then {
+    if let records = c.records then c.heldrecords = Some records
+  } else if let records = c.heldrecords then c.records = Some records
+}
+
 -- Wait for the first event with GPU notes first. Then drain without
 -- waiting, giving the forwarders another turn after a boot or client
 -- message. The G compiler expands each suspending call at its call site.
@@ -376,6 +388,7 @@ fn turn c ref Caps, g ref std.wgpu.Gpu = {
   var told = false
   loop {
     use std.scene.host
+    hold c
     var e = Turn { }
     var forward = first
     if first then {
@@ -386,6 +399,7 @@ fn turn c ref Caps, g ref std.wgpu.Gpu = {
         recv c.records r => e.record = Some (try r)
         recv c.boot m => e.boot = Some (try m)
         recv c.fwd m => e.client = Some (try m)
+        recv c.taken _ => { }
       }
     } else {
       select {
@@ -452,7 +466,9 @@ type Caps = rec
   ready wchan std.scene.host.Boot,
   announced bool,
   shown rchan std.scene.host.Shown,
-  records rchan InputRecord,
+  records opt rchan InputRecord,
+  heldrecords opt rchan InputRecord,
+  taken opt rchan bool,
   commands opt rchan std.scene.Msg,
   images opt rchan std.ui.Asset,
   image opt arr 32 byte,
@@ -598,14 +614,9 @@ fn mean s Stat -> int = if s.n == 0 then 0 else s.sum / s.n
 -- A pointer, key or scroll message to client k, never a wait
 -- (std.scene.host.offer): a full queue loses it, counted.
 fn tellinput c ref Caps, k int, bytes arr byte = {
-  use std.scene.host
   inputsent = inputsent + 1
-  if k == host.own && host.kept >= host.KEPT_INPUT then {
-    inputlost = inputlost + 1
-    return
-  }
   if let t = c.peers.txs[k] then {
-    if !host.offer c.peers k t bytes then inputlost = inputlost + 1
+    if !std.scene.host.offer c.peers k t bytes then inputlost = inputlost + 1
   } else inputlost = inputlost + 1
 }
 
@@ -614,8 +625,10 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 -- What the pointer and the keys ask of the window of this cell, beside its
 -- messages. It is waited for no more than they are (std.scene.host.offer):
 -- a pick its channel has no room for is refused, or, one that ends a
--- gesture or is a key's press, waits here for a coroutine to send it on.
-const PICKS int = 16
+-- gesture or leaves fullscreen (mustpick), waits here for a coroutine to
+-- send it on. One record asks for two such at most, and no more records are
+-- read while one waits (hold).
+const PICKS int = 4
 
 global keptpicks arr PICKS Pick
 global pickfirst int = 0
@@ -643,12 +656,16 @@ fn mustpick c ref Caps, p Pick = {
   }
 }
 
-fn deliverpicks tx wchan Pick, rung rchan bool -> int = {
+fn deliverpicks tx wchan Pick, rung rchan bool, taken wchan bool -> int = {
   loop {
     while pickskept > 0 {
       if !send tx keptpicks[pickfirst] then return 0
       pickfirst = (pickfirst + 1) % PICKS
       pickskept = pickskept - 1
+    }
+    select {
+      send taken true _ => { }
+      default => { }
     }
     if let _ = recv rung then { } else return 0
   }

@@ -383,15 +383,10 @@ fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
 -- the compositor until they are taken. A compositor that waited in a send
 -- to it could leave both asleep. So what its channel has no room for
 -- waits here, in order, and a coroutine of the compositor's sends it on
--- (deliver). Input has no bound, so it is kept up to KEPT_INPUT messages
--- (sys.desktop.tellinput) and lost from there, as a client's is from a
--- full queue. That leaves room for the rest, a frame's message among them,
--- without which the window draws no more.
--- As many as the input records Bedrock holds for a holder that is behind
--- (SYS_INPUT_QUEUE).
+-- (deliver). Meanwhile the compositor reads no input (sys.desktop.hold),
+-- so what waits is what one turn read and what the frames since have to
+-- say: far less than KEPT.
 const KEPT int = 256
-
-const KEPT_INPUT int = 192
 
 -- A message: the longest the compositor sends, a composition, is 224 bytes.
 type Letter = rec len int, bytes arr 256 byte
@@ -415,14 +410,18 @@ fn keep bytes Msg -> bool = {
 }
 
 -- Sends what is kept on tx, the window's channel, oldest first, waiting
--- for each, and waits for rung when nothing is kept.
-fn deliver tx wchan Msg, rung rchan bool -> int = {
+-- for each. When nothing is kept it says so on taken, and waits for rung.
+fn deliver tx wchan Msg, rung rchan bool, taken wchan bool -> int = {
   loop {
     while kept > 0 {
       let m = copy letters[keptfirst].bytes[0..letters[keptfirst].len]
       if !send tx m then return 0
       keptfirst = (keptfirst + 1) % KEPT
       kept = kept - 1
+    }
+    select {
+      send taken true _ => { }
+      default => { }
     }
     if let _ = recv rung then { } else return 0
   }
