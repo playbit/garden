@@ -1,6 +1,7 @@
 -- run: built with the old one closed, from a function closed, in a block closed, kept 3
 -- run: left a construction closed, a spawn closed, a turn closed, a try closed
 -- run: replaced from a late field closed, in a loop closed closed, kept 3 open
+-- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
@@ -105,8 +106,70 @@ fn swap = {
   print ", in a loop " (state was_b) " " (state was_c) ", kept " held.n " " (state was_d) "\n"
 }
 
+-- The header of a loop runs before the loop does, so a break or continue
+-- there leaves the loop around it, and the operand that the header is in.
+fn some n int -> arr int = {
+  var out = buffer 4 int
+  for i in 0..n { push out i }
+  copy out[0..n]
+}
+fn header txs rchan wchan int, how int = {
+  for tx in txs {
+    let tap = Tap { 1, tx }
+    let pair = Pair { tap, { for _ in 0..(if how == 0 then break else if how == 1 then continue else 1) { yield () }; 2 } }
+    assert pair.n == 2
+  }
+}
+fn called txs rchan wchan int, stay bool = {
+  for tx in txs {
+    let tap = Tap { 1, tx }
+    let pair = Pair { tap, { for i in some (if stay then 2 else break) { assert i < 2 }; 2 } }
+    assert pair.n == 2
+  }
+}
+fn started txs rchan wchan int, stay bool = {
+  for tx in txs {
+    let tap = Tap { 1, tx }
+    let task = spawn coro hold tap (if true then { for _ in 0..(if stay then 1 else break) { yield () }; 2 } else 0)
+    let _ = await task
+  }
+}
+fn offered txs rchan wchan int, out wchan wchan int, stay bool = {
+  for tx in txs {
+    select {
+      send out tx _ => print "sent"
+      send out { for _ in 0..(if stay then 1 else break) { yield () }; let a, _ = channel int; a } _ => print "sent"
+    }
+  }
+}
+fn one tx wchan int -> rchan wchan int = {
+  let txs, given = channel wchan int 1
+  try send txs tx
+  given
+}
+fn headers = {
+  let a, was_a = channel int 1
+  let b, was_b = channel int 1
+  let c, was_c = channel int 1
+  let d, was_d = channel int 1
+  let e, was_e = channel int 1
+  header (one a) 0
+  print "left the header of a loop " (state was_a)
+  called (one b) false
+  print ", of one over a call " (state was_b)
+  started (one c) false
+  print ", in a spawn " (state was_c)
+  let out, _ = channel wchan int 1
+  offered (one d) out false
+  print ", by a select " (state was_d)
+  try send e 1
+  header (one e) 1
+  print " " (state was_e) "\n"
+}
+
 fn main = {
   replace ()
   leave ()
   swap ()
+  headers ()
 }

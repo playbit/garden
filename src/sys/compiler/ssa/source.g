@@ -7508,7 +7508,7 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
     let step = stack[stack.len - i - 1]
     if step.node == 0 || step.phase <= 0 then continue
     let n = tree.nodes[int step.node]
-    if loop_exit && (n.kind == parse.Loop || n.kind == parse.While || n.kind == parse.For) then break
+    if loop_exit && (n.kind == parse.Loop || n.kind == parse.While || n.kind == parse.For && step.phase != 1) then break
     if n.kind != parse.Select then {
       return_operands f s imports tree n
       continue
