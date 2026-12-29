@@ -2,7 +2,8 @@
 # linux/build.sh: builds the Garden host kernel packages. docs/m1.md section 1.1.
 #
 # With pi5, build the Pi 5 trial boot files. With virt, build the two arm64
-# EFI files for the disk boot test. With no arguments, build the Mac packages.
+# EFI files for the disk boot test. With firecracker, build the Image a Nitro
+# Sandbox boots. With no arguments, build the Mac packages.
 #
 #   /tmp/linux-<version>.tar.xz          the stable tarball from kernel.org,
 #                                        verified against the published sum
@@ -70,8 +71,13 @@ case ${1-} in
     TARBALL="$OUT/linux-$VERSION.tar.xz"
     CONFIG="$OUT/virt.config"
     ;;
+  firecracker)
+    OUT="$REPO/_build/linux-firecracker"
+    TARBALL="$OUT/linux-$VERSION.tar.xz"
+    CONFIG="$OUT/firecracker.config"
+    ;;
   "") ;;
-  *) echo "usage: linux/build.sh [virt|pi5]" >&2; exit 1 ;;
+  *) echo "usage: linux/build.sh [virt|pi5|firecracker]" >&2; exit 1 ;;
 esac
 IMAGE="$OUT/src.sparseimage"
 MNT="$OUT/src"
@@ -209,6 +215,8 @@ if [ "${2-}" = selector ]; then
 elif [ -n "${1-}" ]; then
   # Kbuild manages its own parallelism and flags.
   unset MAKEFLAGS
+fi
+if [ "${1-}" = pi5 ] || [ "${1-}" = virt ]; then
   cat > "$OUT/root.list" <<EOF
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -299,6 +307,8 @@ EOF
   if [ -n "${PI5_STORE-}" ]; then
     cat "$REPO/linux/pi5-store.config" >> "$CONFIG"
   fi
+elif [ "${1-}" = firecracker ]; then
+  cat "$REPO/linux/garden.config" "$REPO/linux/firecracker.config" > "$CONFIG"
 elif [ "${1-}" = virt ]; then
   # Use the board UART so the kernel banner and Bedrock share one console.
   # The only block device on virt is this disk, with the store second.
@@ -350,6 +360,17 @@ if [ "${1-}" = virt ]; then
     $MAKE LOCALVERSION="-garden-$id" vmlinuz.efi
     cp arch/arm64/boot/vmlinuz.efi "$OUT/$id.efi"
   done
+  exit 0
+fi
+if [ "${1-}" = firecracker ]; then
+  # The same inputs give the same bytes: a fixed stamp in the banner and in
+  # the empty initramfs the kernel links in. usr/gen_initramfs.sh asks GNU
+  # date for the latter, and the Mac's date has no -d.
+  sed -i 's/^\(\t*timestamp=\)"$(date .*/\11767225600/' usr/gen_initramfs.sh
+  grep -q '^\t*timestamp=1767225600$' usr/gen_initramfs.sh
+  KBUILD_BUILD_TIMESTAMP='Thu Jan  1 00:00:00 UTC 2026' KBUILD_BUILD_VERSION=1 \
+    $MAKE LOCALVERSION=-garden-firecracker Image
+  cp arch/arm64/boot/Image "$OUT/Image"
   exit 0
 fi
 if [ "${1-}" = pi5 ]; then
