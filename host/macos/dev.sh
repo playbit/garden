@@ -75,7 +75,7 @@ wait_confirmed() {
     tries=$((tries + 1))
     sleep 0.5
   done
-  echo "No confirmed desktop. Check window visibility, compiler grants, profile key and _build/$instance.console." >&2
+  echo "No confirmed desktop. Check window visibility, the runner's manifest, the profile key and _build/$instance.console." >&2
   return 1
 }
 

@@ -621,7 +621,7 @@ First installation uses management.
    evict disposable builds and restart offline. Build a draft, try a broken
    compiler, return to the working one and reopen the draft. Preserve
    the installed root and its prepared children throughout. On a separate
-   copy keep the [installation grants](source-build.md#compiling-without-a-linux-service)
+   copy keep the [installation grants](source-build.md#verified-installations)
    and approved identities but omit the compiler. Restart offline, check
    gateway, vault and clipboard eligibility, collect and start a retained
    program with zero jobs. A genuine miss must leave the desktop usable.
@@ -732,7 +732,6 @@ Cell, full target and role. A can finish in slot 0 and B can reuse it before
 init collects A. A ceases to be a control target. Init retires a
 slot-addressed scene attachment before announcing B. B's ENDED can
 then arrive first. Each notice carries its own code and READY flag.
-The build preface leaves those notices for the dispatcher.
 [Measurement and regression](measurements/g4-launch-results.md)
 
 The [desktop root](system.md#one-display-attempt) owns Home's Cell.

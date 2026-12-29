@@ -127,41 +127,24 @@ gone, delete the G-to-C emitter, inline suspension expansion, generated
 frames, resume switches, per-root free lists and duplicate scheduler.
 Keep unrelated C applications and foundation objects on their existing
 build paths until their own replacements land. The image switch can
-proceed independently of [Linux service removal](#retiring-the-linux-compiler-service)
-and the Bedrock port.
+proceed independently of the Bedrock port.
 
-### Retiring the Linux compiler service
+### Finishing the native build path
 
-Proceed now, in parallel with the native seed and image build. The
-[installed design](source-build.md#compiling-without-a-linux-service)
-requires verified boot inputs and native recovery. Rebuilding Bedrock
-in G and recovering a failed kernel remain separate D6 work.
+The Linux service is gone. A [verified installation](source-build.md#verified-installations)
+gets its key and manifest from Bedrock, and its kept builds start without a
+compiler. Two pieces of the old path are left inside Source.
 
-[Recovery with native compilers](running.md#replacing-the-installed-compiler)
-runs without the service. No test or image sends it a compilation request.
+1. **Use native replies directly.** Validate the returned read-only Memory
+   for size, trailer, runtime and asset bindings, and handle diagnostics
+   directly too. Remove the synthetic framed reply and its second digest.
+   Keep the result alive through consumption and release it on every exit.
+   Init still verifies the bytes it admits.
+2. **Compare the chunked transfer with passing Memory to init.** Require
+   stable bytes, correct charging, bounded peak memory and cleanup on
+   refusal or cancellation before removing the transfer buffer.
 
-1. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
-   Bind the exact approved inputs in T. Supply private installation
-   grants directly and remove the SDK preface, acknowledgement and INFO.
-   Exercise wrong keys, changed roles, cold fills, corrupt bindings,
-   collection, restart and fallback. Verify a prepared appliance and
-   a minimal builder with no installation authority.
-2. **Remove the transport and its callers.** Use native replies directly.
-   Delete Source's LLVM build, GBD1 framing, synthetic replies,
-   Linux service, private pipes, compiler port and Pi's temporary
-   `/dev/vport0p8` file.
-   Remove the service's filesystem, packaging, guest LLVM download,
-   notices for removed components and obsolete tests with their last users.
-   Check release SDK dependencies as well as image contents. Preserve
-   the native link inputs and the host tools still needed for C.
-
-**Pass when** clean development, packaged, Pi and browser builds have
-no service dependency in the build trace or image. Boot, edit, build,
-repeat and recover offline on persistent installations. Check disposable
-stores within one boot. Exercise [the cache suite](../tests/build-cache.py)
-and the [installed desktop](source_plan.md#the-installed-development-garden).
-Compare image bytes, boot time, peak memory and job counts with main.
-Report remaining host tool dependencies and untested targets explicitly.
+Rebuilding Bedrock in G and recovering a failed kernel remain separate D6 work.
 
 ## Progress
 
@@ -174,7 +157,7 @@ Report remaining host tool dependencies and untested targets explicitly.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
-| Can we compile without a Linux service? | [Native recovery and direct grants](#retiring-the-linux-compiler-service) qualify its removal. |
+| Can we compile without a Linux service? | Yes. [Verified installations](source-build.md#verified-installations) get their key from Bedrock. |
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler and recover on hardware. |
 
 **Test image progress.** These results qualify the compiler in an
@@ -223,8 +206,7 @@ pinned cell objects. Host LLD supplies the byte comparison.
 The [installed driver](../src/sys/compiler/guest.g) reads frozen
 applications and runtimes, including on the [editable Pi](running.md#edit-and-restart-the-pi-desktop-locally).
 Source retains an independent C admission
-check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
-still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
+check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The [Source suite](../tests/compiler/source.py)
 boots a prepared parent and child without a compiler. The [replacement
 test](running.md#replacing-the-installed-compiler) checks recovery from
 another compiler, other support objects and an incompatible compiler,
@@ -692,7 +674,7 @@ references after sizing. Handle out-of-range calls with a checked
 sequence or reject them explicitly. Check entry, fault branch, flags,
 ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 [the binary contract](../cell/sys.h). Reproduce the separate
-[standalone runtime checks](../linux/compiler/guest.ld.S).
+[standalone runtime checks](../tests/compiler/control.ld.S).
 
 #### Keep placement separate from relocation
 

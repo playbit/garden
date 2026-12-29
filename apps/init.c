@@ -160,13 +160,16 @@ static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs
 static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
-static int64_t       build_port;
-static int64_t       compiler;      /* sys.compiler.guest.compile_job, prepared to start */
-static uint64_t      compiler_size; /* of the Memory it holds until compiler_prepare */
-static uint8_t       compiler_digest[32], compiler_boot[32];
-static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
-static bool    promote_source, return_previous, panel_trial;
-static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
+/* Bedrock's grant to a verified init (SYS_BOOT_INSTALLATION). With it init
+ * can tell a binary this installation built from any other, whether or not
+ * the image has a compiler or this boot a Source. */
+static bool                installation_granted;
+static struct sys_manifest approved;
+static uint8_t             cache_secret[32], active_toolchain[32];
+static int64_t  compiler;      /* sys.compiler.guest.compile_job, prepared to start; 0 for none */
+static uint64_t compiler_size; /* of the Memory it holds until compiler_prepare */
+static uint8_t  compiler_boot[32];
+static bool     promote_source, return_previous, panel_trial;
 /* sys.desktop.root.Start. The installed selection chooses the executable
  * and which of its two display workspaces to open, never a storage label. */
 struct display_start {
@@ -1386,7 +1389,26 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot, uint8_t rol
 
 /* ---- The boot messages ------------------------------------------------- */
 
+static void installation_message(const struct sys_event* e) {
+    struct sys_boot_installation m;
+    memcpy(&m, e->payload, sizeof m);
+    if (m.kind != SYS_BOOT_INSTALLATION || installation_granted
+        || e->ncaps != (m.compiler_size ? 1u : 0u))
+        fail("INSTALLATION: not the one grant of a verified init");
+    installation_granted = true;
+    approved = m.manifest;
+    compiler = e->ncaps ? (int64_t)e->caps[0] : 0;
+    compiler_size = m.compiler_size;
+    memcpy(cache_secret, m.key, sizeof cache_secret);
+    build_toolchain(approved.source, approved.compiler, active_toolchain);
+}
+
 static void boot_message(const struct sys_event* e, struct sys_boot_message* m) {
+    if (e->size == sizeof(struct sys_boot_installation)) {
+        installation_message(e);
+        m->kind = SYS_BOOT_INSTALLATION;
+        return;
+    }
     if (e->size != sizeof *m) {
         fail("a message on the boot endpoint that is not Bedrock's: run with first=<this cell>");
     }
@@ -1407,20 +1429,6 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             }
             instance_ = cap;
             udp = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
-            return;
-        case SYS_BOOT_BUILD:
-            if (e->ncaps != 2 || m->code <= 0)
-                fail("BUILD: expected the compiler and the build Channel");
-            compiler = cap;
-            compiler_size = (uint64_t)m->code;
-            build_port = (int64_t)e->caps[1];
-            memcpy(source_digest, m->path, sizeof source_digest);
-            memcpy(bootstrap_digest, m->path + 32, 32);
-            memcpy(bedrock_digest, m->path + 64, 32);
-            memcpy(gateway_code, m->path + 96, 32);
-            memcpy(vault_code, m->path + 128, 32);
-            memcpy(clipboard_code, m->path + 160, 32);
-            memcpy(offline_digest, m->path + 192, 32);
             return;
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
@@ -2078,59 +2086,19 @@ static void start_display(void) {
  * every Garden, which is what the replicator pairs (cell_store_tree_key).
  * Under a replicator it is an owner, as every cell is: its sync Channel is
  * where the replicator's notice arrives (docs/kvr.md 5). */
-static int64_t        build_jobs;
+static int64_t        build_jobs; /* the private Channel to the approved Source */
+static bool           source_approved;
 static int64_t        home_prepare; /* loaned to each direct Home incarnation */
 static bool           home_prepare_away;
 static int64_t        preparations; /* read end of the explicit preparation service */
 static const uint8_t* build_bytes;
-static uint8_t        cache_secret[32], active_toolchain[32];
 
 static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
-/* Consume the guest worker's private preface before moving the port.
- * The worker waits for our acknowledgement before sending public INFO. */
-static int receive_build_grant(void) {
-    struct build_grant grant;
-    uint32_t           at = 0;
-    uint64_t           until = build_now() + UINT64_C(5000000000);
-    cell_msg_recv(build_port, 1);
-    while (at < sizeof grant && build_now() < until) {
-        uint32_t head = cell_event_head();
-        bool     handled = false;
-        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
-            const struct sys_event* e = cell_event_peek(i);
-            if (!e)
-                break;
-            /* Leave launch events for the ordinary dispatcher. No role
-             * can run recovery halfway through constructing the service graph. */
-            if (e->endpoint != (uint64_t)build_port)
-                continue;
-            if (e->kind != SYS_EVENT_MESSAGE || e->ncaps || !e->size || e->size > sizeof grant - at)
-                return 0;
-            memcpy((uint8_t*)&grant + at, e->payload, e->size);
-            at += e->size;
-            cell_event_remove(i);
-            handled = true;
-            if (at < sizeof grant)
-                cell_msg_recv(build_port, 1);
-            break;
-        }
-        if (!handled && cell_wait_after(head, until) == SYS_E_FULL)
-            return 0;
-    }
-    uint8_t ack = 1;
-    if (at != sizeof grant || memcmp(grant.magic, BUILD_KEY_MAGIC, 8)
-        || cell_msg_send(build_port, &ack, 1, NULL, 0, 0) < 0)
-        return 0;
-    memcpy(cache_secret, grant.secret, sizeof cache_secret);
-    build_toolchain(source_digest, compiler_digest, grant.sdk, active_toolchain);
-    return 1;
-}
-
 /* Turn the image's compiler into a Program that any number of jobs start
- * from. Bedrock checked its bytes against the boot manifest. An Image's
+ * from. PROGRAM_IMAGE checks its bytes against the boot manifest. An Image's
  * Memory is charged to init and has no writer, so copy them once. */
 static bool compiler_prepare(void) {
     uint64_t    size = compiler_size;
@@ -2151,9 +2119,8 @@ static bool compiler_prepare(void) {
     struct sys_program  trailer;
     struct sys_image_id id;
     memcpy(&trailer, to + size - sizeof trailer, sizeof trailer);
-    sha256(to, size, compiler_digest);
     memcpy(id.code, trailer.key.code, 32);
-    memcpy(id.binary, compiler_digest, 32);
+    memcpy(id.binary, approved.compiler, 32);
     memcpy(compiler_boot, trailer.key.boot, 32);
     mem = cell_cap_clone(writer, SYS_RIGHT_READ);
     drop(writer);
@@ -2201,8 +2168,11 @@ static bool compiler_start(const struct sys_event* e) {
     memcpy(a.key.boot, compiler_boot, 32);
     memcpy(a.name, name, sizeof name);
     int64_t heap, store;
-    int64_t r = cell_start_spaces(
-        instance_, name, sizeof name - 1, SYS_SPACE_OPEN_TEMPORARY, &heap, &store);
+    int64_t r =
+        !compiler
+            ? INIT_E_COMPILER
+            : cell_start_spaces(
+                  instance_, name, sizeof name - 1, SYS_SPACE_OPEN_TEMPORARY, &heap, &store);
     if (r >= 0) {
         a.heap = (uint64_t)heap;
         a.store = (uint64_t)store;
@@ -2237,6 +2207,45 @@ static void source_catalog(void) {
     }
 }
 
+/* Give the approved Source its private job Channel. Direct boots and
+ * root_binaries both start it from this private Memory. The grant is queued
+ * before the gateway gets its Channel. */
+static void grant_source(void) {
+    const struct binary* b = &binaries[source_cell];
+    struct sys_mem_info  info;
+    const void*          bytes = cell_mem_map(b->mem, &info);
+    uint8_t              digest[32];
+    if (bytes && b->size <= info.size) {
+        sha256(bytes, b->size, digest);
+        source_approved = !memcmp(digest, approved.source, sizeof digest);
+    }
+    if (!source_approved) {
+        SAY("init: builds withheld: source differs from the boot manifest\n");
+        return;
+    }
+    if (compiler && !compiler_prepare())
+        SAY("init: the compiler could not be prepared: only kept builds start\n");
+    struct sys_boot_message m = { .kind = SYS_BOOT_BUILD };
+    memcpy(m.path, active_toolchain, 32);
+    int64_t jobs, writer = cell_mem_create(INIT_TRANSFER_SIZE);
+    pair_or_fail(&build_jobs, &jobs);
+    cell_msg_recv(build_jobs, 1);
+    int64_t reader = writer < 0 ? writer : cell_cap_clone(writer, SYS_RIGHT_READ);
+    build_bytes = reader < 0 ? NULL : cell_mem_map(reader, NULL);
+    if (!build_bytes)
+        fail("build result memory");
+    struct sys_attachment caps[] = {
+        { .handle = (uint64_t)jobs,
+          .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
+          .disposition = SYS_CAP_MOVE },
+        { .handle = (uint64_t)writer,
+          .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE,
+          .disposition = SYS_CAP_MOVE }
+    };
+    if (cell_msg_send_attached(source_end, &m, sizeof m, caps, 2, 0) < 0)
+        fail("could not grant the build Channel");
+}
+
 static int64_t start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
@@ -2255,48 +2264,8 @@ static int64_t start_source(void) {
         source_asset_session = 0;
     }
     source_catalog();
-    if (build_port) {
-        /* Direct boots and root_binaries both start from this private Memory.
-         * Send the sole grant before giving the gateway its channel. */
-        const struct binary* b = &binaries[source_cell];
-        struct sys_mem_info  info;
-        const void*          bytes = cell_mem_map(b->mem, &info);
-        uint8_t              digest[32];
-        if (bytes && b->size <= info.size) {
-            sha256(bytes, b->size, digest);
-            if (!memcmp(digest, source_digest, sizeof digest) && compiler_prepare()
-                && receive_build_grant())
-            {
-                struct sys_boot_message m = { .kind = SYS_BOOT_BUILD };
-                memcpy(m.path, digest, 32);
-                memcpy(m.path + 32, compiler_digest, 32);
-                int64_t jobs, writer = cell_mem_create(INIT_TRANSFER_SIZE);
-                pair_or_fail(&build_jobs, &jobs);
-                cell_msg_recv(build_jobs, 1);
-                int64_t reader = writer < 0 ? writer : cell_cap_clone(writer, SYS_RIGHT_READ);
-                build_bytes = reader < 0 ? NULL : cell_mem_map(reader, NULL);
-                if (!build_bytes)
-                    fail("build result memory");
-                struct sys_attachment caps[] = {
-                    { .handle = (uint64_t)build_port,
-                      .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-                      .disposition = SYS_CAP_MOVE },
-                    { .handle = (uint64_t)jobs,
-                      .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-                      .disposition = SYS_CAP_MOVE },
-                    { .handle = (uint64_t)writer,
-                      .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE,
-                      .disposition = SYS_CAP_MOVE }
-                };
-                if (cell_msg_send_attached(source_end, &m, sizeof m, caps, 3, 0) < 0)
-                    fail("could not grant the build port");
-                build_port = 0;
-            }
-        }
-        if (build_port)
-            SAY("init: build port withheld: source, compiler or runner grant failed "
-                "verification\n");
-    }
+    if (installation_granted)
+        grant_source();
     int64_t index = start_binary(source_cell, 0, child, ROLE_SOURCE);
     if (ap_client) {
         int64_t source;
@@ -3362,8 +3331,6 @@ static void wire_session(void) {
             peer = 0;
         }
     }
-    drop(build_port);
-    build_port = 0;
     if (!build_jobs) { /* No verified Source has a use for the compiler. */
         drop(compiler);
         compiler = 0;
@@ -3712,7 +3679,7 @@ static int64_t fs_archive(uint64_t id[2]) {
     if (fs_branched)
         return KV_E_NOTFOUND;
     /* A new selector adds a persistent row. A standalone boot can
-     * compact the index without the compiler grant required by collect. */
+     * compact the index without the installation's key, which collect needs. */
     if (fs_key_len == sizeof fs_key && cache_full(cache, 0)) {
         int64_t compacted = kv_compact(cache);
         int64_t settled = cache_commit();
@@ -5103,7 +5070,7 @@ static int64_t built_store(
 }
 
 static bool compatible_build(const struct build_metadata* meta) {
-    return !memcmp(meta->bedrock, no_bedrock, 32) || !memcmp(meta->bedrock, bedrock_digest, 32);
+    return !memcmp(meta->bedrock, no_bedrock, 32) || !memcmp(meta->bedrock, approved.bedrock, 32);
 }
 
 static int64_t store_build(
@@ -5160,6 +5127,8 @@ struct staging_roots {
 };
 
 static int64_t build_on_miss(const uint8_t key[COMPILED_KEY], const uint8_t* source) {
+    if (!build_jobs || !compiler)
+        return INIT_E_COMPILER;
     struct build_request q = { 0 };
     if (source)
         memcpy(q.source, source, 32);
@@ -5227,7 +5196,7 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
 
 static int64_t resolve_code(
     const uint8_t hash[32], const uint8_t* source, struct build_result* result) {
-    if (!build_jobs)
+    if (!installation_granted)
         return INIT_E_COMPILER;
     uint8_t key[COMPILED_KEY];
     compiled_key(key, hash, active_toolchain);
@@ -5650,8 +5619,8 @@ static int64_t bank_hashes_load(uint8_t which) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
                 /* A managed reboot also needs the authenticated build row. */
-                if (!memcmp(p->code, gateway_code, 32) || !memcmp(p->code, vault_code, 32)
-                    || !memcmp(p->code, clipboard_code, 32))
+                if (!memcmp(p->code, approved.gateway, 32) || !memcmp(p->code, approved.vault, 32)
+                    || !memcmp(p->code, approved.clipboard, 32))
                     memcpy(slot_hashes[slot_hash_count++], p->code, 32);
             }
             continue;
@@ -5736,8 +5705,8 @@ static int64_t stage_binary(
 static int64_t stage_write(struct sys_boot_slot* h) {
     const uint8_t* corrupt = NULL;
     if (bank
-        && (!boot_source(h) || memcmp(h->init_hash, bootstrap_digest, 32)
-            || memcmp(h->bedrock_hash, bedrock_digest, 32)))
+        && (!boot_source(h) || memcmp(h->init_hash, approved.init, 32)
+            || memcmp(h->bedrock_hash, approved.bedrock, 32)))
         return SYS_E_UNSUPPORTED;
     uint8_t* b = (uint8_t*)slot_at(SYS_BOOT_SLOT_TRIAL);
     int64_t  r = cell_space_prepare(b);
@@ -5807,7 +5776,7 @@ static int64_t check_boot_image(
  * cell index need not be the binary index after a source boot. In that
  * case verify the retained copy instead of making another draft. */
 static int64_t prepare_content(const uint8_t hash[32]) {
-    if (source_cell == NONE || memcmp(hash, source_digest, 32))
+    if (source_cell == NONE || memcmp(hash, approved.source, 32))
         return SYS_E_UNSUPPORTED;
     if (system_root.ready) {
         const uint8_t* corrupt = NULL;
@@ -5894,8 +5863,8 @@ static int64_t stage_programs(struct staging_roots* candidate) {
     int64_t               r = ask_source(h->root, 32, &root, sizeof root);
     if (r < 0 || root.offline > 1)
         return r < 0 ? r : INIT_E_BUILD;
-    memcpy(h->bedrock_hash, bedrock_digest, 32);
-    memcpy(h->init_hash, root.offline ? offline_digest : bootstrap_digest, 32);
+    memcpy(h->bedrock_hash, approved.bedrock, 32);
+    memcpy(h->init_hash, root.offline ? approved.offline : approved.init, 32);
     /* Ask for just the selected image before building. A listed image
      * may have lost its Space during a full-disk sweep. A normal push
      * repairs it. Stage still checks the final copy. */
@@ -6202,7 +6171,7 @@ static int64_t remember_previous(
         return 0;
 
     /* Repeated offline confirmations generate obsolete KV pages. At
-     * the cap compact the index alone. Sweeping needs a compiler grant. */
+     * the cap compact the index alone. Sweeping needs the installation's key. */
     if (keep && cache_full(cache, 0)) {
         r = kv_compact(cache);
         int64_t settled = cache_commit();
@@ -7083,7 +7052,7 @@ static int64_t start_prepare(
     if (linked) {
         /* The gateway has just linked by name. Authenticate P -> B
          * before following any edges from the returned byte hash. */
-        if (!build_jobs)
+        if (!installation_granted)
             return INIT_E_COMPILER;
         uint8_t key[COMPILED_KEY];
         compiled_key(key, trailer.key.code, active_toolchain);
@@ -7464,7 +7433,7 @@ static int64_t managed_entry(struct prepared_selection* s, uint32_t i, const uin
  * also needs a final authorization from Source after any compilation. */
 static int64_t prepare_target(
     const struct sys_program_key* key, const struct build_choice* choice) {
-    if (!build_jobs)
+    if (!installation_granted)
         return INIT_E_COMPILER;
     struct prepared_selection s;
     struct sys_program_row    rows[SYS_SELECTION_MAX];
@@ -7649,7 +7618,9 @@ static int export_request(const struct sys_event* e) {
     compiled_key(key, held, q.identity.toolchain);
     bool    starting = x.kind != EXPORT_PROGRAM;
     int64_t o = compiled_object(key, &built);
-    if (o == INIT_E_NOBINARY) {
+    if (o == INIT_E_NOBINARY && !compiler) {
+        r = INIT_E_COMPILER; /* before Source prepares a build that cannot start */
+    } else if (o == INIT_E_NOBINARY) {
         cell_msg_recv(reply, 1);
         int64_t miss = INIT_E_NOBINARY;
         r = x.kind == EXPORT_LINK
@@ -7945,7 +7916,7 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
  * program's authenticated build to name that very object. Never compile
  * while deciding which services can receive management endpoints. */
 static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
-    if (!build_jobs || memcmp(code, expected, 32))
+    if (!source_approved || memcmp(code, expected, 32))
         return false;
     uint8_t             key[COMPILED_KEY];
     struct build_result result;
@@ -7972,10 +7943,10 @@ static void source_services(const struct services* q) {
     home_cell = display_owner = root_slot_for_role[ROLE_HOME];
     int64_t mounted = fs != NONE ? start_filesystem() : NONE;
     int64_t index = start_source();
-    system_root.managed = agent && verified_service(gateway, q->gateway, gateway_code);
+    system_root.managed = agent && verified_service(gateway, q->gateway, approved.gateway);
     /* An offline desktop can run a local session. Only the authenticated
      * service may receive the device or serve operator-launched clients. */
-    if (!verified_service(clipboard, q->clipboard, clipboard_code)) {
+    if (!verified_service(clipboard, q->clipboard, approved.clipboard)) {
         if (system_root.managed)
             fail("clipboard differs from boot manifest");
         drop(clipboard_device);
@@ -7983,7 +7954,7 @@ static void source_services(const struct services* q) {
     }
     if (system_root.managed && vault_port) {
         vault = source_role(ROLE_VAULT, q->vault, "vault");
-        if (!verified_service(vault, q->vault, vault_code))
+        if (!verified_service(vault, q->vault, approved.vault))
             fail("vault differs from boot manifest");
     }
     /* Reserve labels before switching from binary to live indices. */

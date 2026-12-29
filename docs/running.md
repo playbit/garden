@@ -16,7 +16,7 @@ store for the Home desktop.
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | The image carries the [G compiler](../src/sys/compiler/guest.g) as [a program](source-build.md#selecting-the-compiler). Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
+| Native guest compiler | The image carries the [G compiler](../src/sys/compiler/guest.g) as [a program](source-build.md#selecting-the-compiler). No Linux toolchain or guest LLVM is involved. |
 | Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
@@ -34,17 +34,6 @@ the builder’s reference tools, builtin headers, cell flags and licenses.
 Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
-
-To update the Linux service, run `gmake linux-worker-package`
-on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
-`build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
-The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
-Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
-`gmake test-compiler-parity` and `python3 tests/source-build.py`.
-Publish the archive on blob.garden under the Base58 spelling of its raw
-SHA-256 and commit the HTTPS pin. Mac development images use the pinned service, including after edits
-to its sources. Rebuilding the control package requires CMake, Ninja,
-LLVM TableGen and a static AArch64 Linux musl/libc++ toolchain.
 
 To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
 the binary and corresponding source archives under `_build/linux-build/`.
@@ -269,7 +258,7 @@ The cross-build uses Clang's `-mcpu=cortex-a76 -O3` for the service,
 Dawn, the wire and Tint. This target is specific to the Pi 5.
 The graphics libraries run in a [separate process](m7.md#3-the-gpu-ring).
 
-The build also needs the musl cross tools above. During image preparation
+During image preparation
 a disposable, headless Garden on the Mac imports a private copy of
 `src/` into an empty 256 MiB store. By default the Pi boots from the SD card and
 uses the copy of that store in the initramfs, `/initial.store`. Edits
@@ -278,7 +267,7 @@ and files made on the Pi disappear on reboot. There is no sync.
 Init starts Home with its compositor, GPU, clipboard, filesystem,
 local gateway and source cell. A gateway with Home as a client can
 run without an operator port. In that case it receives no input writer.
-Init starts the native G compiler for Source. The service supplies the startup grant.
+Init starts the native G compiler for Source.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
 Look for `gpu: backend 8 adapter V3D` and `home: on screen`. Home stays
@@ -461,9 +450,8 @@ This development build uses `sys.compiler` for G applications. The Mac
 seeds the profile with the same Source binary that the Pi runs. The
 offscreen bootstrap uses 4 GiB for the root build.
 The compiler reads the stored closure, emits AArch64 and links with
-the bundled support objects. The C frontend still checks admission and
-the service supplies the startup grant. There is no LLVM executable in
-this Pi image.
+the bundled support objects. The C frontend still checks admission.
+There is no LLVM executable in this Pi image.
 
 To [measure a full Home build](measurements/pi5-native-home.md), change
 a value that affects the output each time. On UART, match the two
@@ -1024,7 +1012,7 @@ Run `python3 tests/home-editor.py` to check this path with the Mac
 agent service disabled, editing across pages, committing a namespace
 and refusing a stale edit.
 
-Use a running instance with Source, its trusted build port and the current
+Use a running verified installation with Source and the current
 `src` tree imported at `main`. The example edits just one definition in a
 draft. The original [three G functions](../src/sys/runtime.g) remain at
 `main`. The app and runtime builds stay inside Garden.
@@ -1110,7 +1098,7 @@ After rebooting the same persistent store with `buildport=0` and
 `network=0`, run `garden start "$edited" edit` using the saved byte hash.
 `garden binaries` lists each pin and its hash. A start by byte hash needs
 neither Source nor the compiler. A cache containing authenticated compiled
-rows still needs the trusted build port for collection. See the
+rows still needs a verified installation for collection. See the
 [cache contract](store.md#the-binary-cache).
 
 Run `python3 tests/runtime-replace.py` after `gmake` to exercise live
@@ -1605,7 +1593,7 @@ public asset catalog. Keep the three binaries from that build together.
 For a build from before the rename, pass a fixture directory containing
 that image's `/init` as `bedrock` and its matching `apps/` directory.
 A Bedrock binary with a shared runtime supplies the version its init and
-gateway require, even with the build port off. The current management
+gateway require, even on an unverified boot. The current management
 boot activates the source slot because a version 2 init cannot read it.
 
 For a manual run, choose a new instance name. Only the management boot
@@ -1691,7 +1679,7 @@ separately. Earlier named-child data also stays separate. There is no
 migration between stores.
 
 Start with an **empty disposable profile** outside the guest share. Keep
-its `disk.img` and [build-cache key](source-build.md#the-private-compiler-endpoint)
+its `disk.img` and [build-cache key](source-build.md#verified-installations)
 together. Stop on any error. Import a copy because the mirror writes
 `.base` and exports the committed files back into its directory.
 
@@ -2342,6 +2330,7 @@ python3 -Bu tests/compiler/linker.py
 python3 -Bu tests/compiler/source.py
 python3 -Bu tests/compiler/replacement.py
 python3 -Bu tests/compiler/jobs.py
+python3 -Bu tests/compiler/installation.py
 python3 -Bu tests/source-runtime.py
 ```
 
@@ -2380,6 +2369,9 @@ python3 -Bu tests/source-runtime.py
    `jobs.py` has compiler jobs succeed, fail and hang and checks that no
    cell or Space stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
+   `installation.py` starts kept builds on an image that omits its
+   compiler, under another key, under a damaged one and on an image that
+   the runner did not approve.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
@@ -2414,7 +2406,7 @@ not depend on the G compiler.
 
 On another disk, stage the G4 root and a persistent child using the
 G compiler. Boot that trial twice with an empty share, no network
-or build port and an initramfs containing only Bedrock, the cell
+or installation key and an initramfs containing only Bedrock, the cell
 launcher and the required directories and console. Check the selected
 root, program, executable, readiness and the child's two visits.
 
@@ -2424,7 +2416,7 @@ After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
 [N8.8](native_compiler_plan.md#n88-prove-foundation-recovery)
 test boots five kernels against one disposable disk on the Mac. It repeats
 the sequence on a second disk by replacing PID 1 within one kernel.
-There is no shared directory, network, build port or compiler service.
+There is no shared directory, network or installation key.
 
 ```mermaid
 flowchart LR
@@ -2469,7 +2461,7 @@ output hashes against fresh Mac runs.
 
 After `gmake`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
 It boots fresh VMs on disposable disks without the checkout, network
-or build port. One disk tests interrupted staging, a failure before
+or installation key. One disk tests interrupted staging, a failure before
 the first cell, a broken compiler, interrupted confirmation, promotion
 and return. A second disk checks a foreign approval and a compiler
 result that disagrees with the expected executable. The suite also
@@ -2699,8 +2691,7 @@ The raw frontend comparison below covers check-only inputs.
 
 Both profiles use the Mac runner. The web runs use the private browser
 compiler image and a separate share with web binaries, launch fixtures
-and a disposable disk. They require the musl sysroot used by
-`tests/compiler/source.py browser`. Run the separate
+and a disposable disk. Run the separate
 [Chromium test](web.md#compiling-in-the-browser) for the browser host.
 For a focused rerun with an existing compiler use
 `python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
@@ -2892,7 +2883,7 @@ with the latest original. It sets the tested pen as the default, restarts,
 creates a drawing, reverts to Original and reopens the new drawing to
 verify its saved revision. It duplicates a blank saved with the tested
 pen and checks that the original stays blank. Use a normal boot with
-the build port for creation, duplication and trials. Preloading programs with `prog0=` disables
+a verified installation for creation, duplication and trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The disconnected test guest has no font origin. **Keep Offline** must
 report the missing assets and leave the open drawing alone. To test

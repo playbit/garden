@@ -81,7 +81,7 @@ static int native_frozen(
 #endif
 
 /* Have init start the compiler on this request. Both handles are gone
- * after this. The Cell, or 0. */
+ * after this. The Cell, init's refusal, or 0. */
 static int64_t native_start(int64_t mem, int64_t tx, uint64_t deadline) {
     int64_t peer = 0;
     int64_t mine = cell_channel_create(
@@ -121,7 +121,8 @@ static int64_t native_start(int64_t mem, int64_t tx, uint64_t deadline) {
                     child = (int64_t)e->caps[0];
                     cell_event_remove(i);
                 }
-            }
+            } else if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status && !e->ncaps)
+                memcpy(&child, e->payload, sizeof child);
         }
         if (!answered && cell_wait_after(head, deadline) == SYS_E_FULL)
             break;
@@ -227,9 +228,11 @@ static const char* native_build(
         return "native reply allocation failed";
     }
     int64_t child = native_start(mem, tx, deadline);
-    if (!child) {
+    if (child <= 0) {
         cell_cap_drop(rx);
-        return "native compiler did not start";
+        return child == INIT_E_COMPILER
+                 ? "this installation has no compiler"
+                 : "native compiler did not start";
     }
     /* Count actual compiler launches, excluding authenticated cache hits. */
     if (r->kind) {

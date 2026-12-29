@@ -484,7 +484,6 @@ def exercise(profile, shots, home):
         wait(lambda: b"runtime visit 2 byte 71" in console.read_bytes(), "edited copy")
         built = console.read_bytes()[offset:]
         assert built.count(b"native: runtime") == 1 and built.count(b"native: build ") == 1
-        assert b"cc-service: build " not in built
         offset = console.stat().st_size
         wait(lambda: b"peer visit 1 byte 103" in console.read_bytes()[offset:], "peer copy")
         after = cell_records(name)

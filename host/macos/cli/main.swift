@@ -160,7 +160,7 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
         case "network=0": spec.network = false
         default:
             for word in ["console=", "offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
-            if a.hasPrefix("buildport=") { throw Failure("use buildport=0 to boot without the compiler") }
+            if a.hasPrefix("buildport=") { throw Failure("use buildport=0 to boot without the installation key and compiler") }
             if a.hasPrefix("service=") { throw Failure("\(a): service=0, which leaves the agent service out, or nothing") }
             // vzrun's word and run.sh's, which Bedrock would take and ignore.
             if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
@@ -384,7 +384,7 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
     if result == -40 { throw Failure("source stage failed: could not retain the local source closure and its blob receipts") }
-    if result == -36 { throw Failure("source stage failed: trusted compiler unavailable") }
+    if result == -36 { throw Failure("source stage failed: a build is missing, and nothing here can make it: this boot is not a verified installation, or its installation has no compiler") }
     if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
     if result == -2 { throw Failure("source stage failed: incompatible Bedrock or unsupported executable") }
     if result == INIT_E_TOOBIG {

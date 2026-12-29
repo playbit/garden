@@ -1257,7 +1257,8 @@
 /* The one pixel format of a frame buffer, in struct sys_display_info: 4
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
-/* Each boot message (docs/source.md 8) is a struct sys_boot_message.
+/* Each boot message (docs/source.md 8) is a struct sys_boot_message, but
+ * for INSTALLATION, which only a verified init gets.
  * Bedrock tags each capability it sends to the first cell in its
  * std.instance.Boot slot. Only INSTANCE can carry two, the Instance
  * followed by the UDP port. All other messages from Bedrock carry at
@@ -1372,7 +1373,7 @@
  * (docs/source.md 6), SEND and RECV, whose records are cell/source.h's,
  * and as its cell the source cell's index. The gateway reads through
  * EOF. The source cell holds the other end as its boot capability.
- * With the private build port, send also carries a delegable SEND grant
+ * In a verified installation, send also carries a delegable SEND grant
  * for explicit preparation (docs/source-build.md). */
 #define SYS_BOOT_SOURCE 16
 /* GPU_CELL, to the compositor on a line that has a GPU's cell too, after
@@ -1385,10 +1386,9 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD                                                                      \
-    19 /* to init: the approved compiler (code: its size), then the build Channel; path has \
-          Source, init, Bedrock byte hashes, gateway, vault and clipboard code hashes, then \
-          the G first cell byte hash. To Source: path has the Source and compiler hashes */
+#define SYS_BOOT_BUILD                                                                    \
+    19 /* init to Source: its private job Channel, then the Memory a build's bytes cross. \
+          path has the toolchain identity (cell/build_cache.h) */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                  \
     20 /* path: fresh 16-byte boot nonce, then the operator's fsids= value \
@@ -1406,12 +1406,18 @@
 #define SYS_BOOT_BLOB_READ  27 /* anonymous browser object reader, duplex Channel for fs */
 #define SYS_BOOT_AP_SETUP   28 /* init to gateway: SEND-only development provisioning Channel */
 #define SYS_BOOT_FS_CONSENT 29 /* operator-selected invitation action and expected account */
-#define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
-#define SYS_BOOT_CLIPBOARD  18 /* device for init when the host offers a clipboard */
-#define SYS_BOOT_GPU_CELL   17
-#define SYS_UDP_DATAGRAM    1
-#define SYS_UDP_ROUTE       3
-#define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
+/* INSTALLATION, to init alone, once Bedrock has checked its bytes against
+ * the image's manifest: a struct sys_boot_installation instead of a
+ * sys_boot_message, and the compiler as its capability, a Memory with READ,
+ * when the image carries one. */
+#define SYS_BOOT_INSTALLATION 30
+#define SYS_MANIFEST_COMPILER 1u /* flags of struct sys_manifest: the image carries /compiler */
+#define SYS_BOOT_FS_PAYLOAD   21 /* restrict fsclient to this hex descriptor ID */
+#define SYS_BOOT_CLIPBOARD    18 /* device for init when the host offers a clipboard */
+#define SYS_BOOT_GPU_CELL     17
+#define SYS_UDP_DATAGRAM      1
+#define SYS_UDP_ROUTE         3
+#define SYS_UDP_MAX           1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 
 /* A device event carrying the peer tuple after a minimum-size send fails. */
 #define SYS_UDP_PATH_TOO_SMALL 4
@@ -2291,6 +2297,33 @@ _Static_assert(
         && offsetof(struct sys_boot_message, clipboard_grant)
                == 256 + 7 * sizeof(struct sys_cap_slot),
     "the slots where the language lays out eight opt handles after the 256 bytes");
+
+/* What an image was approved with: the bytes of its /build-grants (the
+ * Makefile). Hashes of whole binaries, but for the three services, which
+ * are G code hashes. compiler is there in an image that omits the compiler
+ * too, since it is part of the toolchain identity its builds were kept
+ * under. */
+struct sys_manifest {
+    uint8_t  bedrock[32], init[32], source[32];
+    uint8_t  gateway[32], vault[32], clipboard[32];
+    uint8_t  offline[32]; /* the G first cell */
+    uint8_t  compiler[32];
+    uint32_t flags; /* SYS_MANIFEST_COMPILER, the other bits zero */
+};
+_Static_assert(sizeof(struct sys_manifest) == 260, "the boot manifest's bytes");
+
+/* SYS_BOOT_INSTALLATION. key is this installation's own: it authenticates
+ * the executables init keeps, and init passes it to no other cell. */
+struct sys_boot_installation {
+    uint32_t            kind;
+    uint32_t            compiler_size; /* 0 for an image that omits the compiler */
+    uint8_t             key[32];
+    struct sys_manifest manifest;
+};
+_Static_assert(
+    sizeof(struct sys_boot_installation) == 300
+        && sizeof(struct sys_boot_installation) != sizeof(struct sys_boot_message),
+    "init tells the two by their size");
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, direct) == 172, "v4 dependency masks");

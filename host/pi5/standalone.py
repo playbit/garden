@@ -95,16 +95,25 @@ set_reboot_arg1=0
 """.encode() + garden_block(base, garden, bank, 0, marker)
 
 
-def standalone_command(line, directory=Path("/garden-dev")):
+def installation_word(args, saved, new):
+    # A new image names its key's source once. A bank installed before
+    # cachekey= has the earlier word, and must still pass as a way back.
+    words = [a for a in args if a.startswith(("cachekey=", "buildworker="))]
+    require(words == ["cachekey=saved" if saved else "cachekey=new"]
+            or not new and words == ["buildworker=1"], "Expected a verified installation")
+
+
+def standalone_command(line, directory=Path("/garden-dev"), new=False):
     # With no binary list, Bedrock starts the desktop selected in the
-    # store. Its compiler key stays beside the store on ext4.
+    # store. The installation key stays beside the store on ext4.
     require(len(line.splitlines()) == 1, "Expected one kernel command line")
     words, sep, programs = line.partition(" -- ")
     args = words.split()
     stores = [s for s in args if s.startswith("store=")]
-    require("--" not in args and "panel=2" in args and "buildworker=1" in args,
-            "Expected a KMS desktop")
-    if stores == [f"store=/sd{directory}/store"] and not sep:
+    require("--" not in args and "panel=2" in args, "Expected a KMS desktop")
+    persistent = stores == [f"store=/sd{directory}/store"] and not sep
+    installation_word(args, persistent, new)
+    if persistent:
         # Explicit trials and Bedrock's internal handoff bypass automatic selection.
         require('"' not in line and not any(s.startswith(("system=", "slot=", "restart=")) for s in args),
                 "Expected an automatic installed desktop boot")
@@ -114,7 +123,7 @@ def standalone_command(line, directory=Path("/garden-dev")):
         key = (directory / "build-cache.key").lstat()
         require(key.st_mode == stat.S_IFREG | 0o600 and key.st_uid == key.st_gid == 0
                 and key.st_size == 32 and key.st_nlink == 1 and key.st_blocks >= 1,
-                "Expected the installed compiler key")
+                "Expected the installation key")
         store = directory / "store"
     else:
         require(directory == Path("/garden-dev") and stores == ["store=/sd/garden.store"] and programs.strip(),
@@ -134,7 +143,7 @@ def standalone_command(line, directory=Path("/garden-dev")):
 def stage():
     require(not slot.exists(), "A Garden installation already exists")
     line = (boot / "garden.txt").read_text()
-    command = standalone_command(line)
+    command = standalone_command(line, new=True)
     data = firmware(config.read_bytes(), trial.read_text().splitlines())
     size = sum((boot / name).stat().st_size for name in assets)
     require(shutil.disk_usage(boot).free > size + (1 << 20), "Insufficient free space for Garden")
@@ -266,7 +275,7 @@ def stage_upgrade():
             receive(stream, bank / name, length, expected)
         require(not stream.read(1), "Trailing bytes in upgrade")
     line = (bank / "garden.txt").read_text()
-    require(standalone_command(line, b) == line, "Expected installed upgrade command")
+    require(standalone_command(line, b, new=True) == line, "Expected installed upgrade command")
     data = firmware(original.read_bytes(), saved_trial.read_text().splitlines(), bank.name)
     proposed.write_bytes(data)
     receipt.write_text(json.dumps(info))
@@ -363,13 +372,13 @@ def shared_settings(image):
     return firmware(original.read_bytes(), saved_trial.read_text().splitlines(), image.name)
 
 
-def check_shared(image, info):
+def check_shared(image, info, new=False):
     # Check only the selected image. Returning must work if its peer is gone.
     n = images.index(image)
     for i, name in enumerate(assets):
         require(digest(image / name) == info["files"][n * len(assets) + i][1], f"Changed {name}")
     line = (image / "garden.txt").read_text()
-    require(standalone_command(line, shared) == line, "Unexpected shared command")
+    require(standalone_command(line, shared, new) == line, "Unexpected shared command")
     command, sep, identity = line.strip().rpartition(" desktop=")
     require(sep and "desktop=" not in command and identity == shared_identity(image, command),
             "Wrong shared image")
@@ -403,7 +412,7 @@ def stage_shared():
             image.mkdir()
             for name in assets:
                 receive(stream, image / name, *next(entries))
-            check_shared(image, info)
+            check_shared(image, info, new=True)
         require(not stream.read(1), "Trailing bytes in shared trial")
     (shared / "receipt.json").write_text(json.dumps(info))
     os.sync()

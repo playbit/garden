@@ -524,7 +524,7 @@ fn finish = {
                 assert garden("src", "hash", "main", "child.main").split() == definition
                 assert definition[0] in garden("src", "list", "main", "child")
                 assert "second edition" in garden("src", "show", "main", "child.main")
-                assert "build port unavailable" in garden("src", "build", "child.main", ok=False).lower()
+                assert "builds need a verified installation" in garden("src", "build", "child.main", ok=False).lower()
 
                 def click(text, after=0, before=1280):
                     while True:

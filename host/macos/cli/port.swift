@@ -1909,7 +1909,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case _ where selection != nil && linked == nil && (result == SYS_E_INVALID || result == -8):
         throw Failure(sourceRefusal(c, result))
-    case -36: throw Failure("\(hash): compiler unavailable on this boot")
+    case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, or its installation has no compiler")
     case -37: throw Failure("\(hash): checked build failed verification")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
@@ -1960,7 +1960,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     if result == SYS_E_INVALID {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
-    if result == -36 { throw Failure("collection needs the trusted compiler grant to authenticate cached dependencies") }
+    if result == -36 { throw Failure("collection needs a verified installation to authenticate cached dependencies") }
     if result == SYS_E_FULL { throw Failure("the collection was refused (-5), and deleted no binary: the store's device is too full to retire a binary or to write the cache's map, or the cache's compiled rows reach more than 4,096 keys. For a full device, garden collect again once the store has reclaimed what earlier collections retired; refused still, the room has to come from something else on the device") }
     if result < 0 { throw Failure("the collection was refused: \(result)") }
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)

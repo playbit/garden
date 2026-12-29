@@ -145,7 +145,7 @@ def starts(directory, versions):
             log = subprocess.check_output(
                 ["./run.sh", "incognito=1", selection(*paths), paths[0]],
                 text=True, stderr=subprocess.STDOUT, timeout=90)
-            assert ": fault:" not in log and "cc-service:" not in log, log[-1600:]
+            assert ": fault:" not in log, log[-1600:]
             start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
             assert start, log[-1600:]
             text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")

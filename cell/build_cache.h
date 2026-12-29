@@ -14,22 +14,16 @@
 #include "cell/sys.h"
 #include "lib/sha256.h"
 
-#define BUILD_KEY_MAGIC "GRNG2K1"
-struct build_grant {
-    char    magic[8];
-    uint8_t secret[32], sdk[32];
-};
-
 /* What a build's bytes depend on besides the program: the Source binary,
- * which checks it and holds the target inputs, the compiler and the SDK. */
+ * which checks it and holds the target, the bootstrap page and the ordered
+ * objects, and the compiler. */
 static inline void build_toolchain(
-    const uint8_t source[32], const uint8_t compiler[32], const uint8_t sdk[32], uint8_t id[32]) {
+    const uint8_t source[32], const uint8_t compiler[32], uint8_t id[32]) {
     struct sha256 h;
     sha256_init(&h);
-    sha256_update(&h, "garden-g2-v2", 12);
+    sha256_update(&h, "garden-g2-v3", 12);
     sha256_update(&h, source, 32);
     sha256_update(&h, compiler, 32);
-    sha256_update(&h, sdk, 32);
     sha256_final(&h, id);
 }
 
@@ -52,11 +46,11 @@ struct build_link {
 #define BUILD_JOB_CAPS 3
 
 static inline void link_toolchain(
-    const uint8_t sdk[32], const uint8_t runtime[32], uint8_t id[32]) {
+    const uint8_t toolchain[32], const uint8_t runtime[32], uint8_t id[32]) {
     struct sha256 h;
     sha256_init(&h);
     sha256_update(&h, "garden-link-v1", 14);
-    sha256_update(&h, sdk, 32);
+    sha256_update(&h, toolchain, 32);
     sha256_update(&h, runtime, 32);
     sha256_final(&h, id);
 }

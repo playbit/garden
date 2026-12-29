@@ -49,11 +49,6 @@ def main(measure):
             assert "exited with 0" in out, out
             print(label, out.splitlines()[0], flush=True)
 
-        def port_bytes():
-            matches = re.findall(r"bedrock: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
-            assert matches, console.read_text(errors="replace")[-4000:]
-            return tuple(map(int, matches[-1]))
-
         def bench():
             for app in ["hello", "clicker"]:
                 program = "tests." + app + ".main"
@@ -205,8 +200,6 @@ def main(measure):
             if measure:
                 bench()
             garden("halt")
-            # Native jobs stay inside Garden. Only startup crosses the build port.
-            assert port_bytes() == (120, 1)
             boot()
             assert not jobs()
             start(hello, "persistent")
@@ -215,9 +208,6 @@ def main(measure):
             listing = garden("binaries")
             assert child in listing and new not in listing, listing
             garden("halt")
-            counts = port_bytes()
-            assert counts == (120, 1), counts  # private preface and INFO, one acknowledgement
-            print("persistent boot build port", counts, flush=True)
 
             # A bare test cell uses an isolated share with the same logical
             # store name. Its disk holds only this test's profile and pins.
@@ -248,7 +238,7 @@ def main(measure):
             garden("halt")
             boot("buildport=0")
             refusal = garden("start", new, "unavailable", ok=False)
-            assert new in refusal and "compiler unavailable" in refusal, refusal
+            assert new in refusal and "not a verified installation" in refusal, refusal
             print(refusal, flush=True)
             # A valid flat binary with only its pinned runtime changed
             # must fail before entry, even without the compiler.
@@ -267,7 +257,6 @@ def main(measure):
             assert jobs() == 0
             assert child in garden("binaries")
             garden("halt")
-            assert port_bytes() == (120, 1)
         finally:
             garden_halt = [BUILD / "garden", "halt", "-n", name]
             subprocess.run(garden_halt, cwd=ROOT, env=env, capture_output=True, timeout=30)

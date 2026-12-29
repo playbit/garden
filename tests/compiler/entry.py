@@ -2874,7 +2874,6 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                             runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
                                 errors="replace").replace("\r\n", "\n")), name)
                 print(len(runs) - len(faults), "normal exits and", len(faults), "fault sites passed")
-            assert b"cc-service:" not in console.read_bytes()
 
 
 if __name__ == "__main__":

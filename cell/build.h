@@ -4,8 +4,7 @@
 #ifndef GARDEN_BUILD_H
 #define GARDEN_BUILD_H
 #include <stdint.h>
-#define BUILD_MAGIC 0x31444247u /* GBD1 */
-enum build_kind { BUILD_INFO = 1, BUILD_C, BUILD_BINARY, BUILD_ERROR };
+enum build_kind { BUILD_BINARY = 1, BUILD_ERROR };
 enum build_stage { BUILD_SERVICE, BUILD_COMPILE, BUILD_LINK, BUILD_FLATTEN };
 enum build_failure { BUILD_SETUP = 1, BUILD_IO, BUILD_TIMEOUT, BUILD_OUTPUT };
 #define BUILD_C_MAX      (16u << 20)
@@ -18,7 +17,7 @@ struct build_header {
 struct build_error {
     uint32_t stage, status, truncated;
 };
-_Static_assert(sizeof(struct build_header) == 16, "GBD1 header");
-_Static_assert(sizeof(struct build_error) == 12, "GBD1 diagnostic header");
+_Static_assert(sizeof(struct build_header) == 16, "build reply header");
+_Static_assert(sizeof(struct build_error) == 12, "build diagnostic header");
 _Static_assert(32 + BUILD_BINARY_MAX == BUILD_C_MAX, "a reply fits the source cell's buffer");
 #endif

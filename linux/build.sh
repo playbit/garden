@@ -242,16 +242,16 @@ elif [ "${1-}" = pi5 ]; then
       xcrun swift "$REPO/host/pi5/logo.swift" "$REPO/host/macos/Garden.icon/Assets/garden.svg" "$OUT/logo.xrgb" "$OUT/recovery.xrgb"
       need /opt/homebrew/bin/zstd "brew install zstd"
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
-      devices="panel=2 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
-      compiler=pi-gpu/cc-files
+      devices="panel=2 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6"
+      key=new
       disk=/initial.store
       if [ -n "${PI5_STORE-}" ]; then
         disk=/sd/garden.store
         if [ "$PI5_STORE" = installed ]; then
           disk=/sd/garden-dev/store
-          compiler=cc-files
+          key=saved
           bins=
-          devices="panel=2 buildworker=1"
+          devices="panel=2"
           echo "file /recovery.xrgb $OUT/recovery.xrgb 0400 0 0" >> "$OUT/root.list"
           echo "dir /review 0750 65534 65533" >> "$OUT/root.list"
           echo "file /review/type $REPO/_build/kms/type 0444 0 0" >> "$OUT/root.list"
@@ -262,7 +262,7 @@ elif [ "${1-}" = pi5 ]; then
         fi
         echo "dir /sd 0700 0 0" >> "$OUT/root.list"
       fi
-      awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/$compiler" >> "$OUT/root.list"
+      devices="$devices cachekey=$key"
       cat >> "$OUT/root.list" <<EOF
 dir /sys 0755 0 0
 dir /tmp 1777 0 0

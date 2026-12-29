@@ -1237,7 +1237,7 @@ Init delivers restricted grants directly to the recipient.
   for Home. Init names that gateway to Home while withholding a management
   identity from Home on the other end.
 - On the source desktop, application management requires the
-  [verified compiler grant](source-build.md#the-private-compiler-endpoint)
+  [verified installation](source-build.md#verified-installations)
   and an authenticated build of the image's gateway. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
   verified operator can inspect slots, [stage a Source root and choose
@@ -1624,7 +1624,7 @@ local head and the received history available for recovery.
 
 Source uses the [shared front end](../lang/) for admission. It gives
 the [native G compiler](../src/sys/compiler/guest.g) an immutable closure
-and link inputs. Only verified Source gets the [private endpoint](source-build.md#the-private-compiler-endpoint).
+and link inputs. Only verified Source gets the [private build Channel](source-build.md#verified-installations).
 The [build protocol](source-build.md#from-clicker-to-an-executable)
 defines T, authentication and failure handling. A missing build with no
 compiler or a failed build returns the requested hash and reason.
@@ -1834,7 +1834,7 @@ Decisions 11–53 can be revisited.
 15. **C init owns the binary cache.** [Offline G boot](system.md#use-the-existing-storage) only reads it.
 16. **The source cell is the compiler.** A put must parse and resolve names, so
     the graph's holder needs the front end; one cell then holds the
-    build port.
+    build Channel.
 17. **Separate the installed first cell from the selected root.**
     [Boot interfaces](#8-init-and-the-root-function)
 18. **A function's own name is in its code hash** while the emitted code
@@ -1848,10 +1848,10 @@ Decisions 11–53 can be revisited.
     [desktop in a window](scene.md#a-desktop-in-a-window), ordinary
     cells can use explicitly supplied test resources in one instance.
 22. **Keep raw code disabled.** Any future support for inline assembly
-    requires an explicit [allow-list](source-build.md#the-private-compiler-endpoint).
+    requires an explicit [allow-list](source-build.md#a-build).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **Commit each binary with its entry.** The [build reply](source-build.md#the-private-compiler-endpoint)
+24. **Commit each binary with its entry.** The [build reply](source-build.md#a-build)
     and [cache](store.md#the-binary-cache) have separate size limits.
 25. **Route events by capability.** Keep the replicator exception until
     [writer exclusion](source_plan.md#g4-the-root-function-in-the-language)

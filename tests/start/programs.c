@@ -308,7 +308,7 @@ static void transfer_player(void) {
 }
 
 /* Supply leaf Programs as ordinary optional startup grants. No code
- * identities or compiler service are available to the G receiver. */
+ * identities or compiler are available to the G receiver. */
 static int64_t leaf(uint32_t index) {
     struct sys_program_row row = { images[index], 0 };
     int64_t                program = hcall(

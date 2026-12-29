@@ -929,21 +929,23 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
-# Exact bootstrap bytes, then G program identities, the G first cell's bytes
-# and the compiler's. Init authenticates each program's checked build for the
-# active toolchain before granting authority.
+# struct sys_manifest (cell/sys.h). Exact bootstrap bytes, then G program
+# identities, the G first cell's bytes and the compiler's, then the flag that
+# says the image carries that compiler. Init authenticates each program's
+# checked build for the active toolchain before granting authority.
 $(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(GUEST)/compiler.bin $(B)/src.ok
 	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.clipboard.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@shasum -a 256 $(wordlist 4,5,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 256
+	@printf '\001\000\000\000' >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 260
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): Bedrock, the launcher and
-# the cells. The development image adds the compiler grant service.
+# the cells. The development image adds the compiler.
 build: $(B)/garden.cpio $(B)/resource-programs
 .PHONY: repack-web
 repack-web:
@@ -958,7 +960,7 @@ $(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/bedrock $(B)/cell-la
 web-compiler: $(B)/garden-compiler.cpio $(B)/resource-programs-compiler
 $(B)/resource-programs-compiler: $(B)/garden-compiler.cpio
 	@test -f $@ || host/web/mkcpio.sh --compiler $(APPS:%=%.bin) > /dev/null
-$(B)/garden-compiler.cpio: $(B)/garden.cpio $(B)/cc-files $(B)/build-grants
+$(B)/garden-compiler.cpio: $(B)/garden.cpio $(B)/build-grants
 	@echo "build $@"
 	@host/web/mkcpio.sh --compiler $(APPS:%=%.bin) > /dev/null
 else ifeq ($(MACOS),)
@@ -981,11 +983,7 @@ pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel
 $(B)/mesa/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
 
-# The installed Pi uses the Mac seed's profile key. Only disposable
-# boots need the ephemeral service.
 PI5_INSTALLED := $(filter installed,$(PI5_STORE))
-$(B)/pi-gpu/cc-files: $(B)/pi-gpu/garden-cc-service $(B)/cc-files
-	@python3 linux/compiler/grant.py $@ $< $(GUEST)
 
 $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
 	@mkdir -p $(@D)
@@ -1003,7 +1001,7 @@ pi5-selector: _build/linux/gen_init_cpio host/pi5/selector.c lib/sha256.c lib/sh
 .PHONY: pi5-kms
 pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
-    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
+    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants \
     $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
 	@sh linux/build.sh pi5 kms
 
@@ -1126,7 +1124,7 @@ _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(L
 # (bedrock/main.c, console_open); every other node comes from the devtmpfs
 # Bedrock mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-$(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
+$(B)/initramfs.cpio: $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -1136,7 +1134,6 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 	  printf '%s\n' $(sort $(APPS)) | awk -F/ '{ p=""; for (i=1; i<NF; i++) { p=p "/" $$i; if (!seen[p]++) print "dir " p " 0755 0 0" } }'; \
 	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
-	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
@@ -1150,7 +1147,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 # after all three slots have been replaced. Use the normal init path so
 # preparation and the selected root open the same executable cache.
 LOADER_APPS := $(addprefix $(B)/apps/,init.bin bootstrap.g.bin gateway.g.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
-$(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
+$(B)/loader.cpio: $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -1158,7 +1155,6 @@ $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedroc
 	  echo "dir /proc 0755 0 0"; \
 	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
-	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
@@ -1337,7 +1333,6 @@ endif
 ifneq ($(MACOS),)
 include deps/llvm/build.mk
 include host/macos/package.mk
-include linux/compiler/worker.mk
 endif
 include tools/compiler/seed.mk
 

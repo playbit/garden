@@ -20,6 +20,7 @@
 #include "bedrock/cap.h"
 #include "bedrock/linux.h"
 #include "bedrock/host.h"
+#include "bedrock/port.h"
 #include "bedrock/print.h"
 #include "bedrock/sha256.h"
 #include "bedrock/store.h"
@@ -56,6 +57,18 @@ static const char* word(const char* key) {
         }
     }
     return NULL;
+}
+
+static bool exact(const char* value, const char* expected) {
+    if (!value)
+        return false;
+    for (uint32_t i = 0; i < 64; i++) {
+        if (value[i] != expected[i])
+            return false;
+        if (!expected[i])
+            return true;
+    }
+    return false;
 }
 
 static int has_key(const char* e, const char* key) {
@@ -275,23 +288,30 @@ static void hash_self(void) {
         bedrock_die("boot: cannot hash the running Bedrock");
 }
 
-uint8_t build_grants[8][SHA256_SIZE];
+struct sys_manifest boot_manifest;
 
-int boot_build_worker(void) {
-    const char* value = word("buildworker=");
-    return value && value[0] == '1' && value[1] == 0;
+int boot_installed(void) {
+    return word("cachekey=") != NULL;
 }
 
-void boot_build_check(void) {
-    if (!boot_build_worker())
+void boot_manifest_check(void) {
+    if (!boot_installed())
         return;
+    if (!exact(word("cachekey="), "saved") && !exact(word("cachekey="), "new"))
+        bedrock_die("boot: cachekey= expects saved or new");
     int64_t fd = linux_openat(LINUX_AT_FDCWD, "/build-grants", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
-    if (fd < 0 || linux_read(fd, build_grants, sizeof build_grants) != sizeof build_grants
-        || linux_close(fd) < 0)
-        bedrock_die("build port: cannot read boot manifest");
+    if (fd < 0 || linux_read(fd, &boot_manifest, sizeof boot_manifest) != sizeof boot_manifest
+        || linux_close(fd) < 0 || (boot_manifest.flags & ~SYS_MANIFEST_COMPILER))
+        bedrock_die("boot: cannot read boot manifest");
     hash_self();
-    if (memcmp(self_hash, build_grants[0], SHA256_SIZE))
-        bedrock_die("build port: Bedrock differs from boot manifest");
+    if (memcmp(self_hash, boot_manifest.bedrock, SHA256_SIZE))
+        bedrock_die("boot: Bedrock differs from boot manifest");
+}
+
+bool boot_installation_key(uint8_t key[32]) {
+    if (exact(word("cachekey="), "new"))
+        return host_random(key, 32) == 32;
+    return host_store_key(key) || port_read_key(key);
 }
 
 /* The root's hash of a slot's three parts (cell/sys.h). */
@@ -389,8 +409,8 @@ static const char* slot_load(uint32_t space, uint32_t k) {
             || !supports_store(slot_buf + SYS_BOOT_SLOT_BEDROCK + slot->bedrock_size - 16)))
         why = slot_incompatible;
     if (!why && desktop_flags
-        && (!boot_source(slot) || memcmp(slot->bedrock_hash, build_grants[0], 32)
-            || memcmp(slot->init_hash, build_grants[1], 32)))
+        && (!boot_source(slot) || memcmp(slot->bedrock_hash, boot_manifest.bedrock, 32)
+            || memcmp(slot->init_hash, boot_manifest.init, 32)))
         why = "wrong shared desktop owner";
     if (why != NULL && why != slot_empty) {
         print_str(BEDROCK_STDERR, "bedrock: boot: slot ");
@@ -450,12 +470,12 @@ void boot_desktop_open(void* device) {
         uint8_t digest[32];
     } h;
     _Static_assert(sizeof h == 136, "host/pi5/shared.py header");
-    if (!boot_build_worker() || word("foundation=") || word("paired=") || word("slot="))
-        bedrock_die("boot: shared desktops require the installed compiler and owner");
+    if (!boot_installed() || word("foundation=") || word("paired=") || word("slot="))
+        bedrock_die("boot: shared desktops require a verified installation and owner");
     ostore_host_read(device, 0, slot_buf, 1);
     memcpy(&h, slot_buf, sizeof h);
     uint8_t grants[32], image[32];
-    sha256(build_grants, sizeof build_grants, grants);
+    sha256(&boot_manifest, sizeof boot_manifest, grants);
     sha256(&h, sizeof h - sizeof h.digest, desktop_space);
     if (memcmp(h.magic, "GRDNDS01", 8) || memcmp(h.digest, desktop_space, 32)
         || memcmp(h.grants, grants, 32) || !memcmp(h.images[0], h.images[1], 32))
@@ -812,18 +832,6 @@ static bool try_pair(const char* choice, uint32_t bank) {
     return stage_pair("/b", bank, &incoming);
 }
 
-static bool exact(const char* value, const char* expected) {
-    if (!value)
-        return false;
-    for (uint32_t i = 0; i < 64; i++) {
-        if (value[i] != expected[i])
-            return false;
-        if (!expected[i])
-            return true;
-    }
-    return false;
-}
-
 static _Noreturn void select_pair(const char* choice, const char* disk) {
     /* Linux asm-generic/unistd.h, chdir and chroot. The payload comes
      * only from checked store blocks, never the legacy boot slots. */
@@ -854,7 +862,7 @@ void boot_foundation_check(uint64_t argc, const char** argv) {
     const char* disk = word("store=");
     if (disk && !exact(disk, "/sd/garden-recovery.store"))
         power_off("foundation: unexpected store");
-    if (boot_again() || word("system=") || word("slot=") || boot_build_worker())
+    if (boot_again() || word("system=") || word("slot=") || boot_installed())
         power_off("foundation: conflicting launch");
     if (choice && !pair && argc == 1)
         return;
@@ -1080,8 +1088,8 @@ void boot_root_choose(int previous) {
             "bedrock: boot: this Bedrock was executed for the slot, whose Bedrock is another\n");
         power_off("an executed Bedrock that is not the slot's");
     }
-    if (boot_build_worker())
-        power_off("another Bedrock requires a VM without the build port");
+    if (boot_installed())
+        power_off("another Bedrock requires a VM without cachekey=");
     /* The selected OS may predate deferred DHCP. It can also boot another
      * root in this VM. Leave address acquisition to the initial image. */
     if (word("dhcp="))

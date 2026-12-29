@@ -297,7 +297,7 @@ build, on any load of the host. Outside that:
   takes and not what it does.
 
 `sim=` is refused beside words that reach a person, another machine or a secret:
-`buildworker`, `window`, `panel`, `input`, `dhcp`, `quic`, `quic_client`, `peer`, `vault`,
+`cachekey`, `window`, `panel`, `input`, `dhcp`, `quic`, `quic_client`, `peer`, `vault`,
 `gardenap`, `replicator`, `storeowner`, `system`, `restart`, `slot`, `pi5debug` and
 `bootreport`. It needs a line of binaries and a blank store. More than 256 cells
 end the run. A boot without the word opens none of this.
