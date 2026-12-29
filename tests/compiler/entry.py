@@ -2493,6 +2493,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
         ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
         ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
+        ("build_early_results", Path("lang/test/build_early_results.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
@@ -2782,6 +2783,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
                           "keep_slices": b"keep_slices: ok\n",
+                          "build_early_results": "".join(
+                              line + "\n" for line in suite.markers(Path("lang/test/build_early_results.g"), "run")).encode(),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",
