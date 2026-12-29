@@ -3873,9 +3873,12 @@ to the supervisor. Existing installations keep their selected builds.
 
 The [installation test](../tests/installed-garden.py) checks refusal and
 then declares [a small probe](../src/tests/llm_probe.g) in another
-selection. It exercises a real GPU stream and Home replacement during
-an answer. The probe uses seven bytes of weights. A large optional model
-needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+selection. The shipped desktop fills all 16 entries of a
+[boot slot](store.md#the-boot-space), so that selection leaves out the
+program that runs a project's versions. The test exercises a real GPU
+stream and Home replacement during an answer. The probe uses seven bytes of
+weights. A large optional model needs its own
+[prepared selection](source_plan.md#retiring-the-executable-catalog).
 For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store
