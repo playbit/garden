@@ -430,29 +430,32 @@ static __attribute__((noinline)) int64_t c_collect(void) {
         list_endpoint(e);
         closes(e);
     }
-    c_discard();
+    if (state.complete)
+        c_finish();
+    else
+        c_discard();
     for (uint32_t i = 0; i < state.lost; i++)
         if (endpoint_receiving(state.candidates[i]))
             finish("C retained a receiver\n");
     return 1;
 }
 
+enum { VERIFY = 2 };
 enum { ADVANCE = 1, APPEND, DRAIN, VERIFIED };
 struct handoff {
     uint64_t phase, action;
-    uint32_t count, limit, work, cursor;
+    uint32_t count, vacant, work, cursor;
     uint32_t index, previous, top, kind;
     uint32_t receivers, discarded, reached, queued;
 };
-_Static_assert(sizeof(struct handoff) == 64 && SYS_OBJ_CHANNEL == 2, "mailbox_handoff.g");
+_Static_assert(
+    sizeof(struct handoff) == 64 && SYS_OBJ_CHANNEL == 2 && ENDPOINTS == 512, "mailbox_handoff.g");
 extern void g_mailbox_handoff(struct handoff*);
 
 /* One visit per candidate and one end turn per pass. Only the private
- * sweep is read across the drain. Object rows stay allocated here. */
+ * sweep survives teardown. Reload each row and its free bit by index. */
 static __attribute__((noinline)) int64_t shell_handoff(void) {
-    struct handoff x = {
-        .count = state.lost, .limit = ENDPOINTS, .work = state.work, .top = object_top
-    };
+    struct handoff x = { .count = state.lost, .work = state.work, .top = object_top };
     for (uint32_t i = 0; i < 3 * (ENDPOINTS + 1); i++) {
         struct object* o = NULL;
         uint32_t       e = 0;
@@ -469,7 +472,8 @@ static __attribute__((noinline)) int64_t shell_handoff(void) {
             x.receivers = o->receivers;
             x.discarded = o->discarded;
             x.reached = reached[e];
-            x.queued = o->kind == SYS_OBJ_CHANNEL ? o->queue.count : 0;
+            x.queued = o->queue.count;
+            x.vacant = state.complete && (free_map[e / 64] & (UINT64_C(1) << (e % 64)));
         }
         x.action = 0;
         g_mailbox_handoff(&x);
@@ -483,7 +487,7 @@ static __attribute__((noinline)) int64_t shell_handoff(void) {
                 closes(e);
                 break;
             case DRAIN:
-                if (shell_discard() != 1)
+                if ((state.complete ? shell_finish() : shell_discard()) != 1)
                     return -1;
                 x.work = state.work;
                 break;
@@ -775,7 +779,7 @@ static void cycle(bool kept) {
 /* Queue 2 starts a chain of last RECV grants. Its table holds SEND
  * on the odd-numbered peers starting at 5. Queue 4's table holds
  * the others. No pair may go until both lists have been released. */
-static void chain(uint32_t n, bool held, bool lent) {
+static void bound_queues(uint32_t n, bool held, bool lent) {
     if (n < 2 || n % 2 || n > 2 * OBJECTS || 4 + 2 * n > OBJECT_STEP)
         finish("bad chain size\n");
     setup(n);
@@ -830,6 +834,10 @@ static void chain(uint32_t n, bool held, bool lent) {
         if (e <= 4)
             attach(m, first + e / 2 - 1, SYS_RIGHT_READ);
     }
+}
+
+static void chain(uint32_t n, bool held, bool lent) {
+    bound_queues(n, held, lent);
     list_endpoint(2);
     list.pending[state.unheld++] = 2;
 }
@@ -921,6 +929,108 @@ static void pairs(attempt* c, attempt* g, prepare* build, bool flag, uint32_t co
     }
 }
 
+/* Close the chain into a cycle. Only the reachability sweep can
+ * start a discard. A SEND on the peer keeps the second pair. */
+static void sweep_cases(void) {
+    bound_queues(2, false, false);
+    attach(queue_peek(object_queue(4)), 2, SYS_RIGHT_RECV);
+    object_hold(5, SYS_RIGHT_SEND);
+    compare(c_collect, shell_collect);
+    if (state.lost != 2 || state.candidates[0] != 2 || state.candidates[1] != 4 || objects[2].kind
+        || objects[3].kind || objects[4].kind != SYS_OBJ_CHANNEL || !objects[4].discarded
+        || objects[4].receivers || objects[5].senders != 1 || object_live != 4
+        || io_reserved != SYS_CHANNEL_DEPTH || state.payer[0].objects != 2 || state.payer[1].objects
+        || pool_taken[0] || !state.neffects
+        || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+        finish("wrong sweep teardown\n");
+
+    /* Revisit the holes. With no new candidates only the notification remains. */
+    uint32_t before = state.neffects;
+    compare(c_collect, shell_collect);
+    if (state.lost || state.neffects != before + 1 || state.effects[before].kind != STORE_NOTIFY)
+        finish("repeated sweep teardown\n");
+
+    /* Queue 2 was listed earlier. A root protects queue 4 and
+     * its table, so the walk adds nothing to the discard stack. */
+    chain(2, false, false);
+    root(4);
+    compare(c_collect, shell_collect);
+    if (state.lost || state.found != 1 || state.work || state.unheld || state.unbound
+        || object_queue(4)->count != 1 || pool_taken[0] != 2 || state.payer[1].objects != 1
+        || !state.neffects || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+        finish("skipped pending sweep work\n");
+}
+
+static void invalid_sweep(void) {
+    struct handoff x = { .phase = VERIFY, .count = 1, .top = 4, .index = 2 };
+    g_mailbox_handoff(&x);
+    if (x.action)
+        finish("accepted a cleared row without a free bit\n");
+    x.vacant = 1;
+    x.kind = SYS_OBJ_CHANNEL;
+    x.discarded = 1;
+    g_mailbox_handoff(&x);
+    if (x.action)
+        finish("accepted a free bit on a live Channel\n");
+
+    chain(2, false, false);
+    root(4);
+    object_queue(4)->count = SYS_CHANNEL_DEPTH + 1;
+    if (shell_collect() != -1 || state.neffects || state.work != 1 || state.unheld != 1)
+        finish("ran passes after a failed walk\n");
+
+    chain(2, false, false);
+    bound_lists[0].count = 0;
+    if (shell_collect() != -1 || state.lost != 1 || state.work || state.unbound != 2
+        || list.turns[0].action || !state.neffects
+        || state.effects[state.neffects - 1].kind == STORE_NOTIFY)
+        finish("continued sweep after failed unbind\n");
+
+    /* The extra RECV is in neither a live table nor a message.
+     * Only the final check can see it survived all three passes. */
+    chain(2, false, false);
+    object_hold(4, SYS_RIGHT_RECV);
+    if (shell_collect() != -1 || state.lost != 1 || !endpoint_receiving(4) || !state.neffects
+        || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+        finish("missed receiver after teardown\n");
+}
+
+static void sweep(bool mixed) {
+    const uint32_t n = 2 * OBJECTS;
+    if (mixed) {
+        chain(n, false, false);
+        root(n + 2);
+        object_hold(5, SYS_RIGHT_SEND);
+    } else {
+        bound_queues(n, false, false);
+        attach(queue_peek(object_queue(2 * n)), 2, SYS_RIGHT_RECV);
+    }
+}
+
+static void sweep_samples(void) {
+    for (uint32_t mixed = 0; mixed <= 1; mixed++) {
+        sweep(mixed);
+        compare(c_collect, shell_collect);
+        uint32_t kept = mixed ? OBJECTS + 1 : 0;
+        if (state.found != (mixed ? OBJECTS : 0)
+            || state.lost != (mixed ? OBJECTS - 1 : 2 * OBJECTS) || state.work || state.unbound
+            || state.unheld || pool_taken[0] || state.payer[1].objects
+            || object_live != 2 + 2 * kept || io_reserved != kept * SYS_CHANNEL_DEPTH
+            || state.payer[0].objects != 2 * kept || !state.neffects
+            || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+            finish("wrong sweep counts\n");
+        for (uint32_t i = 0; i < 2 * OBJECTS; i++) {
+            uint32_t e = 2 + 2 * i;
+            bool     live = mixed && i >= OBJECTS;
+            if (reached[e] != live || objects[e].queue.count != (uint32_t)live
+                || objects[e].kind != (live || (mixed && e == 4) ? SYS_OBJ_CHANNEL : 0))
+                finish("wrong surviving queue\n");
+        }
+        print_str(BEDROCK_STDERR, mixed ? "mixed " : "sweep ");
+        pairs(c_collect, shell_collect, sweep, mixed, 1);
+    }
+}
+
 _Noreturn void bedrock_main(uint64_t* sp) {
     (void)sp;
     side_bytes = 24;
@@ -962,5 +1072,8 @@ _Noreturn void bedrock_main(uint64_t* sp) {
         print_str(BEDROCK_STDERR, held ? "retain " : "retire ");
         pairs(c_finish, shell_finish, pipeline, held, 1);
     }
+    sweep_cases();
+    invalid_sweep();
+    sweep_samples();
     finish("discard comparison passed\n");
 }

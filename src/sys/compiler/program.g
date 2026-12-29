@@ -1,3 +1,7 @@
+-- Runtime calls run on their caller's stack. The build checks that the
+-- deepest one fits (tools/native-stack.py).
+const RUNTIME_STACK int = 48 * 1024
+
 -- Checked functions have dense IDs in reach order. Private names use
 -- that order so two namespaces can both define the same bare name.
 fn symbol obj ref arm64.object.File, id int -> int = {
@@ -410,7 +414,6 @@ fn globals obj ref arm64.object.File, pool ref ssa.Pool, tree ref types.Source, 
 }
 
 -- G forbids recursion. The sum bounds every direct call chain.
--- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
 type Usage = rec
@@ -431,7 +434,7 @@ type Usage = rec
 -- The checked call graph is acyclic. Walk it in postorder, recording
 -- the largest callee path once per function. Spawn starts a fresh
 -- stack and does not add the target's frame to its caller's peak.
--- Reserve 16 KiB for runtime calls within SYS_STACK_SIZE (1 MiB).
+-- Add RUNTIME_STACK within SYS_STACK_SIZE (1 MiB).
 -- A selected child runs below cell_main's dispatcher. All spawned
 -- tasks in a program reuse pool runs of the same whole-page size.
 fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> str = {
@@ -464,7 +467,7 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
   var bytes = 64 * 1024
   for i in 1..paths.len {
     let dispatcher = if p.functions[i].child != 0 then paths[1].frame else 0
-    var need = paths[i].peak + 16 * 1024
+    var need = paths[i].peak + RUNTIME_STACK
     if paths[i].task then {
       let sig = ref p.functions[i]
       let result = p.table.types[sig.result]
@@ -1256,7 +1259,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
     paths[id].peak = paths[id].frame + peak
     paths[id].done = true
-    let need = paths[id].peak + 16 * 1024
+    let need = paths[id].peak + RUNTIME_STACK
     if need > 1024 * 1024 then return "cell stack capacity"
     if paths[id].task then {
       let signature = functions[order[id - 1]].signature
@@ -1278,7 +1281,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
   }
   if children then for path in paths {
-    if path.child && path.peak + paths[1].frame + 16 * 1024 > 1024 * 1024 then return "cell stack capacity"
+    if path.child && path.peak + paths[1].frame + RUNTIME_STACK > 1024 * 1024 then return "cell stack capacity"
   }
   if tasks then store pool.bytes imports.task_bytes task_bytes
   if !paths[1].done then return "missing entry frame"

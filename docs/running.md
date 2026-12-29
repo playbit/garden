@@ -3350,11 +3350,14 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver). Finally
+512-endpoint cycle without and with a dormant receiver).
 `retire` and `retain` run discard, unbinding and pair teardown over
 120 queues and two blob tables. The first frees every pair, the
-second keeps each pair through an outside SEND. Look for
-`discard comparison passed`.
+second keeps each pair through an outside SEND. Finally `sweep` and
+`mixed` start with reachability and check the candidates after all
+three passes. The first frees a 120-queue cycle. The second keeps
+60 reachable queues and one discarded pair with an outside sender.
+Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
 and unchanged input against `reach_unreached`. Cases include a dormant
@@ -3870,9 +3873,12 @@ to the supervisor. Existing installations keep their selected builds.
 
 The [installation test](../tests/installed-garden.py) checks refusal and
 then declares [a small probe](../src/tests/llm_probe.g) in another
-selection. It exercises a real GPU stream and Home replacement during
-an answer. The probe uses seven bytes of weights. A large optional model
-needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+selection. The shipped desktop fills all 16 entries of a
+[boot slot](store.md#the-boot-space), so that selection leaves out the
+program that runs a project's versions. The test exercises a real GPU
+stream and Home replacement during an answer. The probe uses seven bytes of
+weights. A large optional model needs its own
+[prepared selection](source_plan.md#retiring-the-executable-catalog).
 For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store
