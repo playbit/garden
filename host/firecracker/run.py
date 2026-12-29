@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Boot one Garden with Firecracker and report how it ended.
+
+python3 run.py --dir RUN --store STORE [--kvm] KERNEL INITRAMFS [LINE]
+
+Runs on the Linux parent with its stock Python (3.9 or later). It is the
+only owner of the VM. Without --kvm the VM is a Nitro Sandbox in direct mode:
+the parent can read its memory. Use it for our own trusted jobs only.
+
+RUN is a new directory, private to this boot:
+  console.log   everything the guest printed
+  state.json    when the guest reached each stage, then the outcome
+  agent.sock    the guest's agent stream, raw cell/agent.h records
+  peer.sock     the guest's peer stream, bytes the cells frame themselves
+Each socket serves one client at a time and goes with the boot, so a client
+of an earlier boot cannot reach a later one.
+
+STORE is an existing raw file or block device. It stays locked while any
+process of this boot lives. LINE is Bedrock's options, then -- and binaries,
+in one argument: "peer=0 first=1 -- /batch /first".
+
+Exit 0 when Bedrock ran and every cell exited 0, 1 when a cell did not,
+2 when the boot failed or the host could not run it and 3 at --timeout.
+SIGTERM asks a gateway to halt the system before it kills the VM.
+"""
+import argparse
+import asyncio
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import struct
+import sys
+import time
+
+AGENT, PEER = 7001, 7002  # PORT_VSOCK + the port's number, bedrock/port.c
+STORE_MIN = 65536 * 4096  # OSTORE_DEVICE_MIN pages, lib/ostore.h
+AGENT_HALT = struct.pack("<II", 8, 0)  # struct agent_header, cell/agent.h
+HALT_SECONDS = 10
+CONSOLE_MAX = 64 << 20  # a guest that prints forever cannot fill the parent's disk
+KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
+CELL_EXIT = re.compile(rb"^bedrock: cell (\d+): exit (-?\d+):")
+CELL_FAULT = re.compile(rb"^bedrock: cell (\d+): fault:")
+
+
+class Failure(Exception):
+    """The host cannot start this boot."""
+
+
+class Port:
+    """One of the guest's streams. The guest's end stays open for the whole
+    boot: Bedrock takes a closed port for a host that will be back and polls it."""
+
+    def __init__(self, on_open):
+        self.on_open = on_open
+        self.guest = self.client = None
+        self.changed = asyncio.Condition()
+
+    async def wake(self):
+        async with self.changed:
+            self.changed.notify_all()
+
+    async def from_guest(self, reader, writer):
+        # A Bedrock that starts itself again connects again. A client of its
+        # last life must not go on with the new one.
+        if self.client:
+            self.client.close()
+            self.client = None
+        self.guest = writer
+        self.on_open()
+        await self.wake()
+        try:
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                async with self.changed:
+                    await self.changed.wait_for(lambda: self.client or self.guest is not writer)
+                if self.guest is not writer:
+                    break
+                client = self.client
+                try:
+                    client.write(data)
+                    await client.drain()
+                except (AttributeError, ConnectionError):
+                    pass  # it left with this in flight, as on vzrun's ports
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+            if self.guest is writer:
+                self.guest = None
+                if self.client:
+                    self.client.close()
+
+    async def from_client(self, reader, writer):
+        if self.client:
+            writer.close()
+            return
+        self.client = writer
+        await self.wake()
+        try:
+            async with self.changed:
+                await self.changed.wait_for(lambda: self.guest)
+            while True:
+                data = await reader.read(65536)
+                if not data or self.client is not writer or not self.guest:
+                    break
+                self.guest.write(data)
+                await self.guest.drain()
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+            if self.client is writer:
+                self.client = None
+
+
+def open_store(path):
+    """Open the one store and lock it. Firecracker inherits the descriptor,
+    so the lock outlives a killed runner for as long as its VM does."""
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as error:
+        raise Failure(f"store: {error}") from None
+    kind = os.fstat(fd).st_mode
+    if not stat.S_ISREG(kind) and not stat.S_ISBLK(kind):
+        raise Failure(f"store: {path} is neither a file nor a block device")
+    size = os.lseek(fd, 0, os.SEEK_END)
+    if size < STORE_MIN:
+        raise Failure(f"store: {path} has {size} bytes, Garden needs {STORE_MIN}")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Failure(f"store: {path} is in use by another boot") from None
+    return fd
+
+
+def configuration(args, run):
+    """https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/features.md"""
+    config = {
+        "boot-source": {
+            "kernel_image_path": str(args.kernel.resolve()),
+            "initrd_path": str(args.initramfs.resolve()),
+            # panic=1: a kernel that cannot go on ends the VM instead of hanging it.
+            "boot_args": ("console=ttyS0 panic=1 driver_async_probe=virtio-pci " + args.line).strip(),
+        },
+        "machine-config": {"vcpu_count": args.cpus, "mem_size_mib": args.memory},
+        # The default cache type drops the guest's flushes, and with them
+        # every promise Bedrock makes about a commit.
+        "drives": [{
+            "drive_id": "store", "path_on_host": str(args.store.resolve()),
+            "is_root_device": False, "is_read_only": False, "cache_type": "Writeback",
+        }],
+        "vsock": {"guest_cid": 3, "uds_path": str(run / "v.sock")},
+        "entropy": {},
+    }
+    if not args.kvm:
+        # A sandbox has a console only in debug mode, and confidential mode
+        # needs virtio drivers this kernel does not have.
+        config["enclave"] = {"direct_mode": True, "debug_mode": True}
+    return config
+
+
+class Boot:
+    def __init__(self, args):
+        self.args, self.run = args, args.dir.resolve()
+        self.state = {"stages": {}, "cells": {}}
+        self.vm = None
+        self.stopping = None
+
+    def stage(self, name):
+        stages = self.state["stages"]
+        if name not in stages:
+            stages[name] = round(time.monotonic() - self.began, 4)
+            self.save()
+
+    def save(self):
+        part = self.run / ".state.json"
+        part.write_text(json.dumps(self.state, indent=1) + "\n")
+        part.replace(self.run / "state.json")
+
+    async def console(self, stream):
+        """Keep the console and note what it says. The guest's exit status
+        does not leave the VM any other way."""
+        size, line = 0, b""
+        with (self.run / "console.log").open("wb") as log:
+            while True:
+                data = await stream.read(65536)
+                if not data:
+                    break
+                if size < CONSOLE_MAX:
+                    log.write(data[:CONSOLE_MAX - size])
+                    log.flush()
+                size += len(data)
+                *lines, line = (line + data).split(b"\n")
+                line = line[-4096:]
+                for text in lines:
+                    self.read_line(text.strip(b"\r"))
+
+    def read_line(self, text):
+        if KERNEL.match(text):
+            self.stage("kernel")
+        if not text.startswith(b"bedrock: "):
+            return
+        self.stage("bedrock")
+        ended = CELL_EXIT.match(text)
+        if ended:
+            self.state["cells"][ended[1].decode()] = int(ended[2])
+        elif CELL_FAULT.match(text):
+            self.state["cells"][CELL_FAULT.match(text)[1].decode()] = "fault"
+
+    def stop(self, why):
+        if not self.stopping:
+            self.stopping = why
+            asyncio.ensure_future(self.end_vm())
+
+    async def end_vm(self):
+        """Halt in order through the gateway if there is one, else kill."""
+        if self.stopping == "halt" and self.agent.guest and not self.agent.client:
+            self.agent.guest.write(AGENT_HALT)
+            try:
+                await asyncio.wait_for(asyncio.shield(self.vm.wait()), HALT_SECONDS)
+                return
+            except asyncio.TimeoutError:
+                pass
+        self.state["killed"] = True
+        if self.vm.returncode is None:
+            self.vm.kill()
+
+    async def start(self):
+        args, run = self.args, self.run
+        try:
+            run.mkdir(mode=0o700)
+        except OSError as error:
+            raise Failure(f"--dir: {error}") from None
+        if len(str(run / f"v.sock_{AGENT}")) > 100:
+            raise Failure(f"--dir: {run} is too long for a Unix socket")
+        for path in (args.kernel, args.initramfs):
+            if not path.is_file():
+                raise Failure(f"{path}: no such file")
+        store = open_store(args.store)
+        config = run / "config.json"
+        config.write_text(json.dumps(configuration(args, run), indent=1) + "\n")
+        self.agent = Port(lambda: self.stage("agent"))
+        self.peer = Port(lambda: self.stage("peer"))
+        # The guest finds these when it opens its ports, so they come first.
+        for port, name, stream in ((AGENT, "agent", self.agent), (PEER, "peer", self.peer)):
+            await asyncio.start_unix_server(stream.from_guest, run / f"v.sock_{port}")
+            await asyncio.start_unix_server(stream.from_client, run / f"{name}.sock")
+        self.began = time.monotonic()
+        try:
+            self.vm = await asyncio.create_subprocess_exec(
+                args.firecracker, "--no-api", "--config-file", str(config),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT, pass_fds=(store,))
+        except OSError as error:
+            raise Failure(f"{args.firecracker}: {error}") from None
+        finally:
+            os.close(store)
+        self.stage("started")
+
+    async def main(self):
+        await self.start()
+        loop = asyncio.get_running_loop()
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            loop.add_signal_handler(number, self.stop, "halt")
+        reading = asyncio.ensure_future(self.console(self.vm.stdout))
+        if self.args.timeout:
+            loop.call_later(self.args.timeout, self.stop, "timeout")
+        status = await self.vm.wait()
+        await reading
+        self.stage("ended")
+        outcome, code = self.judge(status)
+        self.state.update(outcome=outcome, vmm_status=status)
+        self.save()
+        return outcome, code
+
+    def judge(self, status):
+        cells = self.state["cells"]
+        if self.stopping == "timeout":
+            return "timeout", 3
+        if self.state.get("killed"):
+            return "killed", 2
+        if "bedrock" not in self.state["stages"]:
+            return "Bedrock never started", 2
+        if status:
+            return "Firecracker failed", 2
+        if self.stopping == "halt":
+            return "halted", 0
+        if not cells:
+            return "Bedrock ended before any cell did", 2
+        if any(cells.values()):
+            return "a cell failed", 1
+        return "completed", 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dir", type=Path, required=True, help="a new directory for this boot")
+    parser.add_argument("--store", type=Path, required=True)
+    parser.add_argument("--memory", type=int, default=256, help="MiB, which a sandbox reserves whole")
+    parser.add_argument("--cpus", type=int, default=1)
+    parser.add_argument("--timeout", type=float, default=120, help="seconds, 0 for a service")
+    parser.add_argument("--kvm", action="store_true", help="a microVM on /dev/kvm, for a test without Nitro")
+    parser.add_argument("--firecracker", default="firecracker")
+    parser.add_argument("kernel", type=Path)
+    parser.add_argument("initramfs", type=Path)
+    parser.add_argument("line", nargs="?", default="")
+    args = parser.parse_args()
+    boot = Boot(args)
+    try:
+        outcome, code = asyncio.run(boot.main())
+    except Failure as error:
+        print(f"run.py: {error}", file=sys.stderr)
+        return 2
+    print(f"run.py: {outcome}, {json.dumps(boot.state)}")
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

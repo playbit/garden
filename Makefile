@@ -1056,6 +1056,12 @@ virt-efi: all
 virt-disk test-disk-boot: virt-efi
 	@python3 -u tests/disk-boot.py $(if $(filter test-disk-boot,$@),--test)
 
+# Boot media for a Firecracker microVM or Nitro Sandbox on a Linux arm64 host.
+.PHONY: firecracker
+firecracker: native-seed $(B)/apps/init.bin
+	@sh linux/build.sh firecracker
+	@sh host/firecracker/package.sh
+
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
 	@python3 tests/float-integer.py

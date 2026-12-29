@@ -1493,6 +1493,12 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Boot with Firecracker
+
+`gmake firecracker` builds the media for a Linux arm64 host and
+`python3 tests/firecracker/test.py` checks the runner on the Mac.
+See [Garden on Firecracker](firecracker.md).
+
 ### Boot an arm64 virt disk
 
 On an Apple silicon Mac, install the [kernel build dependencies](../linux/build.sh),

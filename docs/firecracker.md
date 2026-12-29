@@ -1,0 +1,116 @@
+# Garden on Firecracker
+
+A Linux arm64 host boots Garden in a Firecracker VM. The intended host is
+one Graviton EC2 instance running it as a [Nitro
+Sandbox](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
+The guest is Garden's own: its Linux with the task mapping interface,
+Bedrock as PID 1 and the cell launcher. Firecracker, disks, sockets and
+AWS stay on the host, called the parent. The system has no desktop and no
+share of a checkout.
+
+```mermaid
+flowchart LR
+    C["CLI or batch driver"] <-->|"one client at a time"| R
+    subgraph P["Parent: Linux on Graviton"]
+        R["run.py"] -->|"config, exclusive lock"| F["Firecracker"]
+        R -->|"console.log, state.json"| D["RUN, one directory a boot"]
+        S[("STORE, raw")]
+    end
+    subgraph G["Garden VM"]
+        B["Bedrock"] --> K["cells"]
+    end
+    F --> G
+    B <-->|"virtio-blk, flushes kept"| S
+    B <-->|"vsock 7001 agent, 7002 peer"| R
+```
+
+## Build and test
+
+On an Apple silicon Mac with the [kernel build dependencies](../linux/build.sh):
+
+```sh
+gmake firecracker
+python3 tests/firecracker/test.py
+```
+
+The first command leaves [the boot media](../host/firecracker/package.sh) in
+`_build/firecracker/bundle`: a kernel, four small initramfs archives, the
+runner and their digests. With the same tools, the same source gives the same
+bytes. The parent needs only that directory, Python and Firecracker 1.18 or
+later.
+
+The test runs [a stand-in](../tests/firecracker/standin.swift) for
+Firecracker on Virtualization.framework. It checks the runner, the guest's
+vsock ports, the store and every failure below on the Mac. The stand-in has
+no UEFI, ACPI or `ttyS0`. If QEMU is installed the test boots the kernel
+there with those three. Neither is Firecracker. For that run the same test
+on the parent with `--vmm firecracker`.
+
+## Boot
+
+[`run.py`](../host/firecracker/run.py) boots one VM and exits with its result.
+
+```sh
+truncate -s 256M store
+python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
+```
+
+- **The store** is an existing raw file or block device of at least 256 MiB
+  and the guest's only disk, `/dev/vda`. The runner refuses a missing one, a
+  symlink and one that another boot holds. The lock lasts as long as the VM,
+  even if the runner is killed. Firecracker drops a guest's flushes unless
+  the drive says `Writeback`, so the runner always does.
+- **A staged system** boots from its store with `root.cpio` and the line
+  `system=ROOT`. [`stage.py`](../tests/firecracker/stage.py) stages one on a
+  Mac, where the trusted build is.
+- **RUN/agent.sock** carries the guest's [agent records](../cell/agent.h) and
+  **RUN/peer.sock** the peer's bytes, both raw. `vzrun` serves many agent
+  clients over one such stream. Here that is the client's work.
+  A boot has its own directory, so an earlier boot's client cannot reach it.
+- **A worker** is `service.cpio`: init and a gateway, with no Source, desktop
+  or compiler. It boots with `gateway=0 first=1 -- /gateway /start`. The
+  ordinary CLI can `garden push` a program to it over the agent stream and
+  `garden start` it by the SHA-256 of its bytes. That hash names an
+  executable. It is no claim that a given source was built into it, which
+  takes a [trusted build](source-build.md#the-private-compiler-endpoint). The
+  host has no key for one.
+- **Shutdown.** On SIGTERM the runner sends the gateway `AGENT_HALT` and
+  kills the VM if it still runs ten seconds later. With no gateway, or while
+  a client holds the agent stream, it kills the VM at once. Such a client
+  should send `AGENT_HALT` itself.
+
+`state.json` gets a stage as the guest reaches it: `started`, `kernel`,
+`bedrock`, `peer`, `agent`, `ended`. `agent` means that the guest opened the
+stream. Only an answer, such as `AGENT_PONG`, shows a working gateway. A
+running service without one has `bedrock` and no `agent`. A failed boot has an `outcome`:
+
+| Exit | Outcome |
+|---:|---|
+| 0 | `completed`: every cell exited 0. `halted`: an orderly stop. |
+| 1 | `a cell failed` |
+| 2 | `Bedrock never started`, `Bedrock ended before any cell did`, `Firecracker failed`, `killed` |
+| 3 | `timeout` |
+
+The guest's exit status leaves the VM only on its console, so the outcome is
+read from there. Cells print to the same console, so a hostile cell can forge
+it. Ask the gateway for cell results where that matters.
+
+## Direct mode
+
+Without `--kvm` the runner asks for a sandbox in direct and debug mode.
+Direct mode lets the parent read and write guest memory. Debug mode is what
+gives a sandbox its console. **Run only our own trusted jobs this way.**
+Confidential mode needs virtio drivers with
+[device memory buffers](https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/getting-started.md),
+which Garden's kernel does not have.
+
+## A batch of programs
+
+The compiler image reads the peer stream, so the ordinary
+[batch driver](source-build.md#building-outside-garden) can feed a VM on
+another machine through a forwarded socket.
+
+```sh
+python3 run.py --dir r2 --store scratch --memory 2048 --timeout 0 Image compiler.cpio "peer=0 first=1 -- /batch /first"
+python3 tools/native-build.py --connect peer.sock --jobs 1 --tree src --out DIR tests.hello.main
+```
