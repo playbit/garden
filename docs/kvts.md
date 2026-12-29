@@ -449,7 +449,8 @@ from there. `fs.peer.whole` says so in the project's own cell. The one
 exception is a new record in the name of this mount. The other Garden is not
 identified. Whoever runs `garden link` on the Mac chooses it, and it can name
 any writer in what it sends. This is a paired link between Gardens that trust
-each other, not [membership](file_system.md). A project that is not shared is
+each other, not [membership](file_system.md). [Pairing](pairing_plan.md) is to tell
+them apart. A project that is not shared is
 never named and gets no transport. Personal cannot be shared.
 
 ## 6) Programs
