@@ -4995,9 +4995,10 @@ _Static_assert(
     "a result's size tells it apart");
 
 /* The next message of a build's reply Channel, on which init has a credit,
- * into msg, of at most max bytes, and its Memory, if any, into mem: its
- * size, or INIT_E_BUILD for what is no such message. What else arrives is served as between
- * requests. Once the deadline has passed or the source cell has gone the credit is taken back:
+ * into msg, of at most max bytes: its size, or INIT_E_BUILD for what is no
+ * such message. It can bring one capability if there is a mem to put it
+ * in. What else arrives is served as between requests. Once the deadline
+ * has passed or the source cell has gone the credit is taken back:
  * INIT_E_BUILD with a diagnostic, or INIT_E_COMPILER. */
 static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t max, int64_t* mem) {
     bool full = false;
@@ -5032,10 +5033,11 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
                 break;
             }
             int64_t n = INIT_E_BUILD;
-            if (e->kind == SYS_EVENT_MESSAGE && e->ncaps <= 1 && e->size <= max) {
+            if (e->kind == SYS_EVENT_MESSAGE && e->ncaps <= (mem ? 1u : 0u) && e->size <= max) {
                 memcpy(msg, e->payload, e->size);
                 n = e->size;
-                *mem = e->ncaps ? (int64_t)e->caps[0] : 0;
+                if (e->ncaps)
+                    *mem = (int64_t)e->caps[0];
             } else {
                 for (uint32_t c = 0; c < e->ncaps; c++)
                     drop((int64_t)e->caps[c]);
@@ -5847,7 +5849,7 @@ static int64_t ask_source(const void* request, uint32_t size, void* answer, uint
         /* Allow the source lookup its receipt budget plus time to check
          * the graph, commit the pin and reply. */
         uint64_t until = build_now() + (30 + BUILD_RECEIPT_SECONDS) * UINT64_C(1000000000);
-        r = build_await(mine, until, answer, capacity);
+        r = build_await(mine, until, answer, capacity, NULL);
     }
     drop(mine);
     if (r == sizeof(int64_t)) {
