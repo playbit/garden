@@ -2528,7 +2528,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results", "keep_slices"):
+    for name in ("held_stacks", "await_results", "await_numbers", "keep_slices"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2789,6 +2789,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                          "await_numbers": "".join(
+                              line + "\n" for line in suite.markers(Path("src/tests/await_numbers.g"), "run")).encode(),
                           "keep_slices": b"keep_slices: ok\n",
                           "build_early_results": "".join(
                               line + "\n" for line in suite.markers(Path("lang/test/build_early_results.g"), "run")).encode(),

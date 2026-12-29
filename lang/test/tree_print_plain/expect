@@ -1,0 +1,16 @@
+$ check a.main
+= 0
+fn a.main none
+$ check
+= 1
+E007 a.main:1 Unresolved printint, which print expands to (final)
+E007 a.main:1 Unresolved printbytes, which print expands to (final)
+E007 a.main:1 Unresolved printflush, which print expands to (final)
+$ assets a.main
+= 1
+E007 a.main:1 Unresolved printint, which print expands to (final)
+E007 a.main:1 Unresolved printbytes, which print expands to (final)
+E007 a.main:1 Unresolved printflush, which print expands to (final)
+$ check a.text
+= 0
+fn a.text none

@@ -27,7 +27,7 @@ fn boxed a Box = {
   if let c = b.kids then { drop c; print " dropped" }
   print "\n"
 }
-fn waits rx rchan int = {
+fn waits rx rchan int, alive wchan int = {
   let _ = recv rx
   print "wrong\n"
 }
@@ -51,7 +51,9 @@ fn main = {
   let e = try spawn cell boxed Box { None, None }
   let _ = await e
   let hold, held = channel int 1
-  let f = try spawn cell boxed Box { None, Some (try spawn cell waits held) }
+  let alive, ended = channel int 1
+  let f = try spawn cell boxed Box { None, Some (try spawn cell waits held alive) }
   let _ = await f
+  if let _ = recv ended then print "wrong\n"
   print "sent " (send hold 1) "\n"
 }
