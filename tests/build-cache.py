@@ -71,10 +71,8 @@ def main(measure):
                               "direct-ms", round((end-middle)/1e6, 2), flush=True)
                 print("export SDK", program, garden("build", program, "main"), flush=True)
                 export = BUILD / "at/main/src"
-                c = subprocess.check_output([BUILD / "lang", "build", export, program], cwd=ROOT)
                 sdk = BUILD / ("at/main/tests/" + app + ".g.bin")
                 assert sdk.read_bytes() == a.read_bytes()
-                print("C bytes", len(c), flush=True)
                 print("mirror text bytes", sum(p.stat().st_size for p in export.rglob("*")
                                                if p.suffix == ".g"), flush=True)
 
