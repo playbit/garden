@@ -183,7 +183,7 @@ void emit_runtime_enter(struct emitter* em) {
         uint32_t cases = 0;
         for (uint32_t k = 1; k <= em->co_count; k++) {
             uint32_t g = em->co_roots[k];
-            if (em->spawned[g] && em->named[g]) {
+            if (em->spawned[g] && em->pg->named[g]) {
                 ebuf_printf(b, "%s    case %u:\n", cases == 0 ? "    switch (entry) {\n" : "", k);
                 cases++;
             }

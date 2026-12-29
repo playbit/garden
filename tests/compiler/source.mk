@@ -5,7 +5,6 @@ guest-input: linker-input
 guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 	@mkdir -p $(GUEST)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c tests/compiler/export.c -o $(GUEST)/export.o
-	@$(APP_CC) $(SOURCE_INCLUDE) -c tests/compiler/late.c -o $(GUEST)/late.o
 
 # The Mac runner also cross-links the web profile. A second build of
 # the compiler checks T invalidation. Chromium uses only the web ISA.
@@ -29,7 +28,7 @@ guest-compiler: guest-support guest-llvm
 	  $(OBJCOPY) --remove-section=.garden.program $$d/guest.o; \
 	  for sdk in $(GUEST) _build/web/native/guest; do \
 	    if test "$$sdk" != $(GUEST) && test "$$version" = small; then continue; fi; \
-	    $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/guest.o $$d/export.o $$d/late.o $$d/source.o $$sdk/sdk.o -o $$sdk/$$version.elf; \
+	    $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/guest.o $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/$$version.elf; \
 	    $(OBJCOPY) -O binary $$sdk/$$version.elf $$sdk/$$version.bin; \
 	  done; \
 	done

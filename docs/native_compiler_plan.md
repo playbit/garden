@@ -42,21 +42,25 @@ returns a binary or a diagnostic per root.
 
 ### 1. Check without emitting
 
-Extract the remaining checks and metadata from [emission](../lang/emit.c).
-Start with the [validation walk](../tests/compiler/late.c) and
-[`prepare_program`](../lang/run.c). Visit each concrete instance once per
-program. Preserve entry and transfer checks, diagnostics and their sites,
-program and argument identities, direct requirements, blob limits and
-asset inventories. Compare valid programs and refusals before deleting
-the duplicate checks. A successful check makes no promise that a
-particular target has room for the binary.
+Done. [`prepare_program`](../lang/run.c) makes every check of a program
+and leaves what a backend or a caller reads. Its last pass is a
+[walk](../lang/program.c) that visits each concrete instance once.
 
-Remove discarded C output from whole-tree checks, [assets](../lang/main.c),
-[sharing](../lang/share.c) and [review](../apps/source_review.h).
-Check the branching example and the simplified filesystem, including
-sharing a closure and checking a proposed merge. Keep checking unused
-definitions when a whole tree was requested. Retain independent Source
-admission. Never install a binary just because a compiler returned it.
+```mermaid
+flowchart LR
+    T[Program in a tree] --> P["prepare_program: types, stacks, coroutines, last checks, hashes"]
+    P -->|refused| D[Diagnostics]
+    P -->|yes or no| W[Tree check, sharing, review]
+    P -->|blob slots| A[Asset inventory]
+    P -->|identities, direct requirements| R["lang check SRC NAME FILE"]
+    P -->|checked program| B[C or native backend]
+```
+
+A diagnostic about the program belongs in the walk. The emitter reports only
+its own limits. A successful check makes no promise that a particular target
+has room for the binary. Source admits each program with the same function.
+Never install a binary just because a compiler returned it.
+[Time and memory](measurements/check-without-emission.md)
 
 ### 2. Boot the compiler from a clean checkout
 
@@ -163,9 +167,11 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
 The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 184 check reports,
-137 accepted build inputs and all 219 rejections, including diagnostic
-order and source locations. The project comparison also checks Home,
+directory trees in a G cell. The pinned fixtures match 219 check reports,
+144 accepted build inputs and 261 rejections, including diagnostic
+order and source locations. The test names the 15 that differ: G lacks
+some of the [last checks](../lang/program.c), names one missing print
+function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
@@ -587,9 +593,8 @@ flowchart LR
   [build_result](../cell/build_cache.h) carries the identity, version,
   executable length, SHA-256 B, Bedrock declaration and up to 64 edges.
   `BUILD_CODE` names a child P. `BUILD_CONTENT` pins exact bytes by B.
-  The [host probe](../tests/compiler/export.c) prints P and the boot hash
-  followed by these direct references with diagnostic names. Run
-  `_build/native/export --dependencies src tests.prog_spawn.main`.
+  `_build/lang check src tests.prog_spawn.main /dev/stdout` prints P and the
+  boot hash followed by these direct references with diagnostic names.
 - [Offline selection](system.md#booting-a-staged-system-offline) can
   retain the checked edges alongside each approved result. For each P
   follow the chosen child's own edges, deduplicate cycles and verify
@@ -946,8 +951,8 @@ would replace either. [Inlined views](../lang/test/build_inlined_views.g),
 [random programs](../tests/compiler/values.py) mix them. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
-Include the [late validation](../tests/compiler/late.c)
-that currently uses C emitter state. Feed the existing SSA builder
+Include the [last checks](../lang/program.c) of a program. Feed the
+existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback
 test before extending the path to applications.
 
