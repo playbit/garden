@@ -161,6 +161,9 @@ static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, pe
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
+static int64_t       compiler;      /* sys.compiler.guest.compile_job, prepared to start */
+static uint64_t      compiler_size; /* of the Memory it holds until compiler_prepare */
+static uint8_t       compiler_digest[32], compiler_boot[32];
 static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
 static bool    promote_source, return_previous, panel_trial;
 static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
@@ -1406,7 +1409,11 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             udp = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
             return;
         case SYS_BOOT_BUILD:
-            build_port = cap;
+            if (e->ncaps != 2 || m->code <= 0)
+                fail("BUILD: expected the compiler and the build Channel");
+            compiler = cap;
+            compiler_size = (uint64_t)m->code;
+            build_port = (int64_t)e->caps[1];
             memcpy(source_digest, m->path, sizeof source_digest);
             memcpy(bootstrap_digest, m->path + 32, 32);
             memcpy(bedrock_digest, m->path + 64, 32);
@@ -2118,8 +2125,107 @@ static int receive_build_grant(void) {
         || cell_msg_send(build_port, &ack, 1, NULL, 0, 0) < 0)
         return 0;
     memcpy(cache_secret, grant.secret, sizeof cache_secret);
-    build_toolchain(source_digest, grant.sdk, active_toolchain);
+    build_toolchain(source_digest, compiler_digest, grant.sdk, active_toolchain);
     return 1;
+}
+
+/* Turn the image's compiler into a Program that any number of jobs start
+ * from. Bedrock checked its bytes against the boot manifest. An Image's
+ * Memory is charged to init and has no writer, so copy them once. */
+static bool compiler_prepare(void) {
+    uint64_t    size = compiler_size;
+    int64_t     mem = compiler;
+    const void* from = cell_mem_map(mem, NULL);
+    int64_t     writer = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    uint8_t*    to = writer < 0 ? NULL : cell_mem_map(writer, NULL);
+    bool        copied = from && to && size >= sizeof(struct sys_program);
+    compiler = 0;
+    if (copied)
+        memcpy(to, from, size);
+    drop(mem);
+    if (!copied) {
+        if (writer > 0)
+            drop(writer);
+        return false;
+    }
+    struct sys_program  trailer;
+    struct sys_image_id id;
+    memcpy(&trailer, to + size - sizeof trailer, sizeof trailer);
+    sha256(to, size, compiler_digest);
+    memcpy(id.code, trailer.key.code, 32);
+    memcpy(id.binary, compiler_digest, 32);
+    memcpy(compiler_boot, trailer.key.boot, 32);
+    mem = cell_cap_clone(writer, SYS_RIGHT_READ);
+    drop(writer);
+    if (mem < 0)
+        return false;
+    int64_t image = hcall(
+        SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&id, (uint64_t)mem, size, 0, 0);
+    drop(mem);
+    if (image < 0)
+        return false;
+    struct sys_program_row row = { .image = (uint64_t)image };
+    int64_t                program = hcall(
+        SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)&row, 1, (uintptr_t)&trailer.key, 0, 0);
+    drop(image);
+    if (program < 0)
+        return false;
+    compiler = program;
+    return true;
+}
+
+/* Start the approved compiler on a Job from Source (cell/build_cache.h).
+ * It gets its own share of memory and two Spaces that no label names and
+ * that end with it. Source gets the Cell, so the job ends with either. */
+static bool compiler_start(const struct sys_event* e) {
+    if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs
+        || e->size || e->ncaps != BUILD_JOB_CAPS)
+        return false;
+    static const char     name[] = "#compiler"; /* no person's label has a # */
+    uint64_t              job[2] = { 0 };
+    struct sys_attachment caps[2] = {
+        { e->caps[0], SYS_RIGHT_READ, SYS_CAP_MOVE }, { e->caps[1], SYS_RIGHT_SEND, SYS_CAP_MOVE }
+    };
+    int64_t reply = (int64_t)e->caps[2];
+    cell_msg_recv(build_jobs, 1);
+    struct sys_cell_spawn a;
+    memset(&a, 0, sizeof a);
+    a.instance = (uint64_t)instance_;
+    a.binary = (uint64_t)compiler;
+    a.slot = SYS_CELL_ANY;
+    a.ram_share = start_share;
+    a.payload = (uintptr_t)job;
+    a.bytes = sizeof job;
+    a.caps = (uintptr_t)caps;
+    a.ncaps = 2;
+    memcpy(a.key.boot, compiler_boot, 32);
+    memcpy(a.name, name, sizeof name);
+    int64_t heap, store;
+    int64_t r = cell_start_spaces(
+        instance_, name, sizeof name - 1, SYS_SPACE_OPEN_TEMPORARY, &heap, &store);
+    if (r >= 0) {
+        a.heap = (uint64_t)heap;
+        a.store = (uint64_t)store;
+        r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+        if (r < 0) {
+            drop(store);
+            drop(heap);
+        }
+    }
+    if (r < 0) {
+        drop((int64_t)caps[0].handle);
+        drop((int64_t)caps[1].handle);
+        SAY("init: compiler refused: -");
+        put_u64((uint64_t)-r);
+        SAY("\n");
+    }
+    int64_t status = r < 0 ? r : 0;
+    int64_t sent = cell_msg_send(
+        reply, &status, sizeof status, r < 0 ? NULL : &r, r >= 0, SYS_MSG_NOW);
+    if (sent < 0 && r >= 0)
+        drop(r); /* Source gave up */
+    drop(reply);
+    return true;
 }
 
 static void source_catalog(void) {
@@ -2158,9 +2264,12 @@ static int64_t start_source(void) {
         uint8_t              digest[32];
         if (bytes && b->size <= info.size) {
             sha256(bytes, b->size, digest);
-            if (!memcmp(digest, source_digest, sizeof digest) && receive_build_grant()) {
+            if (!memcmp(digest, source_digest, sizeof digest) && compiler_prepare()
+                && receive_build_grant())
+            {
                 struct sys_boot_message m = { .kind = SYS_BOOT_BUILD };
                 memcpy(m.path, digest, 32);
+                memcpy(m.path + 32, compiler_digest, 32);
                 int64_t jobs, writer = cell_mem_create(INIT_TRANSFER_SIZE);
                 pair_or_fail(&build_jobs, &jobs);
                 cell_msg_recv(build_jobs, 1);
@@ -2185,7 +2294,8 @@ static int64_t start_source(void) {
             }
         }
         if (build_port)
-            SAY("init: build port withheld: source or runner grant failed verification\n");
+            SAY("init: build port withheld: source, compiler or runner grant failed "
+                "verification\n");
     }
     int64_t index = start_binary(source_cell, 0, child, ROLE_SOURCE);
     if (ap_client) {
@@ -3254,6 +3364,10 @@ static void wire_session(void) {
     }
     drop(build_port);
     build_port = 0;
+    if (!build_jobs) { /* No verified Source has a use for the compiler. */
+        drop(compiler);
+        compiler = 0;
+    }
     drop(input_write);
     drop(agent);
     /* A replacement invitation cell receives fresh ends of the same operator port. */
@@ -7493,6 +7607,10 @@ static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
  * read-only copy for export or its digest for START. On a miss keep this cache key held through
  * admission and acknowledge only after the authenticated row is committed. */
 static int export_request(const struct sys_event* e) {
+    if (compiler_start(e)) {
+        cell_event_done();
+        return 1;
+    }
     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
     struct build_export x;
@@ -7577,6 +7695,8 @@ static void lifecycle(const struct sys_event* e) {
             return;
     }
     if (system_root.ready && source_event(e))
+        return;
+    if (compiler_start(e)) /* for the build that init awaits, or a runtime's */
         return;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs && e->kind == SYS_EVENT_MESSAGE) {
         if (e->size != sizeof(struct build_export) || e->ncaps != 1)
