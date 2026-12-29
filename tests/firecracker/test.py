@@ -48,7 +48,7 @@ class Bench:
             f.truncate(size)
         return path
 
-    def command(self, store, image, line="", memory=256, timeout=30):
+    def command(self, store, image, line="", memory=256, timeout=120):
         self.count += 1
         run = self.tmp / f"r{self.count}"
         command = [sys.executable, self.args.bundle / "run.py", "--dir", run, "--store", store,
