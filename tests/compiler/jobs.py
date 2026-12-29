@@ -1,8 +1,9 @@
-"""The cells and Spaces that a compiler job leaves behind, however it ends.
+"""The cells, Spaces and Memory that a compiler job leaves behind, however it ends.
 
 Run after gmake. Every case boots its own copy of the image. Name cases to run those alone.
 """
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import re
 import runpy
@@ -26,10 +27,24 @@ def spaces(garden):
     return set(re.findall(r"^space \d+: (\w+),", garden("spaces"), re.M))
 
 
+def memory(garden):
+    """The rights and size of every Memory that Source and init hold."""
+    held = {}
+    for cell, name in re.findall(r"^cell (\d+): \S*?(source|init)\b", garden("cells"), re.M):
+        held[name] = sorted(re.findall(r": Memory (\S+), object .*?, (\d+) bytes", garden("caps", cell)))
+    assert held.keys() == {"source", "init"}, garden("cells")
+    return held
+
+
+def state(garden):
+    return spaces(garden), memory(garden)
+
+
 def settled(garden, before):
-    """No compiler cell is left, and the Spaces are those of before once deletion is through."""
+    """No compiler cell is left. Spaces, once deletion is through, and Memory are those of before."""
     assert not re.search(r"^cell \d+: #compiler\b", garden("cells"), re.M)
-    RUNTIME["wait"](lambda: spaces(garden) == before, "the Spaces of before the jobs")
+    RUNTIME["wait"](lambda: spaces(garden) == before[0], "the Spaces of before the jobs")
+    assert memory(garden) == before[1], (memory(garden), before[1])
 
 
 def probe(garden, n):
@@ -48,8 +63,8 @@ def begin(garden, tree):
 def repeated(garden, console, build, tree):
     """Jobs that succeed or are refused leave no Space and no cell."""
     begin(garden, tree)
-    before = spaces(garden)
-    assert before, "no Space listed"
+    before = state(garden)
+    assert before[0], "no Space listed"
     for n in range(1, 14):
         assert Path(probe(garden, n)).stat().st_size
     assert console.read_bytes().count(b"native: build ") == 13
@@ -63,7 +78,7 @@ def repeated(garden, console, build, tree):
     assert "unsupported runtime expression" in garden("src", "runtime", "trial", ok=False)
     assert Path(probe(garden, 14)).stat().st_size
     # A result has a Space in the binary cache until it is collected.
-    assert len(spaces(garden) - before) >= 14
+    assert len(spaces(garden) - before[0]) >= 14
     garden("collect")
     settled(garden, before)
 
@@ -71,7 +86,7 @@ def repeated(garden, console, build, tree):
 def late_fault(garden, console, build, tree):
     """An answer counts only after a clean exit."""
     begin(garden, tree)
-    before = spaces(garden)
+    before = state(garden)
     for _ in range(2):
         why = garden("src", "build", "probe.main", ok=False)
         assert "native compiler failed" in why and "an answer" not in why, why
@@ -83,7 +98,7 @@ def late_fault(garden, console, build, tree):
 def writer(garden, console, build, tree):
     """An answer counts only once nothing can write it, and a clean exit does not show that."""
     begin(garden, tree)
-    before = spaces(garden)
+    before = state(garden)
     for _ in range(2):
         why = garden("src", "build", "probe.main", ok=False)
         assert "invalid native result" in why, why
@@ -91,10 +106,29 @@ def writer(garden, console, build, tree):
     settled(garden, before)
 
 
-def stuck(garden, console, build, tree):
-    """Source ends a compiler that is still running at the deadline."""
+def abandoned(garden, console, build, tree):
+    """A build whose client has gone is finished, and nothing waits for it."""
     begin(garden, tree)
-    before = spaces(garden)
+    assert Path(probe(garden, 1)).stat().st_size
+    before = state(garden)
+    for n in range(3):
+        jobs = console.read_bytes().count(b"native: build ")
+        garden("src", "put", "trial", "probe", stdin=PROBE.format(n + 2))
+        client = subprocess.Popen([build / "garden", "src", "-n", console.stem, "build", "probe.main", "trial"],
+                                  cwd=build.parent, env=dict(os.environ, GARDEN_PROFILE=str(tree.parent)),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        RUNTIME["wait"](lambda: console.read_bytes().count(b"native: build ") > jobs, "the compiler")
+        client.kill()
+        client.wait()
+    assert Path(probe(garden, 9)).stat().st_size
+    garden("collect")
+    settled(garden, before)
+
+
+def stuck(garden, console, build, tree):
+    """Source ends a compiler that has answered but is still running at the deadline."""
+    begin(garden, tree)
+    before = state(garden)
     at = time.monotonic()
     why = garden("src", "build", "probe.main", ok=False)
     took = time.monotonic() - at
@@ -134,7 +168,7 @@ def missing(garden, console, build, tree):
 
 # The compiler each case boots. "normal" differs from the installed one, so
 # its image is packed from a list the last two can edit.
-CASES = {repeated: "frozen", late_fault: "late_fault", writer: "writer", stuck: "stuck", altered: "normal", missing: "normal"}
+CASES = {repeated: "frozen", abandoned: "frozen", late_fault: "late_fault", writer: "writer", stuck: "stuck", altered: "normal", missing: "normal"}
 
 
 def run(case):
