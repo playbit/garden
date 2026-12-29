@@ -3,6 +3,12 @@
 For the size and reproducibility of the batch program and installed
 worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
+## What to build for one test
+
+On the M5 Max, a directly named G Hello ran with a 544 KiB initramfs
+and 128 MiB configured RAM. The full development archive listed
+129.31 MiB of tests. [Dec 29, small images and concurrent builds](../hosted-builds.md)
+
 ## Outside Garden, M4 Pro
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
