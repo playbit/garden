@@ -3021,6 +3021,57 @@ static void sourceof_case(void) {
         "release creator closure");
 }
 
+/* Home keeps the check of constants on main to run on demand. Each edit of
+ * it makes another version, and only the last is of use. */
+static void versions_case(void) {
+    uint8_t key[32] = { 46 }, check[SHARE_PINS_MAX + 1][32], other[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "versions"), 0, "open versions");
+    const char drawing[] = "fn main = exit 9";
+    expect(graph_put(&ga, "versions", "draw", drawing, sizeof drawing - 1, NULL), 0, "put drawing");
+    source_hash("versions", "draw.main", other);
+    recipient = (struct share_peer){ .g = &ga };
+    need(share_pin(&ga, other, SHARE_ON_DEMAND, &closure) == SHARE_OK, "keep a drawing");
+    for (uint32_t i = 0; i <= SHARE_PINS_MAX; i++) {
+        char text[64];
+        int  n = snprintf(text, sizeof text, "fn main = exit %u", i);
+        expect(graph_put(&ga, "versions", "check", text, (uint32_t)n, NULL), 0, "edit the check");
+        source_hash("versions", "check.main", check[i]);
+        enum share_result kept = share_pin(&ga, check[i], SHARE_ON_DEMAND, &closure);
+        need(
+            kept == (i < SHARE_PINS_MAX - 1 ? SHARE_OK : SHARE_ERROR), "each version takes a slot");
+    }
+    need(
+        share_pin(&ga, check[0], SHARE_INSTALLED, &closure) == SHARE_OK
+            && share_pin(&ga, check[1], SHARE_PUBLISHED, &closure) == SHARE_OK,
+        "install one version and publish another");
+    /* A program as large as the real check has the other kind of run pin. */
+    uint8_t small[33] = { 'q' }, large[33] = { 'r' }, version = 2;
+    memcpy(small + 1, check[2], 32);
+    memcpy(large + 1, check[2], 32);
+    need(
+        kv_begin_write(ga.s, 1) >= 0 && kv_del(ga.s, KV_WRITER, small, sizeof small) == 0
+            && kv_put(ga.s, KV_WRITER, large, sizeof large, &version, 1) == 0
+            && kv_commit(ga.s, KV_WRITER) >= 0,
+        "keep one version as a large program");
+    struct share_roots dropped, left;
+    need(share_drop_versions(&ga, check[SHARE_PINS_MAX], &dropped), "drop the other versions");
+    expect((int)dropped.count, SHARE_PINS_MAX - 2, "every version kept on demand");
+    need(
+        share_pin(&ga, check[SHARE_PINS_MAX], SHARE_ON_DEMAND, &closure) == SHARE_OK
+            && share_drop_versions(&ga, check[SHARE_PINS_MAX], &dropped) && !dropped.count,
+        "the last version takes a slot and keeps it");
+    need(
+        graph_begin(&ga) && share_roots(&ga, &left) && left.count == 4
+            && share_pinned(&ga, check[SHARE_PINS_MAX], SHARE_ON_DEMAND)
+            && share_pinned(&ga, other, SHARE_ON_DEMAND)
+            && share_pinned(&ga, check[0], SHARE_INSTALLED)
+            && share_pinned(&ga, check[1], SHARE_PUBLISHED)
+            && !share_pinned(&ga, check[1], SHARE_ON_DEMAND),
+        "a drawing, and what a person installed or published, stay");
+    graph_end(&ga, 0);
+}
+
 /* A recursive pair uses one group. Its member identities are stable across
  * a namespace reorder, and an edit to one member changes both identities. */
 static void recursive_source_case(void) {
@@ -3391,6 +3442,7 @@ int main(void) {
     installed_case();
     recursive_source_case();
     sourceof_case();
+    versions_case();
     declaration_case();
     nearer_name_case();
     clock_source_case();
