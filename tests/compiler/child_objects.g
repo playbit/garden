@@ -6,7 +6,7 @@
 -- run: closed
 -- run: no mail
 -- run: no mail dropped
--- run: sent false
+-- run: gone
 -- A record that starts a cell can hold Memory, a Mailbox, a Space or a cell
 -- beside its channel ends. The child checks the kind of each.
 type Kit = rec space opt cap Memory, tx wchan int, n int, extra opt cap Memory, name arr 4 byte
@@ -27,7 +27,7 @@ fn boxed a Box = {
   if let c = b.kids then { drop c; print " dropped" }
   print "\n"
 }
-fn waits rx rchan int = {
+fn waits rx rchan int, tx wchan int = {
   let _ = recv rx
   print "wrong\n"
 }
@@ -51,7 +51,10 @@ fn main = {
   let e = try spawn cell boxed Box { None, None }
   let _ = await e
   let hold, held = channel int 1
-  let f = try spawn cell boxed Box { None, Some (try spawn cell waits held) }
+  let tells, told = channel int 1
+  let f = try spawn cell boxed Box { None, Some (try spawn cell waits held tells) }
   let _ = await f
-  print "sent " (send hold 1) "\n"
+  -- The dropped cell stops on its own time. Its end of the channel closes then.
+  if let v = recv told then print "told " v "\n" else print "gone\n"
+  drop hold
 }
