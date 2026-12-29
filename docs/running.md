@@ -806,6 +806,10 @@ a backup. Keep `garden/pi-os.txt` and the original images intact.
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
 one-shot boot, leaving the current ordinary boot in place.
+Selector boots [skip camera discovery](measurements/pi5-selector-firmware.md).
+The retained foundation and Pi OS keep their existing settings. Use
+the installing checkout for recovery and `cold` commands on an older
+installation. The tools verify the generated firmware settings exactly.
 
 ```sh
 gmake pi5-selector
