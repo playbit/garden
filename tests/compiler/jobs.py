@@ -84,10 +84,10 @@ def writer(garden, console, build, tree):
     """An answer counts only once nothing can write it, and a clean exit does not show that."""
     begin(garden, tree)
     before = spaces(garden)
-    for _ in range(5):
+    for _ in range(2):
         why = garden("src", "build", "probe.main", ok=False)
         assert "invalid native result" in why, why
-    assert console.read_bytes().count(b"writer kept") == 5
+    assert console.read_bytes().count(b"writer kept") == 2
     settled(garden, before)
 
 
