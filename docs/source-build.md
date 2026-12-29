@@ -500,11 +500,10 @@ to check a whole tree.
 and reads the tree again. [Measurements](measurements/current/source-preparation.md)
 
 **The compiler's own source** needs no other path. `/batch` holds the
-reader, and prepares and compiles itself. The first build is the
-exception until the pin of the [retained seed](#the-retained-seed) advances.
-The pinned seed is older than the reader and greets the driver with
-`R`. The driver then prepares that one program with
-[`freeze.c`](../tools/compiler/freeze.c). A seed made from this checkout
+reader and can prepare and compile itself. `gmake native-seed` still builds it
+with the pinned [retained seed](#the-retained-seed), which is older than the
+reader and greets the driver with `R`. The driver then prepares that one
+program with [`freeze.c`](../tools/compiler/freeze.c), until the pin advances. A seed made from this checkout
 greets with `S` and reads the source itself.
 
 **A project revision inside Garden** still goes through Source's graph.

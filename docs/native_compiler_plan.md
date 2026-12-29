@@ -820,7 +820,8 @@ If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
-The seed also [prepares source in G](source-build.md#preparing-source-in-g).
+An image built from this checkout [prepares source in G](source-build.md#preparing-source-in-g).
+The pinned seed will too, once its pin advances past that change.
 C runtime objects can remain while the compiler builds itself without
 G-to-C translation.
 

@@ -140,14 +140,20 @@ class Batch:
         """The records of each root, prepared in C. The pinned seed cannot
         prepare source and builds only this checkout's compiler from these."""
         run = subprocess.run([SEED / "freeze", self.args.tree, *self.roots], capture_output=True)
-        if run.returncode not in (0, 1):
+        # Status 1 is a tree that was refused, with the report alone.
+        if run.returncode not in (0, 1) or bool(run.returncode) == bool(run.stdout):
+            sys.stderr.write(run.stderr.decode(errors="replace"))
             raise Failure(f"the source freezer ended with status {run.returncode}")
         support, data = self.support[HEADER:], run.stdout
         jobs = [struct.pack("<III", len(support), self.args.jobs, self.args.deadline) + support]
         for index in range(len(self.roots)):
-            # Nothing at all is a tree that was refused.
-            status, size = struct.unpack("<II", data[:8]) if run.stdout else (1, len(run.stderr))
-            source, data = data[8:8 + size] if run.stdout else run.stderr, data[8 + size:]
+            if run.returncode:
+                self.finish(index, ".err", run.stderr)
+                continue
+            status, size = struct.unpack("<II", data[:8]) if len(data) >= 8 else (0, 0)
+            source, data = data[8:8 + size], data[8 + size:]
+            if not size or len(source) != size:
+                raise Failure("the source freezer stopped early")
             if status:
                 self.finish(index, ".err", source)
                 continue
