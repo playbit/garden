@@ -768,6 +768,7 @@ fn schedule_field tree ref types.Source, t ref types.Table, inferred slice u32, 
 }
 
 -- The last value of an expanded call's body, as its declared result.
+-- A slice of a borrowed sequence is made from its header (discover_args).
 fn schedule_tail tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth int, node u32, want u32 -> int = {
   let kind = (storage_type t want).kind
   if (kind == types.View || kind == types.Slice) && sequence_ref t (instance.outer t inferred[int node]) then {
@@ -1978,7 +1979,6 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
     let field = tree.nodes[int arg]
     let child = if n.kind == parse.Construct && field.kind == parse.Named then field.a else arg
     let tail = n.kind == parse.Block && field.next == 0
-    -- schedule_tail takes a slice's bytes and length from the header.
     let viewed = tail && (record.kind == types.View || record.kind == types.Slice)
     if (op == input.PRINT || held || n.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int n.a]) "push") && tree.nodes[int child].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int child].token].kind == lex.Copy && instance.stack_sequence (instance.outer t inferred[int child]).kind then {
       targets[int child] = TEMPORARY
