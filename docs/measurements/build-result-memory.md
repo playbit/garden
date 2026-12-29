@@ -8,8 +8,8 @@ buffer they shared. After, Source and init read that Memory where it is.
 
 ## Setup
 
-"Before" is `d0d845d72`, the compiler as a program. "After" adds both halves
-of the change: Source reads the result in place, and init gets the same
+"Before" is `d0d845d72`, the compiler as a program. "After" has two changes:
+Source [reads the result in place](compiler-result.md), and init gets the same
 Memory. Mac mini (M4 Pro, 14 cores, 48 GB, 16 KiB pages), EL0, Linux 7.3.3
 with 4 KiB pages, no nesting, network or GPU, and the VM's default CPUs and
 memory. Other work ran on the Mac. The trees took turns and swapped which
@@ -46,7 +46,8 @@ column is the median paired difference and its range.
 | The compiler, 2,159,284 | 6.09 | 4.67 | −1.46 (−5.98 to 1.08) |
 | Home, 2,428,188 | 6.66 | 5.11 | −1.76 (−2.38 to −1.32) |
 
-For Home 1.4 ms of the 1.8 are in Source, up to its result.
+For Home 1.4 ms of the 1.8 come from the first change. The second removes
+init's 1 MiB, the piece loop and the copy for an exported hit.
 
 ## Whole builds
 
