@@ -120,10 +120,13 @@ enum source_ap_op {
 /* SHOW: only the editable definition. PUT with IF_SESSION: replace just
  * the existing definition identified by its full name. */
 #define SOURCE_DEFINITION 0x10000
-#define SOURCE_TREE       0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
-#define SOURCE_HEAD       0x8000 /* LOG: only the first commit hash, empty if none */
-#define SOURCE_REFS       0x2000 /* FIND: include places that refer to each match */
-#define SOURCE_RESUME     0x1000 /* OPEN: resume a draft, following its ref only if clean */
+/* ON_DEMAND: first forget the versions of the same full name that are kept only
+ * to run on demand. For a program of which Home uses just the last. */
+#define SOURCE_ONE_VERSION 0x20000
+#define SOURCE_TREE        0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
+#define SOURCE_HEAD        0x8000 /* LOG: only the first commit hash, empty if none */
+#define SOURCE_REFS        0x2000 /* FIND: include places that refer to each match */
+#define SOURCE_RESUME      0x1000 /* OPEN: resume a draft, following its ref only if clean */
 /* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, HASH, DIFF, COMMIT, ABORT, BUILD with LINK: require
  * an ordinary draft on ref where with base = SHA-256(base commit || working tree), each 32 bytes,
  * zero for an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */

@@ -536,7 +536,9 @@ it edits gets no such grant. Its constants are compiled in as usual.
 
 In Home the check is built the first time a G file opens. Home asks Source
 for the source hash of `sys.compiler.constants.main` on main and has Source
-keep that source. The preparation service builds it, and Home hands the
+keep that source. Source has 16 places for the programs that it keeps. So
+Home asks for one version of the check only, and Source forgets the others
+that it kept to run, by their name. The preparation service builds it, and Home hands the
 program to the editor with the file and its path in the project. Home's own
 source names only what the check takes, [`sourceof`](lang.md#source-identity)
 `Start`. `sourceof` of its `main` would have bound Home to the compiler's
