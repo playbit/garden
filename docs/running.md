@@ -1488,6 +1488,10 @@ namespaces and runs their callers to check that each reaches its original functi
 `gmake test-mirror-root-macos` exercises host writeback after renaming the
 locked directory.
 
+Run `python3 tests/remote-instances.py` for [instances of another machine](m6.md#an-instance-on-another-machine).
+It plays both machines on this Mac. To use a second one, build this
+checkout there and name it, as in `--host me@studio.local:/Users/me/garden`.
+
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including

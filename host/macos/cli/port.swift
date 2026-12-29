@@ -139,22 +139,40 @@ func repoPath(_ path: String) throws -> String {
 // An instance is a vzrun process: its console in _build/<name>.console, its
 // socket at _build/<name>.sock, its pid in _build/<name>.pid; by itself
 // the same files of the one instance in the profile.
+// <host>/<name> is the instance <name> of another machine (remote.swift),
+// which has none of these files here.
 struct Instance {
-    let name: String
+    let name: String // as it was given, its host included
+    let host: String? // nil for this machine
+    let there: String // its name on its machine
     init(_ name: String) throws {
-        if name.isEmpty || name.contains("/") || name.hasPrefix(".") {
-            throw Failure("an instance's name is a word, not a path: \"\(name)\"")
+        let parts = name.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        there = parts.last!
+        host = parts.count == 2 ? try remoteHost(parts[0]) : nil
+        if there.isEmpty || there.contains("/") || there.hasPrefix(".") {
+            throw Failure("an instance's name is a word, or <host>/<word>, not a path: \"\(name)\"")
+        }
+        if host != nil {
+            self.name = name
+            return
         }
         if standalone && name != "garden" {
             throw Failure("this Garden.app runs by itself, as the one instance garden: not \"\(name)\"")
         }
         self.name = name
     }
-    var socketPath: String { "\(home)/\(name).sock" }
-    var peerSocketPath: String { "\(home)/\(name).peer.sock" } // every boot of a repository's has it (docs/kvts.md 5)
-    var vaultSocketPath: String { "\(home)/\(name).vault" }
-    var consolePath: String { "\(home)/\(name).console" }
-    var pidPath: String { "\(home)/\(name).pid" }
+    // What an instance has on its own machine alone. A command that needs one
+    // refuses a remote instance before it comes here.
+    private var file: String {
+        precondition(host == nil, "\(name) has no files on this machine")
+        return "\(home)/\(name)"
+    }
+    var socketPath: String { file + ".sock" }
+    var peerSocketPath: String { file + ".peer.sock" } // every boot of a repository's has it (docs/kvts.md 5)
+    var vaultSocketPath: String { file + ".vault" }
+    var consolePath: String { file + ".console" }
+    var consoleHint: String { host == nil ? consolePath : "garden console -n \(name)" }
+    var pidPath: String { file + ".pid" }
     // The default instance shares run.sh's store; a named one has its own.
     var storePath: String { name == "garden" ? "_build/store.img" : "_build/\(name).store.img" }
 }
@@ -184,7 +202,8 @@ final class Connection {
 // and a record of a MiB then crosses in 128 pieces, a wake of vzrun's
 // reader for each (docs/measurements/port-pulls.md).
 func connectSocket(_ instance: Instance) throws -> Int32? {
-    try connectPath(instance.socketPath, buffers: Int32(AGENT_RECORD_MAX))
+    if let host = instance.host { return try connectRemote(host, instance.there) }
+    return try connectPath(instance.socketPath, buffers: Int32(AGENT_RECORD_MAX))
 }
 
 // A connection to a Unix socket at the path: an instance's agent socket, or
@@ -485,6 +504,10 @@ func alive(_ pid: pid_t) -> Bool {
 }
 
 func consoleTail(_ instance: Instance, _ n: Int) -> [String] {
+    if let host = instance.host {
+        do { return try askHost(host, ["console", instance.there, String(n)]) }
+        catch { return [(error as? Failure)?.message ?? "\(error)"] }
+    }
     guard let s = try? String(contentsOfFile: instance.consolePath, encoding: .utf8) else { return [] }
     // The Linux kernel's lines end in a return and a newline, Bedrock's in a newline.
     let all = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -492,14 +515,15 @@ func consoleTail(_ instance: Instance, _ n: Int) -> [String] {
     return Array(all.suffix(n))
 }
 
-// Every instance with a pid file under _build: whether its vzrun runs and
+// Every instance with a pid file or a store of its own: whether its vzrun runs and
 // whether its gateway answers, over the connection held to it or a fresh one.
 struct InstanceInfo {
     let name: String
-    let pid: pid_t
+    let pid: pid_t? // nil: halted, its store kept
     let running: Bool
     let pongUs: UInt64?
     var line: String {
+        guard let pid else { return "\(name): stopped; its store is kept" }
         if !running { return "\(name): pid \(pid) is gone; a stale pid file" }
         if let us = pongUs { return "\(name): pid \(pid), running; pong in \(us) us" }
         return "\(name): pid \(pid), running; the gateway does not answer (booting, or its gateway is gone)"
@@ -508,14 +532,20 @@ struct InstanceInfo {
 
 func instanceNames() -> [String] {
     let files = (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []
-    return files.filter { $0.hasSuffix(".pid") }.map { String($0.dropLast(4)) }.sorted()
+    var names = Set(files.filter { $0.hasSuffix(".pid") }.map { String($0.dropLast(4)) })
+    if !standalone {
+        names.formUnion(files.filter { $0.hasSuffix(".store.img") }.map { String($0.dropLast(10)) })
+        if files.contains("store.img") { names.insert("garden") }
+    }
+    return names.sorted()
 }
 
 func instances(held: [String: Connection]) throws -> [InstanceInfo] {
     var out: [InstanceInfo] = []
     for name in instanceNames() {
-        guard let instance = try? Instance(name), let pid = readPid(instance) else { continue }
-        let running = alive(pid)
+        guard let instance = try? Instance(name) else { continue }
+        let pid = readPid(instance)
+        let running = pid.map(alive) ?? false
         var pong: UInt64? = nil
         if running {
             if let c = held[instance.name] {
@@ -929,6 +959,23 @@ func halt(_ c: Connection) throws {
         if alive(pid) { throw Failure("\(c.instance.name) answered HALT but pid \(pid) is still running") }
         try? FileManager.default.removeItem(atPath: c.instance.pidPath)
     }
+}
+
+// The end of a run whose gateway does not answer: its vzrun ended as a cut
+// of the power ends it, which the store is made for. The process is the one
+// that holds the agent socket, never a number read from a file.
+func cutPower(_ instance: Instance) throws {
+    guard let fd = try connectSocket(instance) else { throw Failure("\(instance.name) is not running: no socket at \(instance.socketPath)") }
+    var pid: pid_t = 0
+    var size = socklen_t(MemoryLayout.size(ofValue: pid))
+    let known = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0
+    close(fd)
+    guard known else { throw Failure("cannot tell which process runs \(instance.name)") }
+    guard kill(pid, SIGTERM) == 0 else { throw Failure("cannot end pid \(pid) of \(instance.name): \(String(cString: strerror(errno)))") }
+    let start = DispatchTime.now().uptimeNanoseconds
+    while kill(pid, 0) == 0 && DispatchTime.now().uptimeNanoseconds - start < 20_000_000_000 { usleep(50_000) }
+    if kill(pid, 0) == 0 { throw Failure("pid \(pid) of \(instance.name) is still running") }
+    try? FileManager.default.removeItem(atPath: instance.pidPath)
 }
 
 // ---- Input (docs/m6.md 4) ---------------------------------------------------
@@ -1677,7 +1724,7 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
         // does when vzrun did not give the GPU ring back in time (docs/m7.md
         // 4), comes up from nothing; Bedrock's lines say why.
         // By itself vzrun removes its pid file as it exits: no file is no vzrun.
-        if conn == nil, readPid(c.instance).map({ !alive($0) }) ?? standalone {
+        if conn == nil, c.instance.host == nil, readPid(c.instance).map({ !alive($0) }) ?? standalone {
             throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want); the console:\n  "
                 + consoleTail(c.instance, 20).joined(separator: "\n  "), lost: true)
         }

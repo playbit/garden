@@ -25,7 +25,7 @@ and a third desktop using a copy stays unchanged. Joining the Space
 alone must never activate a program or reconfigure a device.
 
 Now run a test on the Mac in the studio from a laptop. The studio Mac
-has a boot configuration called `dev`. This is **proposed CLI syntax**.
+has an instance called `dev`. [This works between two Macs](m6.md#an-instance-on-another-machine).
 
 ```sh
 garden boot -n studio/dev
@@ -462,11 +462,11 @@ building and `tests/hello` running.
    cold and a warm run. A second client can inspect while the first
    awaits a test. Cover disconnect before the reply and restart during
    a wait. Keep first-frame reporting separate from Cell completion.
-2. **Use two Macs.** Run the opening example through the second Mac's
-   existing runner. Verify the guest result, inspect through MCP, halt,
-   reboot and read a persisted value. Refuse an unauthorized target.
-   Check that `dev` on the laptop stays untouched. Use the two working
-   implementations to decide what belongs in the shared host interface.
+2. **Use two Macs.** [Built](m6.md#an-instance-on-another-machine). The
+   [test](../tests/remote-instances.py) runs the opening example on a second Mac over
+   `ssh`. The [measurements](measurements/remote-instances.md) count its round
+   trips and bytes. Let the hosted target show whether the five requests of
+   `garden host` are the right shared interface.
 3. **Boot headless on an aarch64 host.** Establish the actual image,
    device, storage and shutdown requirements on a candidate host.
    Boot a staged G root without graphics or a build service. Exercise
@@ -740,9 +740,8 @@ have nothing in flight.
 
 ## 4) Open questions
 
-- How a client discovers hosts and obtains access, and which transport
-  carries the agent stream. Test with the second Mac before fixing a
-  provider interface or command spelling.
+- How a client discovers hosts and obtains access without setting up
+  `ssh` by hand.
 - Which aarch64 hosting environment can run the headless image and
   provide reliable console, shutdown and persistent storage.
 - G's spelling for the place a `spawn prog` names.
