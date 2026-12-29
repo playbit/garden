@@ -2,7 +2,7 @@
 -- order, drain the combined stack once, then check every candidate.
 type Handoff = rec
   phase u64, action u64,
-  count u32, limit u32, work u32, cursor u32,
+  count u32, vacant u32, work u32, cursor u32,
   index u32, previous u32, top u32, kind u32,
   receivers u32, discarded u32, reached u32, queued u32
 
@@ -14,10 +14,11 @@ const APPEND u64 = 2
 const DRAIN u64 = 3
 const DONE u64 = 4
 const CHANNEL u32 = 2
+const LIMIT u32 = 512
 
 fn mailbox_handoff x ref Handoff = {
-  if x.phase > VERIFY || x.cursor > x.count || x.count > x.limit || x.work > x.limit then return
-  if x.phase == CHECK && x.count > x.limit - x.work then return
+  if x.phase > VERIFY || x.cursor > x.count || x.count > LIMIT || x.work > LIMIT then return
+  if x.phase == CHECK && x.count > LIMIT - x.work then return
   if x.phase == VERIFY && x.work != 0 then return
   var action = ADVANCE
   if x.cursor == x.count then {
@@ -29,14 +30,18 @@ fn mailbox_handoff x ref Handoff = {
       x.cursor = 0
     }
   } else {
-    if x.index >= x.top || x.kind != CHANNEL || x.reached != 0 then return
+    if x.index >= x.top || x.reached != 0 then return
     if x.cursor != 0 && x.index <= x.previous then return
     if x.phase == VERIFY then {
-      if x.discarded == 0 || x.receivers != 0 || x.queued != 0 then return
+      -- Teardown may have cleared the pair. No row is reused.
+      if x.receivers != 0 || x.queued != 0 then return
+      if x.kind == 0 then {
+        if x.vacant != 1 || x.discarded != 0 then return
+      } else if x.kind != CHANNEL || x.vacant != 0 || x.discarded != 1 then return
     } else {
-      if x.discarded != 0 || x.receivers == 0 then return
+      if x.kind != CHANNEL || x.vacant != 0 || x.discarded != 0 || x.receivers == 0 then return
       if x.phase == LIST then {
-        if x.work == x.limit then return
+        if x.work == LIMIT then return
         x.work = x.work + 1
         action = APPEND
       }

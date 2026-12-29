@@ -1,5 +1,10 @@
 # Native G program size, M5 Max
 
+Assigning a whole record behind its old slices changed 53 of 353 programs
+by −160 B in all. `sys.fs` lost 96 B and Home 16 B.
+
+- [Dec 27, replacing whole records with slices](../native-record-replacement.md#the-size)
+
 A faster loop for the slices of copied elements added 1,104 B each to Home
 and Home drawings and 752 B to `sys.ap`. With a change to its resolver,
 `sys.fs` grew by 1,552 B.

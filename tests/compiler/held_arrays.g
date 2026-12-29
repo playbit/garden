@@ -7,6 +7,8 @@
 -- run: 6 local past fifteen bytes, past fifteen bytes one
 -- run: 7 3 past fifteen bytes one
 -- run: 8 3 past fifteen bytes two
+-- run: 9 3 past fifteen bytes two
+-- run: 10 3 past fifteen bytes two
 -- run: element other past fifteen bytes
 -- run: loop short;past fifteen bytes one;changed inside of the loop;
 -- run: assigned past fifteen bytes two, copy past fifteen bytes one
@@ -19,6 +21,7 @@
 -- run: 6 local past fifteen bytes 3, past fifteen bytes one 1
 -- run: 7 3 past fifteen bytes one 1
 -- run: 8 3 past fifteen bytes two 2
+-- run: 9 3 past fifteen bytes two 2
 -- run: element other past fifteen bytes 4
 -- run: loop past fifteen bytes one;changed inside of the loop;
 -- run: assigned past fifteen bytes two 2, copy past fifteen bytes one 1
@@ -59,6 +62,8 @@ fn strings n int = {
   both 6 (local yes) (pick a b yes)
   words 7 (copy (ref a))
   words 8 (given { b })
+  words 9 (if !yes then a else given { b })
+  words 10 (match n { 2 => a; _ => given { b } })
   print "element " (local yes)[2] "\nloop "
   for s in a {
     a[2] = "changed inside of the loop"
@@ -114,6 +119,7 @@ fn records n int = {
   both_rows 6 (local_rows yes) (pick_rows a b yes)
   rows 7 (copy (ref a))
   rows 8 (given_rows { b })
+  rows 9 (match n { 2 => a; _ => given_rows { b } })
   print "element "
   show (local_rows yes)[2]
   print "\nloop "
