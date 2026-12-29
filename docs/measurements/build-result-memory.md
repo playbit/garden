@@ -1,7 +1,7 @@
 # 2026-12-29, a build's result as one Memory from compiler to init, ms, MiB and bytes
 
-**Taking a checked build of Home into init's cache takes 5.1 ms instead of
-6.7, and init holds 1 MiB less for the whole boot.** `garden src build` itself
+**From the end of the compiler to init having committed Home takes 5.1 ms
+instead of 6.7, and init holds 1 MiB less for the whole boot.** `garden src build` itself
 did not measurably change: compiling takes seconds. Before, Source copied the
 compiler's Memory, then passed it to init a megabyte at a time through a
 buffer they shared. After, Source and init read that Memory where it is.
@@ -36,8 +36,8 @@ For Home that object was a charge of 4 MiB while the client read it.
 ## The step that changed
 
 From Source seeing that the compiler has ended to init having committed the
-binary, medians of eight rounds, seven for Home, at a load average of 6 to 20. The last
-column is the median paired difference and its range.
+binary, medians of eight rounds, seven for Home, at a load average of 6 to 13.
+The last column is the median paired difference and its range.
 
 | Program, bytes | Before | After | Difference |
 |---|---:|---:|---:|
@@ -53,8 +53,8 @@ init's 1 MiB, the piece loop and the copy for an exported hit.
 
 That series had the new version 13 to 55 ms slower from the command line,
 even for cache hits. A second one added a copy of the old tree in another
-folder as a control, at a load average of 95 to 155. Medians of eight paired
-differences, in ms:
+folder as a control, on a busier Mac with a load average of 156 halfway.
+Medians of eight paired differences, in ms:
 
 | `garden src build` | Old copy − old | New − mean of the two old |
 |---|---:|---:|
