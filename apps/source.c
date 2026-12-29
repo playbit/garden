@@ -1407,6 +1407,14 @@ static struct live_pin* find_pin(const uint8_t root[32]) {
     return NULL;
 }
 
+static void forget_pin(const uint8_t root[32]) {
+    struct live_pin* pin = find_pin(root);
+    if (pin) {
+        *pin = pins[--pin_count];
+        memset(&pins[pin_count], 0, sizeof *pin);
+    }
+}
+
 /* The named type of a program's argument, by its name alone, or zero.
  * Only the resolved parameter token identifies the declaration. The code
  * hash can be the same for two different named types. */
@@ -1737,6 +1745,7 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_REVIEW                           ? SOURCE_CHUNK
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_ON_DEMAND                        ? SOURCE_ONE_VERSION
         : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
         : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
         : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
@@ -2042,11 +2051,7 @@ static int shared_source(const struct source_request* q) {
             peer.fetching = fetching;
             return 2;
         }
-        struct live_pin* pin = find_pin(root);
-        if (pin) {
-            *pin = pins[--pin_count];
-            memset(&pins[pin_count], 0, sizeof *pin);
-        }
+        forget_pin(root);
         refresh_holds = 1;
         if (!memcmp(root, publish_root, 32))
             publication = PUB_NONE;
@@ -2059,7 +2064,17 @@ static int shared_source(const struct source_request* q) {
         return 0;
     }
     if (q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND) {
-        int               on_demand = q->kind == SOURCE_ON_DEMAND;
+        int on_demand = q->kind == SOURCE_ON_DEMAND;
+        if (q->flags & SOURCE_ONE_VERSION) {
+            struct share_roots dropped;
+            if (!share_drop_versions(g, root, &dropped) || store_settle(&before) != 0)
+                return 2;
+            kv_stat(g->s, &before);
+            for (uint32_t i = 0; i < dropped.count; i++)
+                if (dropped.flags[i] == SHARE_ON_DEMAND)
+                    forget_pin(dropped.id[i]);
+            refresh_holds |= dropped.count != 0;
+        }
         enum share_result result = share_pin(
             g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
         if (result == SHARE_OK) {

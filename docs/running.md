@@ -2324,7 +2324,8 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 `python3 tests/compiler/batch.py`. It needs no other build. It compiles Hello, Home and the compiler in the
 [minimal compiler VM](source-build.md#building-outside-garden), rebuilds
 the VM's own cell with itself and compares every byte. Then it plants a
-fault and a hang, kills a VM and checks that no batch leaves a stale result.
+fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
+that no batch leaves a stale result.
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
