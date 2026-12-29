@@ -5764,6 +5764,11 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
 
 -- A record with a counted tail has three phases. Capture the
 -- fixed operands, place the record, then copy the tail into it.
+-- An assignment empties the record that the tail can read, so it
+-- takes the tail's address and count before it places the new one.
+-- A record that takes handles is placed first there too. Its tail
+-- can assign to the bindings they came from, but can't read the
+-- old record, whose handles are gone.
 fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, fields ref buffer u32, output_type u32, homes slice byte -> str = {
   let n = tree.nodes[int step.node]
   let phase = step.phase
@@ -5780,8 +5785,49 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
     if why.len != 0 then return why
   } else {
     let dynamic = stack_record t item
-    if dynamic && phase == tree.nodes.len + 1 then {
-      if s.count < 2 then return "missing tail source"
+    var home = if dynamic then int writes[int step.node] else 0
+    let held = dynamic && t.layouts[int item.plain].shape == placement.HELD
+    if dynamic && targets[int step.node] == TEMPORARY then return nested f s imports tree t item inferred targets stack depth step home
+    let resume = tree.nodes.len + 1
+    let ready = dynamic && !held && phase > resume
+    let source = if ready then phase - resume else phase - 1
+    let tail = tree.nodes[if dynamic && !held then source else 0]
+    let empty = !dynamic || held || source == 0 || tail.kind == parse.Call && tree.refs[int tree.nodes[int tail.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int tail.a]) "buffer"
+    let data = if ready then take s else 0
+    let length = if ready then s.extra[s.count] else 0
+    let replacing = home > int ADDRESS || home == 0 && copy depth != 0 && tree.nodes[int stack[copy depth - 1].node].kind == parse.Assign
+    let placing = if empty || !replacing || owns_fields t item then !ready else ready
+    if placing then {
+      if dynamic && home == 0 then {
+        if copy depth == 0 then return "missing record destination"
+        let outer = stack[copy depth - 1]
+        let parent = tree.nodes[int outer.node]
+        if parent.kind != parse.Assign && parent.kind != parse.Global || parent.b != step.node then return "missing record destination"
+        let place = types.operand tree parent.a
+        let slot = if parent.kind == parse.Global then u32 0 else tree.refs[int place.token]
+        if slot <= ADDRESS then {
+          let member = if parent.kind == parse.Global then outer.phase - 1 else compiler.fold.declaration tree place
+          if member < 0 || imports.offsets[member].stack == 0 then return "missing record global"
+          home = 0 - int imports.offsets[member].stack
+          if held && parent.kind == parse.Assign then {
+            home = int ADDRESS
+            if phase == 1 then {
+              let base, _ = global_place f s imports.offsets[member] false
+              put s (aggregate.read f s base PTR)
+            }
+          }
+        } else {
+          if slot >= ADDRESS + u32 homes.len then return "missing record local"
+          let local = int (slot - ADDRESS)
+          if owns_fields t item && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
+          home = if held then int slot else int homes[local]
+        }
+      }
+      if held then return nested f s imports tree t item inferred targets stack depth step home
+      let why = construct f s imports tree t item targets n (if n.kind == parse.Multi then 0 else u32 source) home
+      if why.len != 0 then return why
+    }
+    if ready then {
       let plain = t.items[int item.plain]
       var end = plain.count
       if enum_tag tree item != 0 then {
@@ -5790,50 +5836,15 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
       }
       let _, offset, _ = field_layout imports tree t item end
       let part = t.items[int imports.fields[int (plain.first + end - 1)]]
-      let addr = aggregate.address f s s.stack[s.count - 2] offset
+      let addr = aggregate.address f s s.stack[s.count - 1] offset
+      putwide s data length
       if !holder.copy_tail f s imports.unpack imports.stackcopy addr (stride_of t part) then return "tail copy capacity"
-      return ""
-    }
-    var home = if dynamic then int writes[int step.node] else 0
-    if dynamic && targets[int step.node] == TEMPORARY then return nested f s imports tree t item inferred targets stack depth step home
-    if dynamic && home == 0 then {
-      if copy depth == 0 then return "missing record destination"
-      let outer = stack[copy depth - 1]
-      let parent = tree.nodes[int outer.node]
-      if parent.kind != parse.Assign && parent.kind != parse.Global || parent.b != step.node then return "missing record destination"
-      let place = types.operand tree parent.a
-      let slot = if parent.kind == parse.Global then u32 0 else tree.refs[int place.token]
-      if slot <= ADDRESS then {
-        let member = if parent.kind == parse.Global then outer.phase - 1 else compiler.fold.declaration tree place
-        if member < 0 || imports.offsets[member].stack == 0 then return "missing record global"
-        home = 0 - int imports.offsets[member].stack
-        if parent.kind == parse.Assign && t.layouts[int item.plain].shape == placement.HELD then {
-          home = int ADDRESS
-          if phase == 1 then {
-            let base, _ = global_place f s imports.offsets[member] false
-            put s (aggregate.read f s base PTR)
-          }
-        }
-      } else {
-        if slot >= ADDRESS + u32 homes.len then return "missing record local"
-        let local = int (slot - ADDRESS)
-        if owns_fields t item && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
-        home = if t.layouts[int item.plain].shape == placement.HELD then int slot else int homes[local]
-      }
-    }
-    if dynamic && t.layouts[int item.plain].shape == placement.HELD then {
-      return nested f s imports tree t item inferred targets stack depth step home
-    }
-    let why = construct f s imports tree t item targets n (if n.kind == parse.Multi then 0 else u32 (phase - 1)) home
-    if why.len != 0 then return why
-    if dynamic && phase > 1 then {
-      let tail = tree.nodes[phase - 1]
-      if tail.kind == parse.Call && tree.refs[int tree.nodes[int tail.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int tail.a]) "buffer" then return ""
+    } else if !empty then {
       let copy_view = tail.kind == parse.Prefix && tree.input.tokens[int tail.token].kind == lex.Copy && representation t inferred[int tail.a] == input.STR
-      if !copy_view && tail.kind != parse.Block && tail.kind != parse.Name && !returned_sequence tree t inferred (u32 (phase - 1)) then return "unsupported tail source"
-      depth = instance.save stack (copy depth) Step { step.node, tree.nodes.len + 1 }
-      if tail.kind == parse.Block then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[phase - 1] }
-      depth = instance.save stack (copy depth) Step { (if copy_view then tail.a else u32 (phase - 1)), 0 }
+      if !copy_view && tail.kind != parse.Block && tail.kind != parse.Name && !returned_sequence tree t inferred (u32 source) then return "unsupported tail source"
+      depth = instance.save stack (copy depth) Step { step.node, resume + source }
+      if tail.kind == parse.Block then depth = instance.save stack (copy depth) Step { 0, -3 - int inferred[source] }
+      depth = instance.save stack (copy depth) Step { (if copy_view then tail.a else u32 source), 0 }
     }
   }
   ""
