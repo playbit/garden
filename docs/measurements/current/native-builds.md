@@ -7,8 +7,11 @@ worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
 in 4.43 s at the median, on a loaded Mac. The 359 roots of `src/`, nine
-of them refused, took 37.6 s with one job and 10.9 s with eight. One Home needs a VM of over 1,536 MiB.
+of them refused, took 37.6 s with one job and 10.9 s with eight.
 [Dec 27, minimal compiler VM](../native-seed.md)
+
+Preparing the source in G has since [more than halved a batch of one](source-preparation.md).
+One Home now builds in 768 MiB.
 
 ## Raspberry Pi 5
 

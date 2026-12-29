@@ -2325,6 +2325,10 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 [minimal compiler VM](source-build.md#building-outside-garden), rebuilds
 the VM's own cell with itself and compares every byte. Then it plants a
 fault and a hang, kills a VM and checks that no batch leaves a stale result.
+Run `python3 tests/compiler/prepare.py` to compare the
+[source records](source-build.md#preparing-source-in-g) that this VM makes
+with the C graph's. Give `--tree DIR ROOT` for the first differences of one
+program.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.

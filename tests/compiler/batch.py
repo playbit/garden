@@ -3,7 +3,8 @@ and gmake TARGET=web native-seed.
 
 Build Hello, Home and the compiler, rebuild the image's own cell with itself
 and compare every byte. Then plant a fault and a hang in the compiler cell
-and check that each costs one job, and that no batch leaves a stale result.
+and check that each costs one job. A fault in the cell that reads the source
+fails the batch. No batch leaves a stale result.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,10 +24,14 @@ PLANT = '''  let input = map slice byte job.input
     if compiler.lex.same input[i..i + 11] "PLANT_HANGS" then { loop { } }
   }
 '''
+READER = '''      var why = buffer byte
+      if compiler.lex.same name.bytes[0..name.size] "cases.reader" then assert false
+'''
 CASES = '''fn good = print "good\\n"
 fn last = print "last\\n"
 fn fault = print "PLANT_FAULT\\n"
 fn hang = print "PLANT_HANGS\\n"
+fn reader = {}
 fn wrong = { let _ = 1 + "a string" }
 '''
 
@@ -79,14 +84,16 @@ def planted(tmp):
     tree = tmp / "planted"
     shutil.copytree(SEED / "src", tree)
     text = (tree / "batch.g").read_text()
-    line = PLANT.splitlines(True)[0]
-    assert text.count(line) == 1
-    (tree / "batch.g").write_text(text.replace(line, PLANT))
+    for plant in (PLANT, READER):
+        line = plant.splitlines(True)[0]
+        assert text.count(line) == 1, line
+        text = text.replace(line, plant)
+    (tree / "batch.g").write_text(text)
     build(tmp / "plant", ["batch.main"], tree=tree)
     (tree / "cases.g").write_text(CASES)
     cpio = image(tmp / "plant.cpio", tmp / "plant/batch.main.bin")
     with ThreadPoolExecutor() as pool:
-        for check in [pool.submit(recovery, tmp, tree, cpio),
+        for check in [pool.submit(recovery, tmp, tree, cpio), pool.submit(reader, tmp, tree, cpio),
                       *(pool.submit(killed, tmp, tree, cpio, victim) for victim in ("vm", "driver"))]:
             check.result()
 
@@ -103,6 +110,12 @@ def recovery(tmp, tree, cpio):
         for name, text in (("fault", "the compiler cell faulted"), ("hang", "passed its deadline"),
                            ("missing", "no such definition"), ("wrong", "E008")):
             assert text in errors[f"cases.{name}.err"], (name, errors)
+
+
+def reader(tmp, tree, cpio):
+    """A fault of the cell that reads the source is no program's."""
+    roots = ["cases.reader", "cases.good"]
+    assert build(stale(tmp / "reader", roots), roots, "--image", cpio, status=2, tree=tree) == {}
 
 
 def killed(tmp, tree, cpio, victim):

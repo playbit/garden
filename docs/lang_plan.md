@@ -307,8 +307,8 @@ Each demonstration should leave the current system usable.
    [Build the image in Garden](native_compiler_plan.md#building-the-image-in-garden)
    with a minimal VM on an external host. On hardware use the working
    Garden directly. Retire the G-to-C backend with its last fixture and
-   comparison users. Moving [source preparation](source-build.md#preparing-source-in-g)
-   to G can proceed independently.
+   comparison users. Builds outside Garden already
+   [prepare source in G](source-build.md#preparing-source-in-g).
    Retire the separate Linux compiler process when G can build and
    rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,

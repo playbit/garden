@@ -1940,7 +1940,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         if n.a != 0 || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full then {
           if !r.collect then return "qualified capability kind"
           if !visit n task.op false then return "invalid source reference"
-        }
+        } else r.refs[int n.token] = 0
         continue
       }
       TypeWord => {
@@ -2318,24 +2318,31 @@ fn printer_inputs r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p r
   }
 }
 
+-- Walk one definition. Its targets are left marked with r.current.
+fn definition w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, i int, visit (fn parse.Node, Op, bool -> bool) -> str = {
+  r.count = 0
+  r.current = u32 (i + 1)
+  r.reached = 0
+  r.used = 0
+  r.ordinary = 0
+  s.definitions[i].first_call = u32 sites.len
+  s.definitions[i].first_arg = u32 args.len
+  push_task w Visit s.definitions[i].node
+  let issue = walk w t r b args sites s p input { node op field => visit node op field }
+  if issue.len != 0 then return issue
+  s.definitions[i].projection_limit = r.exhausted
+  r.exhausted = false
+  s.definitions[i].end_call = u32 sites.len
+  s.definitions[i].end_arg = u32 args.len
+  ""
+}
+
 fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, visit (fn parse.Node, Op, bool -> bool) -> str = {
   var w = Work { }
   for i in 0..s.definitions.len {
-    var d = s.definitions[i]
-    r.count = 0
-    r.current = u32 (i + 1)
-    r.reached = 0
-    r.used = 0
-    r.ordinary = 0
-    s.definitions[i].first_call = u32 sites.len
-    s.definitions[i].first_arg = u32 args.len
-    push_task w Visit d.node
-    let issue = walk w t r b args sites s p input { node op field => visit node op field }
+    let issue = definition w t r b args sites s p input i { node op field => visit node op field }
     if issue.len != 0 then return issue
-    s.definitions[i].projection_limit = r.exhausted
-    r.exhausted = false
-    s.definitions[i].end_call = u32 sites.len
-    s.definitions[i].end_arg = u32 args.len
+    var d = s.definitions[i]
     if r.collect then {
       d.count = r.reached
       d.edge = u32 b.edges.len

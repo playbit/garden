@@ -91,6 +91,7 @@ jobs:
           gmake -j5 TARGET=web native-seed
           test -z "$(find _build -name '*.g.bin' -o -name 'initramfs*' -o -name build-grants)"
           python3 tests/compiler/batch.py
+          python3 tests/compiler/prepare.py
       - name: Run host tests
         # pbmini2 shares 14 cores between two runners and a four-vCPU Garden VM.
         # lang/test.sh also fans out independently of make.

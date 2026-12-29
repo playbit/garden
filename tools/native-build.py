@@ -2,12 +2,13 @@
 
 python3 tools/native-build.py --tree src --inputs _build/native --out DIR ROOT...
 
-Freeze every root from one import of the tree, boot the image that
-`gmake native-seed` builds and compile each root in a cell of its own. A root
-leaves ROOT.bin or, if it is refused, its compiler cell dies or the job passes
-its deadline, ROOT.err with the reason. Exit 0 if all were built, 1 if any has
-an .err and 2 if the VM or this driver failed. A root that had not finished
-by then has neither file. Nothing here falls back to C.
+Boot the image that `gmake native-seed` builds and give it the tree's files
+and the names of the roots. One cell there reads the tree and prepares the
+source of each root, which compiles in a cell of its own. A root leaves
+ROOT.bin or, if it or the tree is refused, its compiler cell dies or the job
+passes its deadline, ROOT.err with the reason. Exit 0 if all were built, 1 if
+any has an .err and 2 if the VM or this driver failed. A root that had not
+finished by then has neither file.
 
 --inputs names the target: target.bin, guest/sdk and linker/runtime.bin. A
 .bin is what the compiler returned. The caller admits it.
@@ -31,6 +32,7 @@ SEED = ROOT / "_build/native/seed"
 KERNEL = ROOT / "_build/linux/Image"
 LINE = "console=hvc0 driver_async_probe=virtio-pci peer=0 first=1 -- /batch /first"
 PROGRAM_MAX = 4 << 20  # sys.compiler.linker.PROGRAM_MAX
+SOURCE_MAX = 16 << 20  # SOURCE_IMPORT_MAX, lang/mirror_format.h
 DIAGNOSTIC_MAX = 4000
 FAULTED = b"the compiler cell faulted"  # batch.g
 SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
@@ -40,7 +42,31 @@ STORE_BYTES = 1 << 40  # sparse, as _build/store.img: Bedrock opens a store befo
 
 
 class Failure(Exception):
-    """The freezer, the VM or the exchange with it failed. No root is to blame."""
+    """The VM or the exchange with it failed. No root is to blame."""
+
+
+def frames(tree):
+    """The tree's G files as struct source_file frames (lang/mirror_format.h),
+    breadth first and in byte order, as lang/dir.c reads a tree. A name that
+    begins with "." and the leaf of a C binary are not source."""
+    data, dirs = bytearray(), [tree]
+    for parent in dirs:
+        for path in sorted(parent.iterdir(), key=lambda path: os.fsencode(path.name)):
+            if path.name.startswith("."):
+                continue
+            if path.is_dir():
+                if len(dirs) > 4096 or len(path.relative_to(tree).parts) > 64:
+                    raise Failure(f"{path}: too many directories")  # or a link to one above
+                dirs.append(path)
+            elif path.suffix == ".g" and not path.name.endswith(".binary.g"):
+                if not path.is_file():
+                    raise Failure(f"{path}: not a file")
+                name, body = os.fsencode(path.relative_to(tree)), path.read_bytes()
+                data += struct.pack("<II", len(name), len(body)) + name + body
+                data += bytes(-len(data) % 8)
+                if len(data) > SOURCE_MAX:
+                    raise Failure(f"{tree}: more than {SOURCE_MAX} bytes of source")
+    return bytes(data)
 
 
 def receive(peer, size):
@@ -71,11 +97,17 @@ class Batch:
     def __init__(self, args):
         self.args, self.roots = args, args.root
         inputs = args.inputs
-        self.target = (inputs / "target.bin").read_bytes()
-        self.page = (inputs / "linker/runtime.bin").read_bytes()
-        self.objects = (inputs / "guest/sdk").read_bytes()
-        if len(self.target) != 34:
+        target = (inputs / "target.bin").read_bytes()
+        page = (inputs / "linker/runtime.bin").read_bytes()
+        objects = (inputs / "guest/sdk").read_bytes()
+        if len(target) != 34:
             raise Failure(f"{inputs}/target.bin: expected 34 bytes")
+        # struct native_request, apps/source_native.h, for an application with
+        # its writer interface left for the caller to check. The guest adds
+        # each source between the header and the rest.
+        self.support = struct.pack("<34sBBIII56x", target, 1, 2, 0, len(page), len(objects)) + page + objects
+        self.base = os.fsencode(args.tree) + b"/"
+        self.source = frames(args.tree)
         self.pending = set(range(len(self.roots)))
         self.lock = threading.Lock()
         self.refused = []
@@ -96,26 +128,14 @@ class Batch:
             self.refused.append(path)
             print(f"{self.roots[index]}: {data.decode(errors='replace').rstrip()}", file=sys.stderr)
 
-    def send(self, peer, freezer):
-        """Pass the frozen sources on as they are read, in order."""
+    def send(self, peer):
+        """Send the source and the names while the answers arrive."""
         try:
-            for index in range(len(self.roots)):
-                header = freezer.stdout.read(8)
-                if len(header) != 8:
-                    raise Failure("the source freezer stopped early")
-                status, size = struct.unpack("<II", header)
-                source = freezer.stdout.read(size)
-                if len(source) != size:
-                    raise Failure("the source freezer stopped early")
-                if status:
-                    self.finish(index, ".err", source)
-                    continue
-                # struct native_request, apps/source_native.h. An application,
-                # with its writer interface left for the caller to check.
-                request = struct.pack("<34sBBIII56x", self.target, 1, 2, size, len(self.page), len(self.objects)) + source
-                peer.sendall(struct.pack("<II", index, len(request)) + request)
+            peer.sendall(self.support + self.base + self.source)
+            for index, root in enumerate(self.roots):
+                peer.sendall(struct.pack("<II", index, len(root)) + root.encode())
             peer.sendall(bytes(8))
-        except (Failure, OSError) as error:
+        except OSError as error:
             self.error = self.error or error
             # Wake the receiver. It reports this error.
             try:
@@ -140,7 +160,7 @@ class Batch:
             try:
                 peer = connect(path, self.vm)
                 peer.settimeout(60)
-                if receive(peer, 1) != b"R":
+                if receive(peer, 1) != b"S":
                     raise Failure("unexpected greeting from the VM")
                 return peer
             except (Failure, OSError):
@@ -156,12 +176,11 @@ class Batch:
         except subprocess.TimeoutExpired:
             return False
 
-    def exchange(self, peer, freezer):
+    def exchange(self, peer):
         # The guest ends a job at its deadline, so a longer silence is the VM's.
         peer.settimeout(self.args.deadline + 60)
-        support = self.page + self.objects
-        peer.sendall(struct.pack("<III", len(support), self.args.jobs, self.args.deadline) + support)
-        sender = threading.Thread(target=self.send, args=(peer, freezer), daemon=True)
+        peer.sendall(struct.pack("<IIIII", len(self.support), len(self.base), len(self.source), self.args.jobs, self.args.deadline))
+        sender = threading.Thread(target=self.send, args=(peer,), daemon=True)
         sender.start()
         try:
             while True:
@@ -194,44 +213,28 @@ class Batch:
             disk = Path(tmp) / "store"
             with disk.open("wb") as f:
                 f.truncate(STORE_BYTES)
-            with tempfile.TemporaryFile() as errors:
-                freezer = subprocess.Popen([SEED / "freeze", args.tree, *self.roots], stdout=subprocess.PIPE, stderr=errors)
-                try:
-                    if not freezer.stdout.peek(1):
-                        status = freezer.wait()
-                        errors.seek(0)
-                        report = errors.read()
-                        if status != 1:
-                            raise Failure(f"the source freezer ended with status {status}")
-                        # The tree itself was refused. No root can be built from it.
-                        for index in range(len(self.roots)):
-                            self.finish(index, ".err", report)
-                        return
-                    with self.start(tmp, disk, log) as peer:
-                        self.exchange(peer, freezer)
-                        if self.vm.wait(timeout=60) != 0:
-                            raise Failure(f"the VM ended with status {self.vm.returncode}")
+            try:
+                with self.start(tmp, disk, log) as peer:
+                    self.exchange(peer)
+                    if self.vm.wait(timeout=60) != 0:
+                        raise Failure(f"the VM ended with status {self.vm.returncode}")
+                log.seek(0)
+                if b"batch: done" not in log.read():
+                    raise Failure("the batch cell did not finish")
+                if self.shortage(log):
+                    raise Failure(SHORTAGE)
+            except (Failure, OSError, subprocess.TimeoutExpired) as error:
+                short = self.shortage(log)
+                log.seek(0)
+                sys.stderr.write(log.read().decode(errors="replace")[-8000:])
+                raise Failure(SHORTAGE if short else error) from None
+            finally:
+                if self.vm and self.vm.poll() is None:
+                    self.vm.kill()
+                    self.vm.wait()
+                if args.log:
                     log.seek(0)
-                    if b"batch: done" not in log.read():
-                        raise Failure("the batch cell did not finish")
-                    if self.shortage(log):
-                        raise Failure(SHORTAGE)
-                except (Failure, OSError, subprocess.TimeoutExpired) as error:
-                    short = self.shortage(log)
-                    log.seek(0)
-                    sys.stderr.write(log.read().decode(errors="replace")[-8000:])
-                    errors.seek(0)
-                    sys.stderr.write(errors.read().decode(errors="replace"))
-                    raise Failure(SHORTAGE if short else error) from None
-                finally:
-                    for process in (freezer, self.vm):
-                        if process and process.poll() is None:
-                            process.kill()
-                            process.wait()
-                    freezer.stdout.close()
-                    if args.log:
-                        log.seek(0)
-                        args.log.write_bytes(log.read())
+                    args.log.write_bytes(log.read())
 
 
 def main():

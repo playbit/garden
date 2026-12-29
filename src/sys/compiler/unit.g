@@ -61,11 +61,16 @@ fn read data str, u ref lex.Unit, files ref buffer File, out ref buffer byte -> 
   0
 }
 
--- An empty file or directory still introduces a namespace.
 fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
   var files = buffer File
   let status = read data u files out
   if status != 0 then return status
+  definitions s data "" files u p text out
+}
+
+-- An empty file or directory still introduces a namespace. A diagnostic
+-- names a file by its path after base.
+fn definitions s ref snapshot.Snapshot, data str, base str, files ref buffer File, u ref lex.Unit, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
   parse.put text data
   for f in files { for j in f.prefix..f.end { if data[j] == 47 then text[j] = 46 } }
   var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
@@ -76,7 +81,10 @@ fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Pa
     p.comments = 0
     p.last = 0
     p.site = parse.Site { f.prefix, f.end, f.text, (if standalone then 0 else 1) }
-    parse.file p input data[f.path..f.stop] (Some (ref out))
+    var path = buffer byte
+    parse.put path base
+    parse.put path data[f.path..f.stop]
+    parse.file p input path[0..path.len] (Some (ref out))
     if p.fault != parse.OK then return 1
     if out.len != 0 then continue
     var id = p.first
@@ -112,17 +120,21 @@ fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Pa
 
 type Import = rec token u32, space int
 
+-- A required name has no stored form without its binding: a use, or a
+-- name that a use or another binding already has.
 type Issue = rec
   member int,
   start int,
   end int,
   token int,
   bare bool,
-  dependent bool
+  dependent bool,
+  required bool
 
 type Names = rec
   preparing bool,
   imports ref buffer Import,
+  aliases ref buffer Import,
   issues ref buffer Issue,
   messages ref buffer byte
 
@@ -143,7 +155,9 @@ fn site out ref buffer byte, code str, input ref parse.Input, d snapshot.Definit
   push out 32
 }
 
-fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out ref buffer byte -> str = {
+-- A stored tree keeps a function without a body. The compiler refuses the
+-- program that reaches one.
+fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, stored bool, out ref buffer byte -> str = {
   var collisions = buffer byte
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
@@ -167,10 +181,12 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
       parse.put out "Duplicate it is a block's parameter\n"
     }
     let prior = b.slots[pos].owner
+    let system = d.ns == 1 && !s.standalone && bind.declarable word || instance.belongs name "std."
+    let bodyless = decl.kind == parse.Function && decl.c == 0 && (system || d.ns == 1 || !stored)
     if s.standalone && d.text != 0 && d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then continue
     if prior != 0 then {
       let earlier = p.nodes[int s.definitions[int prior - 1].node]
-      if earlier.kind == parse.Function && earlier.c == 0 && decl.c != 0 then {
+      if !stored && earlier.kind == parse.Function && earlier.c == 0 && decl.c != 0 then {
         site collisions "E006" input d 0
         parse.put collisions "Duplicate "
         parse.put collisions word
@@ -180,10 +196,10 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
       site out "E006" input d 0
       parse.put out "Duplicate "
       parse.put out word
-      parse.put out (if decl.kind == parse.Function && decl.c == 0 then " is declared twice\n" else " is defined twice\n")
+      parse.put out (if bodyless then " is declared twice\n" else " is defined twice\n")
       continue
     }
-    if decl.kind == parse.Function && decl.c == 0 && !(d.ns == 1 && !s.standalone && bind.declarable word || instance.belongs name "std.") then {
+    if bodyless && !system then {
       site out "E032" input d 0
       parse.put out "Undefined "
       parse.put out word
@@ -266,7 +282,7 @@ fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input 
     parse.put names.messages name
     parse.put names.messages (if pending then " (pending)\n" else " (final)\n")
   }
-  push names.issues Issue { member, start, names.messages.len, token, false, false }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, false }
 }
 
 fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str = {
@@ -277,11 +293,12 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   parse.put names.messages "Duplicate "
   parse.put names.messages label
   parse.put names.messages " is already bound\n"
-  push names.issues Issue { member, start, names.messages.len, token, false, false }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, true }
 }
 
 -- Search outward only for the first component. Once a namespace
 -- has been selected, a missing child cannot fall back to a sibling.
+-- A unit is named after a number. It hides nothing elsewhere.
 fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op resolve.Op, field bool = {
   let d = s.definitions[int r.current - 1]
   if op == resolve.BindValue || op == resolve.Local then {
@@ -355,13 +372,17 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   loop {
     let part = parse.spelling input token
     var sym = bind.Symbol { }
+    var passed = bind.Symbol { }
     if !alias || token != first then {
       loop {
         let base = path.len
         parse.put path part
         sym = bind.lookup b s input path[0..path.len]
         space = namespace s input.source path[0..path.len]
-        if (!s.standalone || d.text != 0 || parse.primitive word || parse.constructor word || resolve.builtin word) && sym.owner != 0 && first == token && !absolute && !measure && !importing && qualifier == 0 && lex.lower word[0] && p.nodes[int s.definitions[int sym.owner - 1].node].kind == parse.Constant then sym = bind.Symbol { }
+        if (!s.standalone || d.text != 0 || parse.primitive word || parse.constructor word || resolve.builtin word) && sym.owner != 0 && first == token && !absolute && !measure && !importing && qualifier == 0 && lex.lower word[0] && p.nodes[int s.definitions[int sym.owner - 1].node].kind == parse.Constant then {
+          if passed.owner == 0 then passed = sym
+          sym = bind.Symbol { }
+        }
         if sym.owner != 0 || space != 0 || base == 0 || first != token then break
         var len = base - 1
         while len > 0 && path[len - 1] != 46 { len = len - 1 }
@@ -369,6 +390,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         parse.put path prefix[0..len]
       }
     }
+    if sym.owner == 0 && space == 0 && !parse.primitive word && !parse.constructor word && (!resolve.builtin word || lex.same word "sourceof") then sym = passed
     let last = if field then input.tokens[parse.after input token].kind != lex.Dot else token == int n.token
     if sym.owner != 0 && !blocked then {
       let target = s.definitions[int sym.owner - 1]
@@ -411,7 +433,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
           parse.put names.messages "Arity "
           parse.put names.messages word
           parse.put names.messages " takes no type arguments\n"
-          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false }
+          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false, false }
         }
         return
       }
@@ -430,6 +452,8 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       let pending = !blocked && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (bare || s.standalone && absolute && first == token && last || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
       missing names r s input token label[0..label.len] pending unknown
       names.issues[names.issues.len - 1].bare = bare && !unknown
+      names.issues[names.issues.len - 1].required = importing
+      if alias && !importing then push names.aliases Import { u32 first, alias_space }
       return
     }
     push path 46
@@ -1457,8 +1481,8 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
 -- A value parameter rejects a block before resolving its body.
 -- Don't infer a construction or recheck a call from a signature
 -- which could not be resolved. Its declaration owns the error.
-fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, scope ref resolve.Scope = {
-  for i in 1..p.nodes.len {
+fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, scope ref resolve.Scope, first int, end int = {
+  for i in first..end {
     let call = p.nodes[i]
     if call.kind != parse.Call || call.flags != 0 then continue
     let owner = resolve.declaration b s p input p.nodes[int call.a]
@@ -1520,20 +1544,24 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
 
 -- A callback parameter can name an alias declared after its caller.
 -- Seed type owners before the walk that records dependencies.
-fn resolve_names names ref Names, t ref types.Table, scope ref resolve.Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, tree ref types.Source -> str = {
+fn type_owners names ref Names, scope ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input = {
   scope.collect = true
   names.preparing = true
   for node in p.nodes {
     if node.kind != parse.NamedType then continue
     scope.current = u32 (types.member s.definitions[0..s.definitions.len] node.token + 1)
-    reference names scope b s p tree.input node resolve.Visit false
+    reference names scope b s p input node resolve.Visit false
   }
   names.preparing = false
+}
+
+fn resolve_names names ref Names, t ref types.Table, scope ref resolve.Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, tree ref types.Source -> str = {
+  type_owners names scope b s p tree.input
   let issue = resolve.check t scope b args sites s p tree.input { n op field =>
     reference names scope b s p tree.input n op field
     true
   }
-  if issue.len == 0 then constructors names b s p tree.input scope
+  if issue.len == 0 then constructors names b s p tree.input scope 1 p.nodes.len
   issue
 }
 
@@ -2002,7 +2030,7 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   for n in p.nodes { if n.kind == parse.Variant then count = count + 1 }
   if count > 65535 then return 2
   var b = bind.create (count + 1)
-  let problem = declarations b s p input out
+  let problem = declarations b s p input false out
   if problem.len != 0 then {
     parse.put out problem
     return 1
@@ -2031,9 +2059,10 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   b.owners = Some owners[0..owners.len]
   var scope = resolve.create input.tokens.len
   var imports = buffer Import
+  var aliases = buffer Import
   var issues = buffer Issue
   var messages = buffer byte
-  var names = Names { imports = ref imports, issues = ref issues, messages = ref messages }
+  var names = Names { imports = ref imports, aliases = ref aliases, issues = ref issues, messages = ref messages }
   var args = buffer bind.Argument
   var sites = buffer bind.Call
   var marks = buffer bool

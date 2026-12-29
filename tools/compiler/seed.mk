@@ -33,12 +33,6 @@ $(SEED)/batch.elf: $(SEED)/batch.o $(APP_OBJS) cell/cell.ld
 $(SEED)/batch.bin: $(SEED)/batch.elf
 	@$(OBJCOPY) -O binary $< $@
 
-$(SEED)/freeze: tools/compiler/freeze.c $(filter-out lang/main.c lang/cmdgraph.c,$(LANG_SOURCES)) tools/compiler/seed.mk Makefile
-	@echo "build $@"
-	@$(HOST_CC_CHECK)
-	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
-
 $(SEED)/image.cpio: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(SEED)/batch.bin _build/linux/gen_init_cpio tools/compiler/seed.mk
 	@echo "build $@"
 	@printf '%s\n' 'dir /dev 0755 0 0' 'nod /dev/console 0600 0 0 c 5 1' 'dir /proc 0755 0 0' \
@@ -55,6 +49,6 @@ $(SEED)/vzrun: $(GARDEN_BIN)/GardenVM host/macos/Garden.entitlements tools/compi
 	@codesign --force --sign - --entitlements host/macos/Garden.entitlements $@.tmp
 	@mv $@.tmp $@
 
-$(SEED)/seed.ok: $(SEED)/image.cpio $(SEED)/vzrun $(SEED)/freeze _build/linux/Image
+$(SEED)/seed.ok: $(SEED)/image.cpio $(SEED)/vzrun _build/linux/Image
 	@touch $@
 endif
