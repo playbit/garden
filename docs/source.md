@@ -168,7 +168,7 @@ flowchart LR
   and everything that function reaches: `lang build src
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
-- The emitter rejects [raw code](lang.md#raw-code) in every package.
+- A program check rejects [raw code](lang.md#raw-code) in every package.
   [sys.runtime](../src/sys/runtime.g) uses ordinary G functions. The
   [guest runtime build](source-build.md#selecting-a-runtime) gives those
   three functions the C calling convention at the shared page boundary.
@@ -536,7 +536,9 @@ it edits gets no such grant. Its constants are compiled in as usual.
 
 In Home the check is built the first time a G file opens. Home asks Source
 for the source hash of `sys.compiler.constants.main` on main and has Source
-keep that source. The preparation service builds it, and Home hands the
+keep that source. Source has 16 places for the programs that it keeps. So
+Home asks for one version of the check only, and Source forgets the others
+that it kept to run, by their name. The preparation service builds it, and Home hands the
 program to the editor with the file and its path in the project. Home's own
 source names only what the check takes, [`sourceof`](lang.md#source-identity)
 `Start`. `sourceof` of its `main` would have bound Home to the compiler's
@@ -1731,10 +1733,10 @@ Open:
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do ([Reading and checking](lang.md#reading-and-checking)).
-  Two things are not asked of it. What only the
-  emitter refuses, a message type it cannot carry across cells, a
-  function declared and never defined, is said when a program reaches
-  it: the emitter emits a program. And a function with type variables
+  Two things are not asked of it. What only a
+  [program's last checks](../lang/program.c) refuse, a message type that
+  cannot cross cells or a spawn with no word for its cell, is said when a
+  program reaches it. And a function with type variables
   or block parameters that nothing uses is checked where it is used,
   so not at all, and is held to its syntax and its qualified names; its
   plain names resolving is the least to ask, and the resolver cannot
@@ -1810,8 +1812,8 @@ Open:
    size, so that there is one way to store one and one way to read it.
 8. **Replicate graph history and refs.** Keep sessions and
    the binary cache local. [Graph roots](#4-the-graph)
-9. **Source is the only compiler caller.** Each build runs in a fresh
-   child with read-only input and a reply channel.
+9. **Source is the only compiler caller.** Init starts a fresh
+   compiler cell for each build, with read-only input and a reply channel.
 10. **Pin Bedrock with the root.** Only the boot Space writer can
     select a replacement. [Boot contract](store.md#the-boot-space)
 

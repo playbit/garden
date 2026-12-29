@@ -159,6 +159,11 @@ memory object and channel. On Linux, Bedrock runs as a single freestanding
 userspace process. The Linux kernel schedules the tasks and enforces the
 page permissions that Bedrock grants.
 
+This diagram shows the current startup exchange. The [planned removal
+of the Linux service](source-build.md#compiling-without-a-linux-service)
+delivers the private cache grant at boot. Native compilation already
+runs inside a Garden cell.
+
 ```mermaid
 flowchart TB
   subgraph host["Linux host"]
@@ -173,7 +178,7 @@ flowchart TB
     C["compositor<br/>holds the Display and the Input, keeps the scene graph, draws it with the GPU"]
     G["gpu cell (M7)"]
     T["Source cell<br/>graph and admission"]
-    COMP["Native G compiler child"]
+    COMP["Native G compiler<br/>started by init for each job"]
   end
   A -- "rings + doorbell" --> BEDROCK
   B -- "rings + doorbell" --> BEDROCK

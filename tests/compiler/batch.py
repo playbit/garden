@@ -2,8 +2,9 @@
 and gmake TARGET=web native-seed.
 
 Build Hello, Home and the compiler, rebuild the image's own cell with itself
-and compare every byte. Then plant a fault and a hang in the compiler cell
-and check that each costs one job, and that no batch leaves a stale result.
+and compare every byte. Then plant a fault, a hang and a hoard in the compiler
+cell. Check that the first two cost one job each, that the hoard fails the
+batch, and that no batch leaves a stale result.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,12 +22,17 @@ PLANT = '''  let input = map slice byte job.input
   for i in 0..job.length - 11 {
     if compiler.lex.same input[i..i + 11] "PLANT_FAULT" then assert false
     if compiler.lex.same input[i..i + 11] "PLANT_HANGS" then { loop { } }
+    if compiler.lex.same input[i..i + 11] "PLANT_HOARD" then {
+      var hoard = buffer int
+      loop { push hoard 1 }
+    }
   }
 '''
 CASES = '''fn good = print "good\\n"
 fn last = print "last\\n"
 fn fault = print "PLANT_FAULT\\n"
 fn hang = print "PLANT_HANGS\\n"
+fn hoard = print "PLANT_HOARD\\n"
 fn wrong = { let _ = 1 + "a string" }
 '''
 
@@ -51,7 +57,7 @@ def image(path, first, line=()):
     assert f" {SEED}/batch.bin " in listing
     path.with_suffix(".list").write_text(listing.replace(f" {SEED}/batch.bin ", f" {first} "))
     with path.open("wb") as out:
-        subprocess.run(["_build/linux/gen_init_cpio", path.with_suffix(".list")], check=True, stdout=out)
+        subprocess.run(["_build/linux/gen_init_cpio", "-t", "0", path.with_suffix(".list")], check=True, stdout=out)
     return path
 
 
@@ -75,7 +81,7 @@ def rebuild(tmp):
 
 
 def planted(tmp):
-    """A compiler image that faults or hangs on a marked program."""
+    """A compiler image that faults, hangs or hoards memory on a marked program."""
     tree = tmp / "planted"
     shutil.copytree(SEED / "src", tree)
     text = (tree / "batch.g").read_text()
@@ -86,7 +92,7 @@ def planted(tmp):
     (tree / "cases.g").write_text(CASES)
     cpio = image(tmp / "plant.cpio", tmp / "plant/batch.main.bin")
     with ThreadPoolExecutor() as pool:
-        for check in [pool.submit(recovery, tmp, tree, cpio),
+        for check in [pool.submit(recovery, tmp, tree, cpio), pool.submit(shortage, tmp, tree, cpio),
                       *(pool.submit(killed, tmp, tree, cpio, victim) for victim in ("vm", "driver"))]:
             check.result()
 
@@ -103,6 +109,19 @@ def recovery(tmp, tree, cpio):
         for name, text in (("fault", "the compiler cell faulted"), ("hang", "passed its deadline"),
                            ("missing", "no such definition"), ("wrong", "E008")):
             assert text in errors[f"cases.{name}.err"], (name, errors)
+
+
+def shortage(tmp, tree, cpio):
+    """A compiler cell runs out of memory. That fails the batch and refuses
+    no program. The cell fills one data stack, which holds 2 GiB, so any VM
+    with less runs out, however little the compiler itself needs."""
+    roots = ["cases.good", "cases.hoard"]
+    out = stale(tmp / "shortage", roots)
+    run = subprocess.run(command(out, roots, "--image", cpio, "--jobs", "1", "--memory", "1024", tree=tree),
+                         capture_output=True, text=True, timeout=300)
+    assert run.returncode == 2 and "native-build: a cell ran out of memory" in run.stderr, run
+    kept = results(out)
+    assert list(kept) == ["cases.good.bin"] and kept["cases.good.bin"] != b"stale", list(kept)
 
 
 def killed(tmp, tree, cpio, victim):
@@ -175,11 +194,6 @@ exec {SEED.resolve()}/vzrun "$@"
         assert list(results(root / "out")) == (["batch.main.bin"] if name == "once" else []), name
 
 
-def shortage(tmp):
-    """A VM too small for Home fails. It does not refuse the program."""
-    assert build(stale(tmp / "small", [HOME]), [HOME], "--jobs", "1", "--memory", "256", status=2) == {}
-
-
 def broken(tmp):
     """A tree that does not parse refuses every root and builds none."""
     tree = tmp / "broken"
@@ -199,7 +213,7 @@ def main():
         many = pool.submit(build, tmp / "many", [COMPILER, HOME, HELLO], "--jobs", "8")
         web = pool.submit(build, tmp / "web", [HELLO, HOME], "--inputs", WEB)
         native = pool.submit(rebuild, tmp)
-        checks = [pool.submit(f, tmp) for f in (planted, broken, failures, stalls, shortage)]
+        checks = [pool.submit(f, tmp) for f in (planted, broken, failures, stalls)]
         programs = one.result()
         assert sorted(programs) == sorted(root + ".bin" for root in (HELLO, HOME, COMPILER))
         assert programs == many.result() == native.result()

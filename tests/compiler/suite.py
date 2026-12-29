@@ -24,9 +24,10 @@ EXPORT = hello.BUILD / "export"
 # Programs that native G builds from source and not from a checked stream.
 # The stream starts a record's stack over when the whole record is assigned,
 # so keep_slices loses what it borrowed. The exporter refuses a coroutine that
-# returns a buffer, as in await_bench and await_results. entry.py runs
-# keep_slices and await_results.
-SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_results.main"}
+# returns a buffer, as in await_bench and await_results, or any number but an
+# int, as in await_numbers. entry.py runs all but await_bench.
+SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_numbers.main",
+               "src.tests.await_results.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."
@@ -129,7 +130,7 @@ def tasks():
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
-    for name in ("nested_drop",):
+    for name in ("nested_drop", "stack_sizes"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -470,6 +471,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "kit 8192 extra none 4096 65536 9 5": (2, 2, 3, 4, 3),
         "moves closed open open closed": (4 if control else 23,),
         "home_link: ok": (10 if control else 29,),
+        "llm_talk: a conversation grew": (2,),
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
@@ -491,7 +493,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
-    if expected[0] == "home_link: ok":
+    if expected[0] in ("home_link: ok", "llm_talk: a conversation grew"):
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
@@ -529,7 +531,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("spawn_count:"):
         starts = ("fred", "fred", "spawn_count", 4, 4, 4, 4)
     if expected[-1].startswith("upgraded row:"):
-        starts = ("reader",)
+        starts = ("reader",)  # its reply is a last send, as in LAST_SEND
     if starts:
         seen = []
         live = {}
@@ -577,7 +579,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                 elif expected[0].startswith("actors:") and i == 2:
                     assert end[2] is None, text
                     lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif starts == ("reader",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text
@@ -590,7 +592,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts == ("vault",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
+        if starts in (("vault",), ("reader",)) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
@@ -640,8 +642,9 @@ def output(log, expected, main_bounds=None, *, control=False):
 
 def test(case, compile, row):
     path = OUT / (case.name + ".in")
-    args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
-    p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
+    command = ["_build/lang", "check"] if case.check_only else [EXPORT, "--program"]
+    p = subprocess.run([*command, *case.args, *([] if case.check_only else [path])],
+                       capture_output=True, text=True)
     if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
         return "unsupported"

@@ -507,7 +507,14 @@ local approval of the exact pair, independent reset on the target and
 durable writes are demonstrated. Keep direct Mac loading. On Pi 5,
 [tryboot tests both Garden and Pi OS recovery](running.md#standalone-pi-5-and-recovery)
 before changing the default. Keep the [toolkit](lang_plan.md#where-to-compile)
-optional, with no compiler partition.
+optional, with no compiler partition. For a development installation,
+retain the [working compiler and reader](native_compiler_plan.md#a-native-compiler-seed)
+with a foundation that runs them. Test a failed compiler upgrade offline.
+An appliance can omit the toolkit entirely. Keep its [installation
+grants](source-build.md#compiling-without-a-linux-service) independent of
+compiler availability. On Pi, check the actual selected inputs on both
+banks, including after fallback. Keep the private key with the profile,
+outside the boot archive and store.
 
 ### Upgrading a foundation
 

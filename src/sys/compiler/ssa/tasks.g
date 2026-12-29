@@ -54,7 +54,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
   let direct = sig.n == 1 && slots == 1 && !layout.dynamic p.table sig.params[0] && !layout.aggregate p.table sig.params[0]
   let first = if direct then take s else aggregate.literal f s 0
   let header = p.table.types[result]
-  let task = launch f s p.newtask op.id first owners stride header.size p.task_bytes
+  let task = launch f s p.newtask op.id first owners stride header.size sig.stack_size
   if task == 0 then return false
   if header.shape == 2 || header.shape == 3 && header.kind != layout.SIZED then {
     put s task
@@ -109,12 +109,12 @@ fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value in
   if width > 0 then aggregate.claim f s symbol 4 input.UNIT else invoke f s symbol 4 input.UNIT
 }
 
-fn launch f ref Func, s ref Builder, symbol int, target int, first int, owners int, stride int, width int, task_bytes int -> int = {
+fn launch f ref Func, s ref Builder, symbol int, target int, first int, owners int, stride int, width int, stack_size int -> int = {
   put s (emit f s { op = ENTRY, ty = PTR, imm = target })
   put s (aggregate.literal f s stride)
   put s owners
   put s (aggregate.literal f s (if stride < 0 then width else 0))
-  let size = emit f s { op = DATA, ty = PTR, imm = task_bytes }
+  let size = emit f s { op = DATA, ty = PTR, imm = stack_size }
   put s (aggregate.read f s size INT)
   put s first
   if !invoke f s symbol 6 input.CAP then return 0
@@ -607,7 +607,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return wait_record f s symbol result.size field.offset p.clear p.move
   }
   let width = if op.id == input.FIXED_CHANNEL then p.table.types[op.imm % input.TYPE_RADIX].size else 0
-  word_result f s symbol op.id op.imm width (result.size == 2)
+  word_result f s symbol op.id op.imm width p.table.fields[result.first + 1].offset
 }
 
 fn wait_record f ref Func, s ref Builder, symbol int, size int, offset int, clear int, move int -> bool = {
@@ -622,9 +622,11 @@ fn wait_record f ref Func, s ref Builder, symbol int, size int, offset int, clea
   true
 }
 
-fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int, narrow bool -> bool = {
+-- The runtime writes a whole word at the payload's offset. The bytes of a
+-- narrower payload come first, and the rest fall in the slot past the option.
+fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int, offset int -> bool = {
   let dst = aggregate.slot f s 16
-  let payload = aggregate.address f s dst 8
+  let payload = aggregate.address f s dst offset
   if id == input.SPLIT_MAILBOX || id == input.CHANNEL_PAIR || id == input.WIRE_CHANNEL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL then {
     if id == input.FIXED_CHANNEL then put s (aggregate.literal f s width)
     if !invoke f s symbol (if id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
@@ -638,9 +640,6 @@ fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int
     if id == input.WAIT_TASK then put s zero
     if !invoke f s symbol (if id == input.WAIT_TASK then 3 else imm + 1) BOOL then return false
     aggregate.store_value f s dst (take s)
-    if id == input.WAIT_TASK && narrow then {
-      aggregate.store_value f s (aggregate.address f s dst 1) (aggregate.read f s payload BOOL)
-    }
   }
   put s dst
   true

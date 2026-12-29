@@ -233,7 +233,8 @@ def devices(directory, versions):
             log = subprocess.check_output(["./run.sh", "incognito=1", "compositor=0", *options, binary],
                                           text=True, stderr=subprocess.STDOUT, timeout=60)
             assert ": fault:" not in log and "bedrock: cell 0: exit 0:" in log, log[-1600:]
-            output = log.partition("is the compositor: the Display and the Input\n")[2].partition("bedrock: cell 0: exit 0:")[0]
+            # The cell can print before init says what it is. Bedrock's line comes first.
+            output = log.partition("bedrock: cell 0: /garden/")[2].partition("\n")[2].partition("bedrock: cell 0: exit 0:")[0]
             lines = [line for line in output.splitlines() if not line.startswith(("init:", "bedrock:"))]
             assert lines == expected, (binary, lines)
             if name == "lang.build_display":

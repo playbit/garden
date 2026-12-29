@@ -281,16 +281,28 @@ def invalid(peer, target, files, page, source, link=link):
     assert flags % 4 == 2 and flags - BASE - 2 == shared - len(spaces)
     assert image[shared - len(spaces):shared] == spaces and image.endswith(assets + program)
     # Include alignment, trailer and zero-fill accounting at the
-    # program catalog limit. Neither one more instruction nor one
-    # byte less capacity may yield a truncated image.
-    room = PROGRAM_MAX - len(image)
-    exact = grow_text(files, room)
-    metadata = dict(spaces=spaces, assets=assets, program=program)
+    # program catalog limit. Neither the next size nor one byte
+    # less capacity may yield a truncated image.
+    def sized(size):
+        # Read-only data is aligned to 16 bytes, so more text moves the end
+        # in steps of 16. The namespace table after it makes up the rest:
+        # one more row is 8 bytes and three more names are 196.
+        rest = (size - len(image)) % 16
+        names = [b"notes", b"archive", b"a", b"b", b"c"][:5 if rest % 8 else 2]
+        rows = 3 if rest >= 8 else 2
+        table = struct.pack(f"<{2 + 2 * rows}I", 1 + len(names), rows, 7, 1, *[2, 2] * (rows - 1))
+        table += b"".join(name.ljust(65, b"\0") for name in names)
+        table += bytes(-len(table) % 4)
+        return grow_text(files, size - len(image) - len(table) + len(spaces)), table
+
+    exact, table = sized(PROGRAM_MAX)
+    metadata = dict(spaces=table, assets=assets, program=program)
     large = link(peer, target, source, exact, page, **metadata)
     assert len(large) == PROGRAM_MAX and large.endswith(assets + program)
     assert struct.unpack_from("<Q", large, 8)[0] >= 3
     reject("invalid image size", exact, capacity=len(large) - 1, **metadata)
-    reject("invalid image size", grow_text(files, room + 4), **metadata)
+    larger, table = sized(PROGRAM_MAX + 4)
+    reject("invalid image size", larger, spaces=table, assets=assets, program=program)
     print(rejected, "malformed inputs rejected and namespace rows, ordered assets and interface preserved")
 
 
@@ -340,7 +352,7 @@ def prepared(peer, target, files, page, web, web_files, web_page):
             subprocess.run([BUILD / "export", "--program", tree, entry, path], check=True)
             if name == "typed":
                 # Dynamic openers must not introduce static requirements.
-                rows = subprocess.check_output([BUILD / "export", "--dependencies", tree, entry])
+                rows = subprocess.check_output(["_build/lang", "check", tree, entry, "/dev/stdout"])
                 assert len(rows.splitlines()) == 1
                 data = path.read_bytes()
                 # Reject a digest operation applied to a borrowed handle.
