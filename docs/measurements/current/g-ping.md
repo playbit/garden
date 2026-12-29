@@ -15,3 +15,9 @@ before a change to its channel scan, 12 alternating pairs with overlapping
 ranges. Not comparable with the M5 Max figures above.
 
 - [Dec 25, native pulls](../native-pulls.md)
+
+M4 Pro under other load: 3.10 µs built by the native compiler, where a send
+shares the doorbell of the receive after it, and 16.4 µs before. The C build
+took 3.03 µs. 12 rounds in turn.
+
+- [Dec 27, one doorbell](../native-one-doorbell.md)

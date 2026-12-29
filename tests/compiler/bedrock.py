@@ -18,6 +18,7 @@ LEAVES = [
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
     ("mailbox_discard.g", "mailbox_discard x 0 0 0 0"),
+    ("mailbox_finish.g", "mailbox_finish 1 0 0 0 0 0 1"),
     ("mailbox_reach.g", "mailbox_reach x"),
     ("mailbox_handoff.g", "mailbox_handoff x"),
     ("mailbox_unbind.g", "mailbox_unbind x 0"),
@@ -84,6 +85,9 @@ def compile_leaves(peer):
     wrong = checked("type Teardown = rec a u64, b int, c u32, d u32, e u32, f u32, g u32, "
                     "h u32, i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
                     "fn endpoint_teardown x ref Teardown = { x.a = 1 }", "endpoint_teardown x")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("fn mailbox_finish a u32, b u32, c u32, d u32, e u32, f u32, g u64 -> int = 0",
+                    "mailbox_finish 1 0 0 0 0 0 1")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     for file, call in LEAVES:
         data = checked((Path("bedrock/test") / file).read_text(), call)
@@ -161,13 +165,13 @@ def inspect_record(ops, name, start, restore):
 
 def inspect(elf, name):
     # Recheck the linked functions independently of the encoder's frame
-    # estimate. Discard also saves x19 and x20 across its five inputs.
+    # estimate. Discard and finish also save x19 and x20.
     ops = instructions(elf, name)
     assert not any(op.split()[0] in ("bl", "blr", "br", "brk", "svc", "udf") for op in ops), ops
     frame = [op for op in ops if "sp" in op or "[" in op or op == "ret"]
     size = 0
     save, restore = [], ["ret"]
-    if name == "g_mailbox_discard":
+    if name in ("g_mailbox_discard", "g_mailbox_finish"):
         size = 32
         save = ["sub sp, sp, #32", "str x19, [sp]", "str x20, [sp, #8]",
                 "str x29, [sp, #16]", "str x30, [sp, #24]", "add x29, sp, #16"]
@@ -222,7 +226,7 @@ def inspect_reserve(elf):
     inspect_frame(elf, "cell_cap_grow", 64, helpers)
     inspect_frame(elf, "shell_attempt", 80, leaves + helpers[:2] + ["g_clone_reserve"] * 2 + helpers[2:])
     # Admission adds 80 bytes above either reservation path. The budget
-    # read and any reclaim check follow it and use at most 16 more.
+    # read and any reclaim check follow it and use at most 48 more.
     inspect_frame(elf, "c_admit", 80, ["c_attempt"] + helpers[:2])
     inspect_frame(elf, "shell_admit", 80, ["shell_attempt", "g_clone_admit", "share_chain_left",
                                            "g_clone_admit"] + helpers[:2])
@@ -250,7 +254,8 @@ def inspect_reserve(elf):
     for name in ("share_sub", "cap_drop", "object_release"):
         inspect_frame(elf, name, 16, [])
     inspect(elf, "g_cap_drop")
-    for name in ("share_chain_left", "share_own_fits", "chain_add"):
+    inspect_frame(elf, "share_own_fits", 48, [])
+    for name in ("share_chain_left", "chain_add"):
         inspect_frame(elf, name, 16, [])
     inspect_frame(elf, "cap_table_grow", 64, ["memset", "memset"])
     inspect_frame(elf, "memset", 0, [])
@@ -268,41 +273,53 @@ def compare(name):
         inspect_frame(elf, "memset", 0, [])
         inspect(elf, "g_mailbox_reach")
     if name == "discard":
-        inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_discard"])
+        inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_finish", "c_discard"])
         inspect_frame(elf, "shell_collect", 16, ["shell_reach", "shell_handoff"])
-        inspect_frame(elf, "shell_handoff", 160, ["g_mailbox_handoff", "shell_discard"])
+        inspect_frame(elf, "shell_handoff", 160,
+                      ["g_mailbox_handoff", "shell_finish", "shell_discard"])
         inspect(elf, "g_mailbox_handoff")
-        inspect_frame(elf, "c_discard", 112, ["release_cap"])
-        inspect_frame(elf, "shell_discard", 160, ["g_mailbox_discard", "release_cap"])
+        inspect_frame(elf, "c_finish", 32, ["c_discard", "c_unbind", "c_teardown"])
+        inspect_frame(elf, "shell_finish", 80,
+                      ["shell_discard", "g_mailbox_finish", "shell_teardown", "shell_unbind"])
+        inspect_frame(elf, "c_discard", 128, ["release_cap", "c_released"])
+        inspect_frame(elf, "shell_discard", 160,
+                      ["g_mailbox_discard", "release_cap", "shell_released"])
         inspect_frame(elf, "release_cap", 48, ["share_sub", "object_release"])
-        inspect_frame(elf, "share_sub", 16, [])
-        inspect_frame(elf, "object_release", 16, [])
+        inspect_frame(elf, "c_released", 48, ["object_free"])
+        inspect_frame(elf, "shell_released", 64, ["g_mailbox_finish", "shell_release"])
+        inspect(elf, "g_mailbox_finish")
         inspect(elf, "g_mailbox_discard")
+        inspect_frame(elf, "c_unbind", 112, ["memcpy", "share_sub", "c_released", "object_release"])
+        inspect_frame(elf, "shell_unbind", 192,
+                      ["shell_released", "g_mailbox_unbind", "object_release", "memcpy", "share_sub"])
     elif name == "unbind":
         inspect_frame(elf, "c_unbind", 112, ["memcpy", "share_sub", "object_release"])
         inspect_frame(elf, "shell_unbind", 192,
                       ["g_mailbox_unbind", "object_release", "memcpy", "share_sub"])
+    if name in ("discard", "unbind"):
         inspect_frame(elf, "memcpy", 0, [])
-        inspect_frame(elf, "share_sub", 16, [])
         inspect_frame(elf, "object_release", 16, [])
         inspect(elf, "g_mailbox_unbind")
-    elif name == "clone":
-        inspect(elf, "c_clone_rights")
-        inspect(elf, "g_clone_rights")
-    elif name == "release":
+    if name in ("discard", "release", "unbind"):
+        inspect_frame(elf, "share_sub", 16, [])
+    if name in ("release", "discard"):
         inspect_frame(elf, "c_teardown", 96, ["endpoint_pair_free"])
-        inspect_frame(elf, "shell_teardown", 160, ["g_endpoint_teardown", "shell_release"])
+        inspect_frame(elf, "shell_teardown", 176,
+                      ["g_endpoint_teardown", "shell_release"])
         inspect(elf, "g_endpoint_teardown")
-        inspect_frame(elf, "c_release", 16, ["endpoint_pair_free", "object_free"])
         inspect_frame(elf, "endpoint_pair_free", 32, ["entry_free", "entry_free"])
         inspect_frame(elf, "object_free", 48, ["pool_give", "share_sub"], tail="entry_free")
         inspect_frame(elf, "entry_free", 48, ["share_sub", "share_sub", "memset"])
-        inspect_frame(elf, "share_sub", 16, [])
         inspect_frame(elf, "pool_give", 16, [], tail="memset")
-        inspect_frame(elf, "memset", 0, [])
         inspect_frame(elf, "shell_release", 176,
                       ["g_object_release"] * 2 + ["memset"] * 2 + ["pool_give"])
         inspect(elf, "g_object_release")
+    elif name == "clone":
+        inspect(elf, "c_clone_rights")
+        inspect(elf, "g_clone_rights")
+    if name == "release":
+        inspect_frame(elf, "c_release", 16, ["endpoint_pair_free", "object_free"])
+        inspect_frame(elf, "memset", 0, [])
     elif name == "reserve":
         inspect_reserve(elf)
     elif name in ("lookup", "clone_check"):
@@ -331,7 +348,8 @@ def compare(name):
     if name == "release":
         labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
-        labels = ["buffered ", "cascade ", "orphan ", "kept "]
+        labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain ",
+                  "sweep ", "mixed "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
     if name == "unbind":

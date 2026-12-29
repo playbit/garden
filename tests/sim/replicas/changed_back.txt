@@ -1,0 +1,16 @@
+# A file open for writing is given another kind and its old one back. It looks
+# as it did, and saving over it is refused, as somebody has worked on it since.
+# Saves of other files refuse nothing.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 2
+0 kind Anna a 3
+0 hold s0 Anna
+0 edit s0 a
+0 kind Anna a 4
+0 kind Anna a 3
+0 finish s0 6
+0 edit s0 a
+0 save Anna b 8
+0 save Anna c 10
+0 finish s0 12
