@@ -9,7 +9,8 @@
 -- The second client meanwhile hears each key at once. Then the first
 -- takes them all, in the order they were sent.
 -- A move over a node takes the place of the move over it that waits last,
--- and so does a group's offset. The oldest that waits is its sender's.
+-- and so does a group's offset. The oldest that waits is its sender's,
+-- so a move or a size there is taken as it was.
 -- A client that goes takes what waited with it, its Channel closes, and
 -- the next in its slot hears only its own. One that closed its Channel is
 -- sent no more.
@@ -53,6 +54,21 @@ fn main = {
   assert place (try recv slow) == 8
   for y in 2..4 { assert int (try decode scene.Scrolled (try recv slow)).scrolly == y }
   assert empty (clone slow)
+  for i in 0..16 { assert host.post peers 0 (key i) }
+  for x in 0..3 {
+    assert host.post peers 0 (point 7 scene.PointerMove x)
+    yield ()
+  }
+  for i in 0..16 { assert code (try recv slow) == i }
+  assert place (try recv slow) == 0 && place (try recv slow) == 2 && empty (clone slow)
+  for i in 0..16 { assert host.post peers 0 (key i) }
+  for w in 1..4 {
+    assert host.post peers 0 (size w)
+    yield ()
+  }
+  for i in 0..16 { assert code (try recv slow) == i }
+  assert (try decode scene.Info (try recv slow)).w == 1
+  assert (try decode scene.Info (try recv slow)).w == 3 && empty (clone slow)
   for i in 0..40 { assert host.post peers 0 (key i) }
   host.gone peers 0
   assert !host.post peers 0 (key 999)

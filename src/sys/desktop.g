@@ -367,7 +367,6 @@ type Turn = rec
 fn turn c ref Caps, g ref std.wgpu.Gpu = {
   var first = true
   var more = false
-  var told = false
   loop {
     use std.scene.host
     var e = Turn { }
@@ -411,8 +410,7 @@ fn turn c ref Caps, g ref std.wgpu.Gpu = {
     if first && std.wgpu.shared.fresh g then host.dirty = true
     first = false
     if forward then yield ()
-    if !told || std.scene.store.endings != host.toldendings then host.tellends c.peers
-    told = true
+    if std.scene.store.endings != host.toldendings then host.tellends c.peers
   }
 }
 
@@ -2001,7 +1999,7 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
 -- vzrun's to say.
 fn summary = {
   print "compositor: " std.scene.store.composited " frames from " std.scene.host.seen " clients, all gone; composites: min " compositeus.min ", mean " (mean compositeus) ", max " compositeus.max " us; turns after a vblank: min " turnus.min ", mean " (mean turnus) ", max " turnus.max " us (under 0.5, 1, 2, 4 ms and from 4: "
-  print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " std.scene.host.refusals " refusals, " std.scene.store.resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost to full queues; "
+  print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " std.scene.host.refusals " refusals, " std.scene.store.resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost; "
   print "hit tests: min " hitus.min ", mean " (mean hitus) ", max " hitus.max " us over " hitus.n "; input to screen: min " inputscreenus.min ", mean " (mean inputscreenus) ", max " inputscreenus.max " us over " inputscreenus.n "; input to its frame's present: min " inputpresentus.min ", mean " (mean inputpresentus) ", max " inputpresentus.max " us over " inputpresentus.n
   if treeus.n != 0 then print "; tree: min " treeus.min ", mean " (mean treeus) ", max " treeus.max " us over " treeus.n " writes"
   if captureus.n != 0 then print "; pictures: min " captureus.min ", mean " (mean captureus) ", max " captureus.max " us over " captureus.n

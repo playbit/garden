@@ -371,9 +371,9 @@ global lines arr 7 Line
 -- How many messages of input wait for a client at most: as many as Bedrock
 -- holds for the display's owner (SYS_INPUT_QUEUE), so that a burst that
 -- fits there fits here. The eight places after them are for what input
--- must not crowd out: a client that takes nothing can be owed two frames,
--- its new size beside the one its sender offers, and an end for each of
--- its four surfaces.
+-- must not crowd out: a client that takes nothing, and presents again only
+-- when it heard its FRAME, can be owed two frames, its new size beside the
+-- one its sender offers, and an end for each of its four surfaces.
 const INPUTS int = 256
 
 const PLACES int = INPUTS + 8
