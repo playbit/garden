@@ -110,6 +110,7 @@ HOST_CC := xcrun clang
 HOST_CC_CHECK := xcrun -f clang >/dev/null || { echo "Makefile: xcrun finds no clang (xcode-select --install)" >&2; exit 1; }
 OBJCOPY := $(LLVM_BIN)/llvm-objcopy
 NM := $(LLVM_BIN)/llvm-nm
+OBJDUMP := $(LLVM_BIN)/llvm-objdump
 READELF := $(LLVM_BIN)/llvm-readelf
 CELL_LINKER := --ld-path=/opt/homebrew/opt/lld/bin/ld.lld
 MACOS := 1
@@ -128,6 +129,7 @@ HOST_CC := $(CC)
 HOST_CC_CHECK := true
 OBJCOPY := llvm-objcopy
 NM := llvm-nm
+OBJDUMP := llvm-objdump
 READELF := llvm-readelf
 CELL_LINKER := -fuse-ld=lld
 MACOS :=

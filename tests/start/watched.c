@@ -14,6 +14,7 @@ static void spawn_waiter(unsigned i) {
     struct started child;
     int64_t        slot = cell_start(
         SYS_CELL_ANY,
+        ROLE_PLAIN,
         0,
         binaries[0].mem,
         binaries[0].size,
