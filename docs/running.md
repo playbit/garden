@@ -2371,7 +2371,9 @@ python3 -Bu tests/source-runtime.py
    altered. Its case `stuck` waits for the two-minute deadline.
    `installation.py` starts kept builds on an image that omits its
    compiler, under another key, under a damaged one and on an image that
-   the runner did not approve.
+   the runner did not approve. A binary pushed from another machine does
+   not count as a build. Bedrock and the runner refuse an altered
+   manifest and a typed `cachekey=`.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
@@ -2409,6 +2411,19 @@ G compiler. Boot that trial twice with an empty share, no network
 or installation key and an initramfs containing only Bedrock, the cell
 launcher and the required directories and console. Check the selected
 root, program, executable, readiness and the child's two visits.
+
+#### A root on its own
+
+After `gmake` and `gmake native-seed`, run `python3 tests/selected-roots.py`.
+Each of its images holds Bedrock, the cell launcher and the programs
+that the boot names. There is no share, build manifest, Source, desktop
+or installation key.
+
+1. The [minimal VM](source-build.md#building-outside-garden) builds
+   `tests.hello.main` with a batch compiler.
+2. A bare root runs those bytes as its only cell.
+3. A managed worker, which is init with the gateway, takes the same
+   bytes over the agent port and starts them.
 
 #### Offline compiler recovery
 

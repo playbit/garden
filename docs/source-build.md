@@ -43,7 +43,8 @@ Bedrock checks itself and init against it, then sends init one
 `SYS_BOOT_INSTALLATION` with the manifest and the key. The key stays in
 init's memory, out of the manifest, Source, compiler inputs and cache rows.
 A boot without `cachekey=`, or with another init, has no grant and no
-compiler.
+compiler. A [root on its own](running.md#a-root-on-its-own), such as one
+test or a batch compiler, needs none of this and boots without a manifest.
 
 **An omitted compiler.** The flag `SYS_MANIFEST_COMPILER` says that the
 image carries `/compiler`. With it set, Bedrock ends the boot if the bytes
