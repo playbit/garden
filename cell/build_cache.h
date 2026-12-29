@@ -20,12 +20,15 @@ struct build_grant {
     uint8_t secret[32], sdk[32];
 };
 
+/* What a build's bytes depend on besides the program: the Source binary,
+ * which checks it and holds the target inputs, the compiler and the SDK. */
 static inline void build_toolchain(
-    const uint8_t source[32], const uint8_t sdk[32], uint8_t id[32]) {
+    const uint8_t source[32], const uint8_t compiler[32], const uint8_t sdk[32], uint8_t id[32]) {
     struct sha256 h;
     sha256_init(&h);
-    sha256_update(&h, "garden-g2-v1", 12);
+    sha256_update(&h, "garden-g2-v2", 12);
     sha256_update(&h, source, 32);
+    sha256_update(&h, compiler, 32);
     sha256_update(&h, sdk, 32);
     sha256_final(&h, id);
 }
@@ -42,6 +45,11 @@ struct build_export {
 struct build_link {
     uint64_t address[3];
 };
+/* On the same channel, an empty message asks init to start the approved
+ * compiler. It carries the compiler's Job, the request with READ and a
+ * reply writer, then the end to answer on. The answer is an int64_t status,
+ * with the Cell if it is 0. The holder ends the compiler by dropping it. */
+#define BUILD_JOB_CAPS 3
 
 static inline void link_toolchain(
     const uint8_t sdk[32], const uint8_t runtime[32], uint8_t id[32]) {

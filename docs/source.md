@@ -1812,8 +1812,8 @@ Open:
    size, so that there is one way to store one and one way to read it.
 8. **Replicate graph history and refs.** Keep sessions and
    the binary cache local. [Graph roots](#4-the-graph)
-9. **Source is the only compiler caller.** Each build runs in a fresh
-   child with read-only input and a reply channel.
+9. **Source is the only compiler caller.** Init starts a fresh
+   compiler cell for each build, with read-only input and a reply channel.
 10. **Pin Bedrock with the root.** Only the boot Space writer can
     select a replacement. [Boot contract](store.md#the-boot-space)
 

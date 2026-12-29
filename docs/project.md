@@ -173,7 +173,7 @@ flowchart TB
     C["compositor<br/>holds the Display and the Input, keeps the scene graph, draws it with the GPU"]
     G["gpu cell (M7)"]
     T["Source cell<br/>graph and admission"]
-    COMP["Native G compiler child"]
+    COMP["Native G compiler<br/>started by init for each job"]
   end
   A -- "rings + doorbell" --> BEDROCK
   B -- "rings + doorbell" --> BEDROCK

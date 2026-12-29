@@ -116,9 +116,8 @@ deep coroutine and many small ones.
 
 ### Retiring the remaining C backend
 
-Remove the two compiler bootstrap paths independently. Replace the
-[C-built batch program](#a-native-compiler-seed) and
-[the compiler linked into Source](source-build.md#selecting-the-compiler).
+Replace the [C-built batch program](#a-native-compiler-seed), the last
+compiler that is built through C.
 Move or retire host fixtures with their coverage intact.
 When the last control and bootstrap users are
 gone, delete the G-to-C emitter, inline suspension expansion, generated
@@ -184,7 +183,7 @@ pinned cell objects. Host LLD supplies the byte comparison.
 The [installed driver](../src/sys/compiler/guest.g) reads frozen
 applications and runtimes, including on the [editable Pi](running.md#edit-and-restart-the-pi-desktop-locally).
 Source retains an independent C admission
-check and starts a compiler child on each miss. The Linux service
+check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
 checks recovery against a separately signed LLVM control, including
 an incompatible compiler, rollback and saved work. It also boots a
@@ -838,9 +837,8 @@ Source graph.
 
 #### N8.0. Bootstrap the native backend
 
-Today the [test build](../tests/compiler/source.mk) compiles the
-[G driver](../src/tests/compiler/guest.g) through C and links it into
-Source. Run the driver as an ordinary G program. Give the seed and
+The [checked test driver](../src/tests/compiler/guest.g) runs as an
+ordinary G program, still compiled through C. Give the seed and
 both rebuilds the same checked driver input, including the backend and
 linker it reaches. Keep the C exporter outside the rebuild loop.
 
