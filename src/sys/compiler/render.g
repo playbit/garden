@@ -1,10 +1,20 @@
 -- The canonical form used for source identity has a fixed width.
 -- Spelling a pre-keyword name with backticks does not change that width.
+-- With names, write the stored form of a definition as its author
+-- wrote it: every bound name is absolute and no use remains.
 type Source = rec
-  data str,
-  tokens slice lex.Token,
-  nodes slice parse.Node,
-  stored bool
+  input ref parse.Input,
+  nodes ref buffer parse.Node,
+  stored bool,
+  names opt ref Names
+
+-- What unit.reference bound. Each definition written is added to edges,
+-- once for every use.
+type Names = rec
+  refs view u32,
+  unit ref snapshot.Snapshot,
+  aliases ref buffer unit.Import,
+  edges ref buffer u32
 
 type Output = rec
   size int,
@@ -33,22 +43,52 @@ fn newline o ref Output, indent int = {
 }
 
 fn text s ref Source, index u32 -> str = {
-  let t = s.tokens[int index]
-  s.data[int t.offset..int t.offset + int t.length]
+  let t = s.input.tokens[int index]
+  s.input.source[int t.offset..int t.offset + int t.length]
 }
 
 fn token o ref Output, s ref Source, index u32 = {
   let word = text s index
-  if !s.stored && s.tokens[int index].kind == lex.Lower && lex.same word "use" then {
+  if !s.stored && s.input.tokens[int index].kind == lex.Lower && lex.same word "use" then {
     write o "`use`"
     o.column = o.column - 2
   } else write o word
 }
 
+-- A local's reference has the high bit set.
+fn bound s ref Source, index u32 -> bool = {
+  if let names = s.names then {
+    let target = names.refs[int index]
+    return target != 0 && target < 0x80000000
+  }
+  false
+}
+
 fn path o ref Output, s ref Source, index u32, words u32 = {
   let first = if words == 0 then index else s.nodes[int words].token
-  if first > 0 && s.tokens[int first - 1].kind == lex.Full then write o "@"
   var q = words
+  if let names = s.names then {
+    if bound s index then {
+      let target = names.refs[int index] - 1
+      let owner = types.member names.unit.definitions[0..names.unit.definitions.len] target
+      let ns = names.unit.spaces[names.unit.definitions[owner].ns]
+      write o "@"
+      write o s.input.source[ns.start..ns.end]
+      token o s target
+      push names.edges (u32 owner)
+      return
+    }
+    for alias in names.aliases {
+      if alias.token != first then continue
+      let ns = names.unit.spaces[alias.space]
+      write o "@"
+      write o s.input.source[ns.start..ns.end - 1]
+      if words == 0 then return
+      write o "."
+      q = s.nodes[int words].next
+    }
+  }
+  if first > 0 && s.input.tokens[int first - 1].kind == lex.Full then write o "@"
   while q != 0 {
     token o s s.nodes[int q].token
     write o "."
@@ -57,22 +97,26 @@ fn path o ref Output, s ref Source, index u32, words u32 = {
   token o s index
 }
 
+fn comment o ref Output, s ref Source, index u32 = {
+  let word = text s index
+  var end = word.len
+  while end > 2 && (word[end - 1] == 32 || word[end - 1] == 9 || word[end - 1] == 13) {
+    end = end - 1
+  }
+  write o "--"
+  if end > 2 then {
+    write o " "
+    let start = if word[2] == 32 || word[2] == 9 then 3 else 2
+    write o word[start..end]
+  }
+  newline o 0
+}
+
 fn comments o ref Output, s ref Source, head u32 = {
   var id = head
   while id != 0 {
     let n = s.nodes[int id]
-    let word = text s n.token
-    var end = word.len
-    while end > 2 && (word[end - 1] == 32 || word[end - 1] == 9 || word[end - 1] == 13) {
-      end = end - 1
-    }
-    write o "--"
-    if end > 2 then {
-      write o " "
-      let start = if word[2] == 32 || word[2] == 9 then 3 else 2
-      write o word[start..end]
-    }
-    newline o 0
+    comment o s n.token
     id = n.next
   }
 }
@@ -271,7 +315,7 @@ const PREFIX int = 12
 const ATOM int = 14
 
 fn level s ref Source, n parse.Node -> int = match n.kind {
-  parse.Binary | parse.Range => 1 + parse.precedence s.tokens[int n.token].kind
+  parse.Binary | parse.Range => 1 + parse.precedence s.input.tokens[int n.token].kind
   parse.Unary => UNARY
   parse.Prefix | parse.Await | parse.At | parse.Assembly | parse.Match | parse.Select | parse.Loop | parse.While | parse.For => PREFIX
   parse.Call => ATOM - 1
@@ -376,7 +420,7 @@ fn list o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Node =
     write o " "
     let prev = s.nodes[int f.other]
     var flags = keep
-    if prev.kind == parse.Name && s.tokens[int prev.token].kind == lex.Upper then flags = flags | UPPER
+    if prev.kind == parse.Name && s.input.tokens[int prev.token].kind == lex.Upper then flags = flags | UPPER
     child stack id ATOM flags f.indent
     f.other = id
   } else if n.kind == parse.Construct then {
@@ -411,7 +455,8 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
           names o s n.a " "
           write o " =>"
         }
-        enter stack { phase = Items, cursor = n.b, other = n.c, flags = wrap, indent = f.indent }
+        let directives = if let _ = s.names then u32 0 else n.c
+        enter stack { phase = Items, cursor = n.b, other = directives, flags = wrap, indent = f.indent }
       }
     }
     parse.If | parse.IfLet => {
@@ -491,7 +536,7 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
       if step == 1 && n.b != 0 then {
         write o " "
         let channel = s.nodes[int n.a]
-        let upper = channel.kind == parse.Name && s.tokens[int channel.token].kind == lex.Upper
+        let upper = channel.kind == parse.Name && s.input.tokens[int channel.token].kind == lex.Upper
         child stack n.b ATOM (if upper then wrap | UPPER else wrap) f.indent
         return
       }
@@ -539,6 +584,10 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
     parse.Name => path o s n.token n.a
     parse.Multi | parse.Call | parse.Construct | parse.Await => list o s stack f n
     parse.Field | parse.Index | parse.Binary | parse.Range | parse.Assign | parse.At => {
+      if n.kind == parse.Field && bound s n.token then {
+        path o s n.token 0
+        return
+      }
       f.step = step + 1
       if step == 0 then {
         if n.kind == parse.At then write o "at "
@@ -589,7 +638,7 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
         if n.kind == parse.Unary then {
           need = UNARY
           let a = s.nodes[int n.a]
-          if s.tokens[int n.token].kind == lex.Minus && a.kind == parse.Unary && s.tokens[int a.token].kind == lex.Minus then write o " "
+          if s.input.tokens[int n.token].kind == lex.Minus && a.kind == parse.Unary && s.input.tokens[int a.token].kind == lex.Minus then write o " "
         } else {
           if n.kind == parse.Prefix then {
             need = PREFIX
@@ -673,18 +722,22 @@ fn body o ref Output, s ref Source, stack ref Stack, id u32 = {
   }
 }
 
+fn definition o ref Output, s ref Source, stack ref Stack, d parse.Node = {
+  let value = head o s d
+  if value != 0 then {
+    write o " = "
+    o.body_start = if d.kind == parse.Function then o.size else -1
+    body o s stack value
+  }
+  newline o 0
+}
+
 fn file o ref Output, s ref Source, stack ref Stack, first u32, tail u32 = {
   var id = first
   while id != 0 && !o.overflow {
     let d = s.nodes[int id]
     comments o s d.d
-    let value = head o s d
-    if value != 0 then {
-      write o " = "
-      o.body_start = if d.kind == parse.Function then o.size else -1
-      body o s stack value
-    }
-    newline o 0
+    definition o s stack d
     id = d.next
   }
   comments o s tail
