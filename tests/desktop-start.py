@@ -215,7 +215,7 @@ fn writer out wchan int = {
         for label, identity in before.items():
             if label == "closing":
                 assert label not in after
-            elif label == "notes" or label.partition(".")[0] == "#display":
+            elif label == "notes" or label.startswith("#display"):
                 assert after[label] != identity, (label, before, after)
             else:
                 assert after[label] == identity, (label, before, after)
