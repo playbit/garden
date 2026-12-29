@@ -1960,7 +1960,7 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
     if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending binding n.b home
   }
   if encoding tree tree.nodes[int n.b] then push writes Write { n.b, home | ADDRESS }
-  if instance.stack_sequence rhs_type.kind && (tree.nodes[int n.b].kind == parse.Block || n.kind == parse.Let && (types.operand tree n.b).kind == parse.Field || sequence_choice tree n.b) then pending = sequence_arms tree t inferred targets writes arms pending n.b home
+  if instance.stack_sequence rhs_type.kind && (tree.nodes[int n.b].kind == parse.Block || (types.operand tree n.b).kind == parse.Field || sequence_choice tree n.b) then pending = sequence_arms tree t inferred targets writes arms pending n.b home
   pending
 }
 
