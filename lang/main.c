@@ -10,6 +10,10 @@
  *   lang check src tests.hello.main   the same without the C: the stack
  *                                    report and the suspension report on
  *                                    stdout when clean (lang.md 5)
+ *   lang check src tests.hello.main f  every check of build's, and what the
+ *                                    program requires into the file f, as
+ *                                    build writes it: its identity and the
+ *                                    programs it names
  *   lang check src                   the tree's check (lang/run.c, run_tree):
  *                                    every definition, and every function
  *                                    named main as build takes it; one
@@ -117,7 +121,8 @@ enum command {
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program [requirements] | lang check dir [program] | "
+        "usage: lang build dir program [requirements] | "
+        "lang check dir [program [requirements]] | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
@@ -554,22 +559,20 @@ static int blob_main(const char* path) {
 }
 
 /* Write the same checked identities as the native compiler's dependency
- * export. The optional build output belongs to host tools alone. */
+ * export, after the program's last checks. The optional output of build and
+ * check belongs to host tools alone. */
 static int requirements(struct checker* ck, const char* path) {
-    uint8_t  boot[32];
-    uint32_t t = type_plain(ck, program_arg(ck, ck->root));
-    if (hash_boot_type((void*)(ck + 1), ck, t, boot) != HASH_OK)
-        return 2;
-    FILE* f = fopen(path, "w");
+    const struct passes* p = (const void*)(ck + 1);
+    FILE*                f = fopen(path, "w");
     if (!f) {
         perror(path);
         return 2;
     }
     char hash[65], type[65], name[DEF_STR_MAX];
     graph_hex(ck->program_hash[ck->root], hash);
-    graph_hex(boot, type);
+    graph_hex(p->program.boot_type, type);
     fprintf(f, "%s %s\n", hash, type);
-    _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
+    _Static_assert(sizeof *p >= DEFS_MAX * sizeof(uint32_t), "reuse the passes");
     uint32_t* targets = (void*)(ck + 1);
     uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
     for (uint32_t i = 0; i < count; i++) {
@@ -601,7 +604,7 @@ int main(int argc, char** argv) {
         return blob_main(argv[2]);
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
-    bool deps = argc == 5 && !strcmp(argv[1], "build");
+    bool deps = argc == 5 && (!strcmp(argv[1], "build") || !strcmp(argv[1], "check"));
     if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
         return usage();
     }
@@ -666,8 +669,7 @@ int main(int argc, char** argv) {
     int whole = cmd == C_CHECK && tree && name == NULL; /* the tree's check */
     /* One allocation: the unit, then the checker and what the run's passes
      * need after it (lang/run.c). */
-    int           program_assets = cmd == C_ASSETS && name != NULL;
-    enum run_kind kind = cmd == C_BUILD || whole || program_assets ? RUN_BUILD : RUN_CHECK;
+    enum run_kind kind = cmd == C_BUILD ? RUN_BUILD : RUN_CHECK;
     if (cmd == C_HASH) {
         kind = RUN_HASH;
     }
@@ -705,7 +707,7 @@ int main(int argc, char** argv) {
             if (errors)
                 status = 1;
             else if (name) {
-                status = run_program(ck, (char*)(ck + 1), name, 1, NULL);
+                status = prepare_program(ck, (char*)(ck + 1), name);
                 if (!status)
                     status = asset_manifest(ck, &answer);
             }
@@ -721,7 +723,9 @@ int main(int argc, char** argv) {
         } else if (whole) {
             status = run_tree(ck, (char*)(ck + 1), &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
-            status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
+            status = deps && cmd == C_CHECK
+                       ? prepare_program(ck, (char*)(ck + 1), name)
+                       : run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
             if (!status && deps)
                 status = requirements(ck, argv[4]);
         } else if (cmd == C_HASH) {

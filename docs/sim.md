@@ -355,7 +355,7 @@ answer and what it may change.
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
 | **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device |
 | **a name** | a new branch never has the File ID of an earlier one, whatever its name |
-| **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it |
+| **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it. Devices use the same request IDs, and none takes another's save for its own |
 | **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
 | **an interrupted operation** | it wrote its one record or none, and its receipt says which. If the record is there, all that was asked is done |
 | **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |

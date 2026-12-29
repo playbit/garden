@@ -21,6 +21,18 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
 MAC = BUILD / "native/guest"
 WEB = BUILD / "web/native/guest"
+# Each image is a Source and a compiler. "normal" and "small" have one Source,
+# "frozen" and "incompatible" another, so only the compiler tells them apart.
+VERSIONS = {
+    "frozen": ("frozen", "native/guest/compiler.bin"),
+    "normal": ("checked", "tests/compiler/guest.g.bin"),
+    "small": ("checked", "native/guest/small.bin"),
+    "incompatible": ("frozen", "tests/compiler/guest.g.bin"),
+    "llvm": ("llvm", "native/guest/compiler.bin"),
+    # Compilers for jobs.py.
+    "stuck": ("frozen", "tests/compiler/stuck.g.bin"),
+    "late_fault": ("frozen", "tests/compiler/late_fault.g.bin"),
+}
 MAKE = ["gmake", "-s", "-f", "Makefile"]
 for script in ("hello", "linker", "source"):
     MAKE.extend(["-f", f"tests/compiler/{script}.mk"])
@@ -30,8 +42,8 @@ def digest(blob):
     return hashlib.sha256(blob).digest()
 
 
-def toolchain(reader, identity):
-    return digest(b"garden-g2-v1" + digest(reader) + identity)
+def toolchain(reader, compiler, identity):
+    return digest(b"garden-g2-v2" + digest(reader) + digest(compiler) + identity)
 
 
 def sdk_id(sdk, service):
@@ -41,9 +53,11 @@ def sdk_id(sdk, service):
 
 
 def image(build, sdk, version, *, measured=False):
-    """Repack the private image with the exact init and Source test binaries."""
+    """Repack the private image with the exact init, Source and compiler test binaries."""
     init = (BUILD / "apps/init.bin").read_bytes()
-    source = (sdk / (version + ".bin")).read_bytes()
+    reader, backend = VERSIONS[version]
+    source = (sdk / (reader + ".bin")).read_bytes()
+    compiler = (BUILD / backend).read_bytes()  # Runs here, whatever the target.
     installed = sdk == MAC and version == "frozen"
     if installed:
         assert source == (BUILD / "apps/source.bin").read_bytes()
@@ -53,13 +67,14 @@ def image(build, sdk, version, *, measured=False):
         assert support + (sdk.parent / "target.bin").read_bytes() in source
     (build / "apps/init.bin").write_bytes(init)
     (build / "apps/source.bin").write_bytes(source)
+    (build / "compiler.bin").write_bytes(compiler)
     grants = (BUILD / "build-grants").read_bytes()
-    assert len(grants) == 224
+    assert len(grants) == 256
     assert digest(init) == grants[32:64]
     if measured:
         assert digest((BUILD / "bedrock").read_bytes()) == grants[:32]
         grants = digest((BUILD / "native/measure-bedrock").read_bytes()) + grants[32:]
-    (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:])
+    (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:224] + digest(compiler))
     listing = (BUILD / "initramfs.list").read_text()
     if version == "llvm":
         # Swap the complete worker manifest, including its SDK identity.
@@ -73,15 +88,15 @@ def image(build, sdk, version, *, measured=False):
         if installed:
             assert not (BUILD / "cc-files.objects").read_bytes()
             assert "/cc/garden-llvm" not in listing
-            assert digest(source) == grants[64:96]
+            assert digest(source) == grants[64:96] and digest(compiler) == grants[224:]
             assert identity == (BUILD / "cc-files.digest").read_bytes()
             if not measured:
                 shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
                 sign(build)
-                return toolchain(source, identity)
+                return toolchain(source, compiler, identity)
         (build / "identity").write_bytes(identity)
     names = {"/build-grants": "grants", "/apps/init.bin": "apps/init.bin",
-             "/apps/source.bin": "apps/source.bin"}
+             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin"}
     if version != "llvm":
         names["/cc-sdk"] = "identity"
     lines = []
@@ -98,7 +113,7 @@ def image(build, sdk, version, *, measured=False):
     with (build / "initramfs.cpio").open("wb") as out:
         subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
     sign(build)
-    return toolchain(source, identity)
+    return toolchain(source, compiler, identity)
 
 
 def memory(log, child):
@@ -133,7 +148,7 @@ def browser():
         "/system-assets": BUILD / "system-assets", "/cc-service": WEB / "cc-service",
         "/cc-sdk": web / "cc-files.digest", "/cc/objects": web / "cc-files.objects",
         "/cc/licenses/musl.txt": ROOT / "linux/compiler/musl-COPYRIGHT",
-        "/build-grants": web / "build-grants",
+        "/build-grants": web / "build-grants", "/compiler": WEB / "compiler.bin",
         "/garden/_build/apps/init.bin": WEB / "init.bin",
         "/garden/_build/apps/gateway.g.bin": WEB / "gateway.bin",
         "/garden/_build/apps/source.bin": WEB / "frozen.bin",
@@ -344,6 +359,8 @@ def recovery(runtime, build, profile):
         assert other != second
         assert run("trial", 6, 71, reordered, False) == other
         garden("halt")
+        # A broken upgrade. This compiler expects a checked stream where the
+        # reader supplies a frozen source closure.
         broken = boot("incompatible")
         assert broken not in (installed, llvm, reordered)
         failure = garden("start", app, "edit", selected, "at=trial", ok=False)
@@ -424,12 +441,16 @@ def appliance(runtime, build, profile):
             print("appliance", root, "visit", visit, flush=True)
 
 
-@contextmanager
-def fixture(*, measured=False, target="guest-compiler"):
-    targets = ["_build/native/measure-bedrock"] if measured else []
-    subprocess.run([*MAKE, "_build/native/export", "guest-input", *targets], check=True)
+def prepare(target, *more):
+    """Build what the images below consist of besides gmake's own results."""
+    subprocess.run([*MAKE, "_build/native/export", "guest-input", *more], check=True)
     subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
     subprocess.run([*MAKE, target], check=True)
+
+
+@contextmanager
+def fixture(*, measured=False, target="guest-compiler"):
+    prepare(target, *(["_build/native/measure-bedrock"] if measured else []))
     sys.path.insert(0, str(ROOT / "tests"))
     runtime = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
     with private_build() as build:

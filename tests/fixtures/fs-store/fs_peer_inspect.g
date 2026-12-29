@@ -8,7 +8,8 @@ fn digest d opt std.fs.Digest = { if let key = d then blobs.hex key else print "
 -- same bytes in this disk's own journal are damage.
 fn replay = {
   use sys.fs sys.fs.peer
-  let slot = fs.receipt 100 (fs_client.id 11)
+  var slot = 0
+  for i in 0..fs.history.len { if fs.history[i].op == std.fs.COPY && fs.history[i].info.file == 1000 then slot = i + 1 }
   if slot == 0 then return
   let saved = fs.history[slot - 1]
   var grants = arr peer.GRANTS peer.Grant
@@ -73,6 +74,8 @@ fn main boot rchan sys.fs.Mount = {
     blobs.hex record.digest
     print "\n"
   }
+  let own = fs.receipt 100 (fs_client.id 11)
+  if own != 0 then print "fspeer: request 11 made file " fs.history[own - 1].info.file "\n"
   print "fspeer: verified archive " fs.history.len " groups " fs.publication.groups.len "\n"
   fs.sessions (ref m) std.fs.Ok
 }

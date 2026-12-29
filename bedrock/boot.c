@@ -275,7 +275,7 @@ static void hash_self(void) {
         bedrock_die("boot: cannot hash the running Bedrock");
 }
 
-uint8_t build_grants[7][SHA256_SIZE];
+uint8_t build_grants[8][SHA256_SIZE];
 
 int boot_build_worker(void) {
     const char* value = word("buildworker=");

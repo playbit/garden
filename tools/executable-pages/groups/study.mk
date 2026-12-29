@@ -5,5 +5,5 @@ $(study)/export.c: tests/compiler/export.c $(study_tools)/instances.inc
 	@sed '/^    out_bytes(file, body, 16 \* ops);$$/r $(study_tools)/instances.inc' $< > $@
 	@grep -q 'w.hs->nodes' $@
 
-$(study)/export: $(study)/export.c tests/compiler/late.c $(filter-out lang/main.c,$(LANG_SOURCES)) Makefile
+$(study)/export: $(study)/export.c $(filter-out lang/main.c,$(LANG_SOURCES)) Makefile
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@

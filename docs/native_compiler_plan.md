@@ -42,30 +42,34 @@ returns a binary or a diagnostic per root.
 
 ### 1. Check without emitting
 
-Extract the remaining checks and metadata from [emission](../lang/emit.c).
-Start with the [validation walk](../tests/compiler/late.c) and
-[`prepare_program`](../lang/run.c). Visit each concrete instance once per
-program. Preserve entry and transfer checks, diagnostics and their sites,
-program and argument identities, direct requirements, blob limits and
-asset inventories. Compare valid programs and refusals before deleting
-the duplicate checks. A successful check makes no promise that a
-particular target has room for the binary.
+Done. [`prepare_program`](../lang/run.c) makes every check of a program
+and leaves what a backend or a caller reads. Its last pass is a
+[walk](../lang/program.c) that visits each concrete instance once.
 
-Remove discarded C output from whole-tree checks, [assets](../lang/main.c),
-[sharing](../lang/share.c) and [review](../apps/source_review.h).
-Check the branching example and the simplified filesystem, including
-sharing a closure and checking a proposed merge. Keep checking unused
-definitions when a whole tree was requested. Retain independent Source
-admission. Never install a binary just because a compiler returned it.
+```mermaid
+flowchart LR
+    T[Program in a tree] --> P["prepare_program: types, stacks, coroutines, last checks, hashes"]
+    P -->|refused| D[Diagnostics]
+    P -->|yes or no| W[Tree check, sharing, review]
+    P -->|blob slots| A[Asset inventory]
+    P -->|identities, direct requirements| R["lang check SRC NAME FILE"]
+    P -->|checked program| B[C or native backend]
+```
+
+A diagnostic about the program belongs in the walk. The emitter reports only
+its own limits. A successful check makes no promise that a particular target
+has room for the binary. Source admits each program with the same function.
+Never install a binary just because a compiler returned it.
+[Time and memory](measurements/check-without-emission.md)
 
 ### 2. Boot the compiler from a clean checkout
 
 `gmake native-seed` builds the [minimal compiler VM](source-build.md#building-outside-garden)
-without a previous image, application, cache or personal store. One VM
-compiles a batch from one tree and survives a failed job. The table
-there records [what still uses C](source-build.md#what-the-seed-is-made-of).
-Next, [retain a native seed](#a-native-compiler-seed) so a fresh build
-does not have to generate C for the compiler.
+from source, pinned Linux and Dawn and a [retained native seed](source-build.md#the-retained-seed),
+which compiles the compiler. It needs no built application, cache or
+personal store, and no generated C. One VM compiles a batch from one tree
+and survives a failed job. The table there records
+[what still uses C](source-build.md#what-the-seed-is-made-of).
 
 ### 3. Switch ordinary image programs
 
@@ -116,16 +120,53 @@ deep coroutine and many small ones.
 
 ### Retiring the remaining C backend
 
-Remove the two compiler bootstrap paths independently. Replace the
-[C-built batch program](#a-native-compiler-seed) and
-[the compiler linked into Source](source-build.md#selecting-the-compiler).
+The build VM's compiler comes from a [retained seed](source-build.md#the-retained-seed).
 Move or retire host fixtures with their coverage intact.
 When the last control and bootstrap users are
 gone, delete the G-to-C emitter, inline suspension expansion, generated
 frames, resume switches, per-root free lists and duplicate scheduler.
 Keep unrelated C applications and foundation objects on their existing
 build paths until their own replacements land. The image switch can
-precede both the Bedrock port and retirement of the Linux service.
+proceed independently of [Linux service removal](#retiring-the-linux-compiler-service)
+and the Bedrock port.
+
+### Retiring the Linux compiler service
+
+Proceed now, in parallel with the native seed and image build. The
+[installed design](source-build.md#compiling-without-a-linux-service)
+requires verified boot inputs and native recovery. Rebuilding Bedrock
+in G and recovering a failed kernel remain separate D6 work.
+
+1. **Prove recovery with native compilers.** In the [Source suite](../tests/compiler/source.py)
+   use one offline profile and key. Build with A, edit and save work,
+   select a changed working B, then a broken C. Count actual compiler
+   starts. Expect a miss on change and zero jobs on repeat and after
+   restart. Reject a substituted compiler. A failed trial must publish
+   nothing and preserve pins. Return to A, hit its retained build,
+   rebuild the edit and reopen saved work. Keep independent differential
+   checks where useful outside the installed path.
+2. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
+   Bind the exact approved inputs in T. Supply private installation
+   grants directly and remove the SDK preface, acknowledgement and INFO.
+   Exercise wrong keys, changed roles, cold fills, corrupt bindings,
+   collection, restart and fallback. Verify a prepared appliance and
+   a minimal builder with no installation authority.
+3. **Remove the transport and its callers.** Use native replies directly.
+   Delete the LLVM comparison boot, GBD1 framing, synthetic replies,
+   Linux service, private pipes, compiler port and Pi's temporary
+   `/dev/vport0p8` file.
+   Remove the service's filesystem, packaging, guest LLVM download,
+   notices for removed components and obsolete tests with their last users.
+   Check release SDK dependencies as well as image contents. Preserve
+   the native link inputs and the host tools still needed for C.
+
+**Pass when** clean development, packaged, Pi and browser builds have
+no service dependency in the build trace or image. Boot, edit, build,
+repeat and recover offline on persistent installations. Check disposable
+stores within one boot. Exercise [the cache suite](../tests/build-cache.py)
+and the [installed desktop](source_plan.md#the-installed-development-garden).
+Compare image bytes, boot time, peak memory and job counts with main.
+Report remaining host tool dependencies and untested targets explicitly.
 
 ## Progress
 
@@ -138,7 +179,8 @@ precede both the Bedrock port and retirement of the Linux service.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
-| Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
+| Can we compile without a Linux service? | [Native recovery and direct grants](#retiring-the-linux-compiler-service) qualify its removal. |
+| Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler and recover on hardware. |
 
 **Test image progress.** These results qualify the compiler in an
 existing image. [The seed](source-build.md#building-outside-garden)
@@ -163,9 +205,11 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
 The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 184 check reports,
-137 accepted build inputs and all 219 rejections, including diagnostic
-order and source locations. The project comparison also checks Home,
+directory trees in a G cell. The pinned fixtures match 219 check reports,
+144 accepted build inputs and 261 rejections, including diagnostic
+order and source locations. The test names the 15 that differ: G lacks
+some of the [last checks](../lang/program.c), names one missing print
+function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
@@ -177,14 +221,14 @@ compares Hello, layout, data stack, arithmetic, atomic and persistence cases
 against separate controls. It also runs Home, Sketch and system services.
 Any unsupported operation fails the suite. It skips the programs named in
 `SOURCE_ONLY`, which only build from source.
-[`entry.py`](../tests/compiler/entry.py) runs two of the three.
+[`entry.py`](../tests/compiler/entry.py) runs all but `await_bench`.
 The [flat linker](../src/sys/compiler/linker.g) consumes G sections and
 pinned cell objects. Host LLD supplies the byte comparison.
 
 The [installed driver](../src/sys/compiler/guest.g) reads frozen
 applications and runtimes, including on the [editable Pi](running.md#edit-and-restart-the-pi-desktop-locally).
 Source retains an independent C admission
-check and starts a compiler child on each miss. The Linux service
+check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
 checks recovery against a separately signed LLVM control, including
 an incompatible compiler, rollback and saved work. It also boots a
@@ -587,9 +631,8 @@ flowchart LR
   [build_result](../cell/build_cache.h) carries the identity, version,
   executable length, SHA-256 B, Bedrock declaration and up to 64 edges.
   `BUILD_CODE` names a child P. `BUILD_CONTENT` pins exact bytes by B.
-  The [host probe](../tests/compiler/export.c) prints P and the boot hash
-  followed by these direct references with diagnostic names. Run
-  `_build/native/export --dependencies src tests.prog_spawn.main`.
+  `_build/lang check src tests.prog_spawn.main /dev/stdout` prints P and the
+  boot hash followed by these direct references with diagnostic names.
 - [Offline selection](system.md#booting-a-staged-system-offline) can
   retain the checked edges alongside each approved result. For each P
   follow the chosen child's own edges, deduplicate cycles and verify
@@ -750,7 +793,7 @@ compiler jobs on repetition and refusal of an incompatible artifact.
 Run the Mac and web profiles, including the browser compiler test, and
 record physical Pi results when available.
 
-### N8. Rebuild in G and retire the worker
+### N8. Rebuild in G
 
 I edit the register allocator, build the compiler and try it on Home.
 I can compare the generated code before choosing **Use this compiler**
@@ -759,49 +802,19 @@ my working compiler offline, with the edit intact.
 
 #### A native compiler seed
 
-Keep a working [prepared program](system.md#prepared-programs) while
-building its replacement. The first external seed is the native
-[`batch.main`](../tools/compiler/batch.g) that the
-[minimal VM test](../tests/compiler/batch.py) already builds and boots.
+A build outside Garden starts from the [retained seed](source-build.md#the-retained-seed),
+a pinned image with the native [`batch.main`](../tools/compiler/batch.g).
 It owns the peer port and starts isolated jobs. Installed Garden starts
 [`sys.compiler.guest.compile_job`](../src/sys/compiler/guest.g) directly
 after [extracting it from Source](source-build.md#selecting-the-compiler).
 These entries share the compiler and frozen input. Their boot arguments
 differ. The installed worker alone cannot serve the batch port.
 
-1. **Retain a seed.** Produce the first native batch executable with the
-   working build. Pin the approved executable digest, source revision,
-   build inputs and compatible execution environment in the checkout.
-   Keep the bytes locally, include them in offline distributions or fetch
-   the exact artifact from an approved release. Verify before use. Missing,
-   incompatible or mismatched inputs fail explicitly. Keep the build
-   history so another builder can reproduce the release. Matching
-   rebuilds demonstrate consistency. Approval of the initial seed is
-   a separate decision.
-2. **Build the checkout's compiler.** Boot the pinned executable as
-   `/batch`. Give it just the compiler and batch sources from
-   [the seed recipe](../tools/compiler/seed.mk) and the inputs for a
-   compiler that runs in this VM. Assemble the resulting executable into
-   the working VM. Keep the batch driver's interface and its recovery
-   behavior. Delete generation of `batch.c`, its object and its Clang
-   and LLD steps. Prove a cold build with G-to-C emission unavailable,
-   then repeat offline with only the pinned inputs. Test a missing
-   seed, a wrong digest and an incompatible execution environment.
-3. **Use the result.** Build the installed worker from its own closure
-   before generating `sys.platform`. Build image programs for their
-   chosen target. A Mac VM can build the web profile. Keep the seed's
-   execution requirements separate from those target inputs. Reuse
-   verified results for unchanged inputs. Editing Home alone should
-   rebuild neither compiler. Use the existing executable selection,
-   cache and recovery mechanisms. Keep stage numbers in tests.
-
-One build suffices to try a changed compiler. Reserve the repeated
-rebuilds below for qualification. Advance the pin deliberately. For
-a new syntax, teach the compiler to read it while writing the change
-in the old syntax. Qualify that compiler before using the syntax in
-the compiler itself. Do the same for incompatible reader, job or
-target changes, retaining an intermediate build when needed. If the
-new foundation cannot run the seed, use a retained compatible
+Next, build the installed worker from its own closure
+before generating `sys.platform`. Keep the seed's
+execution requirements separate from those target inputs.
+Use the existing executable selection, cache and recovery mechanisms.
+If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
@@ -838,9 +851,8 @@ Source graph.
 
 #### N8.0. Bootstrap the native backend
 
-Today the [test build](../tests/compiler/source.mk) compiles the
-[G driver](../src/tests/compiler/guest.g) through C and links it into
-Source. Run the driver as an ordinary G program. Give the seed and
+The [checked test driver](../src/tests/compiler/guest.g) runs as an
+ordinary G program, still compiled through C. Give the seed and
 both rebuilds the same checked driver input, including the backend and
 linker it reaches. Keep the C exporter outside the rebuild loop.
 
@@ -946,8 +958,8 @@ would replace either. [Inlined views](../lang/test/build_inlined_views.g),
 [random programs](../tests/compiler/values.py) mix them. Include a
 later operand that writes, a suspending helper, inlined blocks, generic
 instances, a moved handle and a function also used as a task entry.
-Include the [late validation](../tests/compiler/late.c)
-that currently uses C emitter state. Feed the existing SSA builder
+Include the [last checks](../lang/program.c) of a program. Feed the
+existing SSA builder
 from G first for `sys.runtime`. Repeat the edited runtime and rollback
 test before extending the path to applications.
 
@@ -1009,7 +1021,7 @@ using the previous compiler and source reader. Rebuild the edited program
 and reopen saved work under the [stored-data contract](store.md).
 Keep an appliance able to start its prepared selection without a compiler.
 
-#### N8.8. Prove foundation recovery and retire the worker
+#### N8.8. Prove foundation recovery
 
 Coordinate [Bedrock's G work](bedrock_plan.md#track-c-the-core-in-g)
 with [D6](lang_plan.md#what-d5-and-d6-must-prove). On physical hardware
@@ -1021,13 +1033,8 @@ neither the candidate compiler nor Bedrock works. Exercise the
 even when the candidate cannot start a cell.
 
 **Pass when** the device restores the working foundation, reads the
-sources, rebuilds locally and verifies the user's saved work. Once D6
-and the cost checks hold, remove the Linux worker, its startup handshake,
-SDK and grants in a separate change. Repeat the offline rebuild and
-recovery exercise. Require zero dependencies on the removed components
-in both the image manifest and build trace. Retire the C control and
-superseded tests with their final callers. List remaining host and
-kernel build dependencies separately.
+sources, rebuilds locally and verifies the user's saved work. Account
+for remaining host and kernel build dependencies separately.
 
 ## Measurements and decision to switch
 

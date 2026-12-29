@@ -13,7 +13,12 @@ class Program:
     boot: bytes
 
 
-def closure(root, tree="src", export=Path("_build/native/export"), binaries=()):
+def requirements(tree, name):
+    """The program's identity and direct requirements, checked without output."""
+    return subprocess.check_output(["_build/lang", "check", tree, name, "/dev/stdout"])
+
+
+def closure(root, tree="src", binaries=()):
     pinned = {sha256(path.read_bytes()).digest() for path in binaries}
     programs = {}
     todo = [(root, None)]
@@ -21,7 +26,7 @@ def closure(root, tree="src", export=Path("_build/native/export"), binaries=()):
         name, expected = todo.pop(0)
         if expected in programs:
             continue
-        rows = subprocess.check_output([export, "--dependencies", tree, name], text=True).splitlines()
+        rows = requirements(tree, name).decode().splitlines()
         code, boot = map(bytes.fromhex, rows[0].split())
         if expected is not None and code != expected:
             raise ValueError(f"changed program edge to {name}")
@@ -64,7 +69,7 @@ fn received child cap prog int = { let _ = child }
 
     def rows(name):
         subprocess.run(["_build/lang", "build", tree, name, deps], stdout=subprocess.DEVNULL, check=True)
-        probe = subprocess.check_output(["_build/native/export", "--dependencies", tree, name])
+        probe = requirements(tree, name)
         assert probe == deps.read_bytes(), (name, probe, deps.read_bytes())
         return probe.decode().splitlines()
 
