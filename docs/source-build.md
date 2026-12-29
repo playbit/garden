@@ -8,6 +8,95 @@ still builds the image's G programs through C. The [image build plan](native_com
 moves them to the same G compiler in a [minimal Garden VM](#building-outside-garden). A running
 installation already supplies its own execution environment.
 
+## Compiling without a Linux service
+
+**Design target.** Compilation is an ordinary computation by a Garden
+program. Its caller decides whether to trust and use the result. I can
+try an edited compiler on Sketch offline, inspect its output, then return
+to the working compiler with my edits intact. A map appliance can keep
+running its approved selection after I omit the compiler altogether.
+
+Today the [private endpoint](#the-private-compiler-endpoint) carries
+startup information even for native builds. Only the LLVM comparison
+image sends compilation requests across it. [Retire that service](native_compiler_plan.md#retiring-the-linux-compiler-service)
+by separating three decisions.
+
+1. **What can I run?** Start the exact [prepared program](system.md#prepared-programs)
+   with the caller's grants. A staged boot already has its required bytes.
+   An experimental compiler needs inputs, compute and a reply writer.
+   Neither operation requires a trusted cache writer.
+2. **What may I reuse?** The installation owner (currently init) checks
+   the [authenticated binding](#from-clicker-to-an-executable) for program
+   P and toolchain T, then checks the actual executable B on fill.
+   Authentication, collection and approval of installed services must
+   work without a running compiler or job Channel. Keep each role's
+   existing checks, including the exact executable in the selected slot.
+   Without the required proofs, withhold the grant and refuse any sweep
+   that needs unverified edges.
+3. **What may I publish?** Only a checked result from the selected build
+   path can populate that installation's trusted cache. Keep trials
+   separate. A miss without a builder reports the missing input and
+   leaves the working selection intact.
+
+```mermaid
+sequenceDiagram
+  participant B as Bedrock
+  participant I as Installation owner
+  participant S as Approved Source
+  participant C as Selected compiler cell
+  B->>I: Private initial grant to verified bootstrap
+  I->>I: Verify selected inputs and establish T
+  I->>I: Check Sketch binding for P and T
+  alt Verified hit
+    I->>I: Admit retained executable B
+  else Miss with local compiler
+    I->>S: Prepare exact Sketch revision
+    S->>I: Job with frozen input and reply writer
+    I->>C: Start approved Program with that job
+    I-->>S: Cell handle
+    C-->>S: Read-only Memory or diagnostic
+    S->>S: Check completion, bytes and requirements
+    Note over S,I: Stop on failure or diagnostic
+    S-->>I: Checked result and direct edges
+    I->>I: Independently verify, authenticate and publish
+  else Miss without compiler
+    I->>I: Report unavailable build
+  end
+```
+
+**Boot.** Deliver the installation's private cache key once through
+the existing initial grants. Use a bounded, typed payload. Keep the key
+out of public manifests, Source, compiler inputs and persistent cache
+records. Verify the boot chain and selected bootstrap before delivery,
+including on restart and fallback. Recheck the exact Source and compiler
+before authorizing publication. The Mac keeps verified image copies,
+option checks and profile key provisioning. On installed Pi, consume
+the checked private SD key directly. Disposable Pi and browser stores
+use ephemeral keys. Preserve boots with no grant and no compiler.
+
+**Identity.** Derive T from the exact approved Source executable and
+the [selected compiler](#selecting-the-compiler), including its direct
+requirements. Cover target, ordered objects, runtime, options and
+output-affecting preparation inputs once. Embedded inputs are already
+covered by the enclosing digest. Bind any that move out. Preserve the
+[selected runtime](#selecting-a-runtime) rule. Init and Source must
+agree on the actual selection. Exclude transport, empty object lists,
+profile secrets and incidental packaging. Keep T available with the
+approved installation even when it deliberately omits the compiler.
+If the boot selection requires a compiler, reject missing or mismatched
+bytes. A change of recipe can cause a cold miss. Never relabel old rows
+or invalidate an independently retained boot selection.
+
+**Result.** Keep the fresh child's deadline, successful exit and reply
+checks. Validate the returned read-only Memory directly, including size,
+trailer, runtime and asset bindings. Handle diagnostics directly too.
+Remove the synthetic Linux reply and its redundant digest pass. Keep
+the result alive through consumption and release it on every exit.
+Init still verifies the bytes it admits. Separately compare the current
+chunked transfer with passing Memory to init. Require stable bytes,
+correct charging, bounded peak memory and cleanup on refusal or cancellation
+before removing the transfer buffer.
+
 ## The private compiler endpoint
 
 The normal and packaged images embed the G compiler, ordered support
