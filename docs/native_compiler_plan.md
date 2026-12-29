@@ -61,7 +61,7 @@ admission. Never install a binary just because a compiler returned it.
 ### 2. Boot the compiler from a clean checkout
 
 `gmake native-seed` builds the [minimal compiler VM](source-build.md#building-outside-garden)
-from source, the pinned kernel and a [retained native seed](source-build.md#the-retained-seed),
+from source, pinned Linux and Dawn and a [retained native seed](source-build.md#the-retained-seed),
 which compiles the compiler. It needs no built application, cache or
 personal store, and no generated C. One VM compiles a batch from one tree
 and survives a failed job. The table there records

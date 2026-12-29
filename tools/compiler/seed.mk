@@ -1,6 +1,6 @@
 # The compiler image for builds started on the Mac (docs/native_compiler_plan.md,
 # "Boot the compiler from a clean checkout"). Every input is source or pinned:
-# Linux, and the earlier compiler image below. No other G program, resource
+# Linux, Dawn and the earlier compiler image below. No other G program, resource
 # catalog, build manifest or packaged image is among them, since this image is
 # what builds those. native-build.py boots it.
 # sdk.o leaves the target inputs that a build sends with its sources.
