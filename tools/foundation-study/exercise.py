@@ -59,7 +59,8 @@ def image(tag):
              if row.split()[1] in ("/dev", "/dev/console", "/proc", "/cell", "/init")]
     if not base:
         lines.extend(["dir /apps 0755 0 0\n", "file /apps/init.bin _build/apps/init.bin 0444 0 0\n",
-                      "file /build-grants _build/build-grants 0400 0 0\n"])
+                      "file /build-grants _build/build-grants 0400 0 0\n",
+                      "file /compiler _build/native/guest/compiler.bin 0444 0 0\n"])
     manifest.write_text("".join(lines))
     with archive.open("xb") as f:
         subprocess.run([b / "linux/gen_init_cpio", manifest], stdout=f, check=True)
