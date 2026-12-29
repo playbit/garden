@@ -15,6 +15,7 @@ import test
 # What lang/program.c and the C stack report say and G does not yet. Remove a
 # name with the change that makes G agree: a case here that agrees fails too.
 GAPS = {"check.build_await_place", "tree.tree_print_plain.check", "tree.tree_print_plain.assets.a.main"}
+GAPS |= {"unit.block_slice", "unit.block_option", "unit.block_result"}
 GAPS |= {"lang.build_" + name for name in (
     "await_place", "behind_handle", "carried", "dropped_binding", "dropped_layout", "escape",
     "fixed_bytes", "link_place", "place_opt", "select_many", "try_place", "view_layout")}
@@ -114,6 +115,10 @@ def regressions():
                          "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
         ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
                            "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
+        # C places what a block takes and gives where it is written, called or not.
+        ("block_slice", 'fn ignore x T, cb (fn slice T) = { }\nfn main = ignore "x" { }', "", False),
+        ("block_option", 'fn ignore x T, cb (fn opt T) = { }\nfn main = ignore "x" { }', "", False),
+        ("block_result", 'fn ignore x T, cb (fn -> opt T, int) = { }\nfn main = ignore "x" { "x", 1 }', "", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),

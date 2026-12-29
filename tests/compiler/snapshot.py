@@ -5387,24 +5387,24 @@ fn main = ignore 1 { let _ = it.len }"""),
 fn main = ignore 1 { f v => f v }"""),
                 ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
 fn main x arr int = ignore x { it (loop { }) }"""),
-                ("borrow_try_coro", """type Note = rec text str
-fn take x Note = { }
+                ("borrow_try_coro", """global word int
+fn take x ref int = { }
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore (Note { "x" }) { let _ = spawn coro take (try it) }"""),
-                ("borrow_try_block", """type Note = rec text str
-fn ignore x T, cb (fn (fn Note), opt T) = { }
-fn main = ignore (Note { "x" }) { f v => f (try v) }"""),
-                ("discard_try_block", """type Note = rec text str
+fn main = ignore (ref word) { let _ = spawn coro take (try it) }"""),
+                ("borrow_try_block", """global word int
+fn ignore x T, cb (fn (fn ref int), opt T) = { }
+fn main = ignore (ref word) { f v => f (try v) }"""),
+                ("discard_try_block", """global word int
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore (Note { "x" }) { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
-                ("select_never_optional", """type Note = rec text str
+fn main = ignore (ref word) { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
+                ("select_never_optional", """global word int
 fn ignore x T, cb (fn wchan opt T) = { }
-fn main = ignore (Note { "x" }) { select { send it (loop { }) _ => { } } }"""),
+fn main = ignore (ref word) { select { send it (loop { }) _ => { } } }"""),
                 ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }
 fn main x int = ignore x { try send it (loop { }) }"""),
-                ("match_block_parameter", """type Note = rec text str
+                ("match_block_parameter", """global word int
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore (Note { "x" }) { match it { Some y => { let _ = y }; None => { } } }"""),
+fn main = ignore (ref word) { match it { Some y => { let _ = y }; None => { } } }"""),
                 ("repeated_program", """type Job = rec n int
 fn work x Job = { }
 fn run x T = { let _ = prog work }
@@ -6425,10 +6425,12 @@ fn main b Bag = {
                 ("callback_expect_prioropt", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take (Some true) (Some (invoke { loop { } }))"),
                 ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
-                ("callback_tuple_layout", """fn ignore x T, cb (fn -> opt T, int) = { }
-fn main = ignore 1 { 2, 1 }"""),
-                ("callback_tuple_return", """fn ignore x T, cb (fn -> opt T, int) = { }
-fn main = ignore 1 { return 2, 1 }"""),
+                ("callback_tuple_layout", """global word int
+fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore (ref word) { ref word, 1 }"""),
+                ("callback_tuple_return", """global word int
+fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore (ref word) { return ref word, 1 }"""),
                 ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
                 ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
                 ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),
