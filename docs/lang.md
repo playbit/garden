@@ -760,7 +760,9 @@ its result into a temporary also lets a later operand reinitialize the source
 binding. A call takes fixed-size arguments as it captures them. A spawn holds
 the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
-destination after the other operands. A variable-size `T`, including a
+destination after the other operands. A record's `buffer` or `arr` field can
+read the record that the construction replaces, unless it holds handles.
+A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
 pushed element or an assigned value. As a function's result, a branch's
 value or an argument, write `Some v`, a new value that needs no destination
