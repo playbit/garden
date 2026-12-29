@@ -2333,6 +2333,10 @@ that no batch leaves a stale result.
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
 with itself and undoes the edit.
+`python3 tests/program-cache.py` checks the [programs shared between
+worktrees](source-build.md#programs-shared-between-worktrees): damaged and
+evicted entries, killed and simultaneous publishers, a changed compiler,
+`sourceof` and an edit during a build. `--host` leaves the VM out.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
