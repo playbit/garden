@@ -45,7 +45,7 @@ fn main display cap Mailbox = {
   ask (clone out) (clone inbox) (ref alts)
   while alts.heard < 2 * ALTS { let _ = message (next (clone inbox)) (ref alts) }
   print "own_window: input ok\n"
-  select { until (start + 8000000000) => { } }
+  select { until (start + 11000000000) => { } }
   ask (clone out) (clone inbox) (ref alts)
   for _ in 0..PRESSES {
     let pick = try recv picks
