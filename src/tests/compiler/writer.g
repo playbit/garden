@@ -10,8 +10,8 @@ fn keep rx rchan cap Memory, held wchan int = {
 fn main job sys.compiler.guest.Job = {
   let tx, rx = channel cap Memory 1
   let held, ready = channel int 1
-  let child = try spawn cell keep rx held
-  let output = try memcreate 8192
+  let _ = try spawn cell keep rx held
+  var output = try memcreate 8192
   var size = arr 4 byte
   store size 0 (u32 8192)
   var reply = clone job.reply
