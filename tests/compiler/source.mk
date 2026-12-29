@@ -5,7 +5,6 @@ guest-input: linker-input
 guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 	@mkdir -p $(GUEST)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c tests/compiler/export.c -o $(GUEST)/export.o
-	@$(APP_CC) $(SOURCE_INCLUDE) -c tests/compiler/late.c -o $(GUEST)/late.o
 
 # The Mac runner also cross-links the web profile. A second build of
 # the compiler checks T invalidation. Chromium uses only the web ISA.
@@ -22,7 +21,7 @@ guest-llvm: $(B)/llvm-files $(SOURCE_OBJS) $(APP_OBJS)
 guest-compiler: guest-support guest-llvm $(addprefix $(B)/tests/compiler/,guest.g.bin stuck.g.bin late_fault.g.bin)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_CHECKED -c apps/source.c -o $(GUEST)/source.o
 	@set -eu; d=$(GUEST); for sdk in $$d _build/web/native/guest; do \
-	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/late.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \
+	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \
 	  $(OBJCOPY) -O binary $$sdk/checked.elf $$sdk/checked.bin; \
 	done
 	@$(APP_CC) -Os -c $(B)/obj/tests/compiler/guest.g.c -o $(GUEST)/small.o

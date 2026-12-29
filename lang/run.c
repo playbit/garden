@@ -72,24 +72,16 @@ void unit_parse_begin(struct unit* u) {
 }
 
 size_t run_pass_bytes(enum run_kind kind) {
-    size_t checks = sizeof(struct stacks) + sizeof(struct co);
+    size_t checks = sizeof(struct passes);
     size_t fold = source_fold_bytes(); /* the checker's, before a pass begins */
     switch (kind) {
         case RUN_HASH: return fold > sizeof(struct hasher) ? fold : sizeof(struct hasher);
         case RUN_BUILD:
             return checks + sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
-                 + EMIT_FRAME_MAX + sizeof(struct hasher);
+                 + EMIT_FRAME_MAX;
         case RUN_CHECK: break;
     }
     return fold > checks ? fold : checks;
-}
-
-/* The emitter's hasher, for the schema hashes of the persistent roots
- * (lang/croot.c): after the emitter's output. Each output region is a whole
- * number of MiB, so it is aligned as the emitter is. */
-static struct hasher* emit_hasher(struct emitter* em) {
-    return (struct hasher*)(void*)((char*)(em + 1) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
-                                   + EMIT_FRAME_MAX);
 }
 
 uint32_t blob_slots(struct checker* ck, uint8_t ids[BLOBS_MAX][32]) {
@@ -192,17 +184,17 @@ int run_hash(
  * to one executable. Resolve and hash the complete graph, then check the
  * executable closure separately. During the first check, remember direct
  * spawn sites in the arena which the later stack pass reuses. */
-static uint32_t program_check(
-    struct checker* ck, struct stacks* st, struct emitter* em, int whole_text) {
+static uint32_t program_check(struct checker* ck, struct passes* p, bool full, int whole_text) {
     uint32_t root = ck->root;
     uint32_t pins = 0;
     for (uint32_t i = 0; i < ck->prog_count; i++)
         pins += ck->defs[ck->prog[i]].named;
     if (!pins || !root)
         return check_program_types(ck);
-    struct program_site* sites = (struct program_site*)(void*)st;
-    _Static_assert((SITES_MAX + 1) * sizeof *sites <= sizeof *st, "spawn sites fit before stacks");
-    if (em) {
+    struct program_site* sites = (struct program_site*)(void*)&p->st;
+    _Static_assert(
+        (SITES_MAX + 1) * sizeof *sites <= sizeof p->st, "spawn sites fit before stacks");
+    if (full) {
         memset(ck->first_site, 0, ck->def_count * sizeof ck->first_site[0]);
         ck->sites = sites;
         ck->site_count = 1;
@@ -213,12 +205,12 @@ static uint32_t program_check(
     ck->sites = NULL;
     ck->root = root;
     check_structural(ck);
-    if (!em)
+    if (!full)
         return check_executable(ck, root, whole_text);
-    struct hasher* h = emit_hasher(em);
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
-        if ((ck->defs[d].named || d == root) && hash_code(h, ck, d, ck->program_hash[d]) != HASH_OK)
+        if ((ck->defs[d].named || d == root)
+            && hash_code(&p->hs, ck, d, ck->program_hash[d]) != HASH_OK)
             return UINT32_MAX;
     }
     for (uint32_t d = 1; d < ck->def_count; d++) {
@@ -226,22 +218,21 @@ static uint32_t program_check(
             continue;
         if (check_executable(ck, d, 0))
             return ck->errors;
-        em->ck = ck;
-        memset(em->reach_state, 0, ck->gnode_count * sizeof em->reach_state[0]);
-        memset(em->seen, 0, sizeof em->seen);
-        roots_named(em);
-        uint32_t g = inst_of_def(em, d);
+        struct program* spawned = &p->program;
+        program_begin(spawned, ck, &p->st, &p->co, &p->hs);
+        roots_named(spawned);
+        uint32_t g = inst_of_def(ck, d);
         /* Main opens all of this binary's own roots, including those only
          * a function child later uses. */
         for (uint32_t i = 0; i < ck->prog_count; i++)
             if (ck->defs[ck->prog[i]].kind == D_PERSIST)
-                em->named[g] = 1;
+                spawned->named[g] = 1;
         for (uint32_t s = ck->first_site[d]; s; s = sites[s].next) {
             char word[SPAWN_WORD_MAX + 1];
             ck->def = sites[s].def;
             ck->stmt = sites[s].stmt;
-            if (roots_spawn_word(em, sites[s].node, g, word) >= 0)
-                roots_bindings(em, sites[s].node, g, word);
+            if (roots_spawn_word(spawned, sites[s].node, g, word) >= 0)
+                roots_bindings(spawned, sites[s].node, g, word);
         }
         if (ck->errors)
             return ck->errors;
@@ -249,58 +240,77 @@ static uint32_t program_check(
     return check_executable(ck, root, whole_text);
 }
 
-/* A check can stop with the reports. A build also needs the dependencies
- * and storage bindings of every program named by a spawn. */
-static int program_passes(
-    struct checker* ck, char* after, const char* name, int bld, struct out* out) {
-    struct stacks* st = (struct stacks*)(void*)after;
-    struct co*     co = (struct co*)(void*)(st + 1);
-    if (!roots(ck, name)) {
-        return 2;
-    }
-    if (program_reach(ck, after) != 0) {
-        return 1;
-    }
-    uint32_t errors = program_check(
-        ck, st, bld ? (struct emitter*)(void*)(co + 1) : NULL, name == NULL);
-    if (errors == 0) {
-        errors = co_mark(co, ck);
-    }
-    if (errors == 0) {
-        errors = stacks(st, ck, co, bld ? NULL : out);
-    }
-    if (errors == 0) {
-        errors = coroutines(co, ck, st, bld ? NULL : out);
-    }
+/* The last checks of a program, and its identity: the code hash into
+ * program_hash and its boot type's digest, which a dependent reads. A text
+ * checked whole has no identity. */
+static uint32_t program_finish(struct checker* ck, struct passes* p, bool whole_text) {
+    uint32_t root = ck->root;
+    program_begin(&p->program, ck, &p->st, &p->co, &p->hs);
+    uint32_t errors = program_validate(&p->program, NULL);
+    if (errors || whole_text)
+        return errors;
+    if (!ck->executable && hash_code(&p->hs, ck, root, ck->program_hash[root]) != HASH_OK)
+        return UINT32_MAX;
+    uint32_t t = type_plain(ck, program_arg(ck, root));
+    return hash_boot_type(&p->hs, ck, t, p->program.boot_type) == HASH_OK ? 0 : UINT32_MAX;
+}
+
+/* The passes over a program whose roots are in place. full: also what a
+ * backend needs checked, the dependencies and the storage bindings of every
+ * program named by a spawn and the last checks. Without it the passes stop
+ * with their reports on out. Returns the errors, each said, or UINT32_MAX
+ * for a program refused whole. */
+static uint32_t program_passes(
+    struct checker* ck, char* after, bool full, bool whole_text, struct out* out) {
+    struct passes* p = (struct passes*)(void*)after;
+    uint32_t       errors = program_reach(ck, after);
+    if (errors == 0)
+        errors = program_check(ck, p, full, whole_text);
+    if (errors == 0)
+        errors = co_mark(&p->co, ck);
+    if (errors == 0)
+        errors = stacks(&p->st, ck, &p->co, out);
+    if (errors == 0)
+        errors = coroutines(&p->co, ck, &p->st, out);
+    if (errors == 0 && full)
+        errors = program_finish(ck, p, whole_text);
+    return errors;
+}
+
+static int status_of(uint32_t errors) {
     return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
 }
 
 int prepare_program(struct checker* ck, char* after, const char* name) {
-    int status = program_passes(ck, after, name, 1, NULL);
+    if (!roots(ck, name))
+        return 2;
+    int status = status_of(program_passes(ck, after, true, name == NULL, NULL));
     ck->whole_text = name == NULL;
     return status;
 }
 
+/* The emitter after the passes, its output after it. What it refuses has
+ * passed every check: past one of the emitter's own limits, or a refusal
+ * lang/program.c lacks, which this line shows. */
+static uint32_t emit_program(
+    char* after, const char* path, const uint32_t* runtime, struct out* out) {
+    struct passes* p = (struct passes*)(void*)after;
+    uint32_t       errors = emit((struct emitter*)(void*)(p + 1), &p->program, path, runtime, out);
+    if (errors != 0) {
+        out_put(p->program.ck->u->err, "lang: refused only by the C emitter\n");
+    }
+    return errors;
+}
+
 int run_program(struct checker* ck, char* after, const char* name, int bld, struct out* out) {
     if (!bld)
-        return program_passes(ck, after, name, 0, out);
+        return roots(ck, name) ? status_of(program_passes(ck, after, false, name == NULL, out)) : 2;
     int status = prepare_program(ck, after, name);
     if (status)
         return status;
     const struct unit* u = ck->u;
-    struct stacks*     st = (void*)after;
-    struct co*         co = (void*)(st + 1);
-    struct emitter*    em = (struct emitter*)(void*)(co + 1);
-    uint32_t           errors = emit(
-        em,
-        ck,
-        st,
-        co,
-        emit_hasher(em),
-        name != NULL ? name : u->paths + u->files[0].path,
-        NULL,
-        out);
-    return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
+    return status_of(
+        emit_program(after, name != NULL ? name : u->paths + u->files[0].path, NULL, out));
 }
 
 /* Same checked G as an app, with three fixed entry signatures. No raw
@@ -339,9 +349,9 @@ int check_runtime(struct checker* ck, char* after, uint32_t exports[3]) {
             return 1;
         }
     }
-    struct stacks* st = (struct stacks*)(void*)after;
-    struct co*     co = (struct co*)(void*)(st + 1);
-    if (co_mark(co, ck) || stacks(st, ck, co, NULL) || coroutines(co, ck, st, NULL))
+    struct passes* p = (struct passes*)(void*)after;
+    struct co*     co = &p->co;
+    if (co_mark(co, ck) || stacks(&p->st, ck, co, NULL) || coroutines(co, ck, &p->st, NULL))
         return 1;
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
         if (co->root[g] || co->suspends[g]) {
@@ -351,63 +361,33 @@ int check_runtime(struct checker* ck, char* after, uint32_t exports[3]) {
     }
     /* Handle types in prelude signatures alone do not need the scheduler. */
     co->conc = 0;
-    return 0;
+    program_begin(&p->program, ck, &p->st, co, &p->hs);
+    return program_validate(&p->program, exports) != 0;
 }
 
-int emit_checked_runtime(
-    struct checker* ck, char* after, const uint32_t exports[3], struct out* out) {
-    struct stacks*  st = (struct stacks*)(void*)after;
-    struct co*      co = (struct co*)(void*)(st + 1);
-    struct emitter* em = (struct emitter*)(void*)(co + 1);
-    return emit(em, ck, st, co, emit_hasher(em), "sys.runtime", exports, out) != 0;
+int emit_checked_runtime(char* after, const uint32_t exports[3], struct out* out) {
+    return emit_program(after, "sys.runtime", exports, out) != 0;
 }
 
 int run_runtime(struct checker* ck, char* after, struct out* out) {
     uint32_t exports[3];
     int      status = check_runtime(ck, after, exports);
-    return status ? status : emit_checked_runtime(ck, after, exports, out);
+    return status ? status : emit_checked_runtime(after, exports, out);
 }
 
-/* One root's checks from a fresh check_begin: it and what it reaches
- * resolved and checked, then the stacks pass and the coroutine pass, and
- * for a program the emitter's refusals, its C written nowhere. count is
- * the unit's definitions, numbered as they were: the table is a function
- * of the unit. Marks what the root reached in covered. Returns the
+/* One root's checks from a fresh check_begin, those of a program full.
+ * count is the unit's definitions, numbered as they were: the table is a
+ * function of the unit. Marks what the root reached in covered. Returns the
  * errors, each said, or UINT32_MAX for a fault of the compiler's, said. */
 static uint32_t root_checks(
-    struct checker*    ck,
-    char*              after,
-    uint32_t           d,
-    uint32_t           count,
-    int                program,
-    uint8_t*           covered,
-    program_validator* validate) {
-    struct stacks*  st = (struct stacks*)(void*)after;
-    struct co*      co = (struct co*)(void*)(st + 1);
-    struct emitter* em = (struct emitter*)(void*)(co + 1);
-    char            name[DEF_STR_MAX];
+    struct checker* ck, char* after, uint32_t d, uint32_t count, bool full, uint8_t* covered) {
     if (check_begin(ck, ck->u) != 0 || ck->def_count != count) {
         out_put(ck->u->err, "lang: internal: the definitions changed between two checks\n");
         return UINT32_MAX;
     }
     program_add(ck, d);
     ck->root = d;
-    uint32_t errors = program_reach(ck, after);
-    if (!errors)
-        errors = program_check(ck, st, program ? em : NULL, 0);
-    if (errors == 0) {
-        errors = co_mark(co, ck);
-    }
-    if (errors == 0) {
-        errors = stacks(st, ck, co, NULL);
-    }
-    if (errors == 0) {
-        errors = coroutines(co, ck, st, NULL);
-    }
-    if (errors == 0 && program) {
-        errors = validate ? validate(em, ck, st, co)
-                          : emit(em, ck, st, co, emit_hasher(em), def_str(ck, d, name), NULL, NULL);
-    }
+    uint32_t errors = program_passes(ck, after, full, false, NULL);
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         covered[ck->prog[i]] = 1;
     }
@@ -497,16 +477,16 @@ int run_find_program(
  *    many programs reach it.
  * 2. Every function named main, and every function a prog names
  *    (docs/source.md 6), is a program: checked as lang build dir program
- *    does it, the stacks pass, the coroutine pass and the emitter's
- *    refusals, with no C written. So a tree that checks holds no main and
- *    no program a prog names that does not build, and a function named
+ *    does it, the stacks pass, the coroutine pass and the last checks
+ *    (lang/program.c). So a tree that checks holds no main and no program
+ *    a prog names that G refuses to build, and a function named
  *    main that is no program's root, one with a result, is refused as
  *    build refuses it. Each is counted once, however many progs name it.
  * 3. Every definition that no root so far reached is a root of its own,
  *    in the order written, for the stacks pass and the coroutine pass:
  *    what those say of a function (a root that escapes, a handle moved
- *    twice) is as wrong in one nothing calls yet. Not the emitter: what
- *    it refuses, a raw fn, is fine until a program reaches it.
+ *    twice) is as wrong in one nothing calls yet. Not the last checks: what
+ *    they refuse, a raw fn, is fine until a program reaches it.
  *
  * Decision: the roots of steps 2 and 3 are checked one at a time, each
  * from check_begin, since those passes read the program from the
@@ -532,7 +512,7 @@ int run_find_program(
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
  * them would count their stacks together, which is no program's count.
  * Print one summary for the tree. */
-int check_tree(struct checker* ck, char* after, struct out* out, program_validator* validate) {
+int run_tree(struct checker* ck, char* after, struct out* out) {
     static uint8_t covered[DEFS_MAX];
     static uint8_t named[DEFS_MAX];
     uint32_t       count = ck->def_count;
@@ -552,7 +532,7 @@ int check_tree(struct checker* ck, char* after, struct out* out, program_validat
         if (ck->defs[d].kind != D_FN || !(named[d] || tok_is(ck, ck->defs[d].tok, "main"))) {
             continue;
         }
-        uint32_t errors = root_checks(ck, after, d, count, 1, covered, validate);
+        uint32_t errors = root_checks(ck, after, d, count, true, covered);
         if (errors != 0) {
             return errors == UINT32_MAX ? 2 : 1;
         }
@@ -562,15 +542,11 @@ int check_tree(struct checker* ck, char* after, struct out* out, program_validat
         if (ck->defs[d].kind == D_VARIANT || covered[d]) {
             continue;
         }
-        uint32_t errors = root_checks(ck, after, d, count, 0, covered, validate);
+        uint32_t errors = root_checks(ck, after, d, count, false, covered);
         if (errors != 0) {
             return errors == UINT32_MAX ? 2 : 1;
         }
     }
     out_printf(out, "%u definitions, %u programs\n", defs, programs);
     return 0;
-}
-
-int run_tree(struct checker* ck, char* after, struct out* out) {
-    return check_tree(ck, after, out, NULL);
 }

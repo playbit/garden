@@ -406,6 +406,8 @@ static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
 }
 
 #ifdef LLVM_CONTROL
+static char* emit_passes; /* the graph's have no room for the emitter */
+
 /* A ROOM is a hint. Retain this slice until the port accepts it. */
 static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     const uint8_t* p = data;
@@ -831,14 +833,14 @@ static int compile_program(
         uint32_t isa;
         memcpy(&isa, (const void*)(uintptr_t)(SYS_CELL_ENTRY_IPA + SYS_BINARY_ISA), 4);
         out_printf(&sink, "#define CELL_ISA 0x%x\n", isa);
-        status = run_runtime(g->ck, g->passes, &sink);
+        status = run_runtime(g->ck, emit_passes, &sink);
         if (status)
             return status;
         goto submit;
     }
     if (link)
         emit_link(&sink, x->runtime, link);
-    status = run_program(g->ck, g->passes, name, 1, &sink);
+    status = run_program(g->ck, emit_passes, name, 1, &sink);
 #endif
     if (status)
         return status;
@@ -1613,6 +1615,12 @@ static void store_open(void) {
     struct kv* s = cell_store();
     s->prepare = store_prepare;
     store = cell_store_handle();
+#ifdef LLVM_CONTROL
+    emit_passes = cell_pool_run(
+        (uint32_t)((run_pass_bytes(RUN_BUILD) + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE));
+    if (!emit_passes)
+        fail("no room for the emitter");
+#endif
     uint32_t pages = (uint32_t)((graph_work_start() + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
     char*    work = cell_pool_run(pages);
     if (!work || (uintptr_t)work + graph_work_bytes() > SYS_BOOT_BLOCK_IPA)

@@ -352,7 +352,7 @@ def prepared(peer, target, files, page, web, web_files, web_page):
             subprocess.run([BUILD / "export", "--program", tree, entry, path], check=True)
             if name == "typed":
                 # Dynamic openers must not introduce static requirements.
-                rows = subprocess.check_output([BUILD / "export", "--dependencies", tree, entry])
+                rows = subprocess.check_output(["_build/lang", "check", tree, entry, "/dev/stdout"])
                 assert len(rows.splitlines()) == 1
                 data = path.read_bytes()
                 # Reject a digest operation applied to a borrowed handle.
