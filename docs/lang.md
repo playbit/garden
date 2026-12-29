@@ -762,8 +762,9 @@ the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A record's `buffer` or `arr` field can
 read the record that the construction replaces, unless it holds handles.
-So can a field holding slices, which finds the fields written before it
-replaced: `t = Two { a = t.b, b = t.a }` gives both the old `t.b`.
+So can a field holding slices. In a variable, a field or through a `ref`, it
+finds the fields written before it replaced: `t = Two { a = t.b, b = t.a }`
+gives both the old `t.b`.
 A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
 pushed element or an assigned value. As a function's result, a branch's
