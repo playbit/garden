@@ -588,12 +588,10 @@ fn add s ref Stat, v int = {
 fn mean s Stat -> int = if s.n == 0 then 0 else s.sum / s.n
 
 -- A pointer, key or scroll message to client k, never a wait
--- (std.scene.host.offer): a full queue loses it, counted.
+-- (std.scene.host.post): one that is lost is counted.
 fn tellinput c ref Caps, k int, bytes arr byte = {
   inputsent = inputsent + 1
-  if let t = c.peers.txs[k] then {
-    if !std.scene.host.offer c.peers k t bytes then inputlost = inputlost + 1
-  } else inputlost = inputlost + 1
+  if !std.scene.host.post c.peers k bytes then inputlost = inputlost + 1
 }
 
 -- A one-slot signal wakes the cell's clipboard owner. The selected bytes

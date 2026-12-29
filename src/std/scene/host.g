@@ -240,16 +240,18 @@ type TreeHeader = rec
 -- ---- The state: globals, but for the handles, which are main's ----
 
 -- The handles of the clients and of what they sent, by slot: the end
--- that sends to each, the task that forwards its messages, its ring; the
--- objects pending or held for resources (store.Objects); the Input,
--- held so that its records come; the tree object; the
--- Display; what the events come on, init's messages, the frames shown
--- and the Input's records; and the channel the forwarders put the
--- clients' messages into, with the end a new forwarder gets a clone of.
+-- that sends to each, the task that forwards its messages, the task that
+-- sends what waits for it (deliver), its ring; the objects pending or
+-- held for resources (store.Objects); the Input, held so that its records
+-- come; the tree object; the Display; what the events come on, init's
+-- messages, the frames shown and the Input's records; and the channel the
+-- forwarders put the clients' messages into, with the end a new forwarder
+-- gets a clone of.
 type PeerCaps = rec
   txs arr 7 opt wchan Msg,
   fw arr 7 opt task int,
   stops arr 7 opt wchan bool,
+  senders arr 7 opt task int,
   rings arr 7 opt paint.Mapped,
   res store.Objects,
   fwdtx wchan Fwd,
@@ -355,33 +357,129 @@ fn live -> int = {
 
 -- ---- Clients ----
 
--- Sends bytes to client k on t, the channel taken from its slot, puts t
--- back there, and never waits for a cell: a send waits for room in a
--- queue (docs/lang.md 4, "Limits"), so this is a select's case beside a
--- default, which goes only if it completes at once. False when the
--- Channel's buffer is full or it closed. A Channel that init makes for a
--- client buffers all 16 slots of its queue, so there false is a full
--- queue. One of less depth, which a worker's program may make, loses
--- what its program is not there to take. The window of a Home that owns
--- the display is a channel of this cell (own), which Home's coroutine
--- empties in its turn: there the send waits for it, as a send within a
--- cell does.
-fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
+-- A message that waits for room in its client's Channel. The largest a
+-- host sends is a Composition.
+type Held = rec size int, bytes arr 224 byte
+
+-- The messages that wait for one client, oldest first from first on, in
+-- a ring of places. Its sender (deliver) offers the oldest, so that one
+-- is never changed.
+type Line = rec first int, n int, held arr PLACES Held
+
+global lines arr 7 Line
+
+-- How many messages of input wait for a client at most: as many as Bedrock
+-- holds for the display's owner (SYS_INPUT_QUEUE), so that a burst that
+-- fits there fits here. The eight places after them are for what input
+-- must not crowd out: a client that takes nothing can be owed two frames,
+-- its new size beside the one its sender offers, and an end for each of
+-- its four surfaces.
+const INPUTS int = 256
+
+const PLACES int = INPUTS + 8
+
+-- Sends bytes to client k and never waits for a cell (offer). The window
+-- of a Home that owns the display is a channel of this cell (own), which
+-- Home's coroutine empties in its turn: there the send waits for it, as a
+-- send within a cell does. That wait has the compiler expand this at each
+-- call, so the rest is in offer. False when the message is lost.
+fn post c ref PeerCaps, k int, bytes Msg -> bool = {
   var went = false
-  if k == own then went = send t bytes else went = select {
-    send t bytes ok => ok
-    default => false
+  if k != own then went = offer c k bytes else if let t = c.txs[k] then {
+    went = send t bytes
+    c.txs[k] = Some t
   }
-  c.txs[k] = Some t
   went
 }
 
--- A message to client k, never a wait (offer): a Channel whose buffer is
--- full, or a closed one, loses it with a line. The offer says only that
--- it did not go, so the line says that.
+-- Sends bytes to client k of another cell: what its Channel has no room
+-- for now waits in the client's line, and so does what comes after it, so
+-- a client hears all that its host says in the order it was said. Each
+-- client has a line of its own, so one that takes nothing costs the
+-- others nothing. False when the message is lost: the line is full, or
+-- the client closed its Channel or is gone.
+fn offer c ref PeerCaps, k int, bytes Msg -> bool = {
+  var went = false
+  if let t = c.txs[k] then {
+    let idle = lines[k].n == 0
+    var full = !idle
+    if idle then went = select {
+      send t bytes ok => ok
+      default => {
+        full = true
+        false
+      }
+    }
+    if full then went = wait k bytes
+    if full && idle then c.senders[k] = Some (spawn coro deliver k clients[k].gen (clone t))
+    c.txs[k] = Some t
+  }
+  went
+}
+
+-- Puts bytes in client k's line, at its end or in the place of a message
+-- it makes out of date. False when there is no place for it.
+fn wait k int, bytes Msg -> bool = {
+  let line = ref lines[k]
+  assert bytes.len <= line.held[0].bytes.len
+  let what = try kind bytes
+  var spot = line.n
+  for i in 1..line.n {
+    if (what == MsgInfo || i == line.n - 1) && replaces what bytes line.held[(line.first + i) % line.held.len] then spot = i
+  }
+  if spot == line.n then {
+    let kept = what == MsgFrame || what == MsgInfo || what == MsgEnded
+    if line.n >= (if kept then line.held.len else INPUTS) then return false
+    line.n = line.n + 1
+  }
+  let h = ref line.held[(line.first + spot) % line.held.len]
+  h.size = bytes.len
+  for i in 0..bytes.len { h.bytes[i] = bytes[i] }
+  true
+}
+
+-- Whether a message of kind what says all that h does, which waits: the
+-- tile's size, the pointer's place over the same node or the same
+-- group's offset.
+fn replaces what MessageKind, bytes Msg, h ref Held -> bool = {
+  let old = h.bytes[0..h.size]
+  let before = try decode MessageKind old[0..4]
+  if before != what then return false
+  if what == MsgInfo then return true
+  if what == MsgScrolled then return (try decode Scrolled old).node == (try decode Scrolled bytes).node
+  if what != MsgPointer then return false
+  let p = try decode Pointer old
+  let q = try decode Pointer bytes
+  p.what == PointerMove && q.what == PointerMove && p.node == q.node
+}
+
+-- Sends what waits for client k, each message when the Channel has room
+-- for it, which Bedrock says (docs/lang.md 4, "Limits"), until nothing
+-- waits. The slot may have gone to another client meanwhile (gen).
+fn deliver k int, gen int, t wchan Msg -> int = {
+  let line = ref lines[k]
+  while line.n != 0 {
+    let h = ref line.held[line.first]
+    let went = send t (copy h.bytes[0..h.size])
+    if clients[k].gone || clients[k].gen != gen then return 0
+    line.first = (line.first + 1) % line.held.len
+    line.n = if went then line.n - 1 else 0
+  }
+  0
+}
+
+-- A message to client k, never a wait but for the window of this cell
+-- (own): a Channel whose buffer is full, or a closed one, loses it with a
+-- line. The select says only that it did not go, so the line says that.
 fn tell c ref PeerCaps, k int, bytes arr byte, what str = {
   if let t = c.txs[k] then {
-    if !offer c k t bytes then print "compositor: cell " clients[k].cell ": " what " did not go: its Channel's buffer is full or it closed\n"
+    var went = false
+    if k == own then went = send t bytes else went = select {
+      send t bytes ok => ok
+      default => false
+    }
+    c.txs[k] = Some t
+    if !went then print "compositor: cell " clients[k].cell ": " what " did not go: its Channel's buffer is full or it closed\n"
   }
 }
 
@@ -495,6 +593,8 @@ fn gone c ref PeerCaps, k int = {
   c.txs[k] = None
   c.fw[k] = None
   c.stops[k] = None
+  c.senders[k] = None
+  lines[k].n = 0
   c.rings[k] = None
   for i in 0..store.resourcecount {
     if store.resources[i].used && store.resources[i].sent[k] then unsent c i k
@@ -948,27 +1048,20 @@ fn chain -> bool = chainin snapshots[visible]
 -- others, a scene's own puts, and an input record that ended them all
 -- (store.endall). The display's owner calls it before it takes its
 -- next event, so that a program hears an end before what the next
--- input sends it. An end is what its program has to know, where a
--- pointer's move is not: one that did not go, its program's queue being
--- full, is kept and told at the next call. One whose surface its program
--- deleted since has nothing left to tell.
+-- input sends it. One whose surface its program deleted since has
+-- nothing left to tell.
 fn tellends c ref PeerCaps = {
   if store.endings != toldendings then {
     toldendings = store.endings
     dirty = true
   }
-  var kept = 0
   for e in 0..store.nends {
     let k = store.ends[e].slot
     let id = store.ends[e].id
     if !clients[k].used || clients[k].gone || clients[k].dropped || !store.isended k id then continue
-    var went = true
-    if let t = c.txs[k] then { went = offer c k t (encode Ended { kind = MsgEnded, node = id }) }
-    if went then continue
-    store.ends[kept] = store.ends[e]
-    kept = kept + 1
+    let _ = post c k (encode Ended { kind = MsgEnded, node = id })
   }
-  store.nends = kept
+  store.nends = 0
 }
 
 -- store.endings as tellends last saw it.
