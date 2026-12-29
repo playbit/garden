@@ -786,6 +786,7 @@ fn schedule_tail tree ref types.Source, t ref types.Table, inferred slice u32, s
 -- enum field offset. Only the last written field can be a tail.
 -- A later operand can change the source of a fixed field
 -- before we place the enclosing record on its stack.
+-- A field that holds slices itself waits until nested builds it.
 fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32 -> str = {
   var count = 0
   var arg = n.a
@@ -795,6 +796,7 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
   }
   let resume = copy depth - 1
   let plain = t.items[int item.plain]
+  let held = stack_record t item && t.layouts[int item.plain].shape == placement.HELD
   while count > 0 {
     count = count - 1
     let node = fields[count]
@@ -804,7 +806,7 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
     if plain.first == 0 || ordinal == 0 || start + ordinal > plain.count then return "missing field position"
     let want = imports.fields[int (plain.first + start + ordinal - 1)]
     let operand = if named then field.a else node
-    if tree.nodes[int operand].kind == parse.Construct && targets[int operand] == TEMPORARY then continue
+    if held && stack_record t (instance.outer t want) then continue
     if plain.kind != types.Tuple && instance.stack_sequence (instance.outer t want).kind then {
       if start + ordinal != plain.count && enum_tag tree item == 0 || !stack_record t item then return "unsupported tail order"
       stack[resume].phase = int operand + 1
@@ -4619,6 +4621,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       return ""
     }
     if owns_fields t item then {
+      if target.kind == types.Ref && tree.nodes[int n.b].kind == parse.Construct && t.layouts[int item.plain].shape == placement.HELD then return ""
       let size = inline_size imports tree t item
       if size == 0 then return "unsupported owner assignment"
       var saved = value
@@ -5658,24 +5661,60 @@ fn read_field f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
+-- Zero the fields that a construction leaves out, neighbours at once. The
+-- place can be the one that it reads from, so a field that it gives keeps
+-- its old value until the new one is stored (docs/lang.md 2, "The order of
+-- evaluation").
+fn clear_omitted f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, head u32, dst int -> bool = {
+  let plain = t.items[int item.plain]
+  if head != 0 && tree.nodes[int head].kind != parse.Named then return true
+  var start = -1
+  for i in 0..int plain.count + 1 {
+    let last = i == int plain.count
+    var arg = head
+    while arg != 0 && targets[int arg] != u32 (i + 1) { arg = tree.nodes[int arg].next }
+    if (last || arg != 0) == (start < 0) then continue
+    var offset = int t.layouts[int item.plain].size
+    if !last then {
+      let bytes, begin, _ = field_layout imports tree t item (u32 (i + 1))
+      if bytes == 0 then return false
+      offset = begin
+    }
+    if start < 0 then start = offset else {
+      if !aggregate.transfer_bytes f s (aggregate.address f s dst start) 0 (offset - start) imports.clear imports.move then return false
+      start = -1
+    }
+  }
+  true
+}
+
 -- A nested holder is constructed inside its parent. At the parent
 -- address keep the first saved operand, the next one to consume and
--- the next field. A child runs above these slots and leaves its
--- parent's address on top. No sibling needs a temporary data stack.
+-- the next field. The fixed operands are saved before any store. A field
+-- that holds slices is evaluated in its turn, above these slots, and may
+-- read what the fields before it have stored. A construction there builds
+-- in place and leaves its parent's address on top. Any other value is on
+-- top when the step resumes past the field count, and is copied. An
+-- assignment has dropped the handles of the record that it replaces. That
+-- record is cleared whole, since nothing can read it any more.
 fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, home int -> str = {
   let resume = tree.nodes.len + 2
   let child = targets[int step.node] == TEMPORARY
+  let plain = t.items[int item.plain]
+  let head = tree.nodes[int step.node].a
   var ordinal = u32 0
+  var ready = false
   if step.phase == 1 then {
-    let head = tree.nodes[int step.node].a
     var first = s.count
     var arg = head
     while arg != 0 {
       let field = tree.nodes[int arg]
-      let operand = if field.kind == parse.Named then field.a else arg
-      if tree.nodes[int operand].kind != parse.Construct || targets[int operand] != TEMPORARY then first = first - 1
+      ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
+      if ordinal == 0 || ordinal > plain.count then return "missing nested field"
+      if !stack_record t (instance.outer t imports.fields[int (plain.first + ordinal - 1)]) then first = first - 1
       arg = field.next
     }
+    ordinal = 0
     if first < 0 then return "missing field operands"
     if child then {
       if first == 0 || copy depth == 0 then return "missing parent address"
@@ -5692,41 +5731,57 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
         let base = instance.outer t inferred[int parent.node]
         let size, offset, _ = field_layout imports tree t base (u32 (parent.phase - resume))
         if size == 0 then return "missing parent field"
-        let addr = aggregate.address f s s.stack[first - 1] offset
-        if !aggregate.transfer_bytes f s addr 0 (int t.layouts[int item.plain].size) imports.clear imports.move then return "nested reset capacity"
-        put s addr
+        put s (aggregate.address f s s.stack[first - 1] offset)
+        if !owns_fields t item && !clear_omitted f s imports tree t item targets head s.stack[s.count - 1] then return "nested reset capacity"
       }
     } else if home >= int ADDRESS then {
       let dst = if home == int ADDRESS then take s else s.path.slots[home - int ADDRESS]
       if home == int ADDRESS then first = first - 1
-      if first < 0 || !aggregate.transfer_bytes f s dst 0 (int t.layouts[int item.plain].size) imports.clear imports.move then return "record reset capacity"
+      if first < 0 then return "missing record address"
+      if owns_fields t item then {
+        if !aggregate.transfer_bytes f s dst 0 (int t.layouts[int item.plain].size) imports.clear imports.move then return "record reset capacity"
+      } else if !clear_omitted f s imports tree t item targets head dst then return "record reset capacity"
       put s dst
     } else if !place_record f s imports item home 0 then return "nested placement capacity"
     if s.failed != 0 then return "nested operand capacity"
     s.pending[s.count - 1] = first
     s.ordinals[s.count - 1] = first
     s.origin[s.count - 1] = int head
-  } else ordinal = u32 (step.phase - resume)
-  let slot = s.count - 1
+  } else {
+    ordinal = u32 (step.phase - resume)
+    ready = ordinal > plain.count
+    if ready then ordinal = ordinal - plain.count
+  }
+  let slot = s.count - (if ready then 2 else 1)
   if slot < 0 then return "missing nested address"
   let dst = s.stack[slot]
   while s.origin[slot] != 0 {
     let arg = u32 s.origin[slot]
     let field = tree.nodes[int arg]
-    let operand = if field.kind == parse.Named then field.a else arg
-    ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
-    s.origin[slot] = int field.next
-    if tree.nodes[int operand].kind == parse.Construct && targets[int operand] == TEMPORARY then {
-      depth = instance.save stack (copy depth) Step { step.node, resume + int ordinal }
-      depth = instance.save stack (copy depth) Step { operand, 0 }
+    if !ready then ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
+    let size, offset, _ = field_layout imports tree t item ordinal
+    if ordinal == 0 || size == 0 then return "missing nested value"
+    let want = imports.fields[int (plain.first + ordinal - 1)]
+    let late = stack_record t (instance.outer t want)
+    if late && !ready then {
+      let operand = if field.kind == parse.Named then field.a else arg
+      if tree.nodes[int operand].kind == parse.Construct && targets[int operand] == TEMPORARY then {
+        s.origin[slot] = int field.next
+        depth = instance.save stack (copy depth) Step { step.node, resume + int ordinal }
+        depth = instance.save stack (copy depth) Step { operand, 0 }
+      } else {
+        depth = instance.save stack (copy depth) Step { step.node, resume + int (plain.count + ordinal) }
+        depth = schedule_field tree t inferred stack (copy depth) operand want
+      }
       return ""
     }
-    let size, offset, _ = field_layout imports tree t item ordinal
-    let i = s.ordinals[slot]
-    if ordinal == 0 || size == 0 || i >= slot then return "missing nested value"
+    let i = if late then slot + 1 else s.ordinals[slot]
+    if !late && i >= slot then return "missing nested value"
     let why = store_part f s imports tree t item dst offset ordinal arg i true
     if why.len != 0 then return why
-    s.ordinals[slot] = i + 1
+    if late then s.count = slot + 1 else s.ordinals[slot] = i + 1
+    s.origin[slot] = int field.next
+    ready = false
   }
   s.count = s.pending[slot]
   if !child && home != int ADDRESS then put s dst
@@ -5735,6 +5790,8 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
 
 -- A record with a counted tail has three phases. Capture the
 -- fixed operands, place the record, then copy the tail into it.
+-- A record drops its old handles once, before its first store. The
+-- phases past the one that copies the tail resume a nested field.
 fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, fields ref buffer u32, output_type u32, homes slice byte -> str = {
   let n = tree.nodes[int step.node]
   let phase = step.phase
@@ -5767,6 +5824,8 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
     }
     var home = if dynamic then int writes[int step.node] else 0
     if dynamic && targets[int step.node] == TEMPORARY then return nested f s imports tree t item inferred targets stack depth step home
+    let dropping = phase <= tree.nodes.len && owns_fields t item
+    if home > int ADDRESS && dropping && !release_value f s imports tree t item s.path.slots[home - int ADDRESS] then return "owner release capacity"
     if dynamic && home == 0 then {
       if copy depth == 0 then return "missing record destination"
       let outer = stack[copy depth - 1]
@@ -5788,7 +5847,7 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
       } else {
         if slot >= ADDRESS + u32 homes.len then return "missing record local"
         let local = int (slot - ADDRESS)
-        if owns_fields t item && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
+        if dropping && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
         home = if t.layouts[int item.plain].shape == placement.HELD then int slot else int homes[local]
       }
     }

@@ -2514,6 +2514,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
+        ("rebuilt_records", Path("tests/compiler/rebuilt_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2583,7 +2584,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
-                 "replaced_arrays"):
+                 "replaced_arrays", "rebuilt_records"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
