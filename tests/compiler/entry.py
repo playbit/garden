@@ -2780,7 +2780,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "await_results": b"".join(
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
-                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                                           b"owners", b"discarded", b"canceled", b"races", b"crowded", b"ok")),
                           "keep_slices": b"keep_slices: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
