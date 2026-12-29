@@ -21,11 +21,13 @@ $(B)/native/target.bin: lang/native/target.c cell/sys.h lang/native/native.mk Ma
 	@$(OBJCOPY) -O binary --only-section=.target $(@:.bin=.o) $@
 
 $(GUEST)/sdk.o: $(G_OBJECTS) $(G_SUPPORT) $(RUNTIME).bin $(RUNTIME).elf $(B)/native/target.bin \
-    tools/native-sdk.py tools/cell-runtime.py lang/native/native.mk Makefile
+    tools/native-sdk.py tools/native-stack.py tools/cell-runtime.py src/sys/compiler/program.g lang/co.h \
+    lang/native/native.mk Makefile
 	@mkdir -p $(@D)
 	@printf '%s\n' $(G_OBJECTS) > $(LINK_DIR)/objects
 	@printf '%s\n' $(G_SUPPORT) > $(LINK_DIR)/support
 	@python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $(RUNTIME).elf $(RUNTIME).bin $(LINK_DIR)/runtime.bin > /dev/null
+	@python3 tools/native-stack.py $(OBJDUMP) $(G_OBJECTS) $(G_SUPPORT) $(RUNTIME).o > /dev/null
 	@python3 tools/native-sdk.py $(GUEST)
 	@$(APP_CC) -c $(GUEST)/sdk.S -o $@
 

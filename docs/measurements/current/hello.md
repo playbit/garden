@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, [Dec 27, a machine stack for each coroutine's function](../coroutine-machine-stacks.md#scheduling).
+Eight alternating pairs without CI measured 1,185.5 → 1,184 ns synchronous
+and 6 → 6 ns batched, medians.
+
 M4 Pro, [Dec 27, stacks charged for their page tables](../stack-page-tables.md#testshello-and-the-first-mib-of-a-stack).
 Eight alternating pairs measured 1,196 → 1,206 ns synchronous and
 6 → 6 ns batched, medians.
