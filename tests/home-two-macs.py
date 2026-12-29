@@ -35,6 +35,9 @@ PORT = 53773
 # ---- The cable: one process on each Mac, between the peer port and TCP
 
 
+said = None
+
+
 def reach(role, here, there):
     """One TCP connection between exactly these two addresses, or None for
     now. A pulled cable can take the address away until it is back."""
@@ -53,7 +56,11 @@ def reach(role, here, there):
         if peer[0] == there:
             return far
         far.close()
-    except OSError:
+    except OSError as e:
+        global said
+        if str(e) != said and not isinstance(e, TimeoutError):
+            said = str(e)
+            print("cable:", role, said, flush=True)
         sock.close()
         time.sleep(.05)
 
