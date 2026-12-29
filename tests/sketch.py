@@ -31,44 +31,67 @@ def frame():
     return int(re.findall(r"bedrock: frame (\d+):", console())[-1])
 
 
+def wait(probe, what):
+    deadline = time.monotonic() + 60
+    while not (value := probe()):
+        assert time.monotonic() < deadline, f"timed out waiting for {what}: {console()[-1600:]}"
+        time.sleep(0.01)
+    return value
+
+
 def onscreen():
     # The tree names the frame on the display and the pointer drawn in it,
-    # in units of the display's scale.
+    # in units of the display's scale. Before the first frame it is all zero.
     n, width, x = re.match(r"frame (\d+): (\d+)x[^;]*; pointer ([\d.]+),", garden("tree")).groups()
-    return n, round(float(x) * 1280 / int(width))
+    return n, round(float(x) * 1280 / max(int(width), 1))
+
+
+def park():
+    # Move the pointer beside the paper, to a place the display does not show
+    # it at. The compositor takes input in order: the frame that has it there
+    # comes after all input from before.
+    x = 9 if onscreen()[1] == 5 else 5
+    garden("input", f"move {x} 5")
+
+    def shown():
+        n, at = onscreen()
+        return at == x and n
+
+    return wait(shown, "the parked pointer")
 
 
 def programs():
     # A cell's exits grow with every turn it takes. The compositor, Gateway
-    # and GPU, which are cells 0 to 2, take turns to answer settle.
+    # and GPU, which are cells 0 to 2, take turns to answer the test.
     cells = re.findall(r"cell (\d+): [^\n]*, (\w+), (\d+) exits[^\n]*, incarnation (\d+)", garden("cells"))
     return [cell for cell in cells if int(cell[0]) > 2]
+
+
+def idle():
+    cells = programs()
+    return all(state == "waiting" for _, state, _, _ in cells) and cells
 
 
 def settle():
     """Return the picture once everything sent so far is drawn.
 
-    A display without new frames can be slow instead of finished. So move
-    the pointer away and back, each time until the display shows it there.
-    The compositor takes input in order: by then it has handled all input
-    from before and drawn what its clients had sent. The drawing is finished
-    when such a round gives no program a turn, and leaves the picture as it
-    was, which a motion the compositor draws by itself would change.
+    A display without new frames can be slow instead of finished. So park
+    the pointer twice, which has the compositor draw what its clients had
+    sent. The drawing is finished when that gives no program a turn, and
+    leaves the picture as it was, which a motion the compositor draws by
+    itself would change.
     """
-    deadline = time.monotonic() + 60
     last = None
-    while True:
-        for x in (9, 5):
-            garden("input", f"move {x} 5")
-            while (shown := onscreen())[1] != x:
-                assert time.monotonic() < deadline, f"no frame with the pointer at {x}: {console()[-1600:]}"
-                time.sleep(0.01)
-        path = BUILD / "frames" / f"{shown[0]}.png"
-        cells, picture = programs(), path.read_bytes()
-        if (cells, picture) == last and all(state == "waiting" for _, state, _, _ in cells):
-            return path
-        assert time.monotonic() < deadline, f"still drawing: {cells} after {last and last[0]}: {console()[-1600:]}"
-        last = cells, picture
+
+    def finished():
+        nonlocal last
+        park()
+        path = BUILD / "frames" / f"{park()}.png"
+        now = idle(), path.read_bytes()
+        same, last = now[0] and now == last, now
+        return same and path
+
+    return wait(finished, "the drawing to finish")
 
 
 def stroke(*points):
@@ -246,10 +269,7 @@ def replay_counts():
 
 def opened():
     # The first view starts after garden boot returns.
-    deadline = time.monotonic() + 60
-    while not replay_counts():
-        assert time.monotonic() < deadline, console()[-1600:]
-        time.sleep(0.03)
+    wait(replay_counts, "the first view")
     settle()
 
 
