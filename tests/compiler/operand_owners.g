@@ -1,8 +1,11 @@
 -- run: built with the old one closed, from a function closed, in a block closed, kept 3
 -- run: left a construction closed, a spawn closed, a turn closed, a try closed
+-- run: replaced from a late field closed, in a loop closed closed, kept 3 open
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
+type Name = rec text str, n int
+type Held = rec tx wchan int, name Name, n int
 
 -- An owner's channel closes with it. A clone of the reader sees that.
 fn state rx rchan int -> str = select {
@@ -83,7 +86,27 @@ fn leave = {
   print ", a try " (state was_d) "\n"
 }
 
+-- A record with a field on the data stack is built aside when it replaces
+-- another. The owner it replaces closes, and the new one stays.
+fn name n int -> Name = Name { (if n == 0 then "none" else "a text past fifteen bytes"), n }
+fn swap = {
+  let a, was_a = channel int 1
+  let b, was_b = channel int 1
+  let c, was_c = channel int 1
+  let d, was_d = channel int 1
+  var held = Held { a, (name 0), 0 }
+  held = Held { b, (name 1), held.n + 1 }
+  print "replaced from a late field " (state was_a)
+  let txs, given = channel wchan int 2
+  try send txs c
+  try send txs d
+  drop txs
+  for tx in given { held = Held { tx, (name 2), held.n + 1 } }
+  print ", in a loop " (state was_b) " " (state was_c) ", kept " held.n " " (state was_d) "\n"
+}
+
 fn main = {
   replace ()
   leave ()
+  swap ()
 }

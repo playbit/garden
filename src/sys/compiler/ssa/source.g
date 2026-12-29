@@ -7382,15 +7382,16 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
       if issue.len != 0 then return issue
       s.path.slots[local] = take s
     } else if held then {
-      if tree.nodes[int n.b].kind == parse.Construct && !wraps then s.path.slots[local] = take s else if !replace_holder f s imports t lhs wraps s.path.slots[local] (take s) then return "record assignment capacity"
+      if tree.nodes[int n.b].kind == parse.Construct && writes[int n.b] == 0 then s.path.slots[local] = take s else {
+        if owns_fields t lhs && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
+        if !replace_holder f s imports t lhs wraps s.path.slots[local] (take s) then return "record assignment capacity"
+      }
       if owns_fields t lhs then retain f s imports local lhs.plain
     } else if wraps then {
       if !wrap_record f s imports t lhs (int homes[local]) (take s) then return "option payload capacity"
       s.path.slots[local] = take s
     } else {
-      let aside = writes[int n.b] != 0
-      if aside && owns_fields t lhs && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
-      if (aside || tree.nodes[int n.b].kind != parse.Construct) && !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
+      if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
       s.path.slots[local] = take s
       if owns_fields t lhs then retain f s imports local lhs.plain
     }
