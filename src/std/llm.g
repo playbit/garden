@@ -1,101 +1,73 @@
--- The llm cell's records, GLM1 (cell/llm.h, docs/llm_plan.md), for its
--- clients and for the cell. A client asks with ask, the conversation's
--- messages with text, then complete; the answer comes as Piece records, its
--- text as the model writes it, and one Done. A record is one message on
--- the client's Channel, at most RECORD_MAX bytes, and names its ask by an
--- id the client chose.
+-- A conversation with a language model (docs/llm_plan.md, section 6). A
+-- program is given a Channel to a model. It opens a conversation on it,
+-- says its messages and asks for an answer with Go. The answer comes as
+-- Pieces, its text as the model writes it, and one Done. The next message
+-- continues the same conversation. The program does not learn what model
+-- answers or where it runs.
+--
+-- A system message comes first, if at all, and the last message before a
+-- Go is the user's. What is said cannot be changed, and nothing is said
+-- between a Go and its Done. Failed ends the conversation, and so does a
+-- reader that closes: the model's program has gone, or this one had not
+-- taken its events, so that Failed had no room or an answer waited for 30 s
+-- in sys.llm. Dropping the Chat ends it from the other side, whatever the
+-- model was doing.
 
-const MAGIC u32 = 0x314d4c47
-const RECORD_MAX int = 4000
+-- The bytes of a message that one Say carries at most: a Turn is one
+-- message on a Channel, of 4,000 bytes.
+const PART_MAX int = 3900
 
--- A text record's bytes at most: a record less its header and role.
-const TEXT_MAX int = 3976
+-- A Piece's bytes at most. Small, because the Channels of a cell share
+-- 64 KiB for the messages they hold.
+const PIECE_MAX int = 240
 
 -- An answer's tokens at most.
-const TOKENS_MAX u32 = 8192
+const TOKENS_MAX int = 8192
 
--- A text record's flag: the first piece of a message.
-const FIRST u32 = 1
-
-type Kind = enum#u32 Ask#1 | Text#2 | Go#3 | Piece#4 | Done#5 | Cancel#6 | Ready#7
 type Role = enum#u32 System#1 | User#2 | Assistant#3
 
--- How an answer ended: the model ended it, it reached its tokens, it was
--- refused or the engine failed (the Done's text says why), or the client
--- has too many asks out.
-type Status = enum#u32 Stop#0 | Length#1 | Failed#2 | Busy#3
+-- How an answer ended: the model ended it, it reached its tokens or the
+-- model's context, or it failed and why says so.
+type Status = enum#u32 Stop#0 | Limit#1 | Failed#2
 
-type Header = rec
-  magic u32,
-  kind u32,
-  id u32,
-  size u32
+-- What the program sends. A message is a Say with first and the Says after
+-- it without. Go asks for an answer of at most maxtokens.
+type Turn = enum Say role Role, first bool, text buffer PART_MAX byte | Go maxtokens int
 
--- struct llm_ask and its header.
-type AskRecord = rec
-  magic u32,
-  kind Kind,
-  id u32,
-  size u32,
-  maxtokens u32,
-  reserved u32
+-- What the model sends for a Go. Loading and Waiting only inform: the model
+-- is being loaded, or so many answers come before this one, 0 once the
+-- model reads the conversation. A Piece may end in the middle of a
+-- character. Done counts the conversation's tokens and the answer's.
+type Event = enum Loading | Waiting ahead int | Piece text buffer PIECE_MAX byte | Done status Status, why buffer 128 byte, prompttokens int, tokens int
 
-type TextRecord = rec
-  magic u32,
-  kind Kind,
-  id u32,
-  size u32,
-  role Role,
-  flags u32,
-  bytes arr TEXT_MAX byte
+-- The model's ends of a conversation, and the program's.
+type Open = rec turns rchan Turn, events wchan Event
 
--- struct llm_done: then, with Failed, why. On context exhaustion
--- prompttokens saturates at 1,048,576 and is a lower bound.
-type Outcome = rec
-  status Status,
-  prompttokens u32,
-  tokens u32,
-  reserved u32,
-  promptus u64,
-  answerus u64
+type Chat = rec turns wchan Turn, events rchan Event
 
--- A client's end of its Channel to the llm cell.
-type Client = rec out wchan scene.Msg
+-- A conversation opened, or None when the model's program has gone. A
+-- program that opens another passes a clone.
+fn open models wchan Open -> opt Chat = {
+  let turns, incoming = channel Turn 1
+  let outgoing, events = channel Event 4
+  if send models Open { incoming, outgoing } then return Some Chat { turns, events }
+  None
+}
 
-fn ask c ref Client, id u32, maxtokens u32 -> bool = send c.out (encode AskRecord { magic = MAGIC, kind = Ask, id = id, size = 8, maxtokens = maxtokens })
-
--- One message of the conversation, in records of TEXT_MAX bytes at most.
-fn text c ref Client, id u32, role Role, t str -> bool = {
+-- Say one message. False when the conversation has ended. Its events then
+-- hold a Done with the reason, unless the model's program has gone or they
+-- had no room for it.
+fn say c ref Chat, role Role, t str -> bool = {
   var off = 0
-  var flags = FIRST
   loop {
-    let n = if t.len - off < TEXT_MAX then t.len - off else TEXT_MAX
-    var r = TextRecord { magic = MAGIC, kind = Text, id = id, size = u32 (8 + n), role = role, flags = flags }
-    blit r.bytes[0..n] t[off..off + n]
-    let b = encode r
-    if !send c.out (copy b[0..24 + n]) then return false
+    let n = if t.len - off < PART_MAX then t.len - off else PART_MAX
+    var text = buffer PART_MAX byte
+    for b in t[off..off + n] { push text b }
+    if !send c.turns Say { role, off == 0, text } then return false
     off = off + n
-    flags = 0
     if off >= t.len then return true
   }
 }
 
--- The conversation is whole: the Go record.
-fn complete c ref Client, id u32 -> bool = send c.out (encode Header { magic = MAGIC, kind = u32 Go, id = id })
-
--- Stop an ask. Pieces already on the channel still carry its old id.
-fn cancel c ref Client, id u32 -> bool = send c.out (encode Header { magic = MAGIC, kind = u32 Cancel, id = id })
-
--- A record's header, when the bytes are one record whole.
-fn header m str -> opt Header = {
-  if m.len < 16 then return None
-  if let h = decode Header m[0..16] then if h.magic == MAGIC && int h.size == m.len - 16 then return Some h
-  None
-}
-
-fn payload m str -> str = if m.len < 16 then m[0..0] else m[16..m.len]
-
--- A Done record's fields, and its text after them.
-fn done m str -> opt Outcome = if m.len < 48 then None else decode Outcome m[16..48]
-
-fn why m str -> str = if m.len < 48 then m[0..0] else m[48..m.len]
+-- Ask for an answer to the conversation so far.
+fn answer c ref Chat, maxtokens int -> bool = send c.turns Go { maxtokens }

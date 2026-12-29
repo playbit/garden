@@ -534,14 +534,26 @@ sequenceDiagram
 The editor holds a session on the file that it may change. The program that
 it edits gets no such grant. Its constants are compiled in as usual.
 
-In Home the check is built the first time a G file opens. Home has Source
-keep its source, asks the preparation service for the program and
-hands that to the editor with the file and its path in the project. The
-editor has no gateway and cannot ask for another program. While this goes
-on, the file's page says so and has **Cancel**. When any of it fails, or
-Home has not read the file's folder, the file opens as text. The desktop's
-root does not include the check, for which it has [no
-room](measurements/constant-controls.md#in-home).
+In Home the check is built the first time a G file opens. Home asks Source
+for the source hash of `sys.compiler.constants.main` on main and has Source
+keep that source. Source has 16 places for the programs that it keeps. So
+Home asks for one version of the check only, and Source forgets the others
+that it kept to run, by their name. The preparation service builds it, and Home hands the
+program to the editor with the file and its path in the project. Home's own
+source names only what the check takes, [`sourceof`](lang.md#source-identity)
+`Start`. `sourceof` of its `main` would have bound Home to the compiler's
+source, which every desktop somebody edits then loads. The check is refused
+when `Start` or what it reaches differs on main, a comment included. The
+file then opens as text until the desktop is rebuilt. The editor has no gateway and cannot
+ask for another program. While this goes on, the file's page says so and has
+**Cancel**. When any of it fails, or Home has not read the file's folder, the
+file opens as text. The desktop's root does not include the check, for which
+it has [no room](measurements/constant-controls.md#in-home).
+
+So whoever changes main also chooses the check, without a new desktop. Home
+keeps the first one it prepared until it restarts. The check gets the file's
+text, its path and the channel for its answer, and no file session, gateway
+or network.
 
 ### Sharing source by hash
 

@@ -11,7 +11,7 @@ type Home = rec
   gateway opt Gateway,
   account opt Gateway,
   vault opt Gateway,
-  llm opt Gateway,
+  llm opt wchan llm.Open,
   clipboard opt clipboard.Link,
   peer opt Peer
 
@@ -38,7 +38,7 @@ type Boot = rec
   recv opt rchan scene.Msg,
   gpusend opt wchan arr byte,
   gpurecv opt rchan arr byte,
-  grantpad arr 16 byte
+  models opt wchan llm.Open
 
 fn open boot rchan Boot -> opt Home = {
   select {
@@ -61,7 +61,7 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 -- before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
--- The llm cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
+-- The llm cell's is the Channel to open conversations on (SYS_BOOT_CLIENT_LLM).
 -- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.fs.transport).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
   for _ in 0..5 {
@@ -79,9 +79,7 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
           0x40000000 => {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
           }
-          0x10000000 => {
-            if let tx = grant.send then if let rx = grant.recv then home.llm = Some Gateway { out = tx, inbox = rx }
-          }
+          0x10000000 => { if let tx = grant.models then home.llm = Some tx }
           _ => if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
         }
       } else break
@@ -320,6 +318,7 @@ const SOURCE_BASE u32 = 2
 const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
 const SOURCE_DEFINITION u32 = 65536
+const SOURCE_ONE_VERSION u32 = 131072
 const SOURCE_TREE u32 = 16384
 const SOURCE_REFS u32 = 8192
 const SOURCE_HEAD u32 = 32768

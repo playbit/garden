@@ -223,7 +223,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
     AskDiff | AskCompare => Query { op = gateway.SourceDiff, where = where, other = other }
     AskMerge => Query { op = gateway.SourceMerge, where = where, other = other }
     AskShare => Query { op = gateway.SourcePublish, where = where }
-    AskOnDemand => Query { op = gateway.SourceOnDemand, where = where }
+    AskOnDemand => Query { op = gateway.SourceOnDemand, flags = (if asks[i].cell == -2 then gateway.SOURCE_ONE_VERSION else 0), where = where }
     AskAdd => Query { op = gateway.SourceAdd, where = where }
     AskWindowType => Query { op = gateway.SourceHash, flags = gateway.SOURCE_BUILD_PINNED, where = where, name = key "std.start.Grants" }
     AskOpener => Query { op = gateway.SourceHash, flags = gateway.SOURCE_BUILD_PINNED, where = where, name = key name }
@@ -390,7 +390,8 @@ fn finish result int = {
   if a.cell == -1 && a.kind == AskStatus then files.checked result text
   if a.cell == -1 && a.kind == AskOnDemand then files.retained result text
   if a.cell == 0 && a.kind == AskOnDemand then programs.retained result text
-  if a.cell == -2 && a.kind == AskOnDemand then launch.retained (result == 0 && starts text "ready locally")
+  if a.cell == -2 && a.kind == AskHash then launch.resolved (if result == 0 && text.len >= 64 && look.ishex text[0..64] then text[0..64] else "")
+  if a.cell == -2 && a.kind == AskOnDemand then launch.checked (if result == 0 && starts text "ready locally" then look.unhex a.where else arr 32 byte)
   if a.kind == AskHash && here && result == 0 then readhash name text
   if a.kind == AskCommitted && a.cell == data.mainrequest && nodeis name && data.same a.where (data.refname current) then {
     source.committed = data.Filled

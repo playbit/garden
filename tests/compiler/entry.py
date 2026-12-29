@@ -18,6 +18,11 @@ import suite
 import test
 
 
+# Assigning a whole record with slices appends to its stack. The checked
+# stream still starts that stack over, so these differ from their control.
+APPENDS = {"held_copy", "set_copy", "set_literal", "set_record"}
+
+
 def inputs(directory):
     target = (directory / "target.bin").read_bytes()
     page = (directory / "linker/runtime.bin").read_bytes()
@@ -46,6 +51,55 @@ def scalar_entries(tree):
         root, pack, _, _ = snapshot.freeze(tree, "probe." + name)
         requests["scalar_" + name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     return requests
+
+
+def argument_entries(tree):
+    text = Path("tests/compiler/program_arguments.g").read_text()
+    (tree / "probe.g").write_text(text)
+    (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+    requests = {}
+    for name in ["main", *sorted(set(re.findall(r"spawn prog (\w+)", text)))]:
+        root, pack, _, _ = snapshot.freeze(tree, "probe." + name)
+        requests["argument_" + name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    return requests
+
+
+def argument_runs(home, arguments, images, target):
+    # C's programs and native ones start each other. Each pairing prints
+    # the same lines and stops at the same send.
+    tree = home / "tree"
+    tree.mkdir()
+    argument_entries(tree)
+    paths = {}
+    for name in arguments:
+        program = name.removeprefix("argument_")
+        for compiler in ("c", "native"):
+            out = home / compiler / program
+            out.mkdir(parents=True)
+            main = out / "main.c"
+            with main.open("wb") as f:
+                subprocess.run(["_build/lang", "build", tree, "probe." + program, out / "app.deps"], stdout=f, check=True)
+            paths[compiler, program] = out / "app.bin"
+            if compiler == "c":
+                subprocess.run(["_build/app-backend", "--direct", "_build/app.env", main, out], check=True)
+            else:
+                paths[compiler, program].write_bytes(images[name, target])
+    lines = suite.markers(Path("tests/compiler/program_arguments.g"), "run")
+    for caller in ("c", "native"):
+        for callee in ("c", "native"):
+            parent = paths[caller, "main"]
+            args = ["python3", "tools/selection.py", "0", parent]
+            for (compiler, program), path in paths.items():
+                if compiler == callee and program != "main":
+                    args.extend(["--bind", f"probe.{program}={path}"])
+            choice = subprocess.check_output(args, text=True).strip()
+            log = subprocess.run(["./run.sh", "incognito=1", choice, parent], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=90).stdout.decode(errors="replace").replace("\r\n", "\n")
+            at = -1
+            for line in lines:
+                at = log.find(line + "\n", at + 1)
+                assert at >= 0, (caller, callee, line, log[-3000:])
+            assert log.count(": fault:") == 1 and "never\n" not in log, log[-3000:]
 
 
 def main(scanners=lex.main):
@@ -682,6 +736,8 @@ def qualify(model_dir, scanners):
                        "yield (); assert xs[0] == n && xs[2047] == n + 2047 }\n"
                        "fn main = { for i in 0..100 { let task = spawn coro work i; try await task } }"),
         ("task_frames", Path("tests/compiler/task_frames.g").read_text()),
+        ("nested_drop", Path("tests/compiler/nested_drop.g").read_text()),
+        ("stack_sizes", Path("tests/compiler/stack_sizes.g").read_text()),
         ("task_wide", "type Wide = rec data arr 17 int\n"
                       "fn run a arr 2 int -> Wide = { var r = Wide { }; r.data[16] = a[1]; r }\n"
                       "fn main = { var a = arr 2 int; a[1] = 42; let t = spawn coro run a; "
@@ -1964,7 +2020,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "stack_sizes", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2004,7 +2060,7 @@ def qualify(model_dir, scanners):
         subprocess.run([test.BUILD / "export", "--program", tree, program, checked], check=True)
         cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), checked.read_bytes()
 
-    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
+    for name in ("hello", "entropy", "ask", "answer", "co_cache", "co_grow", "channel_cancel", "channel_private", "channel_promotion", "ride_cases", "lend", "queued_wait", "mail_batch", "math", "memory", "closed", "entry_bytes", "entry_empty", "grow", "panic", "record_append",
                  "compiler.assets", "compiler.bytes", "compiler.counted", "compiler.grants", "compiler.grant_reader", "compiler.inventory", "compiler.messages", "compiler.multi", "compiler.packets",
                  "compiler.printers", "compiler.ssa"):
         frozen(name, Path("src"), f"tests.{name}.main")
@@ -2205,6 +2261,12 @@ def qualify(model_dir, scanners):
         # The value is built in x after what x held is closed.
         ('type Own = rec n int, name str, tx wchan int\nfn next o ref opt Own, tx wchan int -> opt Own = Some Own { 1, "abc", tx }\n'
          'fn main = { let a, _ = channel int; let b, _ = channel int; var x = Some Own { 0, "abc", a }; x = next (ref x) b }', 27, 4),
+        ("global a arr byte\nfn main = { a = encode 5; let v = a[0..3]; a = encode 6; assert v[0] == 5 }", 22, 3),
+        ("global a arr byte\nfn set = { a = encode 6 }\n"
+         "fn main = { a = encode 5; let v = a[0..3]; set (); assert v[0] == 5 }", 22, 3),
+        # What a loop views stays in place until it is done.
+        ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { a = encode 6; assert b == 5 } }", 22, 2),
+        ("global a arr byte\nfn main = { a = encode 5; for b in a[0..3] { if b == 5 then a = encode 6 } }", 22, 2),
         # A return in an earlier arm contributes a root just like a final expression.
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
@@ -2215,6 +2277,29 @@ def qualify(model_dir, scanners):
             (tree / "probe.g").write_text(text + "\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
+
+    # C has E021 for a view of what the block itself holds or makes, and
+    # E027 for a part of a global that its function gives away.
+    block = """global shared arr 2 byte
+fn make n int -> arr byte = encode n
+fn view body (fn -> str) -> int = (body ()).len
+fn main = { assert (view { TAIL }) == 5 }"""
+    for text, why in [
+        *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
+            "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
+            "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
+            "let a = encode 5; if a.len == 5 then a else \"abc\"",
+            "let a = make 5; if a.len == 5 then { let b = make 6; b } else a",
+            "{ let n = 1; let _ = n; shared }", "if shared[0] == 0 then shared else shared",
+            "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
+        ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
+         "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The C compiler checks every function in the file. Reach one at
     # a time here, and expect its code and statement.
@@ -2242,6 +2327,37 @@ fn main = {
 """)
         root, pack, _ = snapshot.source(tree, "probe.main")
         refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "E025 probe.main:3 "))
+
+    # The value lies behind two tags.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("""type Held = rec n int, m cap Memory
+fn held on bool -> opt Held = if on then Some Held { 4, try memcreate 4096 } else None
+fn main = {
+  let t = spawn coro held false
+  let m = await t
+  if m then if m then exit m.n else exit 1
+}
+""")
+        root, pack, _ = snapshot.source(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
+    # No scope releases these, so nothing can have such a name.
+    nested = """type Held = rec n int, m cap Memory
+fn held n int -> opt Held = if n == 0 then None else Some Held { n, try memcreate 4096 }
+fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
+"""
+    for text in ("fn main = { let m = deep 2; assert m }",
+                 "fn main = { let _ = deep 2 }",
+                 "fn main = { for i in 0..2 { var m = deep i; if m then m = None } }",
+                 "fn test m opt opt Held -> bool = if m then true else false\nfn main = { assert (test (deep 2)) }",
+                 "fn pair -> opt opt Held, int = deep 2, 3\nfn main = { let m, n = pair (); if m then assert n == 3 }",
+                 "global kept opt opt Held\nfn main = { kept = deep 2 }",
+                 "fn main = { let t = spawn coro held 1; let m = await t; assert m }"):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "probe.g").write_text(nested + text + "\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "unsupported nested option"))
 
     # The SDK cannot implement a different revision of the prelude.
     with tempfile.TemporaryDirectory() as tmp:
@@ -2275,7 +2391,9 @@ fn main = {
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
         scalars = scalar_entries(Path(tmp))
+        arguments = argument_entries(Path(tmp))
         source_cases.update(scalars)
+        source_cases.update(arguments)
     # Each turn replaces a waiting task, more often than a cell has
     # coroutines. The old one must be canceled and the new one must run.
     tasks = [("task_replace_" + name, 'type R = rec n int, worker opt task int\n' + before +
@@ -2360,13 +2478,19 @@ fn main = {
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm. It
-    # assigns a record with a nested one in place, without a temporary.
+    # exporter ends an unnamed value with its statement, not its arm, and
+    # copies a record that a block ends in before one of its fields is read.
+    # It assigns a record with a nested one in place, without a temporary.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
                        'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
+        ("block_field", "type Row = rec n int, xs buffer int\n"
+                        "fn last xs view int, n int -> int = { xs[xs.len - 1] = n; n }\n"
+                        "fn main = { var xs = buffer int; push xs 1; push xs 2; var r = Row { 0, xs }\n"
+                        '  for x in { print "block "; r }.xs { print x " " (last r.xs (x + 20)) " " }\n'
+                        '  print r.xs[1] "\\n" }'),
         ("packed_byte", 'type Flag = enum#byte First#2 | Last#255\n'
                         'type Reply = rec data str, mode Flag, out wchan int\n'
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
@@ -2377,8 +2501,26 @@ fn main = {
                            'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
                            'assert x.t.row.n == 8 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
+        ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
+        ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
+        ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
+        ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
+        ("match_records", Path("tests/compiler/match_records.g").read_text()),
+        ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
+        ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
+        ("child_records", Path("tests/compiler/child_records.g").read_text()),
+        ("held_links", Path("tests/compiler/held_links.g").read_text()),
+        ("startup_tasks", Path("tests/compiler/startup_tasks.g").read_text()),
+        ("entry_again", Path("tests/compiler/entry_again.g").read_text()),
+        ("block_results", Path("tests/compiler/block_results.g").read_text()),
+        ("global_sequences", Path("tests/compiler/global_sequences.g").read_text()),
+        ("taken_elements", Path("tests/compiler/taken_elements.g").read_text()),
+        ("child_objects", Path("tests/compiler/child_objects.g").read_text()),
+        ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
+        ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
         ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
@@ -2389,12 +2531,16 @@ fn main = {
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             (tree / "prelude.g").write_text(prelude)
+            if name == "packet_channel":
+                (tree / "std").mkdir()
+                (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    root, pack, _, _ = snapshot.freeze(Path("src"), "tests.held_stacks.main")
-    source_cases["held_stacks"] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    for name in ("held_stacks", "await_results", "keep_slices"):
+        root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
+        source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
 
     def control(peer):
@@ -2410,11 +2556,15 @@ fn main = {
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
+        assert APPENDS <= set(cases), APPENDS - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                assert matches(expected[name, target], actual), (name, target)
+                if name in APPENDS:
+                    assert expected[name, target] != actual, (name, target, "matches again")
+                else:
+                    assert matches(expected[name, target], actual), (name, target)
                 assert images.setdefault((name, target), actual) == actual, (name, target)
         # The final literal starts beyond the first 2 MiB of the program.
         # Compare scanners directly and execute the load on each profile.
@@ -2439,9 +2589,13 @@ fn main = {
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
     # Run the C build of each. The native image built from source has to
-    # print the same lines below. The exporter has no form for the first.
+    # print the same lines below. The exporter has no form for the first two
+    # or for deep_arrays.
     controls = {}
-    for name in ("deep_arrays", "operand_owners", "field_order"):
+    for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
+                 "block_results", "branch_encodes",
+                 "global_sequences", "taken_elements", "child_objects",
+                 "replaced_arrays", "deep_arrays", "operand_owners", "field_order"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2533,6 +2687,10 @@ fn main = {
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
         del cases["job"], cases["job_caller"], cases["funded_parent"]
         print("job entry passed")
+        argument_runs(home, arguments, images, profiles[0][0])
+        for name in arguments:
+            del source_cases[name]
+        print("program arguments passed between both compilers")
         # The guest compiler itself needs a Source job. Check its
         # complete bytes above and exercise its reply path with a peer.
         del cases["guest"]
@@ -2582,7 +2740,7 @@ fn main = {
             if left == "ask":
                 assert "ask: ok" in log and "answer: 3 requests answered" in log, log[-1600:]
             if left == "compiler.grants":
-                assert "grants: GPU" in log and "grants: client" in log, log[-1600:]
+                assert "grants: GPU" in log and "grants: conversation" in log, log[-1600:]
             print("typed entry passed", left, right)
             for name in set((left, right)):
                 del cases[name]
@@ -2601,10 +2759,36 @@ fn main = {
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
                           "kept_channels": b"kept: true true 42\n",
+                          "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
+                          "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
+                          "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
+                          "block_field": b"block 1 21 21 41 41\n",
+                          "never_arm": b"11 1\n12 1\n12 1\n12 1\n13 1\n14 1\n15 1\n16 1\n16 1\n17 1\n18 1\n",
+                          "inline_returns": b"inline: 4 12 6\n"
+                                            b"1 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"1 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"1 a record 710204 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"1 texts 706, by view 1006 all changed one to this\n"
+                                            b"1 in a chain 5033, before a push 102210133\n"
+                                            b"1 chosen 410221210221, returned 100 left 210221\n"
+                                            b"2 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"2 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"2 a record 710225 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"2 texts 706, by view 1006 all changed one to this\n"
+                                            b"2 in a chain 5033, before a push 102220233\n"
+                                            b"2 chosen 41020233, returned 4102220233 left 220222\n"
+                                            b"4 written 5004 5044 5002, by view 6004 6044 6002 left 102\n"
+                                            b"4 beside a ref 81048002, a view 4049002, itself 11041304\n"
+                                            b"4 a record 710524 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"4 texts 701, by view 1001 all changed one to this\n"
+                                            b"4 in a chain 5044, before a push 404240444\n"
+                                            b"4 chosen 4104240224, returned 4133240224 left 240224\n",
+                          "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
-                          "task_frames": b"task frames: 42\n",
+                          "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
+                          "stack_sizes": b"stack sizes: ok\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
@@ -2612,8 +2796,14 @@ fn main = {
                           "queued_wait": b"queued_wait: ok\n",
                           "compiler.sized": b"typed queues: 42\n",
                           "held_stacks": b"stacks: held\n",
+                          "await_results": b"".join(
+                              b"await_results: " + part + b"\n"
+                              for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
+                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                          "keep_slices": b"keep_slices: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
+                          "ride_cases": b"ride_cases: ok\n",
                           "mail_batch": b"mail_batch: checked inputs and each buffered, pending, full and closed send\n",
                           "build_select": b"select: default\nselect: recv 1\nselect: send\nselect: value 2\nselect: ok\n",
                           "build_until": b"until: ok\n",

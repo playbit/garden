@@ -123,7 +123,7 @@ def main():
     verify(text, calls)
     traps = verify(abi, calls)
     hello = run(text)
-    assert "\nhello\n" in hello and "fault:" not in hello
+    assert "\nhello\n" in hello and ": fault:" not in hello
     sites = {}
     for op, site, number, _, _ in struct.iter_unpack("<HHHHQ", (BUILD / "app.in").read_bytes()[8:]):
         if op == 1:
@@ -137,7 +137,7 @@ def main():
     actual = [(limit, name, site, int(pc, 16)) for limit, name, site, pc in re.findall(
         r"(max|min) (sum|discard) overflow at line (\d+)\n"
         r"bedrock: cell \d+: fault: BRK instruction\n  esr=\w+ elr=(0x[\da-f]+)", log)]
-    assert actual == expected and log.count("fault:") == 4 and "\nnative calls passed\n" in log, (
+    assert actual == expected and log.count(": fault:") == 4 and "\nnative calls passed\n" in log, (
         actual, expected, log[-3000:])
     print("native main, mixed calls, rotate, relocation range and overflow PCs passed", actual)
 

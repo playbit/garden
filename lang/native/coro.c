@@ -1,6 +1,7 @@
 /* N6. A cooperative scheduler for G programs. Main uses
- * the fixed native stack. Each other slot keeps one pool run
- * across generations. Only positive capabilities go to Bedrock. */
+ * the fixed native stack. Every other task runs on a pool run of its
+ * function's size, kept for later tasks. Only positive capabilities
+ * go to Bedrock. */
 #include "cell/cell.h"
 #include "cell/kvr.h"
 #include "lang/co.h"
@@ -27,6 +28,7 @@ enum state {
     STARTING,
     WAIT_CELL,
     WAIT_LOAN,
+    WAIT_PROGRAM,
     DONE
 };
 /* Neither value can denote a local handle (nonzero generation). */
@@ -52,7 +54,7 @@ struct task {
     struct context       regs;
     uintptr_t            top;
     const char*          child_name;
-    uint32_t             generation, next;
+    uint32_t             generation, next, stack;
     uint64_t             kept, slots; /* data stacks of its arguments, and of its result */
     int64_t              result_stride;
     const struct layout* holder;
@@ -71,6 +73,7 @@ struct task {
     int64_t              deadline;
     uint64_t             word;
     bool                 accepted, canceled, dropped;
+    int64_t              then; /* what it receives from right after the send it makes, or 0 */
 };
 
 struct queue {
@@ -81,7 +84,7 @@ struct channel {
     uint32_t       start, capacity, head, count, stride, size, tail;
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
-    bool           strict, malformed, sole, foreign, replica;
+    bool           strict, malformed, sole, foreign, replica, alias;
     uint8_t        batch, count_in, first, room, base;
     uint64_t       saved;
     uint64_t       lo, hi;
@@ -111,7 +114,14 @@ static struct queue   waiting;
 static uint32_t       sleepers;
 static uint32_t       watchers;
 static uint64_t       readiness;
-static const char*    child_name;
+
+/* The pulls pushed since the last doorbell, and the slots of their results. */
+struct pushed {
+    uint32_t slot, id;
+};
+static struct pushed pushed[CO_CHANNELS_MAX];
+static uint32_t      pushed_count;
+static const char*   child_name;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -172,7 +182,8 @@ static void ready(uint32_t id) {
             t->deadline = 0;
         }
     }
-    if (t->state == STARTING || t->state == WAIT_CELL || t->state == WAIT_LOAN)
+    if (t->state == STARTING || t->state == WAIT_CELL || t->state == WAIT_LOAN
+        || t->state == WAIT_PROGRAM)
         --watchers;
     t->state = READY;
     push(&runnable, id);
@@ -300,8 +311,33 @@ void app_forget_cell(uint64_t h) {
         cell_end(h, false);
 }
 
-static bool pulls(void);
-static void channel_event(const struct sys_event* e);
+static bool    pulls(bool last);
+static int64_t doze(void);
+static void    channel_event(const struct sys_event* e);
+static void    retire(const struct sys_event* e);
+
+/* Init's answer to one resolve below: status zero with a Program, or a refusal. */
+static bool program_event(const struct sys_event* e) {
+    if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
+        return false;
+    for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
+        struct task* t = &tasks[i];
+        if (t->state != WAIT_PROGRAM || t->child != e->endpoint)
+            continue;
+        int64_t status = SYS_E_INVALID;
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
+            memcpy(&status, e->payload, sizeof status);
+        t->accepted = !status && e->ncaps == 1;
+        if (t->accepted)
+            t->word = e->caps[0];
+        else
+            retire(e);
+        cell_assert(!cell_cap_drop((int64_t)e->endpoint));
+        ready(i);
+        return true;
+    }
+    return false;
+}
 
 static _Noreturn void start_failure(const char* name, int64_t code) {
     write_text(name ? "spawn cell " : "spawn prog");
@@ -341,7 +377,7 @@ static void notices(void) {
             }
         } else if (e->kind == SYS_EVENT_RETURNED)
             loan_end(e->endpoint);
-        else
+        else if (!program_event(e))
             channel_event(e);
         cell_event_done();
     }
@@ -355,15 +391,13 @@ void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t)
 static void dispatch(void) {
     for (;;) {
         notices();
-        bool external = pulls();
-        if (cell_event_peek(0))
+        bool external = pulls(!runnable.first);
+        if (!pushed_count && cell_event_peek(0))
             continue;
         if (runnable.first)
             break;
-        if (sleepers)
-            wake_due(cell_wait_clock((uint64_t)tasks[earliest()].deadline));
-        else if (watchers || external)
-            (void)cell_wait();
+        if (sleepers || watchers || external)
+            wake_due(doze());
         else
             deadlock();
     }
@@ -416,8 +450,8 @@ static struct task* task_of(int64_t h) {
 
 /* Storage for a task's value comes from the cell's free stacks. The
  * function below adds it to one set of the task's: kept for an argument,
- * until the body has placed it, or slots for the result, until an await has
- * copied it or the task is dropped. */
+ * until the body has placed it, or slots for the result, until an await
+ * takes or copies it or the task is dropped. */
 void* app_fill(uint64_t, const int64_t*, int64_t, int64_t, int64_t, const uint8_t*, uint64_t);
 void* app_place(const struct layout*, uint32_t, uint64_t, const void*, const uint8_t*, uint64_t);
 
@@ -450,6 +484,14 @@ static const uint64_t* task_result(const struct task* t) {
     return (const uint64_t*)(t->top - ((width + 15) & ~(size_t)15));
 }
 
+/* The compiler sizes each coroutine's stack for the function it runs. A
+ * finished one's run of pages waits here, by its number of pages, for the
+ * next of that size. So a cell has as many runs of a size as it had such
+ * coroutines at once. The link lies in the STACK_LINK bytes at top
+ * (program.g), above frames and results. */
+enum { STACK_LINK = 16 };
+static uintptr_t spare[SYS_STACK_SIZE / SYS_PAGE_SIZE + 1];
+
 static void finish_task(struct task* t) {
     /* A successful await transferred these handles. A dropped task
      * retains them, whether cancellation came before or after DONE. */
@@ -470,10 +512,15 @@ static void finish_task(struct task* t) {
     app_stack_give(t->slots);
     t->slots = 0;
     t->state = FREE;
+    uintptr_t* first = &spare[t->stack / SYS_PAGE_SIZE];
+    *(uintptr_t*)t->top = *first;
+    *first = t->top;
 }
 
-/* The compiler sizes every slot for this program's deepest task. */
-static uint32_t task_bytes;
+/* The lowest byte of the stack below top. */
+static uintptr_t stack_bottom(const struct task* t) {
+    return t->top + STACK_LINK - t->stack;
+}
 
 uint8_t app_private_scrub(uint8_t (*body)(void*), void* args, uintptr_t bottom, uintptr_t top);
 
@@ -484,18 +531,16 @@ uint8_t app_scrub_call(uint8_t (*body)(void*), void* args) {
     if (current == 1)
         return cell_scrub_call(body, args);
     cell_assert(current > 1 && current <= CO_FRAMES_MAX);
-    uintptr_t top = tasks[current].top;
-    cell_assert(task_bytes && top >= task_bytes);
-    return app_private_scrub(body, args, top - task_bytes, top);
+    return app_private_scrub(body, args, stack_bottom(&tasks[current]), tasks[current].top);
 }
 
 /* Large fixed results and fixed arguments share the initial stack
  * prefix, charged alongside the longest call path. Result strides
  * below -8192 encode sizes outside the -64-type range of holders. */
 static uintptr_t reserve_fixed(struct task* t, size_t bytes) {
-    cell_assert(bytes && bytes <= task_bytes);
+    cell_assert(bytes && bytes <= t->stack);
     uintptr_t sp = t->regs.sp - ((bytes + 15) & ~(size_t)15);
-    cell_assert(sp >= t->top - task_bytes);
+    cell_assert(sp >= stack_bottom(t));
     t->regs.sp = sp;
     return sp;
 }
@@ -507,9 +552,7 @@ int64_t app_coro_spawn(
     uint32_t            width,
     uint32_t            bytes,
     uint64_t            first) {
-    cell_assert(bytes >= 64 * 1024 && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
-    cell_assert(!task_bytes || task_bytes == bytes);
-    task_bytes = bytes;
+    cell_assert(bytes && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
     cell_assert(stride < 0 ? width && width <= bytes : !width && (!owners || !stride));
     if (owners) {
         cell_assert(owners->count && owners->count <= 64);
@@ -525,16 +568,22 @@ int64_t app_coro_spawn(
     if (id > CO_FRAMES_MAX)
         fail("coroutines: more than G_COROUTINES_MAX live at once\n");
     struct task* t = &tasks[id];
-    uintptr_t    top = t->top;
-    if (!top) {
+    uintptr_t*   idle = &spare[bytes / SYS_PAGE_SIZE];
+    uintptr_t    top = *idle;
+    if (top)
+        *idle = *(uintptr_t*)top;
+    else {
         void* base = cell_pool_run(bytes / SYS_PAGE_SIZE);
         if (!base)
             fail("coroutines: no RAM for a frame of coro\n");
-        top = (uintptr_t)base + bytes;
+        top = (uintptr_t)base + bytes - STACK_LINK;
     }
     cell_assert(t->generation != UINT32_MAX);
     *t = (struct task){
-        .generation = t->generation + 1, .top = top, .canceled = tasks[current].canceled
+        .generation = t->generation + 1,
+        .top = top,
+        .stack = bytes,
+        .canceled = tasks[current].canceled
     };
     t->result_stride = stride;
     t->regs.sp = top;
@@ -572,7 +621,7 @@ void app_coro_arg(
         return;
     }
     if (stride < 0) {
-        cell_assert(stride >= -(int64_t)task_bytes);
+        cell_assert(stride >= -(int64_t)t->stack);
         uintptr_t sp = reserve_fixed(t, (size_t)-stride);
         memcpy((void*)sp, (const void*)(uintptr_t)value, (size_t)-stride);
         t->regs.x[index + 1] = sp;
@@ -651,49 +700,74 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-void* app_tuple_part(
-    uint64_t, const int64_t*, int64_t, uint64_t, int, int64_t*, const uint8_t*, uint64_t);
-
-int64_t app_await_parts(
-    int64_t        h,
-    void*          result,
-    int64_t        stride,
-    uint64_t       slots,
-    uint64_t       base,
-    const uint8_t* name,
-    uint64_t       where) {
+/* The awaiter waits for the task to end. NULL when there is no result to
+ * collect: an old handle, or the awaiter was canceled first. */
+static struct task* wait_task(int64_t h) {
     struct task* t = task_of(h);
+    if (!t || t->state == DONE)
+        return t;
+    struct task* me = &tasks[current];
+    if (me->canceled)
+        return NULL;
+    /* Coroutines can share a global's task. The last one gets the
+     * result, and the others stay asleep. */
+    t->awaiter = current;
+    me->state = AWAITING;
+    me->waiting = index_of(h);
+    dispatch();
+    /* If another one got it, the slot can hold a later task. */
+    return task_of(h) == t && t->state == DONE ? t : NULL;
+}
+
+void app_own(uint64_t place, const void* value);
+
+/* The result of a finished task is alone on its stacks (app_coro_done), so
+ * an await hands them to the awaiter's place and copies nothing. The task
+ * keeps them until then. 0 for None. */
+uint64_t app_await_take(int64_t h, uint64_t place, int64_t stride) {
+    struct task* t = wait_task(h);
     if (!t)
         return 0;
-    if (t->state != DONE) {
-        struct task* me = &tasks[current];
-        if (me->canceled)
-            return 0;
-        cell_assert(t->awaiter == 0);
-        t->awaiter = current;
-        me->state = AWAITING;
-        me->waiting = index_of(h);
-        dispatch();
-        if (t->state != DONE)
-            return 0;
+    cell_assert(stride && stride == t->result_stride && t->slots && !(t->slots & (t->slots - 1)));
+    uint64_t value = t->word;
+    app_own(place, (const void*)(uintptr_t)value);
+    t->slots = 0;
+    finish_task(t);
+    return value;
+}
+
+/* A tuple's fixed part is copied, and each buffer or array in it goes to
+ * the next of the places that slots names, counted from base. */
+int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint64_t base) {
+    struct task* t = wait_task(h);
+    if (!t)
+        return 0;
+    cell_assert(stride < 0 && stride == t->result_stride && !t->holder);
+    memcpy(result, task_result(t), (size_t)-stride);
+    for (uint32_t i = 0; i < 8; i++) {
+        if (!t->strides[i])
+            continue;
+        cell_assert(slots != 0);
+        app_own(base + (uint32_t)__builtin_ctzll(slots), (const void*)(uintptr_t)t->header[i]);
+        slots &= slots - 1;
     }
+    cell_assert(!slots);
+    t->slots = 0;
+    finish_task(t);
+    return 1;
+}
+
+/* The result copied behind the tag of an option that the awaiter keeps. */
+int64_t app_await(int64_t h, void* result, int64_t stride) {
+    struct task* t = wait_task(h);
+    if (!t)
+        return 0;
     cell_assert(stride == t->result_stride);
     if (t->holder) {
-        app_assign(t->holder, -64 - stride, result, (const void*)(uintptr_t)t->word);
+        app_assign(t->holder, (uint32_t)(-64 - stride), result, (const void*)(uintptr_t)t->word);
     } else if (stride < 0) {
         size_t width = stride < -8192 ? (size_t)(-8192 - stride) : (size_t)-stride;
         memcpy(result, task_result(t), width);
-        for (uint32_t i = 0; i < 8; i++) {
-            if (!t->strides[i])
-                continue;
-            cell_assert(slots != 0);
-            uint32_t k = (uint32_t)__builtin_ctzll(slots);
-            slots &= slots - 1;
-            const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
-            void* part = app_tuple_part(base + k, src, t->strides[i], 0, 1, NULL, name, where);
-            ((uint64_t*)result)[i] = (uintptr_t)part;
-        }
-        cell_assert(!slots);
     } else if (stride > 0) {
         const int64_t* src = (const int64_t*)(uintptr_t)t->word;
         app_stack_copy(result, src, *src, stride, 1);
@@ -701,10 +775,6 @@ int64_t app_await_parts(
         memcpy(result, &t->word, sizeof t->word);
     finish_task(t);
     return 1;
-}
-
-int64_t app_await(int64_t h, void* result, int64_t stride) {
-    return app_await_parts(h, result, stride, 0, 0, NULL, 0);
 }
 
 static void cancel(uint32_t id) {
@@ -716,7 +786,8 @@ static void cancel(uint32_t id) {
     }
     t->canceled = true;
     if (t->state == AWAITING) {
-        tasks[t->waiting].awaiter = 0;
+        if (tasks[t->waiting].awaiter == id)
+            tasks[t->waiting].awaiter = 0;
         ready(id);
     } else if (t->state == SENDING || t->state == RECEIVING || t->state == WAIT_CELL) {
         if (t->seq) {
@@ -727,7 +798,7 @@ static void cancel(uint32_t id) {
             t->seq = 0;
         }
         ready(id);
-        (void)pulls();
+        (void)pulls(false);
     }
 }
 
@@ -1203,10 +1274,66 @@ struct ends app_wire_channel(int64_t depth) {
     return ends;
 }
 
+/* The one place that leaves a slot in the ring. Whoever pushes rings
+ * before anything else can run, so none waits for a later doorbell. */
+static volatile struct sys_ring* const ring = (volatile struct sys_ring*)SYS_RING_IPA;
+
+static uint32_t enqueue(uint32_t op, uint32_t flags, uint64_t a, uint64_t b, uint64_t c) {
+    uint32_t slot = ring->head;
+    hcall_push(op, a, b, c, 0, 0, 0);
+    ring->slots[slot].flags = flags; /* Bedrock reads the slot at the doorbell */
+    return slot;
+}
+
+static void push_pull(uint32_t id, uint32_t flags) {
+    cell_assert(pushed_count < CO_CHANNELS_MAX);
+    pushed[pushed_count++] =
+        (struct pushed){ enqueue(SYS_OP_MSG_RECV, flags, channels[id].rx, 1, 0), id };
+    channels[id].credit = true;
+}
+
+/* Read the results of the pulls rung with a WAIT. Another handle of this
+ * cell can own the credit of the same receiver. Its refusal ends the WAIT
+ * at once (cell/sys.h, SYS_OP_WAIT), so such a channel asks before the
+ * WAIT from then on, as pulls() does, and the next WAIT sleeps. */
+static bool settle(void) {
+    bool refused = false;
+    for (uint32_t i = 0; i < pushed_count; ++i) {
+        struct channel* ch = &channels[pushed[i].id];
+        int64_t         r = ring->slots[pushed[i].slot].result;
+        if (r == SYS_E_BUSY) {
+            ch->credit = false;
+            ch->alias = refused = true;
+        } else if (r < 0 && r != SYS_E_CLOSED)
+            fail("recv: Bedrock refused a pull\n");
+    }
+    pushed_count = 0;
+    return refused;
+}
+
+/* The cell's last doorbell before it sleeps carries the pulls of all its
+ * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
+ * the time, or 0 if no task has a deadline. */
+static int64_t doze(void) {
+    uint64_t until = sleepers ? (uint64_t)tasks[earliest()].deadline : 0;
+    int64_t  now = 0;
+    cell_stack_offer_free();
+    uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
+    if (until)
+        now = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+    else
+        hcall_flush();
+    bool    refused = settle();
+    int64_t r = ring->slots[slot].result;
+    cell_assert((r >= 0 || (refused && r == SYS_E_INVALID)) && now >= 0);
+    return now;
+}
+
 /* All waiters of a given local end share one pull. Withdraw it when
  * its last waiter leaves, e.g. because another arm of a select won.
- * A message posted before withdrawal is saved for the next receive. */
-static bool pulls(void) {
+ * A message posted before withdrawal is saved for the next receive.
+ * With last, the caller sleeps next, so push the pulls for its WAIT. */
+static bool pulls(bool last) {
     bool     need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
     uint8_t  order[CO_CHANNELS_MAX];
     uint32_t count = 0;
@@ -1237,12 +1364,17 @@ static bool pulls(void) {
         /* Zero means a delivery is already in our completion queue. */
         ch->credit = !r;
     }
+    last = last && (external || watchers || sleepers); /* else dispatch reports a deadlock */
     /* A returned alias shares the receiver, not its authority. Retire
      * lost demand before assigning its credit to the oldest waiter. */
     for (uint32_t i = 0; i < count; ++i) {
         struct channel* ch = &channels[order[i]];
         if (ch->closed || ch->credit || ch->batch)
             continue;
+        if (last && !ch->alias) {
+            push_pull(order[i], 0);
+            continue;
+        }
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_BUSY)
             continue; /* An earlier alias owns the pull. */
@@ -1279,8 +1411,13 @@ static void channel_event(const struct sys_event* e) {
         && (e->kind == SYS_EVENT_CELLS || e->kind == SYS_EVENT_SPACES
             || e->kind == SYS_EVENT_REVISION))
     {
-        if (e->kind == SYS_EVENT_REVISION && !cell_replica_revision((int64_t)word))
-            return;
+        if (e->kind == SYS_EVENT_REVISION) {
+            int64_t handle; /* the generation follows it */
+            cell_assert(e->size == 2 * sizeof handle);
+            memcpy(&handle, e->payload, sizeof handle);
+            if (!cell_replica_revision(handle))
+                return;
+        }
         if (!channels[index_of(changes.reader)].stored) {
             const struct sys_event wake = { .size = 1, .payload = { 1 } };
             deliver(changes.reader, &wake);
@@ -1374,7 +1511,7 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
     if (ch->strict && ch->malformed)
         return 0;
     notices();
-    (void)pulls(); /* An earlier waiter receives first. */
+    (void)pulls(false); /* An earlier waiter receives first. */
     if (ch->rx && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
@@ -1396,17 +1533,63 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
 
 /* As in g_bedrock_choices, an immediate send must retire losing
  * select credits before the next poll. Otherwise leave deliveries
- * queued until dispatch so a canceled reader cannot take a grant. */
+ * queued until dispatch so a canceled reader cannot take a grant.
+ * After a send that rode with its reply's pull, the reply may be here
+ * already. Leave it to the receive that comes next. Only that sets the
+ * channel's record, which says how to keep a message. */
 static void choices(void) {
-    if (!cell_event_peek(0))
+    if (tasks[current].then || !cell_event_peek(0))
         return;
     for (uint32_t id = waiting.first; id; id = tasks[id].next) {
         if (tasks[id].state == SELECT) {
             notices();
-            (void)pulls();
+            (void)pulls(false);
             return;
         }
     }
+}
+
+/* The channel a send to ch can sleep for, or NULL to send at once. The
+ * task receives from it next and would sleep there: nothing else can run
+ * and nothing has arrived. Both ends cross cells, so another cell can end
+ * the WAIT. A credit left after pulls() is another task's. Look for events
+ * last, since that also finishes the cell's own work (cell_sync_idle). */
+static struct channel* reply_to(const struct channel* ch) {
+    int64_t         h = tasks[current].then;
+    struct channel* reply = h && !runnable.first && ch->shared ? channel_of(h, RX) : NULL;
+    if (!reply || !reply->rx || !reply->shared || reply->closed || reply->stored || reply->batch
+        || reply->malformed)
+        return NULL;
+    (void)pulls(false);
+    return reply->credit || cell_event_next() ? NULL : reply;
+}
+
+/* A blocking send whose task receives next shares one doorbell with that
+ * receive's pull and WAIT, as g_bedrock_ride does. Bedrock pulls only behind
+ * a send that completed at once and ends the WAIT behind one it refused.
+ * A pending send sleeps for its completion or any other event. Attachments
+ * go alone, since releasing what moved can wake a task of this cell.
+ * The task keeps its then only behind a send that rode. */
+static int64_t transmit(
+    struct channel*              ch,
+    const void*                  bytes,
+    uint64_t                     size,
+    const struct sys_attachment* caps,
+    uint64_t                     count,
+    uint32_t                     flags) {
+    struct channel* reply = (flags & SYS_MSG_OFFER) && !count ? reply_to(ch) : NULL;
+    if (!reply) {
+        tasks[current].then = 0;
+        return cell_msg_send_attached(ch->tx, bytes, size, caps, count, flags);
+    }
+    hcall_flush(); /* the three slots need one doorbell */
+    uint32_t slot = enqueue(SYS_OP_MSG_SEND, flags, (uint64_t)ch->tx, (uintptr_t)bytes, size);
+    push_pull((uint32_t)(reply - channels), SYS_RECV_IF_SENT);
+    doze();
+    int64_t r = ring->slots[slot].result;
+    if (r)
+        reply->credit = false;
+    return r;
 }
 
 static int wire_send(struct channel* ch, uint64_t word, bool select) {
@@ -1418,7 +1601,7 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
         : me->canceled
             ? SYS_MSG_NOW
             : SYS_MSG_ROOM | SYS_MSG_OFFER;
-    int64_t r = cell_msg_send(ch->tx, &payload, sizeof payload, NULL, 0, flags);
+    int64_t r = transmit(ch, &payload, sizeof payload, NULL, 0, flags);
     if (!r) {
         choices();
         return 1;
@@ -1527,9 +1710,18 @@ static void check_word(int64_t h, enum kind kind) {
     cell_assert(!ch || ch->size == 0);
 }
 
-int64_t app_send(int64_t tx, uint64_t word) {
+/* In next the compiler names the channel this task receives from right
+ * after an accepted send, with nothing between them that another cell can
+ * notice (src/sys/compiler/ssa/follow.g), or 0. It is for this send only. */
+static int64_t follow(int64_t sent) {
+    tasks[current].then = 0;
+    return sent;
+}
+
+int64_t app_send(int64_t tx, uint64_t word, int64_t next) {
     check_word(tx, TX);
-    return send_value(tx, word);
+    tasks[current].then = next;
+    return follow(send_value(tx, word));
 }
 
 static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
@@ -1850,14 +2042,17 @@ int64_t app_is_root(const struct sys_boot_info* boot) {
 }
 
 void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
-    if (!app_is_root(boot)) {
-        cell_ready();
+    bool root = app_is_root(boot);
+    if (root && !direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
+        fail("drop boot\n");
+    cell_ready();
+    /* The entry runs after the tasks that global initializers started. */
+    if (runnable.first)
+        app_yield();
+    if (!root) {
         app_call_child(child_entry, child_args);
         cell_exit(0);
     }
-    if (!direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
-        fail("drop boot\n");
-    cell_ready();
 }
 
 static int64_t import_end(uint64_t cap, enum kind kind) {
@@ -1996,15 +2191,39 @@ static int record_fields(
     return unpack_fields(fields, lo, hi, bytes, size, incoming, 0);
 }
 
-/* The sole aggregate is inline at its argument position. Scalar
- * slots on either side need not be aligned after packing. */
-static uint32_t aggregate_position(uint64_t shape) {
-    uint32_t n = shape & 15;
+/* The arguments' offsets in the first message. The aggregates come
+ * first, in argument order and each rounded up to eight bytes. Word i
+ * of sizes, 12 bits wide, has the size of aggregate i. The words follow. */
+struct child_message {
+    uint32_t at[8], records, size;
+};
+
+static bool child_kind(uint64_t shape, uint32_t i, uint32_t kind) {
+    return ((shape >> (4 + 4 * i)) & 15) == kind;
+}
+
+static struct child_message child_message(uint64_t shape, uint64_t sizes) {
+    struct child_message m = { 0 };
+    uint32_t             n = shape & 15;
+    cell_assert(n <= 8);
     for (uint32_t i = 0; i < n; ++i) {
-        if (((shape >> (4 + 4 * i)) & 15) == CHILD_AGGREGATE)
-            return i;
+        if (!child_kind(shape, i, CHILD_AGGREGATE))
+            continue;
+        cell_assert(sizes & 4095);
+        m.at[i] = m.size;
+        m.size += ((sizes & 4095) + 7) & ~7u;
+        sizes >>= 12;
     }
-    return n;
+    cell_assert(!sizes);
+    m.records = m.size;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (child_kind(shape, i, CHILD_AGGREGATE))
+            continue;
+        m.at[i] = m.size;
+        m.size += 8;
+    }
+    cell_assert(m.size <= SYS_MSG_MAX);
+    return m;
 }
 
 /* Compute the positions of all active attachments before moving
@@ -2013,35 +2232,42 @@ struct child_field {
     uint32_t offset, kind;
 };
 
+/* The kind of a handle that is no channel end. Four bits of objects
+ * have it for each field of lo and hi. */
+static uint32_t object_kind(uint16_t slot, uint64_t lo, uint64_t hi, uint64_t objects) {
+    for (uint32_t i = 0; i < MESSAGE_FIELDS; ++i)
+        if ((((i < 5 ? lo : hi) >> (12 * (i % 5))) & 4095) == slot)
+            return (objects >> (4 * i)) & 15;
+    return 0;
+}
+
 static uint32_t child_fields(
-    struct child_field fields[SYS_MSG_CAPS],
-    uint64_t           shape,
-    uint32_t           size,
-    uint64_t           lo,
-    uint64_t           hi,
-    uint8_t*           bytes,
-    bool               incoming) {
-    uint32_t count = 0, pos = 0;
+    struct child_field          fields[SYS_MSG_CAPS],
+    uint64_t                    shape,
+    const struct child_message* m,
+    uint64_t                    lo,
+    uint64_t                    hi,
+    uint64_t                    objects,
+    uint8_t*                    bytes,
+    bool                        incoming) {
+    uint32_t count = 0;
+    uint16_t slots[MESSAGE_FIELDS];
+    int      n = record_fields(slots, lo, hi, bytes, m->records, incoming);
+    if (n < 0 || n > SYS_MSG_CAPS)
+        fail("spawn: invalid record attachments\n");
+    for (int j = 0; j < n; ++j) {
+        uint32_t role = slots[j] & 3;
+        uint32_t kind =
+            role == 1   ? SYS_ENTRY_WRITER
+            : role == 2 ? SYS_ENTRY_READER
+                        : object_kind(slots[j], lo, hi, objects);
+        cell_assert(kind);
+        fields[count++] = (struct child_field){ slots[j] & ~7u, kind };
+    }
     for (uint32_t i = 0; i < (shape & 15); ++i) {
         uint32_t k = (shape >> (4 + 4 * i)) & 15;
-        uint32_t off = pos;
-        if (k == CHILD_AGGREGATE) {
-            uint16_t slots[MESSAGE_FIELDS];
-            int      n = record_fields(slots, lo, hi, bytes + off, size, incoming);
-            if (n < 0 || (uint32_t)n > SYS_MSG_CAPS - count)
-                fail("spawn: invalid record attachments\n");
-            for (int j = 0; j < n; ++j) {
-                uint32_t role = slots[j] & 3;
-                cell_assert(role == 1 || role == 2);
-                fields[count++] = (struct child_field){
-                    off + (slots[j] & ~7u), role == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER
-                };
-            }
-            pos += size;
-            continue;
-        }
-        pos += 8;
-        if (!k)
+        uint32_t off = m->at[i];
+        if (!k || k == CHILD_AGGREGATE)
             continue;
         if (k == CHILD_U32 || k == CHILD_BYTE || k == CHILD_BOOL) {
             uint32_t width = k == CHILD_U32 ? 4 : 1;
@@ -2069,10 +2295,11 @@ int64_t app_child(
     uint64_t                    entry,
     const char*                 name,
     const uint8_t*              schema,
-    uint32_t                    length,
-    uint32_t                    size,
+    uint64_t                    lengths,
+    uint64_t                    sizes,
     uint64_t                    lo,
-    uint64_t                    hi) {
+    uint64_t                    hi,
+    uint64_t                    objects) {
     if (boot->entry != tag)
         return 0;
     uint64_t*               args = child_args;
@@ -2081,16 +2308,21 @@ int64_t app_child(
         fail("spawn: the cell has no first message\n");
     uint64_t                   n = shape & 15;
     static _Alignas(8) uint8_t payload[SYS_MSG_MAX];
-    uint32_t                   at = aggregate_position(shape);
-    uint32_t                   after = at + (size != 0);
-    if (boot->boot_cap || n > 8 || after > n || e->size > sizeof payload
-        || e->size != size + (n - (size != 0)) * 8)
+    const struct child_message m = child_message(shape, sizes);
+    if (boot->boot_cap || e->size != m.size)
         fail("spawn: the first message is not the entry's arguments\n");
     memcpy(payload, e->payload, e->size);
-    if (size && !app_check_links(payload + at * 8, schema, length, size))
-        fail("spawn: invalid record argument\n");
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!child_kind(shape, i, CHILD_AGGREGATE))
+            continue;
+        if (!app_check_links(payload + m.at[i], schema, lengths & 4095, sizes & 4095))
+            fail("spawn: invalid record argument\n");
+        schema += lengths & 4095;
+        lengths >>= 12;
+        sizes >>= 12;
+    }
     struct child_field fields[SYS_MSG_CAPS];
-    uint32_t           count = child_fields(fields, shape, size, lo, hi, payload, true);
+    uint32_t           count = child_fields(fields, shape, &m, lo, hi, objects, payload, true);
     if (count != e->ncaps)
         fail("spawn: wrong attachment count\n");
     uint32_t kinds = e->entry_kinds;
@@ -2117,10 +2349,11 @@ int64_t app_child(
             cap = (uint64_t)import_end(cap, k == SYS_ENTRY_WRITER ? TX : RX);
         memcpy(payload + fields[i].offset, &cap, 8);
     }
-    memcpy(args, payload, at * 8);
-    if (size)
-        args[at] = (uintptr_t)(payload + at * 8);
-    memcpy(args + after, payload + at * 8 + size, (n - after) * 8);
+    for (uint32_t i = 0; i < n; ++i) {
+        args[i] = (uintptr_t)(payload + m.at[i]);
+        if (!child_kind(shape, i, CHILD_AGGREGATE))
+            memcpy(&args[i], payload + m.at[i], 8);
+    }
     cell_event_done();
     child_entry = entry;
     child_name = name;
@@ -2247,9 +2480,10 @@ struct optional_cell app_cell_spawn(
     const uint8_t*  word,
     uint64_t        size,
     const char*     name,
-    uint32_t        record_size,
+    uint64_t        sizes,
     uint64_t        lo,
-    uint64_t        hi) {
+    uint64_t        hi,
+    uint64_t        objects) {
     cell_assert(tag > 1 && (shape & 15) <= 8);
     if (shape & named) {
         if (size != SYS_SPAWN_WORD_MAX || !word[0] || word[size - 1])
@@ -2257,19 +2491,18 @@ struct optional_cell app_cell_spawn(
     } else if (word || size || mask)
         fail("spawn: unexpected child name\n");
     static _Alignas(8) uint8_t bytes[SYS_MSG_MAX];
-    uint32_t                   n = shape & 15;
-    uint32_t                   at = aggregate_position(shape);
-    uint32_t                   after = at + (record_size != 0);
-    cell_assert(after <= n);
-    uint32_t length = record_size + (n - (record_size != 0)) * 8;
-    cell_assert(length <= sizeof bytes);
-    memcpy(bytes, source, at * 8);
-    if (record_size)
-        memcpy(bytes + at * 8, (const void*)(uintptr_t)source[at], record_size);
-    memcpy(bytes + at * 8 + record_size, source + after, (n - after) * 8);
+    const struct child_message m = child_message(shape, sizes);
+    memset(bytes, 0, m.records);
+    for (uint32_t i = 0; i < (shape & 15); ++i) {
+        if (child_kind(shape, i, CHILD_AGGREGATE)) {
+            memcpy(bytes + m.at[i], (const void*)(uintptr_t)source[i], sizes & 4095);
+            sizes >>= 12;
+        } else
+            memcpy(bytes + m.at[i], &source[i], 8);
+    }
     struct child_field fields[SYS_MSG_CAPS];
-    uint32_t           count = child_fields(fields, shape, record_size, lo, hi, bytes, false);
-    return start_result(fork_child(tag, mask, bytes, length, fields, count, word), name);
+    uint32_t           count = child_fields(fields, shape, &m, lo, hi, objects, bytes, false);
+    return start_result(fork_child(tag, mask, bytes, m.size, fields, count, word), name);
 }
 
 struct layout;
@@ -2284,69 +2517,98 @@ int64_t  app_decode(
     const struct layout*,
     uint32_t);
 
+/* A program's argument as its first message holds it. */
+struct argument {
+    _Alignas(8) uint8_t payload[SYS_MSG_MAX];
+    uint16_t fields[MESSAGE_FIELDS];
+    int      count;
+    uint64_t size; /* over SYS_MSG_MAX when it does not fit */
+};
+
+/* Copy the value before anything can wait: a global's bytes are read in
+ * place, and a sibling may assign to it. The attachments stay the caller's. */
+static void pack_argument(
+    struct argument*     arg,
+    uint64_t             value,
+    uint64_t             direction,
+    uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
+    const struct layout* table,
+    uint32_t             type) {
+    const uint8_t* src = (const uint8_t*)(uintptr_t)value;
+    arg->count = 0;
+    arg->size = size;
+    if (!direction)
+        return;
+    if (direction <= 2) {
+        arg->size = sizeof value;
+        arg->fields[arg->count++] = (uint16_t)direction;
+        memcpy(arg->payload, &value, sizeof value);
+    } else if (!size) {
+        memcpy(&arg->size, src, 8);
+        if (arg->size <= sizeof arg->payload)
+            memcpy(arg->payload, src + 8, arg->size);
+    } else {
+        cell_assert(size <= sizeof arg->payload);
+        arg->count = record_fields(arg->fields, lo, hi, src, size, false);
+        cell_assert(arg->count >= 0);
+        memcpy(arg->payload, src, size);
+        if (table)
+            arg->size = app_pack(table, type, arg->payload, src);
+    }
+}
+
 /* Move all live fields, including on refusal. Size and the number of
  * active attachments are checked before taking any endpoint. */
-static bool prepare_argument(
-    struct sys_cell_spawn* request,
-    uint64_t               value,
-    uint64_t               direction,
-    uint32_t               size,
-    uint64_t               lo,
-    uint64_t               hi,
-    const struct layout*   table,
-    uint32_t               type,
-    struct channel**       moved) {
-    static _Alignas(8) uint8_t   payload[SYS_MSG_MAX];
+static bool move_argument(
+    struct sys_cell_spawn* request, struct argument* arg, struct channel** moved) {
     static struct sys_attachment caps[SYS_MSG_CAPS];
-    const uint8_t*               src = (const uint8_t*)(uintptr_t)value;
-    uint16_t                     fields[MESSAGE_FIELDS];
-    int                          count = 0;
-    uint64_t                     n = size;
-    if (!direction)
-        return true;
-    if (direction <= 2) {
-        src = (const uint8_t*)&value;
-        n = sizeof value;
-        fields[count++] = (uint16_t)direction;
-        memcpy(payload, src, n);
-    } else if (!size) {
-        memcpy(&n, src, 8);
-        if (n > sizeof payload)
-            return false;
-        memcpy(payload, src + 8, n);
-    } else {
-        cell_assert(size <= sizeof payload);
-        count = record_fields(fields, lo, hi, src, size, false);
-        cell_assert(count >= 0);
-        if (table)
-            n = app_pack(table, type, payload, src);
-        else
-            memcpy(payload, src, n);
-    }
-    bool ok = n <= sizeof payload && count <= SYS_MSG_CAPS;
-    for (int i = 0; i < count; ++i) {
+    bool                         ok = arg->size <= SYS_MSG_MAX && arg->count <= SYS_MSG_CAPS;
+    for (int i = 0; i < arg->count; ++i) {
         int64_t  h;
-        uint32_t off = fields[i] & ~7u;
-        memcpy(&h, src + off, 8);
+        uint32_t off = arg->fields[i] & ~7u, kind = arg->fields[i] & 3;
+        memcpy(&h, arg->payload + off, 8);
         if (!ok) {
             cell_assert(app_cap_drop(h));
             continue;
         }
-        int64_t cap = (fields[i] & 3) == 3 ? h : stage(h, fields[i] & 3, &moved[i]);
+        int64_t cap = kind == 3 ? h : stage(h, kind, &moved[i]);
         if (cap <= 0) {
             ok = false;
             continue;
         }
-        memset(payload + off, 0, 8);
+        memset(arg->payload + off, 0, 8);
         caps[request->ncaps++] =
             (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
     }
     /* Bedrock distinguishes an empty byte argument from no argument by
      * the presence of the payload address. */
-    request->payload = (uintptr_t)payload;
-    request->bytes = n;
+    request->payload = (uintptr_t)arg->payload;
+    request->bytes = arg->size;
     request->caps = request->ncaps ? (uintptr_t)caps : 0;
     return ok;
+}
+
+/* A caller that Bedrock started without a selection can name a program the
+ * boot catalog lacks. Init then prepares it and answers with a Program.
+ * Zero leaves the choice to CELL_SPAWN: the entry is there, or the caller
+ * has a selection, whose absences are final. Siblings run during the wait. */
+static int64_t resolve(const uint8_t* code, const uint8_t* boot) {
+    static struct sys_program_key key;
+    memcpy(key.code, code, sizeof key.code);
+    memcpy(key.boot, boot, sizeof key.boot);
+    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, SYS_OBJ_PROGRAM, 0, 0, 0, 0);
+    if (reply <= 0)
+        return 0;
+    cell_msg_recv(reply, 1);
+    hcall_flush(); /* a sibling that only yields rings no doorbell */
+    struct task* me = &tasks[current];
+    me->state = WAIT_PROGRAM;
+    me->child = (uint64_t)reply;
+    ++watchers;
+    dispatch();
+    return me->accepted ? (int64_t)me->word : SYS_E_NO_PROGRAM;
 }
 
 /* Admit once against the prepared set. Only a successful admission
@@ -2371,8 +2633,13 @@ struct optional_cell app_program(
     if (bytes < header || bytes - header > sizeof names || (bytes - header) % SYS_NAMESPACE_NAME
         || metadata[header - 1] || direction == 3)
         fail("spawn: malformed program interface\n");
+    struct argument arg;
+    pack_argument(&arg, value, direction, size, lo, hi, table, type);
+    int64_t resolved = code ? resolve(code, metadata) : 0;
     memset(&request, 0, sizeof request);
-    if (code)
+    if (resolved > 0)
+        request.binary = (uint64_t)resolved;
+    else if (code)
         memcpy(request.key.code, code, 32);
     else
         request.binary = program;
@@ -2386,7 +2653,7 @@ struct optional_cell app_program(
     }
     struct channel* moved[SYS_MSG_CAPS] = { 0 };
     int64_t         h = SYS_E_INVALID;
-    if (prepare_argument(&request, value, direction, size, lo, hi, table, type, moved)
+    if ((!direction || move_argument(&request, &arg, moved)) && resolved >= 0
         && (code || program > 0))
         h = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&request, sizeof request, 0, 0, 0, 0);
     const struct sys_attachment* caps = (const void*)(uintptr_t)request.caps;
@@ -2397,6 +2664,8 @@ struct optional_cell app_program(
         } else if (cell_cap_drop((int64_t)caps[i].handle) < 0)
             fail("spawn: drop refused capability\n");
     }
+    if (resolved > 0 && cell_cap_drop(resolved) < 0)
+        fail("spawn: drop prepared program\n");
     if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL || h == SYS_E_NO_PROGRAM)
         return (struct optional_cell){ 0 };
     return start_result(h, NULL);
@@ -2731,7 +3000,7 @@ static int64_t send_record(
         if (lo == 3 && (int64_t)value <= 0)
             return 0; /* A private queue cannot admit a Memory loan. */
         ch->endpoints = true;
-        if (mode == POST ? try_send(h, value, true) == 1 : app_send(h, value))
+        if (mode == POST ? try_send(h, value, true) == 1 : app_send(h, value, 0))
             return 1;
         if (!app_cap_drop((int64_t)value))
             fail("send: invalid queued endpoint\n");
@@ -2742,7 +3011,7 @@ static int64_t send_record(
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
-        cell_assert(size <= SYS_MSG_MAX || (!lo && !hi && !table && size == ch->size));
+        cell_assert(size <= SYS_MSG_MAX || (!table && size == ch->size));
         if (lo) {
             cell_assert(!table && size == ch->size);
             cell_assert(!ch->endpoints || (ch->lo == lo && ch->hi == hi));
@@ -2792,9 +3061,15 @@ static int64_t send_record(
             retire_ends(ch, src);
         return result;
     }
-    cell_assert(ch && ch->tx && size <= sizeof bytes);
+    cell_assert(ch && ch->tx);
     int count = record_fields(fields, lo, hi, src, size, false);
     cell_assert(count >= 0);
+    if (size > sizeof bytes) { /* only a private channel takes more */
+        cell_assert(!table);
+        if (!select)
+            release_fields(src, fields, count);
+        return 0;
+    }
     struct task* me = &tasks[current];
     for (;;) {
         uint64_t n = size;
@@ -2810,8 +3085,8 @@ static int64_t send_record(
             transferred(&out, false);
             break;
         }
-        int64_t r = cell_msg_send_attached(
-            ch->tx,
+        int64_t r = transmit(
+            ch,
             n ? bytes : NULL,
             (uint32_t)n,
             count ? out.caps : NULL,
@@ -2912,16 +3187,19 @@ int64_t app_send_packed(
     uint64_t             lo,
     uint64_t             hi,
     const struct layout* table,
-    uint32_t             type) {
-    return send_record(BLOCK, h, src, size, lo, hi, table, type);
+    uint32_t             type,
+    int64_t              next) {
+    tasks[current].then = next;
+    return follow(send_record(BLOCK, h, src, size, lo, hi, table, type));
 }
 
 int64_t app_post_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
     return send_record(POST, h, src, size, lo, hi, NULL, 0);
 }
 
-int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
-    return app_send_packed(h, src, size, lo, hi, NULL, 0);
+int64_t app_send_record(
+    int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi, int64_t next) {
+    return app_send_packed(h, src, size, lo, hi, NULL, 0, next);
 }
 
 int64_t app_mail_valid(int64_t h) {
@@ -2988,6 +3266,8 @@ struct packet {
 int64_t app_recv_packet(int64_t h, struct packet* dst) {
     struct channel*  ch = channel_of(h, RX);
     struct sys_event e;
+    if (ch && ch->size) /* sent whole within the cell */
+        return app_fixed_recv(h, dst, sizeof *dst);
     memset(dst, 0, sizeof *dst);
     while (receive(h, &e)) {
         if (ch->duplex && e.size <= SYS_MSG_MAX && e.ncaps <= 1
@@ -3055,11 +3335,11 @@ static int64_t recv_wire(
     uint32_t             type) {
     struct sys_event e;
     uint16_t         fields[MESSAGE_FIELDS];
-    cell_assert(size <= SYS_MSG_MAX);
-    struct channel* ch = channel_of(h, RX);
+    struct channel*  ch = channel_of(h, RX);
     while (receive(h, &e)) {
         if (ch->replica)
             replica_message(&e, size);
+        /* No message is as large as a type over SYS_MSG_MAX. */
         bool valid = table ? e.size >= size : e.size == size;
         int  count = valid ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)
@@ -3115,7 +3395,7 @@ int64_t app_recv_packed(
     uint32_t             type) {
     uint32_t        size = app_holder_size(table, type);
     struct channel* ch = channel_of(h, RX);
-    cell_assert(ch && table && size <= SYS_MSG_MAX);
+    cell_assert(ch && table);
     if (ch->size) {
         cell_assert(!lo && !hi);
         uint64_t data[1 + SYS_MSG_MAX / 8];
@@ -3179,7 +3459,7 @@ int64_t app_recv_sized(int64_t h, void* dst, uint64_t empty) {
 
 /* Message length is authoritative on the wire. Array length
  * belongs to the receiver's own stack, outside the payload. */
-int64_t app_send_bytes(int64_t h, const uint64_t* src) {
+int64_t app_send_bytes(int64_t h, const uint64_t* src, int64_t next) {
     struct channel* ch = channel_of(h, TX);
     if (ch && ch->size == SIZED_SIZE) {
         struct sized msg = { src, 8 + *src };
@@ -3191,7 +3471,7 @@ int64_t app_send_bytes(int64_t h, const uint64_t* src) {
         return 0;
     if (*src > SYS_MSG_MAX)
         return 0;
-    return app_send_packed(h, (const uint8_t*)(src + 1), (uint32_t)*src, 0, 0, NULL, 0);
+    return app_send_packed(h, (const uint8_t*)(src + 1), (uint32_t)*src, 0, 0, NULL, 0, next);
 }
 
 int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
@@ -3232,7 +3512,7 @@ int64_t app_send_array(
         return 0;
     uint64_t packet[1 + SYS_MSG_MAX / 8];
     array_packet(packet, src, stride);
-    return app_send_bytes(h, packet);
+    return app_send_bytes(h, packet, 0);
 }
 
 int64_t app_recv_array(
@@ -3333,7 +3613,6 @@ int64_t app_mail_many(
     static uint8_t bytes[SYS_CHANNEL_DEPTH * SYS_MSG_MAX];
     memcpy(bytes, src, n);
     _Static_assert(SYS_CHANNEL_DEPTH < SYS_RING_SLOT_COUNT, "a batch fits an empty ring");
-    volatile struct sys_ring* ring = (volatile struct sys_ring*)SYS_RING_IPA;
     notices();
     hcall_flush();
     uint32_t first = ring->head;
