@@ -142,9 +142,9 @@ func hostCommand(_ given: [String]) throws {
         guard asked.starts(with: ["garden", "host"]) else { throw Failure("this key runs garden host and nothing else") }
         words = Array(asked.dropFirst(2))
     }
+    if words.first == "boot" { failureExitStatus = 2 }
     // Another client than ours may have sent these, over ssh's own command line.
     for w in words where !plainWord(w) { throw Failure("a word has only letters, digits and ._-/=:,+@") }
-    if words.first == "boot" { failureExitStatus = 2 }
     if words == ["instances"] {
         for info in try instances(held: [:]) where only?.contains(info.name) ?? true { say(info.line) }
         return
