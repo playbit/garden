@@ -93,8 +93,9 @@ def build(src, program, outdir):
     src = os.path.abspath(src)
     os.makedirs(outdir, exist_ok=True)
     tmp = os.path.join(outdir, f"tmp.{os.getpid()}")
-    os.makedirs(tmp, exist_ok=True)
+    slot = take_slot(f"pb{os.getpid()}")  # the compiler's VM counts too
     try:
+        os.makedirs(tmp, exist_ok=True)
         code, out = sh([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", "_build/native",
                         "--tree", src, program + ".main=app.bin"], timeout=180, check=False)
         if code not in (0, 1):
@@ -106,6 +107,7 @@ def build(src, program, outdir):
         return binary
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        release_slot(slot)
 
 
 def reap(name):
@@ -150,7 +152,7 @@ def reap(name):
 
 
 def take_slot(name):
-    """A VM slot: at most SLOTS instances of this benchmark at once. A slot is
+    """A VM slot: at most SLOTS VMs of this benchmark at once. A slot is
     a file its holder keeps locked with flock, which the kernel lets go when
     the holder ends, however it ends. The file names the holder's instance
     until the holder has ended it, so a slot whose holder was killed is
@@ -175,6 +177,12 @@ def take_slot(name):
         if time.time() >= deadline:
             raise BootFailed(f"no VM slot free within {SLOT_WAIT} s: other runs hold all {SLOTS}; try again")
         time.sleep(0.25)
+
+
+def release_slot(fd):
+    """The VM is ended: the slot names none, and closing unlocks it."""
+    os.ftruncate(fd, 0)
+    os.close(fd)
 
 
 class Instance:
@@ -247,9 +255,7 @@ class Instance:
         self.release()
 
     def release(self):
-        # The instance is ended: the slot names none, and closing unlocks it.
-        os.ftruncate(self.slot, 0)
-        os.close(self.slot)
+        release_slot(self.slot)
 
 
 def app_lines(text, cells):

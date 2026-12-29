@@ -14,17 +14,19 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from fcntl import LOCK_EX, flock
 from hashlib import sha256
+from importlib import machinery, util
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 LANG = ROOT / "_build/lang"
 SEED = ROOT / "_build/native/seed"
 COMPILER = SEED / "batch.bin"
+COMPILED = SEED / "batch.ok"  # touched when batch.bin was found the same too
 TRAILER = 140  # struct sys_program, cell/sys.h
 ONE_WRITER = 1  # SYS_BINARY_ONE_WRITER
 
@@ -108,10 +110,12 @@ class Program:
 
 
 def compile_batch(arguments):
-    """The status of tools/native-build.py, which ends its VM when told to end."""
-    with subprocess.Popen([sys.executable, "-B", ROOT / "tools/native-build.py", *arguments]) as child:
-        signal.signal(signal.SIGTERM, lambda *_: child.terminate())
-        return child.wait()
+    """The status of tools/native-build.py, run in this process: its VM ends
+    with the process that started it, also when a caller kills that one."""
+    loader = machinery.SourceFileLoader("native_build", str(ROOT / "tools/native-build.py"))
+    driver = util.module_from_spec(util.spec_from_loader(loader.name, loader))
+    loader.exec_module(driver)
+    return driver.main([str(a) for a in arguments])
 
 
 def run():
@@ -154,7 +158,7 @@ def run():
         if stale and built not in (0, 1):
             raise Failure("the build ended early")
     if failed:
-        newer = [p for p in (ROOT / "src/sys/compiler").rglob("*.g") if p.stat().st_mtime > COMPILER.stat().st_mtime]
+        newer = [p for p in (ROOT / "src/sys/compiler").rglob("*.g") if p.stat().st_mtime > COMPILED.stat().st_mtime]
         if newer:
             print("The native compiler is older than src/sys/compiler: run gmake native-seed", file=sys.stderr)
         print(f"{failed} of {len(programs)} programs were not built", file=sys.stderr)
@@ -166,6 +170,9 @@ def main():
         return run()
     except (Failure, OSError) as error:
         print(f"programs: {error}", file=sys.stderr)
+        return 2
+    except Exception:  # a defect here must not read as status 1, a refused program
+        traceback.print_exc()
         return 2
 
 
