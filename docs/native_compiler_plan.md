@@ -40,6 +40,51 @@ is the boundary between the VM and image assembly. It takes a source
 tree, selected roots, target inputs and an output directory, and
 returns a binary or a diagnostic per root.
 
+### Shortening the development cycle
+
+**Start now alongside the image switch.** I edit one test, build and
+run it. Another worktree at the same revision can run it without
+starting another compiler. Changing the test recompiles the affected
+roots. A change to Bedrock boots the changed foundation. Keep the
+whole suite available as an explicit build and in CI.
+
+1. **Build what runs.** Separate assembly of the development image
+   from building every test. Both `build` and `initramfs.cpio` currently
+   require all `APP_BINS`, and `build` runs `test-host`. Check both the
+   build trace and the archive. Make the [boot selection](system.md#reusable-boot-media)
+   determine what to include. For a named test include its children,
+   fixtures, assets and grants. Use the existing share for explicit
+   inputs where available. Audit absolute guest paths and prove a sealed
+   run with no share. Avoid a second list of dependencies. Count which
+   targets still generate C, including indirect prerequisites.
+2. **Avoid duplicate compilation.** Try a bounded, private disk cache
+   across trusted worktrees on one machine. Use one build receipt for
+   local and shared hits. Check the root and exact output-affecting
+   inputs, including embedded source identities, direct requirements,
+   compiler, target, ordered SDK objects and runtime. Verify the bytes
+   and expected program metadata on every hit. Publish complete results
+   atomically. A missing, corrupt or evicted entry is a miss. A concurrent
+   reader must never see a partial pair. Try lookups before booting the
+   compiler, then batch just the misses. Always run the requested tests.
+3. **Bound concurrent work.** Compare one and two large builds per Mac
+   under a shared CPU and memory budget. Include nested makes, VM workers
+   and simulation processes. Start with limits in the outer runner and
+   distribute batches over available machines. Measure time waiting as
+   well as throughput. Defer a scheduler, new service or LTO conversion.
+4. **Run the same batch [on a hosted Garden](machines_plan.md#hosted-garden-for-development).**
+   Supply frozen inputs and collect per-root outputs and diagnostics.
+   Keep separate scratch state per job. Check the selected compiler,
+   target and returned bytes. A development receipt or a remote digest
+   alone cannot authorize [installed publication](source-build.md#compiling-without-a-linux-service).
+   Require a clean offline build with the cache empty and no host service.
+
+Compare clean, unchanged, second-worktree and single-edit runs with
+the [local baseline](measurements/hosted-builds.md). Count generated
+C files, compiler jobs, VM boots, image bytes, peak memory, CPU and
+elapsed time to the test result. Require zero program compilations on
+a fully reusable build. Exercise simultaneous publishers, interrupted
+writes, stale inputs, a changed toolchain and a deliberately bad result.
+
 ### 1. Check without emitting
 
 Done. [`prepare_program`](../lang/run.c) makes every check of a program
@@ -74,7 +119,7 @@ and survives a failed job. The table there records
 ### 3. Switch ordinary image programs
 
 Build with the [batch driver](../tools/native-build.py). It supplies the
-same frozen records and target inputs to the same compiler code as an
+same source records and target inputs to the same compiler code as an
 installed build. Keep the existing program names,
 dependency files, binary metadata, direct child selection, assets and
 grant checks. Regenerate manifests from the actual outputs. Test an
@@ -203,7 +248,8 @@ the Mac runner. The web runs use the browser test image with web
 companion binaries. Chromium separately builds and runs Hello.
 See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
-The host still imports the graph. The [raw frontend
+These suites still import the graph on the host. The [batch
+build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 219 check reports,
 144 accepted build inputs and 261 rejections, including diagnostic
@@ -818,9 +864,10 @@ If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
-Keep [source preparation](source-build.md#preparing-source-in-g)
-separate. A C importer and C runtime objects can remain while the
-compiler builds itself without G-to-C translation.
+An image built from this checkout [prepares source in G](source-build.md#preparing-source-in-g).
+The pinned seed will too, once its pin advances past that change.
+C runtime objects can remain while the compiler builds itself without
+G-to-C translation.
 
 #### Qualifying a compiler
 
