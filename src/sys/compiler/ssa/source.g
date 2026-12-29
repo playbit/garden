@@ -5725,7 +5725,8 @@ fn clear_omitted f ref Func, s ref Builder, imports ref Imports, tree ref types.
 -- in place and leaves its parent's address on top. Any other value is on
 -- top when the step resumes past the field count, and is copied. An
 -- assignment has dropped the handles of the record that it replaces. That
--- record is cleared whole, since nothing can read it any more.
+-- record is cleared whole, since nothing can read it any more. The extra
+-- word of a record with handles names its construction for retire_fields.
 fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, home int -> str = {
   let resume = tree.nodes.len + 2
   let child = targets[int step.node] == TEMPORARY
@@ -5776,6 +5777,7 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
     s.pending[s.count - 1] = first
     s.ordinals[s.count - 1] = first
     s.origin[s.count - 1] = int head
+    if owns_fields t item then s.extra[s.count - 1] = 0 - int step.node
   } else {
     ordinal = u32 (step.phase - resume)
     ready = ordinal > plain.count
@@ -6625,7 +6627,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if frame.header == 0 then continue
           var keep = locals
           while keep > 0 && frame.saved.slots[keep] == 0 { keep = keep - 1 }
-          if !retire_offers f s imports tree t inferred stack[0..depth] writes true then return "offer cleanup capacity"
+          if !retire_offers f s imports tree t inferred targets stack[0..depth] writes true then return "offer cleanup capacity"
           if !release f s imports tree t locals keep 0 captures then return "drop capacity"
           break
         }
@@ -6746,10 +6748,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
           if representation t want == input.STR && instance.stack_sequence (instance.outer t inferred[int n.a]).kind then depth = instance.save stack depth Step { 0, -3 - int inferred[int n.a] }
           depth = schedule_value t inferred stack depth n.a want
         } else if n.d != 0 && s.path.current != 0 then {
-          let why = leave_inline f s imports tree t stack[0..depth] writes n.d inferred locals captures
+          let why = leave_inline f s imports tree t stack[0..depth] targets writes n.d inferred locals captures
           if why.len != 0 then return why
         } else if s.path.current != 0 then {
-          if !retire_offers f s imports tree t inferred stack[0..depth] writes false then return "offer cleanup capacity"
+          if !retire_offers f s imports tree t inferred targets stack[0..depth] writes false then return "offer cleanup capacity"
           if !return_value f s imports tree t result_addr result_size locals (return_capture tree t n.a output_type) captures then return "return capacity"
           s.path.current = 0
         }
@@ -7466,15 +7468,49 @@ fn release_option f ref Func, s ref Builder, imports ref Imports, t ref types.Ta
   true
 }
 
+-- Drop the handles that an unfinished record has stored when a later
+-- field leaves the construction. Clear the record after that, since a
+-- variable, a buffer or an enclosing record may also own its place. The
+-- operands still waiting to be stored go too. A name keeps its own.
+fn retire_fields f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, node u32 -> bool = {
+  var slot = 0
+  while slot < s.count && s.extra[slot] != 0 - int node { slot = slot + 1 }
+  if slot == s.count then return true
+  let base = s.stack[slot]
+  if !release_value f s imports tree t item base || !aggregate.transfer_bytes f s base 0 (int t.layouts[int item.plain].size) imports.clear imports.move then return false
+  let plain = t.items[int item.plain]
+  var arg = u32 s.origin[slot]
+  var i = s.ordinals[slot]
+  var ordinal = plain.count - boot.count tree arg
+  while arg != 0 {
+    let field = tree.nodes[int arg]
+    ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
+    let id = imports.fields[int (plain.first + ordinal - 1)]
+    let part = instance.outer t id
+    let value = raw_operand tree (if field.kind == parse.Named then field.a else arg)
+    arg = field.next
+    if stack_record t part then continue
+    i = i + 1
+    if tree.nodes[int value].kind == parse.Name then continue
+    if handle_role part != 0 || part.kind == types.Task then {
+      put s s.stack[i - 1]
+      if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
+    } else if int id < t.layouts.len && t.layouts[int id].flags & placement.HANDLE != 0 && !release_value f s imports tree t part s.stack[i - 1] then return false
+  }
+  true
+}
+
 -- Registration takes ownership of the offers. Until then a return
 -- or loop escape from a later operand must retire the earlier ones.
+-- A record that is being built must give up its fields then too.
 -- An escape inside a nested loop keeps the outer select alive.
-fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, stack slice Step, prepared slice u32, loop_exit bool -> bool = {
+fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack slice Step, prepared slice u32, loop_exit bool -> bool = {
   for i in 0..stack.len {
     let step = stack[stack.len - i - 1]
     if step.node == 0 || step.phase <= 0 then continue
     let n = tree.nodes[int step.node]
     if loop_exit && (n.kind == parse.Loop || n.kind == parse.While || n.kind == parse.For) then break
+    if n.kind == parse.Construct && step.phase > tree.nodes.len && !retire_fields f s imports tree t (instance.outer t inferred[int step.node]) targets step.node then return false
     if n.kind != parse.Select || step.phase != 1 then continue
     var id = n.a
     var pending = arr input.PARAMETERS int
@@ -7504,10 +7540,10 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
 
 -- A plain return leaves the innermost expansion. A named return
 -- can cross several expansions to reach the enclosing function.
-fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, stack slice Step, writes slice u32, id u32, inferred slice u32, locals int, captures ref arr SLOTS bool -> str = {
+fn leave_inline f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, stack slice Step, targets slice u32, writes slice u32, id u32, inferred slice u32, locals int, captures ref arr SLOTS bool -> str = {
   var limit = stack.len
   while limit > 0 && stack[limit - 1].node != id { limit = limit - 1 }
-  if limit == 0 || !retire_offers f s imports tree t inferred stack[limit..stack.len] writes false then return "inline offer cleanup"
+  if limit == 0 || !retire_offers f s imports tree t inferred targets stack[limit..stack.len] writes false then return "inline offer cleanup"
   for i in 0..s.top {
     let frame = ref s.frames[s.top - i - 1]
     if !frame.inlined || frame.index != int id then continue

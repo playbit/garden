@@ -2516,6 +2516,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("rebuilt_records", Path("tests/compiler/rebuilt_records.g").read_text()),
+        ("left_records", Path("tests/compiler/left_records.g").read_text()),
         ("sized_order", 'type E = rec id u16, body arr byte\n'
                         'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
                         'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
@@ -2786,6 +2787,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
+                          "left_records": b"closed " * 18 + b"loop 20000\n",
                           "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
                                               b"grown to 104 ending 99, emptied to 0\n"
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
