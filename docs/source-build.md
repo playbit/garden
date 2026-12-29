@@ -54,10 +54,10 @@ sequenceDiagram
     S->>I: Job with frozen input and reply writer
     I->>C: Start approved Program with that job
     I-->>S: Cell handle
-    C-->>S: Read-only Memory or diagnostic
-    S->>S: Check completion, bytes and requirements
+    C-->>S: Length and Memory or diagnostic
+    S->>S: Check completion, frozen bytes and requirements
     Note over S,I: Stop on failure or diagnostic
-    S-->>I: Checked result and direct edges
+    S-->>I: Read access to same Memory, length and direct edges
     I->>I: Independently verify, authenticate and publish
   else Miss without compiler
     I->>I: Report unavailable build
@@ -90,6 +90,15 @@ or invalidate an independently retained boot selection.
 **Result.** Source and init read the compiler's one Memory
 [in place](#the-private-compiler-endpoint). Init verifies the bytes it
 admits and commits its own copy.
+
+**Experiment after transfer.** A capability transfer leaves the charge
+with its owner. [Program admission](../bedrock/program.c) checks ownership
+and absence of writers. Try letting init allocate the output, keep read
+access and supply the compiler the sole writer. After successful checks,
+can init use the frozen output for the first launch without reading it
+back from storage? Compare with a right-sized copy for small binaries.
+Avoid retaining a maximum-sized buffer per live program. Preserve cold
+launch after eviction and restart. Defer a new ownership operation.
 
 ## The private compiler endpoint
 
