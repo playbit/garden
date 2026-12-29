@@ -5,7 +5,7 @@ QUIC_PROVIDER ?= $(B)/apps/quicprovider.g.bin
 QUIC_MAC ?=
 QUIC_HOST ?= $(shell ipconfig getifaddr en0)
 .PHONY: quic-echo quic-echo-client
-quic-echo: $(QUIC_PROVIDER)
+quic-echo: $(QUIC_PROVIDER) $(B)/offline-network.cpio
 	go -C tests/quic/peer build -mod=readonly -o ../../../$(B)/quic-peer .
 	$(B)/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
 

@@ -24,9 +24,11 @@ kind of machine.
 
 ```mermaid
 flowchart TD
-    Seed["Pinned seed compiler and minimal boot files"] --> VM["Garden build VM"]
-    VM -->|start| G["G compiler cell"]
-    Installed["Working Garden on hardware"] -->|start locally| G
+    Seed["Pinned native batch.main"] --> VM["Minimal Garden VM"]
+    VM -->|build batch.main| G["Current G compiler"]
+    Installed["Working Garden on hardware"] -->|build compile_job| G
+    Source["Compiler source and build inputs"] --> VM
+    Source --> Installed
     Inputs["Frozen source, target, runtime and ordered objects"] --> G
     G -->|binary or diagnostics| B["Build caller"]
     B -->|verified program and direct requirements| Image["Assemble image"]
@@ -66,6 +68,8 @@ Never install a binary just because a compiler returned it.
 without a previous image, application, cache or personal store. One VM
 compiles a batch from one tree and survives a failed job. The table
 there records [what still uses C](source-build.md#what-the-seed-is-made-of).
+Next, [retain a native seed](#a-native-compiler-seed) so a fresh build
+does not have to generate C for the compiler.
 
 ### 3. Keep image programs native
 
@@ -78,12 +82,19 @@ lowering in the change that first uses it in a program.
 
 These still emit C. Keep each until its replacement lands:
 
-| Consumer | Why |
-|---|---|
-| [Seed compiler](../lang/native/native.mk) in Source and in the build VM | The first compiler has to come from something other than itself. |
-| [Host language suite](../lang/test.sh) and [native comparison suites](../tests/compiler/) | They hold the two compilers against each other. |
-| [Signed comparison compiler](source-build.md#linux-service-and-llvm-control) | Source's control for a build by another backend. |
-| [Replica explorer](../tests/sim/replica_cell.c) | It runs the filesystem's code on the Mac, outside a cell. |
+| Consumer | What it needs | Owner | Goes when |
+|---|---|---|---|
+| [Batch compiler](../tools/compiler/seed.mk) in the build VM | A first compiler, `batch.main` | Bootstrap | A [pinned native seed](#a-native-compiler-seed) builds it |
+| [Compiler driver](../lang/native/native.mk) linked into Source | `sys.compiler.guest.compile_job` | Worker extraction | The worker is [a program of its own](source-build.md#selecting-the-compiler), built from the compiler's sources before `sys.platform` |
+| [Test drivers of the compiler](../tests/compiler/source.mk) | `tests.compiler.guest.main` linked into a test copy of Source | Worker extraction | The tests start the extracted worker |
+| [Signed comparison compiler](source-build.md#linux-service-and-llvm-control), its [cache test](../tests/build-cache.py) and [parity test](../tests/compiler-parity.py) | C and Clang inside Garden | Compiler qualification | The native cache and grants pass the same cases without a control |
+| [Native comparison suites](../tests/compiler/) | C's output as the expected result | Compiler qualification | Each case states what it prints. A case then needs no second compiler |
+| [Host language suite](../lang/test.sh), [source test](../tests/sourceof.py) and [entry refusals](../tests/entry.py) | Emitted C that Clang accepts | Compiler qualification | The cases run on native G, and refusals come from `lang check` |
+| [Replica explorer](../tests/sim/replica_cell.c) | The filesystem's code on the Mac, outside a cell | Simulation | It explores in a cell, or a host build of native G exists |
+| Studies whose results are recorded: [entry-bench](../tests/entry-bench.py), [executable pages](../tools/executable-pages/), [scene compatibility](../tools/scene-compat/), [scene payload](../tools/scene-payload/), [checked scalars](../tools/checked-scalars/), [typed palette](../tools/typed-palette/), [icons](../tools/icon-study/), [UI data](../tools/ui-assets/measure.py) | Emitted C to measure | Image migration | The next change after the switch deletes them. Their measurement entries stay and name the last commit that has the tool |
+
+With the last of these the emitter goes too, as
+[listed below](#retiring-the-remaining-c-backend).
 
 ### 4. Account for coroutine memory
 
@@ -94,20 +105,23 @@ initialization and scrubbed calls. Use the [native stack and context
 switch](../lang/native/coro.c) for waiting. Avoid a new C state machine
 or a second stackful implementation.
 
-Measure [the compiler's stack bound](../src/sys/compiler/program.g),
-the bytes used at peak, pool pages retained after tasks end and
-switch cost. Separate machine stacks from [data stacks](stacks.md).
-Compare the current program-wide size with per-root requirements for
-Home, the filesystem, networking, the compiler and a mix of one deep
-task and many small ones. Include fixed arguments, results, runtime
-headroom and reuse across task generations. Change allocation only
-if the measurements justify it and the bound still holds.
+[The compiler](../src/sys/compiler/program.g) sizes the stack of each
+spawned function: the frames of its deepest call chain, its fixed
+arguments and result, and a reserve for the runtime. The build
+[computes the runtime's deepest chain](../tools/native-stack.py) from its
+objects and stops if the reserve is smaller. A stack is kept for the next
+coroutine of its size until the cell ends. Machine stacks are separate
+from [data stacks](stacks.md). [Measured use](measurements/coroutine-machine-stacks.md)
+covers Home, the filesystem, networking, the compiler and a mix of one
+deep coroutine and many small ones.
 
 ### Retiring the remaining C backend
 
-Track the last consumers separately. Replace the seed through the
-native rebuild and recovery work. Move or retire host fixtures with
-their coverage intact. When the last control and bootstrap users are
+Remove the two compiler bootstrap paths independently. Replace the
+[C-built batch program](#a-native-compiler-seed) and
+[the compiler linked into Source](source-build.md#selecting-the-compiler).
+Move or retire host fixtures with their coverage intact.
+When the last control and bootstrap users are
 gone, delete the G-to-C emitter, inline suspension expansion, generated
 frames, resume switches, per-root free lists and duplicate scheduler.
 Keep unrelated C applications and foundation objects on their existing
@@ -737,6 +751,65 @@ record physical Pi results when available.
 
 ### N8. Rebuild in G and retire the worker
 
+I edit the register allocator, build the compiler and try it on Home.
+I can compare the generated code before choosing **Use this compiler**
+on this installation. If the change breaks compilation I can return to
+my working compiler offline, with the edit intact.
+
+#### A native compiler seed
+
+Keep a working [prepared program](system.md#prepared-programs) while
+building its replacement. The first external seed is the native
+[`batch.main`](../tools/compiler/batch.g) that the
+[minimal VM test](../tests/compiler/batch.py) already builds and boots.
+It owns the peer port and starts isolated jobs. Installed Garden starts
+[`sys.compiler.guest.compile_job`](../src/sys/compiler/guest.g) directly
+after [extracting it from Source](source-build.md#selecting-the-compiler).
+These entries share the compiler and frozen input. Their boot arguments
+differ. The installed worker alone cannot serve the batch port.
+
+1. **Retain a seed.** Produce the first native batch executable with the
+   working build. Pin the approved executable digest, source revision,
+   build inputs and compatible execution environment in the checkout.
+   Keep the bytes locally, include them in offline distributions or fetch
+   the exact artifact from an approved release. Verify before use. Missing,
+   incompatible or mismatched inputs fail explicitly. Keep the build
+   history so another builder can reproduce the release. Matching
+   rebuilds demonstrate consistency. Approval of the initial seed is
+   a separate decision.
+2. **Build the checkout's compiler.** Boot the pinned executable as
+   `/batch`. Give it just the compiler and batch sources from
+   [the seed recipe](../tools/compiler/seed.mk) and the inputs for a
+   compiler that runs in this VM. Assemble the resulting executable into
+   the working VM. Keep the batch driver's interface and its recovery
+   behavior. Delete generation of `batch.c`, its object and its Clang
+   and LLD steps. Prove a cold build with G-to-C emission unavailable,
+   then repeat offline with only the pinned inputs. Test a missing
+   seed, a wrong digest and an incompatible execution environment.
+3. **Use the result.** Build the installed worker from its own closure
+   before generating `sys.platform`. Build image programs for their
+   chosen target. A Mac VM can build the web profile. Keep the seed's
+   execution requirements separate from those target inputs. Reuse
+   verified results for unchanged inputs. Editing Home alone should
+   rebuild neither compiler. Use the existing executable selection,
+   cache and recovery mechanisms. Keep stage numbers in tests.
+
+One build suffices to try a changed compiler. Reserve the repeated
+rebuilds below for qualification. Advance the pin deliberately. For
+a new syntax, teach the compiler to read it while writing the change
+in the old syntax. Qualify that compiler before using the syntax in
+the compiler itself. Do the same for incompatible reader, job or
+target changes, retaining an intermediate build when needed. If the
+new foundation cannot run the seed, use a retained compatible
+[foundation](machines_plan.md#upgrading-a-foundation) to build across
+the change. Exercise rollback before retiring the old inputs.
+
+Keep [source preparation](source-build.md#preparing-source-in-g)
+separate. A C importer and C runtime objects can remain while the
+compiler builds itself without G-to-C translation.
+
+#### Qualifying a compiler
+
 Run the same rebuild experiment twice. At N8.0 the C checker supplies
 the compiler's checked functions once. At N8.6 each native rebuild
 starts from the same immutable G source and performs every check itself.
@@ -905,14 +978,16 @@ Inventory the remaining C and assembly support objects separately.
 
 #### N8.6. Rebuild the compiler from source
 
-Use the working compiler to build the complete G compiler. Repeat the
-N8.0 experiment from its frozen source closure. Include the reader,
+Exercise both native entries with the
+[rebuild and replacement cases](measurements/compiler-replacement.md).
+Repeat the N8.0 experiment from each frozen source closure. Include the reader,
 checker and all analyses in every rebuild. Change one compiler function
 and repeat with a test that observes the change, for example a different
 instruction sequence for a constant with the same computed value.
 
 **Pass when** for each revision compilers 2 and 3 have identical complete
-executable bytes. Each stage passes the same language and execution
+executable bytes. Check the batch and installed entries against their
+own previous builds. Each stage passes the same language and execution
 suite with matching diagnostics. Verify the expected change in generated
 code and restore the original inputs to reproduce the original bytes.
 Publish build traces, stage sizes, times and memory peaks.

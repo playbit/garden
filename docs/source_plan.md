@@ -616,6 +616,10 @@ First installation uses management.
    that personal source and drafts survive.
    Keep the foundation and [compiler grants](source-build.md#the-private-compiler-endpoint)
    compatible for this test. Retain the reviewed source revision for Show Source.
+   Once [the compiler is separate](source-build.md#selecting-the-compiler),
+   evict disposable builds and restart offline. Build a draft, try a broken
+   compiler, return to the working one and reopen the draft. Preserve
+   the installed root and its prepared children throughout.
 3. **Run from that desktop.** [The Home walkthrough](running.md#running-a-draft-in-home)
    changes `sys.home.frame.BAR` on a confirmed G desktop. Home commits
    the edit and requests local review. After the operator approves and

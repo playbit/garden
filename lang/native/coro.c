@@ -1,6 +1,7 @@
 /* N6. A cooperative scheduler for G programs. Main uses
- * the fixed native stack. Each other slot keeps one pool run
- * across generations. Only positive capabilities go to Bedrock. */
+ * the fixed native stack. Every other task runs on a pool run of its
+ * function's size, kept for later tasks. Only positive capabilities
+ * go to Bedrock. */
 #include "cell/cell.h"
 #include "cell/kvr.h"
 #include "lang/co.h"
@@ -56,7 +57,7 @@ struct task {
     struct context       regs;
     uintptr_t            top;
     const char*          child_name;
-    uint32_t             generation, next;
+    uint32_t             generation, next, stack;
     uint64_t             kept, slots; /* data stacks of its arguments, and of its result */
     int64_t              result_stride;
     const struct layout* holder;
@@ -486,6 +487,14 @@ static const uint64_t* task_result(const struct task* t) {
     return (const uint64_t*)(t->top - ((width + 15) & ~(size_t)15));
 }
 
+/* The compiler sizes each coroutine's stack for the function it runs. A
+ * finished one's run of pages waits here, by its number of pages, for the
+ * next of that size. So a cell has as many runs of a size as it had such
+ * coroutines at once. The link lies in the STACK_LINK bytes at top
+ * (program.g), above frames and results. */
+enum { STACK_LINK = 16 };
+static uintptr_t spare[SYS_STACK_SIZE / SYS_PAGE_SIZE + 1];
+
 static void finish_task(struct task* t) {
     /* A successful await transferred these handles. A dropped task
      * retains them, whether cancellation came before or after DONE. */
@@ -506,10 +515,15 @@ static void finish_task(struct task* t) {
     app_stack_give(t->slots);
     t->slots = 0;
     t->state = FREE;
+    uintptr_t* first = &spare[t->stack / SYS_PAGE_SIZE];
+    *(uintptr_t*)t->top = *first;
+    *first = t->top;
 }
 
-/* The compiler sizes every slot for this program's deepest task. */
-static uint32_t task_bytes;
+/* The lowest byte of the stack below top. */
+static uintptr_t stack_bottom(const struct task* t) {
+    return t->top + STACK_LINK - t->stack;
+}
 
 uint8_t app_private_scrub(uint8_t (*body)(void*), void* args, uintptr_t bottom, uintptr_t top);
 
@@ -520,18 +534,16 @@ uint8_t app_scrub_call(uint8_t (*body)(void*), void* args) {
     if (current == 1)
         return cell_scrub_call(body, args);
     cell_assert(current > 1 && current <= CO_FRAMES_MAX);
-    uintptr_t top = tasks[current].top;
-    cell_assert(task_bytes && top >= task_bytes);
-    return app_private_scrub(body, args, top - task_bytes, top);
+    return app_private_scrub(body, args, stack_bottom(&tasks[current]), tasks[current].top);
 }
 
 /* Large fixed results and fixed arguments share the initial stack
  * prefix, charged alongside the longest call path. Result strides
  * below -8192 encode sizes outside the -64-type range of holders. */
 static uintptr_t reserve_fixed(struct task* t, size_t bytes) {
-    cell_assert(bytes && bytes <= task_bytes);
+    cell_assert(bytes && bytes <= t->stack);
     uintptr_t sp = t->regs.sp - ((bytes + 15) & ~(size_t)15);
-    cell_assert(sp >= t->top - task_bytes);
+    cell_assert(sp >= stack_bottom(t));
     t->regs.sp = sp;
     return sp;
 }
@@ -543,9 +555,7 @@ int64_t app_coro_spawn(
     uint32_t            width,
     uint32_t            bytes,
     uint64_t            first) {
-    cell_assert(bytes >= 64 * 1024 && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
-    cell_assert(!task_bytes || task_bytes == bytes);
-    task_bytes = bytes;
+    cell_assert(bytes && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
     cell_assert(stride < 0 ? width && width <= bytes : !width && (!owners || !stride));
     if (owners) {
         cell_assert(owners->count && owners->count <= 64);
@@ -561,16 +571,22 @@ int64_t app_coro_spawn(
     if (id > CO_FRAMES_MAX)
         fail("coroutines: more than G_COROUTINES_MAX live at once\n");
     struct task* t = &tasks[id];
-    uintptr_t    top = t->top;
-    if (!top) {
+    uintptr_t*   idle = &spare[bytes / SYS_PAGE_SIZE];
+    uintptr_t    top = *idle;
+    if (top)
+        *idle = *(uintptr_t*)top;
+    else {
         void* base = cell_pool_run(bytes / SYS_PAGE_SIZE);
         if (!base)
             fail("coroutines: no RAM for a frame of coro\n");
-        top = (uintptr_t)base + bytes;
+        top = (uintptr_t)base + bytes - STACK_LINK;
     }
     cell_assert(t->generation != UINT32_MAX);
     *t = (struct task){
-        .generation = t->generation + 1, .top = top, .canceled = tasks[current].canceled
+        .generation = t->generation + 1,
+        .top = top,
+        .stack = bytes,
+        .canceled = tasks[current].canceled
     };
     t->result_stride = stride;
     t->regs.sp = top;
@@ -608,7 +624,7 @@ void app_coro_arg(
         return;
     }
     if (stride < 0) {
-        cell_assert(stride >= -(int64_t)task_bytes);
+        cell_assert(stride >= -(int64_t)t->stack);
         uintptr_t sp = reserve_fixed(t, (size_t)-stride);
         memcpy((void*)sp, (const void*)(uintptr_t)value, (size_t)-stride);
         t->regs.x[index + 1] = sp;

@@ -257,6 +257,55 @@ the seed built through C. Run
 [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check that
 along with faults, hangs, refusals and a killed VM.
 
+## Selecting the compiler
+
+**Target for installed builds.** Retain the approved executable for
+`sys.compiler.guest.compile_job` and its direct requirements as an
+ordinary [prepared program](system.md#prepared-programs). Supply it
+to Source at startup. A miss starts that exact child, including the
+first build offline after eviction. Starting it cannot require a
+further compilation. The [self-rebuild](measurements/compiler-replacement.md)
+exercised this entry with a fixture selection.
+
+Keep the [existing request and reply](../apps/source_native.h). Grant
+only read-only input and a reply writer, with isolated, disposable
+scratch space. Verify that repeated jobs neither inherit Source's Spaces
+nor accumulate named storage. Keep all publication, deadline, admission
+and child-exit checks with the caller. A trial compiler can produce
+results for inspection without publishing to the trusted cache.
+
+Remove the [generated driver](../lang/native/native.mk), its symbol
+renaming and trailer removal, the link into Source and the compiler's
+special fork dispatch. Preserve the separate review child. Leave the
+startup service in place until its authentication and recovery duties
+have a qualified replacement.
+
+**Before extracting the worker**, bind its exact approved selection
+to both the build grant and toolchain identity. Today the Source digest
+covers the embedded compiler. Init and Source must agree on what
+actually ran. Keep target, runtime, ordered objects, options and any
+preparation inputs that affect output covered. Reject a substituted
+worker. Check a miss on change, reuse on an identical build and
+rollback after a failed trial. Keep the Source digest until independent
+admission and cache validity across Source changes are demonstrated.
+
+## Preparing source in G
+
+**Separate experiment.** Today [freeze](../tools/compiler/freeze.c)
+imports a tree into a temporary graph and writes each requested closure.
+Try the [G reader](../tests/compiler/frontend.py) on the same immutable
+directory. Start with the compiler tree. Compare the existing record
+bytes, root identities, dependencies, assets and diagnostics, then
+exercise the full tree, including unused definitions and malformed
+input. A successful build from one closure cannot establish whole-tree
+parity.
+
+Use the same records for an external checkout and a retained project
+revision. Show how the first directory reaches the reader without
+needing to compile that reader first. Remove the temporary graph and
+host importer from this path only after equivalence and a working cold
+start. Keep mutable editing and independent admission separate.
+
 ## From Clicker to an executable
 
 In a disposable instance, `garden src hash main tests.clicker.main`
