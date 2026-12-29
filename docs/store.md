@@ -1368,8 +1368,8 @@ The marks are read once, as the journal is replayed. One that can't be read
 fails the mount, as a record does.
 
 Marks don't make a copied disk a second device. If two copies both retry the
-request that makes a file, they also choose one File ID, and each refuses the
-other's birth. A copy needs a File ID range of its own.
+request that makes a file, they can also choose one File ID, and each then
+refuses the other's birth. A copy needs a File ID range of its own.
 
 Admission of a peer's record and replay don't look at request IDs. An earlier
 service doesn't read the marks and refuses to mount a journal in which two
