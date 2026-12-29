@@ -34,6 +34,10 @@ at = sys.argv.index("--")
 options, host, words = sys.argv[1:at], sys.argv[at + 1], sys.argv[at + 2:]
 login, tree, name = {login!r}, {tree!r}, {name!r}
 open({log!r}, "a").write(" ".join([host, *words]) + "\\n")
+if host == "drops":  # takes one request and is gone
+    os.write(1, bytes([200, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]))
+    os.read(0, 1)
+    sys.exit(255)
 if host == "stranger":
     options, host = options + ["-F", "/dev/null", "-o", "IdentitiesOnly=yes", "-i", {key!r}, "-o", "IdentityAgent=none"], login
 elif host in ("studio", "guest"):
@@ -116,7 +120,7 @@ class Trial:
 
     def lifecycle(self):
         there = f"studio/{self.name}"
-        assert f"{there}: stopped" in self.client("instances", "studio")
+        assert f"{there}: no pid file" in self.client("instances", "studio")
         assert "is up as pid" in self.client("boot", "-n", there, timeout=170)
         assert re.search(rf"{there}: pid \d+, running; pong", self.client("instances", "studio"))
         assert "is running" in self.client("boot", "-n", there, ok=False)
@@ -124,7 +128,7 @@ class Trial:
         assert "hello from cell" in self.client("console", "-n", there, "-l", "60")
         self.run_exact("remote.visit.main", 1)
         self.client("halt", "-n", there)
-        assert f"{there}: stopped" in self.client("instances", "studio")
+        assert f"{there}: no pid file" in self.client("instances", "studio")
         assert "not running" in self.client("cells", "-n", there, ok=False)
         self.client("boot", "-n", there, timeout=170)
         self.run_exact("remote.visit.main", 2)
@@ -209,6 +213,17 @@ class Trial:
                 no(command, "-n", f"guest/{other}", says=f"this key may not manage {other}")
         shell = subprocess.run([self.tmp / "bin/ssh", "--", "guest", "id"], env=self.env, capture_output=True, text=True)
         assert shell.returncode != 0 and "uid" not in shell.stdout and "nothing else" in shell.stderr, shell
+        # Words that no garden sent: a tab would divide one on the kernel's command line.
+        for words in (f"boot {name} system={self.root}\tframes=3", f"boot {name} system=abc"):
+            raw = subprocess.run([self.tmp / "bin/ssh", "--", "guest", "garden", "host", words], env=self.env,
+                                 capture_output=True, text=True)
+            assert raw.returncode == 2 and ("a word has only" in raw.stderr or "all 64 digits" in raw.stderr), raw
+        # A request that was sent and never answered, not even with STARTED.
+        no("run", "-n", f"drops/{name}", "-w", "10", "tests.hello.main", says="ended before the DONE for the start; its outcome is unknown")
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "garden_console", "arguments": {"instance": f"studio/{unknown}"}}}
+        said = subprocess.run([self.garden, "mcp"], env=self.env, input=json.dumps(call) + "\n", capture_output=True, text=True, timeout=40).stdout
+        assert json.loads(said)["result"]["isError"], said
         if self.login:
             no("cells", "-n", f"stranger/{name}", says="Permission denied")
 
@@ -222,7 +237,7 @@ class Trial:
         assert f"{there}: pid" in (listed := self.client("instances", "studio")) and "the gateway does not answer" in listed, listed
         assert "cut=1" in self.client("halt", "-n", there, ok=False)
         assert "power cut, not halted" in self.client("halt", "-n", there, "cut=1")
-        assert f"{there}: stopped" in self.client("instances", "studio")
+        assert f"{there}: no pid file" in self.client("instances", "studio")
 
     def clean(self):
         for name in (self.name, self.bare):

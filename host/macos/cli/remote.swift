@@ -107,8 +107,7 @@ func connectRemote(_ host: String, _ name: String) throws -> Int32 {
     let (p, errors) = try startHost(host, ["connect", name], input: far, output: far)
     try far.close()
     guard let first = readExactly(pair[0], opened.count, timeoutMs: 30_000, until: .max) else {
-        if p.isRunning { usleep(200_000) } // its end follows the end of its output
-        if p.isRunning {
+        if !streamEnded(pair[0]) {
             p.terminate()
             throw Failure("\(host) did not open a connection to \(name) within 30 s")
         }
@@ -130,8 +129,9 @@ private let opened = le32(AGENT_WAITING) + le32(4) + le32(0)
 
 // garden host <request>, or, as the forced command of a key in
 // authorized_keys, garden host only <name>...: then the request is the one
-// sshd puts in SSH_ORIGINAL_COMMAND and the key reaches those instances
-// alone. A name that is not among them is refused in the same words whether
+// sshd puts in SSH_ORIGINAL_COMMAND and names those instances alone. That
+// keeps a key to its names, not in a sandbox: the agent port can replace the
+// system, which has the checkout as a writable share (docs/m6.md 7). A name that is not among them is refused in the same words whether
 // the instance exists or not.
 func hostCommand(_ given: [String]) throws {
     var words = given
@@ -142,6 +142,8 @@ func hostCommand(_ given: [String]) throws {
         guard asked.starts(with: ["garden", "host"]) else { throw Failure("this key runs garden host and nothing else") }
         words = Array(asked.dropFirst(2))
     }
+    // Another client than ours may have sent these, over ssh's own command line.
+    for w in words where !plainWord(w) { throw Failure("a word has only letters, digits and ._-/=:,+@") }
     if words.first == "boot" { failureExitStatus = 2 }
     if words == ["instances"] {
         for info in try instances(held: [:]) where only?.contains(info.name) ?? true { say(info.line) }
@@ -152,16 +154,20 @@ func hostCommand(_ given: [String]) throws {
     if let only, !only.contains(name) { throw Failure("this key may not manage \(name)") }
     let instance = try Instance(name)
     guard instance.host == nil else { throw Failure("\(name) is on another machine still: name its host") }
-    guard standalone || FileManager.default.fileExists(atPath: instance.storePath) else {
-        throw Failure("there is no instance \(name) here")
-    }
+    guard standalone || instanceNames().contains(name) else { throw Failure("there is no instance \(name) here") }
     switch words[0] {
     case "boot":
         // The system is the one the instance's boot space holds. A line of
         // binaries reads this machine's files, and is for a command here.
+        guard standalone || FileManager.default.fileExists(atPath: instance.storePath) else {
+            throw Failure("\(name) has no store of its own to boot from")
+        }
         var spec = try bootSpec(more)
         guard spec.binaries.isEmpty, !spec.console, spec.options.allSatisfy({ $0.hasPrefix("system=") }) else {
             throw Failure("a boot from another machine takes system=<root> and how to run it, not binaries or their options")
+        }
+        for root in spec.options where (try? parseHash(String(root.dropFirst(7)))) == nil {
+            throw Failure("\(root): system=<root>, all 64 digits of its hash")
         }
         // Whoever asks is not at this display: a window is by request.
         if !standalone && spec.size == nil && !spec.background { spec.offscreen = true }
@@ -169,7 +175,7 @@ func hostCommand(_ given: [String]) throws {
     case "halt": try haltAndSay(instance, more)
     case "console":
         guard more.count == 1, let n = Int(more[0]), n > 0 else { throw Failure("garden host console <name> <lines>") }
-        for line in consoleTail(instance, n) { say(line) }
+        for line in try console(instance, n) { say(line) }
     case "connect":
         guard more.isEmpty else { throw Failure("garden host connect <name>") }
         try carry(instance)

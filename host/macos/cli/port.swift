@@ -433,10 +433,10 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
         var wait = 10000 + othersMs
         if let d = deadline {
             let now = portNow()
-            if now >= d { throw Failure("no DONE from \(c.instance.name) within \(wholeMs! / 1000) s of the request", lost: true) }
+            if now >= d { throw unanswered(c, "the request", wholeMs! / 1000) }
             wait = min(wait, Int((d - now) / 1_000_000) + 1)
         }
-        guard let r = try recvRecord(c, timeoutMs: wait) else { throw Failure("no DONE from \(c.instance.name) within \((10000 + othersMs) / 1000) s", lost: true) }
+        guard let r = try recvRecord(c, timeoutMs: wait) else { throw unanswered(c, "the request", wait / 1000) }
         switch r.type {
         case AGENT_COMPLETED where type == AGENT_TREE && c.completion == nil: c.completion = r.payload
         case AGENT_DONE:
@@ -446,6 +446,19 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
         default: records.append(r)
         }
     }
+}
+
+// A request with no answer: over another machine's connection the end of the
+// stream is as likely as silence, and either way it may have been taken.
+func unanswered(_ c: Connection, _ what: String, _ seconds: Int) -> Failure {
+    let how = streamEnded(c.fd) ? "the connection to \(c.instance.name) ended before the DONE for \(what)"
+        : "no DONE from \(c.instance.name) for \(what) within \(seconds) s"
+    return Failure(how + "; its outcome is unknown", lost: true)
+}
+
+func streamEnded(_ fd: Int32) -> Bool {
+    var byte: UInt8 = 0
+    return recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
 }
 
 func waitCompleted(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64, name: String) throws -> Completion? {
@@ -503,11 +516,13 @@ func alive(_ pid: pid_t) -> Bool {
     return fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != Int16(F_UNLCK) && lock.l_pid == pid
 }
 
+// The console beside another failure's message: what kept it away is a line.
 func consoleTail(_ instance: Instance, _ n: Int) -> [String] {
-    if let host = instance.host {
-        do { return try askHost(host, ["console", instance.there, String(n)]) }
-        catch { return [(error as? Failure)?.message ?? "\(error)"] }
-    }
+    do { return try console(instance, n) } catch { return [(error as? Failure)?.message ?? "\(error)"] }
+}
+
+func console(_ instance: Instance, _ n: Int) throws -> [String] {
+    if let host = instance.host { return try askHost(host, ["console", instance.there, String(n)]) }
     guard let s = try? String(contentsOfFile: instance.consolePath, encoding: .utf8) else { return [] }
     // The Linux kernel's lines end in a return and a newline, Bedrock's in a newline.
     let all = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -519,11 +534,11 @@ func consoleTail(_ instance: Instance, _ n: Int) -> [String] {
 // whether its gateway answers, over the connection held to it or a fresh one.
 struct InstanceInfo {
     let name: String
-    let pid: pid_t? // nil: halted, its store kept
+    let pid: pid_t? // nil: no pid file, only a store
     let running: Bool
     let pongUs: UInt64?
     var line: String {
-        guard let pid else { return "\(name): stopped; its store is kept" }
+        guard let pid else { return "\(name): no pid file; its store is kept" }
         if !running { return "\(name): pid \(pid) is gone; a stale pid file" }
         if let us = pongUs { return "\(name): pid \(pid), running; pong in \(us) us" }
         return "\(name): pid \(pid), running; the gateway does not answer (booting, or its gateway is gone)"
@@ -948,7 +963,7 @@ func halt(_ c: Connection) throws {
     defer { close(c.fd) }
     try sendRecord(c, AGENT_HALT, [])
     guard let result = try recvDone(c, for: AGENT_HALT, timeoutMs: 5000) else {
-        throw Failure("no DONE from \(c.instance.name) for HALT within 5 s")
+        throw unanswered(c, "HALT", 5)
     }
     if result != 0 { throw Failure("\(c.instance.name) refused HALT: \(result)") }
     if let pid = readPid(c.instance) {
@@ -965,7 +980,9 @@ func halt(_ c: Connection) throws {
 // of the power ends it, which the store is made for. The process is the one
 // that holds the agent socket, never a number read from a file.
 func cutPower(_ instance: Instance) throws {
-    guard let fd = try connectSocket(instance) else { throw Failure("\(instance.name) is not running: no socket at \(instance.socketPath)") }
+    guard let fd = try connectSocket(instance) else {
+        throw Failure("nothing to cut: no process has the agent port of \(instance.name) open at \(instance.socketPath)")
+    }
     var pid: pid_t = 0
     var size = socklen_t(MemoryLayout.size(ofValue: pid))
     let known = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0
@@ -1085,7 +1102,7 @@ func inputRecord(_ event: String) throws -> [UInt8] {
 func sendInput(_ c: Connection, _ records: [[UInt8]]) throws -> UInt64 {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_INPUT, records.flatMap { $0 })
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the input within 5 s", lost: true) }
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw unanswered(c, "the input", 5) }
     if result < 0 { throw Failure("Bedrock refused the input: \(result) (a pointer outside the display, or a bad event?)") }
     return (DispatchTime.now().uptimeNanoseconds - start) / 1000
 }
@@ -1622,7 +1639,7 @@ func rootsWithin(_ c: Connection, timeoutMs: Int) throws -> [RootInfo]? {
 
 func good(_ c: Connection) throws {
     try sendRecord(c, AGENT_GOOD, [])
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for GOOD within 5 s", lost: true) }
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw unanswered(c, "GOOD", 5) }
     if result == SYS_E_INVALID { throw Failure("GOOD was refused (-1): the instance was not booted from current") }
     if result < 0 { throw Failure("GOOD was refused: \(result)", busy: result == SYS_E_BUSY) }
 }
@@ -1718,6 +1735,7 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
         if result < 0 { throw Failure("the activation was refused: \(result)") }
     }
     var conn: Connection? = c
+    var away = "" // why the last connection to another machine failed
     var made = false // conn is one made here, c closed: a descriptor's number says nothing, being reused
     while DispatchTime.now().uptimeNanoseconds - start < 60_000_000_000 {
         // vzrun ended: a VM that powered off where it would restart, as Bedrock
@@ -1728,9 +1746,13 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
             throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want); the console:\n  "
                 + consoleTail(c.instance, 20).joined(separator: "\n  "), lost: true)
         }
-        if conn == nil, let fd = try connectSocket(c.instance) {
-            conn = Connection(instance: c.instance, fd: fd)
-            made = true
+        if conn == nil {
+            do {
+                if let fd = try connectSocket(c.instance) {
+                    conn = Connection(instance: c.instance, fd: fd)
+                    made = true
+                }
+            } catch let e as Failure where c.instance.host != nil { away = "; " + e.message } // the next turn asks again
         }
         if let cc = conn {
             do {
@@ -1766,7 +1788,7 @@ private func activatePackaged(_ c: Connection, hash: [UInt8], want: String) thro
         usleep(100_000)
     }
     if let cc = conn { close(cc.fd) }
-    throw Failure("\(c.instance.name) did not come up from the root \(want), nor from good, within 60 s; the console:\n  "
+    throw Failure("\(c.instance.name) did not come up from the root \(want), nor from good, within 60 s\(away); the console:\n  "
         + consoleTail(c.instance, 20).joined(separator: "\n  "), lost: true)
 }
 
@@ -1947,7 +1969,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
             let cell = u32(bytes[0..<4]), incarnation = u64(bytes[8..<16])
             started = (cell, incarnation)
         }
-    }) else { throw Failure("no DONE for the start within 270 s", lost: true) }
+    }) else { throw unanswered(c, "the start", 270) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     let reason = String(decoding: diagnostic, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     switch result {
@@ -1982,7 +2004,7 @@ func pinPayloadName(_ name: String) throws -> [UInt8] {
 func pin(_ c: Connection, name: String, hash: String) throws {
     let b = try pinPayloadName(name)
     try sendRecord(c, AGENT_PIN, try parseHash(hash) + b + [UInt8](repeating: 0, count: 248 - b.count))
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the pin within 5 s", lost: true) }
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw unanswered(c, "the pin", 5) }
     if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the binary cache at its cap with nothing to collect: garden unpin binaries, then garden collect") }
     if result == SYS_E_INVALID { throw Failure("the pin was refused (-1): a name init does not take, or " + collectionRefused) }
     if result < 0 { throw Failure("the pin was refused: \(result)") }
@@ -1990,7 +2012,7 @@ func pin(_ c: Connection, name: String, hash: String) throws {
 
 func unpin(_ c: Connection, name: String) throws {
     try sendRecord(c, AGENT_UNPIN, try pinPayloadName(name))
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the unpin within 5 s", lost: true) }
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw unanswered(c, "the unpin", 5) }
     if result == INIT_E_NOBINARY { throw Failure("no pin named \(name)") }
     if result < 0 { throw Failure("the unpin was refused: \(result)") }
 }
@@ -2003,7 +2025,7 @@ let collectionRefused = "the binary cache is at its cap and the collection for r
 func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_COLLECT, [])
-    guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the collection within 10 s", lost: true) }
+    guard let result = try recvDone(c, timeoutMs: 10000) else { throw unanswered(c, "the collection", 10) }
     if result == SYS_E_INVALID {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
@@ -2163,7 +2185,7 @@ func stop(_ c: Connection, cell: UInt32, incarnation: UInt64?, seconds: Double) 
     }
     try sendRecord(c, AGENT_STOP, target(cell, id))
     guard let result = try recvDone(c, for: AGENT_STOP, timeoutMs: 5000) else {
-        throw Failure("no DONE for the stop within 5 s", lost: true)
+        throw unanswered(c, "the stop", 5)
     }
     if result == INIT_E_ROLE {
         throw Failure("init refuses to stop cell \(cell): it holds a role of the root and ends with the instance")
@@ -2212,7 +2234,7 @@ struct PauseResult {
 func pause(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0, resume: Bool) throws -> PauseResult {
     let verb = resume ? "resume" : "pause"
     try sendRecord(c, resume ? AGENT_RESUME : AGENT_PAUSE, target(cell, incarnation))
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the \(verb) within 5 s", lost: true) }
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw unanswered(c, "the \(verb)", 5) }
     switch result {
     case 0, 1: return PauseResult(cell: cell, paused: !resume, changed: result == 0)
     case INIT_E_ROLE:

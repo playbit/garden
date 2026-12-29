@@ -160,7 +160,7 @@ let tools: [Tool] = [
                       "home": prop("integer", "the home cell with its gateway Channel; it holds the Display unless compositor is set"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from Bedrock's start at its times"),
-                      "offscreen": prop("boolean", "no window: the compositor's frames go to Bedrock's Display, in memory; false by default"),
+                      "offscreen": prop("boolean", "no window: the compositor's frames go to Bedrock's Display, in memory; false by default, true on another machine"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
                       "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
          required: [], readOnly: false),
@@ -1059,6 +1059,8 @@ func bootRemote(_ host: String, _ instance: Instance, _ a: Arguments) throws -> 
     var words: [String] = []
     if let root = try a.string("system") { words.append("system=" + root) }
     for key in ["offscreen", "background", "incognito"] where try a.bool(key) ?? false { words.append(key + "=1") }
+    // A host shows no window unless asked.
+    if try a.bool("offscreen") == false, try a.bool("background") != true { words.append("display=1") }
     if try a.bool("buildport") == false { words.append("buildport=0") }
     let taken = ["instance", "system", "offscreen", "background", "incognito", "buildport"]
     if let k = a.values.keys.sorted().first(where: { !taken.contains($0) }) {
@@ -1447,7 +1449,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let instance = try Instance(try a.instance)
         let n = try a.int("lines") ?? 50
         if n <= 0 { throw RPCError(-32602, "lines: a count") }
-        let tail = consoleTail(instance, n)
+        let tail = try console(instance, n)
         return ToolResult(lines: tail.isEmpty ? ["no console: \(instance.consoleHint)"] : tail)
     default:
         throw RPCError(-32602, "no tool named \(name)")
@@ -1503,7 +1505,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
     var text: String
     do {
         switch parts[1] {
-        case "console": text = consoleTail(try Instance(name), 200).joined(separator: "\n")
+        case "console": text = try console(try Instance(name), 200).joined(separator: "\n")
         case "tree": text = (try tree(try connection(name))).lines().joined(separator: "\n")
         default: throw RPCError(-32002, "no resource at \(uri): garden://<instance>/console or /tree")
         }

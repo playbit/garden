@@ -217,6 +217,10 @@ func haltAndSay(_ instance: Instance, _ words: [String]) throws {
         guard words.isEmpty else { throw Failure("garden halt [-n <name>] [cut=1]") }
         do { try halt(try connect(instance)) }
         catch let e as Failure where readPid(instance).map(alive) ?? false {
+            guard let fd = try? connectSocket(instance) else {
+                throw Failure(e.message + ". Its pid file names a live process: it is still starting, or the number is another process's by now")
+            }
+            close(fd)
             throw Failure(e.message + ". It still runs: garden halt cut=1 ends it as a power cut does")
         }
         say("garden: \(instance.name) halted")
