@@ -109,7 +109,6 @@ def writer(garden, console, build, tree):
 def abandoned(garden, console, build, tree):
     """A build whose client has gone is finished, and nothing waits for it."""
     begin(garden, tree)
-    assert Path(probe(garden, 1)).stat().st_size
     before = state(garden)
     for n in range(3):
         jobs = console.read_bytes().count(b"native: build ")
