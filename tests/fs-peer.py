@@ -36,6 +36,7 @@ def inspect(disk, without_effect=0, made=None):
     subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
     if int(summary[1]) == 27:
         assert "both writers' bodies, offline external alias verified" in log
+        assert "both writers' last saves verified" in log
         assert "duplicate, conflicting identity and missing dependency checked" in log
     if made is not None:
         assert re.search(rf"fspeer: request 11 made file {made}\r?\n", log), log[-5000:]
