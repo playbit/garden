@@ -774,6 +774,10 @@ a backup. Keep `garden/pi-os.txt` and the original images intact.
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
 one-shot boot, leaving the current ordinary boot in place.
+Selector boots [skip camera discovery](measurements/pi5-selector-firmware.md).
+The retained foundation and Pi OS keep their existing settings. Use
+the installing checkout for recovery and `cold` commands on an older
+installation. The tools verify the generated firmware settings exactly.
 
 ```sh
 gmake pi5-selector
@@ -2320,7 +2324,8 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 `python3 tests/compiler/batch.py`. It needs no other build. It compiles Hello, Home and the compiler in the
 [minimal compiler VM](source-build.md#building-outside-garden), rebuilds
 the VM's own cell with itself and compares every byte. Then it plants a
-fault and a hang, kills a VM and checks that no batch leaves a stale result.
+fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
+that no batch leaves a stale result.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
@@ -3532,7 +3537,10 @@ gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```
 
-The full run checks C and G callers, a P-256 chain with a cross-signed root,
+The full run checks C and G callers, a connection and a name lookup made
+while the guest's network is held back past their five seconds
+([fixture](../tests/network/hold-link.c)),
+a P-256 chain with a cross-signed root,
 a P-384 chain, Ed25519 certificates,
 rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
 wildcard and an expired leaf,
@@ -3896,9 +3904,12 @@ to the supervisor. Existing installations keep their selected builds.
 
 The [installation test](../tests/installed-garden.py) checks refusal and
 then declares [a small probe](../src/tests/llm_probe.g) in another
-selection. It exercises a real GPU stream and Home replacement during
-an answer. The probe uses seven bytes of weights. A large optional model
-needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+selection. The shipped desktop fills all 16 entries of a
+[boot slot](store.md#the-boot-space), so that selection leaves out the
+program that runs a project's versions. The test exercises a real GPU
+stream and Home replacement during an answer. The probe uses seven bytes of
+weights. A large optional model needs its own
+[prepared selection](source_plan.md#retiring-the-executable-catalog).
 For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store

@@ -128,6 +128,10 @@ def tasks():
     for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
+    # What the compiler reserves for a coroutine's machine stack.
+    for name in ("nested_drop", "stack_sizes"):
+        path = Path(f"tests/compiler/{name}.g")
+        yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
     yield Case("tasks.choices", (path,), markers(path, "run"))
     path = Path("tests/compiler/tasks.g")
@@ -466,6 +470,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "kit 8192 extra none 4096 65536 9 5": (2, 2, 3, 4, 3),
         "moves closed open open closed": (4 if control else 23,),
         "home_link: ok": (10 if control else 29,),
+        "llm_talk: a conversation grew": (2,),
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
@@ -487,7 +492,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
-    if expected[0] == "home_link: ok":
+    if expected[0] in ("home_link: ok", "llm_talk: a conversation grew"):
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
@@ -525,7 +530,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("spawn_count:"):
         starts = ("fred", "fred", "spawn_count", 4, 4, 4, 4)
     if expected[-1].startswith("upgraded row:"):
-        starts = ("reader",)
+        starts = ("reader",)  # its reply is a last send, as in LAST_SEND
     if starts:
         seen = []
         live = {}
@@ -573,7 +578,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                 elif expected[0].startswith("actors:") and i == 2:
                     assert end[2] is None, text
                     lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif starts == ("reader",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text
@@ -586,7 +591,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts == ("vault",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
+        if starts in (("vault",), ("reader",)) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok", *LAST_SEND)):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
