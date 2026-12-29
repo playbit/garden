@@ -358,7 +358,7 @@ The bytes behind an asset ID are no input. The build never reads them.
 program. Compile it again. Three more things to know about `ROOT.err`:
 
 - A tree that does not parse, a duplicate name or a bad blob ID refuses every
-  root, whichever file it is in. A result reused by its key does not show that.
+  root, whichever file it is in. `lang check` refuses them all too.
 - `the compiler cell passed its deadline`, `faulted`, `could not start` and
   `ended without a result` describe the run. Never keep them.
 - A compiler refuses to print with a prelude whose printers have other source
@@ -366,7 +366,8 @@ program. Compile it again. Three more things to know about `ROOT.err`:
   from the same checkout as the programs.
 
 [`tests/compiler/edit.py`](../tests/compiler/edit.py) builds ten small
-programs before and after one edit and checks all this in a second or so.
+programs before and after one edit and checks what the edit, another place,
+job count, deadline, order of roots and order of objects do to each result.
 With `--out DIR` it keeps both trees, the results and the digest of every
 input and output for another builder to reproduce.
 
