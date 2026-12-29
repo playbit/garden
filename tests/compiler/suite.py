@@ -128,6 +128,10 @@ def tasks():
     for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
+    # What the compiler reserves for a coroutine's machine stack.
+    for name in ("nested_drop",):
+        path = Path(f"tests/compiler/{name}.g")
+        yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
     yield Case("tasks.choices", (path,), markers(path, "run"))
     path = Path("tests/compiler/tasks.g")
