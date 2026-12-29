@@ -356,7 +356,7 @@ answer and what it may change.
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
 | **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device |
 | **a name** | a new branch never has the File ID of an earlier one, whatever its name |
-| **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it |
+| **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it. Devices use the same request IDs, and none takes another's save for its own |
 | **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
 | **an interrupted operation** | it wrote its one record or none, and its receipt says which. If the record is there, all that was asked is done |
 | **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
@@ -426,9 +426,8 @@ Two runs of one build give the same.
 - **Two stories.** Nobody tells two devices different things under one name. On
   a [paired link](kvts.md#5-in-a-cell) the other end can use a writer's name
   for two records, or a File ID for two files, and devices that heard different
-  ones first then stay apart. So do [two records with one request
-  ID](https://github.com/playbit/garden/issues/961). The other end can also say
-  that it gave up contents of an open branch, which then can't be read here.
+  ones first then stay apart. It can also say that it gave up contents of an
+  open branch, which then can't be read here.
 - **Aliases, and ordinary files beside the branches.** Neither a client nor a
   made-up record makes one.
 - **Limits.** No scenario fills a project's files or a client's open handles.

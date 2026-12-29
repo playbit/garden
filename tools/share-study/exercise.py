@@ -233,7 +233,8 @@ def describe(header, images):
     assert root[-140:-132] == b"GRNPRG4\0" and root[-132:-100] == header[256:288]
     sizes = {digest(image): len(image) for image in images.values()}
     # build_toolchain in cell/build_cache.h, with the checkout's default SDK.
-    toolchain = digest(b"garden-g2-v1" + digest((BUILD / "apps/source.bin").read_bytes())
+    toolchain = digest(b"garden-g2-v2" + digest((BUILD / "apps/source.bin").read_bytes())
+                       + digest((BUILD / "native/guest/compiler.bin").read_bytes())
                        + (BUILD / "cc-files.digest").read_bytes())
     request = Request(header[40:72], root[-132:-100], root[-100:-68], root[20:56], toolchain)
     return Result(request, digest(header), tuple(sizes[b] for _, b in pairs(header)))

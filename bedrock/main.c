@@ -532,8 +532,11 @@ static int initial_slots(struct sys_boot_message* m, uint32_t count) {
                 return 1;
             m->gpu_send.tag = 1; /* UDP port */
             return 2;
-        case SYS_BOOT_AGENT:
         case SYS_BOOT_BUILD:
+            m->memory.tag = 1;   /* compiler */
+            m->gpu_send.tag = 1; /* port */
+            return 2;
+        case SYS_BOOT_AGENT:
         case SYS_BOOT_PEER:
         case SYS_BOOT_BLOB_READ:
         case SYS_BOOT_VAULT:
@@ -593,6 +596,19 @@ static void bedrock_send(
     bedrock_send_caps(endpoint, m, &cap, object == UINT32_MAX ? 0 : 1);
 }
 
+/* The compiler this image was approved with. Init names the toolchain by
+ * the bytes it receives, so a file that differs must not reach it. */
+static uint32_t build_compiler(struct sys_boot_message* m) {
+    uint8_t  digest[32];
+    uint64_t size;
+    uint32_t object = cell_compiler(&size);
+    sha256(object_at(object)->host, size, digest);
+    if (memcmp(digest, build_grants[7], sizeof digest))
+        bedrock_die("build port: compiler differs from boot manifest");
+    m->code = (int64_t)size;
+    return object;
+}
+
 /* A port's Channel for init (docs/m6.md 2, docs/kvts.md 5): Bedrock keeps the
  * port's end, and the cell's end goes to init in a message of kind, which
  * moves it on. Port bytes wait for a pull by the eventual reader. */
@@ -606,7 +622,10 @@ static void give_port(uint32_t which, uint32_t kind) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
+    struct msg_cap caps[2]; /* in the order of the message's slots */
+    uint32_t       ncaps = 0;
     if (which == PORT_BUILD) {
+        caps[ncaps++] = (struct msg_cap){ .object = build_compiler(&m), .rights = SYS_RIGHT_READ };
         memcpy(m.path, build_grants[2], 32);
         memcpy(m.path + 32, build_grants[1], 32); /* verified C bootstrap for source slots */
         memcpy(m.path + 64, build_grants[0], 32);
@@ -615,7 +634,10 @@ static void give_port(uint32_t which, uint32_t kind) {
         memcpy(m.path + 160, build_grants[5], 32);
         memcpy(m.path + 192, build_grants[6], 32); /* offline G first cell */
     }
-    bedrock_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    caps[ncaps++] = (struct msg_cap){
+        .object = p1, .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE
+    };
+    bedrock_send_caps(init_endpoint, &m, caps, ncaps);
     port_bind(which, p1, p0);
 }
 
@@ -840,9 +862,9 @@ static void give_init(
     if (build && agent && boot_root_source())
         vault = vault_port_open();
     uint32_t objects =
-        (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
+        (build ? 14u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
     _Static_assert(
-        13 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
+        14 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
         "objects_room answers for init's objects at once");
     if (!objects_room(NULL, objects) || cell_cap_reserve(c, 1) < 0) {
         bedrock_die("no room for init's objects");

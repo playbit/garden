@@ -15,8 +15,8 @@
  * earlier life executed (restart=1): the mounts are made already. */
 /* Verified initramfs manifest, enabled by the runner's boot word.
  * Bedrock, C init and Source bytes, then gateway, vault and clipboard
- * code, then the G first cell bytes. */
-extern uint8_t build_grants[7][32];
+ * code, then the G first cell bytes and the compiler's. */
+extern uint8_t build_grants[8][32];
 int            boot_build_worker(void);
 void           boot_build_check(void);
 void           boot_start(const char** envp, const char* self);

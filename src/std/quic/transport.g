@@ -633,14 +633,24 @@ fn wake s ref State -> int = {
 }
 
 -- For a connection whose packets wait for a route: the handshake's five
--- seconds still end it, as drive would. The time to look again, 0 for none.
-fn held s ref State, now int -> int = {
+-- seconds still end it, as drive would, but not before `routeby`, the end
+-- of the provider's wait for one. The time to look again, 0 for none.
+fn held s ref State, now int, routeby int -> int = {
   if s.result != Again then return 0
-  if now >= wake s then {
+  let due = recovery.larger (wake s) routeby
+  if now >= due then {
     s.result = Lost
     return 0
   }
-  wake s
+  due
+}
+
+-- The route a held connection waited for is there. It has sent nothing, so
+-- the handshake's time starts now.
+fn unheld s ref State, now int = {
+  if s.result != Again then return
+  s.begun = now
+  s.lastrecv = now
 }
 
 fn deadline s ref State -> int = {

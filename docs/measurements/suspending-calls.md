@@ -57,7 +57,7 @@ Replacing the yield with a space in `_build/direct14.g` gives 156,270
 bytes of C. With it the individual program check succeeds,
 but whole-tree `lang check` and `lang assets` both hit the emitter's
 reported 16 MiB limit. `_build/native/export --check _build/branches`
-uses [validation without output](../../tests/compiler/late.c) and
+uses [validation without output](https://github.com/playbit/garden/blob/8fa5d440f/tests/compiler/late.c) and
 accepts the tree. This case cannot establish diagnostic parity.
 
 In the same build the layout dump

@@ -104,6 +104,7 @@ Channel between their programs. Discovery supplies a candidate route.
 The people verify the pairing and choose what to share. They can grant
 one conversation without saving a contact, enrolling a device or giving
 either program access to the other person's files.
+[Plan for pairing two Gardens](pairing_plan.md)
 
 Prefer a verified direct path. The Garden access point (AP) can help
 with account authentication, remote rendezvous and relay when needed.

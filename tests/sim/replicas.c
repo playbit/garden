@@ -1464,12 +1464,12 @@ static uint32_t several(
     return p.at;
 }
 
-/* All but the request. Whoever has a record with one request ID refuses
- * another with it (https://github.com/playbit/garden/issues/961). */
 static void take_apart(const struct record* f) {
     uint32_t end = f->size - 24, at;
     part_count = 0;
     one(f, 7, 1, BYTE);  /* the version */
+    one(f, 8, 8, NUMBER); /* the request, by client and number */
+    one(f, 16, 8, NUMBER);
     one(f, 24, 1, BYTE); /* the filesystem */
     one(f, 40, 24, WRITER);
     one(f, 64, 8, FILE_ID); /* the scope of the grant */
@@ -1651,12 +1651,12 @@ static void alter(struct record* f, const struct replica* r) {
     }
 }
 
-/* The liar did the same at the same time, with files of its own. */
+/* The liar did the same at the same time by the same request, with files of its
+ * own. */
 static void take_over(struct record* f) {
-    const int64_t name[3] = { LIAR, 1, 200 + lies }, request = 900000 + lies;
+    const int64_t name[3] = { LIAR, 1, 200 + lies };
     int64_t       id = first_id(LIAR, 1) + LIE_IDS * lies;
     memcpy(f->bytes + 40, name, 24);
-    memcpy(f->bytes + 16, &request, 8);
     take_apart(f);
     uint32_t file = uint_at(f, f->size - 4, 4) == 8 ? 72 : 80;
     for (uint32_t i = 0; i < part_count; i++)
@@ -2097,8 +2097,8 @@ static struct command command_of(struct replica* r, const struct op* o) {
         .a = o->arg[0],
         .b = o->arg[1],
         .c = o->arg[o->kind == FINISH ? 1 : 2],
-        .number = 1000 * (r - replica + 1) + ++r->number
-    }; /* no two devices choose one request ID */
+        .number = ++r->number
+    }; /* devices use the same request IDs */
     if (o->kind == FORK || o->kind == PIN)
         put_revision(&c, &registers[o->arg[1]]);
     if (o->kind == PUBLISH) {
@@ -2133,6 +2133,32 @@ static int64_t check_receipt(struct replica* r, const struct op* o, int64_t numb
                 fresh >= 0 ? "was written" : "was not");
     }
     return file;
+}
+
+/* After a restart a receipt still answers for each save the device made. */
+static void check_receipts(struct replica* r) {
+    for (int i = 0; i < save_count; i++) {
+        if (!set_has(&r->have, i) || word_at(saves[i].stamp) != r - replica + 1)
+            continue;
+        const struct disk* disk = &r->d->disk;
+        int64_t            number = word_at(disk->arena + disk->commit[r->journal[i]].at + 16);
+        int64_t            at = saves[i].branch ? 0 : -1;
+        while (at >= 0 && at < 2 * NAMES
+               && branch_shown(r, names[at % NAMES], at >= NAMES) != saves[i].branch)
+            at++;
+        if (at == 2 * NAMES)
+            continue; /* the branch is closed */
+        if (!ask(r, (struct command){ .op = 16, .a = at, .number = number }))
+            fail("fault: a look met a planned cut");
+        if (status_of(r) != 0 || file_of(r) != saves[i].file)
+            fail(
+                "receipt: device %d answers %d and file %lld for %s, which it made for file %lld",
+                (int)(r - replica),
+                status_of(r),
+                (long long)file_of(r),
+                save_name(i),
+                (long long)saves[i].file);
+    }
 }
 
 /* Does an open branch keep all that a revision holds? Then it can be opened.
@@ -2612,6 +2638,8 @@ static void perform(struct replica* r, const struct op* o) {
     if (!show(r))
         fail("fault: a look met a planned cut");
     totals->shows++;
+    if (!alive || o->kind == RESTART)
+        check_receipts(r);
     if (alive && status == 7 && !refused && !sends(o->kind))
         fail("damaged: device %d answers Damaged to %s", n, what);
     /* A refusal of the store says that there is no room, or that it failed. */

@@ -141,7 +141,7 @@ class Batch:
                 peer = connect(path, self.vm)
                 peer.settimeout(60)
                 if receive(peer, 1) != b"R":
-                    raise Failure("unexpected greeting from the VM")
+                    raise Failure("the compiler image speaks another protocol than this driver")
                 return peer
             except (Failure, OSError):
                 if peer:
@@ -242,7 +242,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="compiler cells at once, 1 to 16")
     parser.add_argument("--memory", type=int, help="the VM's MiB, 2048 for each job if not given")
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
-    parser.add_argument("--image", type=Path, default=SEED / "image.cpio", help="another compiler image, for its tests")
+    parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
     args = parser.parse_args()
@@ -261,8 +261,9 @@ def main():
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
-        if not (SEED / "seed.ok").exists():
+        if not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
+        args.image = args.image or SEED / "image.cpio"
         # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.
         args.memory = args.memory or 2048 * args.jobs
         batch = Batch(args)

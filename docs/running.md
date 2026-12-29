@@ -10,13 +10,13 @@ store for the Home desktop.
 
 | What you're building | Tools on the Mac |
 |---|---|
-| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages. |
+| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages and the [compiler seed](../tools/compiler/package). |
 | A new Linux kernel package | GNU make and GNU sed (`brew install gnu-sed`), flex, bison, curl, shasum and hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
 | Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | The image builds the [G compiler](../src/sys/compiler/guest.g) into Source. Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
+| Native guest compiler | The image carries the [G compiler](../src/sys/compiler/guest.g) as [a program](source-build.md#selecting-the-compiler). Mac uses the startup service from the [pinned Linux package](../deps/llvm/guest-package). The installed Pi shares the Mac service. The optional web compiler and disposable Pi use an AArch64 musl sysroot to build the service. The LLVM comparison image also uses the package's worker. |
 | Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
@@ -280,7 +280,7 @@ and files made on the Pi disappear on reboot. There is no sync.
 Init starts Home with its compositor, GPU, clipboard, filesystem,
 local gateway and source cell. A gateway with Home as a client can
 run without an operator port. In that case it receives no input writer.
-Source runs the native G compiler. The service supplies the startup grant.
+Init starts the native G compiler for Source. The service supplies the startup grant.
 Use the touchscreen to open **Instances** and browse **Source → main**.
 The Pi has no external agent connection or network services in this trial.
 Look for `gpu: backend 8 adapter V3D` and `home: on screen`. Home stays
@@ -461,7 +461,7 @@ Subsequent G edits need neither reprovisioning nor a new Linux image.
 
 This development build uses `sys.compiler` for G applications. The Mac
 seeds the profile with the same Source binary that the Pi runs. The
-offscreen bootstrap uses 4 GiB so the root build fits in Source's share.
+offscreen bootstrap uses 4 GiB for the root build.
 The compiler reads the stored closure, emits AArch64 and links with
 the bundled support objects. The C frontend still checks admission and
 the service supplies the startup grant. There is no LLVM executable in
@@ -774,6 +774,10 @@ a backup. Keep `garden/pi-os.txt` and the original images intact.
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
 one-shot boot, leaving the current ordinary boot in place.
+Selector boots [skip camera discovery](measurements/pi5-selector-firmware.md).
+The retained foundation and Pi OS keep their existing settings. Use
+the installing checkout for recovery and `cold` commands on an older
+installation. The tools verify the generated firmware settings exactly.
 
 ```sh
 gmake pi5-selector
@@ -2262,7 +2266,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2320,7 +2324,12 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 `python3 tests/compiler/batch.py`. It needs no other build. It compiles Hello, Home and the compiler in the
 [minimal compiler VM](source-build.md#building-outside-garden), rebuilds
 the VM's own cell with itself and compares every byte. Then it plants a
-fault and a hang, kills a VM and checks that no batch leaves a stale result.
+fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
+that no batch leaves a stale result.
+`python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
+damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
+Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
+with itself and undoes the edit.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
@@ -2333,6 +2342,7 @@ python3 -Bu tests/compiler/runtime.py
 python3 -Bu tests/compiler/program.py
 python3 -Bu tests/compiler/linker.py
 python3 -Bu tests/compiler/source.py
+python3 -Bu tests/compiler/jobs.py
 python3 -Bu tests/source-runtime.py
 ```
 
@@ -2352,10 +2362,11 @@ python3 -Bu tests/source-runtime.py
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
-   Any unsupported operation fails the suite, except in the two programs
-   that `SOURCE_ONLY` names, which must be refused. Only the test parent
-   gets the peer port. The compiler receives read-only Memory and
-   a reply Channel.
+   Any unsupported operation fails the suite. It skips the programs that
+   `SOURCE_ONLY` names, which only build from source, and marks them
+   `source only`. `entry.py` runs all but `await_bench`.
+   Only the test parent gets the peer port. The compiler receives
+   read-only Memory and a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
    host LLD, check its header and run the Mac scenarios on disposable
    stores. This includes all four C/native caller and worker pairings
@@ -2366,7 +2377,10 @@ python3 -Bu tests/source-runtime.py
    equal program and binary digests and a comment edit under `sourceof`.
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
-   Both tests use disposable profiles.
+   `jobs.py` has compiler jobs succeed, fail and hang and checks that no
+   cell or Space stays. It also boots images whose compiler is missing or
+   altered. Its case `stuck` waits for the two-minute deadline.
+   The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
 signed controls. Source independently checks admission data. The child
@@ -2394,7 +2408,7 @@ root, program, executable, readiness and the child's two visits.
 #### Offline compiler recovery
 
 After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
-[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery-and-retire-the-worker)
+[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery)
 test boots five kernels against one disposable disk on the Mac. It repeats
 the sequence on a second disk by replacing PID 1 within one kernel.
 There is no shared directory, network, build port or compiler service.
@@ -2578,6 +2592,14 @@ if reached by an ordinary call too. Check that comment edits preserve
 the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
 
+Run `python3 -Bu tests/compiler/values.py` after a change to where native G
+keeps a value. It compiles random programs with native G and with C for a
+minute and compares what they print. They choose, match, return, loop over,
+copy and push buffers, records, options and enums, and pass them beside code
+that changes them. `--count` sets how many cases to run and `--seed` the
+first, so another seed gives other programs. Run at least 5,000 with new seeds
+before merging such a change.
+
 Run `python3 -Bu tests/compiler/entry.py` to compile application entries
 from frozen Source packs on both builds of the G scanner. Include entries
 with a record, byte array or mailbox argument. Build a caller and children
@@ -2718,7 +2740,8 @@ comparison. The host sends the files, namespace prefixes and requested
 root. The cell parses and checks them, returning a status and either a
 check report or diagnostics. For build inputs this test stops before code
 generation. The comparison fails on any difference, including diagnostic
-order or statement number. Use `--trees` for directory tests or pass case
+order or statement number, except in the cases `GAPS` names. G does not
+match those yet, and one that agrees fails until its name is removed. Use `--trees` for directory tests or pass case
 names such as `check.build_refs` and `lang.err_const_rec`. After the
 self-host rebuild, `--selfhost` builds the test driver with stock stage
 three before running the same cases. Add `--project` to compare the
@@ -3341,11 +3364,14 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver). Finally
+512-endpoint cycle without and with a dormant receiver).
 `retire` and `retain` run discard, unbinding and pair teardown over
 120 queues and two blob tables. The first frees every pair, the
-second keeps each pair through an outside SEND. Look for
-`discard comparison passed`.
+second keeps each pair through an outside SEND. Finally `sweep` and
+`mixed` start with reachability and check the candidates after all
+three passes. The first frees a 120-queue cycle. The second keeps
+60 reachable queues and one discarded pair with an outside sender.
+Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
 and unchanged input against `reach_unreached`. Cases include a dormant
@@ -3497,7 +3523,10 @@ gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```
 
-The full run checks C and G callers, a P-256 chain with a cross-signed root,
+The full run checks C and G callers, a connection and a name lookup made
+while the guest's network is held back past their five seconds
+([fixture](../tests/network/hold-link.c)),
+a P-256 chain with a cross-signed root,
 a P-384 chain, Ed25519 certificates,
 rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
 wildcard and an expired leaf,
@@ -3861,9 +3890,12 @@ to the supervisor. Existing installations keep their selected builds.
 
 The [installation test](../tests/installed-garden.py) checks refusal and
 then declares [a small probe](../src/tests/llm_probe.g) in another
-selection. It exercises a real GPU stream and Home replacement during
-an answer. The probe uses seven bytes of weights. A large optional model
-needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+selection. The shipped desktop fills all 16 entries of a
+[boot slot](store.md#the-boot-space), so that selection leaves out the
+program that runs a project's versions. The test exercises a real GPU
+stream and Home replacement during an answer. The probe uses seven bytes of
+weights. A large optional model needs its own
+[prepared selection](source_plan.md#retiring-the-executable-catalog).
 For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store

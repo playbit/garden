@@ -188,6 +188,12 @@ uint32_t        cell_system_assets(uint64_t* size) {
         object_hold(system_assets, SYS_RIGHT_READ);
     return system_assets;
 }
+
+/* The G compiler that init starts for Source's builds, frozen as above. */
+uint32_t cell_compiler(uint64_t* size) {
+    return host_file_load("/compiler", size, SYS_PROGRAM_SIZE_MAX, false);
+}
+
 struct object* cell_asset_charged(uint32_t assets) {
     return assets && assets - 1 != system_assets ? object_at(assets - 1) : NULL;
 }

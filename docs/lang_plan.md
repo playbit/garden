@@ -39,8 +39,8 @@ Settled here unless marked as open.
 ## 2) The compiler
 
 The host bootstrap still follows this path. [Building in Garden](source-build.md)
-describes the installed compiler. Separate checking from generation so
-an emitter limit cannot prevent a review, asset lookup or source share.
+describes the installed compiler. A check, a review, an asset lookup
+and a source share stop before the C emitter, so its limits cannot refuse them.
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,8 @@ flowchart LR
   N --> C["check#59; types, binding, narrowing, exhaustiveness, discard, no recursion"]
   C --> S["stacks and roots#59; lifetimes, root inference, flatness"]
   S --> CO["coroutines#59; suspension inference"]
-  CO --> E["C emitter#59; state machines, the sys surface, the scheduler"]
+  CO --> V["last checks#59; the entry, what crosses cells, layouts, persistent roots, blobs"]
+  V --> E["C emitter#59; state machines, the sys surface, the scheduler"]
   E --> CL["clang and lld, the cell flags"] --> B["name.bin"]
 ```
 
@@ -300,15 +301,18 @@ Each demonstration should leave the current system usable.
    source snapshot beside the working compiler. Compare diagnostics and
    output without giving it the trusted cache writer. Keep the previous
    compiler and a compatible source reader available for repairs.
-   Use the previous compiler to build the G compiler. Have the result
-   rebuild itself twice from identical inputs.
-   Compare outputs, diagnostics and guest behavior across the language
-   suite. [Build the image in Garden](native_compiler_plan.md#building-the-image-in-garden)
+   Use the [retained native compiler](native_compiler_plan.md#a-native-compiler-seed)
+   to build its successor once for a trial. For a release, have the
+   result rebuild itself twice from identical inputs. Compare complete
+   binaries, diagnostics and guest behavior across the language suite.
+   [Build the image in Garden](native_compiler_plan.md#building-the-image-in-garden)
    with a minimal VM on an external host. On hardware use the working
-   Garden directly. Remove the G-to-C backend with its last bootstrap,
-   host fixture and comparison users.
-   Retire the separate Linux compiler process when G can build and
-   rebuild the system with equivalent checks and measured costs.
+   Garden directly. Retire the G-to-C backend with its last fixture and
+   comparison users. Moving [source preparation](source-build.md#preparing-source-in-g)
+   to G can proceed independently.
+   [Retire the Linux service](native_compiler_plan.md#retiring-the-linux-compiler-service)
+   as soon as direct grants and native compiler recovery are qualified,
+   independently of D6.
 3. **System written in G.** Replace the remaining native implementations,
    including the [Bedrock core and shell](bedrock_plan.md#track-c-the-core-in-g).
    Establish the execution environment and failure behavior for each
@@ -327,8 +331,8 @@ flowchart LR
   D -->|confirmed| E["New working Garden"]
 ```
 
-The [current compiler grant](source-build.md#the-private-compiler-endpoint)
-depends on verified binaries. Editing their source grants no authority.
+Running a compiler grants no authority to [publish trusted builds](source-build.md#compiling-without-a-linux-service).
+Keep the approved selection and cache authority with the installation.
 Prove [foundation recovery](machines_plan.md#upgrading-a-foundation)
 even if the candidate cannot start a cell.
 

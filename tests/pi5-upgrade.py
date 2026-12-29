@@ -98,7 +98,7 @@ def decision(data, arg):
 
 with tempfile.TemporaryDirectory() as tmp:
     pi.original = Path(tmp) / "config"
-    pi.original.write_text("arm_64bit=1\ndtoverlay=vc4-kms-v3d\n")
+    pi.original.write_text("arm_64bit=1\ncamera_auto_detect=1\ndtoverlay=vc4-kms-v3d\n")
     pi.saved_trial = Path(tmp) / "kms"
     pi.saved_trial.write_text("""arm_64bit=1
 enable_uart=1
@@ -132,6 +132,11 @@ dtoverlay=vc4-kms-dsi-ili9881-7inch,invx,swapxy
         qualification = pi.once(pi.selector, None)
         assert decision(qualification, 0) == (pi.selector.name, 74)
         assert decision(qualification, 74) == ("pi-os", 0)
+        for settings in (guarded, qualification):
+            assert settings.startswith(pi.original.read_bytes())
+            for section in settings.split(b"[all]"):
+                assert (b"camera_auto_detect=0\n" in section) == (b"kernel=garden-selector/" in section)
+        assert b"camera_auto_detect=0" not in pi.recovery()
         # Power loss after presentation, then a failed ordinary boot.
         # A clean exit from the retained bank still has tryboot=1.
         _, after_failure = decision(adopted, 0)

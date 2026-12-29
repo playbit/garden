@@ -2894,17 +2894,23 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if types.recovering t && !reference t value && contains t tree value Handles then {
     holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
   }
-  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
-    global_shrink t tree locals destination.loan 0 0 held 0 (u16 slot) false
-  }
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
   let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
-  let replaces_handle = types.recovering t && parameter && contains t tree value Handles
   var read_out = false
   if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
   }
+  if (stack_sequence whole || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+    let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
+    if resized && !read_out && through != 0 then {
+      let site = loan t { source = destination.loan, checked_place = destination.token, statement = t.statement }
+      push t.uses (use_site site value LoanCheck)
+    }
+    global_shrink t tree locals destination.loan 0 0 held 0 through false
+    if !resized && t.recording_body then t.loans[t.loans.len - 1].live = 0
+  }
+  let replaces_handle = types.recovering t && parameter && contains t tree value Handles
   if !read_out && !reference t value && (resized || replaces_handle) then {
     let before = t.uses.len
     let dst = tree.nodes[int destination.token]
@@ -5951,6 +5957,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Assign => {
           if tree.nodes[int n.a].kind != parse.Name then moves.target tracking t frame locals[0..count]
+          frame.prior_hold = frame.held
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred calls fnc.arity
           if t.error.len != 0 then continue
           depth = save stack depth frame
@@ -6453,7 +6460,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
           if frame.mark != 0 && types.recovering t then moves.overwrite t tree stack[0..depth] locals[frame.mark - 1]
-          assign t tree locals[0..count] frame.mark frame.param value access frame.access (if tree.nodes[int n.a].kind == parse.Name then frame.held else frame.prior_hold) n.b
+          assign t tree locals[0..count] frame.mark frame.param value access frame.access frame.prior_hold n.b
           dropped = rebind tree n.a locals[0..count] frame.mark peer dropped
           access = Access { }
           value = types.intern t types.Unit 0 0
@@ -6790,7 +6797,6 @@ fn starts q ref Queue, t ref types.Table, tree ref types.Source, graph view Vert
 -- Once all children are visited the erasure cursor is free.
 fn placement_order q ref Queue, t ref types.Table, tree ref types.Source, graph view Vertex, sites slice Call, order slice u16, functions ref buffer u16 = {
   var stack = buffer Visit
-  var rank = 0
   for root in order {
     if graph[int root].color != 0 then continue
     var depth = save stack 0 Visit { u32 root, graph[int root].last }
@@ -6803,10 +6809,6 @@ fn placement_order q ref Queue, t ref types.Table, tree ref types.Source, graph 
           v.color = 2
           stack[depth - 1].end = v.last
           continue
-        }
-        if t.check_only then {
-          v.next = u16 rank
-          rank = rank + 1
         }
         if v.site == 0 then {
           let index = v.parent - 1
@@ -7232,7 +7234,8 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- source tree. Specializations may disagree on the same node.
 -- Ownership follows ordinary type checking.
 -- Placement needs just functions. A check report also names
--- literal blocks, in the same graph, including their own calls.
+-- literal blocks, in the same graph, including their own calls,
+-- and gets just those this program reaches, in the order it does.
 -- The synthetic edge for a block has no caller or predecessor.
 -- Preserve its suspension flag for the check report.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, inferred opt view u32 = {
@@ -7372,6 +7375,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     executable_order graph[0..graph.len] s tree.nodes executable sites[0..sites.len] bodies[0..bodies.len] t demanded order stack
   }
   for i in 0..graph.len { if graph[i].color == 0 then push order (u16 i) }
+  var reached = buffer u16
+  if t.error.len == 0 && t.check_only then {
+    var read = buffer u32
+    executable_order graph[0..graph.len] s tree.nodes tree.program sites[0..sites.len] bodies[0..bodies.len] t read reached stack
+  }
   trim t.variables
   types.normalize t tree start
   types.validate t tree
@@ -7444,8 +7452,8 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len != 0 then return
   if q.check_only then {
     if t.check_only then {
-      while functions.len < graph.len { push functions 0 }
-      for i in 0..graph.len { functions[int graph[i].next] = u16 i }
+      trim functions
+      for i in reached { push functions i }
     }
     for i in 0..sites.len {
       let e = sites[i]

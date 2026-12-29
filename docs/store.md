@@ -1341,6 +1341,50 @@ flowchart LR
   M -->|GRDNREV2| S
 ```
 
+### Marks of other devices (GRDNFAR1)
+
+A record from a peer is stored as its author wrote it, request ID included.
+Two devices can use one request ID. Both saves then stand in both journals.
+A receipt answers only for the saves of its own device, on this mount or an
+earlier one. So the service marks each mount of another device. The mark is
+one record:
+
+| Offset | Bytes | Contents |
+| --- | ---: | --- |
+| 0 | 8 | ASCII `GRDNFAR1` |
+| 8 | 16 | Mount epoch |
+
+Its key is the SHA-256 of these 24 bytes. It is queued before the first record
+of that epoch, so a power cut can take the record and leave the mark, and never
+the other way around. An epoch that already has records here gets no mark, since
+a device's own saves can come back to it from a peer. Epochs without a mark
+count as this device's. On a disk from before the marks those include the
+other mounts it had heard from. On a copy of a disk whose mount was still
+running they include what that mount saves later. A disk put back to an older
+copy of itself has no records of its later mounts, so when those come back from
+a peer they count as another device's and have no receipts.
+
+The marks are read once, as the journal is replayed. One that can't be read
+fails the mount, as a record does.
+
+Marks don't make a copied disk a second device. If two copies both retry the
+request that makes a file, they can also choose one File ID, and each then
+refuses the other's birth. A copy needs a File ID range of its own.
+
+Admission of a peer's record and replay don't look at request IDs. An earlier
+service doesn't read the marks and refuses to mount a journal in which two
+records share a request ID, grant and branch.
+
+```mermaid
+flowchart LR
+  P[Record from a peer] --> K{Epoch has records here?}
+  K -->|no| M[Queue its mark] --> R[Queue the record]
+  K -->|yes| R
+  Q[Request ID] --> F[Records with that ID, grant and branch]
+  F -->|epoch marked| N[Another device's, skip]
+  F -->|no mark| A[Answer with its receipt]
+```
+
 ### Local project branches (GRDNBRN1)
 
 Garden makes no more of these. New work uses a

@@ -372,7 +372,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   Supply a foldable scalar, a string literal or string constant of at most
   `n` bytes, or `prog f`, respectively. Named construction may omit fields
   with a zero value. The compiler lays out the record as `encode` would and
-  checks its computed sizes, alignments and offsets against C. Emitting a record constant in
+  checks its computed sizes, alignments and offsets against C. A program that reads a record constant in
   executable code is `E036`.
 - **Persistent root.** `persist name T` declares durable state with a zero
   initial value. [Persistent roots](#persistent-roots)
@@ -889,7 +889,7 @@ call have separate lifetimes. [AArch64 stack constraints](https://github.com/ARM
 ### Raw code
 
 The parser accepts `raw fn`, `asm "…" operands`, `at address T` and the
-global attributes `align` and `section`. Emitting any of these forms is
+global attributes `align` and `section`. A program that reaches any of these forms is
 `E031`. The EL0 runtime uses C and assembly for counter reads, memory
 barriers, the call to Bedrock (cell/task.h) and entry at a fixed address.
 
@@ -1830,10 +1830,11 @@ array queue from crowding out a later local-only queue. A transferable
 queue whose buffer does not fit its arena starts in Bedrock.
 Programs that receive Input events reserve an additional 256 entries
 for that queue (62 KiB including entry headers). Exhaustion ends the
-cell. Native G runs the entry on the cell's machine stack. Each spawned
-task slot [takes a machine stack](../lang/native/coro.c) on first use
-and reuses it across generations. The [compiler](../src/sys/compiler/program.g)
-uses the largest required task size in the program. The C backend keeps
+cell. Native G runs the entry on the cell's machine stack. Each coroutine
+[takes a machine stack](../lang/native/coro.c) of the size that the
+[compiler](../src/sys/compiler/program.g) finds its function needs, with
+everything it calls. The stack of a coroutine that ended is kept for the
+next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
 stack or frame ends the cell.
 
@@ -1980,6 +1981,11 @@ discards the queued values and releases their attachments too.
   cost each cell one exit. A refused send returns at once. For a pending
   send the coroutine waits for completion or withdrawal and requests its
   reply when it reaches `recv`.
+  The native compiler finds the same receive in its SSA
+  (`src/sys/compiler/ssa/follow.g`): every step from the accepted send to
+  it is a computation or an access to the function's own frame. Its
+  runtime (`lang/native/coro.c`, `transmit`) sends a message that carries
+  capabilities by itself.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
@@ -2305,7 +2311,8 @@ The checker resolves names, types each function instance, checks control flow
 and exhaustiveness, and rejects recursive calls. The memory pass checks
 layout, lifetimes, shrinking, links, flatness and handle moves.
 The coroutine pass propagates suspension through calls and blocks. The
-emitter enforces executable and cross-cell restrictions. Generated code
+last checks of a program enforce entry and cross-cell restrictions before
+any code is generated. Generated code
 checks indices, arithmetic, conversions and assertions where they execute.
 
 A diagnostic line has the form `Eddd definition:statement Kind details`.
@@ -2345,7 +2352,7 @@ failures use the function’s bare name and statement index.
 | E028 | Namespace | Namespace and definition share a name. |
 | E029 | Actor | Unsupported variable-size type in cross-cell transport or `decode`. |
 | E030 | Persistent | Invalid spawn name or namespace binding, including a missing name or a commit through a read-only binding. |
-| E031 | Raw | Emitter reached a [raw code](#raw-code) construct. |
+| E031 | Raw | The program reaches a [raw code](#raw-code) construct. |
 | E032 | Undefined | A bodyless function has an unrecognized builtin name, or the prelude declares only some root builtins. |
 | E033 | Persist | Persistent key, zero value, enum tag type, schema size/depth, entry size or object-root limit violated. |
 | E034 | Select | `select` has no cases, or more than one `until` case. |
@@ -2445,8 +2452,9 @@ the leading `@`.
 | `lang fmt src directory/`, `lang full src directory/` | Print every file under a directory of the tree in short or full form, in one run. The directory is a listed path up to a `/`, `src/` for the whole tree. Each file follows a line with its line count, a space and its listed path. |
 | `lang check src name` | Type, memory and suspension checks on one definition and its dependencies. Print reports on success. |
 | `lang build src name` | Check the named function as an entry and emit its reachable program as C on stdout. |
-| `lang check src` | Check the whole tree, including unused definitions and emit-time restrictions on each program. Print definition and program counts. |
-| `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips stack, coroutine and emission checks. |
+| `lang check src name file` | Make every check of the named program and write its requirements to the file: its code hash and the digest of its argument's type, then a line for each program or binary it names. Generates no code. |
+| `lang check src` | Check the whole tree, including unused definitions and every check of each program. Print definition and program counts. |
+| `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips the checks of stacks, coroutines and programs. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
 | `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
 | `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
@@ -2466,11 +2474,18 @@ references in source order. This determines function and global order. A hidden 
 
 1. Resolve and type-check the definitions together.
 2. Check each function named `main` and each function named by `prog` once
-   as a program, including memory, suspension and emitter checks.
+   as a program, including memory, suspension and the
+   [last checks](../lang/program.c): what crosses a cell, conversions of
+   values that vary in size, persistent roots, blobs and raw forms.
 3. Run memory and suspension checks on otherwise unreached definitions.
    A template is type-checked at instantiation. An unused template is checked
    for syntax and qualified names.
    The last two passes stop at the first failing root.
+
+A trailing block is checked where it is written, even if the function it is
+given to never calls it.
+A check generates no code, so it does not say that the C emitter or another
+backend has room for the program.
 
 A standalone `.g` text supplies root-namespace definitions alongside the
 prelude, the standard device bindings and `std.atomic`. `lang fmt file.g`

@@ -73,6 +73,7 @@ if __name__ == "__main__":
     with source.fixture(measured=True, target="guest-frozen") as (runtime, build):
         tool = source.image(build, source.MAC, "frozen", measured=True)
         print("toolchain", tool.hex(), "image", (build / "initramfs.cpio").stat().st_size,
-              "compiler", (source.MAC / "frozen.bin").stat().st_size)
+              "Source", (source.MAC / "frozen.bin").stat().st_size,
+              "compiler", (source.MAC / "compiler.bin").stat().st_size)
         with tempfile.TemporaryDirectory(dir=source.BUILD) as tmp:
             measure(Path(tmp), build, runtime, tool)
