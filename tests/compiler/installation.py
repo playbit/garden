@@ -78,6 +78,13 @@ class Installation:
                 self.garden("pin", "kept", codes[0])
         return codes
 
+    def built_elsewhere(self):
+        """The bytes of the last probe from a compiler outside this installation."""
+        out = self.profile / "out"
+        subprocess.run([sys.executable, "tools/native-build.py", "--jobs", "1", "--tree", self.profile / "src",
+                        "--out", out, APP], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        return next(out.rglob("*.bin"))
+
 
 def omitted(at):
     """Without a compiler kept builds start, and a missing one is refused by name."""
@@ -91,6 +98,9 @@ def omitted(at):
         assert "exited with 0" in at.start(kept, label, 0)
         assert "no compiler" in at.start(missing, "missing", 0, ok=False)
         assert "this installation has no compiler" in at.garden("src", "build", APP, ok=False)
+        # Another machine's build of that program, however good, is no approval of it.
+        at.garden("push", at.built_elsewhere())
+        assert "no compiler" in at.start(missing, "missing", 0, ok=False)
         at.garden("collect")  # Its edges authenticate, so the pinned build stays.
         assert "exited with 0" in at.start(kept, label, 0)
         at.garden("halt")

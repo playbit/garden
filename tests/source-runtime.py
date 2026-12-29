@@ -68,7 +68,6 @@ def instance(profile, build):
 def exercise(profile, build=BUILD, *, checked=False):
     def jobs():
         log = console.read_bytes()
-        assert b"cc-service: build " not in log
         return log.count(b"native: build ") + log.count(b"native: runtime")
 
     def observe(visit, byte, witness=True):

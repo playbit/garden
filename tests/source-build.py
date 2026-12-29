@@ -54,7 +54,6 @@ def exercise(directory, case):
             assert vm.wait(timeout=10) == 0
             log.seek(0)
             output = log.read()
-            assert b"cc-service: build " not in output
             assert output.count(b"native: build ") == int(case == "native")
             assert output.count(b"native: runtime") == (2 if case == "native" else 0)
         except Exception:

@@ -43,14 +43,8 @@ def digest(blob):
     return hashlib.sha256(blob).digest()
 
 
-def toolchain(reader, compiler, identity):
-    return digest(b"garden-g2-v2" + digest(reader) + digest(compiler) + identity)
-
-
-def sdk_id(sdk, service):
-    objects = [service, b"", (sdk / "sdk").read_bytes(), (sdk.parent / "target.bin").read_bytes(),
-               (sdk.parent / "linker/runtime.bin").read_bytes()]
-    return digest(b"garden-native-v1\0" + b"".join(map(digest, objects)))
+def toolchain(reader, compiler):
+    return digest(b"garden-g2-v3" + digest(reader) + digest(compiler))
 
 
 def image(build, sdk, version, *, measured=False):
@@ -69,28 +63,21 @@ def image(build, sdk, version, *, measured=False):
     (build / "apps/source.bin").write_bytes(source)
     (build / "compiler.bin").write_bytes(compiler)
     grants = (BUILD / "build-grants").read_bytes()
-    assert len(grants) == 256
+    assert len(grants) == 260 and grants[256:] == bytes((1, 0, 0, 0))  # carries a compiler
     assert digest(init) == grants[32:64]
     if measured:
         assert digest((BUILD / "bedrock").read_bytes()) == grants[:32]
         grants = digest((BUILD / "native/measure-bedrock").read_bytes()) + grants[32:]
-    (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:224] + digest(compiler))
+    (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:224] + digest(compiler) + grants[256:])
     listing = (BUILD / "initramfs.list").read_text()
-    service, = re.findall(r"^file /cc-service (\S+) ", listing, re.M)
-    identity = sdk_id(sdk, Path(service).read_bytes())
     if installed:
-        assert not (BUILD / "cc-files.objects").read_bytes()
-        assert "/cc/garden-llvm" not in listing
-        assert digest(source) == grants[64:96] and digest(compiler) == grants[224:]
-        assert identity == (BUILD / "cc-files.digest").read_bytes()
+        assert digest(source) == grants[64:96] and digest(compiler) == grants[224:256]
         if not measured:
             shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
             sign(build)
-            return toolchain(source, compiler, identity)
-    (build / "identity").write_bytes(identity)
+            return toolchain(source, compiler)
     names = {"/build-grants": "grants", "/apps/init.bin": "apps/init.bin",
-             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin",
-             "/cc-sdk": "identity"}
+             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin"}
     lines = []
     for row in listing.splitlines():
         fields = row.split()
@@ -105,7 +92,7 @@ def image(build, sdk, version, *, measured=False):
     with (build / "initramfs.cpio").open("wb") as out:
         subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
     sign(build)
-    return toolchain(source, compiler, identity)
+    return toolchain(source, compiler)
 
 
 def memory(log, child):
@@ -134,24 +121,21 @@ def browser():
     subprocess.run([*MAKE, "TARGET=web", "-j8", "web-compiler", "guest-browser"], check=True)
     web = BUILD / "web"
     assert (WEB / "frozen.bin").read_bytes() == (web / "apps/source.bin").read_bytes()
-    assert sdk_id(WEB, (WEB / "cc-service").read_bytes()) == (web / "cc-files.digest").read_bytes()
     files = {
         "/init": web / "bedrock", "/cell": web / "cell-launcher",
-        "/system-assets": BUILD / "system-assets", "/cc-service": WEB / "cc-service",
-        "/cc-sdk": web / "cc-files.digest", "/cc/objects": web / "cc-files.objects",
-        "/cc/licenses/musl.txt": ROOT / "linux/compiler/musl-COPYRIGHT",
+        "/system-assets": BUILD / "system-assets",
         "/build-grants": web / "build-grants", "/compiler": WEB / "compiler.bin",
         "/garden/_build/apps/init.bin": WEB / "init.bin",
         "/garden/_build/apps/gateway.g.bin": WEB / "gateway.bin",
         "/garden/_build/apps/source.bin": WEB / "frozen.bin",
     }
     lines = ["nod /dev/console 0600 0 0 c 5 1"]
-    dirs = {"/dev", "/proc", "/cc/job"}
+    dirs = {"/dev", "/proc"}
     for name in files:
         dirs.update(str(parent) for parent in Path(name).parents if str(parent) != "/")
     lines = [f"dir {d} 0755 0 0" for d in sorted(dirs)] + lines
     for name, path in files.items():
-        mode = "0555" if name in ("/init", "/cell", "/cc-service") else "0400"
+        mode = "0555" if name in ("/init", "/cell") else "0400"
         lines.append(f"file {name} {path.relative_to(ROOT)} {mode} 0 0")
     listing = WEB / "browser.list"
     listing.write_text("\n".join(lines) + "\n")
@@ -278,7 +262,6 @@ def identities(runtime, build, profile):
             frozen = console.read_bytes().count(b"native: checking frozen application")
             assert frozen == (8 if version == "frozen" and not hit else 0), frozen
             garden("halt")
-            assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
                   "hit" if hit else "miss", flush=True)
     assert len(tools) == 4 and not profiles[MAC] & profiles[WEB]
@@ -307,7 +290,6 @@ def appliance(runtime, build, profile):
         log = console.read_text()
         assert sorted(re.findall(r"native: build (\w+) (\w+)", log)) == sorted(
             [(code, tool.hex()), (child, tool.hex())]), log[-1500:]
-        assert "cc-service: build" not in log
 
         # Leave the staging image, CLI and source tree outside the share.
         # Neither a compiler service nor a fallback application is present.
@@ -331,7 +313,7 @@ def appliance(runtime, build, profile):
             assert f"G root code {code}, binary {binary}" in log, log
             assert re.findall(r"offline: visit (\d+)", log) == [str(visit)], log
             assert "init: G root ready" in log, log
-            assert "cc-service:" not in log and "native: " not in log and ": fault:" not in log, log
+            assert "native: " not in log and ": fault:" not in log, log
             print("appliance", root, "visit", visit, flush=True)
 
 
