@@ -1686,14 +1686,17 @@ static int64_t made(const struct replica* r, int i, uint32_t* count) {
     return word_at(b + 144 + 24 * deps + 8 * removed + name + 8);
 }
 
-/* What the receiver has taken is as it was sent, and was the liar's to write. */
-static void check_lie(const struct replica* r, const struct record* f, bool whole) {
+/* What the receiver has taken is as it was sent. It was the liar's to write,
+ * or one that the receiver had already. */
+static void check_lie(const struct replica* r, const struct record* f, bool whole, bool had) {
     int n = (int)(r - replica), i = save_find(f->bytes + 40);
     if (i < 0 || !set_has(&r->have, i))
         fail("journal: device %d took a lie and does not have it", n);
     const struct commit* c = &r->d->disk.commit[r->journal[i]];
     if (c->size != f->size || memcmp(r->d->disk.arena + c->at, f->bytes, f->size))
         fail("another record: device %d keeps other bytes of %s than it got", n, save_name(i));
+    if (had)
+        return;
     if (word_at(f->bytes + 40) == n + 1 && word_at(f->bytes + 48) == r->boots)
         fail("own name: device %d took %s, which it never wrote", n, save_name(i));
     uint32_t count, others;
@@ -1743,7 +1746,8 @@ static bool try_lie(struct replica* r, struct replica* from, int i, bool change_
         if (branch == 1 || (parent && (parent != 1 || !entry)))
             return true;
     }
-    bool whole = choose(2);
+    const int  known = save_find(f.bytes + 40);
+    const bool had = known >= 0 && set_has(&r->have, known), whole = choose(2);
     if (!pass_on(r, 23, whole, f.bytes, f.bytes, f.size))
         return false;
     while (status_of(r) == LACKING) {
@@ -1765,7 +1769,7 @@ static bool try_lie(struct replica* r, struct replica* from, int i, bool change_
     if (status_of(r) == TAKEN) {
         if (talk)
             printf("  a lie: %u bytes, %s%s\n", f.size, save_name(i), told);
-        check_lie(r, &f, whole);
+        check_lie(r, &f, whole, had);
         lies++;
     }
     return true;
