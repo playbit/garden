@@ -192,10 +192,10 @@ fn resolved = {
   fs_client.save both "forecast" "agreed" 30
   let _, _, bytes = std.fs.late s 0
   fs_project_branches.fork s "Kept" bytes 42
-  settled ()
+  settled true
 }
 
-fn settled = {
+fn settled near bool = {
   var s = fs_project_branches.catalogue ()
   fs_project_branches.names s "Anna Benoit Both Kept Main "
   let nothing, _, _ = std.fs.late s 0
@@ -207,8 +207,10 @@ fn settled = {
   var both = fs_project_branches.view (fs_project_branches.entry s "Both").file
   fs_client.body both "forecast" "agreed"
   assert (fs_project_branches.selected both).len == 32
-  assert (std.fs.recover both (fs_client.id 13)).status == std.fs.Ok
-  assert (std.fs.recover both (fs_client.id 23)).status == std.fs.Ok
+  -- The other device's request has no receipt here. One store holds both
+  -- devices, and with it what each noted of the other, so this can't ask a
+  -- device for its own.
+  assert (std.fs.recover both (fs_client.id (if near then 13 else 23))).status == std.fs.Missing
 }
 
 fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
@@ -219,7 +221,7 @@ fn client port wchan std.fs.Attach, stage int, finish wchan bool = {
     2 => near ()
     3 => met ()
     4 => resolved ()
-    _ => settled ()
+    _ => settled (stage % 2 == 0)
   }
   try send finish true
 }

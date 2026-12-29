@@ -1634,8 +1634,8 @@ static struct command command_of(struct replica* r, const struct op* o) {
         .a = o->arg[0],
         .b = o->arg[1],
         .c = o->arg[o->kind == FINISH ? 1 : 2],
-        .number = 1000 * (r - replica + 1) + ++r->number
-    }; /* no two devices choose one request ID */
+        .number = ++r->number
+    }; /* devices use the same request IDs */
     if (o->kind == FORK || o->kind == PIN)
         put_revision(&c, &registers[o->arg[1]]);
     if (o->kind == PUBLISH) {
@@ -1670,6 +1670,32 @@ static int64_t check_receipt(struct replica* r, const struct op* o, int64_t numb
                 fresh >= 0 ? "was written" : "was not");
     }
     return file;
+}
+
+/* After a restart a receipt still answers for each save the device made. */
+static void check_receipts(struct replica* r) {
+    for (int i = 0; i < save_count; i++) {
+        if (!set_has(&r->have, i) || word_at(saves[i].stamp) != r - replica + 1)
+            continue;
+        const struct disk* disk = &r->d->disk;
+        int64_t            number = word_at(disk->arena + disk->commit[r->journal[i]].at + 16);
+        int64_t            at = saves[i].branch ? 0 : -1;
+        while (at >= 0 && at < 2 * NAMES
+               && branch_shown(r, names[at % NAMES], at >= NAMES) != saves[i].branch)
+            at++;
+        if (at == 2 * NAMES)
+            continue; /* the branch is closed */
+        if (!ask(r, (struct command){ .op = 16, .a = at, .number = number }))
+            fail("fault: a look met a planned cut");
+        if (status_of(r) != 0 || file_of(r) != saves[i].file)
+            fail(
+                "receipt: device %d answers %d and file %lld for %s, which it made for file %lld",
+                (int)(r - replica),
+                status_of(r),
+                (long long)file_of(r),
+                save_name(i),
+                (long long)saves[i].file);
+    }
 }
 
 /* Does an open branch keep all that a revision holds? Then it can be opened.
@@ -2146,6 +2172,8 @@ static void perform(struct replica* r, const struct op* o) {
     if (!show(r))
         fail("fault: a look met a planned cut");
     totals->shows++;
+    if (!alive || o->kind == RESTART)
+        check_receipts(r);
     if (alive && status == 7 && !refused && o->kind != SEND && o->kind != SYNC)
         fail("damaged: device %d answers Damaged to %s", n, what);
     /* A refusal of the store says that there is no room, or that it failed. */
