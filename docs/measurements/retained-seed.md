@@ -57,6 +57,10 @@ It then built Hello, Home and `sys.compiler.guest.compile_job`. In the
 same clone `lang build` died in the trap, so the trap was in place. With the seed
 taken out of the cache the build stopped and named the missing digest.
 
+All 366 programs of `src/` came out alike from the compiler built through C and
+from the one built by the seed: 365 binaries with the same bytes and the
+same refusal of `sys.garden.main`, which needs a generated file.
+
 ## Incompatible changes
 
 Three trials on the mini, each in a clone of its own. Each ended with
