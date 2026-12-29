@@ -176,8 +176,8 @@ def identities(runtime, build, profile):
     tools = set()
     profiles = {}
     with runtime["instance"](profile, build) as (_, console, garden):
-        # Change the application compiler, repeat the new selection and
-        # roll back to the original compiler with the same store.
+        # Change Source and its compiler, repeat the new selection and
+        # roll back to the original pair with the same store.
         for sdk, version in ((MAC, "normal"), (MAC, "frozen"), (MAC, "frozen"),
                              (MAC, "normal"), (WEB, "normal")):
             toolchain = image(build, sdk, version)
@@ -367,7 +367,7 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             dependencies.check(Path(tmp))
         # The disposable profile must be outside the runner's file share
-        # for the same cache key to authenticate all six boots.
+        # for the same cache key to authenticate every boot.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             identities(runtime, build, Path(profile))
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:

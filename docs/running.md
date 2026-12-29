@@ -2385,7 +2385,7 @@ python3 -Bu tests/source-runtime.py
 The Mac `source.py` test uses the installed Source and separately
 signed controls. Source independently checks admission data. The child
 gets a program root or three runtime roots, their stored records and
-link inputs. Check that changing the compiler causes one miss and that
+link inputs. Check that changing Source and its compiler causes one miss and that
 verified hits launch no jobs. Build Home and the compiler with the full
 graph resident. Compare with the checked-stream control and repeat
 runtime edit and rollback.
