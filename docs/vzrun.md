@@ -682,9 +682,9 @@ none, whatever the Finder shows for it.
   and a line that names the gateway, source, GPU, QUIC provider, Garden
   access-point client, session clipboard, filesystem and Home. Home is
   `sys.home.drawings`, which keeps a person's drawings and projects. A
-  change to this Home cannot be built in the 2 GiB that Garden.app
-  gives: `package.sh` takes 4 GiB for that. Home owns the display and
-  hosts scene clients. Its source graph holds `src/`.
+  change to this Home can be built in the 2 GiB that Garden.app gives.
+  Home owns the display and hosts scene clients. Its source graph holds
+  `src/`.
   `package.sh` makes it
   by running it: an instance named `package` booted without a window on
   a new store, the root staged and activated and `src/` imported with

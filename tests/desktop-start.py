@@ -143,7 +143,7 @@ fn writer out wchan int = {
             time.sleep(.02)
 
     def stage():
-        garden("boot", "offscreen=1", "mem=4096", "service=0", "network=0", "gateway=0", "source=1",
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("src", "import", tree)
         root = garden("src", "hash", "main", "system.main").split()[0]

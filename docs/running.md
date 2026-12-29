@@ -1263,7 +1263,6 @@ Editing the checkout, `main` or a draft leaves the selection alone.
 Use the [review and choice workflow](#boot-home-from-a-local-g-root)
 to change it. The shipped composition uses the external agent. See
 [local model availability](#an-optional-model-on-the-installed-desktop).
-Both boots of this profile use 4096 MiB.
 
 ```sh
 _build/garden roots -n dev-installed
