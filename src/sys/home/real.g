@@ -223,7 +223,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
     AskDiff | AskCompare => Query { op = gateway.SourceDiff, where = where, other = other }
     AskMerge => Query { op = gateway.SourceMerge, where = where, other = other }
     AskShare => Query { op = gateway.SourcePublish, where = where }
-    AskOnDemand => Query { op = gateway.SourceOnDemand, where = where }
+    AskOnDemand => Query { op = gateway.SourceOnDemand, flags = (if asks[i].cell == -2 then gateway.SOURCE_ONE_VERSION else 0), where = where }
     AskAdd => Query { op = gateway.SourceAdd, where = where }
     AskWindowType => Query { op = gateway.SourceHash, flags = gateway.SOURCE_BUILD_PINNED, where = where, name = key "std.start.Grants" }
     AskOpener => Query { op = gateway.SourceHash, flags = gateway.SOURCE_BUILD_PINNED, where = where, name = key name }
