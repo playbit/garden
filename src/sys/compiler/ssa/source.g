@@ -529,11 +529,11 @@ fn payload_layout t ref types.Table, item types.Type -> int, int = {
   int row.size, int row.alignment
 }
 
--- A view tied to an owned handle moves with its record. Keep
--- this internal representation separate from a wire payload.
 fn option_layout t ref types.Table, option types.Type -> int, int = some_layout t (instance.outer t option.a)
 
--- The width of a payload and its offset behind the tag.
+-- The width of a payload and its offset behind the tag. A view tied to
+-- an owned handle moves with its record. Keep this internal representation
+-- separate from a wire payload.
 fn some_layout t ref types.Table, part types.Type -> int, int = {
   if nullable t part then return (if (instance.outer t part.a).kind == types.View then 16 else 8), 8
   if handle_role part != 0 || part.kind == types.Task then return 8, 8
