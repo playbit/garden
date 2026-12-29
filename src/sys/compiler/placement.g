@@ -36,7 +36,8 @@ type Value = rec
   shape byte,
   flags byte,
   state byte,
-  parts byte
+  parts byte,
+  laid byte
 
 fn width kind types.Kind -> byte = match kind {
   types.Byte | types.Bool | types.I8 => 1
@@ -136,6 +137,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
   0
 }
 
+-- said once, here, and not by every type around it
 fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_value Value, values slice Value -> Value = {
   let k = ty.kind
   let a = width k
@@ -198,7 +200,11 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
   if out.flags & SLICE != 0 && k != types.Slice && k != types.Buffer then {
     let base = if k == types.Optional then t.items[int ty.a] else ty
     let record = base.kind == types.Named && tree.nodes[int tree.nodes[int base.a].a].kind == parse.Record
-    if (record || k == types.Fixed) && out.shape <= HELD then out.shape = HELD else types.reject t 26 "unsupported slice holder"
+    if (record || k == types.Fixed) && out.shape <= HELD then out.shape = HELD else {
+      types.reject t 26 "unsupported slice holder"
+      out.flags = out.flags & 255 - SLICE
+      t.refused_holder = true
+    }
   }
   if out.shape >= SIZED then {
     out.size = 0
@@ -396,17 +402,50 @@ fn first_part t ref types.Table, fields slice u32, values slice Value, root u32,
   id
 }
 
+-- The first reference in a type, one that a refused holder hides too.
+fn first_reference t ref types.Table, tree ref types.Source, fields ref buffer u32, root u32, slices bool -> u32 = {
+  var stack = buffer u32
+  var depth = instance.save stack 0 root
+  while depth != 0 {
+    depth = depth - 1
+    let id = stack[depth]
+    let ty = t.items[int id]
+    if ty.kind == types.Ref || ty.kind == types.View || slices && ty.kind == types.Slice then return id
+    match ty.kind {
+      types.Named | types.Tuple => {
+        types.expand t tree fields id
+        let named = t.items[int id]
+        var i = int (named.first + named.count)
+        while i > int named.first {
+          i = i - 1
+          depth = instance.save stack depth fields[i]
+        }
+      }
+      types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => depth = instance.save stack depth ty.a
+      _ => { }
+    }
+  }
+  0
+}
+
 fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, message u32 = {
   for prior in seen { if prior == message then return }
-  layout t tree fields values message
-  if t.error.len != 0 then return
+  loop {
+    layout t tree fields values message
+    if t.error.len == 0 then break
+    if !lex.same t.error[0..t.error.len] "unsupported slice holder" || !types.collect t then return
+  }
   let item = values[int message]
   let held = item.shape == HELD && t.items[int message].kind == types.Named
-  if item.flags & (ADDRESS | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
-    let mask = if held then ADDRESS | OBJECT else ADDRESS | OBJECT | SLICE
-    let id = first_part t fields[0..fields.len] values[0..values.len] message mask
+  if item.flags & OBJECT != 0 then {
+    types.reject t 24 "object ownership and open handles are local to their table"
+    return
+  }
+  let refused = item.flags & ADDRESS != 0 || !held && item.flags & SLICE != 0
+  let id = if refused || t.refused_holder then first_reference t tree fields message (!held) else 0
+  if refused || id != 0 then {
     if seen.len < 256 then push seen message
-    types.detail t 24 "message holds a reference or owned object" message 0 id
+    types.detail t 24 "message holds a reference" message 0 id
     return
   }
   if seen.len == 256 then {

@@ -31,6 +31,8 @@ type Function = rec
   started bool,
   initializes bool,
   suspends bool,
+  reached bool,
+  follows u32,
   next u32
 
 const BUCKETS int = 4096
@@ -69,9 +71,6 @@ type Queue = rec
   suspending_global u32,
   unchecked_trim bool,
   has_globals bool,
-  emit_code byte,
-  emit_member u32,
-  emit_statement u32,
   peer_error u32,
   count int,
   edge_count int,
@@ -1159,7 +1158,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     return
   }
   if n.kind == parse.Name && (body.kind != parse.Enumeration || fields != 0) then {
-    types.reject t 8 "expected a variant without fields"
+    types.detail t 8 (if fields != 0 then "a variant takes its fields" else "expected a variant without fields") n.token 0 0
     return
   }
   let count = boot.count tree fields
@@ -2019,17 +2018,11 @@ fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
 
 -- A print expands after all its arguments have been checked. Its
 -- implicit calls have no written arguments, including when a user
--- supplies a generic replacement for a prelude printer.
+-- supplies a generic replacement for a prelude printer. The last checks
+-- of a program name a printer that the prelude lacks.
 fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, name str = {
   let owner = (bind.lookup b s tree.input name).owner
-  if owner == 0 || tree.nodes[int tree.definitions[int owner - 1].node].kind != parse.Function then {
-    if q.emit_code == 0 then {
-      q.emit_code = 7
-      q.emit_member = t.member
-      q.emit_statement = t.statement
-    }
-    return
-  }
+  if owner == 0 || tree.nodes[int tree.definitions[int owner - 1].node].kind != parse.Function then return
   let decl = tree.nodes[int tree.definitions[int owner - 1].node]
   let sig = types.declared t tree decl
   let _ = call q t edges 0 { member = owner - 1, signature = sig, arity = t.variables.len }
@@ -2122,16 +2115,6 @@ fn string_constant tree ref types.Source, n parse.Node -> bool = {
   if i < 0 then return false
   let decl = tree.nodes[int tree.definitions[i].node]
   decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.String
-}
-
--- Missing printers and bad escapes belong to emission. Keep the first site,
--- even in a dead statement, behind ordinary checking failures.
-fn literal_site q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node = {
-  if q.emit_code == 0 && tree.input.tokens[int n.token].bad_escape then {
-    q.emit_code = 10
-    q.emit_member = t.member
-    q.emit_statement = t.statement
-  }
 }
 
 fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> u32 = {
@@ -4734,7 +4717,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   let index = types.member tree.definitions (slot - 1)
   let data = tree.nodes[int tree.definitions[index].node]
   if data.kind == parse.Type && slot == data.token + 1 then {
-    types.reject t 8 "a type is not a value"
+    types.detail t 8 "a type is not a value" n.token 0 0
     return 0
   }
   if data.kind == parse.Function then {
@@ -4762,7 +4745,6 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if byte_constant tree data then {
     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
     access.root = STATIC
-    literal_site q t tree tree.nodes[int data.b]
     return string_type t tree data
   }
   construct t tree frame n context
@@ -5415,9 +5397,19 @@ fn place_copies q ref Queue, t ref types.Table, tree ref types.Source, graph vie
   }
 }
 
+-- None or a variant without fields, a new value as a construction is.
+fn bare_variant tree ref types.Source, node u32 -> bool = {
+  let n = types.operand tree node
+  if n.kind != parse.Name || tree.input.tokens[int n.token].kind != lex.Upper then return false
+  let index = fold.declaration tree n
+  index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Constant
+}
+
 fn fresh_temporary t ref types.Table, tree ref types.Source, frames ref buffer Frame, depth int, node u32, value u32, global_init bool, result_type u32, n parse.Node -> int = {
   var first = t.uses.len
-  if n.kind == parse.Field || n.kind == parse.Index then {
+  if bare_variant tree node then {
+    if !t.check_only then return 0
+  } else if n.kind == parse.Field || n.kind == parse.Index then {
     var base = n
     while base.kind == parse.Field || base.kind == parse.Index && tree.nodes[int base.b].kind != parse.Range || base.kind == parse.Prefix && tree.input.tokens[int base.token].kind == lex.Try {
       base = tree.nodes[int base.a]
@@ -5427,7 +5419,7 @@ fn fresh_temporary t ref types.Table, tree ref types.Source, frames ref buffer F
     if !t.check_only then return 0
     if n.kind == parse.Call || n.kind == parse.Construct || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy then {
       if depth < frames.len && frames[depth].node == node then first = int frames[depth].use_start
-    } else if n.kind != parse.Await && !(n.kind == parse.Name && lex.same (types.spelling tree n) "None") then return 0
+    } else if n.kind != parse.Await then return 0
   }
   let sink, _ = destination t tree frames[0..depth] node value global_init result_type
   if sink then return 0
@@ -5759,7 +5751,9 @@ fn check_program_argument q ref Queue, t ref types.Table, tree ref types.Source,
     if let _ = inferred then {
       let target = resolve.invocation tree.nodes n
       if !q.check_only && program_head tree target == target.a then {
-        if let out = t.output then validate.spawn_site out tree b n tree.definitions[int t.member]
+        if let out = t.output then {
+          let _ = validate.spawn_site out tree b n tree.definitions[int t.member]
+        }
       }
       if t.error.len != 0 then return 0
     }
@@ -5994,7 +5988,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         parse.String => {
-          literal_site q t tree n
           access.root = STATIC
           let elem = types.intern t types.Byte 0 0
           value = types.intern t types.Slice elem 0
@@ -7238,7 +7231,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- and gets just those this program reaches, in the order it does.
 -- The synthetic edge for a block has no caller or predecessor.
 -- Preserve its suspension flag for the check report.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, inferred opt view u32 = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, messages ref buffer 256 u32, inferred opt view u32 = {
   var bodies = buffer Body
   var graph = buffer Vertex
   if t.error.len != 0 then {
@@ -7408,7 +7401,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
   }
   let values = t.layouts
-  var messages = buffer 256 u32
   if t.error.len != 0 then return
   select_live q s sites[0..sites.len]
   placement.definitions q t tree fields executable demanded[0..demanded.len] schemas values messages
@@ -7480,13 +7472,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     return
   }
   shape.finish t
-  if t.error.len == 0 && q.emit_code != 0 then {
-    if let _ = inferred then {
-      t.member = q.emit_member
-      t.statement = q.emit_statement
-      types.reject t q.emit_code (if q.emit_code == 7 then "unresolved prelude printer" else "unknown string escape")
-    }
-  }
 }
 
 fn rebind tree ref types.Source, id u32, locals view Local, slot int, peer bool, dropped byte -> byte = {

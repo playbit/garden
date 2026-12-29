@@ -703,9 +703,13 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
   } else if lex.same message "expected a transferable type" || lex.same message "missing element type" then parse.put out "expected a type" else if lex.same message "a string constant needs a string literal" then parse.put out "a string constant is a string literal" else if lex.same message "array needs a count" then {
     type_name out t tree t.actual
     parse.put out " has no empty value: an arr without a count is sized where it is made"
-  } else if lex.same message "expected a function parameter" then {
+  } else if lex.same message "a type is not a value" then {
     parse.put out (parse.spelling tree.input (int t.subject))
-    parse.put out " is not a function"
+    parse.put out " is a type, not a value"
+  } else if lex.same message "expected a function parameter" || lex.same message "a variant takes its fields" then {
+    let word = parse.spelling tree.input (int t.subject)
+    parse.put out word
+    parse.put out (if !lex.upper word[0] then " is not a function" else if names_variant tree t.subject then " is constructed with { }" else " is a type, not a function")
   } else if lex.same message "invalid count" || lex.same message "generic count" then {
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out (if lex.same message "generic count" then " is a generic type where a count stands: write it and its arguments in parentheses" else " is not a count from 1 to 4294967295: a literal or a constant")
@@ -856,11 +860,28 @@ fn layout_diagnostic out ref buffer byte, t ref types.Table, tree ref types.Sour
   true
 }
 
+-- The statement of a refusal that has no site: the message table, which
+-- no one definition owns.
+const NOWHERE u32 = 0xffffffff
+
+-- Whether the name at a token is a variant's, not its enum's.
+fn names_variant tree ref types.Source, token u32 -> bool = {
+  let target = tree.refs[int token]
+  if target == 0 || target >= 0x80000000 then return false
+  let decl = tree.nodes[int tree.definitions[types.member tree.definitions (target - 1)].node]
+  if decl.kind != parse.Type || tree.nodes[int decl.a].kind != parse.Enumeration then return false
+  var variant = tree.nodes[int decl.a].a
+  while variant != 0 && tree.nodes[int variant].token + 1 != target {
+    variant = tree.nodes[int variant].next
+  }
+  variant != 0
+}
+
 fn heading out ref buffer byte, tree ref types.Source, t ref types.Table, message str = {
   parse.put out "E0"
   if t.code < 10 then push out 48
   parse.decimal out (int t.code)
-  site out "" tree.input tree.definitions[int t.member] (int t.statement)
+  if t.statement == NOWHERE then parse.put out " ?:0 " else site out "" tree.input tree.definitions[int t.member] (int t.statement)
   parse.put out (if lex.same message "global has no zero value" then "Missing" else category t.code)
   push out 32
 }
@@ -1024,7 +1045,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   } else if lex.same message "layout exceeds 4294967295 bytes" then {
     parse.put out tree.input.source[d.name..d.end]
     parse.put out " has a layout larger than 4294967295 bytes"
-  } else if lex.same message "message holds a reference or owned object" || lex.same message "persistent root holds a reference or handle" then {
+  } else if lex.same message "message holds a reference" || lex.same message "persistent root holds a reference or handle" then {
     type_name out t tree t.subject
     if t.actual == t.subject then parse.put out (if instance.contains t tree t.actual instance.Handles then " is a handle" else " is a reference") else {
       parse.put out " holds "
@@ -1213,12 +1234,6 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "spawn cell starts a function with no result" then {
     parse.put out message
     parse.put out ", got "
-    type_name out t tree t.actual
-  } else if lex.same message "decode holds a handle" then {
-    type_name out t tree t.actual
-    parse.put out " holds a handle, which bytes cannot carry"
-  } else if lex.same message "decode of a variable-size type" then {
-    parse.put out "decode of a variable-size type, "
     type_name out t tree t.actual
   } else if lex.same message "invalid cell name" then {
     parse.put out "a spawn's name is 1 to 63 letters, digits, - and _, got "
@@ -1936,35 +1951,22 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var fields = buffer u32
   var edges = buffer instance.Call
   var inferred = buffer u32
-  let late = mode == Text || mode == Program || mode == Whole
-  if late then {
+  var messages = buffer 256 u32
+  let typed = mode == Text || mode == Program || mode == Whole
+  if typed then {
     for _ in tree.nodes {
       push calls 0
       push inferred 0
     }
   }
-  if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder (if late then Some inferred[0..inferred.len] else None)
+  if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder messages (if typed then Some inferred[0..inferred.len] else None)
   if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
-  if t.error.len == 0 && diagnostics.len == 0 && late then {
-    if entry then {
-      let sig = types.declared t tree p.nodes[int s.definitions[s.root].node]
-      let first = t.items[int sig].a
-      if first != 0 then {
-        t.member = u32 s.root
-        t.statement = 0
-        var seen = buffer 256 u32
-        let argument = t.items[int t.items[int first].a].plain
-        placement.check_message t tree fields t.layouts seen argument
-        if t.error.len == 0 then placement.mailbox_message t tree fields t.layouts argument
-        if t.error.len != 0 then {
-          diagnostic out cycles[0..cycles.len] s tree t
-          push out 10
-          return 1
-        }
-      }
-    }
-    if mode != Whole then validate.program out tree b t q
-    validate.late_checks out tree t q fields edges[0..edges.len] inferred[0..inferred.len] (mode != Whole)
+  if t.error.len == 0 && diagnostics.len == 0 && entry then {
+    validate.spawned_programs out tree b q
+    if out.len != 0 then return 1
+    if executable.len != 0 then tree.program = executable[0..executable.len]
+    late.check out t tree s b q fields messages edges[0..edges.len] inferred[0..inferred.len] calls[0..calls.len]
+    if out.len != 0 then return 1
   }
   if diagnostics.len != 0 then {
     let _ = types.collect_type t

@@ -66,11 +66,12 @@ fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t r
   instance.seed q t tree s.root s
   var pins = buffer arr 32 byte
   var schemas = buffer hash.Identity
+  var messages = buffer 256 u32
   for _ in tree.nodes {
     push inferred 0
     push targets 0
   }
-  instance.check q t tree bindings s edges targets pins executable fields schemas postorder (Some inferred[0..inferred.len])
+  instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred[0..inferred.len])
   if t.error.len != 0 || t.excess_store then return
   if let errors = t.output then { if errors.len != 0 then return }
   var digests = buffer arr 32 byte

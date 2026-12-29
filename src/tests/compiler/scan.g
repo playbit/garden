@@ -69,7 +69,8 @@ fn instances out ref buffer byte, programs ref buffer sys.compiler.hash.Identity
   var pins = buffer arr 32 byte
   if with_code then { for _ in 0..tree.nodes.len { push calls 0 } }
   var schemas = buffer compiler.hash.Identity
-  compiler.instance.check q t tree b s sites calls pins executable fields schemas postorder None
+  var messages = buffer 256 u32
+  compiler.instance.check q t tree b s sites calls pins executable fields schemas postorder messages None
   if t.error.len != 0 || t.excess_store then return
   var digests = buffer arr 32 byte
   var deps = buffer compiler.code.Requirement

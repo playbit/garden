@@ -12,13 +12,6 @@ import linker
 import suite
 import test
 
-# What lang/program.c and the C stack report say and G does not yet. Remove a
-# name with the change that makes G agree: a case here that agrees fails too.
-GAPS = {"check.build_await_place", "tree.tree_print_plain.check", "tree.tree_print_plain.assets.a.main"}
-GAPS |= {"lang.build_" + name for name in (
-    "await_place", "behind_handle", "carried", "dropped_binding", "dropped_layout", "escape",
-    "fixed_bytes", "link_place", "place_opt", "select_many", "try_place", "view_layout")}
-
 
 def files(directory):
     # Match dir.c's breadth-first, byte-ordered directory reads.
@@ -114,6 +107,10 @@ def regressions():
                          "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
         ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
                            "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
+        # A bare variant is a new value, with a stack as a construction has.
+        ("bare_variant", "type Text = enum Words s arr byte | Blank\nfn empty -> Text = { yield (); Blank }\n"
+                         "fn now -> Text = Blank\nfn main = { let w, r = channel Text 1; let _ = send w Blank; let _ = r; "
+                         "let t = spawn coro empty; let _ = await t; let _ = now () }", None, False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
@@ -186,12 +183,7 @@ def check(peer, inputs):
     for name, kind, data, expected in inputs:
         reply = test.exchange(peer, data, 1 << 20)
         got = reply[0], reply[1:].decode()
-        if name in GAPS and got != expected:
-            counts["gap"] += 1
-        elif name in GAPS:
-            counts["different"] += 1
-            print(name, "agrees: remove it from GAPS", flush=True)
-        elif got != expected:
+        if got != expected:
             counts["different"] += 1
             print(name, "got", got, "expected", expected, flush=True)
         else:
