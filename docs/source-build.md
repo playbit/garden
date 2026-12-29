@@ -54,10 +54,10 @@ sequenceDiagram
     S->>I: Job with frozen input and reply writer
     I->>C: Start approved Program with that job
     I-->>S: Cell handle
-    C-->>S: Read-only Memory or diagnostic
-    S->>S: Check completion, bytes and requirements
+    C-->>S: Length and Memory or diagnostic
+    S->>S: Check completion, frozen bytes and requirements
     Note over S,I: Stop on failure or diagnostic
-    S-->>I: Checked result and direct edges
+    S-->>I: Read access to same Memory, length and direct edges
     I->>I: Independently verify, authenticate and publish
   else Miss without compiler
     I->>I: Report unavailable build
@@ -87,15 +87,31 @@ If the boot selection requires a compiler, reject missing or mismatched
 bytes. A change of recipe can cause a cold miss. Never relabel old rows
 or invalidate an independently retained boot selection.
 
-**Result.** Keep the fresh child's deadline, successful exit and reply
-checks. Validate the returned read-only Memory directly, including size,
-trailer, runtime and asset bindings. Handle diagnostics directly too.
-Remove the synthetic Linux reply and its redundant digest pass. Keep
-the result alive through consumption and release it on every exit.
-Init still verifies the bytes it admits. Separately compare the current
-chunked transfer with passing Memory to init. Require stable bytes,
-correct charging, bounded peak memory and cleanup on refusal or cancellation
-before removing the transfer buffer.
+**Result.** Return the exact length and one Memory capability on success.
+A diagnostic carries no executable. Require both the reply and successful
+child completion within the deadline. Source must obtain a frozen mapping.
+A read-only handle or the child's exit alone cannot exclude other writers.
+Check length, trailer, runtime and asset bindings. Give init read access
+to those same bytes. Init independently verifies the bytes and direct
+requirements it admits and commits a private durable entry. Release
+temporary references on every path, including cancellation and late
+replies. An export may need its own reader until delivery completes.
+
+Remove the synthetic reply, redundant digest pass, staging buffer and
+offset requests between Source and init once every consumer of that
+buffer has moved. Keep external streaming where a transport requires it.
+Test reply followed by fault, a surviving writer, short or oversized
+results and repeated jobs. Measure copied bytes, mapped address space,
+peak charged memory and how long exports hold the owner's resources.
+
+**Experiment after transfer.** A capability transfer leaves the charge
+with its owner. [Program admission](../bedrock/program.c) checks ownership
+and absence of writers. Try letting init allocate the output, keep read
+access and supply the compiler the sole writer. After successful checks,
+can init use the frozen output for the first launch without reading it
+back from storage? Compare with a right-sized copy for small binaries.
+Avoid retaining a maximum-sized buffer per live program. Preserve cold
+launch after eviction and restart. Defer a new ownership operation.
 
 ## The private compiler endpoint
 
