@@ -92,10 +92,7 @@ checks. Validate the returned read-only Memory directly, including size,
 trailer, runtime and asset bindings. Handle diagnostics directly too.
 Remove the synthetic Linux reply and its redundant digest pass. Keep
 the result alive through consumption and release it on every exit.
-Init still verifies the bytes it admits. Separately compare the current
-chunked transfer with passing Memory to init. Require stable bytes,
-correct charging, bounded peak memory and cleanup on refusal or cancellation
-before removing the transfer buffer.
+Init still verifies the bytes it admits.
 
 ## The private compiler endpoint
 
@@ -146,18 +143,23 @@ A standalone runtime uses three roots and the union of their records.
 The compiler receives no handle for the source graph, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
-reply carries the length and a read-only Memory object. Source checks
-the size, copies and hashes the bytes, then verifies the program and
-blob metadata. Diagnostic replies carry no capability. Errors, a full
+reply carries the length and a Memory object that can be read and passed
+on. An exit alone does not prove that the bytes are final, because the
+compiler may have given its writer away. Source therefore maps the object
+with `SYS_MAP_FROZEN`, which Bedrock refuses while any capability to write
+it exists, in a cell or in a message. No such capability can be made
+later. Source checks the size, hashes the bytes in place, then verifies
+the program and blob metadata. Diagnostic replies carry no capability. Errors, a full
 completion queue or deadline expiry release the job without publishing.
 The job budget is 120 seconds.
 
 Init accepts build results on its private Channel
-to that source cell. The binary follows its result in pieces of
-`INIT_TRANSFER_SIZE`, a megabyte, through the Memory object the two
-share: init asks for each piece by its offset and writes it into the
-binary's Space, so a binary is never held twice in init. Init's drop of
-its end of the Channel gives the rest up. [The exchange](../cell/build_cache.h)
+to that source cell. The compiler's Memory comes in the same message.
+Init makes the same frozen check, copies the bytes into the binary's Space
+and hashes that copy, which has to match Source's result. It then drops the
+object. The object stays charged to the ended compiler's slot until both have
+dropped it, and no cell starts in that slot before then. A new runtime
+goes to init the same way. [The exchange](../cell/build_cache.h)
 
 ```mermaid
 sequenceDiagram
@@ -167,7 +169,7 @@ sequenceDiagram
   participant G as G compiler
   H-->>I: Private boot preface with instance key and SDK fingerprint
   I-->>H: Acknowledge complete preface
-  I->>S: Grant build endpoint, private reply memory and checked front-end identity
+  I->>S: Grant build endpoint and checked front-end identity
   H-->>S: INFO with the public SDK fingerprint
   I->>I: Lookup code hash and active toolchain
   alt Cache miss
@@ -176,13 +178,10 @@ sequenceDiagram
     S->>I: Job with a read-only snapshot and target inputs
     I->>G: Start the approved Program on the Job
     I-->>S: Cell
-    G-->>S: Read-only binary or diagnostic
-    S->>S: Verify child exit and result
-    S-->>I: Checked result and starts, or diagnostic
-    loop each megabyte of the binary
-      I->>S: The piece's offset
-      S-->>I: The offset, once the piece is in the reply memory
-    end
+    G-->>S: Memory with the binary, or diagnostic
+    S->>S: Verify child exit, frozen Memory and result
+    S-->>I: Checked result, starts and the Memory, or diagnostic
+    I->>I: Check frozen, copy into the binary's Space, hash, drop
   end
   alt Verified executable available
     I->>I: Verify on fill, start with caller's label and wiring

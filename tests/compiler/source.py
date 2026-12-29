@@ -32,6 +32,7 @@ VERSIONS = {
     # Compilers for jobs.py.
     "stuck": ("frozen", "tests/compiler/stuck.g.bin"),
     "late_fault": ("frozen", "tests/compiler/late_fault.g.bin"),
+    "writer": ("frozen", "tests/compiler/writer.g.bin"),
 }
 MAKE = ["gmake", "-s", "-f", "Makefile"]
 for script in ("hello", "linker", "source"):

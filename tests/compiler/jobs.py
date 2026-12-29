@@ -80,6 +80,17 @@ def late_fault(garden, console, build, tree):
     settled(garden, before)
 
 
+def writer(garden, console, build, tree):
+    """An answer counts only once nothing can write it, and a clean exit does not show that."""
+    begin(garden, tree)
+    before = spaces(garden)
+    for _ in range(5):
+        why = garden("src", "build", "probe.main", ok=False)
+        assert "invalid native result" in why, why
+    assert console.read_bytes().count(b"writer kept") == 5
+    settled(garden, before)
+
+
 def stuck(garden, console, build, tree):
     """Source ends a compiler that is still running at the deadline."""
     begin(garden, tree)
@@ -123,7 +134,7 @@ def missing(garden, console, build, tree):
 
 # The compiler each case boots. "normal" differs from the installed one, so
 # its image is packed from a list the last two can edit.
-CASES = {repeated: "frozen", late_fault: "late_fault", stuck: "stuck", altered: "normal", missing: "normal"}
+CASES = {repeated: "frozen", late_fault: "late_fault", writer: "writer", stuck: "stuck", altered: "normal", missing: "normal"}
 
 
 def run(case):
