@@ -431,6 +431,8 @@ int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
 /* The image's blob catalog, /system-assets, in a Memory object of Bedrock's own,
  * its bytes at *size: the object's index, or UINT32_MAX without the file. */
 uint32_t cell_system_assets(uint64_t* size);
+/* The image's G compiler, /compiler, likewise. The boot ends without the file. */
+uint32_t cell_compiler(uint64_t* size);
 /* The Memory a start is charged for its blobs, assets being one plus its
  * object: NULL for none, and for the image's catalog, which is Bedrock's. */
 struct object* cell_asset_charged(uint32_t assets);

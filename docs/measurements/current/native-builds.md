@@ -17,6 +17,13 @@ Building the compiler itself with the retained seed took 2.18 s after an edit,
 and 10.98 s through C. A cold `gmake native-seed` took 19.34 s.
 [Dec 29, retained seed](../retained-seed.md)
 
+## Inside Garden, M4 Pro
+
+A cold Home build went from 2.35 to 3.18 s at the median when the compiler
+became a program that native G builds. A one-line program still takes
+1.21 s, and the compiler's peak memory is within 2 MiB of before.
+[Dec 29, the compiler as a program](../compiler-program.md)
+
 ## Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full
