@@ -337,6 +337,7 @@ static void no_room(void) {
         cell_assert(
             cell_start(
                 SYS_BOOT_BINARIES_MAX + 1,
+                ROLE_PLAIN,
                 0,
                 binaries[0].mem,
                 binaries[0].size,
@@ -523,6 +524,7 @@ static struct cell* launch(uint32_t flags, int64_t boot, int64_t refusal) {
     const struct binary* b = &binaries[0];
     int64_t              k = cell_start(
         0,
+        ROLE_PLAIN,
         flags,
         b->mem,
         b->size,

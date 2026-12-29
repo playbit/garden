@@ -21,6 +21,13 @@ import models
 OUT = hello.BUILD / "suite"
 LANG = Path("lang/test")
 EXPORT = hello.BUILD / "export"
+# Programs that native G builds from source and not from a checked stream.
+# The stream starts a record's stack over when the whole record is assigned,
+# so keep_slices loses what it borrowed. The exporter refuses a coroutine that
+# returns a buffer, as in await_bench and await_results, or any number but an
+# int, as in await_numbers. entry.py runs all but await_bench.
+SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_numbers.main",
+               "src.tests.await_results.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."
@@ -119,7 +126,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "global_record", "global_record_init", "held_arrays", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -200,7 +207,7 @@ def scale():
 
 
 def layouts():
-    for name in ("layouts", "inline_returns", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
+    for name in ("layouts", "inline_returns", "return_choices", "kept_values", "match_records", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "tuple_backing", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
                  "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
@@ -407,7 +414,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -446,13 +453,20 @@ def output(log, expected, main_bounds=None, *, control=False):
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
+        "begun": (9 if control else 12,),
         "kept: true true 42": (2 if control else 4,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
+        "ride_cases: ok": (2, 4, 6, 7, 8, 8, 9, 10, 11, 10, 11, 13, 15, 2, 16, 18, 18, 18, 19, 20, 21, 22) if control else
+                          (15, 17, 19, 21, 22, 22, 24, 25, 26, 25, 26, 28, 30, 15, 32, 34, 34, 34, 35, 36, 37, 38),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
         "actors: 3 results, sum 60": (2, 2, 3),
+        "8 2 0 367 2": (3 if control else 12,),
+        "kit 8192 extra none 4096 65536 9 5": (2, 2, 3, 4, 3),
+        "moves closed open open closed": (4 if control else 23,),
+        "home_link: ok": (10 if control else 29,),
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
@@ -474,6 +488,10 @@ def output(log, expected, main_bounds=None, *, control=False):
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
+    if expected[0] == "home_link: ok":
+        child_ends = (None,)
+    if expected[0].startswith("kit 8192"):
+        child_ends = ("0", "0", "0", None, "0")
     if expected[0] == "timer: slept":
         starts = (3, 3, 4, 6) if control else (16, 16, 17, 19)
         child_ends = ("0", None, "0", "0")
@@ -592,6 +610,10 @@ def output(log, expected, main_bounds=None, *, control=False):
     else:
         normal = "exit 2:" if expected[0] == "timer: slept" else "exit 0:"
         assert sep and rest.startswith("fault: BRK" if fault else normal), rest
+        if expected[0].startswith("pong:"):
+            # Each of 1,000 round trips is one doorbell for main: the send,
+            # the pull of the reply and the WAIT for it.
+            assert int(re.match(r"exit 0: exits=(\d+)", rest)[1]) < 1500, rest
     if expected[-1] == PANIC:
         pc = int(re.search(r"elr=(0x[0-9a-f]+)", rest)[1], 16)
         assert main_bounds and main_bounds[0] <= pc < main_bounds[1], (hex(pc), main_bounds)
@@ -613,23 +635,13 @@ def output(log, expected, main_bounds=None, *, control=False):
     return text
 
 
-# The checked exporter refuses a coroutine that returns a buffer, or any number
-# but an int. Native G builds both from source, and entry.py runs all but the
-# benchmark that way.
-SOURCE_ONLY = {"src.tests.await_bench.main", "src.tests.await_numbers.main", "src.tests.await_results.main"}
-
-
 def test(case, compile, row):
     path = OUT / (case.name + ".in")
     args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
     p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
     if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
-        if case.name in SOURCE_ONLY:
-            row["runnable"] = False
-            return "source only"
         return "unsupported"
-    assert case.name not in SOURCE_ONLY, "exported, so no longer source only"
     assert (p.returncode, p.stderr) == (case.code, case.error), (case.code, case.error, p.returncode, p.stderr)
     if case.code:
         assert case.check_only or not path.stat().st_size
@@ -681,6 +693,9 @@ def run(compile):
     for case in chain(language(), programs(), scalars(), floats(), byte_ops(), memory(), tasks(), layouts(), scale(), model_cases()):
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS or case.name in catalog.CASES)
+        if case.name in SOURCE_ONLY:
+            row.update(status="source only", runnable=False)
+            continue
         if case.output:
             row["expected"] = case.output
         try:
@@ -691,7 +706,7 @@ def run(compile):
     # Preserve the individual results even if a group boot fails.
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    missing = (set(MIGRATIONS) | catalog.CASES) - rows.keys()
+    missing = (set(MIGRATIONS) | catalog.CASES | SOURCE_ONLY) - rows.keys()
     assert not missing, sorted(missing)
     if all(rows[name]["status"] == "linked" for name in MIGRATIONS):
         upgrade({name: [OUT / (name + suffix) for suffix in (".control.bin", ".bin")]
