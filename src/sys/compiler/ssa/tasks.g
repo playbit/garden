@@ -54,7 +54,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, pool ref Pool, op input
   let direct = sig.n == 1 && slots == 1 && !layout.dynamic p.table sig.params[0] && !layout.aggregate p.table sig.params[0]
   let first = if direct then take s else aggregate.literal f s 0
   let header = p.table.types[result]
-  let task = launch f s p.newtask op.id first owners stride header.size p.task_bytes
+  let task = launch f s p.newtask op.id first owners stride header.size sig.stack_size
   if task == 0 then return false
   if header.shape == 2 || header.shape == 3 && header.kind != layout.SIZED then {
     put s task
@@ -109,12 +109,12 @@ fn bind_word f ref Func, s ref Builder, symbol int, task int, slot int, value in
   if width > 0 then aggregate.claim f s symbol 4 input.UNIT else invoke f s symbol 4 input.UNIT
 }
 
-fn launch f ref Func, s ref Builder, symbol int, target int, first int, owners int, stride int, width int, task_bytes int -> int = {
+fn launch f ref Func, s ref Builder, symbol int, target int, first int, owners int, stride int, width int, stack_size int -> int = {
   put s (emit f s { op = ENTRY, ty = PTR, imm = target })
   put s (aggregate.literal f s stride)
   put s owners
   put s (aggregate.literal f s (if stride < 0 then width else 0))
-  let size = emit f s { op = DATA, ty = PTR, imm = task_bytes }
+  let size = emit f s { op = DATA, ty = PTR, imm = stack_size }
   put s (aggregate.read f s size INT)
   put s first
   if !invoke f s symbol 6 input.CAP then return 0
