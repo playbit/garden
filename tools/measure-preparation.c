@@ -8,6 +8,7 @@
 
 static struct graph g;
 static struct kv    store;
+static char*        passes;
 static char         previous[DEFS_MAX][65];
 static uint32_t     known;
 
@@ -57,7 +58,8 @@ static void measure(uint32_t d, const char* dir) {
     if (!f && errno != EEXIST)
         exit(2);
     struct out out = { copy_bytes, f };
-    int status = check_begin(ck, &g.u) || run_program(ck, g.passes, name, 1, f ? &out : NULL);
+    int status = check_begin(ck, &g.u)
+              || (f ? run_program(ck, passes, name, 1, &out) : prepare_program(ck, passes, name));
     if (f && fclose(f))
         exit(2);
     if (status) {
@@ -91,7 +93,8 @@ int main(int argc, char** argv) {
     size_t limit = 128 * KV_BLOCK_SIZE;
     void*  bytes = malloc(limit);
     char*  work = malloc(graph_work_bytes());
-    if (!f || !bytes || !work)
+    passes = malloc(run_pass_bytes(RUN_BUILD)); /* the graph's have no room for the emitter */
+    if (!f || !bytes || !work || !passes)
         return 2;
     size_t n = fread(bytes, 1, limit, f);
     if (!n || !feof(f) || fclose(f) || n % KV_BLOCK_SIZE
