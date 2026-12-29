@@ -27,7 +27,7 @@ def copy_disk(src, dst):
     subprocess.run(["cp", "-c", src, dst], check=True)
 
 
-def inspect(disk, without_effect=0):
+def inspect(disk, without_effect=0, made=None):
     log = fs_local.boot(disk, "", program="fs_peer_read", service="/tests/fs_peer_inspect.g.bin")
     assert "fspeer: inspected" in log and "bedrock: cell 1: exit 0:" in log, log[-5000:]
     summary = re.search(r"fspeer: verified archive (\d+) groups (\d+)", log)
@@ -37,7 +37,10 @@ def inspect(disk, without_effect=0):
     subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
     if int(summary[1]) == 27:
         assert "both writers' bodies, offline external alias verified" in log
+        assert "both writers' last saves verified" in log
         assert "duplicate, conflicting identity and missing dependency checked" in log
+    if made is not None:
+        assert re.search(rf"fspeer: request 11 made file {made}\r?\n", log), log[-5000:]
     return rows, int(summary[1])
 
 
@@ -207,7 +210,7 @@ def check_projects(tmp):
 
     assert edit != forked
     log = fs_local.boot(owner, project + ":branch:" + branch, program="fs_project_read", service=program)
-    assert author(log) == forked
+    assert author(log) == forked and "fspeer: both saves have receipts" in log, log[-3200:]
     base = fs_local.boot(owner, project + ":base:" + branch, program="fs_project_base", service=program)
     assert author(base) == author(seed)
     transfer(seeded, edit, "200-299")
@@ -217,7 +220,8 @@ def check_projects(tmp):
     transfer(empty, edit, "200-299")
     transfer(empty, edit, "200-299")
     for disk in (seeded, empty):
-        assert author(fs_local.boot(disk, project, program="fs_project_read")) == edit
+        log = fs_local.boot(disk, project, program="fs_project_read")
+        assert author(log) == edit and "fspeer: neither save has a receipt" in log, log[-3200:]
         subprocess.run([BUILD / "storeverify", disk], check=True, stdout=subprocess.DEVNULL)
 
     assert b"GRDNFIL8" in wire and b"GRDNFIL9" in wire and b"Fahrenheit" in wire
@@ -464,8 +468,9 @@ def main():
             first, second = order
             pair(replicas[first], replicas[second], epochs[first], grants[first],
                  back=(epochs[second], grants[second]))
-            snapshot = inspect(replicas[0])
-            assert snapshot == inspect(replicas[1])
+            # Both writers made a request 11, and each keeps its own receipt.
+            snapshot = inspect(replicas[0], made=1000)
+            assert snapshot == inspect(replicas[1], made=102)
             expected(snapshot, external, epochs, base_author, filesystem)
             pair(replicas[0], replicas[1], epochs[0], grants[0])
             assert snapshot == inspect(replicas[1])

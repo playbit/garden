@@ -615,12 +615,18 @@ First installation uses management.
    imports the full graph, starts `main` and `upstream` together and confirms
    Home. It reopens a personal choice after a compatible rebuild and checks
    that personal source and drafts survive.
-   Keep the foundation and [compiler grants](source-build.md#the-private-compiler-endpoint)
-   compatible for this test. Retain the reviewed source revision for Show Source.
+   Keep the foundation and approved build inputs compatible for this test.
+   Retain the reviewed source revision for Show Source.
    Once [the compiler is separate](source-build.md#selecting-the-compiler),
    evict disposable builds and restart offline. Build a draft, try a broken
    compiler, return to the working one and reopen the draft. Preserve
-   the installed root and its prepared children throughout.
+   the installed root and its prepared children throughout. On a separate
+   copy keep the [installation grants](source-build.md#compiling-without-a-linux-service)
+   and approved identities but omit the compiler. Restart offline, check
+   gateway, vault and clipboard eligibility, collect and start a retained
+   program with zero jobs. A genuine miss must leave the desktop usable.
+   Repeat with a different key and verify that old bindings confer no
+   management authority.
 3. **Run from that desktop.** [The Home walkthrough](running.md#running-a-draft-in-home)
    changes `sys.home.frame.BAR` on a confirmed G desktop. Home commits
    the edit and requests local review. After the operator approves and
